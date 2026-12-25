@@ -8,7 +8,7 @@ use crate::nat::Nat;
 
 use super::constant::{Constant, Inductive, Kind, Recursor};
 use super::fail::{Code, Fail, Res};
-use super::library::{Certified, Draft, Library, Own};
+use super::library::{Certified, Draft, Library, Meter, Own};
 use super::quote::QuoteMap;
 use super::recall::{Found, Key, Recall};
 use super::table::{Memo, Paged, index, stacked};
@@ -385,6 +385,7 @@ impl<'a> Core<'a> {
 
     pub(super) fn renew(&mut self, terms: Range<usize>) {
         self.reset();
+        self.visible = 0;
         self.levels.clone_from(&self.tables.levels);
         self.heap.terms.forget();
         if self.caches.enabled(10) {
@@ -394,6 +395,9 @@ impl<'a> Core<'a> {
 
     pub(super) fn look_back(&mut self, visible: usize) {
         self.own.clear();
+        if visible < self.visible {
+            self.reset();
+        }
         self.visible = visible;
         if visible < self.certified.from || visible >= self.certified.until {
             let words = self.certified.words;
@@ -411,6 +415,10 @@ impl<'a> Core<'a> {
             own: &mut self.own,
             source: &self.tables.terms,
             levels: &self.levels,
+            meter: Meter {
+                steps: &mut self.steps,
+                ceiling: self.ceiling,
+            },
         }
     }
 

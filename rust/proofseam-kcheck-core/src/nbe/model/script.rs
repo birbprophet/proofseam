@@ -734,7 +734,7 @@ impl Session {
         script.items.iter().try_for_each(|item| self.admit(item))
     }
 
-    fn enlist(&mut self, script: &Script) -> Result<(), KernelError> {
+    pub fn enlist(&mut self, script: &Script) -> Result<(), KernelError> {
         for item in &script.items {
             let item = self.own.declarations(item);
             let item = item.ok_or(KernelError::InvalidExpr)?;
@@ -746,13 +746,12 @@ impl Session {
     fn run_later(&mut self, script: &Script) -> Result<(), KernelError> {
         let enlisted = self.enlist(script);
         let mut worker = self.checker.worker(&self.own.store)?;
-        worker.renew(&(0..self.checker.len()));
-        for at in 0..self.checker.len() {
-            if self.resets {
-                worker.renew(&(at..at.saturating_add(1)));
-            }
-            worker.check(at)?;
+        let size = if self.resets { 1 } else { usize::MAX };
+        let mut found = Vec::new();
+        for batch in self.checker.batches(0, size, u32::MAX) {
+            found.push(worker.verify(batch).map_err(|(_, err)| err)?);
         }
+        self.checker.confirm(found)?;
         enlisted
     }
 }

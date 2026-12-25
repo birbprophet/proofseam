@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, PoisonError};
 use std::thread::{Builder, scope};
 
 use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
@@ -224,10 +224,10 @@ pub fn read_serially<R: BufRead>(
 pub fn read_blocks<R: Read + Send>(
     reader: R,
     state: &mut StreamState<impl Store>,
-    jobs: usize,
+    readers: usize,
     size: usize,
 ) -> Result<(), CheckError> {
-    if jobs <= 1 {
+    if readers <= 1 {
         return read_serially(&mut BufReader::with_capacity(READ_BUFFER, reader), state);
     }
     let mut source = Source::new(reader, size);
@@ -245,29 +245,20 @@ pub fn read_blocks<R: Read + Send>(
     let (give, empties) = channel();
     let empties = Mutex::new(empties);
     let (ready, blocks) = channel();
-    for _ in 0..jobs.saturating_mul(BLOCKS_PER_JOB) {
+    for _ in 0..readers.saturating_mul(BLOCKS_PER_JOB) {
         let _ = give.send(Block::default());
     }
     scope(|scope| {
-        let mut started = 0_usize;
-        for _ in 1..jobs {
+        let started = (1..readers).try_for_each(|_| {
             let (source, empties, ready) = (&source, &empties, ready.clone());
             let work = move || decode_blocks(source, empties, &ready);
-            if Builder::new().spawn_scoped(scope, work).is_err() {
-                break;
-            }
-            started = started.saturating_add(1);
-        }
+            let thread = Builder::new().spawn_scoped(scope, work);
+            thread
+                .map(|_| ())
+                .map_err(|err| CheckError::io(0, format!("failed to start a reader: {err}")))
+        });
         drop(ready);
-        if started == 0 {
-            let mut source = source.lock().unwrap_or_else(PoisonError::into_inner);
-            while source.fill(&mut block) {
-                block.decode();
-                feeder.stitch(&block)?;
-            }
-            return feeder.finish();
-        }
-        let result = stitch_all(&mut feeder, first, &blocks, &give);
+        let result = started.and_then(|()| stitch_all(&mut feeder, first, &blocks, &give));
         drop(blocks);
         drop(give);
         result?;

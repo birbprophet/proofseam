@@ -424,6 +424,85 @@ fn a_refused_pipe_keeps_its_refusal_and_never_waits_for_a_second_writer() -> Res
     Ok(())
 }
 
+fn exits(child: &mut std::process::Child) -> Result<Option<i32>, String> {
+    for _ in 0..1_200 {
+        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
+            return Ok(status.code());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.kill().map_err(|err| err.to_string())?;
+    Ok(None)
+}
+
+#[test]
+fn a_bad_record_is_refused_while_its_pipe_stays_open() -> Result<(), String> {
+    let failed = |err: std::io::Error| err.to_string();
+    let dir = std::env::temp_dir().join(format!("kcheck-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(failed)?;
+    let head = meta_line("3.1.0") + "\n{\"ie\":0,\"sort\":0}\n";
+    let apps = (1..40_000).map(|id| {
+        let function = id - 1;
+        format!("{{\"app\":{{\"arg\":0,\"fn\":{function}}},\"ie\":{id}}}\n")
+    });
+    let long = head + &apps.collect::<String>();
+    for (case, (prefix, line)) in [(String::new(), 1), (long, 40_002)].iter().enumerate() {
+        for jobs in ["1", "2", "8"] {
+            for piped in [false, true] {
+                let pipe = dir.join(format!("{case}-{jobs}-{piped}"));
+                let made = Command::new("mkfifo").arg(&pipe).status().map_err(failed)?;
+                assert!(made.success());
+                let mut command = Command::new(env!("CARGO_BIN_EXE_proofseam-kcheck"));
+                command.args(["--jobs", jobs]).stderr(Stdio::piped());
+                if piped {
+                    command.arg("-").stdin(Stdio::piped());
+                } else {
+                    command.arg(&pipe);
+                }
+                let mut child = command.spawn().map_err(failed)?;
+                let mut writer: Box<dyn Write> = match child.stdin.take() {
+                    Some(input) => Box::new(input),
+                    None => Box::new(std::fs::File::create(&pipe).map_err(failed)?),
+                };
+                writer.write_all(prefix.as_bytes()).map_err(failed)?;
+                writer.write_all(b"{}\n").map_err(failed)?;
+                writer.flush().map_err(failed)?;
+                let code = exits(&mut child)?;
+                drop(writer);
+                let output = child.wait_with_output().map_err(failed)?;
+                let message = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(code, Some(1), "{case} {jobs} {piped} {message}");
+                assert!(message.contains(&format!("line {line}:")), "{message}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).map_err(failed)
+}
+
+#[test]
+fn only_a_bounded_number_of_jobs_is_taken() -> Result<(), String> {
+    for (jobs, valid) in [
+        ("0", false),
+        ("1", true),
+        ("256", true),
+        ("257", false),
+        ("65535", false),
+        ("18446744073709551616", false),
+        ("-1", false),
+        ("two", false),
+        ("", false),
+    ] {
+        for args in [vec!["--jobs", jobs], vec![&*format!("--jobs={jobs}")]] {
+            let output = run_standard(&args, FLAGS_320)?;
+            let code = if valid { 0 } else { 2 };
+            let message = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(code), "{jobs} {message}");
+            assert_eq!(message.contains("from 1 to 256"), !valid, "{message}");
+        }
+    }
+    Ok(())
+}
+
 const SCALING: &str = include_str!("scaling.ndjson");
 const SHIFT_RIGHT: &str = include_str!("shift-right.ndjson");
 const FAMILIES: &str = include_str!("families.ndjson");

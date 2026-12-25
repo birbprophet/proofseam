@@ -32,6 +32,7 @@ fn check(text: &str, limits: Limits, pool: Pool) -> Result<StreamSummary, CheckE
 fn pool(jobs: usize, items: usize) -> Pool {
     Pool {
         items,
+        readers: jobs,
         block: 211,
         ..Pool::new(jobs, 8 << 20)
     }

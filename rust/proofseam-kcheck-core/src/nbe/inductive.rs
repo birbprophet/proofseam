@@ -254,6 +254,12 @@ fn check_family(core: &mut Core<'_>, block: &Block) -> Res<Option<Word>> {
 }
 
 fn install(draft: &mut Draft<'_>, block: &Block, shape: Shape) -> Res<()> {
+    let compiled = compile(draft, block, shape);
+    draft.affordable()?;
+    compiled
+}
+
+fn compile(draft: &mut Draft<'_>, block: &Block, shape: Shape) -> Res<()> {
     for (at, decl) in block.types.iter().enumerate() {
         let traits = match decl.flags {
             InductiveFlags::V320 { .. } => declared(decl.flags),
@@ -362,7 +368,7 @@ fn compile_rule(draft: &mut Draft<'_>, rule: &RuleDecl, prefix: usize) -> Res<Ru
     })
 }
 
-fn major_name(draft: &Draft<'_>, decl: &RecDecl) -> Res<NameId> {
+fn major_name(draft: &mut Draft<'_>, decl: &RecDecl) -> Res<NameId> {
     let skip = decl
         .params
         .saturating_add(decl.motives)
@@ -378,13 +384,14 @@ fn major_name(draft: &Draft<'_>, decl: &RecDecl) -> Res<NameId> {
     let Node::Pi(domain, _) = draft.node(ty) else {
         return Err(Fail::Invalid.into());
     };
-    match draft.node(unwind(draft, domain).0) {
+    let (head, _) = unwind(draft, domain);
+    match draft.node(head) {
         Node::Const { name, .. } => Ok(name),
         _ => Err(Fail::Invalid.into()),
     }
 }
 
-fn unwind(draft: &Draft<'_>, mut term: TermId) -> (TermId, Vec<TermId>) {
+fn unwind(draft: &mut Draft<'_>, mut term: TermId) -> (TermId, Vec<TermId>) {
     let mut args = Vec::new();
     while let Node::App(f, x) = draft.node(term) {
         args.push(x);

@@ -130,6 +130,7 @@ fn masked(stream: &str, mask: u32) -> Verdict {
         mask,
         Pool {
             jobs: 4,
+            readers: 4,
             block: 97,
             ..Pool::ALONE
         },

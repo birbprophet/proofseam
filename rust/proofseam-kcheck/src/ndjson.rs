@@ -42,6 +42,7 @@ const ID_LIMIT: &str = "external id limit exceeded";
 const DECL_LIMIT: &str = "declaration limit exceeded";
 const NAME_BYTES: usize = 24;
 const MAX_EXPLAINED: usize = 4;
+const MOST_READERS: usize = 16;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 
 struct Lines<'a> {
@@ -1423,9 +1424,16 @@ pub fn check_ndjson_file(
     parse_only: bool,
     pool: Pool,
 ) -> Result<StreamSummary, CheckError> {
-    let replayable = !parse_only
-        && file.metadata().is_ok_and(|found| found.is_file())
-        && file.stream_position().is_ok_and(|at| at == 0);
+    let regular = file.metadata().is_ok_and(|found| found.is_file());
+    let replayable = !parse_only && regular && file.stream_position().is_ok_and(|at| at == 0);
+    let pool = Pool {
+        readers: if regular {
+            pool.jobs.min(MOST_READERS)
+        } else {
+            1
+        },
+        ..pool
+    };
     let result = check_ndjson_stream(file, policy.clone(), limits, max_export, parse_only, pool);
     match result {
         Err(refusal) if replayable => Err(explain_refusal(
@@ -1481,7 +1489,7 @@ fn read_stream<R: Read + Send>(
     state: &mut StreamState<impl Store>,
     pool: Pool,
 ) -> Result<(), CheckError> {
-    let read = read_blocks(reader, state, pool.jobs, pool.block);
+    let read = read_blocks(reader, state, pool.readers, pool.block);
     state.settle()?;
     read
 }
@@ -1739,7 +1747,7 @@ mod tests {
                 NODES,
                 false,
                 Pool {
-                    jobs: 2,
+                    readers: 2,
                     block: size,
                     ..Pool::ALONE
                 },

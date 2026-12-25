@@ -38,7 +38,6 @@ pub struct Shared {
     tables: Tables,
     checker: Option<Checker>,
     pool: Pool,
-    settled: usize,
 }
 
 impl Shared {
@@ -49,7 +48,6 @@ impl Shared {
             tables: Tables::new(limits, max_export),
             checker: None,
             pool,
-            settled: 0,
         }
     }
 
@@ -152,14 +150,10 @@ impl Store for Shared {
     }
 
     fn settle(&mut self) -> Result<(), Fault> {
-        let Some(checker) = &self.checker else {
+        let Some(checker) = &mut self.checker else {
             return Ok(());
         };
-        let from = self.settled;
-        self.settled = checker.len();
-        if from == self.settled {
-            return Ok(());
-        }
-        self.pool.check(checker, &self.tables, from)
+        let found = self.pool.check(checker, &self.tables)?;
+        checker.confirm(found).map_err(|_| Fault::Broken)
     }
 }

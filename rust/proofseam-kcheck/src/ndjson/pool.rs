@@ -4,7 +4,7 @@ use std::thread::{Builder, scope};
 
 use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::limits::Limits;
-use proofseam_kcheck_core::nbe::{Checker, Tables};
+use proofseam_kcheck_core::nbe::{Checker, Tables, Verified};
 
 const BLOCK: usize = 1 << 19;
 const STACK_BASE: usize = 8 << 20;
@@ -13,11 +13,14 @@ const STACK_PER_DEPTH: usize = 8 << 10;
 #[derive(Clone, Copy, Debug)]
 pub struct Pool {
     pub jobs: usize,
+    pub readers: usize,
     pub stack: usize,
     pub items: usize,
     pub terms: u32,
     pub block: usize,
 }
+
+type Found = Result<Vec<Verified>, Fault>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fault {
@@ -44,6 +47,7 @@ impl Pool {
     pub const fn new(jobs: usize, stack: usize) -> Self {
         Self {
             jobs,
+            readers: 1,
             stack,
             items: 1 << 12,
             terms: 1 << 19,
@@ -51,8 +55,8 @@ impl Pool {
         }
     }
 
-    pub fn check(self, checker: &Checker, tables: &Tables, from: usize) -> Result<(), Fault> {
-        let batches = checker.batches(from, self.items, self.terms);
+    pub fn check(self, checker: &Checker, tables: &Tables) -> Found {
+        let batches = checker.batches(checker.checked(), self.items, self.terms);
         let round = Round {
             checker,
             tables,
@@ -64,14 +68,17 @@ impl Pool {
         if jobs > 1 {
             scope(|scope| {
                 let started: Vec<_> = (1..jobs)
-                    .map_while(|_| {
+                    .map(|_| {
                         let thread = Builder::new().stack_size(self.stack);
-                        thread.spawn_scoped(scope, || round.work()).ok()
+                        thread.spawn_scoped(scope, || round.work())
                     })
                     .collect();
                 let mut found = round.work();
                 for thread in started {
-                    found = earliest(found, thread.join().unwrap_or(Err(Fault::Broken)));
+                    let other = thread.map_or(Err(Fault::Broken), |thread| {
+                        thread.join().unwrap_or(Err(Fault::Broken))
+                    });
+                    found = merged(found, other);
                 }
                 found
             })
@@ -81,7 +88,7 @@ impl Pool {
     }
 }
 
-fn earliest(a: Result<(), Fault>, b: Result<(), Fault>) -> Result<(), Fault> {
+fn merged(a: Found, b: Found) -> Found {
     match (a, b) {
         (Err(Fault::Broken), _) | (_, Err(Fault::Broken)) => Err(Fault::Broken),
         (Err(Fault::Refused(left, first)), Err(Fault::Refused(right, second))) => {
@@ -91,8 +98,11 @@ fn earliest(a: Result<(), Fault>, b: Result<(), Fault>) -> Result<(), Fault> {
                 Fault::Refused(right, second)
             })
         }
-        (Err(only), Ok(())) | (Ok(()), Err(only)) => Err(only),
-        (Ok(()), Ok(())) => Ok(()),
+        (Err(only), Ok(_)) | (Ok(_), Err(only)) => Err(only),
+        (Ok(mut all), Ok(more)) => {
+            all.extend(more);
+            Ok(all)
+        }
     }
 }
 
@@ -105,7 +115,8 @@ struct Round<'a> {
 }
 
 impl Round<'_> {
-    fn work(&self) -> Result<(), Fault> {
+    fn work(&self) -> Found {
+        let mut found = Vec::new();
         let mut worker = self
             .checker
             .worker(self.tables)
@@ -114,14 +125,11 @@ impl Round<'_> {
             if batch.start > self.first.load(Ordering::Relaxed) {
                 break;
             }
-            worker.renew(batch);
-            for at in batch.clone() {
-                if let Err(err) = worker.check(at) {
-                    self.first.fetch_min(at, Ordering::Relaxed);
-                    return Err(Fault::Refused(at, err));
-                }
-            }
+            found.push(worker.verify(batch.clone()).map_err(|(at, err)| {
+                self.first.fetch_min(at, Ordering::Relaxed);
+                Fault::Refused(at, err)
+            })?);
         }
-        Ok(())
+        Ok(found)
     }
 }

@@ -101,7 +101,7 @@ pub(super) fn admit(core: &mut Core<'_>, header: &Header, body: Body) -> Res<()>
     }
 }
 
-pub(super) fn kind_of(draft: &Draft<'_>, body: Body) -> Kind {
+pub(super) fn kind_of(draft: &mut Draft<'_>, body: Body) -> Kind {
     match body {
         Body::Axiom => Kind::Axiom,
         Body::Quot(kind) => Kind::Quot(kind),
@@ -116,7 +116,7 @@ pub(super) fn kind_of(draft: &Draft<'_>, body: Body) -> Kind {
     }
 }
 
-fn method_arity(draft: &Draft<'_>, value: TermId) -> usize {
+fn method_arity(draft: &mut Draft<'_>, value: TermId) -> usize {
     let mut body = value;
     let mut count = 0_usize;
     while let Node::Lam(_, inner) = draft.node(body) {

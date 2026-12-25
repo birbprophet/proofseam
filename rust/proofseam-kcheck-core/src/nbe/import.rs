@@ -7,7 +7,7 @@ use super::decl::{Body, Header, admit, begin, kind_of};
 use super::fail::{Code, Fail, Res};
 use super::identity::Identity;
 use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_family, foretell};
-use super::library::{Draft, Library, Own};
+use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
 use super::state::{Core, Switches};
@@ -53,6 +53,7 @@ struct Item {
 pub struct Checker {
     library: Library,
     items: Vec<Item>,
+    checked: usize,
     policy: AxiomPolicy,
     limits: Limits,
     switches: Switches,
@@ -67,6 +68,13 @@ pub struct Checker {
 pub struct Worker<'a> {
     core: Core<'a>,
     items: &'a [Item],
+    owner: u64,
+}
+
+#[derive(Debug)]
+pub struct Verified {
+    owner: u64,
+    items: Range<usize>,
 }
 
 const fn lists(decl: &Declaration) -> [usize; 3] {
@@ -130,17 +138,37 @@ fn report(core: &Core<'_>, found: Code) -> KernelError {
 }
 
 impl Worker<'_> {
-    pub fn renew(&mut self, batch: &Range<usize>) {
+    pub fn verify(&mut self, batch: Range<usize>) -> Result<Verified, (usize, KernelError)> {
         let before = |at: usize| {
             let item = at.checked_sub(1).and_then(|at| self.items.get(at));
             item.map_or(0, |item| index(item.terms))
         };
         self.core.renew(before(batch.start)..before(batch.end));
+        for at in batch.clone() {
+            self.check(at).map_err(|err| (at, err))?;
+        }
+        Ok(Verified {
+            owner: self.owner,
+            items: batch,
+        })
     }
 
-    pub fn check(&mut self, at: usize) -> Result<(), KernelError> {
+    fn check(&mut self, at: usize) -> Result<(), KernelError> {
         let item = self.items.get(at).ok_or(KernelError::InvalidExpr)?;
         self.judge(item).map_err(|code| report(&self.core, code))
+    }
+
+    #[cfg(test)]
+    pub(super) fn spent(
+        &mut self,
+        items: impl Iterator<Item = usize>,
+    ) -> Vec<(u64, Result<(), KernelError>)> {
+        let _ = self.verify(0..0);
+        let checked = items.map(|at| {
+            let found = self.check(at);
+            (self.core.steps, found)
+        });
+        checked.collect()
     }
 
     fn judge(&mut self, item: &Item) -> Res<()> {
@@ -190,6 +218,7 @@ impl Checker {
         Ok(Self {
             library: Library::new(known),
             items: Vec::new(),
+            checked: 0,
             policy,
             limits,
             switches,
@@ -243,6 +272,7 @@ impl Checker {
         Ok(Worker {
             core: Core::new(tables, &self.library, self.limits, self.switches, self.v320),
             items: &self.items,
+            owner: self.identity.key(),
         })
     }
 
@@ -251,9 +281,8 @@ impl Checker {
         tables: &mut Tables,
         declarations: &[Declaration],
     ) -> Result<(), KernelError> {
-        let from = self.items.len();
         self.enlist(tables, declarations)?;
-        self.check_from(tables, from)
+        self.check_rest(tables)
     }
 
     pub fn admit_entry(
@@ -261,22 +290,39 @@ impl Checker {
         tables: &mut Tables,
         entry: &Entry<'_>,
     ) -> Result<(), KernelError> {
-        let from = self.items.len();
         self.enlist_entry(tables, entry)?;
-        self.check_from(tables, from)
+        self.check_rest(tables)
     }
 
-    fn check_from(&mut self, tables: &mut Tables, from: usize) -> Result<(), KernelError> {
+    #[must_use]
+    pub const fn checked(&self) -> usize {
+        self.checked
+    }
+
+    pub fn confirm(&mut self, mut found: Vec<Verified>) -> Result<(), KernelError> {
+        found.sort_unstable_by_key(|part| part.items.start);
+        for part in found {
+            if part.owner != self.identity.key() || part.items.start > self.checked {
+                return Err(KernelError::InvalidExpr);
+            }
+            self.checked = self.checked.max(part.items.end);
+        }
+        if self.checked != self.items.len() {
+            return Err(KernelError::InvalidExpr);
+        }
+        Ok(())
+    }
+
+    fn check_rest(&mut self, tables: &mut Tables) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
             let mut worker = own.worker(tables)?;
-            worker.renew(&(from..own.items.len()));
-            let result = (from..own.items.len()).try_for_each(|at| worker.check(at));
+            let found = worker.verify(own.checked..own.items.len());
             #[cfg(test)]
             {
                 let steps = worker.core.steps;
                 own.steps = steps;
             }
-            result
+            own.confirm(Vec::from([found.map_err(|(_, err)| err)?]))
         })
     }
 
@@ -343,10 +389,11 @@ impl Checker {
             .library
             .note_params(params)
             .map_err(|code| refuse(tables, code))?;
-        let mut own = Own::default();
-        let draft = self.draft(tables, &mut own);
+        let (mut own, mut steps) = (Own::default(), 0);
+        let mut draft = self.draft(tables, &mut own, &mut steps);
+        let kind = kind_of(&mut draft, body);
         let constant = draft
-            .made(params, ty, kind_of(&draft, body))
+            .made(params, ty, kind)
             .map_err(|code| refuse(tables, code))?;
         self.library
             .add(name, constant)
@@ -369,6 +416,11 @@ impl Checker {
                 begin(core);
                 satisfies(core, word, &Header { name, params, ty }, value)
             };
+            if let Err(code) = certified
+                && code.fail(0).exhausted()
+            {
+                return Err(refuse(tables, code));
+            }
             if certified == Ok(true) {
                 self.library.certify(word);
                 if let Some(native) = native {
@@ -379,13 +431,22 @@ impl Checker {
         Ok(())
     }
 
-    const fn draft<'a>(&'a self, tables: &'a Tables, own: &'a mut Own) -> Draft<'a> {
+    const fn draft<'a>(
+        &'a self,
+        tables: &'a Tables,
+        own: &'a mut Own,
+        steps: &'a mut u64,
+    ) -> Draft<'a> {
         Draft {
             library: &self.library,
             visible: self.library.constants.len(),
             own,
             source: &tables.terms,
             levels: &tables.levels,
+            meter: Meter {
+                steps,
+                ceiling: self.limits.max_steps,
+            },
         }
     }
 
@@ -410,8 +471,10 @@ impl Checker {
                 .map_err(|code| refuse(tables, code))?;
         }
         let visible = self.library.constants.len();
-        let mut own = Own::default();
-        let foretold = foretell(&mut self.draft(tables, &mut own), &block, self.v320);
+        let (mut own, mut steps) = (Own::default(), 0);
+        let mut draft = self.draft(tables, &mut own, &mut steps);
+        let foretold = foretell(&mut draft, &block, self.v320);
+        draft.affordable().map_err(|code| refuse(tables, code))?;
         let mut certified = None;
         let task = if foretold == Ok(true) {
             Task::Family(Box::new(block))

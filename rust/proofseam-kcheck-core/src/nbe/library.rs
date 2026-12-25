@@ -3,7 +3,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::constant::{Constant, Inductive, Kind, Native, Proof, Recursor};
-use super::fail::{Fail, Res};
+use super::fail::{Code, Fail, Res};
 use super::source::Source;
 use super::table::{index, stacked};
 use super::term::{Node, TermId};
@@ -11,6 +11,7 @@ use super::words::{WORDS, Word};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
 const MOST_VISITS: u32 = 64;
+const ABSENT: Node = Node::BVar(u32::MAX);
 
 #[derive(Clone, Debug)]
 pub struct Library {
@@ -236,18 +237,46 @@ impl Own {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct Meter<'a> {
+    pub(super) steps: &'a mut u64,
+    pub(super) ceiling: u64,
+}
+
+impl Meter<'_> {
+    pub(super) const fn spend(&mut self, cost: u64) {
+        *self.steps = self.steps.saturating_add(cost);
+    }
+
+    pub(super) const fn spent(&self) -> bool {
+        *self.steps > self.ceiling
+    }
+}
+
 pub(super) struct Draft<'a> {
     pub(super) library: &'a Library,
     pub(super) visible: usize,
     pub(super) own: &'a mut Own,
     pub(super) source: &'a Source,
     pub(super) levels: &'a LevelArena,
+    pub(super) meter: Meter<'a>,
 }
 
 impl Draft<'_> {
-    pub(super) fn node(&self, at: TermId) -> Node {
+    pub(super) fn node(&mut self, at: TermId) -> Node {
+        self.meter.spend(1);
+        if self.meter.spent() {
+            return ABSENT;
+        }
         let found = self.source.base().get(at.0);
-        found.map_or(Node::BVar(u32::MAX), |term| term.node)
+        found.map_or(ABSENT, |term| term.node)
+    }
+
+    pub(super) const fn affordable(&self) -> Res<()> {
+        if self.meter.spent() {
+            return Err(Code::STEPS);
+        }
+        Ok(())
     }
 
     pub(super) fn owns(&self, at: TermId) -> bool {
@@ -268,7 +297,7 @@ impl Draft<'_> {
         stacked(&self.library.inductives, &self.own.inductives, index(at))
     }
 
-    pub(super) fn made(&self, params: &[NameId], ty: TermId, kind: Kind) -> Res<Constant> {
+    pub(super) fn made(&mut self, params: &[NameId], ty: TermId, kind: Kind) -> Res<Constant> {
         let value = match kind {
             Kind::Definition { value, .. } | Kind::Theorem { value } => value,
             _ => ty,
@@ -281,6 +310,7 @@ impl Draft<'_> {
         } else {
             self.proofs(ty)
         };
+        self.affordable()?;
         Ok(Constant {
             params: self.library.params_id(params)?,
             arity: params.len(),
@@ -291,7 +321,7 @@ impl Draft<'_> {
         })
     }
 
-    fn proofs(&self, ty: TermId) -> (u64, Proof) {
+    fn proofs(&mut self, ty: TermId) -> (u64, Proof) {
         let mut binders = Vec::new();
         let (mut skip, mut bit) = (0_u64, 1_u64);
         let mut term = ty;
@@ -307,7 +337,7 @@ impl Draft<'_> {
         (skip, proof)
     }
 
-    fn inhabits_prop(&self, ty: TermId, binders: &mut Vec<TermId>) -> Proof {
+    fn inhabits_prop(&mut self, ty: TermId, binders: &mut Vec<TermId>) -> Proof {
         let depth = binders.len();
         let mut term = ty;
         while let Node::Pi(domain, body) = self.node(term) {
@@ -319,7 +349,7 @@ impl Draft<'_> {
         found
     }
 
-    fn tail_in_prop(&self, term: TermId, binders: &[TermId]) -> Proof {
+    fn tail_in_prop(&mut self, term: TermId, binders: &[TermId]) -> Proof {
         let (mut head, mut count) = (term, 0_usize);
         while let Node::App(f, _) = self.node(head) {
             count = count.saturating_add(1);
@@ -328,13 +358,14 @@ impl Draft<'_> {
         match self.node(head) {
             Node::Sort(_) if count == 0 => Proof::Never,
             Node::Const { name, levels } => {
-                let Some(constant) = self.constant(name) else {
+                let Some(&constant) = self.constant(name) else {
                     return Proof::Maybe;
                 };
                 let Some(level) = self.sort_after(constant.ty, count) else {
                     return Proof::Maybe;
                 };
-                let names = self.library.params(constant.params).unwrap_or_default();
+                let library = self.library;
+                let names = library.params(constant.params).unwrap_or_default();
                 self.level_proof(level, Some((names, levels)), &mut 0)
             }
             Node::BVar(idx) => {
@@ -351,7 +382,7 @@ impl Draft<'_> {
         }
     }
 
-    fn sort_after(&self, ty: TermId, count: usize) -> Option<LevelId> {
+    fn sort_after(&mut self, ty: TermId, count: usize) -> Option<LevelId> {
         let mut term = ty;
         for _ in 0..count {
             let Node::Pi(_, body) = self.node(term) else {
@@ -366,7 +397,7 @@ impl Draft<'_> {
     }
 
     fn level_proof(
-        &self,
+        &mut self,
         level: LevelId,
         bound: Option<(&[NameId], u32)>,
         visits: &mut u32,
@@ -386,6 +417,8 @@ impl Draft<'_> {
                 let Some((names, list)) = bound else {
                     return Proof::Maybe;
                 };
+                self.meter
+                    .spend(u64::try_from(names.len()).unwrap_or(u64::MAX));
                 let place = names.iter().position(|&own| own == name);
                 let args = self.source.meta().levels(list);
                 match place.and_then(|at| args.get(at)) {

@@ -32,6 +32,7 @@ const LIMITS: Limits = Limits {
     ..Limits::DEFAULT
 };
 const MOST_DEFAULT_JOBS: usize = 8;
+const MOST_JOBS: usize = 256;
 
 fn default_jobs() -> usize {
     std::thread::available_parallelism()
@@ -47,7 +48,10 @@ fn parse_limit<T: FromStr + PartialOrd + From<u8>>(flag: &str, raw: &str) -> Res
 }
 
 fn parse_jobs(raw: &str) -> Result<usize, String> {
-    parse_limit::<u16>("--jobs", raw).map(usize::from)
+    raw.parse()
+        .ok()
+        .filter(|jobs| (1..=MOST_JOBS).contains(jobs))
+        .ok_or_else(|| format!("--jobs requires an integer from 1 to {MOST_JOBS}"))
 }
 
 fn set_limit(
