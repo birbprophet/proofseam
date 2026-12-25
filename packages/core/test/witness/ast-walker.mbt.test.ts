@@ -140,6 +140,30 @@ const TS_TYPE_KEYS: ReadonlyArray<(name: string) => string> = [
   (k) => `class A { a: { [${k}]: B }; }`,
 ];
 
+const TS_HEADERS: ReadonlyArray<(type: string, body: string) => string> = [
+  (t, b) => `function f(x: any) { switch (x as ${t}) { default: ${b} } }`,
+  (t, b) => `function f(x: any) { switch (g(x) as ${t}[]) { case x: ${b} } }`,
+  (t, b) => `function f(a: ${t}, x: any) { ${b} }`,
+  (t, b) => `function f({ a }: B<${t}>, x: any) { ${b} }`,
+  (t, b) => `function f(x: any): ${t} { ${b} }`,
+  (t, b) => `function f<T extends ${t}>(x: any) { ${b} }`,
+  (t, b) => `const f = async (a: ${t}, x: any) => { ${b} };`,
+  (t, b) => `class A { static m(a: ${t}, x: any): void { ${b} } }`,
+  (t, b) => `class A { constructor(private a: ${t}, x: any) { ${b} } }`,
+  (t, b) => `const o = { set a(x: ${t}) { ${b} } };`,
+  (t, b) => `try {} catch (x) { let a: ${t}; { ${b} } }`,
+  (t, b) => `for (const a of x as ${t}[]) { ${b} }`,
+];
+
+const TS_SHADOWS = [
+  "",
+  "const RATE = x;",
+  "let RATE;",
+  "const { RATE } = x;",
+  "function RATE() {}",
+  "class RATE {}",
+] as const;
+
 const TS_LOCALS: ReadonlyArray<(name: string, module: string) => string> = [
   (k, m) =>
     `interface A { [() => { const ${k} = require("${m}"); type C = { [${k}]: B }; }]: B }`,
@@ -640,6 +664,25 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             }),
         });
         assert.strictEqual(scoped._tag, "Passed", JSON.stringify(scoped));
+        const shadowed = yield* exhaustive({
+          axes: {
+            header: TS_HEADERS,
+            shadow: TS_SHADOWS,
+            module: ["@acme/governed", "./rates"] as const,
+          },
+          prop: ({ header, shadow, module }) =>
+            Effect.sync(() => {
+              const body = header("{ [RATE]: number }", shadow);
+              const source = `import { RATE } from "${module}"; ${body}`;
+              const { accepted, violations } = gate(TS_FILE, source);
+              assert.strictEqual(
+                accepted,
+                module === "@acme/governed",
+                `${source}: ${JSON.stringify(violations)}`
+              );
+            }),
+        });
+        assert.strictEqual(shadowed._tag, "Passed", JSON.stringify(shadowed));
         const local = yield* exhaustive({
           axes: {
             render: TS_LOCALS,

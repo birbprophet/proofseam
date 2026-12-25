@@ -19373,6 +19373,16 @@
           "replace": ""
         },
         {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    for (const part of jsChildren(fn)) if (part !== body) inspectTypeKeys(part);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      if (isRec(subject)) inspectTypeKeys(subject);\n",
+          "replace": ""
+        },
+        {
           "file": "packages/core/src/witness/ast-walker.ts",
           "find": "  \"TSMethodSignature\",\n  \"TSPropertySignature\",\n]);\n",
           "replace": "  \"TSPropertySignature\",\n]);\n"

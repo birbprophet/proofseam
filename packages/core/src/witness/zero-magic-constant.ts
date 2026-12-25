@@ -1776,6 +1776,7 @@ const analyzeTsSource = (input: {
       inspectPattern(param, fnName);
     }
     const body = fn["body"];
+    for (const part of jsChildren(fn)) if (part !== body) inspectTypeKeys(part);
     if (isRec(body) && body["type"] === "BlockStatement") {
       inspectStatements(listProp(body, "body"), fnName);
     } else {
@@ -1926,7 +1927,9 @@ const analyzeTsSource = (input: {
       return;
     }
     if (t === "SwitchStatement") {
-      inspectExpr(stmt["discriminant"], ctxName);
+      const subject = stmt["discriminant"];
+      inspectExpr(subject, ctxName);
+      if (isRec(subject)) inspectTypeKeys(subject);
       scopes.push();
       const cases = A.filter(listProp(stmt, "cases"), isRec);
       prebindBlockDecls(A.flatMap(cases, (c) => listProp(c, "consequent")));
