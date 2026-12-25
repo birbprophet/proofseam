@@ -1383,7 +1383,9 @@ it.live(
                 );
                 runs += 1;
                 lost += Arr.filter(printed.slice(0, -1), (text) =>
-                  Str.startsWith(`${root}/lane-`)(lostSibling(text) ?? "")
+                  [`${root}/lane-0`, `${root}/lane-1`].includes(
+                    lostSibling(text) ?? ""
+                  )
                 ).length;
                 assert.deepStrictEqual(
                   out,
