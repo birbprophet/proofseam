@@ -15270,6 +15270,21 @@
           "file": "packages/core/test/verifier/lean-services.ts",
           "find": "path.resolve(file) === file &&",
           "replace": "true &&"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "steps, [...before]",
+          "replace": "steps"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "    if (after.get(name) !== digest)\n",
+          "replace": "    if (false)\n"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "SCRATCH.includes(name) && isEmptyDir(value)",
+          "replace": "isEmptyDir(value)"
         }
       ]
     },
@@ -17340,6 +17355,39 @@
         }
       ],
       "timeoutSeconds": 120
+    },
+    "packages/core/test/harness/split-suite.mbt.test.ts": {
+      "covers": [
+        "packages/core/test/split-suite.ts",
+        "packages/core/test/exhaustive.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/test/exhaustive.ts",
+          "find": "let failed = false;",
+          "replace": "let failed = true;"
+        },
+        {
+          "file": "packages/core/test/exhaustive.ts",
+          "find": "                    failed = true;\n",
+          "replace": "                    failed = false;\n"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "if (!offered.has(name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "if (registered.has(name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "if (!Arr.isReadonlyArrayNonEmpty(kept))",
+          "replace": "if (kept === undefined)"
+        }
+      ]
     }
   }
 }

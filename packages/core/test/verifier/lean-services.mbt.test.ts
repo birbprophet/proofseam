@@ -12,7 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.ts";
-import { reusingCompiles } from "./lean-services.ts";
+import { buildFixture, reusingCompiles } from "./lean-services.ts";
 
 const TIMEOUT = 60_000;
 const COMPILER = `#!/bin/sh
@@ -34,6 +34,7 @@ interface Compile {
   readonly variable: string;
   readonly search: string;
   readonly extendEnv: boolean;
+  readonly scratch: "none" | "empty" | "filled";
 }
 const FIRST: Compile = {
   source: "first",
@@ -43,6 +44,7 @@ const FIRST: Compile = {
   variable: "ZONE",
   search: CWD,
   extendEnv: false,
+  scratch: "none",
 };
 
 const withLab = <A, E, R>(
@@ -83,7 +85,7 @@ const withLab = <A, E, R>(
             : 0,
         compile: (
           tool,
-          { source, flag, flavour, guard, variable, search, extendEnv }
+          { source, flag, flavour, guard, variable, search, extendEnv, scratch }
         ) =>
           Effect.gen(function* () {
             const cwd = path.join(
@@ -95,6 +97,9 @@ const withLab = <A, E, R>(
               tool === "lean" ? ["-c", "d.lean", "d.c"] : ["-o", "d.c", "d"];
             const [input, output] = [path.join(cwd, from), path.join(cwd, to)];
             const placed = Str.replaceAll(CWD, cwd);
+            const temporary = fs.mkdtempSync(path.join(root, "scratch-"));
+            if (scratch === "filled")
+              fs.writeFileSync(path.join(temporary, "file"), "");
             fs.writeFileSync(input, source);
             const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
             const code = yield* Effect.scoped(
@@ -117,7 +122,7 @@ const withLab = <A, E, R>(
                         FLAVOUR: placed(flavour),
                         PATH: "/usr/bin:/bin",
                         LEAN_PATH: placed(search),
-                        [variable]: "set",
+                        [variable]: scratch === "none" ? "set" : temporary,
                       },
                       extendEnv,
                     }
@@ -171,6 +176,18 @@ const CHANGES = {
   "search path beside the directory": {
     reuses: false,
     first: { search: `${CWD}-deps` },
+  },
+  "empty scratch directory": {
+    reuses: true,
+    first: { variable: "TMPDIR", scratch: "empty" },
+  },
+  "filled scratch directory": {
+    reuses: false,
+    first: { variable: "TMPDIR", scratch: "filled" },
+  },
+  "empty directory under another name": {
+    reuses: false,
+    first: { scratch: "empty" },
   },
   "environment naming the directory": {
     reuses: false,
@@ -258,6 +275,9 @@ const CHANGE_KEYS = [
   "search path inside the directory",
   "search path that leaves the directory",
   "search path beside the directory",
+  "empty scratch directory",
+  "filled scratch directory",
+  "empty directory under another name",
   "environment naming the directory",
   "environment naming a new directory",
   "argument equal to the directory",
@@ -369,6 +389,100 @@ it.live(
               assert.strictEqual(runs(), abandoned ? 2 : 1);
               assert.isBelow(Duration.toSeconds(elapsed), 10);
               assert.lengthOf(storedFiles(store), 1);
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const FIXTURE_CHANGES = [
+  "nothing",
+  "source",
+  "file name",
+  "steps",
+  "compiler",
+  "stored bytes",
+] as const;
+
+it.live(
+  "reuses a fixture build exactly when its files, steps, compiler, and stored bytes are unchanged",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { change: FIXTURE_CHANGES },
+        prop: ({ change }) =>
+          withLab(({ root, store }) =>
+            Effect.gen(function* () {
+              const log = path.join(root, "fixture-log");
+              const lean = path.join(root, "bin", "lean");
+              fs.writeFileSync(
+                lean,
+                `#!/bin/sh\necho run >> "${log}"\n/bin/mkdir -p out\n{ echo "$2"; /bin/cat *.txt; } > out/built\n`,
+                { mode: 0o755 }
+              );
+              const build = (name: string, text: string, step: string) =>
+                Effect.gen(function* () {
+                  const cwd = fs.mkdtempSync(path.join(root, "fixture-"));
+                  fs.writeFileSync(path.join(cwd, name), text);
+                  yield* buildFixture({
+                    lean,
+                    cwd,
+                    steps: [[step]],
+                    dir: store,
+                  });
+                  assert.strictEqual(
+                    fs.readFileSync(path.join(cwd, "out", "built"), "utf8"),
+                    `${step}\n${text}`,
+                    change
+                  );
+                });
+              yield* build("a.txt", "one", "s");
+              if (change === "compiler") fs.appendFileSync(lean, "\n");
+              if (change === "stored bytes")
+                for (const file of storedFiles(store))
+                  fs.appendFileSync(file, " ");
+              yield* build(
+                change === "file name" ? "b.txt" : "a.txt",
+                change === "source" ? "two" : "one",
+                change === "steps" ? "t" : "s"
+              );
+              assert.lengthOf(
+                Str.split("\n")(Str.trim(fs.readFileSync(log, "utf8"))),
+                change === "nothing" ? 1 : 2,
+                change
+              );
+            }).pipe(Effect.orDie)
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "never stores a fixture build that fails or rewrites its own input",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { fault: ["fails", "rewrites"] as const },
+        prop: ({ fault }) =>
+          withLab(({ root, store }) =>
+            Effect.gen(function* () {
+              const lean = path.join(root, "bin", "lean");
+              fs.writeFileSync(
+                lean,
+                `#!/bin/sh\n${fault === "fails" ? "exit 1" : "echo more >> a.txt"}\n`,
+                { mode: 0o755 }
+              );
+              const cwd = fs.mkdtempSync(path.join(root, "fixture-"));
+              fs.writeFileSync(path.join(cwd, "a.txt"), "one");
+              const exit = yield* Effect.exit(
+                buildFixture({ lean, cwd, steps: [["s"]], dir: store })
+              );
+              assert.strictEqual(exit._tag, "Failure", fault);
+              assert.lengthOf(storedFiles(store), 0);
             })
           ),
       });
