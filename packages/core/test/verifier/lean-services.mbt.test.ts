@@ -1,3 +1,4 @@
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -611,6 +612,19 @@ const FORGERIES = {
       { name: Str.repeat(256)("x"), mode: 0o644, body: "" },
     ],
   }),
+  "long path": (entries: Entries) => ({
+    entries: [
+      ...entries,
+      ...Arr.makeBy(6, (depth) => ({
+        name: Arr.join(
+          Arr.makeBy(depth + 1, () => Str.repeat(200)("d")),
+          "/"
+        ),
+        mode: 0o755,
+        body: null,
+      })),
+    ],
+  }),
   "missing parent": (entries: Entries) => ({
     entries: [
       ...entries,
@@ -655,6 +669,7 @@ const FORGERY_KEYS = [
   "current path",
   "null in a name",
   "long name",
+  "long path",
   "missing parent",
   "file as parent",
   "input as parent",
@@ -677,6 +692,7 @@ const REFUSALS = {
   "current path": /leaves the directory/u,
   "null in a name": /leaves the directory/u,
   "long name": /leaves the directory/u,
+  "long path": /is too long a path/u,
   "missing parent": /has no parent directory/u,
   "file as parent": /has no parent directory/u,
   "input as parent": /has no parent directory/u,
@@ -781,6 +797,46 @@ it.live(
                 assert.strictEqual(fs.statSync(file).mode & 0o777, 0o750);
               }
             })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "refuses a stored pipe at once instead of waiting for its writer",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { mode: [0o600, 0o644] },
+        prop: ({ mode }) =>
+          withLab(({ root }) =>
+            Effect.acquireUseRelease(
+              Effect.sync(() => {
+                const entry = path.join(root, "pipe");
+                execFileSync("mkfifo", ["-m", mode.toString(8), entry]);
+                const woke = path.join(root, "woke");
+                const writer = spawn(
+                  "/bin/sh",
+                  ["-c", 'sleep 3; : > "$1"; : > "$0"', entry, woke],
+                  { stdio: "ignore" }
+                );
+                return { entry, woke, writer };
+              }),
+              ({ entry, woke }) =>
+                Effect.sync(() => {
+                  assert.throws(
+                    () => snapshot({ entry, scratch: root }),
+                    /not a file/u
+                  );
+                  assert.isFalse(fs.existsSync(woke));
+                }),
+              ({ writer }) =>
+                Effect.sync(() => {
+                  writer.kill("SIGKILL");
+                })
+            )
           ),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

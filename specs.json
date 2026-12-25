@@ -15420,6 +15420,16 @@
           "file": "packages/core/test/verifier/lean-services.ts",
           "find": "  if (bytes.includes(path.dirname(compile.output))) return;\n",
           "replace": ""
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (Buffer.byteLength(path.join(expected.cwd, name)) >= MAX_PATH_BYTES)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK",
+          "replace": "fs.constants.O_NOFOLLOW"
         }
       ]
     },

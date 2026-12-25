@@ -176,7 +176,7 @@ export const snapshot = ({
 }): string => {
   const fd = fs.openSync(
     entry,
-    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
   );
   try {
     const info = fs.fstatSync(fd);
@@ -415,6 +415,7 @@ const outputsOf = (
   );
 
 interface Expected {
+  readonly cwd: string;
   readonly key: string;
   readonly before: Workspace;
   readonly outputs: ReadonlyArray<string>;
@@ -427,6 +428,7 @@ interface Restored {
 }
 
 const MAX_NAME_BYTES = 255;
+const MAX_PATH_BYTES = 1024;
 const isConfined = (name: string): boolean =>
   Arr.every(
     Str.split("/")(name),
@@ -460,6 +462,8 @@ const checkedEntries = ({
   };
   for (const { name, mode, body } of entries) {
     if (!isConfined(name)) refuse(`${name} leaves the directory`);
+    if (Buffer.byteLength(path.join(expected.cwd, name)) >= MAX_PATH_BYTES)
+      refuse(`${name} is too long a path`);
     if (expected.before.has(name)) refuse(`${name} replaces an input`);
     if (seen.has(name)) refuse(`${name} appears twice`);
     if (!isDirectory(path.dirname(name)))
@@ -478,7 +482,7 @@ const checkedEntries = ({
   return [...seen.values()];
 };
 
-const unpack = (file: string, cwd: string, expected: Expected): void => {
+const unpack = (file: string, expected: Expected): void => {
   const entries = checkedEntries({
     archive: Schema.decodeSync(Schema.fromJsonString(Archive))(
       fs.readFileSync(file, "utf8")
@@ -486,15 +490,16 @@ const unpack = (file: string, cwd: string, expected: Expected): void => {
     expected,
   });
   for (const { name, bytes } of entries) {
-    const target = path.join(cwd, name);
+    const target = path.join(expected.cwd, name);
     if (bytes === undefined) fs.mkdirSync(target);
     else fs.writeFileSync(target, bytes, { flag: "wx" });
   }
   for (const { name, mode } of Arr.reverse(entries))
-    fs.chmodSync(path.join(cwd, name), mode);
+    fs.chmodSync(path.join(expected.cwd, name), mode);
 };
 
-const pack = (cwd: string, expected: Expected): string | undefined => {
+const pack = (expected: Expected): string | undefined => {
+  const { cwd } = expected;
   const after = workspaceOf(cwd);
   for (const [name, digest] of expected.before)
     if (after.get(name) !== digest)
@@ -540,10 +545,10 @@ export const buildFixture = ({
       const key = sha256(
         JSON.stringify([SELF, ...toolIdentity(lean), env, steps, [...before]])
       );
-      const expected = { key, before, outputs: outputsOf(steps) };
+      const expected = { cwd, key, before, outputs: outputsOf(steps) };
       const hit = yield* storedOrClaimed(dir, key);
       if (hit !== undefined) {
-        unpack(hit, cwd, expected);
+        unpack(hit, expected);
         return;
       }
       yield* Effect.forEach(
@@ -552,7 +557,7 @@ export const buildFixture = ({
           Effect.tryPromise(() => exec(lean, ["-j1", ...args], { cwd, env })),
         { concurrency: 1, discard: true }
       );
-      const archive = pack(cwd, expected);
+      const archive = pack(expected);
       if (archive === undefined) return;
       const drafts = yield* Effect.acquireRelease(
         Effect.sync(() => fs.mkdtempSync(path.join(os.tmpdir(), "fixture-"))),
