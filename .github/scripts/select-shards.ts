@@ -193,7 +193,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/verifier/lean-options-3.mbt.test.ts", 13],
   ["packages/core/test/verifier/lean-options-4.mbt.test.ts", 14],
   ["packages/core/test/verifier/lean-options.mbt.test.ts", 21],
-  ["packages/core/test/verifier/lean-services.mbt.test.ts", 2.8],
+  ["packages/core/test/verifier/lean-services.mbt.test.ts", 1.6],
   ["packages/core/test/verifier/lean-ts-conformance.test.ts", 0.5],
   ["packages/core/test/verifier/meta-compare-2.mbt.test.ts", 20],
   ["packages/core/test/verifier/meta-compare.mbt.test.ts", 22],
