@@ -13661,6 +13661,11 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  return {\n    mode: \"exact\",\n    signedZeroPolicy: \"distinct\",\n    nanPolicy: \"forbid\",\n    infinityPolicy: policy.infinityPolicy ?? \"exact\",\n  };",
           "replace": "  return policy;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (nanPolicy === \"bit-identical\")",
+          "replace": "if (false)"
         }
       ]
     },
@@ -13854,6 +13859,11 @@
           "file": "packages/core/src/contract/two-phase-oracle.ts",
           "find": "      suppliedVerdictDigest !== undefined &&\n      suppliedVerdictDigest !== p1.verdictDigest",
           "replace": "      false"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)(?:\\.|(?=\\[))/u;",
+          "replace": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)\\.?/u;"
         }
       ]
     }

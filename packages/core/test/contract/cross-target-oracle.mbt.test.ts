@@ -477,6 +477,65 @@ describe("cross-target differential seam oracle MBT", () => {
                 policy: bypassPolicy,
               });
               assert.isDefined(directBypass);
+
+              const vOnlyPolicy: C.SeamFloatPolicy = {
+                mode: "exact",
+                fieldPolicies: {
+                  v: {
+                    mode: "exact",
+                    signedZeroPolicy: "equivalent",
+                    reason: "wgsl zero sign normalization",
+                  },
+                },
+              };
+              assert.isUndefined(
+                C.compareSeamValues({
+                  left: -0,
+                  right: 0,
+                  policy: vOnlyPolicy,
+                  rootPath: "v",
+                })
+              );
+              assert.isUndefined(
+                C.compareSeamValues({
+                  left: -0,
+                  right: 0,
+                  policy: vOnlyPolicy,
+                  rootPath: "state.v",
+                })
+              );
+              for (const prefixed of ["statev", "eventsv", "actionsv"]) {
+                const leaked = C.compareSeamValues({
+                  left: -0,
+                  right: 0,
+                  policy: vOnlyPolicy,
+                  rootPath: prefixed,
+                });
+                assert.isDefined(leaked);
+                assert.strictEqual(leaked.path, prefixed);
+                assert.strictEqual(leaked.distance?.signedZeroDiff, true);
+              }
+              const statevOracle = C.evaluateCrossTargetOracle({
+                schemaVersion: C.CROSS_TARGET_ORACLE_SCHEMA_VERSION,
+                seamId: "ieee754/statev-no-leak",
+                declaredTargets: ["native-rust", "wasm"],
+                tolerance: vOnlyPolicy,
+                traces: [
+                  {
+                    target: "native-rust",
+                    status: "ok",
+                    steps: [{ tick: 0, state: { statev: -0 }, events: [] }],
+                  },
+                  {
+                    target: "wasm",
+                    status: "ok",
+                    steps: [{ tick: 0, state: { statev: 0 }, events: [] }],
+                  },
+                ],
+              });
+              assertValidVerdict(statevOracle);
+              assert.isFalse(statevOracle.accepted);
+              assert.strictEqual(statevOracle.firstMismatch?.field, "statev");
               return;
             }
             if (edge === 1) {
@@ -510,6 +569,38 @@ describe("cross-target differential seam oracle MBT", () => {
               assertValidVerdict(unreasonedNanField);
               assert.isFalse(unreasonedNanField.accepted);
               assert.include(codesOf(unreasonedNanField), "invalid-input");
+
+              const directNativeBitIdentical = C.compareSeamNumbers({
+                left: Number.NaN,
+                right: Number.NaN,
+                policy: {
+                  mode: "exact",
+                  nanPolicy: "bit-identical",
+                  reason: "bit-identical requires tagged IEEE-754 bits",
+                },
+              });
+              assert.isFalse(directNativeBitIdentical.equal);
+              assert.strictEqual(
+                directNativeBitIdentical.reason,
+                "nan-forbidden"
+              );
+
+              const nativeNanBitIdentical = pair(Number.NaN, Number.NaN, {
+                mode: "exact",
+                fieldPolicies: {
+                  v: {
+                    mode: "exact",
+                    nanPolicy: "bit-identical",
+                    reason: "bit-identical requires tagged IEEE-754 bits",
+                  },
+                },
+              });
+              assertValidVerdict(nativeNanBitIdentical);
+              assert.isFalse(nativeNanBitIdentical.accepted);
+              assert.include(
+                codesOf(nativeNanBitIdentical),
+                "trace-divergence"
+              );
 
               const nanEqual = pair(Number.NaN, Number.NaN, {
                 mode: "exact",

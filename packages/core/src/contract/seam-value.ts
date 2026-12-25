@@ -639,6 +639,14 @@ export const compareSeamNumbers = (input: {
         distance: { kind: "incomparable", nanInvolved: true },
         message: "NaN value encountered under forbid policy",
       };
+    if (nanPolicy === "bit-identical")
+      return {
+        equal: false,
+        reason: "nan-forbidden",
+        distance: { kind: "incomparable", nanInvolved: true },
+        message:
+          "Native JS NaN cannot verify bit-identical payloads; use tagged IEEE-754 bit encoding",
+      };
     if (Number.isNaN(a) && Number.isNaN(b))
       return { equal: true, tolerated: true };
     return {
@@ -1050,6 +1058,11 @@ const formatChildPath = (parent: string, key: string): string => {
   return parent === "" ? key : `${parent}.${key}`;
 };
 
+const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)(?:\.|(?=\[))/u;
+
+const stripRootContainerPrefix = (fieldPath: string): string =>
+  Str.replace(ROOT_CONTAINER_PREFIX_RE, "")(fieldPath);
+
 const policyAtPath = (
   policy: SeamFloatPolicy,
   fieldPath: string
@@ -1059,9 +1072,10 @@ const policyAtPath = (
     const hit = overrides[fieldPath];
     if (hit !== undefined) return hit;
   }
-  const stripped = Str.replace(/^(?:state|events|actions)\.?/u, "")(fieldPath);
+  const stripped = stripRootContainerPrefix(fieldPath);
   if (
     stripped !== fieldPath &&
+    stripped.length > 0 &&
     overrides !== undefined &&
     Rec.has(overrides, stripped)
   ) {
@@ -1393,7 +1407,7 @@ export const compareSeamValuesDetailed = (input: {
 export const extractEntityAndField = (
   fieldPath: string
 ): { readonly entity: string; readonly field: string } => {
-  const clean = Str.replace(/^(?:state|events|actions)\.?/u, "")(fieldPath);
+  const clean = stripRootContainerPrefix(fieldPath);
   const dot = Str.indexOf(".")(clean);
   if (Option.isSome(dot) && dot.value > 0 && dot.value < clean.length - 1) {
     return {

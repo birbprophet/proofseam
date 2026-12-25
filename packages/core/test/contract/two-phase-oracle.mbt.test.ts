@@ -714,6 +714,121 @@ describe("two-phase digests-first differential oracle MBT", () => {
               });
               assertValidPhase2(vNanPayloadDiff);
               assert.isFalse(vNanPayloadDiff.accepted);
+
+              const vNativeNanBitIdentical = C.evaluateCrossTargetTickDrilldown(
+                {
+                  schemaVersion: C.CROSS_TARGET_TICK_DRILLDOWN_SCHEMA_VERSION,
+                  seamId: "physics/native-nan-bit-identical",
+                  seed: seedVal,
+                  caseId,
+                  tick: divergingTick,
+                  declaredTargets: ["native-rust", "wasm"],
+                  referenceTarget: "native-rust",
+                  tolerance: {
+                    mode: "exact",
+                    fieldPolicies: {
+                      energy: {
+                        mode: "exact",
+                        nanPolicy: "bit-identical",
+                        reason: "documented NaN payload parity on energy",
+                      },
+                    },
+                  },
+                  snapshots: [
+                    {
+                      target: "native-rust",
+                      tick: divergingTick,
+                      entities: [
+                        { entity: "e0", fields: { energy: Number.NaN } },
+                      ],
+                    },
+                    {
+                      target: "wasm",
+                      tick: divergingTick,
+                      entities: [
+                        { entity: "e0", fields: { energy: Number.NaN } },
+                      ],
+                    },
+                  ],
+                }
+              );
+              assertValidPhase2(vNativeNanBitIdentical);
+              assert.isFalse(vNativeNanBitIdentical.accepted);
+              assert.include(
+                phase2Codes(vNativeNanBitIdentical),
+                "field-divergence"
+              );
+
+              const vExemptPolicy: C.SeamFloatPolicy = {
+                mode: "exact",
+                fieldPolicies: {
+                  v: {
+                    mode: "exact",
+                    signedZeroPolicy: "equivalent",
+                    reason: "wgsl zero sign normalization on v only",
+                  },
+                },
+              };
+              const vAuthorized = C.evaluateCrossTargetTickDrilldown({
+                schemaVersion: C.CROSS_TARGET_TICK_DRILLDOWN_SCHEMA_VERSION,
+                seamId: "physics/signed-zero-v-only",
+                seed: seedVal,
+                caseId,
+                tick: divergingTick,
+                declaredTargets: ["native-rust", "wasm"],
+                referenceTarget: "native-rust",
+                tolerance: vExemptPolicy,
+                snapshots: [
+                  {
+                    target: "native-rust",
+                    tick: divergingTick,
+                    entities: [{ entity: "e0", fields: { v: -0 } }],
+                  },
+                  {
+                    target: "wasm",
+                    tick: divergingTick,
+                    entities: [{ entity: "e0", fields: { v: 0 } }],
+                  },
+                ],
+              });
+              assertValidPhase2(vAuthorized);
+              assert.isTrue(vAuthorized.accepted);
+              assert.strictEqual(vAuthorized.toleratedDeviations.length, 1);
+              assert.strictEqual(
+                vAuthorized.toleratedDeviations[0]?.field,
+                "v"
+              );
+
+              const vStatevLeak = C.evaluateCrossTargetTickDrilldown({
+                schemaVersion: C.CROSS_TARGET_TICK_DRILLDOWN_SCHEMA_VERSION,
+                seamId: "physics/signed-zero-statev-no-leak",
+                seed: seedVal,
+                caseId,
+                tick: divergingTick,
+                declaredTargets: ["native-rust", "wasm"],
+                referenceTarget: "native-rust",
+                tolerance: vExemptPolicy,
+                snapshots: [
+                  {
+                    target: "native-rust",
+                    tick: divergingTick,
+                    entities: [{ entity: "e0", fields: { statev: -0 } }],
+                  },
+                  {
+                    target: "wasm",
+                    tick: divergingTick,
+                    entities: [{ entity: "e0", fields: { statev: 0 } }],
+                  },
+                ],
+              });
+              assertValidPhase2(vStatevLeak);
+              assert.isFalse(vStatevLeak.accepted);
+              assert.include(phase2Codes(vStatevLeak), "field-divergence");
+              assert.strictEqual(vStatevLeak.divergences[0]?.field, "statev");
+              assert.strictEqual(
+                vStatevLeak.divergences[0]?.distance?.signedZeroDiff,
+                true
+              );
               return;
             }
 
