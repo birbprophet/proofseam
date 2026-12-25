@@ -295,6 +295,11 @@ interface GlobTask {
   readonly hops: number;
 }
 
+interface Supplier {
+  readonly scope: ModuleScope;
+  readonly hops: number;
+}
+
 interface TraitRef {
   readonly scope: ModuleScope;
   readonly path: Path | undefined;
@@ -844,27 +849,35 @@ export const collectRustNames = (input: {
     const explored = new Set<ModuleScope>();
     const visited = new Set<string>();
     const waiting = new Map<string, Array<GlobTask>>();
-    const suppliers = new Map<string, Array<ModuleScope>>();
+    const awaited = new Set<string>();
+    const suppliers = new Map<string, Array<Supplier>>();
     const tasks: Array<GlobTask> = [];
-    const explore = (scope: ModuleScope): void => {
+    const pair = (task: GlobTask, supplier: Supplier): void => {
+      const hops = Math.max(task.hops, supplier.hops) + 1;
+      tasks.push({ scope: supplier.scope, path: task.path, hops });
+    };
+    const explore = (scope: ModuleScope, hops: number): void => {
       if (explored.has(scope)) return;
       explored.add(scope);
       for (const glob of scope.globs) {
         if (isSpent()) return;
-        if (glob !== undefined) tasks.push({ scope, path: glob, hops: 0 });
+        if (glob !== undefined) tasks.push({ scope, path: glob, hops });
       }
       for (const name of [...scope.imports.keys(), ...scope.children.keys()]) {
         if (isSpent()) return;
-        append(suppliers, name, scope);
-        for (const task of waiting.get(name) ?? [])
-          tasks.push({ ...task, scope });
+        const supplier = { scope, hops };
+        append(suppliers, name, supplier);
+        for (const task of waiting.get(name) ?? []) {
+          if (isSpent()) return;
+          pair(task, supplier);
+        }
       }
     };
     const step = ({ scope, path, hops }: GlobTask): void => {
       const [head, ...rest] = path;
       if (head === undefined) {
         found.add(scope);
-        explore(scope);
+        explore(scope, hops + 1);
         return;
       }
       if (head === "::") return;
@@ -892,20 +905,26 @@ export const collectRustNames = (input: {
           hops: next,
         });
       else {
-        const task = { scope, path, hops: next };
-        append(waiting, head, task);
-        for (const supplier of suppliers.get(head) ?? [])
-          tasks.push({ ...task, scope: supplier });
-        explore(scope);
+        const request = A.join(path, "::");
+        if (!awaited.has(request)) {
+          awaited.add(request);
+          const task = { scope, path, hops };
+          append(waiting, head, task);
+          for (const supplier of suppliers.get(head) ?? []) {
+            if (isSpent()) return;
+            pair(task, supplier);
+          }
+        }
+        explore(scope, next);
         if (scope.outer !== undefined)
           tasks.push({ scope: scope.outer, path, hops });
       }
     };
-    explore(start);
+    explore(start, 0);
     for (let cur = start.outer; cur !== undefined; cur = cur.outer) {
       if (isSpent()) return found;
       found.add(cur);
-      explore(cur);
+      explore(cur, 0);
     }
     for (const task of tasks) {
       const key = `${task.scope.id} ${A.join(task.path, "::")}`;

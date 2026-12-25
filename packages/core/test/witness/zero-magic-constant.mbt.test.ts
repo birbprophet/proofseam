@@ -2123,6 +2123,97 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
+    "charges every request and supplier pairing and adds up hops across globs",
+    () =>
+      Effect.gen(function* () {
+        const lines = (count: number, line: (k: string) => string) =>
+          Arr.join(
+            Arr.makeBy(count, (k) => line(String(k))),
+            "\n"
+          );
+        const unrelated = "mod u { use spl_token; }";
+        const alias = (hostile: boolean) =>
+          hostile ? "pub use crate::evil as spl_token;" : "";
+        const scale =
+          "use spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }";
+        const accepts = (parts: ReadonlyArray<string>) => {
+          const source = Arr.join([unrelated, ...parts, scale], "\n");
+          const res = runGate([{ path: RS_FILE, source }]);
+          assertValidVerdict(res);
+          return res.accepted;
+        };
+        const fan = yield* exhaustive({
+          axes: {
+            count: [1, 20, 70, 90, 600] as const,
+            shared: [false, true] as const,
+            late: [false, true] as const,
+            hostile: [false, true] as const,
+          },
+          prop: ({ count, shared, late, hostile }) =>
+            Effect.sync(() => {
+              const requests = lines(
+                count,
+                (k) =>
+                  `mod p${k} { pub use x::${shared ? "" : `y${k}::`}*; }\nuse p${k}::*;`
+              );
+              const modules = lines(
+                count,
+                (k) => `pub mod w${k} { pub mod x {} }`
+              );
+              const prefix = late ? "q::r::s::t::" : "";
+              const actual = accepts([
+                requests,
+                late
+                  ? `mod q { pub mod r { pub mod s { pub mod t { ${modules} } } } }`
+                  : modules,
+                lines(count, (k) => `use ${prefix}w${k}::*;`),
+                `mod z { ${alias(hostile)} }\nuse z::*;`,
+              ]);
+              assert.strictEqual(actual, !hostile && (shared || count < 80));
+            }),
+        });
+        assert.strictEqual(fan._tag, "Passed", JSON.stringify(fan));
+        const chain = yield* exhaustive({
+          axes: {
+            links: [1, 5, 10, 11, 20, 33] as const,
+            supplied: [false, true] as const,
+            hostile: [false, true] as const,
+          },
+          prop: ({ links, supplied, hostile }) =>
+            Effect.sync(() => {
+              const actual = accepts(
+                supplied
+                  ? [
+                      `mod n0 { ${Arr.join(
+                        Arr.makeBy(
+                          links,
+                          (k) => `pub mod n${String(k + 1)} { `
+                        ),
+                        ""
+                      )}${alias(hostile)}${Str.repeat(links)(" }")} }`,
+                      lines(links + 1, (k) => `use n${k}::*;`),
+                    ]
+                  : [
+                      Arr.join(
+                        Arr.makeBy(
+                          links,
+                          (k) =>
+                            `mod m${String(k)} { pub use super::m${String(k + 1)}::*; }`
+                        ),
+                        "\n"
+                      ),
+                      `mod m${String(links)} { ${alias(hostile)} }\nuse m0::*;`,
+                    ]
+              );
+              assert.strictEqual(actual, !hostile && links * 3 + 1 < 32);
+            }),
+        });
+        assert.strictEqual(chain._tag, "Passed", JSON.stringify(chain));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
     "bounds resolver work across globs, members, and names",
     () =>
       Effect.gen(function* () {

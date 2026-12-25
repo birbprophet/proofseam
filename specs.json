@@ -18290,7 +18290,7 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "        for (const supplier of suppliers.get(head) ?? [])\n          tasks.push({ ...task, scope: supplier });\n",
+          "find": "          for (const supplier of suppliers.get(head) ?? []) {\n            if (isSpent()) return;\n            pair(task, supplier);\n          }\n",
           "replace": ""
         },
         {
@@ -18320,12 +18320,12 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "        found.add(scope);\n        explore(scope);",
-          "replace": "        found.add(scope);\n        explored.clear();\n        for (const each of [start, ...found]) explore(each);"
+          "find": "        found.add(scope);\n        explore(scope, hops + 1);",
+          "replace": "        found.add(scope);\n        explored.clear();\n        for (const each of [start, ...found]) explore(each, 0);"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "        for (const task of waiting.get(name) ?? [])\n          tasks.push({ ...task, scope });\n",
+          "find": "        for (const task of waiting.get(name) ?? []) {\n          if (isSpent()) return;\n          pair(task, supplier);\n        }\n",
           "replace": ""
         },
         {
@@ -18335,8 +18335,33 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "          tasks.push({ ...task, scope: supplier });\n        explore(scope);",
-          "replace": "          tasks.push({ ...task, scope: supplier });"
+          "find": "        explore(scope, next);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "tasks.push({ scope, path: glob, hops });",
+          "replace": "tasks.push({ scope, path: glob, hops: 0 });"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "Math.max(task.hops, supplier.hops) + 1",
+          "replace": "task.hops + 1"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (!awaited.has(request)) {",
+          "replace": "if (true) {"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "            if (isSpent()) return;\n            pair(task, supplier);",
+          "replace": "            pair(task, supplier);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "of waiting.get(name) ?? []) {\n          if (isSpent()) return;\n",
+          "replace": "of waiting.get(name) ?? []) {\n"
         }
       ]
     },
