@@ -134,6 +134,7 @@ export interface StatementSources {
   readonly trusted: StatementBaseline | undefined;
   readonly head: Receipts;
   readonly toolchain: string;
+  readonly elsewhere?: ReadonlyArray<string>;
 }
 
 const statementsOf = (baseline: StatementBaseline) =>
@@ -172,10 +173,17 @@ const refuseRegressions = ({
 };
 
 const reconcile = (input: StatementSources): Result.Result<void, string> => {
-  const { baseline, head, toolchain } = input;
+  const { baseline, elsewhere = [], head, toolchain } = input;
   if (baseline.toolchain !== toolchain)
     return Result.fail(
       `${STATEMENT_BASELINE_PATH} records toolchain ${baseline.toolchain}, not ${toolchain}. Run \`${STATEMENT_UPDATE}\`.`
+    );
+  const names = Arr.flatMap(Rec.values(baseline.modules), ({ theorems }) =>
+    Rec.keys(theorems)
+  );
+  if (elsewhere.length > 0 && new Set(names).size !== names.length)
+    return Result.fail(
+      `${STATEMENT_BASELINE_PATH} records a theorem that has two owning modules`
     );
   const stale = Arr.filter(head, (r) => {
     const entry = lookup(baseline.modules, r.moduleName);
@@ -322,16 +330,24 @@ export const statementPair = (
     }
     head.push(own.success);
   }
+  const recorded = new Set(
+    Arr.flatMap(input.elsewhere ?? [], (moduleName) =>
+      Rec.keys(lookup(input.baseline.modules, moduleName)?.theorems ?? {})
+    )
+  );
   const unowned = Arr.dedupe(
     Arr.filter(
       Arr.flatMap(input.head, (r) => Arr.map(r.claims, (c) => c.name)),
-      (name) => !owned.has(name)
+      (name) => !owned.has(name) && !recorded.has(name)
     )
   );
   if (unowned.length > 0)
     return Result.fail(`theorems without a statement: ${listed(unowned)}`);
   const baseReceipt = Arr.map(
-    Rec.toEntries(input.baseline.modules),
+    Arr.filter(
+      Rec.toEntries(input.baseline.modules),
+      ([moduleName]) => !Arr.contains(input.elsewhere ?? [], moduleName)
+    ),
     ([moduleName, entry]): C.VerificationReceipt => {
       const claims = Arr.map(
         Rec.toEntries(entry.theorems),

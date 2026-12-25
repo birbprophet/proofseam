@@ -394,7 +394,12 @@ const assertHostedChecks = (
               core_mbt: true,
               core_shard: `${index}/5`,
             })),
-            { ...IDLE, id: "dogfood" as const, dogfood: true },
+            ...Arr.map([1, 2, 3], (index) => ({
+              ...IDLE,
+              id: `dogfood-${index}` as const,
+              dogfood: true,
+              dogfood_shard: `${index}/3`,
+            })),
           ]
         : []),
     ],
@@ -689,7 +694,7 @@ it.effect(
       };
       assert.strictEqual(
         step("Dogfood"),
-        "name: Dogfood\n        if: matrix.shard.dogfood == true\n        run: vp run dogfood"
+        "name: Dogfood\n        if: matrix.shard.dogfood == true\n        env:\n          DOGFOOD_SHARD: ${{ matrix.shard.dogfood_shard }}\n        run: vp run dogfood"
       );
       assert.include(step("Check Lean"), "if: matrix.shard.lean == true");
       for (const command of [
@@ -1040,7 +1045,7 @@ it.effect(
       assertFullFormalShards(mixedOut, "mixed");
       assert.strictEqual(
         mixedOut.matrix.length,
-        packFormalShards(SUITES).length + 6,
+        packFormalShards(SUITES).length + 8,
         "mixed"
       );
       assertHostedChecks(mixedOut, mixedPlan.ids, "mixed");

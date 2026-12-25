@@ -14705,6 +14705,87 @@
           "replace": "...words.keys(),"
         }
       ]
+    },
+    "packages/cli/test/dogfood-shard-mbt.test.ts": {
+      "covers": [
+        "packages/cli/scripts/dogfood-shard.ts",
+        "packages/cli/scripts/dogfood-statements.ts",
+        "packages/cli/scripts/dogfood-self.ts",
+        "packages/cli/scripts/dogfood-mint.ts",
+        ".github/scripts/select-shards.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "if (raw === undefined) return",
+          "replace": "if (raw === undefined || raw === \"\") return"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "/^([1-9])\\/([1-9])$/u",
+          "replace": "/^([1-9])\\/([1-9])/u"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "shard.index > 0 && shard.index <= shard.total",
+          "replace": "shard.index > 0"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "shard.index > 0 && shard.index <= shard.total",
+          "replace": "shard.index <= shard.total"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "new Set(modules).size === modules.length &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "Arr.sortWith(bins, load, Order.Number).at(0)?.push(task);",
+          "replace": "if (!task.lake)\n      Arr.sortWith(bins, load, Order.Number).at(0)?.push(task);"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "const idle = Arr.some(plans, (plan) => plan.modules.length === 0);",
+          "replace": "const idle = false;"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "const mine = Arr.filter(modules, (name) => owned.has(name));",
+          "replace": "const mine = Arr.filter(modules, (name, at) => at > 0 && owned.has(name));"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "!Arr.contains(input.elsewhere ?? [], moduleName)",
+          "replace": "Arr.some(input.head, (r) => r.moduleName === moduleName)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "elsewhere.length > 0 && new Set(names).size !== names.length",
+          "replace": "false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "!owned.has(name) && !recorded.has(name)",
+          "replace": "!owned.has(name)"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "!owned.has(name) && !recorded.has(name)",
+          "replace": "!recorded.has(name) && false"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "{ modules: minted, seam: false, lake: true },",
+          "replace": "{ modules: [], seam: false, lake: true },\n    { modules: minted, seam: false, lake: false },"
+        },
+        {
+          "file": "packages/cli/scripts/dogfood-shard.ts",
+          "find": "      (plan) => plan.mints.length === (plan.lake ? MINT_BINDINGS.length : 0)",
+          "replace": "      (plan) => plan.mints.length === (plan.seam ? MINT_BINDINGS.length : 0)"
+        }
+      ]
     }
   }
 }

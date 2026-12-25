@@ -18,6 +18,7 @@ import { mintAntiTheaterReceipt } from "@proofseam/core/verifier/anti-theater-mi
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -36,6 +37,11 @@ import * as Lake from "./dogfood-lake.ts";
 import { attributeMint, MINT_BINDINGS } from "./dogfood-mint.ts";
 import { attributeReceipt, axiomsOf } from "./dogfood-receipt.ts";
 import * as Seal from "./dogfood-seal.ts";
+import {
+  parseDogfoodShard,
+  planDogfood,
+  SHARD_VARIABLE,
+} from "./dogfood-shard.ts";
 import * as Statements from "./dogfood-statements.ts";
 import { baseFile, git } from "./merge-base.ts";
 import { enforceLock } from "./workflow-lock.ts";
@@ -261,7 +267,8 @@ const kernelStage = (
   gitSha: C.GitSha,
   gitDirty: boolean,
   lean: C.Sha256Digest | undefined,
-  secret: string
+  secret: string,
+  modules: ReadonlyArray<string>
 ) =>
   Effect.gen(function* () {
     const found = Arr.sort(
@@ -278,7 +285,7 @@ const kernelStage = (
       `Lean modules not matching the kernel classification: ${Arr.join(drift, ", ")}`
     );
     const verified = yield* Effect.forEach(
-      Arr.sortWith(KERNEL_CLEAN, closureBytes, Order.flip(Order.Number)),
+      Arr.sortWith(modules, closureBytes, Order.flip(Order.Number)),
       (moduleName) =>
         Effect.gen(function* () {
           const cliFlags = ["verify", moduleName, "--json"];
@@ -371,7 +378,12 @@ const statementStage = (
     const toolchain = Str.trim(
       readFileSync(join(ROOT, "lean/lean-toolchain"), "utf8")
     );
-    const sources = { baseline, trusted, head, toolchain };
+    const verified = Arr.map(head, (receipt) => receipt.moduleName);
+    const elsewhere = Arr.filter(
+      KERNEL_CLEAN,
+      (moduleName) => !Arr.contains(verified, moduleName)
+    );
+    const sources = { baseline, trusted, head, toolchain, elsewhere };
     const measured = Statements.modulesToMeasure(sources);
     const reports = yield* measureStatements(measured);
     const pair = yield* orFail(
@@ -451,7 +463,26 @@ const prepareLake = (root: string) =>
     );
   });
 
-const lakeStage = Effect.gen(function* () {
+const dogfoodPlan = Effect.gen(function* () {
+  const declared = yield* Config.option(Config.String(SHARD_VARIABLE)).pipe(
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromEnv({ preserveEmptyStrings: true })
+    )
+  );
+  const shard = yield* orFail(
+    parseDogfoodShard(Option.getOrUndefined(declared))
+  );
+  const plans = yield* orFail(
+    planDogfood({ modules: KERNEL_CLEAN, total: shard.total })
+  );
+  const plan = plans[shard.index - 1];
+  return plan === undefined
+    ? yield* fail(`no dogfood shard ${String(shard.index)}`)
+    : { shard, plan };
+});
+
+const lakeFixture = Effect.gen(function* () {
   const root = yield* tempDir;
   yield* prepareLake(root);
   const verify = (
@@ -531,9 +562,15 @@ const lakeStage = Effect.gen(function* () {
   );
 }).pipe(Effect.scoped);
 
+const lakeStage = Effect.flatMap(dogfoodPlan, ({ plan }) =>
+  plan.lake ? lakeFixture : Effect.void
+);
+
 const mintStage = (kernel: ReadonlyArray<C.VerificationReceipt>) =>
   Effect.forEach(
-    MINT_BINDINGS,
+    Arr.filter(MINT_BINDINGS, ({ moduleName }) =>
+      Arr.some(kernel, (receipt) => receipt.moduleName === moduleName)
+    ),
     (binding) =>
       Effect.gen(function* () {
         const { moduleName } = binding;
@@ -588,6 +625,8 @@ const mintStage = (kernel: ReadonlyArray<C.VerificationReceipt>) =>
   );
 
 const program = Effect.gen(function* () {
+  const { plan, shard } = yield* dogfoodPlan;
+  const elsewhere = `checked by another of the ${String(shard.total)} shards`;
   const gitSha = Schema.decodeUnknownOption(C.GitSha)(
     git({ root: ROOT, args: ["rev-parse", "HEAD"] })
   );
@@ -602,7 +641,10 @@ const program = Effect.gen(function* () {
   const lean = leanBinaryDigest();
   const secret = Seal.newReceiptKey();
   const [receipts, seam] = yield* Effect.all(
-    [kernelStage(gitSha.value, gitDirty, lean, secret), seamStage],
+    [
+      kernelStage(gitSha.value, gitDirty, lean, secret, plan.modules),
+      plan.seam ? seamStage : Effect.undefined,
+    ],
     { concurrency: 2 }
   );
   const statements = yield* statementStage(receipts, secret);
@@ -611,7 +653,8 @@ const program = Effect.gen(function* () {
     lake: lakeStage,
   });
   yield* ensure(
-    mints.length === MINT_BINDINGS.length && mints.length > 0,
+    receipts.length === plan.modules.length &&
+      mints.length === plan.mints.length,
     "anti-theater mint coverage is incomplete"
   );
   const theorems = Arr.reduce(receipts, 0, (n, r) => n + r.theoremCount);
@@ -635,14 +678,16 @@ const program = Effect.gen(function* () {
     ),
   });
   const baselined = Arr.map(
-    seam.manifest.entries,
+    seam?.manifest.entries ?? [],
     (e) => `\`${e.file}\` (${Arr.join(e.codes, ", ")})`
   );
   const markdown = Arr.join(
     [
-      "### Proofseam Self-Check",
-      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
-      `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
+      `### Proofseam Self-Check${shard.total === 1 ? "" : ` (shard ${String(shard.index)}/${String(shard.total)})`}`,
+      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam?.mode ?? "seam scan elsewhere"}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(KERNEL_CLEAN.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
+      seam === undefined
+        ? `Seam scan: ${elsewhere}.`
+        : `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
       `Anti-theater receipts: ${Arr.join(
         Arr.map(
           mints,
@@ -652,7 +697,7 @@ const program = Effect.gen(function* () {
         "; "
       )}. The remaining ${String(receipts.length - mints.length)} modules have kernel receipts only.`,
       `Statement immutability: ${String(statements.theorems)} theorems match \`${Statements.STATEMENT_BASELINE_PATH}\` (${String(statements.measured)} modules re-elaborated). ${statements.based ? "No statement at the merge base is altered or dropped" : "The merge base has no baseline"}. Workflow lock: ${String(lock.checkedInvariants.length)} invariants hold.`,
-      `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`,
+      `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${plan.lake ? `${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required` : elsewhere}.`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0
           ? "none"

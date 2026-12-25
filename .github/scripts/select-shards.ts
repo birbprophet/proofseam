@@ -36,6 +36,7 @@ const BAD_GLOB = /[*?[\]{}!#]/u;
 
 export const FORMAL_SHARD_TARGET_SECONDS = 330;
 export const CORE_SHARD_COUNT = 5;
+export const DOGFOOD_SHARD_COUNT = 3;
 
 const SPLIT_SUFFIX = /-\d+(?=(?:-mbt|\.mbt|-mutants)\.test\.ts$)/u;
 const SUITE_START_SECONDS = 1;
@@ -973,7 +974,11 @@ export const selectPlan = (input: {
 };
 
 export interface SelectMatrixEntry {
-  readonly id: `formal-${number}` | "lean" | `core-${number}` | "dogfood";
+  readonly id:
+    | `formal-${number}`
+    | "lean"
+    | `core-${number}`
+    | `dogfood-${number}`;
   readonly formal: boolean;
   readonly formal_scoped?: boolean;
   readonly formal_slots?: string;
@@ -982,6 +987,7 @@ export interface SelectMatrixEntry {
   readonly core_mbt: boolean;
   readonly core_shard?: string;
   readonly dogfood: boolean;
+  readonly dogfood_shard?: string;
 }
 
 export interface SelectOutput {
@@ -1038,7 +1044,13 @@ export const buildSelectOutput = ({
         core_mbt,
         core_shard: `${index}/${CORE_SHARD_COUNT}`,
       });
-    matrix.push({ ...idle, id: "dogfood", dogfood: true });
+    for (let index = 1; index <= DOGFOOD_SHARD_COUNT; index += 1)
+      matrix.push({
+        ...idle,
+        id: `dogfood-${index}`,
+        dogfood: true,
+        dogfood_shard: `${index}/${DOGFOOD_SHARD_COUNT}`,
+      });
   }
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");

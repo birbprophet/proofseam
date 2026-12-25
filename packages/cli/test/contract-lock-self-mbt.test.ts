@@ -322,8 +322,13 @@ const EDITS = {
     breaks: ["missing-required-gate", "step:shards/Dogfood"],
   },
   skippedDogfood: {
-    find: "if: matrix.shard.dogfood == true\n        run",
-    replace: "if: matrix.shard.dogfood == 'never'\n        run",
+    find: "if: matrix.shard.dogfood == true\n        env",
+    replace: "if: matrix.shard.dogfood == 'never'\n        env",
+    breaks: ["step:shards/Dogfood"],
+  },
+  unshardedDogfood: {
+    find: "          DOGFOOD_SHARD: ${{ matrix.shard.dogfood_shard }}\n",
+    replace: "          DOGFOOD_SHARD: 1/3\n",
     breaks: ["step:shards/Dogfood"],
   },
   droppedGuard: {

@@ -312,7 +312,7 @@
     {
       "id": "step:shards/Dogfood",
       "category": "workflow",
-      "oracleDigest": "sha256:4a45b64e4ecb5d97acfe0d121e38654b2fd9db6e65f2cd5a255372d4a2d61208",
+      "oracleDigest": "sha256:83b345fa0de71f62eda1f3ca5ae8aaabb038c20769d4b063b7f823269bec8678",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Dogfood\" of job shards keeps its exact command, condition, and environment."
@@ -366,5 +366,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:f42daa122972689273fffd1d45f538f603bb49cbadbf74d7b12fe7cbecbca98e"
+  "manifestDigest": "sha256:a47819eefa331274071354b6e9cbb63020d1397c238355bdaf4674e19f442131"
 }
