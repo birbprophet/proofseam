@@ -1,7 +1,7 @@
 import { defineConfig } from "vite-plus";
 
 const warmSuites = [
-  "test/{contract,witness}/**/!(fault-strength-diff|shell-scan).mbt.test.ts",
+  "test/{contract,witness}/**/!(fault-strength-diff|shell-scan|witness-staging).mbt.test.ts",
   "test/{contract,witness}/**/*-mbt.test.ts",
 ];
 
