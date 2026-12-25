@@ -1518,6 +1518,11 @@ fn read_stream<R: BufRead>(
     }
 }
 
+#[inline]
+const fn is_json_whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
 fn handle_bytes<'a>(
     state: &mut StreamState<impl Store>,
     line_no: usize,
@@ -1526,7 +1531,7 @@ fn handle_bytes<'a>(
 ) -> Result<(), CheckError> {
     let line = std::str::from_utf8(bytes)
         .map_err(|_| CheckError::io(line_no, "stream did not contain valid UTF-8"))?
-        .trim();
+        .trim_matches(is_json_whitespace);
     if line.is_empty() {
         return Ok(());
     }
