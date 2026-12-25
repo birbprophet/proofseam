@@ -104,6 +104,16 @@ A contract lock stops a pull request from disabling CI gates. `proofseam lock` w
 - Without pins, the gate reads each locked `run:` command conservatively instead of running it. `runIncludes` must start an executed command and end at a word end, such as `vp exec toolchain guard`. Only a leading path, control keywords, assignments, and the plain wrappers listed in `trust.md` (such as `sudo` or `timeout 5`) may come before it, so text after `npx`, `echo`, or `set --` does not count. The exception is text that starts with `-`: it must be whole argument words of some external command, not a redirection target, and the gate does not check which command that is. It can refuse a working script, and it misses a redefined command, a called function or sourced file that exits, a changed `PATH`, and a runtime condition that never holds. Only a pin fixes the exact command.
 - `gate contract-lock` needs `--observed` for every invariant, including script entries, and requires each `sourcePath` to exist under `--cwd`.
 
+## `gate seam-manifest`
+
+A seam manifest lists each seam's guarantees, entrypoints, negative controls, and Rust/TypeScript parity streams. `proofseam gate seam-manifest INPUT --cwd DIR` refuses anything the base revision had and the head lost, controls that are not wired or not killed, and vectors that differ or fall below their floor.
+
+- Set `anchor` to the manifest from the merge base. Use `bootstrap` only when none exists yet. In CI, pass that manifest as `--base-manifest PATH`; without it, a pull request can choose its own anchor.
+- The gate runs nothing. Run the proofs, tests, and mutants first, then supply their outcomes and logs with the `manifestDigest` and `sourcesDigest` that the verdict prints.
+- Pin `statementHash` on theorems and `invariantDigest` on invariants. Without a pin, only the name is compared.
+- Test logs report with `proofseam-control ID killed` and `proofseam-parity STREAM N vectors M mismatches`.
+- A renamed or changed item needs a `replacements` entry with a reason. Treat one as a boundary change: stop and ask.
+
 ## `check` configuration
 
 `proofseam.json` selects what `check` runs. List Lake projects outside `lean/`, and ask for full crate realization, explicitly:

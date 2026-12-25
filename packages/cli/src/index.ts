@@ -170,7 +170,7 @@ Commands:
   trace-audit --manifest PATH [RECEIPT...]   trace seam receipt gate
   witness ...                                delegate to proofseam-witness
   verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
-  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop ...  validate a contract/boundary gate
+  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop|seam-manifest ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   lock [WORKFLOW]... [--check|--update] ...  write, update, or check a contract-lock manifest
   cache key|put|get|verify ...               Merkle content-hash receipt cache

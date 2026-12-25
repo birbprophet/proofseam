@@ -94,9 +94,15 @@ export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundar
 proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [--base-statements PATH] [--head-statements PATH] [--closure-digest HASH] [--patch-digest HASH] [--json]
 proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
 proofseam gate coverage-drop [INPUT] [--input PATH] [--json]
+proofseam gate seam-manifest [INPUT] [--input PATH] [--base-manifest PATH] [--cwd DIR] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
 code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
+seam-manifest takes a seam manifest, the base-revision manifest or a bootstrap reason, and execution evidence.
+It reads the named sources under DIR, refuses unwired entrypoints, controls, and parity streams, anything the base
+manifest had and the head lost, controls not killed, and Rust/TypeScript vectors that differ or fall below their floor.
+--base-manifest PATH refuses an input that anchors to any other manifest or to a bootstrap; use it in CI.
+It runs nothing itself: evidence is trusted as supplied, but only for the exact manifest and sources it names.
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
@@ -180,6 +186,7 @@ export const GateName = S.Literals([
   "immutability",
   "contract-lock",
   "coverage-drop",
+  "seam-manifest",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({

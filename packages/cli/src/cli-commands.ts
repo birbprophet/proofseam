@@ -18,6 +18,7 @@ import type { CacheReport } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
 import {
   type ContractLockSource,
+  evaluateSeamManifestOnDisk,
   executeContractLockGate,
   executeImmutabilityGate,
   type ImmutabilitySource,
@@ -573,6 +574,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   ]),
   "contract-lock": new Set(["manifest", "baseManifest", "observed", "cwd"]),
   "coverage-drop": new Set(),
+  "seam-manifest": new Set(["baseManifest", "cwd"]),
 };
 
 const findDisallowedGateOption = (
@@ -602,6 +604,12 @@ type GateMode =
       readonly knownViolations: string | undefined;
     }
   | { readonly gate: "coverage-drop"; readonly input: string | undefined }
+  | {
+      readonly gate: "seam-manifest";
+      readonly input: string | undefined;
+      readonly baseManifestPath: string | undefined;
+      readonly cwd: string;
+    }
   | { readonly gate: "immutability"; readonly source: ImmutabilitySource }
   | {
       readonly gate: "contract-lock";
@@ -673,6 +681,13 @@ const parseGateMode = (
         source: { _tag: "Manifest", ...files },
       };
     }
+    if (name === "seam-manifest")
+      return {
+        gate: name,
+        input,
+        baseManifestPath: g(cfg.baseManifest),
+        cwd: path.resolve(g(cfg.cwd) ?? "."),
+      };
     return name === "stateful-drift"
       ? { gate: name, input, knownViolations: g(cfg.knownViolations) }
       : { gate: name, input };
@@ -694,6 +709,14 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
     if (mode.gate === "coverage-drop") {
       const v = C.evaluateCoverageDropJson(raw.success);
       return yield* finishGate(gateRep(name, v.accepted, v));
+    }
+    if (mode.gate === "seam-manifest") {
+      const verdict = evaluateSeamManifestOnDisk({
+        cwd: mode.cwd,
+        baseManifestPath: mode.baseManifestPath,
+        raw: raw.success,
+      });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
     const json = Sh.decJson(raw.success);
     if (R.isFailure(json))
