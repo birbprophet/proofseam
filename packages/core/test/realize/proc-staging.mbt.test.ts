@@ -18,10 +18,12 @@ import {
   fillView,
   ProcExecError,
   type ProcInput,
+  relaunchUnstarted,
   runProcAsync,
   runProcSafe,
   stagePlan,
   stageProc,
+  UnstartedError,
 } from "../../src/realize/proc.ts";
 import { resolveExecutable } from "../../src/realize/rust-guard.ts";
 import { type PackedStage, resolveStagedExec } from "../../src/staged-exec.ts";
@@ -849,13 +851,14 @@ it.live(
                 sent === "nothing" ? "" : stage.bytes,
                 stage.data,
                 "",
+                "",
               ];
               const fds: Array<number> = [];
               const out = yield* Effect.sync(() => {
                 for (const [n, content] of contents.entries()) {
                   const file = path.join(root, `fd-${String(n)}`);
                   fs.writeFileSync(file, content);
-                  fds.push(fs.openSync(file, n === 2 ? "w" : "r"));
+                  fds.push(fs.openSync(file, n >= 2 ? "w" : "r"));
                 }
                 return spawnSync("/usr/bin/bwrap", [...stage.args], {
                   cwd,
@@ -881,6 +884,102 @@ it.live(
           ),
       });
       assert.strictEqual(verdict.runs, 2);
+    }),
+  60_000
+);
+
+const UNSTARTED = {
+  absent: { script: "#!/absent/interpreter\n", code: undefined },
+  forged: {
+    script: `#!/bin/sh
+echo ran >> ran
+echo "bwrap: Can't bind mount /oldroot/tmp/x on /newroot/tmp/x: No such file or directory" >&2
+exit 1
+`,
+    code: 1,
+  },
+} as const;
+
+it.live(
+  "launches again only a command that bwrap never started",
+  () =>
+    Effect.gen(function* () {
+      const relaunched = yield* exhaustive({
+        axes: {
+          lost: [0, 1, 2, 8, 9, 20] as const,
+          last: ["succeeds", "fails"] as const,
+        },
+        prop: ({ lost, last }) =>
+          Effect.gen(function* () {
+            let launches = 0;
+            const out = yield* Effect.result(
+              relaunchUnstarted(
+                Effect.suspend(
+                  (): Effect.Effect<number, ProcExecError | UnstartedError> => {
+                    launches += 1;
+                    if (launches <= lost)
+                      return Effect.fail(
+                        UnstartedError.make({ message: "vanished" })
+                      );
+                    return last === "succeeds"
+                      ? Effect.succeed(launches)
+                      : Effect.fail(ProcExecError.make({ message: "refused" }));
+                  }
+                )
+              )
+            );
+            assert.strictEqual(launches, Math.min(lost, 8) + 1);
+            if (lost <= 8 && last === "succeeds") {
+              assert.deepStrictEqual(out, Result.succeed(lost + 1));
+              return;
+            }
+            assert.isTrue(Result.isFailure(out));
+            if (Result.isSuccess(out)) return;
+            assert.instanceOf(out.failure, ProcExecError);
+            assert.strictEqual(
+              out.failure.message,
+              lost > 8 ? "vanished" : "refused"
+            );
+          }),
+      });
+      assert.strictEqual(relaunched.runs, 12);
+      const verdict = yield* exhaustive({
+        axes: { kind: ["absent", "forged"] as const, leg: LEGS },
+        prop: ({ kind, leg }) =>
+          withRoot((root) =>
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                const { script, code } = UNSTARTED[kind];
+                const cmd = path.join(root, "bin", "tool");
+                const cwd = path.join(root, "work");
+                fs.mkdirSync(cwd);
+                write(cmd, script);
+                const out = yield* Effect.result(
+                  runProcAsync({ cmd, args: [], cwd })
+                );
+                if (code === undefined || leg === "refused") {
+                  assert.isTrue(Result.isFailure(out));
+                  if (Result.isSuccess(out)) return;
+                  assert.instanceOf(out.failure, ProcExecError);
+                  assert.match(
+                    out.failure.message,
+                    leg === "staged"
+                      ? /failed to spawn: .*bwrap did not start it: bwrap: execvp/u
+                      : /failed to spawn: /u
+                  );
+                  return;
+                }
+                assert.strictEqual(settled(out).code, code);
+                assert.strictEqual(
+                  fs.readFileSync(path.join(cwd, "ran"), "utf8"),
+                  "ran\n"
+                );
+              })
+            )
+          ),
+      });
+      assert.strictEqual(verdict.runs, 2 * LEGS.length);
     }),
   60_000
 );

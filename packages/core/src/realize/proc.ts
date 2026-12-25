@@ -223,6 +223,14 @@ export class ProcExecError extends S.TaggedError<
   cause: S.optionalKey(S.Unknown),
 }) {}
 
+export class UnstartedError extends S.TaggedError<
+  UnstartedError,
+  { readonly brand: unique symbol }
+>()("UnstartedError", {
+  message: S.String,
+  cause: S.optionalKey(S.Unknown),
+}) {}
+
 export interface ProcInput {
   readonly cmd: string;
   readonly args: ReadonlyArray<string>;
@@ -286,6 +294,8 @@ const BWRAP = "/usr/bin/bwrap";
 const EXEC_FD = 3;
 const ARGS_FD = 4;
 const INFO_FD = 5;
+const STATUS_FD = 6;
+const RELAUNCH_LIMIT = 8;
 const FILL_POLL_MS = 2;
 const DIAGNOSTIC_LIMIT_MS = 1000;
 const STAGE_LIMIT_MS = 30_000;
@@ -360,6 +370,8 @@ export const stagePlan = ({
   return {
     setup: [
       "--die-with-parent",
+      "--json-status-fd",
+      String(STATUS_FD),
       ...(inTmp ? ["--perms", "1777", "--tmpfs", "/tmp"] : []),
       ...(sealed === undefined ? [] : ["--tmpfs", sealed]),
       ...A.flatten(kept),
@@ -453,6 +465,19 @@ export const fillView = (i: {
 const fmtStage = (cmd: string, err: PE.PlatformError): string =>
   `Command failed to spawn: ${cmd}: cannot start ${BWRAP} to stage it: ${err.cause instanceof Error ? err.cause.message : err.reason._tag}`;
 
+export const relaunchUnstarted = <A, R>(
+  launch: E.Effect<A, ProcExecError | UnstartedError, R>
+): E.Effect<A, ProcExecError, R> =>
+  launch.pipe(
+    E.retry({
+      times: RELAUNCH_LIMIT,
+      while: (e) => e._tag === "UnstartedError",
+    }),
+    E.catchTag("UnstartedError", (cause) =>
+      E.fail(ProcExecError.make({ message: cause.message, cause }))
+    )
+  );
+
 const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
   E.gen(function* () {
     const env = procEnv(i.envMode, i.env);
@@ -512,6 +537,7 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
                 ),
               },
               [`fd${ARGS_FD}`]: stageInput(call.data),
+              [`fd${STATUS_FD}`]: { type: "output" as const },
               ...(links.length === 0
                 ? {}
                 : { [`fd${INFO_FD}`]: { type: "output" as const } }),
@@ -530,7 +556,10 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
                 E.timeoutOption(DIAGNOSTIC_LIMIT_MS),
                 E.flatMap((text) =>
                   E.fail(
-                    ProcExecError.make({
+                    (e.cause === LOST_VIEW.gone
+                      ? UnstartedError
+                      : ProcExecError
+                    ).make({
                       message: `${e.message}: ${Str.trim(Option.getOrElse(text, () => ""))}`,
                       cause: e,
                     })
@@ -539,20 +568,31 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
               )
             )
           );
-    const [stdout, stderr, status] = yield* E.all(
+    const report =
+      call === undefined
+        ? E.undefined
+        : h
+            .getOutputFd(STATUS_FD)
+            .pipe(Stream.decodeText(), Stream.mkString, mapErr);
+    const [stdout, stderr, status, reported] = yield* E.all(
       [
         readStream(h.stdout, "stdout", i.cmd),
         readStream(h.stderr, "stderr", i.cmd).pipe(
           E.tap((text) => Def.succeed(printed, text))
         ),
         h.exitStatus.pipe(mapErr),
+        report,
         fill,
       ],
-      { concurrency: 4 }
+      { concurrency: 5 }
     );
     if (status._tag === "Signaled")
       return yield* ProcExecError.make({
         message: `Command terminated by signal ${status.signal}: ${i.cmd}`,
+      });
+    if (reported !== undefined && !Str.includes('"exit-code"')(reported))
+      return yield* UnstartedError.make({
+        message: `Command failed to spawn: ${i.cmd}: bwrap did not start it: ${Str.trim(stderr)}`,
       });
     return { code: Number(status.code), stdout, stderr };
   }).pipe(E.scoped);
@@ -577,7 +617,7 @@ export const runProcAsync = (
         )
       )
     );
-    return E.raceFirst(spawnProc(i, staged), expired).pipe(
+    return E.raceFirst(relaunchUnstarted(spawnProc(i, staged)), expired).pipe(
       E.provideContext(SPAWN_CTX),
       E.provideService(Clock.Clock, LIVE_CLOCK)
     );
