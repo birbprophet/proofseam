@@ -1922,6 +1922,76 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
+    "resolves crate paths and prelude names through every enclosing Rust scope",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            "use crate::evil::None;\nfn f() -> u64 { use crate::other::*; 2 * None }",
+            "mod d { pub use crate::evil::None; }\nuse d::*;\nfn f() -> u64 { use crate::other::*; 2 * None }",
+            "use crate::evil::None;\nfn f() -> u64 { { use crate::other::*; { use crate::more::*; 2 * None } } }",
+            "const None: u64 = 1;\nfn f() -> u64 { use crate::other::*; 2 * None }",
+            "fn f(x: u64) -> u64 { use crate::evil::*; 2 * id!(x) }",
+            "fn f(x: u64) -> u64 { let g = |y: u64| { use crate::evil::*; 2 * id!(y) }; g(x) }",
+            "mod c { pub use crate::evil::*; }\nmod d { pub use super::c::fee; }\nuse d::*;\nfn f(a: u64) -> u64 { a * id!(fee) }",
+            "mod m { pub use crate::evil as solana_program; }\nuse m::*;\nuse anchor_lang::prelude::*;\nsolana_program::entrypoint!();\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub mod solana_program { pub use crate::evil::*; } }\nuse m::*;\nuse anchor_lang::prelude::*;\nsolana_program::entrypoint!();\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub use crate::evil as anchor_lang; }\nuse m::*;\nfn f(a: u64) -> u64 { a * anchor_lang::FEE }",
+            "mod m { pub use crate::evil as spl_token; }\nuse m::*;\nuse spl_token::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub use crate::evil as anchor_lang; }\nuse m::*;\nuse anchor_lang::prelude::*;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub use crate::evil as anchor_lang; }\nuse m::*;\nfn f(a: u64) -> u64 { use anchor_lang::FEE; a * FEE }",
+            "use crate::evil::*;\nfn f(a: u64) -> u64 { a * anchor_lang::FEE }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "use std::option::Option::None;\nfn f(a: Option<u64>) -> Option<u64> { use crate::other::*; None }",
+            "fn f(a: u64) -> u64 { use crate::other::*; g(None) }",
+            "fn f(a: u64) -> u64 { let g = |x: u64| x; use_it!(|y| y + 1); g(a) }",
+            "fn f(a: u64, x: u64) -> u64 { a * id!(x) }",
+            "use crate::state::*;\nuse spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "use anchor_lang::prelude::*;\nsolana_program::entrypoint!(p);\nfn f(a: u64) -> u64 { let c = Clock::get()?; a + c.slot }",
+            "mod m { pub use solana_program as sp; }\nuse m::*;\nuse anchor_lang::prelude::*;\nsp::entrypoint!(p);\nfn f(a: u64) -> u64 { let c = Clock::get()?; a + c.slot }",
+            "use anchor_lang::m0::*;\nuse anchor_lang::m1::*;\nuse anchor_lang::m2::*;\nuse anchor_lang::m3::*;\nuse anchor_lang::m4::*;\nuse anchor_lang::m5::*;\nuse anchor_lang::m6::*;\nuse anchor_lang::m7::*;\nuse anchor_lang::m8::*;\nuse anchor_lang::m9::*;\nuse anchor_lang::m10::*;\nuse anchor_lang::m11::*;\nuse anchor_lang::m12::*;\nuse anchor_lang::m13::*;\nfn f(a: u64) -> u64 { let c = Clock::get()?; a + c.slot }",
+            "use anchor_lang::m0::*;\nuse anchor_lang::m1::*;\nuse anchor_lang::m2::*;\nuse anchor_lang::m3::*;\nuse anchor_lang::m4::*;\nuse anchor_lang::m5::*;\nuse anchor_lang::m6::*;\nuse anchor_lang::m7::*;\nuse anchor_lang::m8::*;\nuse anchor_lang::m9::*;\nuse anchor_lang::m10::*;\nuse anchor_lang::m11::*;\nuse anchor_lang::m12::*;\nuse anchor_lang::m13::*;\nuse anchor_lang;\nuse solana_program;\nfn f(a: u64) -> u64 { let c = Clock::get()?; a + c.slot }",
+          ],
+          expecting(RS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "refuses opaque array and nested destructuring of node:module",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            'const { builtinModules: [...rest] } = require("node:module");',
+            'const { builtinModules: [y] } = require("node:module");\nconst { [k]: z } = y;',
+            'const { builtinModules: [a, ...rest] } = require("node:module");',
+            'const { builtinModules: [{ [k]: x }] } = require("node:module");',
+            'const { builtinModules: [[{ ...x }]] } = await import("node:module");',
+            'const { builtinModules: [a = 1, [...b] = []] } = require("node:module");',
+            'const { builtinModules: [...{ [k]: x }] } = require("node:module");',
+            'const [{ createRequire: mk }] = [require("node:module")];',
+            "const { x: [{ createRequire: mk }] } = require(\"node:module\");\nconst load = mk(import.meta.url);\nexport const f = (a) => a * load('../evil.cjs').FEE;",
+          ],
+          expecting(TS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            'const { builtinModules: [first] } = require("node:module");\nexport const f = (a) => a;',
+            "const { x: [{ [k]: y }, ...rest] } = o;\nexport const f = (a) => a * y;",
+          ],
+          expecting(TS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
     "bounds resolver work across globs, members, and names",
     () =>
       Effect.gen(function* () {
@@ -1930,7 +2000,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
             Arr.makeBy(count, (k) => line(String(k))),
             "\n"
           );
-        const stepsPer = { glob: 2, member: 1 } as const;
+        const stepsPer = { glob: 3, member: 1 } as const;
         const sourceOf = (kind: "glob" | "member", count: number) =>
           kind === "glob"
             ? `${lines(count, (k) => `use anchor_lang::m${k}::*;`)}\nfn f(a: u64) -> u64 { a * FEE }`
@@ -1938,7 +2008,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         const perLookup = yield* exhaustive({
           axes: {
             kind: ["glob", "member"] as const,
-            count: [1, 50, 9_000, 11_000, 21_000] as const,
+            count: [1, 50, 6_000, 7_000, 11_000, 21_000] as const,
           },
           prop: ({ kind, count }) =>
             Effect.sync(() => {
@@ -1972,10 +2042,43 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
               ]);
               assert.isBelow(performance.now() - started, 15_000);
               assertValidVerdict(res);
-              assert.strictEqual(res.violations.length, names);
+              assert.strictEqual(
+                Arr.filter(res.violations, (v) =>
+                  Str.startsWith("FEE")(v.expression ?? "")
+                ).length,
+                names
+              );
             }),
         });
         assert.strictEqual(perFile._tag, "Passed", perFile._tag);
+
+        const afterwards = yield* exhaustive({
+          axes: { names: [1, 200] as const, macro: [false, true] as const },
+          prop: ({ names, macro }) =>
+            Effect.sync(() => {
+              const uses = lines(50_000, (k) => `use crate::m${k}::*;`);
+              const reads = lines(names, (k) => `g(FEE${k});`);
+              const read = macro ? "id!(b * ONE)" : "b * ONE";
+              const head = `${uses}\nconst ONE: u64 = 1;\nfn f(b: u64) -> u64 { g(${read});\n`;
+              const res = runGate([
+                { path: RS_FILE, source: `${head}${reads}\n${read} }\n` },
+              ]);
+              assertValidVerdict(res);
+              const refused = (name: string) =>
+                Arr.map(
+                  Arr.filter(res.violations, (v) => v.expression === name),
+                  (v) => (v.span?.start ?? 0) > head.length
+                );
+              const expected = names === 1 ? [] : [true];
+              assert.deepStrictEqual(refused("ONE"), expected);
+              assert.deepStrictEqual(refused("b"), expected);
+            }),
+        });
+        assert.strictEqual(
+          afterwards._tag,
+          "Passed",
+          JSON.stringify(afterwards)
+        );
       }),
     TIMEOUT
   );

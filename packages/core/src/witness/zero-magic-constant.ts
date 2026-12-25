@@ -953,6 +953,10 @@ const analyzeTsSource = (input: {
     if (t === "Identifier") return [[strProp(pat, "name") ?? "", role]];
     if (t === "AssignmentPattern") return patternRoles(pat["left"], role);
     if (t === "RestElement") return patternRoles(pat["argument"], role);
+    if (t === "ArrayPattern")
+      return A.flatMap(listProp(pat, "elements"), (element) =>
+        patternRoles(element, loaderMemberRole(role, "0"))
+      );
     return A.flatMap(listProp(pat, "properties"), (prop) => {
       if (!isRec(prop)) return [];
       if (prop["type"] === "RestElement") return patternRoles(prop, role);
@@ -1368,10 +1372,20 @@ const analyzeTsSource = (input: {
     ctxName: string | undefined
   ): void => {
     if (!isRec(pat) || role === undefined) return;
-    if (pat["type"] === "AssignmentPattern")
-      refuseOpaqueKeys(pat["left"], role, ctxName);
+    const t = strProp(pat, "type");
+    if (t === "AssignmentPattern") refuseOpaqueKeys(pat["left"], role, ctxName);
+    if (t === "RestElement") {
+      emitExternalLoad(pat, ctxName);
+      return;
+    }
+    for (const element of listProp(pat, "elements"))
+      refuseOpaqueKeys(element, loaderMemberRole(role, "0"), ctxName);
     for (const prop of listProp(pat, "properties")) {
       if (!isRec(prop)) continue;
+      if (prop["type"] === "RestElement") {
+        refuseOpaqueKeys(prop, role, ctxName);
+        continue;
+      }
       const key = tsPatternKey(prop);
       if (key === undefined) emitExternalLoad(prop, ctxName);
       refuseOpaqueKeys(prop["value"], loaderMemberRole(role, key), ctxName);
@@ -3597,6 +3611,7 @@ const analyzeRustSource = (input: {
               isUnboundRustItem(name) &&
               (!token ||
                 isRustConstantName(name) ||
+                scopes.get(name) !== undefined ||
                 names.isImported(name) ||
                 names.isReexported(name)));
           if (free && names.isExternalValue(path))

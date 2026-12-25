@@ -18130,7 +18130,7 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return !isUnclaimed && !isTrustedOrigin(origin);",
+          "find": "return !isAmbient && !isTrustedOrigin(origin);",
           "replace": "return false;"
         },
         {
@@ -18212,6 +18212,71 @@
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
           "find": "const MIN_CERTAINTY = 2;",
           "replace": "const MIN_CERTAINTY = 1;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return isUnclaimed(beyond, path) ? globbed : NAMED_UNKNOWN;",
+          "replace": "return globbed;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(RUST_STANDARD.has(origin.path[0] ?? \"\") ||\n",
+          "replace": "(false ||\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "                scopes.get(name) !== undefined ||\n",
+          "replace": "                false ||\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        isNamedUnknown(originOf([name]))",
+          "replace": "        false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    if (isFileSpent()) return EXHAUSTED;\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (!isFileSpent() && frames.has(name))",
+          "replace": "if (frames.has(name))"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        isSpent() ||\n        isNamed ||",
+          "replace": "        isNamed ||"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    for (const part of path) {\n      charge();\n",
+          "replace": "    for (const part of path) {\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "!isUpper(head) && !bound.has(head);",
+          "replace": "!isUpper(head);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "env === NO_ENV && path.length > 1 &&",
+          "replace": "path.length > 1 &&"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (t === \"ArrayPattern\")\n      return A.flatMap(listProp(pat, \"elements\"), (element) =>",
+          "replace": "if (false)\n      return A.flatMap(listProp(pat, \"elements\"), (element) =>"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "refuseOpaqueKeys(element, loaderMemberRole(role, \"0\"), ctxName);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      emitExternalLoad(pat, ctxName);\n      return;",
+          "replace": "      return;"
         }
       ]
     },

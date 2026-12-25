@@ -342,6 +342,9 @@ const MAX_HOPS = 32;
 const MAX_STEPS = 20_000;
 const MAX_FILE_STEPS = 2_000_000;
 
+const isNamedUnknown = (origin: Origin): boolean =>
+  origin.kind === "unknown" && origin.named === true;
+
 const isLocalType = (origin: Origin): boolean =>
   origin.kind === "local" || origin.kind === "generic";
 
@@ -450,6 +453,7 @@ export const collectRustNames = (input: {
   const members: Array<MemberSource> = [];
   const constGenerics = new Set<string>();
   const blocks = new Map<number, ModuleScope>();
+  const bound = new Set<string>();
   const localMacros = new Set<string>();
 
   const addImport = (
@@ -457,6 +461,7 @@ export const collectRustNames = (input: {
     name: string,
     path: Path | undefined
   ): void => {
+    bound.add(name);
     const prev = scope.imports.get(name);
     const same =
       !scope.imports.has(name) ||
@@ -548,6 +553,7 @@ export const collectRustNames = (input: {
       return;
     }
     if (node.type === "mod_item" && name !== undefined) {
+      bound.add(name);
       if (body === null) {
         scope.files.add(name);
         return;
@@ -610,10 +616,16 @@ export const collectRustNames = (input: {
   top.macros.push(...itemMacros(root.namedChildren));
   visitAll(root.namedChildren, top, false);
 
-  const isModuleTrusted = (path: Path): boolean =>
-    A.some(trustedModules(policy), (entry) =>
-      hasPrefix(path, Str.split("::")(entry))
-    );
+  const trustedPrefixes = new Set(trustedModules(policy));
+  const isModuleTrusted = (path: Path): boolean => {
+    let prefix = "";
+    for (const part of path) {
+      charge();
+      prefix = prefix === "" ? part : `${prefix}::${part}`;
+      if (trustedPrefixes.has(prefix)) return true;
+    }
+    return false;
+  };
 
   const makeContext = (scope: ModuleScope, env: Env): Context => ({
     ...env,
@@ -630,10 +642,14 @@ export const collectRustNames = (input: {
   };
 
   let fileSteps = 0;
-  const isSpent = (): boolean => {
+  const isFileSpent = (): boolean => fileSteps > MAX_FILE_STEPS;
+  const charge = (): void => {
     budget.steps += 1;
     fileSteps += 1;
-    budget.spent ||= budget.steps > MAX_STEPS || fileSteps > MAX_FILE_STEPS;
+    budget.spent ||= budget.steps > MAX_STEPS || isFileSpent();
+  };
+  const isSpent = (): boolean => {
+    charge();
     return budget.spent;
   };
 
@@ -758,10 +774,10 @@ export const collectRustNames = (input: {
     if (!INERT_ITEM_MACROS.has(name) || localMacros.has(name)) return true;
     const path = macro ?? [];
     const origin = walk(scope, path, NO_ENV, seen);
-    const isUnclaimed =
+    const isAmbient =
       origin.kind === "absent" ||
       (origin.kind === "path" && origin.path.length === 1);
-    return !isUnclaimed && !isTrustedOrigin(origin);
+    return !isAmbient && !isTrustedOrigin(origin);
   };
 
   const throughGlobs = (
@@ -782,6 +798,13 @@ export const collectRustNames = (input: {
     }
     return best;
   };
+
+  const isUnclaimed = (origin: Origin, path: Path): boolean =>
+    origin.kind === "absent" ||
+    (origin.kind === "unknown" && !isNamedUnknown(origin)) ||
+    (origin.kind === "path" &&
+      (RUST_STANDARD.has(origin.path[0] ?? "") ||
+        A.join(origin.path, "::") === A.join(path, "::")));
 
   const settleNamed = (origin: Origin): Origin =>
     origin.kind === "absent" || origin.kind === "unknown"
@@ -860,9 +883,15 @@ export const collectRustNames = (input: {
             seen
           )
         : extend({ kind: "local", scope, name: head }, rest, seen);
-    if (env !== undefined && path.length > 1 && isModuleTrusted(path))
-      return { kind: "path", path };
+    const isCratePath =
+      env === NO_ENV && path.length > 1 && !isUpper(head) && !bound.has(head);
+    if (isCratePath) return { kind: "path", path };
     const globbed = throughGlobs(scope, path, seen);
+    if (globbed.kind === "unknown" && globbed.named !== true) {
+      const beyond =
+        scope.outer === undefined ? ABSENT : walk(scope.outer, path, env, seen);
+      return isUnclaimed(beyond, path) ? globbed : NAMED_UNKNOWN;
+    }
     if (globbed.kind !== "absent") return globbed;
     if (scope.outer !== undefined) return walk(scope.outer, path, env, seen);
     if (env !== undefined) return { kind: "path", path };
@@ -872,6 +901,7 @@ export const collectRustNames = (input: {
   const originOf = (path: Path): Origin => {
     const current = context();
     const key = A.join(path, "::");
+    if (isFileSpent()) return EXHAUSTED;
     const cached = current.origins.get(key);
     if (cached !== undefined) return cached;
     startBudget();
@@ -883,7 +913,10 @@ export const collectRustNames = (input: {
 
   const isImported = (name: string): boolean => {
     let scope: ModuleScope | undefined = context().scope;
-    while (scope !== undefined && !scope.imports.has(name)) scope = scope.outer;
+    while (scope !== undefined && !scope.imports.has(name)) {
+      charge();
+      scope = scope.outer;
+    }
     return scope !== undefined;
   };
 
@@ -934,13 +967,14 @@ export const collectRustNames = (input: {
   const blockFrames = new Map<ModuleScope, number>();
   const blockFrame = (name: string): number | undefined => {
     const { scope: inner, frames } = context();
-    if (frames.has(name)) return frames.get(name);
+    if (!isFileSpent() && frames.has(name)) return frames.get(name);
     startBudget();
     let scope = inner;
     let frame: number | undefined;
     while (frame === undefined && scope.outer !== undefined) {
       const isNamed = scope.imports.has(name) || scope.declared.has(name);
       if (
+        isSpent() ||
         isNamed ||
         certainty(throughGlobs(scope, [name], new Set())) >= MIN_CERTAINTY
       )
@@ -1044,7 +1078,8 @@ export const collectRustNames = (input: {
     isReexported: (name) =>
       !isBare([name]) &&
       (originOf([name]).kind === "path" ||
-        originOf([name]).kind === "exhausted"),
+        originOf([name]).kind === "exhausted" ||
+        isNamedUnknown(originOf([name]))),
     hasUntrustedGlob,
   };
 };
