@@ -1614,16 +1614,29 @@ describe("seam manifest ratchet", () => {
               );
             const manifest = JSON.stringify(request.manifest);
             assert.isTrue(Result.isSuccess(C.decodeSeamManifestJson(manifest)));
-            assert.isTrue(
-              Result.isFailure(
-                C.decodeSeamManifestJson(
-                  swap(
-                    '"minVectors":1,',
-                    '"minVectors":1.00000000000000001,'
-                  )(manifest)
-                )
-              )
+            assert.deepStrictEqual(
+              C.decodeSeamManifestJson(
+                swap(
+                  '"minVectors":1,',
+                  '"minVectors":1.00000000000000001,'
+                )(manifest)
+              ),
+              Result.fail("JSON number is not exact: 1.00000000000000001")
             );
+            for (const [lexeme, reason] of [
+              ["9007199254740993", "is not exact: 9007199254740993"],
+              ["1.00000000000000001", "is not exact: 1.00000000000000001"],
+              ["1e-400", "is not exact: 1e-400"],
+              ["9007199254740992", "9007199254740992 does not survive"],
+              ["-0", "-0 does not survive"],
+            ] as const) {
+              const unsafe = C.decodeSeamRatchetRequestJson(
+                swap('"rust":{"out":0}', `"rust":{"out":${lexeme}}`)(json)
+              );
+              assert.isTrue(Result.isFailure(unsafe), lexeme);
+              if (Result.isFailure(unsafe))
+                assert.include(unsafe.failure, `JSON number ${reason}`);
+            }
             const broken = C.decodeSeamRatchetRequestJson(corrupt(json));
             assert.isTrue(
               Result.isFailure(broken),

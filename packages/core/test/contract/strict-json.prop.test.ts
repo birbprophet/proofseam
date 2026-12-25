@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
@@ -324,6 +325,241 @@ it.effect(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.sameMembers([...seen], [...REPO_YAML_MUTATIONS]);
+    }),
+  30_000
+);
+
+const TWO_53 = 2n ** 53n;
+const NESTINGS: ReadonlyArray<
+  readonly [prefix: string, suffix: string, wrap: (value: S.Json) => S.Json]
+> = [
+  ["", "", (value) => value],
+  ["[true,", "]", (value) => [true, value]],
+  ['{"7e999":', ',"k":"1e-400"}', (value) => ({ "7e999": value, k: "1e-400" })],
+  [' {"a":[{"b":', " }]}", (value) => ({ a: [{ b: value }] })],
+];
+
+const doubleOf = (high: number, low: number): number => {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setUint32(0, high);
+  view.setUint32(4, low);
+  return view.getFloat64(0);
+};
+
+it.effect(
+  "parseStrictJson keeps every lexeme a double preserves and refuses every lexeme a double collapses",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x0300_2001,
+        runs: 20,
+        gen: (t) => {
+          const sign = t.pick(["", "-"]) ?? "";
+          const safe =
+            1n +
+            (((BigInt(t.next()) << 32n) | BigInt(t.next())) % (TWO_53 - 1n));
+          const unsafe = TWO_53 + BigInt(t.int(0, 1_000_000));
+          const digits = t.int(1, 999_999_999);
+          const shift = t.int(1, 300);
+          const native = doubleOf(t.next(), t.next());
+          const small = native % 1;
+          const zeros = Str.repeat(t.int(18, 60))("0");
+          const underflow = t.int(400, 99_999);
+          const exact: ReadonlyArray<readonly [string, number]> = [
+            ["0", 0],
+            ["0.000e+5", 0],
+            [`0E-${String(underflow)}`, 0],
+            ["9007199254740991", Number.MAX_SAFE_INTEGER],
+            ["-9007199254740991.00", Number.MIN_SAFE_INTEGER],
+            ["0.1", 0.1],
+            ["5e-324", Number.MIN_VALUE],
+            [`${sign}${String(safe)}`, Number(`${sign}${String(safe)}`)],
+            [`${sign}${String(safe)}.0`, Number(`${sign}${String(safe)}`)],
+            [`${sign}${String(safe)}00E-2`, Number(`${sign}${String(safe)}`)],
+            [
+              `${sign}${String(digits)}e-${String(shift)}`,
+              Number(`${sign}${String(digits)}e-${String(shift)}`),
+            ],
+            [
+              `${sign}0.${Str.repeat(shift)("0")}${String(digits)}0`,
+              Number(`${sign}0.${Str.repeat(shift)("0")}${String(digits)}`),
+            ],
+            [`${String(digits)}e4`, digits * 10_000],
+            ...(Number.isFinite(small) && small !== 0
+              ? [[String(small), small] as const]
+              : []),
+          ];
+          const inexact = [
+            "9007199254740992",
+            "9007199254740993",
+            "-9007199254740992",
+            "9.007199254740993e15",
+            "1e21",
+            "1e308",
+            "255.00000000000000001",
+            "0.99999999999999999",
+            "0.1000000000000000055511151231257827",
+            "2e-324",
+            "1e-400",
+            "-1E-400",
+            "-0",
+            "-0.0",
+            "-0e7",
+            `${sign}${String(unsafe)}`,
+            `${sign}${String(unsafe)}.0`,
+            `${sign}${String(unsafe)}0e-1`,
+            `${sign}${String(digits)}.${zeros}1`,
+            `${sign}0.${String(digits)}${zeros}1`,
+            `${sign}${String(digits)}e-${String(underflow)}`,
+            `${sign}0.${Str.repeat(400)("0")}${String(digits)}`,
+          ];
+          const overflow = [
+            "1e309",
+            `${sign}${String(digits)}E+${String(underflow)}`,
+            `${sign}1${Str.repeat(309)("0")}.5`,
+          ];
+          return { exact, inexact, overflow };
+        },
+        prop: ({ exact, inexact, overflow }) =>
+          Effect.sync(() => {
+            for (const [prefix, suffix, wrap] of NESTINGS) {
+              const parsers = [
+                C.parseStrictJson,
+                (raw: string) =>
+                  C.parseStrictJsonWithLimit({ raw, maxDepth: 4 }),
+              ];
+              for (const parse of parsers) {
+                for (const [lexeme, value] of exact)
+                  assert.deepStrictEqual(
+                    parse(`${prefix}${lexeme}${suffix}`),
+                    Result.succeed(wrap(value)),
+                    lexeme
+                  );
+                for (const [code, lexemes] of [
+                  ["inexact-json-number", inexact],
+                  ["invalid-json", overflow],
+                ] as const)
+                  for (const lexeme of lexemes) {
+                    const refused = parse(`${prefix}${lexeme}${suffix}`);
+                    assert.isTrue(Result.isFailure(refused), lexeme);
+                    if (!Result.isFailure(refused)) continue;
+                    assert.strictEqual(refused.failure.code, code, lexeme);
+                    assert.strictEqual(
+                      refused.failure.offset,
+                      prefix.length + lexeme.length
+                    );
+                    assert.include(
+                      refused.failure.message,
+                      code === "invalid-json"
+                        ? "Non-finite JSON number"
+                        : `JSON number ${lexeme} `
+                    );
+                  }
+              }
+              for (const lexeme of inexact)
+                assert.deepStrictEqual(
+                  C.parseStrictJson(`${prefix}"${lexeme}"${suffix}`),
+                  Result.succeed(wrap(lexeme))
+                );
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+const failureOf = <A>(result: Result.Result<A, string>): string =>
+  Result.isFailure(result) ? result.failure : "";
+const receiptPair =
+  (
+    member:
+      | "baseReceiptJson"
+      | "headReceiptJson"
+      | "baseStatementsJson"
+      | "headStatementsJson"
+  ) =>
+  (raw: string): unknown =>
+    V.compareReceiptJsonPair({
+      baseReceiptJson: "[]",
+      headReceiptJson: "[]",
+      [member]: raw,
+    });
+
+const BOUNDARIES = {
+  abiSchemaDigest: C.evaluateAbiSchemaDigestJson,
+  conservationOutflow: C.evaluateConservationOutflowJson,
+  contractLock: C.evaluateContractLockJson,
+  contractLockManifest: (raw) =>
+    failureOf(C.decodeContractLockManifestJson(raw)),
+  coverageDrop: C.evaluateCoverageDropJson,
+  crossTargetDigestScan: C.evaluateCrossTargetDigestScanJson,
+  crossTargetOracle: C.evaluateCrossTargetOracleJson,
+  crossTargetTickDrilldown: C.evaluateCrossTargetTickDrilldownJson,
+  faultStrengthDiff: C.evaluateFaultStrengthDiffJson,
+  faultStrengthBase: (raw) =>
+    C.evaluateFaultStrengthDiffSpecsJson({
+      baseSpecsJson: raw,
+      headSpecsJson: "{}",
+    }),
+  lockPackageScript: (raw) =>
+    failureOf(C.lockPackageScript({ name: "probe", packageJson: raw })),
+  nonInterference: C.evaluateNonInterferenceSeamJson,
+  realEntrypointAudit: C.evaluateRealEntrypointAuditJson,
+  revertPersistence: C.evaluateRevertPersistenceSeamJson,
+  seamManifest: (raw) => failureOf(C.decodeSeamManifestJson(raw)),
+  seamRatchetRequest: (raw) => failureOf(C.decodeSeamRatchetRequestJson(raw)),
+  seekEquivalence: C.evaluateSeekEquivalenceJson,
+  solanaTxEnvelope: C.evaluateSolanaTxEnvelopeJson,
+  statementImmutability: V.evaluateStatementImmutabilityJson,
+  baseReceipt: receiptPair("baseReceiptJson"),
+  headReceipt: receiptPair("headReceiptJson"),
+  baseStatements: receiptPair("baseStatementsJson"),
+  headStatements: receiptPair("headStatementsJson"),
+  totality: C.evaluateTotalitySeamJson,
+} satisfies Readonly<Record<string, (raw: string) => unknown>>;
+
+it.effect(
+  "every strict JSON boundary refuses a number lexeme its verdict could not reproduce",
+  () =>
+    Effect.gen(function* () {
+      const names = Rec.keys(BOUNDARIES);
+      const verdict = yield* checkTape({
+        seed: 0x0300_2002,
+        runs: 6,
+        gen: (t) => ({
+          inexact: [
+            String(TWO_53 + 2n * BigInt(t.int(0, 1_000_000)) + 1n),
+            `${String(t.int(1, 255))}.${Str.repeat(20)("0")}1`,
+            `${String(t.int(1, 9))}e-${String(t.int(400, 9_999))}`,
+            "-0",
+          ],
+          exact: [
+            String(t.int(0, 1_000_000)),
+            `0.${String(t.int(1, 999))}`,
+            "9007199254740991",
+          ],
+        }),
+        prop: ({ inexact, exact }) =>
+          Effect.sync(() => {
+            for (const name of names) {
+              const observe = (lexeme: string): string =>
+                JSON.stringify(BOUNDARIES[name](`{"probe":[${lexeme}]}`));
+              for (const lexeme of inexact)
+                assert.match(
+                  observe(lexeme),
+                  new RegExp(
+                    `JSON number (?:is not exact: )?${Str.replaceAll(".", String.raw`\.`)(lexeme)}\\b`,
+                    "u"
+                  ),
+                  name
+                );
+              for (const lexeme of exact)
+                assert.notInclude(observe(lexeme), "JSON number", name);
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   30_000
 );

@@ -403,10 +403,11 @@ const inexactNumber = (raw: string): string | undefined => {
 
 const parseExactJson = (raw: string): Result.Result<S.Json, string> => {
   const parsed = parseStrictJson(raw);
-  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
+  if (Result.isFailure(parsed) && parsed.failure.code !== "inexact-json-number")
+    return Result.fail(parsed.failure.message);
   const inexact = inexactNumber(raw);
   return inexact === undefined
-    ? Result.succeed(parsed.success)
+    ? Result.mapError(parsed, (e) => e.message)
     : Result.fail(`JSON number is not exact: ${inexact}`);
 };
 

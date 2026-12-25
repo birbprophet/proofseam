@@ -12,6 +12,7 @@ export const StrictJsonErrorCode = S.Literals([
   "duplicate-json-key",
   "max-depth-exceeded",
   "ill-formed-string",
+  "inexact-json-number",
 ]);
 export type StrictJsonErrorCode = typeof StrictJsonErrorCode.Type;
 
@@ -50,6 +51,24 @@ const isWs = (code: number): boolean =>
 
 const codeAt = (raw: string, index: number): number =>
   Opt.getOrElse(Str.charCodeAt(index)(raw), () => -1);
+
+const decimalKey = (lexeme: string): string => {
+  const [mantissa, exponent = "0"] = Str.split(lexeme, /[eE]/u);
+  const [whole, fraction = ""] = Str.split(mantissa, ".");
+  const digits = Str.replace("-", "")(`${whole}${fraction}`);
+  let start = 0;
+  while (start < digits.length && digits[start] === "0") start += 1;
+  if (start === digits.length) return "0";
+  let end = digits.length;
+  while (digits[end - 1] === "0") end -= 1;
+  const scale = Number(exponent) - fraction.length + digits.length - end;
+  return `${Str.slice(start, end)(digits)}e${String(scale)}`;
+};
+
+const survivesDouble = (lexeme: string, num: number): boolean =>
+  !Object.is(num, -0) &&
+  (!Number.isInteger(num) || Number.isSafeInteger(num)) &&
+  decimalKey(lexeme) === decimalKey(String(num));
 
 const parseStrictJsonInternal = (
   raw: string,
@@ -152,9 +171,15 @@ const parseStrictJsonInternal = (
         return fail("invalid-json", "Expected digit in exponent");
       while (pos < len && isDigit(codeAt(raw, pos))) pos += 1;
     }
-    const num = Number(Str.slice(start, pos)(raw));
+    const lexeme = Str.slice(start, pos)(raw);
+    const num = Number(lexeme);
     if (!Number.isFinite(num))
       return fail("invalid-json", "Non-finite JSON number");
+    if (!survivesDouble(lexeme, num))
+      return fail(
+        "inexact-json-number",
+        `JSON number ${lexeme} does not survive IEEE-754 conversion; encode it as a string or IEEE-754 bits`
+      );
     return Result.succeed(num);
   };
 

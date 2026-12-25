@@ -4160,7 +4160,21 @@
     "packages/core/test/contract/strict-json.prop.test.ts": {
       "covers": [
         "packages/core/src/contract/strict-json.ts",
-        "packages/core/src/contract/workflow-yaml.ts"
+        "packages/core/src/contract/workflow-yaml.ts",
+        "packages/core/src/contract/abi-schema-digest.ts",
+        "packages/core/src/contract/conservation-outflow-seam.ts",
+        "packages/core/src/contract/coverage-drop.ts",
+        "packages/core/src/contract/cross-target-oracle.ts",
+        "packages/core/src/contract/real-entrypoint-audit.ts",
+        "packages/core/src/contract/revert-persistence-seam.ts",
+        "packages/core/src/contract/seek-equivalence.ts",
+        "packages/core/src/contract/solana-tx-envelope.ts",
+        "packages/core/src/contract/totality-seam.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/contract/lock-author.ts",
+        "packages/core/src/contract/contract-lock.ts",
+        "packages/core/src/contract/fault-strength-diff.ts",
+        "packages/core/src/contract/two-phase-oracle.ts"
       ],
       "breaks": [
         {
@@ -4232,6 +4246,156 @@
           "file": "packages/core/src/contract/workflow-yaml.ts",
           "find": "if (!raw.isWellFormed() || Str.includes(\"\\0\")(raw))",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "  !Object.is(num, -0) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "(!Number.isInteger(num) || Number.isSafeInteger(num))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "decimalKey(lexeme) === decimalKey(String(num))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (!survivesDouble(lexeme, num))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (!Number.isFinite(num))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "while (start < digits.length && digits[start] === \"0\") start += 1;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "if (start === digits.length) return \"0\";",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "while (digits[end - 1] === \"0\") end -= 1;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/strict-json.ts",
+          "find": "Number(exponent) - fraction.length",
+          "replace": "Number(exponent)"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "const parsed = parseStrictJson(raw);",
+          "replace": "const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "parseStrictJson(input.baseReceiptJson)",
+          "replace": "Result.succeed(JSON.parse(input.baseReceiptJson))"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "parseStrictJson(input.headReceiptJson)",
+          "replace": "Result.succeed(JSON.parse(input.headReceiptJson))"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "parseStrictJson(input.baseStatementsJson)",
+          "replace": "Result.succeed(JSON.parse(input.baseStatementsJson))"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "parseStrictJson(input.headStatementsJson)",
+          "replace": "Result.succeed(JSON.parse(input.headStatementsJson))"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "parseStrictJson(input.packageJson)",
+          "replace": "Result.succeed(JSON.parse(input.packageJson))"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "): Result.Result<ContractLockManifest, string> => {\n  const parsed = parseStrictJson(raw);",
+          "replace": "): Result.Result<ContractLockManifest, string> => {\n  const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock.ts",
+          "find": "export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {\n  const parsed = parseStrictJson(raw);",
+          "replace": "export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {\n  const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "): Result.Result<FaultStrengthSpecsManifest, string> => {\n  const parsed = parseStrictJson(raw);",
+          "replace": "): Result.Result<FaultStrengthSpecsManifest, string> => {\n  const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "export const evaluateFaultStrengthDiffJson = (\n  raw: string\n): FaultStrengthDiffVerdict => {\n  const parsed = parseStrictJson(raw);",
+          "replace": "export const evaluateFaultStrengthDiffJson = (\n  raw: string\n): FaultStrengthDiffVerdict => {\n  const parsed = Result.succeed(JSON.parse(raw));"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "export const evaluateCrossTargetDigestScanJson = (\n  rawJson: string\n): CrossTargetDigestScanVerdict => {\n  const parsed = parseStrictJson(rawJson);",
+          "replace": "export const evaluateCrossTargetDigestScanJson = (\n  rawJson: string\n): CrossTargetDigestScanVerdict => {\n  const parsed = Result.succeed(JSON.parse(rawJson));"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "export const evaluateCrossTargetTickDrilldownJson = (\n  rawJson: string\n): CrossTargetTickDrilldownVerdict => {\n  const parsed = parseStrictJson(rawJson);",
+          "replace": "export const evaluateCrossTargetTickDrilldownJson = (\n  rawJson: string\n): CrossTargetTickDrilldownVerdict => {\n  const parsed = Result.succeed(JSON.parse(rawJson));"
         }
       ]
     },
@@ -15975,6 +16139,11 @@
           "file": "packages/core/src/contract/non-interference-seam.ts",
           "find": "message === \"Non-finite JSON number\" ? Str.slice(0, offset)(raw) : \"\"",
           "replace": "Str.slice(0, offset)(raw)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "Str.slice(0, parsed.failure.offset)(raw)",
+          "replace": "\"\""
         }
       ]
     },
@@ -17010,6 +17179,16 @@
           "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
           "find": "continue debugger default",
           "replace": "continue default"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "Result.isFailure(parsed) && parsed.failure.code !== \"inexact-json-number\"",
+          "replace": "Result.isFailure(parsed)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "Result.mapError(parsed, (e) => e.message)",
+          "replace": "Result.succeed(Result.getOrElse(parsed, () => null))"
         }
       ],
       "timeoutSeconds": 60
