@@ -85,7 +85,9 @@ const languageOf = (file: string) => {
 export const scanProfile = (target: string) =>
   E.tryPromise({
     try: async () => {
-      const { classifyRustProfile } = await import("@proofseam/core/realize");
+      const { classifyRustProfile, prepareRustSyntax } =
+        await import("@proofseam/core/realize");
+      await E.runPromise(prepareRustSyntax());
       const diagnostics: Array<C.OutsideProfileDiagnostic> = [];
       const scan = (file: string): void => {
         const stat = fs.lstatSync(file);

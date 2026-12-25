@@ -814,7 +814,13 @@ const traceAuditCmd = (set: SetRes) =>
   );
 
 const CLI_CTX = E.runSync(
-  Layer.buildWithScope(NodeServices.layer, Scope.makeUnsafe())
+  E.cached(
+    E.uninterruptible(
+      E.suspend(() =>
+        Layer.buildWithScope(NodeServices.layer, Scope.makeUnsafe())
+      )
+    )
+  )
 );
 
 export const runCli = E.fn("Realize.runCli")(function* (
@@ -840,11 +846,12 @@ export const runCli = E.fn("Realize.runCli")(function* (
         else if (ev._tag === "Version") ver = ev.version;
       }),
   });
+  const context = yield* CLI_CTX;
   yield* Command.runWith(cmd, { version: "1.0.0", renderErrors: false })(
     av
   ).pipe(
     E.provideService(CliOutput.Presenter, presenter),
-    E.provideContext(CLI_CTX),
+    E.provideContext(context),
     E.mapError((e) =>
       CliError.isCliError(e) ? fail("usage", fmtCliErr(e)) : e
     )

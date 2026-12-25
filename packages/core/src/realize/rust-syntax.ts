@@ -3,8 +3,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as A from "effect/Array";
+import * as E from "effect/Effect";
 import { dual } from "effect/Function";
 import * as O from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as S from "effect/String";
 import { Language, type Node, Parser, type Tree } from "web-tree-sitter";
 
@@ -36,7 +39,9 @@ const embeddedAsset = (file: string): EmbeddedFile | undefined => {
   return undefined;
 };
 
-const loadWasm = async (pkg: string, file: string): Promise<Uint8Array> => {
+type LoadWasmAsset = (pkg: string, file: string) => Promise<Uint8Array>;
+
+const loadWasm: LoadWasmAsset = async (pkg, file) => {
   const embedded = embeddedAsset(file);
   if (embedded !== undefined)
     return new Uint8Array(await embedded.arrayBuffer());
@@ -48,17 +53,62 @@ const loadWasm = async (pkg: string, file: string): Promise<Uint8Array> => {
     cur = par;
   }
 };
-await Parser.init({
-  wasmBinary: await loadWasm("web-tree-sitter", "web-tree-sitter.wasm"),
-});
-const parser = new Parser();
-parser.setLanguage(
-  await Language.load(
-    await loadWasm("tree-sitter-rust", "tree-sitter-rust.wasm")
-  )
-);
+
+export class RustSyntaxUnavailable extends Schema.TaggedError<
+  RustSyntaxUnavailable,
+  { readonly brand: unique symbol }
+>()("RustSyntaxUnavailable", {
+  code: Schema.Literals(["unprepared", "load-failed"]),
+  message: Schema.String,
+}) {}
+
+const unavailable = (code: RustSyntaxUnavailable["code"], reason: string) =>
+  RustSyntaxUnavailable.make({
+    code,
+    message: `Rust parser unavailable: ${reason}`,
+  });
+
+let parser: Parser | undefined;
+let pending: Promise<void> | undefined;
+
+const isRuntimeReady = (): boolean =>
+  Result.isSuccess(
+    Result.try(() => {
+      new Parser().delete();
+    })
+  );
+
+const startParser = async (load: LoadWasmAsset): Promise<void> => {
+  const grammar = await load("tree-sitter-rust", "tree-sitter-rust.wasm");
+  const runtime = await load("web-tree-sitter", "web-tree-sitter.wasm");
+  if (!isRuntimeReady()) await Parser.init({ wasmBinary: runtime });
+  const started = new Parser();
+  started.setLanguage(await Language.load(grammar));
+  parser = started;
+};
+
+export const prepareRustSyntax = (
+  load: LoadWasmAsset = loadWasm
+): E.Effect<void, RustSyntaxUnavailable> =>
+  E.suspend(() =>
+    parser === undefined
+      ? E.tryPromise({
+          try: () =>
+            (pending ??= startParser(load).finally(() => {
+              pending = undefined;
+            })),
+          catch: (error) =>
+            unavailable(
+              "load-failed",
+              error instanceof Error ? error.message : String(error)
+            ),
+        })
+      : E.void
+  );
 
 const parseRust = (src: string): Tree => {
+  if (parser === undefined)
+    throw unavailable("unprepared", "run prepareRustSyntax first");
   const tree = parser.parse(src);
   if (!tree) throw new Error("Failed to parse Rust source");
   return tree;
@@ -109,11 +159,14 @@ export const withRustTree = <T>(i: {
   readonly fn: (tree: Tree) => T;
 }): T => {
   const tree = parseRawIdents(i.src);
-  try {
-    return i.fn(tree);
-  } finally {
-    tree.delete();
-  }
+  const outcome = Result.try(() => i.fn(tree));
+  tree.delete();
+  return Result.match(outcome, {
+    onFailure: (error) => {
+      throw error;
+    },
+    onSuccess: (value) => value,
+  });
 };
 
 const MASK = new Set([

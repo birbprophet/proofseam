@@ -9,6 +9,7 @@ import {
   kernelVectorFailure,
   kernelVectorModule,
   prepareCrateRealization,
+  prepareRustSyntax,
   renderAeneasLeanLiteral,
   runCrateRustRealization,
   type RustType,
@@ -22,6 +23,8 @@ import * as Str from "effect/String";
 
 import type { Tape } from "../tape-replay.ts";
 import { tinyRequest, tinyWorkspace } from "./tiny-crate.ts";
+
+await Effect.runPromise(prepareRustSyntax());
 
 const caseId = Schema.decodeSync(CaseId);
 const LEGACY_SPEC_HASH =

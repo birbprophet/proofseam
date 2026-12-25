@@ -20,11 +20,14 @@ import {
 import { elanBin, isolatedTempRoot } from "../../src/realize/rust-guard.ts";
 import {
   maskRustSource,
+  prepareRustSyntax,
   type RustNode,
   withRustTree,
 } from "../../src/realize/rust-syntax.ts";
 import { findAeneasTools } from "../../src/realize/rust-toolchain.ts";
 import { readBodies } from "./llbc.ts";
+
+await Effect.runPromise(prepareRustSyntax());
 
 const CRATE = "proofseam_kcheck_core";
 const CRATE_DIR = "rust/proofseam-kcheck-core";

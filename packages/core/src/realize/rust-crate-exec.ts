@@ -66,6 +66,7 @@ import {
 } from "./rust-diagnostics.ts";
 import { isolatedTempRoot, RUST_TOOLCHAIN_CHANNEL } from "./rust-guard.ts";
 import type { NoStdRustRealizationConfig } from "./rust-spec.ts";
+import { prepareRustSyntax } from "./rust-syntax.ts";
 import {
   type ProbedToolchain,
   probeToolchain,
@@ -838,23 +839,38 @@ export const runCrateRustRealization = (i: {
         })
       );
     }
-    const prep = prepareCrateRealization({
-      workspaceRoot: i.workspaceRoot,
-      request: i.request,
-    });
-    if (prep._tag === "Rejected") return E.succeed(prep);
-    const stage = mkdtempSync(join(isolatedTempRoot(), "proofseam-crate-"));
-    return executeStaged(prep.data, i.config, i.workspaceRoot, stage).pipe(
-      E.catchCause((c) => E.succeed(rej("validate", String(c)))),
-      E.ensuring(
-        E.sync(() =>
-          rmSync(stage, {
-            recursive: true,
-            force: true,
-            maxRetries: 5,
-            retryDelay: 25,
-          })
+    const realize = E.suspend(() => {
+      const prep = prepareCrateRealization({
+        workspaceRoot: i.workspaceRoot,
+        request: i.request,
+      });
+      if (prep._tag === "Rejected") return E.succeed(prep);
+      const stage = mkdtempSync(join(isolatedTempRoot(), "proofseam-crate-"));
+      return executeStaged(prep.data, i.config, i.workspaceRoot, stage).pipe(
+        E.catchCause((c) => E.succeed(rej("validate", String(c)))),
+        E.ensuring(
+          E.sync(() =>
+            rmSync(stage, {
+              recursive: true,
+              force: true,
+              maxRetries: 5,
+              retryDelay: 25,
+            })
+          )
         )
-      )
+      );
+    });
+    return prepareRustSyntax().pipe(
+      E.matchEffect({
+        onFailure: ({ message }) =>
+          E.succeed(
+            rej("toolchain", message, {
+              diagnostics: [
+                codeDiag({ code: "CRATE_TOOLCHAIN_UNAVAILABLE", message }),
+              ],
+            })
+          ),
+        onSuccess: () => realize,
+      })
     );
   });
