@@ -430,7 +430,8 @@ export const storeTarget = (callee: AstNode): string | undefined => {
     : undefined;
 };
 
-const OWNERS = /^(?:ObjectExpression|Class(?:Declaration|Expression|Body))$/u;
+const OWNERS =
+  /^(?:Object(?:Expression|Property)|Class(?:Declaration|Expression|Body|(?:Private|Accessor)?Property))$/u;
 
 const buildScopes = (program: AstNode): ReadonlyMap<AstNode, Scope> => {
   const scopes = new Map<AstNode, Scope>();
@@ -485,13 +486,7 @@ const buildScopes = (program: AstNode): ReadonlyMap<AstNode, Scope> => {
       const body = child("body")(node);
       if (body !== undefined) bodies.set(body, scope);
       if (node.type !== "ArrowFunctionExpression")
-        scope.names.set(
-          SELF,
-          (node.type.endsWith("Method") ? owner : undefined) ?? {
-            imported: undefined,
-            values: [],
-          }
-        );
+        scope.names.set(SELF, owner ?? { imported: undefined, values: [] });
       const id = child("id")(node);
       if (node.type === "FunctionExpression" && id !== undefined)
         bind(scope, text("name")(id), { node, scope: outer });

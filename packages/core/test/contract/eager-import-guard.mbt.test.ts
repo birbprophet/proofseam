@@ -138,6 +138,10 @@ const EAGER = {
     "class B { static r() { @; } } class X extends B { static { super.r(); } }",
   inheritedOwn:
     "class B { static r() { @; } } class X extends B { static { this.r(); } }",
+  fieldOwn:
+    "class X { static b = () => () => @; static a = function () { this.b()(); }; static { this.a(); } }",
+  curriedValue:
+    "const o = { a: function () { this.b()(); }, b: () => () => @ }; o.a();",
   curriedMethod: "const o = { a() { this.b()(); }, b: () => () => @ }; o.a();",
   thrown: "try { throw () => @; } catch (e) { e(); }",
   looped: "for (const f of [() => @]) f();",

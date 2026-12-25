@@ -19210,8 +19210,8 @@
         },
         {
           "file": "packages/core/scripts/eager-import-guard/syntax.ts",
-          "find": "node.type.endsWith(\"Method\") ? owner : undefined",
-          "replace": "undefined"
+          "find": "owner ?? { imported: undefined, values: [] }",
+          "replace": "{ imported: undefined, values: [] }"
         },
         {
           "file": "packages/core/scripts/eager-import-guard/syntax.ts",
