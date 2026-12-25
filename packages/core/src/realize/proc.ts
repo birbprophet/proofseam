@@ -432,10 +432,18 @@ const ChildInfo = S.Struct({
 const ExitInfo = S.Struct({
   "exit-code": S.Int.check(S.isBetween({ minimum: 0, maximum: 255 })),
 });
+const RECORD_VALUE = /:\s*(?<value>[^\s,}]*)/gu;
+const EXACT_NATURAL = /^(?:0|[1-9][0-9]*)$/u;
 const readRecord = <A, I>(schema: S.Codec<A, I>, text: string) =>
-  R.flatMap(
-    R.mapError(parseStrictJson(text), (e) => `invalid JSON: ${e.message}`),
-    S.decodeUnknownResult(schema, { onExcessProperty: "error" })
+  R.mapError(parseStrictJson(text), (e) => `invalid JSON: ${e.message}`).pipe(
+    R.flatMap(S.decodeUnknownResult(schema, { onExcessProperty: "error" })),
+    R.filterOrFail(
+      () =>
+        A.every(A.fromIterable(Str.matchAll(RECORD_VALUE)(text)), (found) =>
+          EXACT_NATURAL.test(found.groups?.["value"] ?? "")
+        ),
+      () => "a value is not an exact natural number"
+    )
   );
 type BwrapStatus =
   | "silent"

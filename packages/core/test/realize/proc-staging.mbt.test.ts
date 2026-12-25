@@ -1029,6 +1029,33 @@ const FIELD_KEYS = [
   "unknown",
 ] as const satisfies ReadonlyArray<keyof typeof FIELDS>;
 
+const LEXEMES = {
+  "0": 0,
+  "1": 1,
+  "255": 255,
+  "256": 256,
+  "9007199254740991": 9007199254740991,
+  "9007199254740992": undefined,
+  "9007199254740993": undefined,
+  "1e-400": undefined,
+  "1E-400": undefined,
+  "255.00000000000000001": undefined,
+  "0.99999999999999999": undefined,
+  "0.0": undefined,
+  "7.0": undefined,
+  "1e0": undefined,
+  "1e+0": undefined,
+  "10e-1": undefined,
+  "-0": undefined,
+  "-0.0": undefined,
+  "-1": undefined,
+  "+1": undefined,
+  "01": undefined,
+  '"1"': undefined,
+  "[1]": undefined,
+  null: undefined,
+} as const;
+
 const spawnedWith = <A, E>(
   use: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
   script: (launch: number) => string | undefined
@@ -1107,6 +1134,14 @@ const SHIMS = {
     script: rewritten(`echo '{ "exit-code": }' >&6`),
     again: false,
   },
+  "reports an underflowed exit": {
+    script: `printf '{"child-pid":7}\\n{"exit-code":1e-400}\\n' >&6; exit 0`,
+    again: false,
+  },
+  "underflows the exit": {
+    script: rewritten(`echo '{"exit-code":1e-400}' >&6`),
+    again: false,
+  },
   "repeats the exit": {
     script: rewritten(`echo '{ "exit-code": 1, "exit-code": 0 }' >&6`),
     again: false,
@@ -1127,6 +1162,8 @@ const SHIM_KEYS = [
   "loses the exit",
   "truncates the exit",
   "garbles the exit",
+  "reports an underflowed exit",
+  "underflows the exit",
   "repeats the exit",
   "misreports the exit",
 ] as const satisfies ReadonlyArray<keyof typeof SHIMS>;
@@ -1165,6 +1202,34 @@ it.live(
           }),
       });
       assert.strictEqual(fields.runs, FIELD_KEYS.length ** 2 * 2);
+      const numbers = yield* exhaustive({
+        axes: {
+          lexeme: Rec.keys(LEXEMES),
+          field: ["child-pid", "mnt-namespace", "exit-code"] as const,
+          gap: ["", " "] as const,
+        },
+        prop: ({ lexeme, field, gap }) =>
+          Effect.sync(() => {
+            const value = LEXEMES[lexeme];
+            const record = `"${field}"${gap}:${gap}${lexeme}${gap}}\n`;
+            const texts = {
+              "child-pid": `{${record}`,
+              "mnt-namespace": `{"child-pid":7,${record}`,
+              "exit-code": `{"child-pid":7}\n{${record}`,
+            };
+            const fits =
+              value !== undefined &&
+              (field !== "child-pid" || value >= 1) &&
+              (field !== "exit-code" || value <= 255);
+            const read =
+              field === "exit-code" ? { code: value ?? -1 } : "forked";
+            assert.deepStrictEqual(
+              readStatus(texts[field]),
+              fits ? read : "malformed"
+            );
+          }),
+      });
+      assert.strictEqual(numbers.runs, Rec.keys(LEXEMES).length * 6);
       const verdict = yield* exhaustive({
         axes: { shim: SHIM_KEYS, siblings: [2, 3500] as const },
         prop: ({ shim, siblings }) =>
