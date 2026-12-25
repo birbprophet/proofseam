@@ -1,10 +1,11 @@
 import { assert, it as vitest } from "@effect/vitest";
 import { exhaustive as reference } from "@milkenjoyer/formal/mbt";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import { exhaustive } from "../exhaustive.ts";
-import { casesOf, it, splitSuite } from "../split-suite.ts";
+import { casesOf, it, selectSplit } from "../split-suite.ts";
 
 const SIZE = 5;
 const AT = [0, 1, 2, 3, 4] as const;
@@ -54,41 +55,175 @@ vitest.effect(
     })
 );
 
-const NAMES = ["first", "second"] as const;
+const REGISTRARS = [it.effect, it.live] as const;
+const offer = (name: string): void => {
+  REGISTRARS[name.length % 2]?.(name, () => Effect.void);
+};
+const REQUESTS = {
+  complete: {
+    tests: ["one", "two"],
+    cases: ["alpha"],
+    load: () => {
+      offer("two");
+      offer("one");
+      offer("three");
+      casesOf(["alpha", "beta"]);
+    },
+    outcome: "one two",
+  },
+  "loading fails": {
+    tests: ["one"],
+    cases: ["alpha"],
+    load: () => {
+      offer("one");
+      casesOf(["alpha"]);
+      throw new Error("the suite did not load");
+    },
+    outcome: "the suite did not load",
+  },
+  "absent test": {
+    tests: ["one"],
+    cases: undefined,
+    load: () => {
+      offer("two");
+    },
+    outcome: "the suite has no test: one",
+  },
+  "absent case": {
+    tests: ["one"],
+    cases: ["alpha"],
+    load: () => {
+      offer("one");
+    },
+    outcome: "the suite has no case: alpha",
+  },
+  "no case kept": {
+    tests: ["one"],
+    cases: ["alpha"],
+    load: () => {
+      casesOf(["beta"]);
+    },
+    outcome: "the split keeps no case",
+  },
+  "test registered twice": {
+    tests: ["one"],
+    cases: undefined,
+    load: () => {
+      offer("one");
+      offer("one");
+    },
+    outcome: "two tests are named: one",
+  },
+  "test asked twice": {
+    tests: ["one", "one"],
+    cases: undefined,
+    load: () => {
+      offer("one");
+    },
+    outcome: "the split asks for a test twice",
+  },
+  "case asked twice": {
+    tests: ["one"],
+    cases: ["alpha", "alpha"],
+    load: () => {
+      offer("one");
+      casesOf(["alpha"]);
+    },
+    outcome: "the split asks for a case twice",
+  },
+  "no test asked": {
+    tests: [],
+    cases: undefined,
+    load: () => {
+      offer("one");
+    },
+    outcome: "the split asks for no test",
+  },
+  "no case asked": {
+    tests: ["one"],
+    cases: [],
+    load: () => {
+      offer("one");
+    },
+    outcome: "the split asks for no case",
+  },
+  nested: {
+    tests: ["one"],
+    cases: undefined,
+    load: () => selectSplit({ tests: ["two"], suite: () => Promise.resolve() }),
+    outcome: "another split is loading",
+  },
+} as const;
+const REQUEST_KEYS = [
+  "complete",
+  "loading fails",
+  "absent test",
+  "absent case",
+  "no case kept",
+  "test registered twice",
+  "test asked twice",
+  "case asked twice",
+  "no test asked",
+  "no case asked",
+  "nested",
+] as const satisfies ReadonlyArray<keyof typeof REQUESTS>;
+type Names = readonly [string, ...ReadonlyArray<string>];
+const isNames = (_names: ReadonlyArray<string>): _names is Names => true;
+
+const outcomeOf = (key: (typeof REQUEST_KEYS)[number]) =>
+  Effect.gen(function* () {
+    const {
+      tests,
+      cases,
+      load,
+    }: {
+      readonly tests: ReadonlyArray<string>;
+      readonly cases: ReadonlyArray<string> | undefined;
+      readonly load: () => unknown;
+    } = REQUESTS[key];
+    const selected = yield* Effect.result(
+      Effect.tryPromise({
+        try: () =>
+          selectSplit({
+            ...(isNames(tests) ? { tests } : {}),
+            ...(cases !== undefined && isNames(cases) ? { cases } : {}),
+            suite: async () => {
+              await Promise.resolve();
+              await load();
+            },
+          }),
+        catch: (error) =>
+          error instanceof Error ? error.message : String(error),
+      })
+    );
+    return Result.isFailure(selected)
+      ? selected.failure
+      : Arr.join(
+          Arr.map(selected.success, ({ name }) => name),
+          " "
+        );
+  });
+
 vitest.effect(
-  "a split refuses a name its suite does not have, or has twice",
+  "a split selects or refuses the same way whatever the split before it did",
   () =>
     Effect.gen(function* () {
       const verdict = yield* reference({
-        axes: { fault: ["test", "case", "nothing kept", "twice"] as const },
-        prop: ({ fault }) =>
+        axes: { before: REQUEST_KEYS, after: REQUEST_KEYS },
+        prop: ({ before, after }) =>
           Effect.gen(function* () {
-            const outcome = yield* Effect.result(
-              Effect.tryPromise({
-                try: () =>
-                  splitSuite({
-                    tests: [`absent ${fault}`],
-                    ...(fault === "test" || fault === "twice"
-                      ? {}
-                      : { cases: ["absent case"] }),
-                    suite: () => {
-                      if (fault === "nothing kept") casesOf(NAMES);
-                      for (let i = 0; i < (fault === "twice" ? 2 : 0); i += 1)
-                        it.effect("repeated", () => Effect.void);
-                      return Promise.resolve();
-                    },
-                  }),
-                catch: String,
-              })
+            assert.strictEqual(
+              yield* outcomeOf(before),
+              REQUESTS[before].outcome
             );
-            assert.include(
-              Result.isFailure(outcome) ? outcome.failure : "accepted",
-              {
-                test: "the suite has no test: absent test",
-                case: "the suite has no case: absent case",
-                "nothing kept": "the split keeps no case",
-                twice: "two tests are named: repeated",
-              }[fault]
+            assert.deepStrictEqual(casesOf(["alpha", "beta"]), [
+              "alpha",
+              "beta",
+            ]);
+            assert.strictEqual(
+              yield* outcomeOf(after),
+              REQUESTS[after].outcome,
+              `${after} after ${before}`
             );
           }),
       });

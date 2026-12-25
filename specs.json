@@ -15273,8 +15273,8 @@
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
-          "find": "          [...before],\n",
-          "replace": ""
+          "find": "env, steps, [...before]",
+          "replace": "env, steps"
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
@@ -15285,6 +15285,81 @@
           "file": "packages/core/test/verifier/lean-services.ts",
           "find": "SCRATCH.includes(name) && isEmptyDir(value)",
           "replace": "isEmptyDir(value)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "  return [digest];\n",
+          "replace": "  return Arr.map([info.size, info.mtimeNs, info.ino], String);\n"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "info.mtimeNs, info.ctimeNs],",
+          "replace": "info.mtimeNs],"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "fs.readdirSync(dir, { recursive: true, withFileTypes: true }),",
+          "replace": "fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory()),"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": ": `file ${mode} ${sha256(",
+          "replace": ": `file ${sha256("
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (!Str.endsWith(`-${sha256(bytes)}`)(hit))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW",
+          "replace": "fs.constants.O_RDONLY"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (key !== expected.key)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (entries.length === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "      path.isAbsolute(name) ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "      path.normalize(name) !== name ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "      Str.split(\"/\")(name)[0] === \"..\"\n",
+          "replace": "      false\n"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (expected.before.has(name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (seen.has(name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (!seen.has(name))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "bytes?.includes(cwd) === true",
+          "replace": "false"
         }
       ]
     },
@@ -17386,6 +17461,41 @@
           "file": "packages/core/test/split-suite.ts",
           "find": "if (!Arr.isReadonlyArrayNonEmpty(kept))",
           "replace": "if (kept === undefined)"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "  } finally {\n    current = undefined;\n  }",
+          "replace": "  } finally {\n    void current;\n  }"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "  } finally {\n    current = undefined;\n  }",
+          "replace": "  } finally {\n    selection.registered.size;\n  }\n  current = undefined;"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "    registered: new Map(),",
+          "replace": "    registered: ((globalThis as { r?: Map<string, Register> }).r ??= new Map<string, Register>()),"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "    offered: new Set(),",
+          "replace": "    offered: ((globalThis as { o?: Set<string> }).o ??= new Set<string>()),"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "if (names.length === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "if (new Set(names).size !== names.length)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/split-suite.ts",
+          "find": "if (current !== undefined)",
+          "replace": "if (false)"
         }
       ]
     }

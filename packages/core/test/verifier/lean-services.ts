@@ -21,7 +21,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-const COPY = "/usr/bin/cp";
+const DONE = "/usr/bin/true";
 const REUSE_MS = 6 * 60 * 60 * 1000;
 const EXPIRE_MS = 2 * REUSE_MS;
 const CLAIM_MS = 15_000;
@@ -31,11 +31,23 @@ const sha256 = (bytes: string | Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 const SELF = sha256(fs.readFileSync(fileURLToPath(import.meta.url)));
 
+const contents = new Map<string, string>();
 const identityOf = (file: string): ReadonlyArray<string> => {
   const info = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
-  return info === undefined
-    ? []
-    : Arr.map([info.size, info.mtimeNs, info.ino], String);
+  if (info === undefined) return [];
+  const seen = Arr.join(
+    [
+      file,
+      ...Arr.map(
+        [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs],
+        String
+      ),
+    ],
+    "\0"
+  );
+  const digest = contents.get(seen) ?? sha256(fs.readFileSync(file));
+  contents.set(seen, digest);
+  return [digest];
 };
 const toolIdentity = (command: string) => {
   const real = fs.realpathSync(command);
@@ -170,6 +182,28 @@ const stored = (dir: string, key: string, now: number): string | undefined => {
     : undefined;
 };
 
+interface Verified {
+  readonly bytes: Uint8Array;
+  readonly mode: number;
+}
+export const readVerified = (hit: string): Verified => {
+  const fd = fs.openSync(hit, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const { mode } = fs.fstatSync(fd);
+    const bytes = fs.readFileSync(fd);
+    if (!Str.endsWith(`-${sha256(bytes)}`)(hit))
+      throw new Error(`stored output changed after it was checked: ${hit}`);
+    return { bytes, mode: mode & 0o777 };
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+const restore = (hit: string, output: string): void => {
+  const { bytes, mode } = readVerified(hit);
+  fs.writeFileSync(output, bytes);
+  fs.chmodSync(output, mode);
+};
+
 const claim = (lock: string, now: number): boolean => {
   if (isOlder(lock, CLAIM_MS, now))
     fs.rmSync(lock, { force: true, recursive: true });
@@ -261,11 +295,12 @@ export const reusingCompiles = (dir: string) =>
                     ),
                   })
                 )
-              : real.spawn(
-                  ChildProcess.make(COPY, [hit, compile.output], {
-                    ...command.options,
-                  })
-                )
+              : Effect.suspend(() => {
+                  restore(hit, compile.output);
+                  return real.spawn(
+                    ChildProcess.make(DONE, [], { ...command.options })
+                  );
+                })
           );
         })
       )
@@ -291,7 +326,7 @@ export const reusingCompile = <A, E, R>({
         hit === undefined
           ? Effect.asVoid(Effect.tap(run, () => storing(COMPILES, compile)))
           : Effect.sync(() => {
-              fs.copyFileSync(hit, compile.output);
+              restore(hit, compile.output);
             })
       )
     );
@@ -303,22 +338,35 @@ export const layer = Layer.provideMerge(
 );
 
 const exec = promisify(execFile);
-const Archive = Schema.fromJsonString(
-  Schema.Array(Schema.Tuple([Schema.String, Schema.String]))
-);
+export const Archive = Schema.Struct({
+  key: Schema.String,
+  entries: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      mode: Schema.Int,
+      body: Schema.NullOr(Schema.String),
+    })
+  ),
+});
+export type Archive = typeof Archive.Type;
+type Workspace = ReadonlyMap<string, string>;
 
-const digestsIn = (dir: string): ReadonlyMap<string, string> =>
+const workspaceOf = (dir: string): Workspace =>
   new Map(
     Arr.sortWith(
-      Arr.flatMap(
+      Arr.map(
         fs.readdirSync(dir, { recursive: true, withFileTypes: true }),
         (entry) => {
-          if (entry.isDirectory()) return [];
           const file = path.join(entry.parentPath, entry.name);
-          if (!entry.isFile()) throw new Error(`not a regular file: ${file}`);
+          if (!entry.isDirectory() && !entry.isFile())
+            throw new Error(`not a regular file: ${file}`);
+          const mode = String(fs.lstatSync(file).mode & 0o777);
           return [
-            [path.relative(dir, file), sha256(fs.readFileSync(file))] as const,
-          ];
+            path.relative(dir, file),
+            entry.isDirectory()
+              ? `directory ${mode}`
+              : `file ${mode} ${sha256(fs.readFileSync(file))}`,
+          ] as const;
         }
       ),
       ([name]) => name,
@@ -326,38 +374,94 @@ const digestsIn = (dir: string): ReadonlyMap<string, string> =>
     )
   );
 
-const unpack = (hit: string, cwd: string): void => {
-  const files = Schema.decodeSync(Archive)(fs.readFileSync(hit, "utf8"));
-  for (const [name, body] of files) {
+const outputsOf = (
+  steps: ReadonlyArray<ReadonlyArray<string>>
+): ReadonlyArray<string> =>
+  Arr.flatMap(steps, (step) =>
+    Arr.flatMap(step, (word, at) =>
+      step[at - 1] === "-o" ? [path.normalize(word)] : []
+    )
+  );
+
+interface Expected {
+  readonly key: string;
+  readonly before: Workspace;
+  readonly outputs: ReadonlyArray<string>;
+}
+
+const checkArchive = ({
+  archive: { key, entries },
+  expected,
+}: {
+  readonly archive: Archive;
+  readonly expected: Expected;
+}): void => {
+  const refuse = (why: string) => {
+    throw new Error(`refused a fixture archive: ${why}`);
+  };
+  if (key !== expected.key) refuse("it belongs to another build");
+  if (entries.length === 0) refuse("it is empty");
+  const seen = new Set<string>();
+  for (const { name } of entries) {
+    if (
+      name === "" ||
+      name === "." ||
+      path.isAbsolute(name) ||
+      path.normalize(name) !== name ||
+      Str.split("/")(name)[0] === ".."
+    )
+      refuse(`${name} leaves the directory`);
+    if (expected.before.has(name)) refuse(`${name} replaces an input`);
+    if (seen.has(name)) refuse(`${name} appears twice`);
+    seen.add(name);
+  }
+  for (const name of expected.outputs)
+    if (!seen.has(name)) refuse(`it lacks ${name}`);
+};
+
+const unpack = (hit: string, cwd: string, expected: Expected): void => {
+  const { bytes } = readVerified(hit);
+  const archive = Schema.decodeSync(Schema.fromJsonString(Archive))(
+    Buffer.from(bytes).toString("utf8")
+  );
+  checkArchive({ archive, expected });
+  for (const { name, mode, body } of archive.entries) {
     const file = path.join(cwd, name);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, body, "base64");
+    if (body === null) fs.mkdirSync(file);
+    else fs.writeFileSync(file, body, { encoding: "base64", flag: "wx" });
+    fs.chmodSync(file, mode);
   }
 };
 
-const pack = ({
-  cwd,
-  before,
-  output,
-}: {
-  readonly cwd: string;
-  readonly before: ReadonlyMap<string, string>;
-  readonly output: string;
-}): void => {
-  const after = digestsIn(cwd);
-  for (const [name, digest] of before)
+const pack = (cwd: string, expected: Expected): string | undefined => {
+  const after = workspaceOf(cwd);
+  for (const [name, digest] of expected.before)
     if (after.get(name) !== digest)
       throw new Error(`the fixture build changed its input ${name}`);
-  const built = Arr.filter([...after.keys()], (name) => !before.has(name));
-  fs.writeFileSync(
-    output,
-    JSON.stringify(
-      Arr.map(built, (name) => [
+  const built = Arr.map(
+    Arr.filter([...after.keys()], (name) => !expected.before.has(name)),
+    (name) => {
+      const file = path.join(cwd, name);
+      const info = fs.lstatSync(file);
+      return {
         name,
-        fs.readFileSync(path.join(cwd, name), "base64"),
-      ])
-    )
+        mode: info.mode & 0o777,
+        bytes: info.isDirectory() ? undefined : fs.readFileSync(file),
+      };
+    }
   );
+  const archive: Archive = {
+    key: expected.key,
+    entries: Arr.map(built, ({ name, mode, bytes }) => ({
+      name,
+      mode,
+      body: bytes?.toString("base64") ?? null,
+    })),
+  };
+  checkArchive({ archive, expected });
+  return Arr.some(built, ({ bytes }) => bytes?.includes(cwd) === true)
+    ? undefined
+    : JSON.stringify(archive);
 };
 
 export const buildFixture = ({
@@ -373,20 +477,15 @@ export const buildFixture = ({
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const env = { PATH: path.dirname(lean), LEAN_PATH: cwd };
-      const before = digestsIn(cwd);
+      const env = { PATH: path.dirname(lean), LEAN_PATH: "." };
+      const before = workspaceOf(cwd);
       const key = sha256(
-        JSON.stringify([
-          SELF,
-          ...toolIdentity(lean),
-          env.PATH,
-          steps,
-          [...before],
-        ])
+        JSON.stringify([SELF, ...toolIdentity(lean), env, steps, [...before]])
       );
+      const expected = { key, before, outputs: outputsOf(steps) };
       const hit = yield* storedOrClaimed(dir, key);
       if (hit !== undefined) {
-        unpack(hit, cwd);
+        unpack(hit, cwd, expected);
         return;
       }
       yield* Effect.forEach(
@@ -395,6 +494,8 @@ export const buildFixture = ({
           Effect.tryPromise(() => exec(lean, ["-j1", ...args], { cwd, env })),
         { concurrency: 1, discard: true }
       );
+      const archive = pack(cwd, expected);
+      if (archive === undefined) return;
       const drafts = yield* Effect.acquireRelease(
         Effect.sync(() => fs.mkdtempSync(path.join(os.tmpdir(), "fixture-"))),
         (made) =>
@@ -403,7 +504,7 @@ export const buildFixture = ({
           })
       );
       const output = path.join(drafts, "archive.json");
-      pack({ cwd, before, output });
+      fs.writeFileSync(output, archive);
       yield* storing(dir, { key, output });
     })
   );

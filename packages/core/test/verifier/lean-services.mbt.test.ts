@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -5,14 +6,21 @@ import * as path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.ts";
-import { buildFixture, reusingCompiles } from "./lean-services.ts";
+import {
+  Archive,
+  buildFixture,
+  readVerified,
+  reusingCompiles,
+} from "./lean-services.ts";
 
 const TIMEOUT = 60_000;
 const COMPILER = `#!/bin/sh
@@ -70,6 +78,8 @@ const withLab = <A, E, R>(
         fs.writeFileSync(path.join(root, "bin", tool), COMPILER, {
           mode: 0o755,
         });
+      for (const file of ["bin/lean", "bin/leanc", "lib/lean/libleanshared.so"])
+        fs.utimesSync(path.join(root, file), WHOLE, WHOLE);
       return root;
     }),
     (root) => {
@@ -153,6 +163,18 @@ const touch = (root: string, file: string) => {
 };
 const storedFiles = (store: string) =>
   Arr.map(fs.readdirSync(store), (name) => path.join(store, name));
+const WHOLE = 1_700_000_000;
+const editInPlace = (file: string, from: string, to: string) => {
+  const before = fs.statSync(file, { bigint: true });
+  const source = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, Str.replace(from, to)(source));
+  fs.utimesSync(file, WHOLE, WHOLE);
+  const after = fs.statSync(file, { bigint: true });
+  assert.deepStrictEqual(
+    [after.ino, after.size, after.mtimeNs],
+    [before.ino, before.size, before.mtimeNs]
+  );
+};
 const HOUR = 60 * 60;
 const backdate = (file: string, seconds: number) => {
   const past = fs.statSync(file).mtimeMs / 1000 - seconds;
@@ -222,6 +244,22 @@ const CHANGES = {
       touch(root, "lib/lean/libleanshared.so");
     },
   },
+  "compiler bytes in place": {
+    reuses: false,
+    apply: (root: string, tool: Tool) => {
+      editInPlace(path.join(root, "bin", tool), "echo run", "echo ran");
+    },
+  },
+  "library bytes in place": {
+    reuses: false,
+    apply: (root: string) => {
+      editInPlace(
+        path.join(root, "lib/lean/libleanshared.so"),
+        "shared",
+        "sharee"
+      );
+    },
+  },
   "stored bytes": {
     reuses: false,
     apply: (root: string) => {
@@ -285,6 +323,8 @@ const CHANGE_KEYS = [
   "inheritance",
   "compiler",
   "library",
+  "compiler bytes in place",
+  "library bytes in place",
   "stored bytes",
   "store permissions",
   "store link",
@@ -403,11 +443,15 @@ const FIXTURE_CHANGES = [
   "file name",
   "steps",
   "compiler",
+  "compiler bytes in place",
+  "empty directory",
+  "file mode",
   "stored bytes",
+  "names its directory",
 ] as const;
 
 it.live(
-  "reuses a fixture build exactly when its files, steps, compiler, and stored bytes are unchanged",
+  "reuses a fixture build exactly when its files, directories, steps, compiler, and stored bytes are unchanged",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
@@ -419,13 +463,20 @@ it.live(
               const lean = path.join(root, "bin", "lean");
               fs.writeFileSync(
                 lean,
-                `#!/bin/sh\necho run >> "${log}"\n/bin/mkdir -p out\n{ echo "$2"; /bin/cat *.txt; } > out/built\n`,
+                `#!/bin/sh\necho run >> "${log}"\n/bin/mkdir -p out\n{ echo "$2"; /bin/cat *.txt; } > out/built\n${change === "names its directory" ? "pwd > out/place\n" : ""}`,
                 { mode: 0o755 }
               );
-              const build = (name: string, text: string, step: string) =>
+              fs.utimesSync(lean, WHOLE, WHOLE);
+              const build = (
+                name: string,
+                text: string,
+                step: string,
+                prepare: (cwd: string) => void = () => {}
+              ) =>
                 Effect.gen(function* () {
                   const cwd = fs.mkdtempSync(path.join(root, "fixture-"));
                   fs.writeFileSync(path.join(cwd, name), text);
+                  prepare(cwd);
                   yield* buildFixture({
                     lean,
                     cwd,
@@ -440,13 +491,21 @@ it.live(
                 });
               yield* build("a.txt", "one", "s");
               if (change === "compiler") fs.appendFileSync(lean, "\n");
+              if (change === "compiler bytes in place")
+                editInPlace(lean, "echo run", "echo ran");
               if (change === "stored bytes")
                 for (const file of storedFiles(store))
                   fs.appendFileSync(file, " ");
               yield* build(
                 change === "file name" ? "b.txt" : "a.txt",
                 change === "source" ? "two" : "one",
-                change === "steps" ? "t" : "s"
+                change === "steps" ? "t" : "s",
+                (cwd) => {
+                  if (change === "empty directory")
+                    fs.mkdirSync(path.join(cwd, "out"));
+                  if (change === "file mode")
+                    fs.chmodSync(path.join(cwd, "a.txt"), 0o600);
+                }
               );
               assert.lengthOf(
                 Str.split("\n")(Str.trim(fs.readFileSync(log, "utf8"))),
@@ -473,7 +532,7 @@ it.live(
               const lean = path.join(root, "bin", "lean");
               fs.writeFileSync(
                 lean,
-                `#!/bin/sh\n${fault === "fails" ? "exit 1" : "echo more >> a.txt"}\n`,
+                `#!/bin/sh\n${fault === "fails" ? "exit 1" : "echo more >> a.txt\necho made > built"}\n`,
                 { mode: 0o755 }
               );
               const cwd = fs.mkdtempSync(path.join(root, "fixture-"));
@@ -483,6 +542,152 @@ it.live(
               );
               assert.strictEqual(exit._tag, "Failure", fault);
               assert.lengthOf(storedFiles(store), 0);
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const FORGERIES = {
+  "another key": (entries: Entries) => ({ key: "other", entries }),
+  empty: () => ({ entries: [] }),
+  "parent path": (entries: Entries) => ({
+    entries: [...entries, { name: "../escaped", mode: 0o644, body: "" }],
+  }),
+  "absolute path": (entries: Entries, root: string) => ({
+    entries: [
+      ...entries,
+      { name: path.join(root, "escaped"), mode: 0o644, body: "" },
+    ],
+  }),
+  "unnormalised path": (entries: Entries) => ({
+    entries: [...entries, { name: "out/../extra", mode: 0o644, body: "" }],
+  }),
+  "replaced input": (entries: Entries) => ({
+    entries: [...entries, { name: "a.txt", mode: 0o644, body: "" }],
+  }),
+  "repeated entry": (entries: Entries) => ({
+    entries: [...entries, ...entries],
+  }),
+  "missing output": (entries: Entries) => ({
+    entries: Arr.filter(entries, ({ body }) => body === null),
+  }),
+  "not an archive": () => ({ entries: "none" }),
+  link: (entries: Entries) => ({ entries }),
+} as const;
+type Entries = typeof Archive.Type.entries;
+const decodeArchive = Schema.decodeSync(Schema.fromJsonString(Archive));
+const FORGERY_KEYS = [
+  "another key",
+  "empty",
+  "parent path",
+  "absolute path",
+  "unnormalised path",
+  "replaced input",
+  "repeated entry",
+  "missing output",
+  "not an archive",
+  "link",
+] as const satisfies ReadonlyArray<keyof typeof FORGERIES>;
+const REFUSALS = {
+  "another key": /belongs to another build/u,
+  empty: /it is empty/u,
+  "parent path": /leaves the directory/u,
+  "absolute path": /leaves the directory/u,
+  "unnormalised path": /leaves the directory/u,
+  "replaced input": /replaces an input/u,
+  "repeated entry": /appears twice/u,
+  "missing output": /it lacks out\/built/u,
+  "not an archive": /entries/u,
+  link: /ELOOP/u,
+} as const satisfies Record<(typeof FORGERY_KEYS)[number], RegExp>;
+
+it.live(
+  "refuses a forged archive with a valid digest before it writes anything",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { forgery: FORGERY_KEYS },
+        prop: ({ forgery }) =>
+          withLab(({ root, store }) =>
+            Effect.gen(function* () {
+              const lean = path.join(root, "bin", "lean");
+              fs.writeFileSync(
+                lean,
+                "#!/bin/sh\n/bin/mkdir -p out\necho built > out/built\n",
+                { mode: 0o755 }
+              );
+              const build = Effect.gen(function* () {
+                const cwd = fs.mkdtempSync(path.join(root, "fixture-"));
+                fs.writeFileSync(path.join(cwd, "a.txt"), "one");
+                const exit = yield* Effect.exit(
+                  buildFixture({
+                    lean,
+                    cwd,
+                    steps: [["-o", "out/built"]],
+                    dir: store,
+                  })
+                );
+                return { cwd, exit };
+              });
+              assert.strictEqual((yield* build).exit._tag, "Success");
+              const [file = ""] = storedFiles(store);
+              const honest = decodeArchive(fs.readFileSync(file, "utf8"));
+              const forged = JSON.stringify({
+                key: honest.key,
+                ...FORGERIES[forgery](honest.entries, root),
+              });
+              const digest = createHash("sha256").update(forged).digest("hex");
+              const planted = path.join(store, `${honest.key}-${digest}`);
+              fs.rmSync(file);
+              if (forgery === "link") {
+                fs.writeFileSync(path.join(root, "elsewhere"), forged);
+                fs.symlinkSync(path.join(root, "elsewhere"), planted);
+              } else fs.writeFileSync(planted, forged);
+              const { cwd, exit } = yield* build;
+              assert.strictEqual(exit._tag, "Failure", forgery);
+              if (exit._tag === "Failure")
+                assert.match(
+                  String(Cause.squash(exit.cause)),
+                  REFUSALS[forgery],
+                  forgery
+                );
+              assert.deepStrictEqual(fs.readdirSync(cwd), ["a.txt"], forgery);
+              assert.strictEqual(
+                fs.readFileSync(path.join(cwd, "a.txt"), "utf8"),
+                "one"
+              );
+              assert.isFalse(fs.existsSync(path.join(root, "escaped")));
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "returns stored bytes only when the bytes it read match the name",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { length: [0, 1, 4096], forged: [false, true] },
+        prop: ({ length, forged }) =>
+          withLab(({ root }) =>
+            Effect.sync(() => {
+              const text = Str.repeat(length)("x");
+              const digest = createHash("sha256").update(text).digest("hex");
+              const file = path.join(root, `key-${digest}`);
+              fs.writeFileSync(file, forged ? `${text}y` : text);
+              if (forged)
+                assert.throws(() => readVerified(file), /changed after/u);
+              else
+                assert.strictEqual(
+                  Buffer.from(readVerified(file).bytes).toString("utf8"),
+                  text
+                );
             })
           ),
       });
