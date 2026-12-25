@@ -1039,6 +1039,643 @@ const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
   },
 ];
 
+interface PoolSim extends SimState {
+  readonly lp: bigint;
+  readonly supply: bigint;
+  readonly era: number;
+  readonly paused: boolean;
+  readonly haircut: C.HaircutCurve;
+}
+
+const toRawPool = (s: PoolSim): State => ({
+  ...toRawState(s),
+  lp: s.lp.toString(),
+  supply: s.supply.toString(),
+  era: s.era,
+  paused: s.paused,
+  haircut: s.haircut,
+});
+
+const poolBase = (overrides?: Partial<PoolSim>): PoolSim => {
+  const s: PoolSim = {
+    vault: 0n,
+    trackedVault: 0n,
+    hardReserve: 7_500n,
+    owed: 500n,
+    fees: 100n,
+    peakPayout: 7_000n,
+    cuts: 500n,
+    totalStakes: 5_000n,
+    sponsorVault: 1_000n,
+    lp: 2_500n,
+    supply: 7_000n,
+    era: 1,
+    paused: false,
+    haircut: { startBps: 5000, maxRateBps: 2000 },
+    ...overrides,
+  };
+  const backing = s.lp + s.hardReserve + s.owed + s.fees;
+  return {
+    ...s,
+    vault: overrides?.vault ?? backing,
+    trackedVault: overrides?.trackedVault ?? backing,
+  };
+};
+
+const NO_BOOK = {
+  hardReserve: 0n,
+  peakPayout: 0n,
+  cuts: 0n,
+  totalStakes: 0n,
+} as const;
+
+type PoolOp = Omit<Transition, "slot" | "timestampMs" | "actor" | "after">;
+
+const poolInput = (
+  initial: State,
+  steps: ReadonlyArray<readonly [PoolOp, State]>
+): Input => ({
+  schemaVersion: C.CONSERVATION_OUTFLOW_SCHEMA_VERSION,
+  initialState: initial,
+  policy: basePolicy({
+    perWalletSlotOpCap: 50,
+    globalSlotOpCap: 50,
+    perWalletRollingOpCap: 50,
+    globalRollingOpCap: 50,
+  }),
+  transitions: Arr.map(steps, ([op, after], i) => ({
+    ...op,
+    slot: 1_000 + i,
+    timestampMs: BASE_MIDNIGHT_MS + 1_000 * (i + 1),
+    actor: "PoolActor",
+    after,
+  })),
+});
+
+const poolStep = (
+  op: PoolOp,
+  before: Partial<PoolSim>,
+  change: (s: PoolSim) => Partial<PoolSim>
+): Input => {
+  const prev = poolBase(before);
+  return poolInput(toRawPool(prev), [
+    [op, toRawPool({ ...prev, ...change(prev) })],
+  ]);
+};
+
+const pay = (s: PoolSim, amount: bigint) => ({
+  vault: s.vault - amount,
+  trackedVault: s.trackedVault - amount,
+});
+
+const receive = (s: PoolSim, amount: bigint) => pay(s, -amount);
+
+const genPoolScenario = (t: Tape): Input => {
+  let st = poolBase({
+    ...NO_BOOK,
+    lp: 0n,
+    supply: 0n,
+    owed: 0n,
+    fees: 0n,
+    era: t.int(0, 3),
+  });
+  const initial = toRawPool(st);
+  const steps: Array<readonly [PoolOp, State]> = [];
+  const go = (op: PoolOp, change: Partial<PoolSim>) => {
+    st = { ...st, ...change };
+    steps.push([op, toRawPool(st)]);
+  };
+  const deposit = (amount: bigint, declare: boolean) => {
+    const minted =
+      st.supply === 0n
+        ? amount
+        : (amount * st.supply) / (st.lp + st.hardReserve);
+    go(
+      {
+        kind: "deposit",
+        inflow: amount.toString(),
+        ...(declare ? { shares: minted.toString() } : {}),
+      },
+      {
+        ...receive(st, amount),
+        lp: st.lp + amount,
+        supply: st.supply + minted,
+      }
+    );
+  };
+  deposit(BigInt(t.int(20_000, 90_000)), true);
+  const stake = BigInt(t.int(1_000, 5_000));
+  const reserve = stake + BigInt(t.int(6_000, 15_000));
+  go(
+    { kind: "open", inflow: stake.toString() },
+    {
+      ...receive(st, stake),
+      lp: st.lp + stake - reserve,
+      hardReserve: reserve,
+      peakPayout: reserve - 200n,
+      cuts: 200n,
+      totalStakes: stake,
+    }
+  );
+  go({ kind: "setPaused" }, { paused: true });
+  const early = BigInt(t.int(1_000, 5_000));
+  const earlyPaid = (early * st.lp) / st.supply;
+  go(
+    { kind: "exit", shares: early.toString() },
+    {
+      lp: st.lp - earlyPaid,
+      supply: st.supply - early,
+      owed: st.owed + earlyPaid,
+    }
+  );
+  go({ kind: "setPaused" }, { paused: false });
+  const startBps = t.int(0, 9_999);
+  go(
+    { kind: "setHaircut" },
+    {
+      haircut: {
+        startBps,
+        maxRateBps: t.int(0, Math.min(9_999, 10_000 - startBps)),
+      },
+    }
+  );
+  const donated = BigInt(t.int(1, 900));
+  go(
+    { kind: "donateVault", inflow: donated.toString() },
+    { vault: st.vault + donated }
+  );
+  deposit(BigInt(t.int(1_000, 9_000)), false);
+  const base = st.lp + st.hardReserve;
+  const used = (st.hardReserve * 10_000n) / base;
+  const start = BigInt(st.haircut.startBps);
+  const rate =
+    used > start
+      ? (BigInt(st.haircut.maxRateBps) * (used - start)) / (10_000n - start)
+      : 0n;
+  const fairBid = BigInt(t.int(100, 60_000));
+  const net = fairBid - (fairBid * rate) / 10_000n;
+  const available = st.lp + st.hardReserve - 200n;
+  const bid = net < available ? net : available;
+  const credited = t.int(0, 1) === 1;
+  go(
+    {
+      kind: "cashOut",
+      fairBid: fairBid.toString(),
+      ...(credited ? {} : { outflow: bid.toString() }),
+    },
+    {
+      ...NO_BOOK,
+      ...(credited ? { owed: st.owed + bid } : pay(st, bid)),
+      lp: available - bid,
+      fees: st.fees + 200n,
+    }
+  );
+  const claimed = st.owed;
+  go(
+    { kind: "claim", outflow: claimed.toString() },
+    { ...pay(st, claimed), owed: 0n }
+  );
+  if (st.lp > 0n) {
+    const lost = st.lp;
+    go(
+      { kind: "open", inflow: "0" },
+      { lp: 0n, hardReserve: lost, peakPayout: lost }
+    );
+    go(
+      { kind: "settle", outflow: lost.toString() },
+      { ...pay(st, lost), ...NO_BOOK }
+    );
+  }
+  go({ kind: "restart" }, { supply: 0n, era: st.era + 1 });
+  deposit(BigInt(t.int(1, 9_000)), true);
+  go(
+    { kind: "exit", shares: st.supply.toString() },
+    { lp: 0n, supply: 0n, owed: st.owed + st.lp }
+  );
+  return poolInput(initial, steps);
+};
+
+const RESTART_BASE = { ...NO_BOOK, lp: 0n } as const;
+const CASH_OUT: PoolOp = { kind: "cashOut", fairBid: "1000", outflow: "900" };
+const cashOut =
+  (paid: bigint, credited = 0n) =>
+  (s: PoolSim) => ({
+    ...pay(s, paid),
+    ...NO_BOOK,
+    lp: s.lp + 7_000n - paid - credited,
+    fees: s.fees + 500n,
+    owed: s.owed + credited,
+  });
+const deposited = (amount: bigint, minted: bigint) => (s: PoolSim) => ({
+  ...receive(s, amount),
+  lp: s.lp + amount,
+  supply: s.supply + minted,
+});
+const exited = (paid: bigint, burned: bigint) => (s: PoolSim) => ({
+  lp: s.lp - paid,
+  supply: s.supply - burned,
+  owed: s.owed + paid,
+});
+const still = () => ({});
+
+const poolStart = (overrides: Partial<PoolSim>): Input =>
+  poolInput(toRawPool(poolBase(overrides)), []);
+
+const withoutFields = (
+  op: PoolOp,
+  fields: ReadonlyArray<keyof State>,
+  side: "both" | "after"
+): Input => {
+  const strip = (s: State): State => {
+    const copy = { ...s };
+    for (const field of fields) Reflect.deleteProperty(copy, field);
+    return copy;
+  };
+  const raw = toRawPool(poolBase());
+  return poolInput(side === "both" ? strip(raw) : raw, [[op, strip(raw)]]);
+};
+
+const POOL_ACCEPTED: ReadonlyArray<readonly [string, Input]> = [
+  ["exactOfferedBid", poolStep(CASH_OUT, {}, cashOut(900n))],
+  [
+    "creditedOfferedBid",
+    poolStep({ kind: "cashOut", fairBid: "1000" }, {}, cashOut(0n, 900n)),
+  ],
+  [
+    "roundedDownMint",
+    poolStep({ kind: "deposit", inflow: "999" }, {}, deposited(999n, 699n)),
+  ],
+  [
+    "roundedDownExit",
+    poolStep({ kind: "exit", shares: "999" }, {}, exited(356n, 999n)),
+  ],
+  [
+    "pausedExit",
+    poolStep(
+      { kind: "exit", shares: "999" },
+      { paused: true },
+      exited(356n, 999n)
+    ),
+  ],
+  [
+    "slopeOneCurve",
+    poolStart({ haircut: { startBps: 5000, maxRateBps: 5000 } }),
+  ],
+];
+
+const POOL_REJECTED: ReadonlyArray<
+  readonly [string, Input, ReadonlyArray<string>]
+> = [
+  [
+    "fourthBucketInsolvent",
+    poolStart({ vault: 10_599n, trackedVault: 10_599n }),
+    ["trackedVault:donation-subsidized-insolvency", "vault:solvency-violation"],
+  ],
+  [
+    "fourthBucketDonationSubsidized",
+    poolStart({ trackedVault: 10_599n }),
+    ["trackedVault:donation-subsidized-insolvency"],
+  ],
+  [
+    "fourthBucketOverflow",
+    poolStart({ lp: MAX_U128, vault: MAX_U128, trackedVault: MAX_U128 }),
+    ["lp+hardReserve+owed+fees:integer-overflow"],
+  ],
+  [
+    "steepCurve",
+    poolStart({ haircut: { startBps: 9999, maxRateBps: 9999 } }),
+    ["haircut:invalid-haircut-curve"],
+  ],
+  [
+    "slopeJustAboveOne",
+    poolStart({ haircut: { startBps: 5000, maxRateBps: 5001 } }),
+    ["haircut:invalid-haircut-curve"],
+  ],
+  [
+    "startAtCeiling",
+    poolStep(
+      CASH_OUT,
+      { haircut: { startBps: 10_000, maxRateBps: 0 } },
+      cashOut(900n)
+    ),
+    ["haircut:invalid-haircut-curve"],
+  ],
+  [
+    "fullRateCurve",
+    poolStart({ haircut: { startBps: 0, maxRateBps: 10_000 } }),
+    ["haircut:invalid-haircut-curve"],
+  ],
+  [
+    "setSteepHaircut",
+    poolStep({ kind: "setHaircut" }, {}, () => ({
+      haircut: { startBps: 9999, maxRateBps: 9999 },
+    })),
+    ["haircut:invalid-haircut-curve"],
+  ],
+  [
+    "overOfferedByOne",
+    poolStep({ ...CASH_OUT, outflow: "901" }, {}, cashOut(901n)),
+    ["offeredBid:cash-out-over-offered"],
+  ],
+  [
+    "overOfferedThroughOwed",
+    poolStep(CASH_OUT, {}, cashOut(900n, 1n)),
+    ["offeredBid:cash-out-over-offered"],
+  ],
+  [
+    "bidBeyondAvailableLiquidity",
+    poolStep(
+      { kind: "cashOut", fairBid: "90000", outflow: "9501" },
+      {},
+      (s) => ({ ...cashOut(9_501n)(s), lp: 0n })
+    ),
+    [
+      "buckets:pool-conservation-violation",
+      "offeredBid:cash-out-over-offered",
+      "trackedVault:donation-subsidized-insolvency",
+      "vault:solvency-violation",
+    ],
+  ],
+  [
+    "zeroBid",
+    poolStep({ kind: "cashOut", fairBid: "1000" }, {}, cashOut(0n)),
+    ["bid:invalid-pool-transition"],
+  ],
+  [
+    "curveWithoutFairBid",
+    poolStep({ kind: "cashOut", outflow: "900" }, {}, cashOut(900n)),
+    ["cashOut:invalid-pool-transition"],
+  ],
+  [
+    "fairBidWithoutCurve",
+    withoutFields({ kind: "cashOut", fairBid: "1000" }, ["haircut"], "both"),
+    ["cashOut:invalid-pool-transition"],
+  ],
+  [
+    "cashOutRaisesReserve",
+    poolStep(CASH_OUT, {}, (s) => ({
+      ...pay(s, 900n),
+      hardReserve: s.hardReserve + 1n,
+      lp: s.lp - 901n,
+    })),
+    ["available:invalid-pool-transition"],
+  ],
+  [
+    "cashOutDrainsOwed",
+    poolStep(CASH_OUT, {}, (s) => ({
+      ...cashOut(900n)(s),
+      owed: s.owed - 1n,
+      lp: s.lp + 6_101n,
+    })),
+    ["available:invalid-pool-transition"],
+  ],
+  [
+    "cashOutDrainsFees",
+    poolStep(CASH_OUT, {}, (s) => ({
+      ...pay(s, 900n),
+      fees: s.fees - 1n,
+      lp: s.lp - 899n,
+    })),
+    ["available:invalid-pool-transition"],
+  ],
+  ...Arr.map(
+    [
+      ["open", { kind: "open" }, still],
+      ["cashOut", CASH_OUT, cashOut(900n)],
+      ["deposit", { kind: "deposit", inflow: "1000" }, deposited(1_000n, 700n)],
+    ] satisfies ReadonlyArray<
+      readonly [string, PoolOp, (s: PoolSim) => Partial<PoolSim>]
+    >,
+    ([name, op, change]) =>
+      [
+        `paused:${name}`,
+        poolStep(op, { paused: true }, change),
+        ["paused:paused-operation"],
+      ] as const
+  ),
+  [
+    "overMintedByOne",
+    poolStep({ kind: "deposit", inflow: "999" }, {}, deposited(999n, 700n)),
+    ["supply:share-conservation-violation"],
+  ],
+  [
+    "overDeclaredMint",
+    poolStep(
+      { kind: "deposit", inflow: "999", shares: "700" },
+      {},
+      deposited(999n, 699n)
+    ),
+    ["shares:share-conservation-violation"],
+  ],
+  [
+    "dustDepositMintsNothing",
+    poolStep({ kind: "deposit", inflow: "1" }, {}, deposited(1n, 0n)),
+    ["minted:invalid-pool-transition"],
+  ],
+  [
+    "depositIntoEmptyRound",
+    poolStep(
+      { kind: "deposit", inflow: "50" },
+      RESTART_BASE,
+      deposited(50n, 0n)
+    ),
+    ["minted:invalid-pool-transition"],
+  ],
+  [
+    "depositSkimmedToFees",
+    poolStep({ kind: "deposit", inflow: "1000" }, {}, (s) => ({
+      ...deposited(1_000n, 700n)(s),
+      lp: s.lp + 999n,
+      fees: s.fees + 1n,
+    })),
+    ["fees:pool-conservation-violation", "lp:pool-conservation-violation"],
+  ],
+  [
+    "exitOverpaidByOne",
+    poolStep({ kind: "exit", shares: "999" }, {}, exited(357n, 999n)),
+    ["lp:pool-conservation-violation", "owed:pool-conservation-violation"],
+  ],
+  [
+    "exitWithoutBurn",
+    poolStep({ kind: "exit", shares: "999" }, {}, exited(356n, 0n)),
+    ["supply:share-conservation-violation"],
+  ],
+  [
+    "exitPaysVaultDirectly",
+    poolStep({ kind: "exit", shares: "999", outflow: "356" }, {}, (s) => ({
+      ...exited(356n, 999n)(s),
+      ...pay(s, 356n),
+    })),
+    [
+      "flow:invalid-pool-transition",
+      "trackedVault:donation-subsidized-insolvency",
+      "vault:solvency-violation",
+    ],
+  ],
+  [
+    "exitBeyondSupply",
+    poolStep({ kind: "exit", shares: "7001" }, {}, still),
+    ["shares:invalid-pool-transition"],
+  ],
+  [
+    "exitZeroShares",
+    poolStep({ kind: "exit", shares: "0" }, {}, still),
+    ["shares:invalid-pool-transition"],
+  ],
+  [
+    "exitZeroSupply",
+    poolStep({ kind: "exit", shares: "1" }, { supply: 0n }, still),
+    ["shares:invalid-pool-transition"],
+  ],
+  [
+    "exitWithoutShares",
+    poolStep({ kind: "exit" }, {}, still),
+    ["exit:invalid-pool-transition"],
+  ],
+  [
+    "exitDustPaysNothing",
+    poolStep({ kind: "exit", shares: "2" }, {}, exited(0n, 2n)),
+    ["exitPaid:invalid-pool-transition"],
+  ],
+  [
+    "exitWholeSupplyUnderReserve",
+    poolStep({ kind: "exit", shares: "7000" }, {}, exited(2_500n, 7_000n)),
+    ["supply:invalid-pool-transition"],
+  ],
+  ...Arr.map(
+    [
+      ["reserved", { lp: 0n }],
+      ["liquid", NO_BOOK],
+      ["unissued", { ...RESTART_BASE, supply: 0n }],
+    ] satisfies ReadonlyArray<readonly [string, Partial<PoolSim>]>,
+    ([name, before]) =>
+      [
+        `restartNonEmptyRound:${name}`,
+        poolStep({ kind: "restart" }, before, (s) => ({
+          supply: 0n,
+          era: s.era + 1,
+        })),
+        ["emptyRound:invalid-pool-transition"],
+      ] as const
+  ),
+  ...Arr.map(
+    [0, 1, 3],
+    (era) =>
+      [
+        `restartEra:${String(era)}`,
+        poolStep({ kind: "restart" }, RESTART_BASE, () => ({
+          supply: 0n,
+          era,
+        })),
+        ["era:era-violation"],
+      ] as const
+  ),
+  [
+    "restartKeepsStaleShares",
+    poolStep({ kind: "restart" }, RESTART_BASE, (s) => ({ era: s.era + 1 })),
+    ["supply:share-conservation-violation"],
+  ],
+  [
+    "openMovesGovernance",
+    poolStep({ kind: "open" }, {}, () => ({
+      supply: 7_001n,
+      era: 2,
+      paused: true,
+      haircut: { startBps: 5000, maxRateBps: 1999 },
+    })),
+    [
+      "era:era-violation",
+      "haircut:governance-drift",
+      "paused:governance-drift",
+      "supply:share-conservation-violation",
+    ],
+  ],
+  [
+    "setPausedSmugglesHaircut",
+    poolStep({ kind: "setPaused" }, {}, () => ({
+      paused: true,
+      haircut: { startBps: 0, maxRateBps: 0 },
+    })),
+    ["haircut:governance-drift"],
+  ],
+  [
+    "setHaircutSmugglesUnpause",
+    poolStep({ kind: "setHaircut" }, { paused: true }, () => ({
+      paused: false,
+      haircut: { startBps: 0, maxRateBps: 0 },
+    })),
+    ["paused:governance-drift"],
+  ],
+  [
+    "settleSkimsLp",
+    poolStep({ kind: "settle" }, {}, (s) => ({ lp: s.lp - 1n })),
+    ["buckets:pool-conservation-violation"],
+  ],
+  [
+    "donationReachesLp",
+    poolStep({ kind: "donateVault", inflow: "5" }, {}, (s) => ({
+      vault: s.vault + 5n,
+      lp: s.lp + 1n,
+      trackedVault: s.trackedVault,
+    })),
+    [
+      "lp:donated-vault-accounting-drift",
+      "trackedVault:donation-subsidized-insolvency",
+    ],
+  ],
+  [
+    "blockedOpMovesEra",
+    poolStep({ kind: "settle", blocked: true }, {}, () => ({ era: 2 })),
+    ["vault:conservation-violation"],
+  ],
+  [
+    "termsOnWrongKind",
+    poolStep({ kind: "settle", fairBid: "1" }, {}, still),
+    ["terms:invalid-pool-transition"],
+  ],
+  [
+    "sharesOnWrongKind",
+    poolStep({ kind: "settle", shares: "1" }, {}, still),
+    ["terms:invalid-pool-transition"],
+  ],
+  [
+    "malformedTerms",
+    poolStep({ kind: "exit", shares: "1.5" }, {}, still),
+    ["shares:invalid-amount"],
+  ],
+  [
+    "negativeLp",
+    poolInput({ ...toRawPool(poolBase()), lp: "-1" }, []),
+    ["lp:negative-amount"],
+  ],
+  [
+    "lpDroppedMidTrace",
+    withoutFields({ kind: "settle" }, ["lp"], "after"),
+    ["lp:pool-conservation-violation"],
+  ],
+  ...Arr.map(
+    [
+      ["deposit", ["paused"]],
+      ["exit", ["lp"]],
+      ["restart", ["era"]],
+      ["setPaused", ["paused"]],
+      ["setHaircut", ["haircut"]],
+    ] satisfies ReadonlyArray<
+      readonly [C.ConservationOpKind, ReadonlyArray<keyof State>]
+    >,
+    ([kind, fields]) =>
+      [
+        `missingFields:${kind}`,
+        withoutFields(
+          { kind, ...(kind === "exit" ? { shares: "1" } : {}) },
+          fields,
+          "both"
+        ),
+        [`${kind}:invalid-pool-transition`],
+      ] as const
+  ),
+];
+
 const MALFORMED_JSON: ReadonlyArray<(raw: string) => string> = [
   () => "",
   () => "[1,2]",
@@ -1296,6 +1933,139 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
               `case ${name}: ${JSON.stringify(v.findings)}`
             );
           }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "accepts LP pool traces that follow the exact mint, exit, haircut, pause, and era model",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x0303_2001,
+          runs: 40,
+          gen: genPoolScenario,
+          prop: (input) =>
+            Effect.sync(() => {
+              const v = evaluateChecked(input);
+              assert.isTrue(v.accepted, JSON.stringify(v.findings));
+              const bumped = evaluateChecked({
+                ...input,
+                transitions: [],
+                initialState: { ...input.initialState, era: 9 },
+              });
+              const initial = evaluateChecked({ ...input, transitions: [] });
+              assert.notStrictEqual(
+                bumped.verdictDigest,
+                initial.verdictDigest
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "catches every adversarial LP bucket, share, era, pause, curve, and offered-bid violation",
+    () =>
+      checkTapeRuns({
+        seed: 0x0303_2002,
+        runs: POOL_ACCEPTED.length + POOL_REJECTED.length,
+        concurrency: 1,
+        gen: (_t, run) =>
+          Arr.getUnsafe(
+            [
+              ...Arr.map(
+                POOL_ACCEPTED,
+                ([name, input]) => [name, input, []] as const
+              ),
+              ...POOL_REJECTED,
+            ],
+            run
+          ),
+        prop: ([name, input, expected]) =>
+          Effect.sync(() => {
+            const v = evaluateChecked(input);
+            assert.deepStrictEqual(
+              Arr.sort(
+                Arr.dedupe(
+                  Arr.map(v.findings, (f) => `${f.account}:${f.code}`)
+                ),
+                Order.String
+              ),
+              Arr.sort([...expected], Order.String),
+              `case ${name}: ${JSON.stringify(v.findings)}`
+            );
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "keeps haircut rates bounded, monotone, jump-free, and offered bids within liquidity",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x0303_2003,
+          runs: 200,
+          gen: (t) => {
+            const startBps = t.int(0, 9_999);
+            const u = t.int(0, 12_000);
+            return {
+              curve: {
+                startBps,
+                maxRateBps: t.int(0, Math.min(9_999, 10_000 - startBps)),
+              },
+              u: BigInt(u),
+              v: BigInt(u + t.int(0, 3_000)),
+              lp: BigInt(t.int(0, 3)) * BigInt(t.int(0, 1_000_000)),
+              reserved: BigInt(t.int(0, 3)) * BigInt(t.int(0, 1_000_000)),
+              fairBid: BigInt(t.int(1, 1_000_000)),
+              available: BigInt(t.int(1, 1_000_000)),
+            };
+          },
+          prop: ({ curve, u, v, lp, reserved, fairBid, available }) =>
+            Effect.sync(() => {
+              const max = BigInt(curve.maxRateBps);
+              const start = BigInt(curve.startBps);
+              const low = C.haircutRateBps({ curve, utilization: u });
+              const high = C.haircutRateBps({ curve, utilization: v });
+              assert.isTrue(C.isValidHaircutCurve(curve));
+              assert.isTrue(low <= high && high <= max);
+              assert.isTrue(high <= low + (v - u));
+              assert.strictEqual(
+                C.haircutRateBps({ curve, utilization: start }),
+                0n
+              );
+              assert.strictEqual(
+                C.haircutRateBps({ curve, utilization: 10_000n }),
+                max
+              );
+              assert.strictEqual(
+                C.haircutRateBps({ curve, utilization: 10_001n + u }),
+                max
+              );
+              const used = C.utilizationBps({ lp, reserved });
+              const base = lp + reserved;
+              assert.isTrue(
+                base === 0n
+                  ? used === 0n
+                  : used * base <= reserved * 10_000n &&
+                      reserved * 10_000n < (used + 1n) * base
+              );
+              const cut = C.haircutAmount({ fairBid, rateBps: low });
+              assert.isTrue(
+                cut * 10_000n <= fairBid * low &&
+                  fairBid * low < (cut + 1n) * 10_000n
+              );
+              const bid = C.offeredBid({ fairBid, rateBps: low, available });
+              assert.isTrue(bid > 0n && bid <= available);
+              assert.isTrue(bid === available || bid === fairBid - cut);
+              assert.isTrue(bid <= fairBid - cut);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );

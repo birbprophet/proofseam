@@ -233,8 +233,14 @@ export {
   ConservationTransition,
   evaluateConservationOutflow,
   evaluateConservationOutflowJson,
+  haircutAmount,
+  HaircutCurve,
+  haircutRateBps,
+  isValidHaircutCurve,
+  offeredBid,
   OutflowCapPolicy,
   PoolAccountingState,
+  utilizationBps,
 } from "./conservation-outflow-seam.ts";
 export {
   AllowedProgramRule,
