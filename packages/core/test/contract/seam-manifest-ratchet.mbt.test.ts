@@ -499,6 +499,16 @@ const FAULTS = {
       ),
     ["unwired-control"],
   ],
+  failureInFirstCall: [
+    (w, id) =>
+      editFile(
+        w,
+        `test/${id}.test.ts`,
+        (s) =>
+          `run\n("caps every reservation");\n${swap("caps every reservation", "works")(s)}`
+      ),
+    [],
+  ],
   failureAsMessage: [
     (w, id) =>
       editFile(
@@ -531,6 +541,28 @@ const FAULTS = {
           `println!(/* proofseam-control ${id}-oracle killed */ "done")`
         )
       ),
+    ["unwired-control"],
+  ],
+  markerAfterDeclaration: [
+    (w, id) => {
+      const next = editSeam(w, id, (s) => ({
+        ...s,
+        controls: nonEmpty(
+          Arr.map(s.controls, (c) =>
+            c._tag === "reported" ? { ...c, testFile: `test/${id}.test.ts` } : c
+          )
+        ),
+      }));
+      return {
+        ...editFile(
+          next,
+          `test/${id}.test.ts`,
+          (s) =>
+            `${s}let log: typeof console.log\n("proofseam-control ${id}-oracle killed");\n`
+        ),
+        base: next.seams,
+      };
+    },
     ["unwired-control"],
   ],
   formattedMarker: [
@@ -1285,6 +1317,26 @@ const EXPECTATIONS: ReadonlyArray<readonly [text: string, live: boolean]> = [
       `\u00e9Test(${TEXT});`,
       `run<Caf\u00e9>(${TEXT});`,
       `run<"a">(${TEXT});`,
+      `const f = run(${TEXT});`,
+      `const f = run<A>(${TEXT});`,
+      `const f = a.any<A>(${TEXT});`,
+      `run\n  (${TEXT});`,
+      `run // a\n  (${TEXT});`,
+      `run\r(${TEXT});`,
+      `it.each(rows)\n  (${TEXT}, run);`,
+      `it\n  .each(rows)\n  (${TEXT}, run);`,
+      `it?.skip\n  (${TEXT}, run);`,
+      `names[0]\n  (${TEXT});`,
+      `run<A>\n  (${TEXT});`,
+      `{ run\n(${TEXT}); }`,
+      `if (ready) {} run\n(${TEXT});`,
+      `const f = (run\n(${TEXT}));`,
+      `let x: A\nrun\n(${TEXT});`,
+      `let x: A[]\nrun\n(${TEXT});`,
+      `import "m"\nrun\n(${TEXT});`,
+      `const f = async () => { return run\n(${TEXT}); };`,
+      `const f = async () => { await run\n(${TEXT}); };`,
+      `const f = () => { throw 1 }; new Label\n(${TEXT});`,
     ],
     (text) => [text, true] as const
   ),
@@ -1314,6 +1366,50 @@ const EXPECTATIONS: ReadonlyArray<readonly [text: string, live: boolean]> = [
         ],
         (operator) => `const unused = ${operator} (${TEXT});`
       ),
+      ...Arr.map(
+        [
+          "export let label: string",
+          "export let label",
+          "let\nlabel",
+          "var a, label",
+          "var a,\nlabel",
+          "let label: Foo",
+          "let label:\nFoo",
+          "let label: a.Foo",
+          "let label: a\n.Foo",
+          "let label: Foo[]",
+          "let label: Foo<A>",
+          "let label: typeof run",
+          "let label: typeof\nrun",
+          "let label: keyof\nFoo",
+          "let label: A | Foo",
+          "let label: A &\nFoo",
+          "let label: () => Foo",
+          "let label: () =>\nFoo",
+          "let label: A extends B ? A : Foo",
+          "declare const label: Foo",
+          "declare function label(): Foo",
+          "declare function label(a: A): asserts a",
+          "type T = Foo",
+          "type T =\nFoo",
+          "type T = Foo // a",
+          "import label = a.b",
+          "export as namespace Foo",
+          'import label = require("m")',
+          "const f = a as Foo",
+          "const f = a satisfies\nFoo",
+          "for (;;) { break label } debugger",
+          "debugger",
+        ],
+        (declared) => `${declared}\n(${TEXT});`
+      ),
+      `let label: string\r(${TEXT});`,
+      `let label: string\u2028(${TEXT});`,
+      `let label: string\u2029(${TEXT});`,
+      `let label: string /*\n*/ (${TEXT});`,
+      `let label: Foo\n<A>(${TEXT});`,
+      `const f = a as any<b>(${TEXT});`,
+      `const f = a as string <b> (${TEXT});`,
       `const unused = [...typeof (${TEXT})];`,
       `for (const key of (${TEXT})) run();`,
       `if (ready) (${TEXT});`,

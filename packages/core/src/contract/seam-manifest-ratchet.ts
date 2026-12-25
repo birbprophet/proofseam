@@ -763,9 +763,24 @@ const MEMBER = /(?<!\.)\.\s*$/u;
 const DECLARES = /\b(?:function\s*\*?|fn)\s*$/u;
 const KEYWORDS: ReadonlySet<string> = new Set(
   Str.split(" ")(
-    "as assert asserts async await break case catch const continue default delete do else export extends finally for function fn if implements import in infer instanceof is keyof let loop match move mut new of readonly ref return satisfies static switch throw typeof unique unsafe var void where while with yield"
+    "as assert asserts async await break case catch const continue debugger default delete do else export extends finally for function fn if implements import in infer instanceof is keyof let loop match move mut new of readonly ref return satisfies static switch throw typeof unique unsafe var void where while with yield"
   )
 );
+
+const BUILT_IN_TYPES: ReadonlySet<string> = new Set(
+  Str.split(" ")(
+    "any bigint boolean false intrinsic never null number object string symbol this true undefined unknown"
+  )
+);
+const STARTS_EXPRESSION = new RegExp(
+  String.raw`(?:^|[;{}(]|${STARTS}(?<!(?<!\.)\.\s*)(?:return|await|new))\s*$`,
+  "u"
+);
+const ENDS_VALUE = new RegExp(
+  String.raw`(?:[)\]"\x60]|${STARTS}(${PART}+))$`,
+  "u"
+);
+const LINE_BREAK = /[\n\r\u2028\u2029]/u;
 
 const openerBefore = (code: string, end: number): number => {
   let depth = 0;
@@ -781,18 +796,61 @@ const openerBefore = (code: string, end: number): number => {
   return open;
 };
 
-const isCallTarget = (before: string): boolean => {
+interface Callee {
+  readonly name: string;
+  readonly lead: string;
+  readonly broken: boolean;
+  readonly generic: boolean;
+}
+
+const calleeBefore = (before: string): Callee | undefined => {
   let code = Str.trimEnd(before);
-  while (/[)\]]$/u.test(code))
-    code = Str.trimEnd(
-      Str.slice(0, Math.max(0, openerBefore(code, code.length - 1)))(code)
-    );
-  if (Str.endsWith(">")(code))
-    code = Str.trimEnd(Str.replace(TYPE_ARGUMENTS, "")(code));
+  let broken = LINE_BREAK.test(Str.slice(code.length)(before));
+  const cut = (end: number) => {
+    const left = Str.slice(0, Math.max(0, end))(code);
+    code = Str.trimEnd(left);
+    broken ||= LINE_BREAK.test(Str.slice(code.length)(left));
+  };
+  while (/[)\]]$/u.test(code)) cut(openerBefore(code, code.length - 1));
+  const types = TYPE_ARGUMENTS.exec(code);
+  if (types !== null) cut(types.index);
   const name = CALL_NAME.exec(code);
-  if (name?.[1] === undefined) return false;
-  const lead = Str.slice(0, name.index)(code);
-  return MEMBER.test(lead) || (!KEYWORDS.has(name[1]) && !DECLARES.test(lead));
+  return name?.[1] === undefined
+    ? undefined
+    : {
+        name: name[1],
+        lead: Str.slice(0, name.index)(code),
+        broken,
+        generic: types !== null,
+      };
+};
+
+const startsExpression = (lead: string): boolean => {
+  if (STARTS_EXPRESSION.test(lead)) return true;
+  const code = Str.trimEnd(lead);
+  const value = ENDS_VALUE.exec(code);
+  return (
+    LINE_BREAK.test(Str.slice(code.length)(lead)) &&
+    value !== null &&
+    !KEYWORDS.has(value[1] ?? "")
+  );
+};
+
+const isCallTarget = (before: string): boolean => {
+  let callee = calleeBefore(before);
+  if (callee === undefined) return false;
+  const { name, lead, broken, generic } = callee;
+  if (
+    !MEMBER.test(lead) &&
+    (KEYWORDS.has(name) ||
+      DECLARES.test(lead) ||
+      (generic && BUILT_IN_TYPES.has(name)))
+  )
+    return false;
+  if (!broken) return true;
+  while (callee !== undefined && MEMBER.test(callee.lead))
+    callee = calleeBefore(Str.replace(/\??\.\s*$/u, "")(callee.lead));
+  return callee !== undefined && startsExpression(callee.lead);
 };
 
 const calleesOf = (
@@ -805,15 +863,15 @@ const calleesOf = (
   for (const spot of spots.slice(0, -1)) {
     at += spot.length;
     const open = openerBefore(code, at);
-    if (code[open] === "(") callees.push(Str.slice(0, open)(code));
+    const before = Str.slice(0, open)(code);
+    if (code[open] === "(" && isCallTarget(before)) callees.push(before);
     at += wanted.length;
   }
   return callees;
 };
 
 const isLiveText = (source: ScannedSource, wanted: string): boolean =>
-  Str.includes(wanted)(source.code) ||
-  Arr.some(calleesOf(source, wanted), isCallTarget);
+  Str.includes(wanted)(source.code) || calleesOf(source, wanted).length > 0;
 
 const mutationProblem = (
   control: Extract<SeamControl, { readonly _tag: "mutation" }>,
