@@ -27,6 +27,7 @@ const UTC_DAY_MS = 86_400_000;
 const MIN_ROLLING_WINDOW_MS = UTC_DAY_MS;
 const MAX_U128 = (1n << 128n) - 1n;
 const BPS = 10_000n;
+const INVALID_UTILIZATION = -1n;
 const UINT_RE = /^(?:0|[1-9]\d*)$/u;
 const NEG_INT_RE = /^-[1-9]\d*$/u;
 const JSON_STRING_OR_NUMBER_MEMBER_RE =
@@ -68,9 +69,9 @@ export const utilizationBps = (args: {
   readonly lp: bigint;
   readonly reserved: bigint;
 }): bigint => {
-  if (!Predicate.isObject(args)) return BPS;
+  if (!Predicate.isObject(args)) return INVALID_UTILIZATION;
   const { lp, reserved } = args;
-  if (!areAmounts(lp, reserved)) return BPS;
+  if (!areAmounts(lp, reserved)) return INVALID_UTILIZATION;
   return lp + reserved === 0n ? 0n : (reserved * BPS) / (lp + reserved);
 };
 

@@ -14354,6 +14354,16 @@
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",
           "find": "if (token === undefined || UINT_RE.test(token)) continue;",
           "replace": "if (token === undefined || !Str.includes(\".\")(token)) continue;"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "const INVALID_UTILIZATION = -1n;",
+          "replace": "const INVALID_UTILIZATION = BPS;"
+        },
+        {
+          "file": "packages/core/src/contract/conservation-outflow-seam.ts",
+          "find": "if (!areAmounts(lp, reserved)) return INVALID_UTILIZATION;",
+          "replace": "if (!areAmounts(lp, reserved)) return BPS;"
         }
       ]
     },

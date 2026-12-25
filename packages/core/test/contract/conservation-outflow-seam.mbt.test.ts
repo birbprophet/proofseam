@@ -2360,11 +2360,11 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
             assert.strictEqual(offer(amount, 0n, -amount), 0n);
             assert.strictEqual(
               C.utilizationBps({ lp: -amount, reserved: amount }),
-              10_000n
+              -1n
             );
             assert.strictEqual(
               C.utilizationBps({ lp: amount, reserved: -1n }),
-              10_000n
+              -1n
             );
             assert.strictEqual(
               C.haircutRateBps({
@@ -2392,7 +2392,7 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
         prop: ({ bad, amount }) =>
           Effect.sync(() => {
             assert.isFalse(C.isValidHaircutCurve(unchecked(bad)));
-            assert.strictEqual(C.utilizationBps(unchecked(bad)), 10_000n);
+            assert.strictEqual(C.utilizationBps(unchecked(bad)), -1n);
             assert.strictEqual(C.haircutRateBps(unchecked(bad)), 10_000n);
             assert.strictEqual(C.haircutAmount(unchecked(bad)), 0n);
             assert.strictEqual(C.offeredBid(unchecked(bad)), 0n);
@@ -2418,6 +2418,53 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
               0n
             );
           }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "offers nothing when invalid utilization flows through a valid partial haircut curve",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x0303_2007,
+          runs: 100,
+          gen: (t) => {
+            const amount = BigInt(t.int(1, 1_000_000));
+            const startBps = t.int(0, 9_999);
+            const invalid: ReadonlyArray<unknown> = [
+              ...NON_OBJECTS,
+              { lp: -amount, reserved: amount },
+              { lp: amount, reserved: -amount },
+              { lp: -amount, reserved: -amount },
+              { lp: Number(amount), reserved: amount },
+              { lp: amount },
+            ];
+            return {
+              args: Arr.getUnsafe(invalid, t.int(0, invalid.length - 1)),
+              curve: {
+                startBps,
+                maxRateBps: t.int(0, Math.min(9_999, 10_000 - startBps)),
+              },
+              amount,
+            };
+          },
+          prop: ({ args, curve, amount }) =>
+            Effect.sync(() => {
+              assert.isTrue(C.isValidHaircutCurve(curve));
+              const offer = (utilization: bigint): bigint =>
+                C.offeredBid({
+                  fairBid: amount,
+                  rateBps: C.haircutRateBps({ curve, utilization }),
+                  available: amount,
+                });
+              assert.strictEqual(offer(C.utilizationBps(unchecked(args))), 0n);
+              const full = C.utilizationBps({ lp: 0n, reserved: amount });
+              assert.strictEqual(full, 10_000n);
+              assert.isTrue(offer(full) > 0n);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );
