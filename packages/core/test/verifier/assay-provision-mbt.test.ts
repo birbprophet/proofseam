@@ -4,7 +4,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -23,6 +23,7 @@ import {
   buildEnv,
   provisionAssayLibraries,
 } from "../../src/verifier/assay-provision.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 120_000;
 const NAMES = ["assay", "plausible"] as const;

@@ -4,7 +4,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -23,6 +23,7 @@ import {
   makeGetDrv,
   resolveSb,
 } from "../../src/verifier/sandbox.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const EMULATOR = `#!/bin/sh
 staged=""

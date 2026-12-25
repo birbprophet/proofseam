@@ -1,5 +1,4 @@
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -8,6 +7,8 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import type * as S from "effect/Schema";
 import * as Str from "effect/String";
+
+import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 60_000;
 const TOOLCHAIN = "leanprover/lean4:v4.36.0";

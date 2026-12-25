@@ -1,5 +1,4 @@
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import {
   classifyRustProfile,
   stripRustCfgTestItems,
@@ -9,6 +8,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
 import { HEADER } from "./crate-fixture.ts";
 
 const CONTEXTS = [

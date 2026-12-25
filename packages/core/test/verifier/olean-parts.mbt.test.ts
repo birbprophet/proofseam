@@ -5,7 +5,6 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
@@ -14,6 +13,7 @@ import * as Str from "effect/String";
 
 import { DRV_SRC, OLEAN_INSPECTOR } from "../../src/verifier/lean-driver.ts";
 import { KERNEL_PIN } from "../../src/verifier/types.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 120_000;
 const exec = promisify(execFile);

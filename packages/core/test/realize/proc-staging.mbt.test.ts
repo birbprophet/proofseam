@@ -4,7 +4,6 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as R from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
@@ -31,6 +30,7 @@ import {
 } from "../../src/realize/proc.ts";
 import { resolveExecutable } from "../../src/realize/rust-guard.ts";
 import { type PackedStage, resolveStagedExec } from "../../src/staged-exec.ts";
+import { exhaustive } from "../exhaustive.ts";
 import {
   FAULT_KEYS,
   FAULTS,

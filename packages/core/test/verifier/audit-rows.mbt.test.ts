@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -16,6 +16,7 @@ import * as Str from "effect/String";
 import { checkForbiddenDecls } from "../../src/verifier/forbidden-decls.ts";
 import { auditReceipt, scanClosure } from "../../src/verifier/lean-audit.ts";
 import { resolveDepPolicy } from "../../src/verifier/olean-deps.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 30_000;
 const attempt = <A>(f: () => A) => Result.try({ try: f, catch: (e) => e });

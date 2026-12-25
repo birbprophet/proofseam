@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { beforeAll, describe, expect, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
+
+import { exhaustive } from "../exhaustive.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const MANIFEST = join(ROOT, "rust", "Cargo.toml");

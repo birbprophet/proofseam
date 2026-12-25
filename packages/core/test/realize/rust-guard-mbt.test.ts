@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import {
   inspectRustCrateScope,
   validateCrateRustSource,
@@ -9,6 +9,8 @@ import {
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
+
+import { exhaustive } from "../exhaustive.ts";
 
 const VALID_BODY = "pub fn add(a: u32, b: u32) -> u32 { a + b }\n";
 

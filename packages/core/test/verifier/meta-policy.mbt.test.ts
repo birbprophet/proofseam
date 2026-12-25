@@ -3,7 +3,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -26,6 +25,7 @@ import {
   reusedOleanDigest,
 } from "../../src/verifier/olean-deps.ts";
 import { toErr } from "../../src/verifier/types.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 30_000;
 const sha = (text: string) => C.sha256Digest(text);

@@ -3,7 +3,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import { buildCheckSnapshot } from "@proofseam/cli";
 import * as C from "@proofseam/core/contract";
 import * as Effect from "effect/Effect";
@@ -11,6 +10,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
 import * as K from "../src/cache.ts";
 
 const SECRET = "watch-hmac-secret";

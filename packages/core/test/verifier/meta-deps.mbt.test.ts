@@ -1,8 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import type * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -10,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
 import { COMPANIONS } from "../../src/verifier/olean-deps.ts";
+import { exhaustive } from "../exhaustive.ts";
+import { casesOf, it } from "../split-suite.ts";
 import {
   accepted,
   audit,
@@ -56,92 +57,90 @@ const USES = {
 const pinIn = (message: string) =>
   C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
 
+const attempting = ({
+  root,
+  cache,
+}: {
+  readonly root: string;
+  readonly cache: V.LeanDriverCache;
+}) => {
+  const dirFor = (dep: Dep) => {
+    const name = dep === "tactics" || dep === "modular" ? dep : "bare";
+    return project({ root, name, files: { Main: USES[name] } });
+  };
+  const attempt = (
+    dep: Dep,
+    pin: Omit<V.LeanDependency, "root">,
+    beforeSpawn?: (args: ReadonlyArray<string>) => void
+  ) =>
+    audit({
+      dir: dirFor(dep),
+      cache,
+      config: {
+        leanPaths: [path.join(root, "deps", dep)],
+        leanDeps: [{ root: "Dep", ...pin }],
+      },
+      ...(beforeSpawn === undefined ? {} : { beforeSpawn }),
+    });
+  const pinned = (dep: Dep) =>
+    Effect.map(attempt(dep, { meta: true }), (result) =>
+      pinIn(
+        refused({
+          result,
+          code: "unaudited-import",
+          message: /Unpinned external root Dep/,
+          label: dep,
+        })
+      )
+    );
+  return { attempt, pinned };
+};
+const KEPT = casesOf(DEPS);
+
 it.live(
-  "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit",
+  "refuses a meta library whose companion files do not match its module header",
   () =>
     withFixture({
-      deps: DEPS,
+      deps: ["modular", "metaprogram"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const dirFor = (dep: Dep) => {
-            const name = dep === "tactics" || dep === "modular" ? dep : "bare";
-            return project({ root, name, files: { Main: USES[name] } });
-          };
-          const attempt = (
-            dep: Dep,
-            pin: Omit<V.LeanDependency, "root">,
-            beforeSpawn?: (args: ReadonlyArray<string>) => void
-          ) =>
-            audit({
-              dir: dirFor(dep),
-              cache,
-              config: {
-                leanPaths: [path.join(root, "deps", dep)],
-                leanDeps: [{ root: "Dep", ...pin }],
-              },
-              ...(beforeSpawn === undefined ? {} : { beforeSpawn }),
-            });
-          const runs = new Map(
-            yield* Effect.forEach(
-              DEPS,
-              (dep) =>
-                Effect.gen(function* () {
-                  const spawned: Array<string> = [];
-                  const message = refused({
-                    result: yield* attempt(dep, { meta: true }, (args) => {
-                      if (args.includes("build")) spawned.push(dep);
-                    }),
-                    code: "unaudited-import",
-                    message: /Unpinned external root Dep/,
-                    label: dep,
-                  });
-                  assert.deepStrictEqual(spawned, [], dep);
-                  const sha256 = pinIn(message);
-                  const meta = yield* attempt(dep, { sha256, meta: true });
-                  const plain = yield* attempt(dep, { sha256 });
-                  return [dep, { sha256, meta, plain }] as const;
-                }),
-              { concurrency: 3 }
-            )
-          );
-          const verdict = yield* exhaustive({
-            axes: { dep: DEPS, kind: ["plain", "meta"] as const },
-            prop: ({ dep, kind }) =>
+          const { attempt } = attempting({ root, cache });
+          const mismatched = yield* exhaustive({
+            axes: { dep: ["modular", "metaprogram"] as const },
+            prop: ({ dep }) =>
               Effect.gen(function* () {
-                const label = `${kind} ${dep}`;
-                const run = runs.get(dep);
-                assert.isDefined(run, label);
-                const refusal = (kind === "plain" ? PLAIN : META)[dep];
-                if (refusal !== undefined) {
-                  const [code, message] = refusal;
-                  refused({ result: run[kind], code, message, label });
-                  return;
-                }
-                const receipt = yield* accepted({ result: run[kind], label });
-                const own = Arr.filter(receipt.claims, (c) =>
-                  Str.startsWith("Main.")(c.name)
-                );
-                assert.deepStrictEqual(
-                  Arr.map(own, (c) => [c.name, c.status]),
-                  [["Main.ok", "proven"]],
-                  label
-                );
-                assert.strictEqual(
-                  receipt.claims.length === own.length,
-                  kind === "meta",
-                  label
-                );
-                assert.isTrue(
-                  Str.endsWith(
-                    `(${run.sha256}); reused-loc=unmeasured${kind === "meta" ? `; meta-deps=Dep(${run.sha256})` : ""}`
-                  )(own[0]?.evidence ?? ""),
-                  label
-                );
+                const dir = path.join(root, "deps", dep);
+                for (const suffix of COMPANIONS)
+                  if (dep === "modular")
+                    fs.rmSync(path.join(dir, `Dep${suffix}`));
+                  else fs.writeFileSync(path.join(dir, `Dep${suffix}`), "");
+                refused({
+                  result: yield* attempt(dep, { meta: true }),
+                  code: "olean-extension",
+                  message: /companion files do not match the module header/,
+                  label: dep,
+                });
               }),
           });
-          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.strictEqual(
+            mismatched._tag,
+            "Passed",
+            JSON.stringify(mismatched)
+          );
+        }),
+    }),
+  TIMEOUT
+);
 
-          const sha256 = runs.get("modular")?.sha256;
+it.live(
+  "refuses a meta library whose olean or companion changes after it was pinned",
+  () =>
+    withFixture({
+      deps: ["modular"],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const { attempt, pinned } = attempting({ root, cache });
+          const sha256 = yield* pinned("modular");
           const swapped = yield* exhaustive({
             axes: {
               suffix: [".olean", ".ir"] as const,
@@ -181,29 +180,78 @@ it.live(
               }),
           });
           assert.strictEqual(swapped._tag, "Passed", JSON.stringify(swapped));
+        }),
+    }),
+  TIMEOUT
+);
 
-          const mismatched = yield* exhaustive({
-            axes: { dep: ["modular", "metaprogram"] as const },
-            prop: ({ dep }) =>
+it.live(
+  "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit",
+  () =>
+    withFixture({
+      deps: KEPT,
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const { attempt } = attempting({ root, cache });
+          const runs = new Map(
+            yield* Effect.forEach(
+              KEPT,
+              (dep) =>
+                Effect.gen(function* () {
+                  const spawned: Array<string> = [];
+                  const message = refused({
+                    result: yield* attempt(dep, { meta: true }, (args) => {
+                      if (args.includes("build")) spawned.push(dep);
+                    }),
+                    code: "unaudited-import",
+                    message: /Unpinned external root Dep/,
+                    label: dep,
+                  });
+                  assert.deepStrictEqual(spawned, [], dep);
+                  const sha256 = pinIn(message);
+                  const meta = yield* attempt(dep, { sha256, meta: true });
+                  const plain = yield* attempt(dep, { sha256 });
+                  return [dep, { sha256, meta, plain }] as const;
+                }),
+              { concurrency: 3 }
+            )
+          );
+          const verdict = yield* exhaustive({
+            axes: { dep: KEPT, kind: ["plain", "meta"] as const },
+            prop: ({ dep, kind }) =>
               Effect.gen(function* () {
-                const dir = path.join(root, "deps", dep);
-                for (const suffix of COMPANIONS)
-                  if (dep === "modular")
-                    fs.rmSync(path.join(dir, `Dep${suffix}`));
-                  else fs.writeFileSync(path.join(dir, `Dep${suffix}`), "");
-                refused({
-                  result: yield* attempt(dep, { meta: true }),
-                  code: "olean-extension",
-                  message: /companion files do not match the module header/,
-                  label: dep,
-                });
+                const label = `${kind} ${dep}`;
+                const run = runs.get(dep);
+                assert.isDefined(run, label);
+                const refusal = (kind === "plain" ? PLAIN : META)[dep];
+                if (refusal !== undefined) {
+                  const [code, message] = refusal;
+                  refused({ result: run[kind], code, message, label });
+                  return;
+                }
+                const receipt = yield* accepted({ result: run[kind], label });
+                const own = Arr.filter(receipt.claims, (c) =>
+                  Str.startsWith("Main.")(c.name)
+                );
+                assert.deepStrictEqual(
+                  Arr.map(own, (c) => [c.name, c.status]),
+                  [["Main.ok", "proven"]],
+                  label
+                );
+                assert.strictEqual(
+                  receipt.claims.length === own.length,
+                  kind === "meta",
+                  label
+                );
+                assert.isTrue(
+                  Str.endsWith(
+                    `(${run.sha256}); reused-loc=unmeasured${kind === "meta" ? `; meta-deps=Dep(${run.sha256})` : ""}`
+                  )(own[0]?.evidence ?? ""),
+                  label
+                );
               }),
           });
-          assert.strictEqual(
-            mismatched._tag,
-            "Passed",
-            JSON.stringify(mismatched)
-          );
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
     }),
   TIMEOUT

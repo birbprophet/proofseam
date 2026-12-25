@@ -6,7 +6,7 @@ import * as path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { loadSpecsManifest, selectFormalTargets } from "@milkenjoyer/formal";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
@@ -30,6 +30,7 @@ import {
   selectPlan,
   selectShards,
 } from "../../../../.github/scripts/select-shards.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {

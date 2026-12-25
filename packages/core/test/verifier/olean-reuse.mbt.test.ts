@@ -1,8 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -11,6 +10,8 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
+import { casesOf, it } from "../split-suite.ts";
 import * as LeanServices from "./lean-services.ts";
 import {
   accepted,
@@ -47,6 +48,40 @@ const REFUSALS = {
   wrongSpec: ["invalid-input", /spec hash .* != pinned/],
 } as const;
 
+const reuse = ({
+  root,
+  cache,
+}: {
+  readonly root: string;
+  readonly cache: V.LeanDriverCache;
+}) => {
+  const dir = project({
+    root,
+    name: "reuse",
+    files: {
+      Main: "import Dep\ntheorem Main.ok : Dep.twice 3 = 6 := rfl\n",
+    },
+  });
+  const honest = path.join(root, "deps", "honest");
+  const leanDeps = [{ root: "Dep" }];
+  const probe = (from: string) =>
+    Effect.map(
+      audit({ dir, cache, config: { leanPaths: [from], leanDeps } }),
+      (result) =>
+        digestIn(
+          refused({
+            result,
+            code: "unaudited-import",
+            message: /Unpinned external root Dep/,
+            label: from,
+          })
+        )
+    );
+  return { dir, honest, probe };
+};
+const KEPT_PINS = casesOf(PINS);
+const KEPT_SWAPS = casesOf(SWAPS);
+
 it.live(
   "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing",
   () =>
@@ -54,29 +89,8 @@ it.live(
       deps: ["honest", "swapped"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const dir = project({
-            root,
-            name: "reuse",
-            files: {
-              Main: "import Dep\ntheorem Main.ok : Dep.twice 3 = 6 := rfl\n",
-            },
-          });
-          const honest = path.join(root, "deps", "honest");
+          const { dir, honest, probe } = reuse({ root, cache });
           const evil = path.join(root, "deps", "swapped", "Dep", "Base.olean");
-          const leanDeps = [{ root: "Dep" }];
-          const probe = (from: string) =>
-            Effect.map(
-              audit({ dir, cache, config: { leanPaths: [from], leanDeps } }),
-              (result) =>
-                digestIn(
-                  refused({
-                    result,
-                    code: "unaudited-import",
-                    message: /Unpinned external root Dep/,
-                    label: from,
-                  })
-                )
-            );
           const pin = yield* probe(honest);
           const wrong = yield* probe(path.join(root, "deps", "swapped"));
           assert.notStrictEqual(pin, wrong);
@@ -110,7 +124,7 @@ it.live(
           );
           assert.isTrue(C.receiptDischargesAll(receipt));
           const verdict = yield* exhaustive({
-            axes: { pinned: PINS, swap: SWAPS },
+            axes: { pinned: KEPT_PINS, swap: KEPT_SWAPS },
             prop: ({ pinned, swap }) =>
               Effect.gen(function* () {
                 const label = `${pinned} ${swap}`;
@@ -184,7 +198,20 @@ it.live(
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        }),
+    }),
+  TIMEOUT
+);
 
+it.live(
+  "reports the digest of every olean it reused",
+  () =>
+    withFixture({
+      deps: ["honest"],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const { dir, honest, probe } = reuse({ root, cache });
+          const pin = yield* probe(honest);
           const audited = yield* settled(
             Effect.flatMap(V.VerifierBackend, (backend) =>
               backend.auditModule({

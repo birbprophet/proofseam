@@ -3,11 +3,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
 import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import { CheckReport, runCli } from "../src/index.ts";
 

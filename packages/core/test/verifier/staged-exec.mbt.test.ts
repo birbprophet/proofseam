@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import { sha256Digest } from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
 import * as X from "../../src/staged-exec.ts";
+import { exhaustive } from "../exhaustive.ts";
 import {
   FAULT_KEYS,
   FAULTS,

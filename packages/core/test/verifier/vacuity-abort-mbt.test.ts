@@ -3,7 +3,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -11,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
+import { exhaustive } from "../exhaustive.ts";
 import * as LeanServices from "./lean-services.ts";
 
 const auditSource = Effect.fnUntraced(function* (source: string) {

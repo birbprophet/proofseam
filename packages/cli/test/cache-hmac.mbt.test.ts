@@ -4,7 +4,6 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,6 +11,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
 import * as K from "../src/cache.ts";
 
 const SECRET = "cache-hmac-secret";

@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import { resolveExecutableIdentity } from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -13,6 +13,7 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { resolveBins } from "../../src/verifier/sandbox.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const sha256Of = (buf: Buffer | string) =>
   `sha256:${createHash("sha256").update(buf).digest("hex")}`;

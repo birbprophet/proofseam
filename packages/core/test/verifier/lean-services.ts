@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Arr from "effect/Array";
@@ -16,6 +18,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 const COPY = "/usr/bin/cp";
@@ -28,14 +31,37 @@ const sha256 = (bytes: string | Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 const SELF = sha256(fs.readFileSync(fileURLToPath(import.meta.url)));
 
-const isPlain = (value: unknown) =>
-  value === undefined || Predicate.isString(value);
 const identityOf = (file: string): ReadonlyArray<string> => {
   const info = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
   return info === undefined
     ? []
     : Arr.map([info.size, info.mtimeNs, info.ino], String);
 };
+const toolIdentity = (command: string) => {
+  const real = fs.realpathSync(command);
+  const shared = path.join(
+    path.dirname(path.dirname(real)),
+    "lib/lean/libleanshared.so"
+  );
+  return [real, Arr.map([real, shared], identityOf)] as const;
+};
+
+const isPlain = (value: unknown) =>
+  value === undefined || Predicate.isString(value);
+const SCRATCH: ReadonlyArray<string> = [
+  "HOME",
+  "LEAN_PATH",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+];
+const isEmptyDir = (value: unknown): boolean =>
+  Predicate.isString(value) &&
+  path.isAbsolute(value) &&
+  Result.getOrElse(
+    Result.try(() => fs.readdirSync(value).length === 0),
+    () => false
+  );
 
 export interface LeanCompile {
   readonly key: string;
@@ -88,21 +114,21 @@ export const leanCompile = ({
     (file === cwd || Str.startsWith(`${cwd}/`)(file))
       ? { inside: path.relative(cwd, file) }
       : file;
-  const real = fs.realpathSync(tool.value);
-  const shared = path.join(
-    path.dirname(path.dirname(real)),
-    "lib/lean/libleanshared.so"
-  );
+  const unnamed = (value: unknown, name: string) =>
+    SCRATCH.includes(name) && isEmptyDir(value) ? { empty: true } : value;
   return {
     output,
     key: sha256(
       JSON.stringify([
         SELF,
-        real,
-        Arr.map([real, shared], identityOf),
+        ...toolIdentity(tool.value),
         Arr.map(words, (word, at) => (paths.has(at) ? relocated(word) : word)),
         Arr.map(
-          Arr.sortWith(R.toEntries(env), ([name]) => name, Order.String),
+          Arr.sortWith(
+            R.toEntries(R.map(env, unnamed)),
+            ([name]) => name,
+            Order.String
+          ),
           ([name, value]) => [
             name,
             name === "LEAN_PATH" && Predicate.isString(value)
@@ -275,3 +301,109 @@ export const layer = Layer.provideMerge(
   reusingCompiles(COMPILES),
   NodeServices.layer
 );
+
+const exec = promisify(execFile);
+const Archive = Schema.fromJsonString(
+  Schema.Array(Schema.Tuple([Schema.String, Schema.String]))
+);
+
+const digestsIn = (dir: string): ReadonlyMap<string, string> =>
+  new Map(
+    Arr.sortWith(
+      Arr.flatMap(
+        fs.readdirSync(dir, { recursive: true, withFileTypes: true }),
+        (entry) => {
+          if (entry.isDirectory()) return [];
+          const file = path.join(entry.parentPath, entry.name);
+          if (!entry.isFile()) throw new Error(`not a regular file: ${file}`);
+          return [
+            [path.relative(dir, file), sha256(fs.readFileSync(file))] as const,
+          ];
+        }
+      ),
+      ([name]) => name,
+      Order.String
+    )
+  );
+
+const unpack = (hit: string, cwd: string): void => {
+  const files = Schema.decodeSync(Archive)(fs.readFileSync(hit, "utf8"));
+  for (const [name, body] of files) {
+    const file = path.join(cwd, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body, "base64");
+  }
+};
+
+const pack = ({
+  cwd,
+  before,
+  output,
+}: {
+  readonly cwd: string;
+  readonly before: ReadonlyMap<string, string>;
+  readonly output: string;
+}): void => {
+  const after = digestsIn(cwd);
+  for (const [name, digest] of before)
+    if (after.get(name) !== digest)
+      throw new Error(`the fixture build changed its input ${name}`);
+  const built = Arr.filter([...after.keys()], (name) => !before.has(name));
+  fs.writeFileSync(
+    output,
+    JSON.stringify(
+      Arr.map(built, (name) => [
+        name,
+        fs.readFileSync(path.join(cwd, name), "base64"),
+      ])
+    )
+  );
+};
+
+export const buildFixture = ({
+  lean,
+  cwd,
+  steps,
+  dir = COMPILES,
+}: {
+  readonly lean: string;
+  readonly cwd: string;
+  readonly steps: ReadonlyArray<ReadonlyArray<string>>;
+  readonly dir?: string;
+}) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const env = { PATH: path.dirname(lean), LEAN_PATH: cwd };
+      const before = digestsIn(cwd);
+      const key = sha256(
+        JSON.stringify([
+          SELF,
+          ...toolIdentity(lean),
+          env.PATH,
+          steps,
+          [...before],
+        ])
+      );
+      const hit = yield* storedOrClaimed(dir, key);
+      if (hit !== undefined) {
+        unpack(hit, cwd);
+        return;
+      }
+      yield* Effect.forEach(
+        steps,
+        (args) =>
+          Effect.tryPromise(() => exec(lean, ["-j1", ...args], { cwd, env })),
+        { concurrency: 1, discard: true }
+      );
+      const drafts = yield* Effect.acquireRelease(
+        Effect.sync(() => fs.mkdtempSync(path.join(os.tmpdir(), "fixture-"))),
+        (made) =>
+          Effect.sync(() => {
+            fs.rmSync(made, { force: true, recursive: true });
+          })
+      );
+      const output = path.join(drafts, "archive.json");
+      pack({ cwd, before, output });
+      yield* storing(dir, { key, output });
+    })
+  );

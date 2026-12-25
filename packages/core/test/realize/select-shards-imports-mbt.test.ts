@@ -3,7 +3,7 @@ import * as path from "node:path";
 
 import { parse } from "@babel/parser";
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
@@ -24,6 +24,7 @@ import {
   readModules,
   selectPlan,
 } from "../../../../.github/scripts/select-shards.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const EMPTY_TRIGGERS = new Set<string>();

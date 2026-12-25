@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { promisify } from "node:util";
 
 import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
@@ -19,7 +17,6 @@ import * as Str from "effect/String";
 import * as LeanServices from "./lean-services.ts";
 
 export const TIMEOUT = 120_000;
-const exec = promisify(execFile);
 const elan = process.env.ELAN_HOME;
 export const LEAN = path.join(
   elan !== undefined && elan !== "" ? elan : path.join(os.homedir(), ".elan"),
@@ -211,25 +208,36 @@ const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 };
-const lean = (cwd: string, args: ReadonlyArray<string>) =>
-  Effect.tryPromise(() =>
-    exec(LEAN, ["-j1", ...args], {
-      cwd,
-      env: { PATH: path.dirname(LEAN), LEAN_PATH: cwd },
-    })
-  );
 const compile = (root: string, dep: Dep) => {
   const dir = path.join(root, "deps", dep);
   fs.mkdirSync(dir, { recursive: true });
+  const built = (steps: ReadonlyArray<ReadonlyArray<string>>) =>
+    LeanServices.buildFixture({ lean: LEAN, cwd: dir, steps });
+  const forge = (name: keyof typeof FORGERS) => {
+    const forgery = path.join(root, "forgeries", dep);
+    write(path.join(forgery, `${name}.lean`), FORGERS[name]);
+    return Effect.andThen(
+      LeanServices.buildFixture({
+        lean: LEAN,
+        cwd: forgery,
+        steps: [["--run", `${name}.lean`, "Dep.olean"]],
+      }),
+      Effect.sync(() => {
+        fs.copyFileSync(
+          path.join(forgery, "Dep.olean"),
+          path.join(dir, "Dep.olean")
+        );
+      })
+    );
+  };
   if (dep === "forgedParent") {
-    write(path.join(root, "forgedParent.lean"), FORGERS.forged);
     write(
       path.join(dir, "Dep", "Child.lean"),
       "theorem Dep.Child.ok : 1 = 1 := rfl\n"
     );
     return Effect.andThen(
-      lean(root, ["--run", "forgedParent.lean", path.join(dir, "Dep.olean")]),
-      lean(dir, ["-o", "Dep/Child.olean", "Dep/Child.lean"])
+      forge("forged"),
+      built([["-o", "Dep/Child.olean", "Dep/Child.lean"]])
     );
   }
   if (
@@ -238,21 +246,17 @@ const compile = (root: string, dep: Dep) => {
     dep === "misindexed" ||
     dep === "misordered" ||
     dep === "hygienic"
-  ) {
-    write(path.join(root, `${dep}.lean`), FORGERS[dep]);
-    return lean(root, ["--run", `${dep}.lean`, path.join(dir, "Dep.olean")]);
-  }
-  return Effect.forEach(
-    Rec.toEntries<string, string>(DEPS[dep]),
-    ([m, text]) => {
-      write(path.join(dir, rel({ m, ext: "lean" })), text);
-      return lean(dir, [
-        "-o",
-        rel({ m, ext: "olean" }),
-        rel({ m, ext: "lean" }),
-      ]);
-    },
-    { concurrency: 1, discard: true }
+  )
+    return forge(dep);
+  const modules = Rec.toEntries<string, string>(DEPS[dep]);
+  for (const [m, text] of modules)
+    write(path.join(dir, rel({ m, ext: "lean" })), text);
+  return built(
+    Arr.map(modules, ([m]) => [
+      "-o",
+      rel({ m, ext: "olean" }),
+      rel({ m, ext: "lean" }),
+    ])
   );
 };
 export const project = ({

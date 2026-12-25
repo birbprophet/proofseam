@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Effect from "effect/Effect";
 
+import { exhaustive } from "../exhaustive.ts";
 import {
   accepted,
   audit,

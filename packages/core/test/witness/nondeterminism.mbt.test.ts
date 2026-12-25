@@ -1,5 +1,5 @@
-import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import { collectDiagnostics } from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -8,6 +8,8 @@ import * as Str from "effect/String";
 
 import { parseJsSync } from "../../src/witness/js-parse.ts";
 import { collectAliases } from "../../src/witness/nondeterminism.ts";
+import { exhaustive } from "../exhaustive.ts";
+import { it } from "../split-suite.ts";
 
 const TIMEOUT = 60_000;
 const linesOf = (source: string, filename = "src/app.ts") =>

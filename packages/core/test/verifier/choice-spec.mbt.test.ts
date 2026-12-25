@@ -1,10 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
 import { runDriverBatch } from "./driver-batch.ts";
 
 const TIMEOUT = 120_000;

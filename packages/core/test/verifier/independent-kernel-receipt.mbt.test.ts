@@ -2,7 +2,6 @@ import { createHmac } from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as IK from "@proofseam/core/verifier/independent-kernel";
 import * as Arr from "effect/Array";
@@ -13,6 +12,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { referenceDigest } from "../contract/receipt-reference.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const SECRET = "independent-kernel-secret";
 const EXPORT = `{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9","version":"4.36.0"}}}

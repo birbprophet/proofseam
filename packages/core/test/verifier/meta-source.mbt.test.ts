@@ -1,13 +1,14 @@
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import type * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
+import { casesOf, it } from "../split-suite.ts";
 import {
   accepted,
   audit,
@@ -54,71 +55,55 @@ const SOURCE_KEYS = [
 const pinIn = (message: string) =>
   C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
 
+const libraries = ({
+  root,
+  cache,
+}: {
+  readonly root: string;
+  readonly cache: V.LeanDriverCache;
+}) => {
+  const fixture = (name: string, body: string) =>
+    project({ root, name, files: { Main: `import Dep\n${body}\n` } });
+  const pinOf = (dep: Dep) =>
+    Effect.map(
+      audit({
+        dir: fixture("probe", "theorem Main.ok : 1 = 1 := rfl"),
+        cache,
+        config: {
+          leanPaths: [path.join(root, "deps", dep)],
+          leanDeps: [{ root: "Dep", meta: true }],
+        },
+      }),
+      (result) =>
+        pinIn(
+          refused({
+            result,
+            code: "unaudited-import",
+            message: /Unpinned external root/,
+            label: dep,
+          })
+        )
+    );
+  const configOf = (
+    dep: Dep,
+    sha256: C.Sha256Digest,
+    meta: boolean
+  ): V.LeanPolicyConfig => ({
+    leanPaths: [path.join(root, "deps", dep)],
+    leanDeps: [{ root: "Dep", sha256, ...(meta ? { meta } : {}) }],
+  });
+  return { fixture, pinOf, configOf };
+};
+const KEPT = casesOf(SOURCE_KEYS);
+
 it.live(
-  "keeps every source, axiom, and vacuity rule on project modules that use a meta library",
+  "counts an axiom that a meta library brings to a witness",
   () =>
     withFixture({
-      deps: ["tactics", "gifted"],
+      deps: ["gifted"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const fixture = (name: string, body: string) =>
-            project({ root, name, files: { Main: `import Dep\n${body}\n` } });
-          const pinOf = (dep: Dep) =>
-            Effect.map(
-              audit({
-                dir: fixture("probe", "theorem Main.ok : 1 = 1 := rfl"),
-                cache,
-                config: {
-                  leanPaths: [path.join(root, "deps", dep)],
-                  leanDeps: [{ root: "Dep", meta: true }],
-                },
-              }),
-              (result) =>
-                pinIn(
-                  refused({
-                    result,
-                    code: "unaudited-import",
-                    message: /Unpinned external root/,
-                    label: dep,
-                  })
-                )
-            );
-          const configOf = (
-            dep: Dep,
-            sha256: C.Sha256Digest,
-            meta: boolean
-          ): V.LeanPolicyConfig => ({
-            leanPaths: [path.join(root, "deps", dep)],
-            leanDeps: [{ root: "Dep", sha256, ...(meta ? { meta } : {}) }],
-          });
-          const tactics = configOf("tactics", yield* pinOf("tactics"), true);
-          const runs = new Map(
-            yield* Effect.forEach(
-              SOURCE_KEYS,
-              (source) =>
-                Effect.map(
-                  audit({
-                    dir: fixture(source, SOURCES[source][0]),
-                    cache,
-                    config: tactics,
-                  }),
-                  (result) => [source, result] as const
-                ),
-              { concurrency: 3 }
-            )
-          );
-          const verdict = yield* exhaustive({
-            axes: { source: SOURCE_KEYS },
-            prop: ({ source }) =>
-              Effect.sync(() => {
-                const [, code, message] = SOURCES[source];
-                const result = runs.get(source);
-                assert.isDefined(result, source);
-                refused({ result, code, message, label: source });
-              }),
-          });
-          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-
+          const { fixture, pinOf, configOf } = libraries({ root, cache });
           const gifted = yield* accepted({
             result: yield* audit({
               dir: fixture(
@@ -143,6 +128,46 @@ it.live(
               ["Main.near_nonvacuous", "assumed", false],
             ]
           );
+        }),
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "keeps every source, axiom, and vacuity rule on project modules that use a meta library",
+  () =>
+    withFixture({
+      deps: ["tactics"],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const { fixture, pinOf, configOf } = libraries({ root, cache });
+          const tactics = configOf("tactics", yield* pinOf("tactics"), true);
+          const runs = new Map(
+            yield* Effect.forEach(
+              KEPT,
+              (source) =>
+                Effect.map(
+                  audit({
+                    dir: fixture(source, SOURCES[source][0]),
+                    cache,
+                    config: tactics,
+                  }),
+                  (result) => [source, result] as const
+                ),
+              { concurrency: 3 }
+            )
+          );
+          const verdict = yield* exhaustive({
+            axes: { source: KEPT },
+            prop: ({ source }) =>
+              Effect.sync(() => {
+                const [, code, message] = SOURCES[source];
+                const result = runs.get(source);
+                assert.isDefined(result, source);
+                refused({ result, code, message, label: source });
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
     }),
   TIMEOUT

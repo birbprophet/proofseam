@@ -1,13 +1,14 @@
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import { exhaustive } from "../exhaustive.ts";
+import { casesOf, it } from "../split-suite.ts";
 import * as LeanServices from "./lean-services.ts";
 import { audit, project, TIMEOUT, withFixture } from "./olean-harness.ts";
 
@@ -74,61 +75,15 @@ const KEYS = [
   "first",
   "order",
 ] as const satisfies ReadonlyArray<keyof typeof CASES>;
+const KEPT = casesOf(KEYS);
 
 it.live(
-  "wide derived equality and bounded options verify, and refusals name the module and cause",
+  "refuses a pinned olean whose instance entry was forged, in a module audit and alone",
   () =>
     withFixture({
       deps: ["misordered"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const verdict = yield* exhaustive({
-            axes: { key: KEYS },
-            prop: ({ key }) =>
-              Effect.gen(function* () {
-                const item = CASES[key];
-                const dir = project({
-                  root,
-                  name: key,
-                  files: { "Kit.Shape": item.shape, Main: item.main },
-                });
-                const result = yield* audit({ dir, cache });
-                if (!("code" in item)) {
-                  assert.isTrue(
-                    Result.isSuccess(result),
-                    `${key} ${JSON.stringify(result)}`
-                  );
-                  if (Result.isFailure(result)) return;
-                  assert.includeMembers(
-                    Arr.map(result.success.claims, (c) =>
-                      c.status === "proven" ? c.name : ""
-                    ),
-                    ["Main.differ", "Main.low"]
-                  );
-                  return;
-                }
-                assert.isTrue(Result.isFailure(result), key);
-                if (Result.isSuccess(result)) return;
-                assert.match(result.failure.message, item.message, key);
-                assert.strictEqual(result.failure.code, item.code, key);
-              }),
-          });
-          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-
-          const shown = yield* Effect.result(
-            V.inspectStatements({
-              config: {
-                projectDir: path.join(root, "projects", "option"),
-                workspaceDir: path.join(root, "projects", "option"),
-                driverCache: cache,
-              },
-              request: { moduleName: "Main", sourcePath: "Main.lean" },
-            })
-          );
-          assert.isTrue(Result.isFailure(shown));
-          if (Result.isFailure(shown))
-            assert.match(shown.failure.message, CASES.option.message);
-
           const pinned = (sha256?: C.Sha256Digest) =>
             audit({
               dir: project({
@@ -174,6 +129,80 @@ it.live(
             assert.strictEqual(single.failure.code, "olean-extension");
           }
         }).pipe(Effect.provide(LeanServices.layer)),
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "inspecting statements refuses an unbounded option with the same message",
+  () =>
+    withFixture({
+      deps: [],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const dir = project({
+            root,
+            name: "option",
+            files: { "Kit.Shape": CASES.option.shape, Main: CASES.option.main },
+          });
+          const shown = yield* Effect.result(
+            V.inspectStatements({
+              config: {
+                projectDir: dir,
+                workspaceDir: dir,
+                driverCache: cache,
+              },
+              request: { moduleName: "Main", sourcePath: "Main.lean" },
+            })
+          );
+          assert.isTrue(Result.isFailure(shown));
+          if (Result.isFailure(shown))
+            assert.match(shown.failure.message, CASES.option.message);
+        }).pipe(Effect.provide(LeanServices.layer)),
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "wide derived equality and bounded options verify, and refusals name the module and cause",
+  () =>
+    withFixture({
+      deps: [],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: { key: KEPT },
+            prop: ({ key }) =>
+              Effect.gen(function* () {
+                const item = CASES[key];
+                const dir = project({
+                  root,
+                  name: key,
+                  files: { "Kit.Shape": item.shape, Main: item.main },
+                });
+                const result = yield* audit({ dir, cache });
+                if (!("code" in item)) {
+                  assert.isTrue(
+                    Result.isSuccess(result),
+                    `${key} ${JSON.stringify(result)}`
+                  );
+                  if (Result.isFailure(result)) return;
+                  assert.includeMembers(
+                    Arr.map(result.success.claims, (c) =>
+                      c.status === "proven" ? c.name : ""
+                    ),
+                    ["Main.differ", "Main.low"]
+                  );
+                  return;
+                }
+                assert.isTrue(Result.isFailure(result), key);
+                if (Result.isSuccess(result)) return;
+                assert.match(result.failure.message, item.message, key);
+                assert.strictEqual(result.failure.code, item.code, key);
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        }),
     }),
   TIMEOUT
 );

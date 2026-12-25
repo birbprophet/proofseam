@@ -1,5 +1,4 @@
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import {
   computeCrateSpecHash,
   MAX_KERNEL_SEQUENCE_LENGTH,
@@ -18,6 +17,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { prepareCrateRealization } from "../../src/realize/rust-crate-prepare.ts";
+import { exhaustive } from "../exhaustive.ts";
 import { withFixture } from "./crate-fixture.ts";
 import { SEQUENCE_FILES, sequenceRequest } from "./sequence-fixture.ts";
 

@@ -3,7 +3,6 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -14,6 +13,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import { makeZygotePool } from "../../src/verifier/zygote-pool.ts";
+import { exhaustive } from "../exhaustive.ts";
 import {
   FAULT_KEYS,
   FAULTS,

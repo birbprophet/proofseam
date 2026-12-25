@@ -1,26 +1,13 @@
-import { execFile } from "node:child_process";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
-import { promisify } from "node:util";
-
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Str from "effect/String";
 
-import { OLEAN_INSPECTOR } from "../../src/verifier/lean-driver.ts";
-import { KERNEL_PIN } from "../../src/verifier/types.ts";
+import { exhaustive } from "../exhaustive.ts";
+import { inspectCases } from "./case-inspector.ts";
 
 const TIMEOUT = 60_000;
-const exec = promisify(execFile);
-const elan = process.env.ELAN_HOME;
-const LEAN = path.join(
-  elan !== undefined && elan !== "" ? elan : path.join(os.homedir(), ".elan"),
-  KERNEL_PIN.elanBinDir,
-  "lean"
-);
 
 const STATEMENTS = {
   equation: "(n : Nat) : n + 0 = n := rfl",
@@ -124,78 +111,41 @@ run_meta
 it.live(
   "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem",
   () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const root = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            fs.realpathSync(
-              fs.mkdtempSync(path.join(os.tmpdir(), "simp-entry-"))
-            )
-          ),
-          (dir) =>
-            Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
-        );
-        const lean = (args: ReadonlyArray<string>) =>
-          Effect.tryPromise(() =>
-            exec(LEAN, ["-j1", ...args], {
-              cwd: root,
-              env: { PATH: path.dirname(LEAN), LEAN_PATH: root },
-            })
-          );
-        const cases = Arr.flatMap(STATEMENT_KEYS, (statement) =>
-          Arr.map(
-            CORRUPTION_KEYS,
-            (corruption) => [statement, corruption] as const
-          )
-        );
-        const names = Arr.map(cases, (_, i) => `Case${String(i)}`);
-        for (const [i, c] of cases.entries())
-          fs.writeFileSync(
-            path.join(root, `Case${String(i)}.lean`),
-            source(i, c)
-          );
-        fs.writeFileSync(
-          path.join(root, "cases.txt"),
-          `${Arr.join(names, "\n")}\n`
-        );
-        fs.writeFileSync(
-          path.join(root, "Inspector.lean"),
-          Str.replace(
-            "def main : IO Unit",
-            "def inspectorMain : IO Unit"
-          )(OLEAN_INSPECTOR)
-        );
-        fs.writeFileSync(path.join(root, "Builder.lean"), BUILDER);
-        fs.writeFileSync(path.join(root, "Runner.lean"), RUNNER);
-        yield* Effect.all(
-          [
-            lean(["-o", "Inspector.olean", "Inspector.lean"]),
-            lean(["Builder.lean"]),
-          ],
-          { concurrency: 2 }
-        );
-        const { stdout } = yield* lean(["--run", "Runner.lean", ...names]);
-        const outcomes = Str.split("\n")(Str.trim(stdout));
-        assert.strictEqual(outcomes.length, cases.length, stdout);
-        const verdict = yield* exhaustive({
-          axes: { statement: STATEMENT_KEYS, corruption: CORRUPTION_KEYS },
-          prop: ({ statement, corruption }) =>
-            Effect.sync(() => {
-              const at =
-                STATEMENT_KEYS.indexOf(statement) * CORRUPTION_KEYS.length +
-                CORRUPTION_KEYS.indexOf(corruption);
-              const outcome = outcomes[at] ?? "";
-              if (corruption === "none")
-                assert.strictEqual(outcome, "accepted");
-              else
-                assert.match(
-                  outcome,
-                  /^olean-extension Case\d+: Lean\.Meta\.simpExtension/u
-                );
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      })
-    ),
+    Effect.gen(function* () {
+      const cases = Arr.flatMap(STATEMENT_KEYS, (statement) =>
+        Arr.map(
+          CORRUPTION_KEYS,
+          (corruption) => [statement, corruption] as const
+        )
+      );
+      const names = Arr.map(cases, (_, i) => `Case${String(i)}`);
+      const stdout = yield* inspectCases({
+        builder: BUILDER,
+        runner: RUNNER,
+        names,
+        files: R.fromEntries(
+          Arr.map(cases, (c, i) => [`Case${String(i)}.lean`, source(i, c)])
+        ),
+      });
+      const outcomes = Str.split("\n")(stdout);
+      assert.strictEqual(outcomes.length, cases.length, stdout);
+      const verdict = yield* exhaustive({
+        axes: { statement: STATEMENT_KEYS, corruption: CORRUPTION_KEYS },
+        prop: ({ statement, corruption }) =>
+          Effect.sync(() => {
+            const at =
+              STATEMENT_KEYS.indexOf(statement) * CORRUPTION_KEYS.length +
+              CORRUPTION_KEYS.indexOf(corruption);
+            const outcome = outcomes[at] ?? "";
+            if (corruption === "none") assert.strictEqual(outcome, "accepted");
+            else
+              assert.match(
+                outcome,
+                /^olean-extension Case\d+: Lean\.Meta\.simpExtension/u
+              );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
   TIMEOUT
 );
