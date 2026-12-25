@@ -106,6 +106,7 @@ const JS_LEAVES: ReadonlySet<string> = new Set([
   "DebuggerStatement",
   "EmptyStatement",
   "ExportSpecifier",
+  "ImportAttribute",
   "InterpreterDirective",
   "JSXClosingElement",
   "JSXClosingFragment",

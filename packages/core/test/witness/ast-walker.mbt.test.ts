@@ -118,6 +118,7 @@ const loadRust = async (): Promise<Language> => {
 };
 
 const JS_SYNTAX = [
+  "export { a } from 'b' with { type: 'json' }; export * as c from 'd' with { type: 'json' }; import e from 'f' with { type: 'json' };",
   "import d, * as ns from 'a'; import { x as y } from 'b'; export * from 'c';",
   "const y = 1; export { y }; export default class {} export const z = 1; export = z;",
   "import r = require('d'); import q = ns.b; export as namespace N;",
