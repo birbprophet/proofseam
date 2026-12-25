@@ -17754,6 +17754,7 @@
         "packages/core/src/witness/zero-magic-constant.ts",
         "packages/core/src/witness/dx.ts",
         "packages/core/src/witness/zero-magic-provenance.ts",
+        "packages/core/src/witness/ast-walker.ts",
         "packages/core/src/contract/text.ts"
       ],
       "breaks": [
@@ -19234,6 +19235,249 @@
         }
       ],
       "timeoutSeconds": 120
+    },
+    "packages/core/test/witness/ast-walker.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/ast-walker.ts",
+        "packages/core/src/witness/zero-magic-constant.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (role === \"unhandled\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (!reached) unreached(node);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "covered || settled.has(grammar.idOf(node))",
+          "replace": "settled.has(grammar.idOf(node))"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return JS_STRUCTURAL.has(kind) ? \"structural\" : \"unhandled\";",
+          "replace": "return \"structural\";"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return RUST_STRUCTURAL.has(kind) ? \"structural\" : \"unhandled\";",
+          "replace": "return \"structural\";"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "          { node: pattern, part: \"initializer\" },\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "          { node: pattern, part: \"key\" },\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "A.filter(listOf(pattern[\"decorators\"]), isJsNode)",
+          "replace": "[]"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return [{ node: pattern, part: \"expression\" }];",
+          "replace": "return [];"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "(child) => !isComment(child)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "? \"type\"\n    : \"unhandled\"",
+          "replace": "? \"type\"\n    : \"inert\""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"match_arm\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"TSParameterProperty\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "grammar: JS_GRAMMAR,",
+          "replace": "grammar: { ...JS_GRAMMAR, roleOf: () => \"inert\" as const },"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          settled.add(arg);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        settled.add(node[\"left\"]);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        settled.add(args[0]);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(arg.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(recv?.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(args[0]?.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        else settled.add(length?.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        else settled.add(fieldNode?.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return jsTypeExpressions(node).length > 0 ? \"structural\" : \"inert\";",
+          "replace": "return \"inert\";"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    inspectTypeKeys(owner);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "  inspectTypeKeys(root);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectTypeKeys(key);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    for (const part of jsChildren(fn)) if (part !== body) inspectTypeKeys(part);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      if (isRec(subject)) inspectTypeKeys(subject);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"TSMethodSignature\",\n  \"TSPropertySignature\",\n]);\n",
+          "replace": "  \"TSPropertySignature\",\n]);\n"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "kind === \"AssignmentPattern\" && child === node[\"right\"]",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const key of Rec.keys(node)) {",
+          "replace": "for (const key in node) {"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "    RUST_ATTRIBUTES.has(kind)\n",
+          "replace": "    false\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "item[\"type\"] === \"TSAbstractMethodDefinition\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": " || t === \"TSDeclareFunction\"",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "length.type !== \"integer_literal\"",
+          "replace": "length.type !== \"integer_literal\" && length.type !== \"scoped_identifier\""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "A.flatMap(values, guarded) : values;",
+          "replace": "A.flatMap(values, guarded) : [];"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "guarded(token) : [token];",
+          "replace": "guarded(token) : [];"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (isInert(name)) return literalsIn(token);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (isInert(name)) return A.flatMap(values, literalsIn);",
+          "replace": "if (isInert(name)) return [];"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "    : A.flatMap(rustChildren(node), literalsIn);",
+          "replace": "    : [];"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        bindImports(listProp(body, \"body\"));\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "token.startIndex < (commas[0]?.endIndex ?? 0)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "!input.isShadowed(name)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          inspectRustAttributes(arm, ctxName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "              inspectRustAttribute(variant, enumName);\n",
+          "replace": "              void 0;\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustAttributes(node, ctxName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "child.type !== \"visibility_modifier\"",
+          "replace": "true"
+        }
+      ]
     }
   }
 }

@@ -358,9 +358,14 @@ export const buildZeroMagicConstantVerdict = (input: {
 }): ZeroMagicConstantVerdict => {
   const checkedFiles = sortedUnique(input.checkedFiles);
   const skippedFiles = sortedUnique(input.skippedFiles);
-  const violations = Arr.dedupeWith(
-    kit.sortBy(input.violations, findingSortKey),
-    (a, b) => findingSortKey(a) === findingSortKey(b)
+  const byKey = new Map<string, ZeroMagicConstantFinding>();
+  for (const finding of input.violations) {
+    const key = findingSortKey(finding);
+    if (!byKey.has(key)) byKey.set(key, finding);
+  }
+  const violations = Arr.map(
+    kit.sortBy([...byKey], ([key]) => key),
+    ([, finding]) => finding
   );
   const accepted = violations.length === 0;
   return {
