@@ -9,6 +9,7 @@ import {
   compareSeamValues,
   digestSeamValue,
   encodeSeamValue,
+  EXACT_SEAM_FLOAT_POLICY,
   extractEntityAndField,
   isNonBlankWellFormed,
   isPlainRecord,
@@ -36,6 +37,14 @@ const StrictNat = Nat.check(
 export const SeekStepKind = Lit(["seek", "failed-load"]);
 export type SeekStepKind = typeof SeekStepKind.Type;
 
+export const SeekLoadRejection = St({
+  _tag: L("load-rejected"),
+  faultId: NB,
+  reason: NB,
+  code: Opt(NB),
+});
+export type SeekLoadRejection = typeof SeekLoadRejection.Type;
+
 export const SeekScheduleStep = St({
   kind: Opt(SeekStepKind),
   faultId: Opt(NB),
@@ -57,6 +66,7 @@ export const SeekRunTrace = St({
   scheduleIndex: StrictNat,
   targetTick: StrictNat,
   faultRejected: Opt(S.Boolean),
+  faultRejection: Opt(SeekLoadRejection),
   observations: A(SeekObservation),
 });
 export type SeekRunTrace = typeof SeekRunTrace.Type;
@@ -174,7 +184,7 @@ export interface SeekableEngine {
   readonly attemptFailedLoad?: (
     faultId: string,
     payload?: unknown
-  ) => Result.Result<void, string> | void;
+  ) => Result.Result<void, SeekLoadRejection>;
 }
 
 export interface VerifySeekEquivalenceInput {
@@ -293,8 +303,57 @@ const ALLOWED_SEEK_RUN_KEYS = new Set<string>([
   "scheduleIndex",
   "targetTick",
   "faultRejected",
+  "faultRejection",
   "observations",
 ]);
+
+const ALLOWED_LOAD_REJECTION_KEYS = new Set<string>([
+  "_tag",
+  "faultId",
+  "reason",
+  "code",
+]);
+
+const validateLoadRejection = (
+  raw: unknown,
+  expectedFaultId: string
+): Result.Result<SeekLoadRejection, string> => {
+  if (!isPlainRecord(raw))
+    return Result.fail(
+      "load rejection must be a plain SeekLoadRejection object"
+    );
+  for (const k of Rec.keys(raw)) {
+    if (!ALLOWED_LOAD_REJECTION_KEYS.has(k))
+      return Result.fail(`unknown property ${k} on SeekLoadRejection`);
+  }
+  if (raw["_tag"] !== "load-rejected")
+    return Result.fail('SeekLoadRejection._tag must be "load-rejected"');
+  const faultId = Rec.has(raw, "faultId") ? raw["faultId"] : undefined;
+  if (!isNonBlankWellFormed(faultId))
+    return Result.fail(
+      "SeekLoadRejection.faultId must be a non-blank well-formed string"
+    );
+  if (faultId !== expectedFaultId)
+    return Result.fail(
+      `SeekLoadRejection.faultId (${faultId}) does not match expected faultId (${expectedFaultId})`
+    );
+  const reason = Rec.has(raw, "reason") ? raw["reason"] : undefined;
+  if (!isNonBlankWellFormed(reason))
+    return Result.fail(
+      "SeekLoadRejection.reason must be a non-blank well-formed string"
+    );
+  const code = Rec.has(raw, "code") ? raw["code"] : undefined;
+  if (code !== undefined && !isNonBlankWellFormed(code))
+    return Result.fail(
+      "SeekLoadRejection.code must be a non-blank well-formed string"
+    );
+  return Result.succeed({
+    _tag: "load-rejected",
+    faultId,
+    reason,
+    ...(code === undefined ? {} : { code }),
+  });
+};
 
 const validateSchedule = (
   rawSchedule: unknown,
@@ -761,9 +820,6 @@ const makeSeekWitness = (args: {
   };
 };
 
-const isResultFailure = (value: unknown): boolean =>
-  Result.isResult(value) && Result.isFailure(value);
-
 const withSteps = (
   op: SeekScheduleStep,
   stepsAfterSeek: number
@@ -885,7 +941,7 @@ const executeSchedule = (
             expectedTick: op.targetTick,
             observedTick: op.targetTick,
             fieldPath: "attemptFailedLoad",
-            expectedValue: '["rejected"]',
+            expectedValue: '["load-rejected"]',
             observedValue: '["missing-handler"]',
             message: `schedule contains failed-load step (${faultId}) but engine lacks attemptFailedLoad()`,
           },
@@ -895,8 +951,26 @@ const executeSchedule = (
         try: () => engine.attemptFailedLoad?.(faultId, op.payload),
         catch: safeErrorText,
       });
+      if (Result.isFailure(attempt)) {
+        return {
+          ok: false,
+          failure: {
+            code: "runtime-error",
+            phase: "failed-load",
+            scheduleIndex: i,
+            stepOffset: 0,
+            expectedTick: op.targetTick,
+            observedTick: op.targetTick,
+            fieldPath: "attemptFailedLoad",
+            expectedValue: '["load-rejected"]',
+            observedValue: encodeSeamValue(attempt.failure),
+            message: `attemptFailedLoad(${faultId}) threw unexpected exception instead of returning typed load rejection: ${attempt.failure}`,
+          },
+        };
+      }
+      const rawReturn: unknown = attempt.success;
       const rejected =
-        Result.isFailure(attempt) || isResultFailure(attempt.success);
+        Result.isResult(rawReturn) && Result.isFailure(rawReturn);
       if (!rejected) {
         return {
           ok: false,
@@ -908,9 +982,30 @@ const executeSchedule = (
             expectedTick: op.targetTick,
             observedTick: op.targetTick,
             fieldPath: "attemptFailedLoad",
-            expectedValue: '["rejected"]',
+            expectedValue: '["load-rejected"]',
             observedValue: '["accepted"]',
             message: `failed-load step (${faultId}) was not rejected by engine`,
+          },
+        };
+      }
+      const validatedRejection = validateLoadRejection(
+        rawReturn.failure,
+        faultId
+      );
+      if (Result.isFailure(validatedRejection)) {
+        return {
+          ok: false,
+          failure: {
+            code: "failed-load-not-rejected",
+            phase: "failed-load",
+            scheduleIndex: i,
+            stepOffset: 0,
+            expectedTick: op.targetTick,
+            observedTick: op.targetTick,
+            fieldPath: "attemptFailedLoad",
+            expectedValue: '["load-rejected"]',
+            observedValue: encodeSeamValue(rawReturn.failure),
+            message: `failed-load step (${faultId}) returned invalid load rejection: ${validatedRejection.failure}`,
           },
         };
       }
@@ -956,11 +1051,12 @@ const executeSchedule = (
     }
     const refAtTarget = referenceTrace[op.targetTick];
     if (refAtTarget !== undefined) {
+      const seekPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;
       const diff = compareObservations(
         refAtTarget,
         seekObs.success,
         op.targetTick,
-        policy
+        seekPolicy
       );
       if (diff !== undefined) {
         return {
@@ -1031,11 +1127,12 @@ const executeSchedule = (
       }
       const refAtStep = referenceTrace[expectedTick];
       if (refAtStep !== undefined) {
+        const stepPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;
         const diff = compareObservations(
           refAtStep,
           stepObs.success,
           expectedTick,
-          policy
+          stepPolicy
         );
         if (diff !== undefined) {
           return {
@@ -1616,6 +1713,8 @@ export const evaluateSeekEquivalence = (
     {
       readonly targetTick: number;
       readonly faultRejected?: boolean;
+      readonly faultRejection?: unknown;
+      readonly hasFaultRejection: boolean;
       readonly observations: ReadonlyArray<SeekObservation>;
     }
   >();
@@ -1646,6 +1745,12 @@ export const evaluateSeekEquivalence = (
       : undefined;
     const faultRejectedRaw = Rec.has(rawRun, "faultRejected")
       ? rawRun["faultRejected"]
+      : undefined;
+    const hasFaultRejection =
+      Rec.has(rawRun, "faultRejection") &&
+      rawRun["faultRejection"] !== undefined;
+    const faultRejectionRaw = hasFaultRejection
+      ? rawRun["faultRejection"]
       : undefined;
     const rawObsList = Rec.has(rawRun, "observations")
       ? rawRun["observations"]
@@ -1716,6 +1821,8 @@ export const evaluateSeekEquivalence = (
         ...(faultRejectedRaw === undefined
           ? {}
           : { faultRejected: faultRejectedRaw }),
+        hasFaultRejection,
+        ...(hasFaultRejection ? { faultRejection: faultRejectionRaw } : {}),
         observations: obsList,
       });
     }
@@ -1736,6 +1843,16 @@ export const evaluateSeekEquivalence = (
         scheduleIndex: i,
         tick: op.targetTick,
         message: `missing seekRun for scheduleIndex ${String(i)}`,
+      });
+      continue;
+    }
+    if (!isFailedLoad && run.hasFaultRejection) {
+      violations.push({
+        code: "invalid-input",
+        scheduleIndex: i,
+        tick: op.targetTick,
+        fieldPath: "faultRejection",
+        message: "faultRejection is only valid on failed-load steps",
       });
       continue;
     }
@@ -1766,6 +1883,36 @@ export const evaluateSeekEquivalence = (
       });
       continue;
     }
+    if (isFailedLoad) {
+      const faultId = op.faultId ?? "failed-load";
+      const rejRes = validateLoadRejection(run.faultRejection, faultId);
+      if (Result.isFailure(rejRes)) {
+        const message = `failed-load step (${faultId}) requires valid attributed faultRejection: ${rejRes.failure}`;
+        violations.push({
+          code: "failed-load-not-rejected",
+          scheduleIndex: i,
+          tick: op.targetTick,
+          fieldPath: "faultRejection",
+          message,
+        });
+        failureWitness ??= makeSeekWitness({
+          target,
+          seed,
+          caseId,
+          phase: "failed-load",
+          scheduleIndex: i,
+          stepOffset: 0,
+          expectedTick: op.targetTick,
+          observedTick: op.targetTick,
+          fieldPath: "faultRejection",
+          expectedValue: '["load-rejected"]',
+          observedValue: encodeSeamValue(run.faultRejection),
+          minimalFailingSchedule: [...schedule.slice(0, i), withSteps(op, 0)],
+          message,
+        });
+        continue;
+      }
+    }
     if (run.targetTick !== op.targetTick) {
       violations.push({
         code: "tick-mismatch",
@@ -1791,11 +1938,12 @@ export const evaluateSeekEquivalence = (
       const expectedObs = refTrace[expectedTick];
       const observedObs = run.observations[k];
       if (expectedObs === undefined || observedObs === undefined) continue;
+      const obsPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;
       const diff = compareObservations(
         expectedObs,
         observedObs,
         expectedTick,
-        policy
+        obsPolicy
       );
       if (diff !== undefined) {
         const code: SeekViolationCode = sawFailedLoad

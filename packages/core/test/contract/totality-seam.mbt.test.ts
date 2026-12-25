@@ -531,4 +531,82 @@ describe("totality seam contract MBT", () => {
           }),
       })
   );
+
+  it.effect(
+    "freezes inputs and preserves pre-call cardinality and item identities against mutating adapters",
+    () =>
+      checkTapeRuns({
+        seed: 0x2841_0005,
+        runs: 50,
+        concurrency: 4,
+        gen: (t) => ({
+          total: t.int(2, 40),
+          dropIdx: t.int(0, 1),
+          seedVal: t.int(1, 50_000),
+        }),
+        prop: ({ total, dropIdx, seedVal }) =>
+          Effect.sync(() => {
+            const paramSource = Arr.makeBy(total, (i) => i + 100);
+            const paramMutating = C.verifyTotalityAdapter({
+              seamId: "ffi/param-mutating-adapter",
+              target: "wasm",
+              seed: seedVal,
+              caseId: `case/mut-param/${String(seedVal)}`,
+              items: paramSource,
+              run: (xs) => {
+                Array.prototype.pop.call(xs);
+                return { _tag: "ok", items: xs };
+              },
+            });
+            assertValidVerdict(paramMutating);
+            assert.isFalse(paramMutating.accepted);
+            assert.strictEqual(paramMutating.inputCount, total);
+            assert.include(codesOf(paramMutating), "runtime-error");
+            assert.strictEqual(paramSource.length, total);
+
+            const closurePopSource = Arr.makeBy(total, (i) => i + 10);
+            const closurePopVerdict = C.verifyTotalityAdapter({
+              seamId: "ffi/closure-pop-adapter",
+              target: "wasm",
+              seed: seedVal,
+              caseId: `case/mut-closure/${String(seedVal)}`,
+              items: closurePopSource,
+              run: () => {
+                closurePopSource.pop();
+                return { _tag: "ok", items: [...closurePopSource] };
+              },
+            });
+            assertValidVerdict(closurePopVerdict);
+            assert.isFalse(closurePopVerdict.accepted);
+            assert.strictEqual(closurePopVerdict.inputCount, total);
+            assert.strictEqual(closurePopVerdict.outputCount, total - 1);
+            assert.strictEqual(closurePopVerdict.silentDropCount, 1);
+            assert.include(codesOf(closurePopVerdict), "silent-drop");
+            assert.include(codesOf(closurePopVerdict), "input-mutated");
+
+            const closureMutateObjSource = Arr.makeBy(total, (i) => ({
+              id: i,
+              v: i * 2,
+            }));
+            const closureMutateObjVerdict = C.verifyTotalityAdapter({
+              seamId: "ffi/closure-obj-mutate",
+              target: "native-rust",
+              seed: seedVal,
+              caseId: `case/mut-obj/${String(seedVal)}`,
+              items: closureMutateObjSource,
+              run: (xs) => {
+                const targetObj = closureMutateObjSource[dropIdx];
+                if (targetObj !== undefined) {
+                  targetObj.v = -999;
+                }
+                return { _tag: "ok", items: Arr.map(xs, (x) => x.id) };
+              },
+            });
+            assertValidVerdict(closureMutateObjVerdict);
+            assert.isFalse(closureMutateObjVerdict.accepted);
+            assert.strictEqual(closureMutateObjVerdict.inputCount, total);
+            assert.include(codesOf(closureMutateObjVerdict), "input-mutated");
+          }),
+      })
+  );
 });

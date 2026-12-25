@@ -556,8 +556,13 @@ describe("universal seek / state-reset equivalence law MBT", () => {
             const caseId = `case/failed-load/${String(seedVal)}`;
             const makeFaultableEngine = (opts: {
               readonly swallowFault?: boolean;
+              readonly throwArbitraryFault?: boolean;
+              readonly untypedFaultRejection?: boolean;
+              readonly wrongFaultId?: boolean;
               readonly leakStateAfterFault?: boolean;
+              readonly leakTinyStateBias?: number;
               readonly leakEventAfterFault?: boolean;
+              readonly leakTinyEventBias?: number;
               readonly omitHandler?: boolean;
             }): C.SeekableEngine => {
               let tick = 0;
@@ -565,15 +570,21 @@ describe("universal seek / state-reset equivalence law MBT", () => {
               let lastEmittedTick = -1;
               let leakedBias = 0;
               let leakedGhostEvent = false;
+              let leakedEventBias = 0;
 
               const computeAt = (t: number) => {
                 const nextPos = t * 3 + leakedBias;
                 const emitted: Array<{
                   readonly kind: string;
                   readonly tick: number;
+                  readonly delta?: number;
                 }> = [];
                 if (t >= triggerTick && lastEmittedTick < triggerTick) {
-                  emitted.push({ kind: "milestone", tick: triggerTick });
+                  emitted.push({
+                    kind: "milestone",
+                    tick: triggerTick,
+                    delta: 1 + leakedEventBias,
+                  });
                   lastEmittedTick = t;
                 }
                 if (leakedGhostEvent) {
@@ -639,11 +650,37 @@ describe("universal seek / state-reset equivalence law MBT", () => {
               if (opts.omitHandler) return base;
               return {
                 ...base,
-                attemptFailedLoad: () => {
+                attemptFailedLoad: (faultId: string) => {
                   if (opts.leakStateAfterFault) leakedBias = 0.5;
+                  if (opts.leakTinyStateBias !== undefined)
+                    leakedBias = opts.leakTinyStateBias;
                   if (opts.leakEventAfterFault) leakedGhostEvent = true;
+                  if (opts.leakTinyEventBias !== undefined)
+                    leakedEventBias = opts.leakTinyEventBias;
+                  if (opts.throwArbitraryFault) {
+                    throw new TypeError("unexpected null deref during load");
+                  }
                   if (opts.swallowFault) return Result.succeed(undefined);
-                  return Result.fail("corrupt-snapshot-header");
+                  if (opts.untypedFaultRejection) {
+                    return Result.fail({
+                      _tag: "load-rejected",
+                      faultId,
+                      reason: "   ",
+                    });
+                  }
+                  if (opts.wrongFaultId) {
+                    return Result.fail({
+                      _tag: "load-rejected",
+                      faultId: "different-fault-id",
+                      reason: "wrong attribution",
+                    });
+                  }
+                  return Result.fail({
+                    _tag: "load-rejected",
+                    faultId,
+                    reason: "corrupt-snapshot-header",
+                    code: "E_CORRUPT_HEADER",
+                  });
                 },
               };
             };
@@ -737,6 +774,45 @@ describe("universal seek / state-reset equivalence law MBT", () => {
               assert.strictEqual(v.failureWitness?.target, "wasm");
               assert.strictEqual(v.failureWitness?.seed, seedVal);
               assert.strictEqual(v.failureWitness?.caseId, caseId);
+
+              const vThrown = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-arbitrary-throw",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                createEngine: () =>
+                  makeFaultableEngine({ throwArbitraryFault: true }),
+                schedule,
+              });
+              assertValidVerdict(vThrown);
+              assert.isFalse(vThrown.accepted);
+              assert.include(codesOf(vThrown), "runtime-error");
+              assert.strictEqual(vThrown.failureWitness?.phase, "failed-load");
+
+              const vUntyped = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-untyped",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                createEngine: () =>
+                  makeFaultableEngine({ untypedFaultRejection: true }),
+                schedule,
+              });
+              assertValidVerdict(vUntyped);
+              assert.isFalse(vUntyped.accepted);
+              assert.include(codesOf(vUntyped), "failed-load-not-rejected");
+
+              const vWrongId = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-wrong-id",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                createEngine: () => makeFaultableEngine({ wrongFaultId: true }),
+                schedule,
+              });
+              assertValidVerdict(vWrongId);
+              assert.isFalse(vWrongId.accepted);
+              assert.include(codesOf(vWrongId), "failed-load-not-rejected");
               return;
             }
 
@@ -757,6 +833,130 @@ describe("universal seek / state-reset equivalence law MBT", () => {
                 v.failureWitness?.actual,
                 '["missing-handler"]'
               );
+
+              const generousTol: C.SeamFloatPolicy = {
+                mode: "exact",
+                fieldPolicies: {
+                  pos: {
+                    mode: "abs",
+                    epsilon: 0.1,
+                    reason: "normal seek rounding tolerance",
+                  },
+                },
+              };
+              const vTinyStateLeak = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-zero-tol-state",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                tolerance: generousTol,
+                createEngine: () =>
+                  makeFaultableEngine({ leakTinyStateBias: 1e-4 }),
+                schedule: [
+                  {
+                    kind: "failed-load",
+                    targetTick: 0,
+                    stepsAfterSeek: 0,
+                    faultId: "corrupt-scene-v1",
+                  },
+                ],
+              });
+              assertValidVerdict(vTinyStateLeak);
+              assert.isFalse(vTinyStateLeak.accepted);
+              assert.include(
+                codesOf(vTinyStateLeak),
+                "post-failed-load-contamination"
+              );
+              assert.strictEqual(
+                vTinyStateLeak.failureWitness?.phase,
+                "post-failed-load"
+              );
+
+              const vTinyStepLeak = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-zero-tol-step",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                tolerance: generousTol,
+                createEngine: () => {
+                  let leaked = false;
+                  let curTick = 0;
+                  return {
+                    observe: () => ({
+                      tick: curTick,
+                      state: { pos: C.encodeIeee754F64(curTick * 2) },
+                      events: [],
+                    }),
+                    step: () => {
+                      curTick += 1;
+                      return {
+                        tick: curTick,
+                        state: {
+                          pos: C.encodeIeee754F64(
+                            curTick * 2 + (leaked ? 1e-4 : 0)
+                          ),
+                        },
+                        events: [],
+                      };
+                    },
+                    seek: (t: number) => {
+                      curTick = t;
+                      return {
+                        tick: curTick,
+                        state: { pos: C.encodeIeee754F64(curTick * 2) },
+                        events: [],
+                      };
+                    },
+                    attemptFailedLoad: (faultId: string) => {
+                      leaked = true;
+                      return Result.fail({
+                        _tag: "load-rejected",
+                        faultId,
+                        reason: "bad snapshot",
+                      });
+                    },
+                  };
+                },
+                schedule: [
+                  {
+                    kind: "failed-load",
+                    targetTick: 0,
+                    stepsAfterSeek: 2,
+                    faultId: "corrupt-scene-v1",
+                  },
+                ],
+              });
+              assertValidVerdict(vTinyStepLeak);
+              assert.isFalse(vTinyStepLeak.accepted);
+              assert.include(
+                codesOf(vTinyStepLeak),
+                "post-failed-load-contamination"
+              );
+
+              const vTinyEventLeak = C.verifySeekEquivalence({
+                seamId: "timeline/failed-load-zero-tol-event",
+                target: "wasm",
+                seed: seedVal,
+                caseId,
+                tolerance: generousTol,
+                createEngine: () =>
+                  makeFaultableEngine({ leakTinyEventBias: 1e-4 }),
+                schedule: [
+                  {
+                    kind: "failed-load",
+                    targetTick: 0,
+                    stepsAfterSeek: 0,
+                    faultId: "corrupt-scene-v1",
+                  },
+                  { targetTick: triggerTick, stepsAfterSeek: 1 },
+                ],
+              });
+              assertValidVerdict(vTinyEventLeak);
+              assert.isFalse(vTinyEventLeak.accepted);
+              assert.include(
+                codesOf(vTinyEventLeak),
+                "post-failed-load-contamination"
+              );
               return;
             }
 
@@ -770,6 +970,11 @@ describe("universal seek / state-reset equivalence law MBT", () => {
                 tick: 1,
                 state: { x: C.encodeIeee754F64(1, "1.0") },
                 events: [],
+              };
+              const validRej: C.SeekLoadRejection = {
+                _tag: "load-rejected",
+                faultId: "bad-shader",
+                reason: "corrupt shader bytecode",
               };
               const vNotRejected = C.evaluateSeekEquivalence({
                 schemaVersion: C.SEEK_EQUIVALENCE_SCHEMA_VERSION,
@@ -792,6 +997,7 @@ describe("universal seek / state-reset equivalence law MBT", () => {
                     scheduleIndex: 0,
                     targetTick: 0,
                     faultRejected: false,
+                    faultRejection: validRej,
                     observations: [refObs0],
                   },
                   {
@@ -804,6 +1010,43 @@ describe("universal seek / state-reset equivalence law MBT", () => {
               assertValidVerdict(vNotRejected);
               assert.isFalse(vNotRejected.accepted);
               assert.include(codesOf(vNotRejected), "failed-load-not-rejected");
+
+              const vMissingAttribution = C.evaluateSeekEquivalence({
+                schemaVersion: C.SEEK_EQUIVALENCE_SCHEMA_VERSION,
+                seamId: "timeline/declarative-missing-attribution",
+                target: "wgsl",
+                seed: seedVal,
+                caseId,
+                referenceTrace: [refObs0, refObs1],
+                schedule: [
+                  {
+                    kind: "failed-load",
+                    targetTick: 0,
+                    stepsAfterSeek: 0,
+                    faultId: "bad-shader",
+                  },
+                  { targetTick: 0, stepsAfterSeek: 1 },
+                ],
+                seekRuns: [
+                  {
+                    scheduleIndex: 0,
+                    targetTick: 0,
+                    faultRejected: true,
+                    observations: [refObs0],
+                  },
+                  {
+                    scheduleIndex: 1,
+                    targetTick: 0,
+                    observations: [refObs0, refObs1],
+                  },
+                ],
+              });
+              assertValidVerdict(vMissingAttribution);
+              assert.isFalse(vMissingAttribution.accepted);
+              assert.include(
+                codesOf(vMissingAttribution),
+                "failed-load-not-rejected"
+              );
 
               const vClean = C.evaluateSeekEquivalenceJson(
                 JSON.stringify({
@@ -827,6 +1070,7 @@ describe("universal seek / state-reset equivalence law MBT", () => {
                       scheduleIndex: 0,
                       targetTick: 0,
                       faultRejected: true,
+                      faultRejection: validRej,
                       observations: [
                         {
                           tick: 0,
@@ -872,6 +1116,17 @@ describe("universal seek / state-reset equivalence law MBT", () => {
               target: "wgsl",
               seed: seedVal,
               caseId,
+              tolerance: {
+                mode: "exact",
+                fieldPolicies: {
+                  x: {
+                    mode: "abs",
+                    epsilon: 10,
+                    signedZeroPolicy: "equivalent",
+                    reason: "must be ignored post-failed-load",
+                  },
+                },
+              },
               referenceTrace: [
                 { tick: 0, state: { x: C.encodeIeee754F64(0) }, events: [] },
                 { tick: 1, state: { x: C.encodeIeee754F64(1) }, events: [] },
@@ -890,6 +1145,11 @@ describe("universal seek / state-reset equivalence law MBT", () => {
                   scheduleIndex: 0,
                   targetTick: 0,
                   faultRejected: true,
+                  faultRejection: {
+                    _tag: "load-rejected",
+                    faultId: "bad-scene",
+                    reason: "invalid scene",
+                  },
                   observations: [
                     {
                       tick: 0,
@@ -909,7 +1169,7 @@ describe("universal seek / state-reset equivalence law MBT", () => {
                     },
                     {
                       tick: 1,
-                      state: { x: C.encodeIeee754F64(-0) },
+                      state: { x: C.encodeIeee754F64(1.0001) },
                       events: [],
                     },
                   ],

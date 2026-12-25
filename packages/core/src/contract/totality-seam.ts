@@ -6,6 +6,7 @@ import * as S from "effect/Schema";
 import { canonicalJson } from "./receipt.ts";
 import {
   digestSeamValue,
+  encodeSeamValue,
   isNonBlankWellFormed,
   isPlainRecord,
   isSafeNat,
@@ -76,6 +77,7 @@ export const TotalitySeamViolationCode = Lit([
   "duplicate-input-index",
   "duplicate-output-index",
   "uncovered-input-index",
+  "input-mutated",
   "runtime-error",
 ]);
 export type TotalitySeamViolationCode = typeof TotalitySeamViolationCode.Type;
@@ -748,11 +750,17 @@ export const verifyTotalityAdapter = <I, O>(
     seed: isSafeSeed(input.seed) ? input.seed : 0,
     caseId: isNonBlankWellFormed(input.caseId) ? input.caseId : seamId,
   };
-  if (!Arr.isArray(input.items))
+  const rawItems: unknown = input.items;
+  if (!Arr.isArray(rawItems))
     return refuseInput(seamId, "items must be an array", "invalid-input", meta);
   if (typeof input.run !== "function")
     return refuseInput(seamId, "run must be a function", "invalid-input", meta);
-  if (input.items.length === 0 && input.allowEmptyInput !== true) {
+  const preCallItems: ReadonlyArray<I> = Arr.copy(input.items);
+  const preCallInputCount = preCallItems.length;
+  const preCallEncodings = Arr.map(preCallItems, (item) =>
+    encodeSeamValue(item)
+  );
+  if (preCallInputCount === 0 && input.allowEmptyInput !== true) {
     return buildVerdict({
       seamId,
       meta,
@@ -771,8 +779,11 @@ export const verifyTotalityAdapter = <I, O>(
       ],
     });
   }
+  const frozenInputItems: ReadonlyArray<I> = Object.freeze(
+    Arr.copy(preCallItems)
+  );
   const executed = Result.try({
-    try: () => input.run(input.items),
+    try: () => input.run(frozenInputItems),
     catch: safeErrorText,
   });
   if (Result.isFailure(executed)) {
@@ -780,7 +791,7 @@ export const verifyTotalityAdapter = <I, O>(
       seamId,
       meta,
       candidateMode: "rejected-invalid",
-      inputCount: input.items.length,
+      inputCount: preCallInputCount,
       outputCount: 0,
       rejectedCount: 0,
       silentDropCount: 0,
@@ -811,19 +822,20 @@ export const verifyTotalityAdapter = <I, O>(
       ? {}
       : { allowEmptyInput: input.allowEmptyInput }),
   };
+  let outcome:
+    | { readonly _tag: "rejected"; readonly rejections: unknown }
+    | {
+        readonly _tag: "mapped";
+        readonly outputCount: number;
+        readonly itemMappings?: unknown;
+        readonly rejections?: unknown;
+      };
   if (tag === "rejected") {
-    return evaluateTotalitySeam({
-      schemaVersion: TOTALITY_SEAM_SCHEMA_VERSION,
-      seamId: input.seamId,
-      inputCount: input.items.length,
-      ...metaFields,
-      outcome: {
-        _tag: "rejected",
-        rejections: Rec.has(res, "rejections") ? res["rejections"] : undefined,
-      },
-    });
-  }
-  if (tag === "ok") {
+    outcome = {
+      _tag: "rejected",
+      rejections: Rec.has(res, "rejections") ? res["rejections"] : undefined,
+    };
+  } else if (tag === "ok") {
     const outItems = Rec.has(res, "items") ? res["items"] : undefined;
     if (!Arr.isArray(outItems))
       return refuseInput(
@@ -833,19 +845,12 @@ export const verifyTotalityAdapter = <I, O>(
         meta
       );
     const mappings = Rec.has(res, "mappings") ? res["mappings"] : undefined;
-    return evaluateTotalitySeam({
-      schemaVersion: TOTALITY_SEAM_SCHEMA_VERSION,
-      seamId: input.seamId,
-      inputCount: input.items.length,
-      ...metaFields,
-      outcome: {
-        _tag: "mapped",
-        outputCount: outItems.length,
-        ...(mappings === undefined ? {} : { itemMappings: mappings }),
-      },
-    });
-  }
-  if (tag === "partial") {
+    outcome = {
+      _tag: "mapped",
+      outputCount: outItems.length,
+      ...(mappings === undefined ? {} : { itemMappings: mappings }),
+    };
+  } else if (tag === "partial") {
     const outItems = Rec.has(res, "items") ? res["items"] : undefined;
     if (!Arr.isArray(outItems))
       return refuseInput(
@@ -854,23 +859,69 @@ export const verifyTotalityAdapter = <I, O>(
         "invalid-input",
         meta
       );
-    return evaluateTotalitySeam({
-      schemaVersion: TOTALITY_SEAM_SCHEMA_VERSION,
-      seamId: input.seamId,
-      inputCount: input.items.length,
-      ...metaFields,
-      outcome: {
-        _tag: "mapped",
-        outputCount: outItems.length,
-        itemMappings: Rec.has(res, "mappings") ? res["mappings"] : undefined,
-        rejections: Rec.has(res, "rejections") ? res["rejections"] : undefined,
-      },
+    outcome = {
+      _tag: "mapped",
+      outputCount: outItems.length,
+      itemMappings: Rec.has(res, "mappings") ? res["mappings"] : undefined,
+      rejections: Rec.has(res, "rejections") ? res["rejections"] : undefined,
+    };
+  } else {
+    return refuseInput(
+      seamId,
+      'adapter result _tag must be "ok", "partial", or "rejected"',
+      "invalid-input",
+      meta
+    );
+  }
+  const verdict = evaluateTotalitySeam({
+    schemaVersion: TOTALITY_SEAM_SCHEMA_VERSION,
+    seamId: input.seamId,
+    inputCount: preCallInputCount,
+    ...metaFields,
+    outcome,
+  });
+  let mutationReason: string | undefined;
+  if (input.items.length !== preCallInputCount) {
+    mutationReason = `adapter mutated input items length from ${String(preCallInputCount)} to ${String(input.items.length)}`;
+  } else {
+    for (let i = 0; i < preCallInputCount; i += 1) {
+      if (!Object.is(input.items[i], preCallItems[i])) {
+        mutationReason = `adapter mutated input item identity at index ${String(i)}`;
+        break;
+      }
+      if (encodeSeamValue(preCallItems[i]) !== preCallEncodings[i]) {
+        mutationReason = `adapter mutated input item value at index ${String(i)}`;
+        break;
+      }
+    }
+  }
+  if (mutationReason !== undefined) {
+    return buildVerdict({
+      seamId: verdict.seamId,
+      meta,
+      candidateMode: "rejected-invalid",
+      inputCount: preCallInputCount,
+      outputCount: verdict.outputCount,
+      rejectedCount: verdict.rejectedCount,
+      silentDropCount: verdict.silentDropCount,
+      violations: [
+        ...Arr.map(verdict.violations, (v): RawFinding => ({
+          code: v.code,
+          target: v.field,
+          ...(v.index === undefined ? {} : { index: v.index }),
+          expected: v.expected,
+          actual: v.actual,
+          message: v.message,
+        })),
+        {
+          code: "input-mutated",
+          target: "items",
+          expected: `immutable input snapshot (length=${String(preCallInputCount)})`,
+          actual: `length=${String(input.items.length)}`,
+          message: mutationReason,
+        },
+      ],
     });
   }
-  return refuseInput(
-    seamId,
-    'adapter result _tag must be "ok", "partial", or "rejected"',
-    "invalid-input",
-    meta
-  );
+  return verdict;
 };

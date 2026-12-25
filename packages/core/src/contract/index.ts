@@ -356,6 +356,7 @@ export {
   SeekEquivalenceVerdict,
   SeekFailurePhase,
   SeekFailureWitness,
+  SeekLoadRejection,
   SeekObservation,
   SeekRunTrace,
   SeekScheduleStep,

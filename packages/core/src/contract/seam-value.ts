@@ -333,8 +333,22 @@ const absPolicyFields = {
   ...edgeFields,
 };
 
+const ExactFieldFloatPolicy = St(exactPolicyFields).check(
+  S.makeFilter((p) => {
+    const relaxes =
+      p.signedZeroPolicy === "equivalent" ||
+      p.nanPolicy === "bit-identical" ||
+      p.nanPolicy === "canonical-equal";
+    return (
+      !relaxes ||
+      p.reason !== undefined ||
+      "reason is mandatory when relaxing signedZeroPolicy or nanPolicy"
+    );
+  })
+);
+
 export const SeamFieldFloatPolicy = U([
-  St(exactPolicyFields),
+  ExactFieldFloatPolicy,
   St(ulpPolicyFields),
   St(absPolicyFields),
 ]);
@@ -342,8 +356,9 @@ export type SeamFieldFloatPolicy = typeof SeamFieldFloatPolicy.Type;
 
 export const SeamFloatPolicy = St({
   mode: L("exact"),
-  reason: Opt(NonBlankWellFormedString),
-  ...edgeFields,
+  signedZeroPolicy: Opt(L("distinct")),
+  nanPolicy: Opt(L("forbid")),
+  infinityPolicy: Opt(SeamInfinityPolicy),
   fieldPolicies: Opt(S.Record(ExactSeamFieldKey, SeamFieldFloatPolicy)),
 });
 export type SeamFloatPolicy = typeof SeamFloatPolicy.Type;
@@ -413,6 +428,15 @@ const validateFieldPolicy = (
       return Result.fail(
         `${label} in exact mode must not specify maxUlps, precision, or epsilon`
       );
+    if (
+      (sz === "equivalent" ||
+        np === "bit-identical" ||
+        np === "canonical-equal") &&
+      reason === undefined
+    )
+      return Result.fail(
+        `${label}.reason is mandatory when relaxing signedZeroPolicy or nanPolicy`
+      );
     return Result.succeed({
       mode: "exact",
       ...(reason === undefined ? {} : { reason }),
@@ -471,6 +495,22 @@ export const validateSeamFloatPolicy = (
 ): Result.Result<SeamFloatPolicy, string> => {
   if (raw === undefined) return Result.succeed(EXACT_SEAM_FLOAT_POLICY);
   if (!isPlainRecord(raw)) return Result.fail("tolerance must be an object");
+  if (
+    Rec.has(raw, "signedZeroPolicy") &&
+    raw["signedZeroPolicy"] !== undefined &&
+    raw["signedZeroPolicy"] !== "distinct"
+  )
+    return Result.fail(
+      "tolerance.signedZeroPolicy cannot be relaxed globally; configure per-field in fieldPolicies with a mandatory reason"
+    );
+  if (
+    Rec.has(raw, "nanPolicy") &&
+    raw["nanPolicy"] !== undefined &&
+    raw["nanPolicy"] !== "forbid"
+  )
+    return Result.fail(
+      "tolerance.nanPolicy cannot be relaxed globally; configure per-field in fieldPolicies with a mandatory reason"
+    );
   const baseCopy: Record<string, unknown> = {};
   for (const key of Rec.keys(raw)) {
     if (key !== "fieldPolicies") {
@@ -490,15 +530,12 @@ export const validateSeamFloatPolicy = (
     );
   const baseExact: SeamFloatPolicy = {
     mode: "exact",
-    ...(baseRes.success.reason === undefined
-      ? {}
-      : { reason: baseRes.success.reason }),
-    ...(baseRes.success.signedZeroPolicy === undefined
-      ? {}
-      : { signedZeroPolicy: baseRes.success.signedZeroPolicy }),
-    ...(baseRes.success.nanPolicy === undefined
-      ? {}
-      : { nanPolicy: baseRes.success.nanPolicy }),
+    ...(baseRes.success.signedZeroPolicy === "distinct"
+      ? { signedZeroPolicy: "distinct" as const }
+      : {}),
+    ...(baseRes.success.nanPolicy === "forbid"
+      ? { nanPolicy: "forbid" as const }
+      : {}),
     ...(baseRes.success.infinityPolicy === undefined
       ? {}
       : { infinityPolicy: baseRes.success.infinityPolicy }),
@@ -581,9 +618,18 @@ export const compareSeamNumbers = (input: {
   readonly policy: SeamFieldFloatPolicy;
 }): SeamNumericComparison => {
   const { left: a, right: b, policy } = input;
-  const nanPolicy = policy.nanPolicy ?? "forbid";
+  const hasRelaxReason = isNonBlankWellFormed(policy.reason);
+  const nanPolicy: SeamNanPolicy =
+    hasRelaxReason &&
+    (policy.nanPolicy === "bit-identical" ||
+      policy.nanPolicy === "canonical-equal")
+      ? policy.nanPolicy
+      : "forbid";
   const infinityPolicy = policy.infinityPolicy ?? "exact";
-  const signedZeroPolicy = policy.signedZeroPolicy ?? "distinct";
+  const signedZeroPolicy: SeamSignedZeroPolicy =
+    hasRelaxReason && policy.signedZeroPolicy === "equivalent"
+      ? "equivalent"
+      : "distinct";
 
   if (Number.isNaN(a) || Number.isNaN(b)) {
     if (nanPolicy === "forbid")
@@ -593,7 +639,8 @@ export const compareSeamNumbers = (input: {
         distance: { kind: "incomparable", nanInvolved: true },
         message: "NaN value encountered under forbid policy",
       };
-    if (Number.isNaN(a) && Number.isNaN(b)) return { equal: true };
+    if (Number.isNaN(a) && Number.isNaN(b))
+      return { equal: true, tolerated: true };
     return {
       equal: false,
       reason: "nan-mismatch",
@@ -725,16 +772,32 @@ export const compareSeamNumbers = (input: {
   };
 };
 
+const DEFAULT_FIELD_EXACT_POLICY: SeamFieldFloatPolicy = {
+  mode: "exact",
+  signedZeroPolicy: "distinct",
+  nanPolicy: "forbid",
+  infinityPolicy: "exact",
+};
+
 export const compareIeee754Bits = (input: {
   readonly left: Ieee754Bits;
   readonly right: Ieee754Bits;
   readonly policy?: SeamFieldFloatPolicy;
 }): SeamNumericComparison => {
   const { left, right } = input;
-  const policy = input.policy ?? EXACT_SEAM_FLOAT_POLICY;
-  const bitsNanPolicy = policy.nanPolicy ?? "forbid";
+  const policy = input.policy ?? DEFAULT_FIELD_EXACT_POLICY;
+  const hasRelaxReason = isNonBlankWellFormed(policy.reason);
+  const bitsNanPolicy: SeamNanPolicy =
+    hasRelaxReason &&
+    (policy.nanPolicy === "bit-identical" ||
+      policy.nanPolicy === "canonical-equal")
+      ? policy.nanPolicy
+      : "forbid";
   const infinityPolicy = policy.infinityPolicy ?? "exact";
-  const bitsSignedZeroPolicy = policy.signedZeroPolicy ?? "distinct";
+  const bitsSignedZeroPolicy: SeamSignedZeroPolicy =
+    hasRelaxReason && policy.signedZeroPolicy === "equivalent"
+      ? "equivalent"
+      : "distinct";
 
   const cl = classifyIeee754Bits(left);
   const cr = classifyIeee754Bits(right);
@@ -769,7 +832,8 @@ export const compareIeee754Bits = (input: {
         message: "NaN value encountered under default forbid policy",
       };
     if (bitsNanPolicy === "bit-identical") {
-      if (ieee754BitsEqual(left, right)) return { equal: true };
+      if (ieee754BitsEqual(left, right))
+        return { equal: true, tolerated: true };
       return {
         equal: false,
         reason: "nan-mismatch",
@@ -777,7 +841,7 @@ export const compareIeee754Bits = (input: {
         message: `NaN bit pattern mismatch: ${left.bits} vs ${right.bits}`,
       };
     }
-    if (cl === "nan" && cr === "nan") return { equal: true };
+    if (cl === "nan" && cr === "nan") return { equal: true, tolerated: true };
     return {
       equal: false,
       reason: "nan-mismatch",
@@ -1004,7 +1068,12 @@ const policyAtPath = (
     const hit = overrides[stripped];
     if (hit !== undefined) return hit;
   }
-  return policy;
+  return {
+    mode: "exact",
+    signedZeroPolicy: "distinct",
+    nanPolicy: "forbid",
+    infinityPolicy: policy.infinityPolicy ?? "exact",
+  };
 };
 
 export interface SeamValueDiff {

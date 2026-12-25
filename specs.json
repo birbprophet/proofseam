@@ -13487,6 +13487,21 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  Number.isSafeInteger(v) &&\n  v >= 0 &&",
           "replace": "  v >= 0 &&"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "  const frozenInputItems: ReadonlyArray<I> = Object.freeze(\n    Arr.copy(preCallItems)\n  );",
+          "replace": "  const frozenInputItems: ReadonlyArray<I> = input.items;"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "    inputCount: preCallInputCount,\n    ...metaFields,",
+          "replace": "    inputCount: input.items.length,\n    ...metaFields,"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (mutationReason !== undefined) {",
+          "replace": "if (false) {"
         }
       ]
     },
@@ -13616,6 +13631,36 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (bitsSignedZeroPolicy === \"distinct\")",
           "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "    Rec.has(raw, \"signedZeroPolicy\") &&\n    raw[\"signedZeroPolicy\"] !== undefined &&\n    raw[\"signedZeroPolicy\"] !== \"distinct\"",
+          "replace": "    false"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "    Rec.has(raw, \"nanPolicy\") &&\n    raw[\"nanPolicy\"] !== undefined &&\n    raw[\"nanPolicy\"] !== \"forbid\"",
+          "replace": "    false"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "      (sz === \"equivalent\" ||\n        np === \"bit-identical\" ||\n        np === \"canonical-equal\") &&\n      reason === undefined",
+          "replace": "      false"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    hasRelaxReason && policy.signedZeroPolicy === \"equivalent\"\n      ? \"equivalent\"\n      : \"distinct\";",
+          "replace": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    policy.signedZeroPolicy === \"equivalent\" ? \"equivalent\" : \"distinct\";"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  const bitsSignedZeroPolicy: SeamSignedZeroPolicy =\n    hasRelaxReason && policy.signedZeroPolicy === \"equivalent\"\n      ? \"equivalent\"\n      : \"distinct\";",
+          "replace": "  const bitsSignedZeroPolicy: SeamSignedZeroPolicy =\n    policy.signedZeroPolicy === \"equivalent\" ? \"equivalent\" : \"distinct\";"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  return {\n    mode: \"exact\",\n    signedZeroPolicy: \"distinct\",\n    nanPolicy: \"forbid\",\n    infinityPolicy: policy.infinityPolicy ?? \"exact\",\n  };",
+          "replace": "  return policy;"
         }
       ]
     },
@@ -13685,6 +13730,36 @@
           "file": "packages/core/src/contract/seek-equivalence.ts",
           "find": "code: sawFailedLoad ? \"post-failed-load-contamination\" : diff.code,",
           "replace": "code: diff.code,"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(attempt)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(validatedRejection)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const seekPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const seekPolicy = policy;"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const stepPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const stepPolicy = policy;"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(rejRes)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const obsPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const obsPolicy = policy;"
         }
       ]
     },
@@ -13759,6 +13834,26 @@
           "file": "packages/core/src/contract/two-phase-oracle.ts",
           "find": "p1.ticksScanned < refLen",
           "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "} else if (computedDigest !== expectedP1Digest) {",
+          "replace": "} else if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "        snapDigest !== undefined &&\n        isSha256Digest(snapDigest) &&\n        computedDigest !== snapDigest",
+          "replace": "        false"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "        ...(phase1TickDigests !== undefined ? { phase1TickDigests } : {}),",
+          "replace": "        ...(false ? { phase1TickDigests } : {}),"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "      suppliedVerdictDigest !== undefined &&\n      suppliedVerdictDigest !== p1.verdictDigest",
+          "replace": "      false"
         }
       ]
     }

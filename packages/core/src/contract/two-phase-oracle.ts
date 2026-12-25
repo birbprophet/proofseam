@@ -89,6 +89,7 @@ export const CrossTargetTickDrilldownInput = St({
   tolerance: Opt(SeamFloatPolicy),
   phase1VerdictDigest: Opt(H),
   phase1FirstDivergingTick: Opt(StrictNat),
+  phase1TickDigests: Opt(S.Record(NB, H)),
   snapshots: A(TargetTickStateSnapshot),
 });
 export type CrossTargetTickDrilldownInput =
@@ -108,6 +109,7 @@ export const TwoPhaseViolationCode = Lit([
   "tick-misalignment",
   "digest-divergence",
   "phase1-tick-mismatch",
+  "snapshot-digest-mismatch",
   "empty-snapshot",
   "duplicate-entity",
   "missing-entity",
@@ -440,6 +442,7 @@ const ALLOWED_PHASE2_KEYS = new Set<string>([
   "tolerance",
   "phase1VerdictDigest",
   "phase1FirstDivergingTick",
+  "phase1TickDigests",
   "snapshots",
 ]);
 
@@ -1098,6 +1101,28 @@ export const evaluateCrossTargetTickDrilldown = (
       "phase1FirstDivergingTick must be a non-negative safe integer"
     );
 
+  const p1TickDigestsRaw = Rec.has(raw, "phase1TickDigests")
+    ? raw["phase1TickDigests"]
+    : undefined;
+  let phase1TickDigests: Map<string, H> | undefined;
+  if (p1TickDigestsRaw !== undefined) {
+    if (!isPlainRecord(p1TickDigestsRaw))
+      return refusePhase2(
+        meta,
+        "phase1TickDigests must be a plain object mapping target names to sha256 digests"
+      );
+    phase1TickDigests = new Map<string, H>();
+    for (const tk of Rec.keys(p1TickDigestsRaw)) {
+      const dv = p1TickDigestsRaw[tk];
+      if (!isNonBlankWellFormed(tk) || !isSha256Digest(dv))
+        return refusePhase2(
+          meta,
+          `phase1TickDigests[${tk}] must map a non-blank target name to a valid sha256 digest`
+        );
+      phase1TickDigests.set(tk, dv);
+    }
+  }
+
   const violations: Array<TwoPhaseFailureWitness> = [];
   const toleratedDeviations: Array<DrilldownToleratedField> = [];
 
@@ -1126,6 +1151,25 @@ export const evaluateCrossTargetTickDrilldown = (
     caseId: meta.caseId,
     violations,
   });
+
+  if (phase1TickDigests !== undefined) {
+    for (const tk of phase1TickDigests.keys()) {
+      if (!declared.has(tk)) {
+        violations.push({
+          code: "undeclared-target",
+          target: tk,
+          tick: meta.tick,
+          entity: "<snapshot>",
+          field: "phase1TickDigests",
+          expected: encodeSeamValue([...declared]),
+          actual: tk,
+          seed: meta.seed,
+          caseId: meta.caseId,
+          message: `phase1TickDigests contains undeclared target ${tk}`,
+        });
+      }
+    }
+  }
 
   const rawSnapshots = Rec.has(raw, "snapshots") ? raw["snapshots"] : undefined;
   if (!Arr.isArray(rawSnapshots))
@@ -1285,9 +1329,12 @@ export const evaluateCrossTargetTickDrilldown = (
     }
 
     const entityMap = new Map<string, Record<string, unknown>>();
+    const parsedEntities: Array<TickEntitySnapshot> = [];
+    let snapshotEntitiesValid = true;
     for (let ei = 0; ei < rawEntities.length; ei += 1) {
       const ent: unknown = rawEntities[ei];
       if (!isPlainRecord(ent)) {
+        snapshotEntitiesValid = false;
         violations.push({
           code: "invalid-input",
           target,
@@ -1304,6 +1351,7 @@ export const evaluateCrossTargetTickDrilldown = (
       }
       for (const ek of Rec.keys(ent)) {
         if (!ALLOWED_ENTITY_KEYS.has(ek)) {
+          snapshotEntitiesValid = false;
           violations.push({
             code: "invalid-input",
             target,
@@ -1321,6 +1369,7 @@ export const evaluateCrossTargetTickDrilldown = (
       const entName = Rec.has(ent, "entity") ? ent["entity"] : undefined;
       const entFields = Rec.has(ent, "fields") ? ent["fields"] : undefined;
       if (!isNonBlankWellFormed(entName)) {
+        snapshotEntitiesValid = false;
         violations.push({
           code: "invalid-input",
           target,
@@ -1336,6 +1385,7 @@ export const evaluateCrossTargetTickDrilldown = (
         continue;
       }
       if (!isPlainRecord(entFields)) {
+        snapshotEntitiesValid = false;
         violations.push({
           code: "invalid-input",
           target,
@@ -1351,6 +1401,7 @@ export const evaluateCrossTargetTickDrilldown = (
         continue;
       }
       if (entityMap.has(entName)) {
+        snapshotEntitiesValid = false;
         violations.push({
           code: "duplicate-entity",
           target,
@@ -1366,6 +1417,61 @@ export const evaluateCrossTargetTickDrilldown = (
         continue;
       }
       entityMap.set(entName, entFields);
+      parsedEntities.push({ entity: entName, fields: entFields });
+    }
+    if (snapshotEntitiesValid) {
+      const computedDigest = computeTickSnapshotDigest(
+        snapTick,
+        parsedEntities
+      );
+      if (
+        snapDigest !== undefined &&
+        isSha256Digest(snapDigest) &&
+        computedDigest !== snapDigest
+      ) {
+        violations.push({
+          code: "snapshot-digest-mismatch",
+          target,
+          tick: snapTick,
+          entity: "<snapshot>",
+          field: "digest",
+          expected: snapDigest,
+          actual: computedDigest,
+          seed: meta.seed,
+          caseId: meta.caseId,
+          message: `snapshot digest on target ${target} at tick ${String(snapTick)} does not match recomputed canonical tick digest`,
+        });
+      }
+      if (phase1TickDigests !== undefined) {
+        const expectedP1Digest = phase1TickDigests.get(target);
+        if (expectedP1Digest === undefined) {
+          violations.push({
+            code: "snapshot-digest-mismatch",
+            target,
+            tick: meta.tick,
+            entity: "<snapshot>",
+            field: "digest",
+            expected: '["phase1-tick-digest"]',
+            actual: computedDigest,
+            seed: meta.seed,
+            caseId: meta.caseId,
+            message: `missing phase 1 tick digest for target ${target} at tick ${String(meta.tick)}`,
+          });
+        } else if (computedDigest !== expectedP1Digest) {
+          violations.push({
+            code: "snapshot-digest-mismatch",
+            target,
+            tick: meta.tick,
+            entity: "<snapshot>",
+            field: "digest",
+            expected: expectedP1Digest,
+            actual: computedDigest,
+            seed: meta.seed,
+            caseId: meta.caseId,
+            message: `phase 2 snapshot digest on target ${target} at tick ${String(meta.tick)} does not match phase 1 tick digest`,
+          });
+        }
+      }
     }
     byTarget.set(target, entityMap);
   }
@@ -1581,6 +1687,43 @@ export const evaluateCrossTargetTickDrilldownJson = (
   return evaluateCrossTargetTickDrilldown(parsed.success);
 };
 
+const extractPhase1TickDigests = (
+  phase1Raw: unknown,
+  targetTick: number
+): Record<string, H> => {
+  const out: Record<string, H> = {};
+  if (!isPlainRecord(phase1Raw) || !Rec.has(phase1Raw, "traces")) return out;
+  const traces = phase1Raw["traces"];
+  if (!Arr.isArray(traces)) return out;
+  for (const tr of traces) {
+    if (!isPlainRecord(tr)) continue;
+    const target = Rec.has(tr, "target") ? tr["target"] : undefined;
+    const status = Rec.has(tr, "status") ? tr["status"] : "ok";
+    const digests = Rec.has(tr, "digests") ? tr["digests"] : undefined;
+    if (
+      !isNonBlankWellFormed(target) ||
+      status !== "ok" ||
+      !Arr.isArray(digests)
+    )
+      continue;
+    for (const entry of digests) {
+      if (!isPlainRecord(entry)) continue;
+      const tk = Rec.has(entry, "tick") ? entry["tick"] : undefined;
+      const dg = Rec.has(entry, "digest") ? entry["digest"] : undefined;
+      if (tk === targetTick && isSha256Digest(dg)) {
+        Object.defineProperty(out, target, {
+          value: dg,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+        break;
+      }
+    }
+  }
+  return out;
+};
+
 export const evaluateCrossTargetTwoPhase = (args: {
   readonly phase1: unknown;
   readonly phase2?: unknown;
@@ -1602,14 +1745,54 @@ export const evaluateCrossTargetTwoPhase = (args: {
       }),
     };
   }
-  const boundPhase2 =
-    isPlainRecord(args.phase2) && p1.firstDivergingTick !== null
-      ? {
-          ...args.phase2,
-          phase1VerdictDigest: p1.verdictDigest,
-          phase1FirstDivergingTick: p1.firstDivergingTick,
-        }
-      : args.phase2;
+  const bindingViolations: Array<TwoPhaseFailureWitness> = [];
+  const rawPhase2Tick =
+    isPlainRecord(args.phase2) && Rec.has(args.phase2, "tick")
+      ? args.phase2["tick"]
+      : undefined;
+  let bindTick: number | undefined;
+  if (p1.firstDivergingTick !== null) {
+    bindTick = p1.firstDivergingTick;
+  } else if (isSafeNat(rawPhase2Tick)) {
+    bindTick = rawPhase2Tick;
+  }
+  if (isPlainRecord(args.phase2)) {
+    const suppliedVerdictDigest = Rec.has(args.phase2, "phase1VerdictDigest")
+      ? args.phase2["phase1VerdictDigest"]
+      : undefined;
+    if (
+      suppliedVerdictDigest !== undefined &&
+      suppliedVerdictDigest !== p1.verdictDigest
+    ) {
+      bindingViolations.push({
+        code: "snapshot-digest-mismatch",
+        target: p1.referenceTarget,
+        tick: bindTick ?? 0,
+        entity: "<snapshot>",
+        field: "phase1VerdictDigest",
+        expected: p1.verdictDigest,
+        actual: encodeSeamValue(suppliedVerdictDigest),
+        seed: p1.seed,
+        caseId: p1.caseId,
+        message:
+          "phase 2 phase1VerdictDigest does not match phase 1 verdictDigest",
+      });
+    }
+  }
+  const phase1TickDigests =
+    bindTick !== undefined
+      ? extractPhase1TickDigests(args.phase1, bindTick)
+      : undefined;
+  const boundPhase2 = isPlainRecord(args.phase2)
+    ? {
+        ...args.phase2,
+        phase1VerdictDigest: p1.verdictDigest,
+        ...(p1.firstDivergingTick !== null
+          ? { phase1FirstDivergingTick: p1.firstDivergingTick }
+          : {}),
+        ...(phase1TickDigests !== undefined ? { phase1TickDigests } : {}),
+      }
+    : args.phase2;
   const p2 = evaluateCrossTargetTickDrilldown(boundPhase2);
   const nonDigestP1 = Arr.filter(
     p1.violations,
@@ -1633,6 +1816,7 @@ export const evaluateCrossTargetTwoPhase = (args: {
   }
   const violations: Array<TwoPhaseFailureWitness> = [
     ...nonDigestP1,
+    ...bindingViolations,
     ...p2.violations,
   ];
   if (

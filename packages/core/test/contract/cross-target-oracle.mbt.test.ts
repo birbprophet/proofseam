@@ -374,11 +374,7 @@ describe("cross-target differential seam oracle MBT", () => {
         }),
         prop: ({ edge, epsPow }) =>
           Effect.sync(() => {
-            const pair = (
-              a: unknown,
-              b: unknown,
-              tolerance?: C.SeamFloatPolicy
-            ) =>
+            const pair = (a: unknown, b: unknown, tolerance?: unknown) =>
               C.evaluateCrossTargetOracle({
                 schemaVersion: C.CROSS_TARGET_ORACLE_SCHEMA_VERSION,
                 seamId: "ieee754/edge",
@@ -423,11 +419,64 @@ describe("cross-target differential seam oracle MBT", () => {
               });
               assert.isFalse(ulpNegZero.accepted);
 
-              const equivNegZero = pair(-0, 0, {
+              const globalEquivNegZero = pair(-0, 0, {
                 mode: "exact",
                 signedZeroPolicy: "equivalent",
               });
-              assert.isTrue(equivNegZero.accepted);
+              assertValidVerdict(globalEquivNegZero);
+              assert.isFalse(globalEquivNegZero.accepted);
+              assert.include(codesOf(globalEquivNegZero), "invalid-input");
+
+              const globalEquivWithReason = pair(-0, 0, {
+                mode: "exact",
+                signedZeroPolicy: "equivalent",
+                reason: "global relaxation must fail",
+              });
+              assertValidVerdict(globalEquivWithReason);
+              assert.isFalse(globalEquivWithReason.accepted);
+              assert.include(codesOf(globalEquivWithReason), "invalid-input");
+
+              const unreasonedFieldNegZero = pair(-0, 0, {
+                mode: "exact",
+                fieldPolicies: {
+                  v: { mode: "exact", signedZeroPolicy: "equivalent" },
+                },
+              });
+              assertValidVerdict(unreasonedFieldNegZero);
+              assert.isFalse(unreasonedFieldNegZero.accepted);
+              assert.include(codesOf(unreasonedFieldNegZero), "invalid-input");
+
+              const perFieldNegZero = pair(-0, 0, {
+                mode: "exact",
+                fieldPolicies: {
+                  v: {
+                    mode: "exact",
+                    signedZeroPolicy: "equivalent",
+                    reason: "wgsl zero sign normalization",
+                  },
+                },
+              });
+              assertValidVerdict(perFieldNegZero);
+              assert.isTrue(perFieldNegZero.accepted);
+
+              const directUnreasoned = C.compareSeamNumbers({
+                left: -0,
+                right: 0,
+                policy: { mode: "exact", signedZeroPolicy: "equivalent" },
+              });
+              assert.isFalse(directUnreasoned.equal);
+
+              const bypassPolicy: C.SeamFloatPolicy = { mode: "exact" };
+              Object.assign(bypassPolicy, {
+                signedZeroPolicy: "equivalent",
+                reason: "attempted global bypass",
+              });
+              const directBypass = C.compareSeamValues({
+                left: { other: -0 },
+                right: { other: 0 },
+                policy: bypassPolicy,
+              });
+              assert.isDefined(directBypass);
               return;
             }
             if (edge === 1) {
@@ -435,15 +484,48 @@ describe("cross-target differential seam oracle MBT", () => {
               assertValidVerdict(nanDefault);
               assert.isFalse(nanDefault.accepted);
 
-              const nanEqual = pair(Number.NaN, Number.NaN, {
+              const globalNanEqual = pair(Number.NaN, Number.NaN, {
                 mode: "exact",
                 nanPolicy: "canonical-equal",
               });
+              assertValidVerdict(globalNanEqual);
+              assert.isFalse(globalNanEqual.accepted);
+              assert.include(codesOf(globalNanEqual), "invalid-input");
+
+              const globalNanWithReason = pair(Number.NaN, Number.NaN, {
+                mode: "exact",
+                nanPolicy: "canonical-equal",
+                reason: "global NaN relaxation must fail",
+              });
+              assertValidVerdict(globalNanWithReason);
+              assert.isFalse(globalNanWithReason.accepted);
+              assert.include(codesOf(globalNanWithReason), "invalid-input");
+
+              const unreasonedNanField = pair(Number.NaN, Number.NaN, {
+                mode: "exact",
+                fieldPolicies: {
+                  v: { mode: "exact", nanPolicy: "canonical-equal" },
+                },
+              });
+              assertValidVerdict(unreasonedNanField);
+              assert.isFalse(unreasonedNanField.accepted);
+              assert.include(codesOf(unreasonedNanField), "invalid-input");
+
+              const nanEqual = pair(Number.NaN, Number.NaN, {
+                mode: "exact",
+                fieldPolicies: {
+                  v: {
+                    mode: "exact",
+                    nanPolicy: "canonical-equal",
+                    reason: "documented NaN parity on v",
+                  },
+                },
+              });
+              assertValidVerdict(nanEqual);
               assert.isTrue(nanEqual.accepted);
 
               const nanVsZero = pair(Number.NaN, 0, {
                 mode: "exact",
-                nanPolicy: "canonical-equal",
                 fieldPolicies: {
                   v: {
                     mode: "abs",
@@ -1082,17 +1164,39 @@ describe("cross-target differential seam oracle MBT", () => {
               });
               assert.isFalse(defaultForbid.equal);
 
-              const bitIdenticalSame = C.compareIeee754Bits({
+              const unreasonedBitIdentical = C.compareIeee754Bits({
                 left: qNanA,
                 right: qNanA,
                 policy: { mode: "exact", nanPolicy: "bit-identical" },
+              });
+              assert.isFalse(unreasonedBitIdentical.equal);
+
+              const unreasonedSignedZeroBits = C.compareIeee754Bits({
+                left: { kind: "f64", bits: "8000000000000000" },
+                right: { kind: "f64", bits: "0000000000000000" },
+                policy: { mode: "exact", signedZeroPolicy: "equivalent" },
+              });
+              assert.isFalse(unreasonedSignedZeroBits.equal);
+
+              const bitIdenticalSame = C.compareIeee754Bits({
+                left: qNanA,
+                right: qNanA,
+                policy: {
+                  mode: "exact",
+                  nanPolicy: "bit-identical",
+                  reason: "documented NaN payload parity",
+                },
               });
               assert.isTrue(bitIdenticalSame.equal);
 
               const bitIdenticalDiffPayload = C.compareIeee754Bits({
                 left: qNanA,
                 right: qNanB,
-                policy: { mode: "exact", nanPolicy: "bit-identical" },
+                policy: {
+                  mode: "exact",
+                  nanPolicy: "bit-identical",
+                  reason: "documented NaN payload parity",
+                },
               });
               assert.isFalse(bitIdenticalDiffPayload.equal);
               return;
