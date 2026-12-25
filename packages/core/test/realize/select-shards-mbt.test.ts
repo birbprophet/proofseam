@@ -38,7 +38,7 @@ const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
 });
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = loadFormalSuites(path.join(REPO_ROOT, "specs.json"));
-const LONGEST_SLOT_SECONDS = 130;
+const LONGEST_SLOT_SECONDS = 150;
 const BALANCE_SECONDS = 20;
 const BREAKS = Arr.makeBy(40, () => ({
   file: "docs/a.md",

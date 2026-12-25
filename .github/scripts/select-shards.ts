@@ -107,8 +107,8 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/realize/audit-allowlist-mbt.test.ts", 1.8],
   ["packages/core/test/realize/counterexample-replay-mbt.test.ts", 8.0],
   ["packages/core/test/realize/diff-fuzz-mbt.test.ts", 1.7],
-  ["packages/core/test/realize/proc-staging-2.mbt.test.ts", 4.5],
-  ["packages/core/test/realize/proc-staging.mbt.test.ts", 6.3],
+  ["packages/core/test/realize/proc-staging-2.mbt.test.ts", 6.4],
+  ["packages/core/test/realize/proc-staging.mbt.test.ts", 6.8],
   ["packages/core/test/realize/raw-ident-mbt.test.ts", 1.1],
   ["packages/core/test/realize/rust-guard-mbt.test.ts", 1.0],
   ["packages/core/test/realize/rust-realize-kcheck.test.ts", 1.0],
@@ -260,7 +260,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/test/witness/obligation-tautology.mbt.test.ts", 2.0],
   ["packages/core/test/witness/transcript-binding-mbt.test.ts", 0.6],
   ["packages/core/test/witness/witness-staging.mbt.test.ts", 2.4],
-  ["packages/core/test/witness/zero-magic-constant.mbt.test.ts", 0.5],
+  ["packages/core/test/witness/zero-magic-constant.mbt.test.ts", 0.94],
 ]);
 
 type JsonValue =
