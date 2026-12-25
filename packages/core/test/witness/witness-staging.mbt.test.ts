@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -13,6 +12,7 @@ import * as Str from "effect/String";
 import { resolveStagedExec, stageArgs } from "../../src/staged-exec.ts";
 import type { LakeInfo } from "../../src/witness/core.ts";
 import * as W from "../../src/witness/runtime.ts";
+import { exhaustive } from "../exhaustive.ts";
 import {
   FAULT_KEYS,
   FAULTS,

@@ -1,7 +1,6 @@
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as VG from "@proofseam/core/verifier/vacuity-gate";
@@ -10,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import { mintAntiTheaterReceipt } from "../../src/verifier/anti-theater-mint.ts";
+import { exhaustive } from "../exhaustive.ts";
 import * as LeanServices from "./lean-services.ts";
 import { project, withFixture } from "./olean-harness.ts";
 

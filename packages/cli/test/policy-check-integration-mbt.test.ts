@@ -1,9 +1,9 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
+import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import { runCli } from "../src/index.ts";
 import { BINDING, plantLive } from "./anti-theater-harness.ts";
 import { withConsumer } from "./consumer-harness.ts";
@@ -55,6 +55,6 @@ it.live(
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       })
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );

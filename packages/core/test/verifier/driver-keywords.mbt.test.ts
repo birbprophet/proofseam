@@ -2,13 +2,13 @@ import { spawnSync } from "node:child_process";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { isLeanWord, scanLean } from "../../scripts/driver-catch-guard/scan.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 60_000;
 const LEAN = path.resolve(import.meta.dirname, "../../../../lean");

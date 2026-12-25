@@ -1,11 +1,12 @@
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
+import { it } from "../../core/test/split-suite.ts";
 import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import {
   runCli,

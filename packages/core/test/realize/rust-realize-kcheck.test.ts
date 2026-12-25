@@ -2,12 +2,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
 import * as B from "../../scripts/kcheck-optimize-gate/boundaries.ts";
 import * as M from "../../scripts/kcheck-optimize-gate/realize.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const CONTRACT = M.KCHECK_REALIZE_CONTRACT;

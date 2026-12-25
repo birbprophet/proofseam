@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Effect from "effect/Effect";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
 import { resolveProverEntry, runFormalCommand } from "../src/formal-runner.ts";
 import { runCli } from "../src/index.ts";
 import { putFile, withConsumer } from "./consumer-harness.ts";

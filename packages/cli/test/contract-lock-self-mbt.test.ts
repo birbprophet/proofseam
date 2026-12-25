@@ -4,7 +4,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -12,6 +12,7 @@ import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
 import {
   enforceLock,
   parseLockArgs,

@@ -1,13 +1,15 @@
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
+import { casesOf, it } from "../split-suite.ts";
 import * as LeanServices from "./lean-services.ts";
 import { audit, project, TIMEOUT, withFixture } from "./olean-harness.ts";
 
@@ -74,16 +76,133 @@ const KEYS = [
   "first",
   "order",
 ] as const satisfies ReadonlyArray<keyof typeof CASES>;
+const KEPT = casesOf(KEYS);
 
 it.live(
-  "wide derived equality and bounded options verify, and refusals name the module and cause",
+  "refuses a pinned olean whose instance entry was forged, in a module audit and alone",
   () =>
     withFixture({
       deps: ["misordered"],
       run: (root, cache) =>
         Effect.gen(function* () {
           const verdict = yield* exhaustive({
-            axes: { key: KEYS },
+            axes: { alone: [false, true] },
+            prop: ({ alone }) =>
+              Effect.gen(function* () {
+                const pinned = (sha256?: C.Sha256Digest) =>
+                  audit({
+                    dir: project({
+                      root,
+                      name: "pinned",
+                      files: {
+                        Main: "import Dep\ntheorem Main.ok : 1 = 1 := rfl\n",
+                      },
+                    }),
+                    cache,
+                    config: {
+                      leanPaths: [path.join(root, "deps", "misordered")],
+                      leanDeps: [
+                        { root: "Dep", ...(sha256 ? { sha256 } : {}) },
+                      ],
+                    },
+                  });
+                if (!alone) {
+                  const unpinned = yield* pinned();
+                  const digest = Result.isFailure(unpinned)
+                    ? /loaded (sha256:[0-9a-f]{64})/u.exec(
+                        unpinned.failure.message
+                      )?.[1]
+                    : undefined;
+                  const forged = yield* pinned(
+                    C.Sha256Digest.make(digest ?? "")
+                  );
+                  assert.isTrue(Result.isFailure(forged));
+                  if (Result.isFailure(forged)) {
+                    assert.match(
+                      forged.failure.message,
+                      /^olean-extension Dep: Lean\.Meta\.instanceExtension entry for "Dep\.fact" differs/u
+                    );
+                    assert.strictEqual(forged.failure.code, "olean-extension");
+                  }
+                  return;
+                }
+
+                const single = yield* Effect.result(
+                  V.auditOlean({
+                    path: path.join(root, "deps", "misordered", "Dep.olean"),
+                  })
+                );
+                assert.isTrue(Result.isFailure(single));
+                if (Result.isFailure(single)) {
+                  assert.match(
+                    single.failure.message,
+                    /^olean-extension input: Lean\.Meta\.instanceExtension entry for "Dep\.fact" differs/u
+                  );
+                  assert.strictEqual(single.failure.code, "olean-extension");
+                }
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        }).pipe(Effect.provide(LeanServices.layer)),
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "inspecting statements refuses an unbounded option with the same message",
+  () =>
+    withFixture({
+      deps: [],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: { limit: ["0", "1000001"] as const },
+            prop: ({ limit }) =>
+              Effect.gen(function* () {
+                const dir = project({
+                  root,
+                  name: `option${limit}`,
+                  files: {
+                    "Kit.Shape": CASES.option.shape,
+                    Main: Str.replace(
+                      "maxHeartbeats 0",
+                      `maxHeartbeats ${limit}`
+                    )(CASES.option.main),
+                  },
+                });
+                const shown = yield* Effect.result(
+                  V.inspectStatements({
+                    config: {
+                      projectDir: dir,
+                      workspaceDir: dir,
+                      driverCache: cache,
+                    },
+                    request: { moduleName: "Main", sourcePath: "Main.lean" },
+                  })
+                );
+                assert.isTrue(Result.isFailure(shown));
+                if (Result.isFailure(shown))
+                  assert.strictEqual(
+                    shown.failure.message,
+                    `lean build failed in Main: forbidden option maxHeartbeats ${limit}`
+                  );
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        }).pipe(Effect.provide(LeanServices.layer)),
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "wide derived equality and bounded options verify, and refusals name the module and cause",
+  () =>
+    withFixture({
+      deps: [],
+      run: (root, cache) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: { key: KEPT },
             prop: ({ key }) =>
               Effect.gen(function* () {
                 const item = CASES[key];
@@ -114,66 +233,7 @@ it.live(
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-
-          const shown = yield* Effect.result(
-            V.inspectStatements({
-              config: {
-                projectDir: path.join(root, "projects", "option"),
-                workspaceDir: path.join(root, "projects", "option"),
-                driverCache: cache,
-              },
-              request: { moduleName: "Main", sourcePath: "Main.lean" },
-            })
-          );
-          assert.isTrue(Result.isFailure(shown));
-          if (Result.isFailure(shown))
-            assert.match(shown.failure.message, CASES.option.message);
-
-          const pinned = (sha256?: C.Sha256Digest) =>
-            audit({
-              dir: project({
-                root,
-                name: "pinned",
-                files: {
-                  Main: "import Dep\ntheorem Main.ok : 1 = 1 := rfl\n",
-                },
-              }),
-              cache,
-              config: {
-                leanPaths: [path.join(root, "deps", "misordered")],
-                leanDeps: [{ root: "Dep", ...(sha256 ? { sha256 } : {}) }],
-              },
-            });
-          const unpinned = yield* pinned();
-          const digest = Result.isFailure(unpinned)
-            ? /loaded (sha256:[0-9a-f]{64})/u.exec(
-                unpinned.failure.message
-              )?.[1]
-            : undefined;
-          const forged = yield* pinned(C.Sha256Digest.make(digest ?? ""));
-          assert.isTrue(Result.isFailure(forged));
-          if (Result.isFailure(forged)) {
-            assert.match(
-              forged.failure.message,
-              /^olean-extension Dep: Lean\.Meta\.instanceExtension entry for "Dep\.fact" differs/u
-            );
-            assert.strictEqual(forged.failure.code, "olean-extension");
-          }
-
-          const single = yield* Effect.result(
-            V.auditOlean({
-              path: path.join(root, "deps", "misordered", "Dep.olean"),
-            })
-          );
-          assert.isTrue(Result.isFailure(single));
-          if (Result.isFailure(single)) {
-            assert.match(
-              single.failure.message,
-              /^olean-extension input: Lean\.Meta\.instanceExtension entry for "Dep\.fact" differs/u
-            );
-            assert.strictEqual(single.failure.code, "olean-extension");
-          }
-        }).pipe(Effect.provide(LeanServices.layer)),
+        }),
     }),
   TIMEOUT
 );

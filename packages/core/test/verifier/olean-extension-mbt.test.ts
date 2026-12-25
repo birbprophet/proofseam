@@ -1,24 +1,11 @@
-import { execFile } from "node:child_process";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
-import { promisify } from "node:util";
-
 import { assert, it } from "@effect/vitest";
-import { KERNEL_PIN, OLEAN_INSPECTOR } from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Str from "effect/String";
 
 import { drawTapeRuns, replayTapeRuns, type Tape } from "../tape-replay.ts";
-
-const exec = promisify(execFile);
-const elan = process.env.ELAN_HOME;
-const LEAN = path.join(
-  elan !== undefined && elan !== "" ? elan : path.join(os.homedir(), ".elan"),
-  KERNEL_PIN.elanBinDir,
-  "lean"
-);
+import { inspectCases } from "./case-inspector.ts";
 
 const BUILDER = `prelude
 import Lean
@@ -396,85 +383,49 @@ const source = ({ safe, hostile, value }: Case) =>
 it.live(
   "accepts only validated elaborator entries and names every unsafe extension",
   () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const gen = (t: Tape): Case => ({
-          safe: t.pick(SAFE_KEYS) ?? "plain",
-          hostile: t.pick(HOSTILE_KEYS),
-          value: t.int(1, 900),
-        });
-        const drawn = drawTapeRuns({ seed: 0x01e_a9, runs: 9, gen });
-        const fixed: ReadonlyArray<Case> = [
-          ...Arr.map(SAFE_KEYS, (safe) => ({
-            safe,
-            hostile: undefined,
-            value: 3,
-          })),
-          ...Arr.map(HOSTILE_KEYS, (hostile) => ({
-            safe: "plain" as const,
-            hostile,
-            value: 3,
-          })),
-        ];
-        const cases = [...fixed, ...Arr.map(drawn, ({ value }) => value)];
-        const root = yield* Effect.acquireRelease(
+    Effect.gen(function* () {
+      const gen = (t: Tape): Case => ({
+        safe: t.pick(SAFE_KEYS) ?? "plain",
+        hostile: t.pick(HOSTILE_KEYS),
+        value: t.int(1, 900),
+      });
+      const drawn = drawTapeRuns({ seed: 0x01e_a9, runs: 9, gen });
+      const fixed: ReadonlyArray<Case> = [
+        ...Arr.map(SAFE_KEYS, (safe) => ({
+          safe,
+          hostile: undefined,
+          value: 3,
+        })),
+        ...Arr.map(HOSTILE_KEYS, (hostile) => ({
+          safe: "plain" as const,
+          hostile,
+          value: 3,
+        })),
+      ];
+      const cases = [...fixed, ...Arr.map(drawn, ({ value }) => value)];
+      const names = Arr.map(cases, (_, i) => `case${String(i)}`);
+      const stdout = yield* inspectCases({
+        builder: BUILDER,
+        runner: RUNNER,
+        names,
+        files: R.fromEntries(
+          Arr.map(cases, (c, i) => [`case${String(i)}/Input.lean`, source(c)])
+        ),
+      });
+      const outcomes = Str.split("\n")(stdout);
+      const expected = ({ safe, hostile }: Case) =>
+        hostile === undefined
+          ? `ok ${COUNTS[safe]}`
+          : `olean-extension input: ${HOSTILE[hostile].extension}${hostile === "userInstance" ? HOSTILE[hostile].detail : ""}`;
+      yield* replayTapeRuns({
+        drawn,
+        gen,
+        prop: (c, run) =>
           Effect.sync(() =>
-            fs.realpathSync(
-              fs.mkdtempSync(path.join(os.tmpdir(), "olean-extension-"))
-            )
+            assert.strictEqual(outcomes[fixed.length + run], expected(c))
           ),
-          (dir) =>
-            Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
-        );
-        const lean = (args: ReadonlyArray<string>) =>
-          Effect.tryPromise(() =>
-            exec(LEAN, ["-j1", ...args], {
-              cwd: root,
-              env: { PATH: process.env.PATH, LEAN_PATH: root },
-            })
-          );
-        fs.writeFileSync(
-          path.join(root, "Inspector.lean"),
-          Str.replace(
-            "def main : IO Unit",
-            "def inspectorMain : IO Unit"
-          )(OLEAN_INSPECTOR)
-        );
-        fs.writeFileSync(path.join(root, "Builder.lean"), BUILDER);
-        fs.writeFileSync(path.join(root, "Runner.lean"), RUNNER);
-        const dirs = Arr.map(cases, (c, i) => {
-          const dir = path.join(root, `case${String(i)}`);
-          fs.mkdirSync(dir);
-          fs.writeFileSync(path.join(dir, "Input.lean"), source(c));
-          return dir;
-        });
-        fs.writeFileSync(
-          path.join(root, "cases.txt"),
-          `${Arr.join(dirs, "\n")}\n`
-        );
-        yield* Effect.all(
-          [
-            lean(["-o", "Inspector.olean", "Inspector.lean"]),
-            lean(["Builder.lean"]),
-          ],
-          { concurrency: 2 }
-        );
-        const { stdout } = yield* lean(["--run", "Runner.lean", ...dirs]);
-        const outcomes = Str.split("\n")(Str.trim(stdout));
-        const expected = ({ safe, hostile }: Case) =>
-          hostile === undefined
-            ? `ok ${COUNTS[safe]}`
-            : `olean-extension input: ${HOSTILE[hostile].extension}${hostile === "userInstance" ? HOSTILE[hostile].detail : ""}`;
-        yield* replayTapeRuns({
-          drawn,
-          gen,
-          prop: (c, run) =>
-            Effect.sync(() =>
-              assert.strictEqual(outcomes[fixed.length + run], expected(c))
-            ),
-        });
-        assert.deepStrictEqual(outcomes, Arr.map(cases, expected));
-      })
-    ),
+      });
+      assert.deepStrictEqual(outcomes, Arr.map(cases, expected));
+    }),
   60_000
 );

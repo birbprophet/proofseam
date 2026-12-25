@@ -3,8 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vm from "node:vm";
 
-import { assert, describe, it } from "@effect/vitest";
-import { checkTape, exploreModel, exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
+import { checkTape, exploreModel } from "@milkenjoyer/formal/mbt";
 import type * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
@@ -16,6 +16,8 @@ import * as R from "effect/Record";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
+import { it } from "../split-suite.ts";
 import { checkTapeRuns, type Tape } from "../tape-replay.ts";
 
 const IMPORTS = `import { Verify, checkTape } from "@milkenjoyer/formal/mbt";
@@ -3029,771 +3031,749 @@ const applyMove = (m: Move, state: World, action: number, out: World) => {
   else out[m.to] = from.k === "action" ? action : 3 - action;
 };
 
-describe("@proofseam/core/witness tautological-obligation detector", () => {
-  it.effect(
-    "makes no claim about an object that a container may still reach after losing track of its fields",
-    () =>
-      Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: { lost: LOST, captured: [false, true] },
-          prop: ({ lost, captured }) =>
-            Effect.sync(() => {
-              const source = `${IMPORTS}${prop(`const m = { r: target };
+it.effect(
+  "makes no claim about an object that a container may still reach after losing track of its fields",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { lost: LOST, captured: [false, true] },
+        prop: ({ lost, captured }) =>
+          Effect.sync(() => {
+            const source = `${IMPORTS}${prop(`const m = { r: target };
 const k = ${captured ? "m.r" : "target"}; ${lost}\nassert(m.r === k);`)}`;
-              const found = Arr.map(scan(source), ({ code }) => code);
-              assert.notInclude(found, CIRCULAR, source);
-              assert.notInclude(found, VACUOUS, source);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
-
-  it.effect(
-    "accepts falsifiable obligations that share the syntax of a tautology",
-    () =>
-      checkTapeRuns({
-        seed: 0x0246_0002,
-        runs: NEGATIVE.length * 2,
-        concurrency: 1,
-        gen: (t, run) => ({
-          make: caseAt(NEGATIVE, run),
-          depth: t.int(1, 6),
-        }),
-        prop: ({ make, depth }) =>
-          Effect.sync(() => {
-            const source = `${IMPORTS}${make(depth)}`;
-            assert.deepStrictEqual(scan(source), [], source);
+            const found = Arr.map(scan(source), ({ code }) => code);
+            assert.notInclude(found, CIRCULAR, source);
+            assert.notInclude(found, VACUOUS, source);
           }),
-      }),
-    30_000
-  );
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
 
-  it.effect(
-    "flags every circular and vacuous obligation form at its exact line through random alias depths",
-    () =>
-      checkTapeRuns({
-        seed: 0x0246_0001,
-        runs: POSITIVE.length * 2,
-        concurrency: 1,
-        gen: (t, run) => ({
-          entry: caseAt(POSITIVE, run),
-          depth: t.int(1, 6),
-          pad: t.int(0, 5),
+it.effect(
+  "accepts falsifiable obligations that share the syntax of a tautology",
+  () =>
+    checkTapeRuns({
+      seed: 0x0246_0002,
+      runs: NEGATIVE.length * 2,
+      concurrency: 1,
+      gen: (t, run) => ({
+        make: caseAt(NEGATIVE, run),
+        depth: t.int(1, 6),
+      }),
+      prop: ({ make, depth }) =>
+        Effect.sync(() => {
+          const source = `${IMPORTS}${make(depth)}`;
+          assert.deepStrictEqual(scan(source), [], source);
         }),
-        prop: ({ entry, depth, pad }) =>
+    }),
+  30_000
+);
+
+it.effect(
+  "flags every circular and vacuous obligation form at its exact line through random alias depths",
+  () =>
+    checkTapeRuns({
+      seed: 0x0246_0001,
+      runs: POSITIVE.length * 2,
+      concurrency: 1,
+      gen: (t, run) => ({
+        entry: caseAt(POSITIVE, run),
+        depth: t.int(1, 6),
+        pad: t.int(0, 5),
+      }),
+      prop: ({ entry, depth, pad }) =>
+        Effect.sync(() => {
+          const [code, make] = entry;
+          const marked = `${IMPORTS}${Str.repeat(pad)("\n")}${make(depth)}`;
+          const lineAt = (mark: string) =>
+            Arr.findFirstIndex(
+              Str.split("\n")(marked),
+              Str.includes(mark)
+            ).pipe(Option.map(Num.increment));
+          const [at, open] = [lineAt(MARK), lineAt(OPEN_MARK)];
+          const source = Str.replace(
+            OPEN_MARK,
+            ""
+          )(Str.replace(MARK, "")(marked));
+          assert.isTrue(Option.isSome(at), marked);
+          const key = (f: {
+            readonly code: string;
+            readonly line: number | undefined;
+          }) => `${f.code}:${String(f.line)}`;
+          assert.deepStrictEqual(
+            Arr.sort(Arr.map(scan(source), key), Order.String),
+            Arr.sort(
+              [
+                ...Arr.map(Option.toArray(at), (line) => key({ code, line })),
+                ...Arr.map(Option.toArray(open), (line) =>
+                  key({ code: UNRESOLVED, line })
+                ),
+              ],
+              Order.String
+            ),
+            source
+          );
+        }),
+    }),
+  30_000
+);
+
+it.effect(
+  "fails closed on unparsable and over-budget obligation files and gates analyze runs",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x0246_0005,
+        runs: 24,
+        gen: (t) => ({
+          cut: t.pick(["{", "(", "const = 1;", "`"]) ?? "{",
+          head:
+            t.pick([
+              IMPORTS,
+              "const plain = 1;\n",
+              'import { runs } from "./helper.ts";\nruns({ gen: (t) => t.int(0, 9), prop: (x) => { ',
+              'runs({ "g\\x65n": (t) => 1, ["prop"]: (x) => { ',
+            ]) ?? IMPORTS,
+        }),
+        prop: ({ cut, head }) =>
           Effect.sync(() => {
-            const [code, make] = entry;
-            const marked = `${IMPORTS}${Str.repeat(pad)("\n")}${make(depth)}`;
-            const lineAt = (mark: string) =>
-              Arr.findFirstIndex(
-                Str.split("\n")(marked),
-                Str.includes(mark)
-              ).pipe(Option.map(Num.increment));
-            const [at, open] = [lineAt(MARK), lineAt(OPEN_MARK)];
-            const source = Str.replace(
-              OPEN_MARK,
-              ""
-            )(Str.replace(MARK, "")(marked));
-            assert.isTrue(Option.isSome(at), marked);
-            const key = (f: {
-              readonly code: string;
-              readonly line: number | undefined;
-            }) => `${f.code}:${String(f.line)}`;
+            const source = `${head}${cut}`;
             assert.deepStrictEqual(
-              Arr.sort(Arr.map(scan(source), key), Order.String),
-              Arr.sort(
-                [
-                  ...Arr.map(Option.toArray(at), (line) => key({ code, line })),
-                  ...Arr.map(Option.toArray(open), (line) =>
-                    key({ code: UNRESOLVED, line })
-                  ),
-                ],
-                Order.String
-              ),
+              scan(source),
+              [{ code: UNRESOLVED, line: 1 }],
               source
             );
           }),
-      }),
-    30_000
-  );
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
 
-  it.effect(
-    "fails closed on unparsable and over-budget obligation files and gates analyze runs",
-    () =>
-      Effect.gen(function* () {
-        const verdict = yield* checkTape({
-          seed: 0x0246_0005,
-          runs: 24,
-          gen: (t) => ({
-            cut: t.pick(["{", "(", "const = 1;", "`"]) ?? "{",
-            head:
-              t.pick([
-                IMPORTS,
-                "const plain = 1;\n",
-                'import { runs } from "./helper.ts";\nruns({ gen: (t) => t.int(0, 9), prop: (x) => { ',
-                'runs({ "g\\x65n": (t) => 1, ["prop"]: (x) => { ',
-              ]) ?? IMPORTS,
-          }),
-          prop: ({ cut, head }) =>
-            Effect.sync(() => {
-              const source = `${head}${cut}`;
-              assert.deepStrictEqual(
-                scan(source),
-                [{ code: UNRESOLVED, line: 1 }],
-                source
-              );
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+it.effect(
+  "honours the work limit, script flavours, and imported tape wrappers at every nesting depth",
+  () =>
+    checkTapeRuns({
+      seed: 0x0246_0006,
+      runs: SURFACES.length * 4,
+      concurrency: 1,
+      gen: (t, run) => ({
+        surface: caseAt(SURFACES, run),
+        depth: t.int(3, 5),
       }),
-    30_000
-  );
-
-  it.effect(
-    "honours the work limit, script flavours, and imported tape wrappers at every nesting depth",
-    () =>
-      checkTapeRuns({
-        seed: 0x0246_0006,
-        runs: SURFACES.length * 4,
-        concurrency: 1,
-        gen: (t, run) => ({
-          surface: caseAt(SURFACES, run),
-          depth: t.int(3, 5),
-        }),
-        prop: ({ surface, depth }) =>
-          Effect.sync(() => {
-            const { filename = "suite.mbt.test.ts", ...rest } = surface;
-            const source = rest.source(depth);
+      prop: ({ surface, depth }) =>
+        Effect.sync(() => {
+          const { filename = "suite.mbt.test.ts", ...rest } = surface;
+          const source = rest.source(depth);
+          assert.deepStrictEqual(
+            Arr.map(W.collectDiagnostics({ source, filename }), (f) => f.code),
+            rest.codes,
+            source
+          );
+          for (const [workLimit, kinds] of rest.limits ?? [])
             assert.deepStrictEqual(
               Arr.map(
-                W.collectDiagnostics({ source, filename }),
-                (f) => f.code
-              ),
-              rest.codes,
-              source
-            );
-            for (const [workLimit, kinds] of rest.limits ?? [])
-              assert.deepStrictEqual(
-                Arr.map(
-                  W.detectTautologicalObligations({
-                    filename,
-                    source,
-                    workLimit,
-                  }),
-                  (f) => f.kind
-                ),
-                kinds
-              );
-          }),
-      }),
-    30_000
-  );
-
-  it.effect(
-    "copies a property that may be absent only where JavaScript always copies it",
-    () =>
-      Effect.gen(function* () {
-        const seen = { claimed: 0, falsified: 0 };
-        const verdict = yield* exhaustive({
-          axes: { made: PRESENCE, clone: CLONES, fact: COPIED },
-          prop: ({ made, clone, fact }) =>
-            Effect.sync(() => {
-              const [read, value] = Str.split(" === ")(fact);
-              const program = `${made} ${clone}
-const m = { r: ${read} }; const k = ${value};`;
-              const { source, claimed } = claimsEnd(program);
-              const wrong = falsified(program, 24);
-              assert.isFalse(claimed && wrong, source);
-              if (claimed) seen.claimed += 1;
-              if (wrong) seen.falsified += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 40);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "keeps an alias claim after an assertion only when running that assertion changes no state",
-    () =>
-      Effect.gen(function* () {
-        const checks = { ...LOOSE_CHECKS, ...STRICT_CHECKS };
-        const seen = { changed: 0, kept: 0 };
-        const verdict = yield* exhaustive({
-          axes: {
-            made: R.keys(COERCIBLES),
-            check: R.keys(checks),
-            right: [2, "1"] as const,
-            swap: [false, true],
-            captured: [false, true],
-          },
-          prop: ({ made, check, right, swap, captured }) =>
-            Effect.sync(() => {
-              const m: Cell = { r: 1 };
-              const make: (cell: Cell) => unknown = COERCIBLES[made];
-              const o = make(m);
-              const reached = swap
-                ? checks[check](right, o)
-                : checks[check](o, right);
-              if (!reached) return;
-              const shown = JSON.stringify(right);
-              const [a, b] = swap ? [shown, "o"] : ["o", shown];
-              const source = `${IMPORTS}${prop(`const m = { r: target }; ${made}
-const a = ${a}; const b = ${b}; const k = ${captured ? "m.r" : "target"}; ${check}
-assert(m.r === k);`)}`;
-              const end = Str.split("\n")(source).length - 1;
-              const found = Arr.map(
-                Arr.filter(scan(source), ({ line }) => line === end),
-                ({ code }) => code
-              );
-              const changed = m.r !== 1;
-              if (changed) assert.notInclude(found, CIRCULAR, source);
-              if (changed) assert.notInclude(found, VACUOUS, source);
-              const strict = Str.includes("trictEqual")(check);
-              if ((strict && captured) || !coerces(make))
-                assert.deepStrictEqual(found, [CIRCULAR], source);
-              seen[changed ? "changed" : "kept"] += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.changed, seen.kept), 40);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "resolves values that double in size at every step within a work limit that grows linearly",
-    () =>
-      Effect.gen(function* () {
-        const verdict = yield* checkTape({
-          seed: 0x0246_000a,
-          runs: 24,
-          gen: (t) => ({
-            growth: t.pick(R.keys(GROWTH)) ?? "sum",
-            count: t.int(30, 80),
-            erase: t.pick(ERASERS) ?? ERASERS[0],
-          }),
-          prop: ({ growth, count, erase }) =>
-            Effect.sync(() => {
-              const tuple = growth === "tuple";
-              const rounds = tuple ? 8 : count;
-              const compare = tuple
-                ? "assert.deepStrictEqual(x, y);"
-                : "assert(x === y);";
-              const check = (
-                setup: string,
-                from: string,
-                workLimit: number
-              ) => {
-                const wrap = tuple ? `[${from}]` : from;
-                const source = `${IMPORTS}${prop(`const m = { r: target }; ${setup}
-let x = ${wrap}; let y = ${tuple ? "[target]" : "target"};
-${steps(rounds, GROWTH[growth])}\n${compare}`)}`;
-                const found = W.detectTautologicalObligations({
-                  filename: "suite.mbt.test.ts",
+                W.detectTautologicalObligations({
+                  filename,
                   source,
                   workLimit,
-                });
-                return {
-                  source,
-                  found: Arr.map(found, (f) => f.kind),
-                  at: found[0]?.offset,
-                };
+                }),
+                (f) => f.kind
+              ),
+              kinds
+            );
+        }),
+    }),
+  30_000
+);
+
+it.effect(
+  "copies a property that may be absent only where JavaScript always copies it",
+  () =>
+    Effect.gen(function* () {
+      const seen = { claimed: 0, falsified: 0 };
+      const verdict = yield* exhaustive({
+        axes: { made: PRESENCE, clone: CLONES, fact: COPIED },
+        prop: ({ made, clone, fact }) =>
+          Effect.sync(() => {
+            const [read, value] = Str.split(" === ")(fact);
+            const program = `${made} ${clone}
+const m = { r: ${read} }; const k = ${value};`;
+            const { source, claimed } = claimsEnd(program);
+            const wrong = falsified(program, 24);
+            assert.isFalse(claimed && wrong, source);
+            if (claimed) seen.claimed += 1;
+            if (wrong) seen.falsified += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 40);
+    }),
+  30_000
+);
+
+it.effect(
+  "keeps an alias claim after an assertion only when running that assertion changes no state",
+  () =>
+    Effect.gen(function* () {
+      const checks = { ...LOOSE_CHECKS, ...STRICT_CHECKS };
+      const seen = { changed: 0, kept: 0 };
+      const verdict = yield* exhaustive({
+        axes: {
+          made: R.keys(COERCIBLES),
+          check: R.keys(checks),
+          right: [2, "1"] as const,
+          swap: [false, true],
+          captured: [false, true],
+        },
+        prop: ({ made, check, right, swap, captured }) =>
+          Effect.sync(() => {
+            const m: Cell = { r: 1 };
+            const make: (cell: Cell) => unknown = COERCIBLES[made];
+            const o = make(m);
+            const reached = swap
+              ? checks[check](right, o)
+              : checks[check](o, right);
+            if (!reached) return;
+            const shown = JSON.stringify(right);
+            const [a, b] = swap ? [shown, "o"] : ["o", shown];
+            const source = `${IMPORTS}${prop(`const m = { r: target }; ${made}
+const a = ${a}; const b = ${b}; const k = ${captured ? "m.r" : "target"}; ${check}
+assert(m.r === k);`)}`;
+            const end = Str.split("\n")(source).length - 1;
+            const found = Arr.map(
+              Arr.filter(scan(source), ({ line }) => line === end),
+              ({ code }) => code
+            );
+            const changed = m.r !== 1;
+            if (changed) assert.notInclude(found, CIRCULAR, source);
+            if (changed) assert.notInclude(found, VACUOUS, source);
+            const strict = Str.includes("trictEqual")(check);
+            if ((strict && captured) || !coerces(make))
+              assert.deepStrictEqual(found, [CIRCULAR], source);
+            seen[changed ? "changed" : "kept"] += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.changed, seen.kept), 40);
+    }),
+  30_000
+);
+
+it.effect(
+  "resolves values that double in size at every step within a work limit that grows linearly",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x0246_000a,
+        runs: 24,
+        gen: (t) => ({
+          growth: t.pick(R.keys(GROWTH)) ?? "sum",
+          count: t.int(30, 80),
+          erase: t.pick(ERASERS) ?? ERASERS[0],
+        }),
+        prop: ({ growth, count, erase }) =>
+          Effect.sync(() => {
+            const tuple = growth === "tuple";
+            const rounds = tuple ? 8 : count;
+            const compare = tuple
+              ? "assert.deepStrictEqual(x, y);"
+              : "assert(x === y);";
+            const check = (setup: string, from: string, workLimit: number) => {
+              const wrap = tuple ? `[${from}]` : from;
+              const source = `${IMPORTS}${prop(`const m = { r: target }; ${setup}
+let x = ${wrap}; let y = ${tuple ? "[target]" : "target"};
+${steps(rounds, GROWTH[growth])}\n${compare}`)}`;
+              const found = W.detectTautologicalObligations({
+                filename: "suite.mbt.test.ts",
+                source,
+                workLimit,
+              });
+              return {
+                source,
+                found: Arr.map(found, (f) => f.kind),
+                at: found[0]?.offset,
               };
-              const limit = 200_000;
-              const erased = check(erase, "m.r", limit);
-              assert.deepStrictEqual(
-                erased.found,
-                ["unresolved"],
-                erased.source
-              );
-              assert.notStrictEqual(erased.at, 0, erased.source);
-              const kept = check("", "m.r", limit);
-              assert.strictEqual(kept.found.length, 1, kept.source);
-              assert.notStrictEqual(kept.found[0], "unresolved", kept.source);
-              const real = check(erase, "ext(1)", limit);
-              assert.deepStrictEqual(real.found, [], real.source);
-              if (tuple) {
-                const converted = W.detectTautologicalObligations({
-                  filename: "suite.mbt.test.ts",
-                  source: `${IMPORTS}${prop(`const m = { r: target }; let x = [1];
+            };
+            const limit = 200_000;
+            const erased = check(erase, "m.r", limit);
+            assert.deepStrictEqual(erased.found, ["unresolved"], erased.source);
+            assert.notStrictEqual(erased.at, 0, erased.source);
+            const kept = check("", "m.r", limit);
+            assert.strictEqual(kept.found.length, 1, kept.source);
+            assert.notStrictEqual(kept.found[0], "unresolved", kept.source);
+            const real = check(erase, "ext(1)", limit);
+            assert.deepStrictEqual(real.found, [], real.source);
+            if (tuple) {
+              const converted = W.detectTautologicalObligations({
+                filename: "suite.mbt.test.ts",
+                source: `${IMPORTS}${prop(`const m = { r: target }; let x = [1];
 let y = x;\n${steps(rounds, GROWTH.tuple)}\nconst z = x + 1; assert(m.r === target);`)}`,
-                  workLimit: limit,
-                });
-                assert.deepStrictEqual(
-                  Arr.map(converted, (f) => f.kind),
-                  ["circular-alias"]
-                );
-              }
-              const chained = (step: string) =>
-                Arr.map(
-                  W.detectTautologicalObligations({
-                    filename: "suite.mbt.test.ts",
-                    source: `${IMPORTS}${prop(
-                      `let a = ext(0) < 1;\n${steps(count + 70, step)}\nassert(a);`
-                    )}`,
-                    workLimit: 10_000,
-                  }),
-                  (f) => f.kind
-                );
-              assert.deepStrictEqual(chained("a = ext(1) < 1;"), []);
-              assert.deepStrictEqual(chained("a = a && ext(1) < 1;"), [
-                "unresolved",
-              ]);
-              const starved = check(erase, "m.r", 50);
+                workLimit: limit,
+              });
               assert.deepStrictEqual(
-                starved.found,
-                ["unresolved"],
-                starved.source
+                Arr.map(converted, (f) => f.kind),
+                ["circular-alias"]
               );
-              assert.strictEqual(starved.at, 0, starved.source);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
-
-  it.effect(
-    "treats a proven comparison and a plain literal alike under every operator and allocation order",
-    () =>
-      Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: {
-            order: ORDERS,
-            op: R.keys(OPERATORS),
-            swapLeft: [false, true],
-            swapRight: [false, true],
-          },
-          prop: ({ order, op, swapLeft, swapRight }) =>
-            Effect.sync(() => {
-              const side = (name: string, swap: boolean) => {
-                const [a, b] = swap ? [name, "x"] : ["x", name];
-                return op === "is"
-                  ? `Object.is(${a}, ${b})`
-                  : `(${a} ${op} ${b})`;
-              };
-              const setup = Arr.map(
-                Str.split(" ")(order),
-                (name) => DECLARED.get(name) ?? ""
+            }
+            const chained = (step: string) =>
+              Arr.map(
+                W.detectTautologicalObligations({
+                  filename: "suite.mbt.test.ts",
+                  source: `${IMPORTS}${prop(
+                    `let a = ext(0) < 1;\n${steps(count + 70, step)}\nassert(a);`
+                  )}`,
+                  workLimit: 10_000,
+                }),
+                (f) => f.kind
               );
-              const source = `${IMPORTS}${prop(
-                `const m = { r: target };\n${Arr.join(setup, "\n")}\nassert(${side("ok", swapLeft)} === ${side("flag", swapRight)});`
-              )}`;
-              const found = Arr.map(scan(source), (f) => f.code);
-              const expected = swapLeft === swapRight || commutesInJs(op);
-              assert.strictEqual(found.length, expected ? 1 : 0, source);
-              if (expected)
-                assert.include([CIRCULAR, VACUOUS], found[0], source);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
+            assert.deepStrictEqual(chained("a = ext(1) < 1;"), []);
+            assert.deepStrictEqual(chained("a = a && ext(1) < 1;"), [
+              "unresolved",
+            ]);
+            const starved = check(erase, "m.r", 50);
+            assert.deepStrictEqual(
+              starved.found,
+              ["unresolved"],
+              starved.source
+            );
+            assert.strictEqual(starved.at, 0, starved.source);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
 
-  it.effect(
-    "assumes no order of named keys that an overwrite, a deletion, or a branch may change",
-    () =>
-      Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: {
-            made: ARRANGED,
-            seen: OBSERVED,
-            value: ["0", "1", "2", "3", "9", "undefined"],
-          },
-          prop: ({ made, seen, value }) =>
-            Effect.sync(() => {
-              const program = `${made} ${seen} const k = ${value};`;
-              const { source, claimed } = claimsEnd(program);
-              if (claimed) assert.isFalse(falsified(program, 24), source);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
+it.effect(
+  "treats a proven comparison and a plain literal alike under every operator and allocation order",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          order: ORDERS,
+          op: R.keys(OPERATORS),
+          swapLeft: [false, true],
+          swapRight: [false, true],
+        },
+        prop: ({ order, op, swapLeft, swapRight }) =>
+          Effect.sync(() => {
+            const side = (name: string, swap: boolean) => {
+              const [a, b] = swap ? [name, "x"] : ["x", name];
+              return op === "is"
+                ? `Object.is(${a}, ${b})`
+                : `(${a} ${op} ${b})`;
+            };
+            const setup = Arr.map(
+              Str.split(" ")(order),
+              (name) => DECLARED.get(name) ?? ""
+            );
+            const source = `${IMPORTS}${prop(
+              `const m = { r: target };\n${Arr.join(setup, "\n")}\nassert(${side("ok", swapLeft)} === ${side("flag", swapRight)});`
+            )}`;
+            const found = Arr.map(scan(source), (f) => f.code);
+            const expected = swapLeft === swapRight || commutesInJs(op);
+            assert.strictEqual(found.length, expected ? 1 : 0, source);
+            if (expected) assert.include([CIRCULAR, VACUOUS], found[0], source);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
 
-  it.effect(
-    "follows JavaScript when an array, a record, or an unknown value has its length assigned",
-    () =>
-      Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: {
-            size: LENGTHS,
-            free: [false, true],
-            holder: R.keys(HOLDERS),
-            check: R.keys(LENGTH_CHECKS),
-            erased: [false, true],
-          },
-          prop: ({ size, free, holder, check, erased }) =>
-            Effect.sync(() => {
-              const { source: made, make } = HOLDERS[holder];
-              const holds: LengthCheck = LENGTH_CHECKS[check];
-              const outcomes = (sizes: ReadonlyArray<Length>) =>
-                Arr.flatMap(make, (one) =>
-                  Arr.flatMap(sizes, (v) =>
-                    Option.match(resized(one, v), {
-                      onNone: () => [],
-                      onSome: (xs) => [holds(xs, v)],
-                    })
-                  )
-                );
-              const every = Arr.every(outcomes(LENGTHS), (held) => held);
-              const reached = outcomes([size]);
-              const constant = free
-                ? every
-                : Arr.every(reached, (held) => held);
-              const source = `${IMPORTS}${prop(`const m = { r: ${free ? "f(2)" : showLength(size)} };
+it.effect(
+  "assumes no order of named keys that an overwrite, a deletion, or a branch may change",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          made: ARRANGED,
+          seen: OBSERVED,
+          value: ["0", "1", "2", "3", "9", "undefined"],
+        },
+        prop: ({ made, seen, value }) =>
+          Effect.sync(() => {
+            const program = `${made} ${seen} const k = ${value};`;
+            const { source, claimed } = claimsEnd(program);
+            if (claimed) assert.isFalse(falsified(program, 24), source);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+it.effect(
+  "follows JavaScript when an array, a record, or an unknown value has its length assigned",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          size: LENGTHS,
+          free: [false, true],
+          holder: R.keys(HOLDERS),
+          check: R.keys(LENGTH_CHECKS),
+          erased: [false, true],
+        },
+        prop: ({ size, free, holder, check, erased }) =>
+          Effect.sync(() => {
+            const { source: made, make } = HOLDERS[holder];
+            const holds: LengthCheck = LENGTH_CHECKS[check];
+            const outcomes = (sizes: ReadonlyArray<Length>) =>
+              Arr.flatMap(make, (one) =>
+                Arr.flatMap(sizes, (v) =>
+                  Option.match(resized(one, v), {
+                    onNone: () => [],
+                    onSome: (xs) => [holds(xs, v)],
+                  })
+                )
+              );
+            const every = Arr.every(outcomes(LENGTHS), (held) => held);
+            const reached = outcomes([size]);
+            const constant = free ? every : Arr.every(reached, (held) => held);
+            const source = `${IMPORTS}${prop(`const m = { r: ${free ? "f(2)" : showLength(size)} };
 ${erased ? ERASERS[0] : ""}\nconst size = m.r; const xs = ${made}; xs.length = size;
 assert(${check});`)}`;
-              const found = Arr.map(scan(source), (f) => f.code);
-              if (reached.length === 0) return;
-              if (!constant) assert.deepStrictEqual(found, [], source);
-              const unproven = erased && !every;
-              if (unproven) assert.notInclude(found, CIRCULAR, source);
-              if (unproven) assert.notInclude(found, VACUOUS, source);
-              const dropped = unproven && check === "xs[1] === undefined";
-              if (free || holder === "unknown" || !constant || dropped) return;
-              assert.strictEqual(found.length, 1, source);
-              assert.strictEqual(found[0] === UNRESOLVED, unproven, source);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
-
-  it.effect(
-    "claims a Boolean expression only when its truth table is constantly true, and keeps claims through identities",
-    () =>
-      Effect.gen(function* () {
-        const rows = Arr.makeBy(2 ** FREE, (row) => row);
-        const seen = { claimed: 0, falsifiable: 0 };
-        const verdict = yield* checkTape({
-          seed: 0x0246_0008,
-          runs: 400,
-          gen: (t) => ({
-            logic: genLogic(t, 3),
-            wraps: Arr.makeBy(
-              t.int(1, 5),
-              () => t.pick(IDENTITIES) ?? ((e: string) => e)
-            ),
-            steps: Arr.makeBy(t.int(0, 4), () => t.pick(STEADY) ?? STEADY[0]),
-            erase: t.pick(ERASERS) ?? ERASERS[0],
-            returned: t.int(0, 1) === 0,
+            const found = Arr.map(scan(source), (f) => f.code);
+            if (reached.length === 0) return;
+            if (!constant) assert.deepStrictEqual(found, [], source);
+            const unproven = erased && !every;
+            if (unproven) assert.notInclude(found, CIRCULAR, source);
+            if (unproven) assert.notInclude(found, VACUOUS, source);
+            const dropped = unproven && check === "xs[1] === undefined";
+            if (free || holder === "unknown" || !constant || dropped) return;
+            assert.strictEqual(found.length, 1, source);
+            assert.strictEqual(found[0] === UNRESOLVED, unproven, source);
           }),
-          prop: ({ logic, wraps, steps, erase, returned }) =>
-            Effect.sync(() => {
-              const held = "const m = { r: target };";
-              const free = Arr.join(
-                Arr.makeBy(FREE, (n) => `const u${n} = ext(${n});`),
-                " "
-              );
-              const codes = (setup: string, e: string) => {
-                const kept = `let ok = ${e}; ${Arr.join(steps, " ")}`;
-                const last = returned
-                  ? `assert(ext(target) === 1); ${kept} return ok;`
-                  : `${kept} assert(ok);`;
-                const source = `${IMPORTS}${prop(`${setup}\n${free}\n${last}`)}`;
-                return {
-                  source,
-                  found: Arr.map(scan(source), (f) => f.code),
-                };
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+it.effect(
+  "claims a Boolean expression only when its truth table is constantly true, and keeps claims through identities",
+  () =>
+    Effect.gen(function* () {
+      const rows = Arr.makeBy(2 ** FREE, (row) => row);
+      const seen = { claimed: 0, falsifiable: 0 };
+      const verdict = yield* checkTape({
+        seed: 0x0246_0008,
+        runs: 400,
+        gen: (t) => ({
+          logic: genLogic(t, 3),
+          wraps: Arr.makeBy(
+            t.int(1, 5),
+            () => t.pick(IDENTITIES) ?? ((e: string) => e)
+          ),
+          steps: Arr.makeBy(t.int(0, 4), () => t.pick(STEADY) ?? STEADY[0]),
+          erase: t.pick(ERASERS) ?? ERASERS[0],
+          returned: t.int(0, 1) === 0,
+        }),
+        prop: ({ logic, wraps, steps, erase, returned }) =>
+          Effect.sync(() => {
+            const held = "const m = { r: target };";
+            const free = Arr.join(
+              Arr.makeBy(FREE, (n) => `const u${n} = ext(${n});`),
+              " "
+            );
+            const codes = (setup: string, e: string) => {
+              const kept = `let ok = ${e}; ${Arr.join(steps, " ")}`;
+              const last = returned
+                ? `assert(ext(target) === 1); ${kept} return ok;`
+                : `${kept} assert(ok);`;
+              const source = `${IMPORTS}${prop(`${setup}\n${free}\n${last}`)}`;
+              return {
+                source,
+                found: Arr.map(scan(source), (f) => f.code),
               };
-              const shown = codes(held, showLogic(logic));
-              const constant = Arr.every(rows, (row) => truthOf(logic, row));
-              const claimed = shown.found.length > 0;
-              assert.isFalse(claimed && !constant, shown.source);
-              if (claimed) seen.claimed += 1;
-              if (!constant) seen.falsifiable += 1;
-              const wrap = (e: string) =>
-                Arr.reduce(wraps, e, (inner, f) => f(inner));
-              const kept = codes(held, wrap("(m.r === target)"));
-              assert.strictEqual(kept.found.length, 1, kept.source);
-              assert.include([CIRCULAR, VACUOUS], kept.found[0], kept.source);
-              const lost = codes(`${held} ${erase}`, wrap("(m.r === target)"));
-              assert.deepStrictEqual(lost.found, [UNRESOLVED], lost.source);
-              const real = codes(held, wrap("(u0 === target)"));
-              assert.deepStrictEqual(real.found, [], real.source);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.claimed, seen.falsifiable), 40);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "runs a getter or setter that any read or write might reach",
-    () =>
-      Effect.gen(function* () {
-        const seen = { falsified: 0 };
-        const verdict = yield* exhaustive({
-          axes: {
-            trap: TRAPS,
-            loss: LOSSES,
-            use: USES,
-            captured: [false, true],
-          },
-          prop: ({ trap, loss, use, captured }) =>
-            Effect.sync(() => {
-              const program = `const m = { r: target }; ${trap} ${loss}
-const k = ${captured ? "m.r" : "target"}; ${use}`;
-              const { source, claimed } = claimsEnd(program);
-              const wrong = falsified(
-                Str.replace(
-                  "expect(w).toEqual(1)",
-                  "assert.deepStrictEqual(w, 1)"
-                )(program),
-                claimed ? 12 : 3
-              );
-              assert.isFalse(claimed && wrong, source);
-              if (wrong) seen.falsified += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(seen.falsified, 500);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "never mistakes a property name for the bookkeeping of another property",
-    () =>
-      Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: { name: NAMES, read: READS, split: [false, true] },
-          prop: ({ name, read, split }) =>
-            Effect.sync(() => {
-              const key = split
-                ? `"${Str.slice(0, 1)(name)}" + "${Str.slice(1)(name)}"`
-                : `"${name}"`;
-              const program = `const w = { [${key}]: target };
-const m = { r: ${read} }; const k = target;`;
-              const { source, claimed } = claimsEnd(program);
-              if (claimed) assert.isFalse(falsified(program, 6), source);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
-
-  it.effect(
-    "never reads an inherited property as undefined where a branch may leave it unset",
-    () =>
-      Effect.gen(function* () {
-        const seen = { claimed: 0, falsified: 0 };
-        const verdict = yield* exhaustive({
-          axes: {
-            owner: OWNERS,
-            maybe: MAYBE,
-            name: INHERITED,
-            lookup: LOOKUPS,
-          },
-          prop: ({ owner, maybe, name, lookup }) =>
-            Effect.sync(() => {
-              const named = Str.replaceAll("#", name);
-              const program = `${owner} ${named(maybe)}
-const m = { r: ${named(lookup)} }; const k = undefined;`;
-              const { source, claimed } = claimsEnd(program);
-              const wrong = falsified(program, claimed ? 24 : 4);
-              assert.isFalse(claimed && wrong, source);
-              if (claimed) seen.claimed += 1;
-              if (wrong) seen.falsified += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 20);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "claims an assertion over operands of any type only when JavaScript makes it hold for every input",
-    () =>
-      Effect.gen(function* () {
-        const flags = Arr.makeBy(2 ** FLAGS.length, (row) => row);
-        const rows = Arr.flatMap(OPERANDS, (a) =>
-          Arr.map(OPERANDS, (b) => [a, b] as const)
-        );
-        const seen = { claimed: 0, truthyOnly: 0 };
-        const verdict = yield* checkTape({
-          seed: 0x0246_000b,
-          runs: 150,
-          gen: (t) => {
-            const plain = t.int(0, 2) === 0;
-            return {
-              plain,
-              e: genMixed(t, 3, plain),
-              wanted: t.int(0, 1) === 0,
             };
-          },
-          prop: ({ plain, e, wanted }) =>
-            Effect.sync(() => {
-              const outcomes = Arr.flatMap(rows, (row) =>
-                Arr.map(flags, (bits) => mixedValue(e, row, bits))
-              );
-              const claims = (check: string) => {
-                const source = `${IMPORTS}${prop(`const v0 = f(0); const v1 = f(1);
+            const shown = codes(held, showLogic(logic));
+            const constant = Arr.every(rows, (row) => truthOf(logic, row));
+            const claimed = shown.found.length > 0;
+            assert.isFalse(claimed && !constant, shown.source);
+            if (claimed) seen.claimed += 1;
+            if (!constant) seen.falsifiable += 1;
+            const wrap = (e: string) =>
+              Arr.reduce(wraps, e, (inner, f) => f(inner));
+            const kept = codes(held, wrap("(m.r === target)"));
+            assert.strictEqual(kept.found.length, 1, kept.source);
+            assert.include([CIRCULAR, VACUOUS], kept.found[0], kept.source);
+            const lost = codes(`${held} ${erase}`, wrap("(m.r === target)"));
+            assert.deepStrictEqual(lost.found, [UNRESOLVED], lost.source);
+            const real = codes(held, wrap("(u0 === target)"));
+            assert.deepStrictEqual(real.found, [], real.source);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.claimed, seen.falsifiable), 40);
+    }),
+  30_000
+);
+
+it.effect(
+  "runs a getter or setter that any read or write might reach",
+  () =>
+    Effect.gen(function* () {
+      const seen = { falsified: 0 };
+      const verdict = yield* exhaustive({
+        axes: {
+          trap: TRAPS,
+          loss: LOSSES,
+          use: USES,
+          captured: [false, true],
+        },
+        prop: ({ trap, loss, use, captured }) =>
+          Effect.sync(() => {
+            const program = `const m = { r: target }; ${trap} ${loss}
+const k = ${captured ? "m.r" : "target"}; ${use}`;
+            const { source, claimed } = claimsEnd(program);
+            const wrong = falsified(
+              Str.replace(
+                "expect(w).toEqual(1)",
+                "assert.deepStrictEqual(w, 1)"
+              )(program),
+              claimed ? 12 : 3
+            );
+            assert.isFalse(claimed && wrong, source);
+            if (wrong) seen.falsified += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(seen.falsified, 500);
+    }),
+  30_000
+);
+
+it.effect(
+  "never mistakes a property name for the bookkeeping of another property",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { name: NAMES, read: READS, split: [false, true] },
+        prop: ({ name, read, split }) =>
+          Effect.sync(() => {
+            const key = split
+              ? `"${Str.slice(0, 1)(name)}" + "${Str.slice(1)(name)}"`
+              : `"${name}"`;
+            const program = `const w = { [${key}]: target };
+const m = { r: ${read} }; const k = target;`;
+            const { source, claimed } = claimsEnd(program);
+            if (claimed) assert.isFalse(falsified(program, 6), source);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+it.effect(
+  "never reads an inherited property as undefined where a branch may leave it unset",
+  () =>
+    Effect.gen(function* () {
+      const seen = { claimed: 0, falsified: 0 };
+      const verdict = yield* exhaustive({
+        axes: {
+          owner: OWNERS,
+          maybe: MAYBE,
+          name: INHERITED,
+          lookup: LOOKUPS,
+        },
+        prop: ({ owner, maybe, name, lookup }) =>
+          Effect.sync(() => {
+            const named = Str.replaceAll("#", name);
+            const program = `${owner} ${named(maybe)}
+const m = { r: ${named(lookup)} }; const k = undefined;`;
+            const { source, claimed } = claimsEnd(program);
+            const wrong = falsified(program, claimed ? 24 : 4);
+            assert.isFalse(claimed && wrong, source);
+            if (claimed) seen.claimed += 1;
+            if (wrong) seen.falsified += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 20);
+    }),
+  30_000
+);
+
+it.effect(
+  "claims an assertion over operands of any type only when JavaScript makes it hold for every input",
+  () =>
+    Effect.gen(function* () {
+      const flags = Arr.makeBy(2 ** FLAGS.length, (row) => row);
+      const rows = Arr.flatMap(OPERANDS, (a) =>
+        Arr.map(OPERANDS, (b) => [a, b] as const)
+      );
+      const seen = { claimed: 0, truthyOnly: 0 };
+      const verdict = yield* checkTape({
+        seed: 0x0246_000b,
+        runs: 150,
+        gen: (t) => {
+          const plain = t.int(0, 2) === 0;
+          return {
+            plain,
+            e: genMixed(t, 3, plain),
+            wanted: t.int(0, 1) === 0,
+          };
+        },
+        prop: ({ plain, e, wanted }) =>
+          Effect.sync(() => {
+            const outcomes = Arr.flatMap(rows, (row) =>
+              Arr.map(flags, (bits) => mixedValue(e, row, bits))
+            );
+            const claims = (check: string) => {
+              const source = `${IMPORTS}${prop(`const v0 = f(0); const v1 = f(1);
 const w0 = f(2); const w1 = f(3); const w2 = f(4);
 const e = ${showMixed(e)};\n${check}`)}`;
-                return { source, claimed: scan(source).length > 0 };
-              };
-              const truthy = claims(wanted ? "assert(e);" : "assert(!e);");
-              const doubled = claims(`assert.strictEqual(!!e, ${wanted});`);
-              assert.strictEqual(
-                doubled.claimed,
-                truthy.claimed,
-                doubled.source
-              );
-              for (const [at, [form, holds]] of [
-                ...STRICT_FORMS,
-                ...LOOSE_FORMS,
-              ].entries()) {
-                const { source, claimed } = claims(form(wanted));
-                const constant = Arr.every(outcomes, (v) => holds(v, wanted));
-                assert.isFalse(claimed && !constant, source);
-                if (plain && at < STRICT_FORMS.length)
-                  assert.strictEqual(claimed, truthy.claimed, source);
-                if (claimed) seen.claimed += 1;
-                if (truthy.claimed && !constant) seen.truthyOnly += 1;
-              }
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.claimed, seen.truthyOnly), 50);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "copies fields in the order that JavaScript lists own keys",
-    () =>
-      Effect.gen(function* () {
-        const seen = { claimed: 0 };
-        const verdict = yield* exhaustive({
-          axes: {
-            first: MEMBERS,
-            second: MEMBERS,
-            receiver: RECEIVERS,
-            fact: FACTS,
-          },
-          prop: ({ first, second, receiver, fact }) =>
-            Effect.sync(() => {
-              const [read, value] = Str.split(" === ")(fact);
-              const made = Str.replace(
-                "#",
-                `{ ${first}, ${second} }`
-              )(receiver);
-              const program = `${made}
-const m = { r: ${read} }; const k = ${value};`;
-              const { source, claimed } = claimsEnd(program);
-              if (claimed) assert.isFalse(falsified(program, 8), source);
+              return { source, claimed: scan(source).length > 0 };
+            };
+            const truthy = claims(wanted ? "assert(e);" : "assert(!e);");
+            const doubled = claims(`assert.strictEqual(!!e, ${wanted});`);
+            assert.strictEqual(doubled.claimed, truthy.claimed, doubled.source);
+            for (const [at, [form, holds]] of [
+              ...STRICT_FORMS,
+              ...LOOSE_FORMS,
+            ].entries()) {
+              const { source, claimed } = claims(form(wanted));
+              const constant = Arr.every(outcomes, (v) => holds(v, wanted));
+              assert.isFalse(claimed && !constant, source);
+              if (plain && at < STRICT_FORMS.length)
+                assert.strictEqual(claimed, truthy.claimed, source);
               if (claimed) seen.claimed += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(seen.claimed, 150);
-      }),
-    30_000
-  );
+              if (truthy.claimed && !constant) seen.truthyOnly += 1;
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.claimed, seen.truthyOnly), 50);
+    }),
+  30_000
+);
 
-  it.effect(
-    "claims a loose comparison of primitives exactly when the assertion library always accepts it",
-    () =>
-      Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: {
-            check: R.keys(LOOSE_CHECKS),
-            left: [...PRIMITIVES, "flag"] as const,
-            right: PRIMITIVES,
-          },
-          prop: ({ check, left, right }) =>
-            Effect.sync(() => {
-              const flag = left === "flag";
-              const inputs = flag ? [true, false] : [left];
-              const constant = Arr.every(inputs, (x) =>
-                LOOSE_CHECKS[check](x, right)
-              );
-              const source = `${IMPORTS}${prop(`const a = ${flag ? "f(1) < 1" : showPrimitive(left)};
+it.effect(
+  "copies fields in the order that JavaScript lists own keys",
+  () =>
+    Effect.gen(function* () {
+      const seen = { claimed: 0 };
+      const verdict = yield* exhaustive({
+        axes: {
+          first: MEMBERS,
+          second: MEMBERS,
+          receiver: RECEIVERS,
+          fact: FACTS,
+        },
+        prop: ({ first, second, receiver, fact }) =>
+          Effect.sync(() => {
+            const [read, value] = Str.split(" === ")(fact);
+            const made = Str.replace("#", `{ ${first}, ${second} }`)(receiver);
+            const program = `${made}
+const m = { r: ${read} }; const k = ${value};`;
+            const { source, claimed } = claimsEnd(program);
+            if (claimed) assert.isFalse(falsified(program, 8), source);
+            if (claimed) seen.claimed += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(seen.claimed, 150);
+    }),
+  30_000
+);
+
+it.effect(
+  "claims a loose comparison of primitives exactly when the assertion library always accepts it",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          check: R.keys(LOOSE_CHECKS),
+          left: [...PRIMITIVES, "flag"] as const,
+          right: PRIMITIVES,
+        },
+        prop: ({ check, left, right }) =>
+          Effect.sync(() => {
+            const flag = left === "flag";
+            const inputs = flag ? [true, false] : [left];
+            const constant = Arr.every(inputs, (x) =>
+              LOOSE_CHECKS[check](x, right)
+            );
+            const source = `${IMPORTS}${prop(`const a = ${flag ? "f(1) < 1" : showPrimitive(left)};
 const b = ${showPrimitive(right)}; ${check}`)}`;
-              assert.strictEqual(scan(source).length > 0, constant, source);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
+            assert.strictEqual(scan(source).length > 0, constant, source);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
 
-  it.effect(
-    "gates analyze runs on exactly the obligations whose alias chain is circular",
-    () =>
-      Effect.gen(function* () {
-        const dir = fs.realpathSync(
-          fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-obligation-"))
-        );
-        const file = path.join(dir, "suite.test.ts");
-        const verdict = yield* checkTape({
-          seed: 0x0246_0007,
-          runs: 12,
-          gen: (t) => ({ circular: t.int(0, 1) === 0, depth: t.int(1, 5) }),
-          prop: ({ circular, depth }) =>
-            Effect.gen(function* () {
-              const from = circular ? "target" : "f(target)";
-              const body = `${chain(depth, from)}assert(${last(depth)} === target);`;
-              fs.writeFileSync(file, `${IMPORTS}${prop(body)}`);
-              const run = yield* W.runAnalyze({ cwd: dir, operation: "check" });
-              assert.strictEqual(run.exitCode, circular ? 2 : 0, run.output);
-              assert.strictEqual(Str.includes(CIRCULAR)(run.output), circular);
-            }),
-        }).pipe(
-          Effect.ensuring(
-            Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
-          )
-        );
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
+it.effect(
+  "gates analyze runs on exactly the obligations whose alias chain is circular",
+  () =>
+    Effect.gen(function* () {
+      const dir = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-obligation-"))
+      );
+      const file = path.join(dir, "suite.test.ts");
+      const verdict = yield* checkTape({
+        seed: 0x0246_0007,
+        runs: 12,
+        gen: (t) => ({ circular: t.int(0, 1) === 0, depth: t.int(1, 5) }),
+        prop: ({ circular, depth }) =>
+          Effect.gen(function* () {
+            const from = circular ? "target" : "f(target)";
+            const body = `${chain(depth, from)}assert(${last(depth)} === target);`;
+            fs.writeFileSync(file, `${IMPORTS}${prop(body)}`);
+            const run = yield* W.runAnalyze({ cwd: dir, operation: "check" });
+            assert.strictEqual(run.exitCode, circular ? 2 : 0, run.output);
+            assert.strictEqual(Str.includes(CIRCULAR)(run.output), circular);
+          }),
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
+        )
+      );
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
 
-  it.effect(
-    "never flags a state-model property that bounded exploration violates",
-    () =>
-      Effect.gen(function* () {
-        const seen = { flagged: 0, violated: 0 };
-        const verdict = yield* checkTape({
-          seed: 0x0246_0004,
-          runs: 300,
-          gen: (t) => {
-            const field = (): Field => t.pick(FIELDS) ?? "x";
-            const move = (): Move => {
-              const k = t.int(0, 5);
-              let from: Move["from"] = { k: "action" };
-              if (k <= 1) from = { k: "state", f: field() };
-              else if (k <= 3) from = { k: "out", f: field() };
-              else if (k === 4) from = { k: "num", n: t.int(0, 1) };
-              else if (t.int(0, 1) === 0) from = { k: "opaque" };
-              return {
-                to: field(),
-                from,
-                when: t.int(0, 2) === 0 ? t.int(1, 2) : null,
-              };
-            };
+it.effect(
+  "never flags a state-model property that bounded exploration violates",
+  () =>
+    Effect.gen(function* () {
+      const seen = { flagged: 0, violated: 0 };
+      const verdict = yield* checkTape({
+        seed: 0x0246_0004,
+        runs: 300,
+        gen: (t) => {
+          const field = (): Field => t.pick(FIELDS) ?? "x";
+          const move = (): Move => {
+            const k = t.int(0, 5);
+            let from: Move["from"] = { k: "action" };
+            if (k <= 1) from = { k: "state", f: field() };
+            else if (k <= 3) from = { k: "out", f: field() };
+            else if (k === 4) from = { k: "num", n: t.int(0, 1) };
+            else if (t.int(0, 1) === 0) from = { k: "opaque" };
             return {
-              init: { x: t.int(0, 1), y: t.int(0, 1), z: t.int(0, 1) },
-              moves: Arr.makeBy(t.int(1, 4), move),
-              left: field(),
-              right: field(),
+              to: field(),
+              from,
+              when: t.int(0, 2) === 0 ? t.int(1, 2) : null,
             };
-          },
-          prop: ({ init, moves, left, right }) =>
-            Effect.sync(() => {
-              const source = `${IMPORTS}Verify.model({ spec: {
+          };
+          return {
+            init: { x: t.int(0, 1), y: t.int(0, 1), z: t.int(0, 1) },
+            moves: Arr.makeBy(t.int(1, 4), move),
+            left: field(),
+            right: field(),
+          };
+        },
+        prop: ({ init, moves, left, right }) =>
+          Effect.sync(() => {
+            const source = `${IMPORTS}Verify.model({ spec: {
 init: () => ({ x: ${init.x}, y: ${init.y}, z: ${init.z} }),
 clone: (dst, src) => { dst.x = src.x; dst.y = src.y; dst.z = src.z; },
 actions: (state, out) => { out.push(1, 2); },
@@ -3801,275 +3781,272 @@ step: (state, action, out) => { ${Arr.join(Arr.map(moves, showMove), " ")} retur
 key: (state) => JSON.stringify(state),
 properties: [{ name: "same", check: (state) => state.${left} === state.${right} }],
 } });`;
-              const flagged = scan(source).length > 0;
-              const explored = exploreModel<World, number>({
-                spec: {
-                  init: () => ({ ...init }),
-                  clone: (dst, src) => {
-                    dst.x = src.x;
-                    dst.y = src.y;
-                    dst.z = src.z;
-                  },
-                  actions: (_, out) => {
-                    out.push(1, 2);
-                  },
-                  step: (state, action, out) => {
-                    for (const m of moves) applyMove(m, state, action, out);
-                    return true;
-                  },
-                  key: (s) => `${s.x}:${s.y}:${s.z}`,
-                  properties: [
-                    { name: "same", check: (s) => s[left] === s[right] },
-                  ],
+            const flagged = scan(source).length > 0;
+            const explored = exploreModel<World, number>({
+              spec: {
+                init: () => ({ ...init }),
+                clone: (dst, src) => {
+                  dst.x = src.x;
+                  dst.y = src.y;
+                  dst.z = src.z;
                 },
-              });
-              const violated = explored._tag === "Violated";
-              assert.isFalse(flagged && violated, source);
-              if (left === right) assert.isTrue(flagged, source);
-              if (flagged && left !== right) seen.flagged += 1;
-              if (violated) seen.violated += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(seen.flagged, 5);
-        assert.isAtLeast(seen.violated, 50);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "never claims an equality that running a random program with a hostile caller falsifies",
-    () =>
-      Effect.gen(function* () {
-        const seen = { claimed: 0, falsified: 0 };
-        const verdict = yield* checkTape({
-          seed: 0x0246_000c,
-          runs: 700,
-          gen: (t) => ({
-            body: Arr.join(
-              Arr.makeBy(t.int(1, 5), () => fill(t, "#s", 2)),
-              "\n"
-            ),
-            captured: t.int(0, 2) === 0,
-            after: fill(t, "#s", 1),
+                actions: (_, out) => {
+                  out.push(1, 2);
+                },
+                step: (state, action, out) => {
+                  for (const m of moves) applyMove(m, state, action, out);
+                  return true;
+                },
+                key: (s) => `${s.x}:${s.y}:${s.z}`,
+                properties: [
+                  { name: "same", check: (s) => s[left] === s[right] },
+                ],
+              },
+            });
+            const violated = explored._tag === "Violated";
+            assert.isFalse(flagged && violated, source);
+            if (left === right) assert.isTrue(flagged, source);
+            if (flagged && left !== right) seen.flagged += 1;
+            if (violated) seen.violated += 1;
           }),
-          prop: ({ body, captured, after }) =>
-            Effect.sync(() => {
-              const program = `let m = { r: target }; let p = {}, q = { a: 1 }, w = [];
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(seen.flagged, 5);
+      assert.isAtLeast(seen.violated, 50);
+    }),
+  30_000
+);
+
+it.effect(
+  "never claims an equality that running a random program with a hostile caller falsifies",
+  () =>
+    Effect.gen(function* () {
+      const seen = { claimed: 0, falsified: 0 };
+      const verdict = yield* checkTape({
+        seed: 0x0246_000c,
+        runs: 700,
+        gen: (t) => ({
+          body: Arr.join(
+            Arr.makeBy(t.int(1, 5), () => fill(t, "#s", 2)),
+            "\n"
+          ),
+          captured: t.int(0, 2) === 0,
+          after: fill(t, "#s", 1),
+        }),
+        prop: ({ body, captured, after }) =>
+          Effect.sync(() => {
+            const program = `let m = { r: target }; let p = {}, q = { a: 1 }, w = [];
 ${body}\n${captured ? `const k = m.r; ${after}` : "const k = target;"}`;
-              const { source, claimed } = claimsEnd(program);
-              const wrong = falsified(program, claimed ? 16 : 2);
-              assert.isFalse(claimed && wrong, source);
-              if (claimed) seen.claimed += 1;
-              if (wrong) seen.falsified += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 60);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "drops an alias claim that a coercion can change however late the captured object is created",
-    () =>
-      Effect.gen(function* () {
-        const seen = { changed: 0, kept: 0 };
-        const verdict = yield* exhaustive({
-          axes: {
-            made: R.keys(COERCIBLES),
-            late: R.keys(LATE),
-            check: R.keys(LOOSE_CHECKS),
-            swap: [false, true],
-          },
-          prop: ({ made, late, check, swap }) =>
-            Effect.sync(() => {
-              const m: Cell = { r: 1 };
-              const make: (cell: Cell) => unknown = COERCIBLES[made];
-              const o = make(m);
-              const holds = LOOSE_CHECKS[check];
-              const right = Arr.findFirst(["1", "none"], (x) =>
-                swap ? holds(x, o) : holds(o, x)
-              );
-              if (Option.isNone(right)) return;
-              const shown = JSON.stringify(right.value);
-              const [a, b] = swap ? [shown, "o"] : ["o", shown];
-              const source = `${IMPORTS}${prop(`${Str.replace("HOOK", made)(LATE[late])}
-const a = ${a}; const b = ${b}; ${check}\nassert(m.r === target);`)}`;
-              const end = Str.split("\n")(source).length - 1;
-              const found = Arr.map(
-                Arr.filter(scan(source), ({ line }) => line === end),
-                ({ code }) => code
-              );
-              const changed = m.r !== 1;
-              if (changed) assert.notInclude(found, CIRCULAR, source);
-              if (changed) assert.notInclude(found, VACUOUS, source);
-              if (!coerces(make))
-                assert.deepStrictEqual(found, [CIRCULAR], source);
-              seen[changed ? "changed" : "kept"] += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.changed, seen.kept), 40);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "claims a straight-line Boolean program over shared operands only when every input makes it true",
-    () =>
-      Effect.gen(function* () {
-        const names = ["a", "b", "c"] as const;
-        const rows = Arr.makeBy(4, (row) => row);
-        const seen = { claimed: 0, falsifiable: 0 };
-        const verdict = yield* checkTape({
-          seed: 0x0246_0009,
-          runs: 300,
-          gen: (t) => ({
-            body: Arr.flatMap(
-              Arr.makeBy(t.int(1, 8), () => t.int(0, 2)),
-              (into) => {
-                const right = t.int(0, 2);
-                const op = t.pick(["&&", "||", "!"] as const) ?? "&&";
-                const first = { into, left: into, right, op };
-                const second = { into: right, left: right, right: into, op };
-                return Arr.flatten(
-                  Arr.replicate([first, second], t.pick([1, 2, 9]) ?? 1)
-                );
-              }
-            ),
-            shared: t.int(0, 1) === 0,
-            result: t.int(0, 2),
+            const { source, claimed } = claimsEnd(program);
+            const wrong = falsified(program, claimed ? 16 : 2);
+            assert.isFalse(claimed && wrong, source);
+            if (claimed) seen.claimed += 1;
+            if (wrong) seen.falsified += 1;
           }),
-          prop: ({ body, shared, result }) =>
-            Effect.sync(() => {
-              const lines = Arr.map(body, ({ into, left, right, op }) =>
-                op === "!"
-                  ? `${names[into]} = !${names[left]};`
-                  : `${names[into]} = ${names[left]} ${op} ${names[right]};`
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 60);
+    }),
+  30_000
+);
+
+it.effect(
+  "drops an alias claim that a coercion can change however late the captured object is created",
+  () =>
+    Effect.gen(function* () {
+      const seen = { changed: 0, kept: 0 };
+      const verdict = yield* exhaustive({
+        axes: {
+          made: R.keys(COERCIBLES),
+          late: R.keys(LATE),
+          check: R.keys(LOOSE_CHECKS),
+          swap: [false, true],
+        },
+        prop: ({ made, late, check, swap }) =>
+          Effect.sync(() => {
+            const m: Cell = { r: 1 };
+            const make: (cell: Cell) => unknown = COERCIBLES[made];
+            const o = make(m);
+            const holds = LOOSE_CHECKS[check];
+            const right = Arr.findFirst(["1", "none"], (x) =>
+              swap ? holds(x, o) : holds(o, x)
+            );
+            if (Option.isNone(right)) return;
+            const shown = JSON.stringify(right.value);
+            const [a, b] = swap ? [shown, "o"] : ["o", shown];
+            const source = `${IMPORTS}${prop(`${Str.replace("HOOK", made)(LATE[late])}
+const a = ${a}; const b = ${b}; ${check}\nassert(m.r === target);`)}`;
+            const end = Str.split("\n")(source).length - 1;
+            const found = Arr.map(
+              Arr.filter(scan(source), ({ line }) => line === end),
+              ({ code }) => code
+            );
+            const changed = m.r !== 1;
+            if (changed) assert.notInclude(found, CIRCULAR, source);
+            if (changed) assert.notInclude(found, VACUOUS, source);
+            if (!coerces(make))
+              assert.deepStrictEqual(found, [CIRCULAR], source);
+            seen[changed ? "changed" : "kept"] += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.changed, seen.kept), 40);
+    }),
+  30_000
+);
+
+it.effect(
+  "claims a straight-line Boolean program over shared operands only when every input makes it true",
+  () =>
+    Effect.gen(function* () {
+      const names = ["a", "b", "c"] as const;
+      const rows = Arr.makeBy(4, (row) => row);
+      const seen = { claimed: 0, falsifiable: 0 };
+      const verdict = yield* checkTape({
+        seed: 0x0246_0009,
+        runs: 300,
+        gen: (t) => ({
+          body: Arr.flatMap(
+            Arr.makeBy(t.int(1, 8), () => t.int(0, 2)),
+            (into) => {
+              const right = t.int(0, 2);
+              const op = t.pick(["&&", "||", "!"] as const) ?? "&&";
+              const first = { into, left: into, right, op };
+              const second = { into: right, left: right, right: into, op };
+              return Arr.flatten(
+                Arr.replicate([first, second], t.pick([1, 2, 9]) ?? 1)
               );
-              const outcomes = Arr.map(rows, (row) => {
-                const first = (row & 1) === 1;
-                const vars = [first, (row & 2) === 2, shared ? !first : true];
-                for (const { into, left, right, op } of body) {
-                  const [x = false, y = false] = [vars[left], vars[right]];
-                  if (op === "!") vars[into] = !x;
-                  else vars[into] = op === "&&" ? x && y : x || y;
-                }
-                return vars[result] === true;
-              });
-              const constant = Arr.every(outcomes, (held) => held);
-              const source = `${IMPORTS}${prop(
-                `const m = { r: target }; const u = ext(1) < 1;
+            }
+          ),
+          shared: t.int(0, 1) === 0,
+          result: t.int(0, 2),
+        }),
+        prop: ({ body, shared, result }) =>
+          Effect.sync(() => {
+            const lines = Arr.map(body, ({ into, left, right, op }) =>
+              op === "!"
+                ? `${names[into]} = !${names[left]};`
+                : `${names[into]} = ${names[left]} ${op} ${names[right]};`
+            );
+            const outcomes = Arr.map(rows, (row) => {
+              const first = (row & 1) === 1;
+              const vars = [first, (row & 2) === 2, shared ? !first : true];
+              for (const { into, left, right, op } of body) {
+                const [x = false, y = false] = [vars[left], vars[right]];
+                if (op === "!") vars[into] = !x;
+                else vars[into] = op === "&&" ? x && y : x || y;
+              }
+              return vars[result] === true;
+            });
+            const constant = Arr.every(outcomes, (held) => held);
+            const source = `${IMPORTS}${prop(
+              `const m = { r: target }; const u = ext(1) < 1;
 let a = u; let b = ext(2) < 1; let c = ${shared ? "!u" : "m.r === target"};
 ${Arr.join(lines, "\n")}\nassert(${names[result]});`
-              )}`;
-              const claimed = scan(source).length > 0;
-              assert.isFalse(claimed && !constant, source);
-              if (claimed) seen.claimed += 1;
-              if (!constant) seen.falsifiable += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.claimed, seen.falsifiable), 30);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "never flags an equality that an independent interpreter can falsify, and always flags its alias chain",
-    () =>
-      Effect.gen(function* () {
-        const seen = { flagged: 0, falsified: 0, circular: 0 };
-        const verdict = yield* checkTape({
-          seed: 0x0246_0003,
-          runs: 500,
-          gen: (t) => ({
-            body: genBody(t, 2),
-            left: genExpr(t, 1),
-            right: genExpr(t, 1),
-            depth: t.int(1, 4),
-            seed: t.next(),
-            viaTape: t.int(0, 1) === 0,
+            )}`;
+            const claimed = scan(source).length > 0;
+            assert.isFalse(claimed && !constant, source);
+            if (claimed) seen.claimed += 1;
+            if (!constant) seen.falsifiable += 1;
           }),
-          prop: ({ body, left, right, depth, seed, viaTape }) =>
-            Effect.sync(() => {
-              const wrap = (tail: string) => {
-                const inner = `${PRELUDE}\n${showBody(body)}\n${tail}`;
-                return `${IMPORTS}${
-                  viaTape
-                    ? tape(
-                        "return { target: t.big(), other: t.big() };",
-                        `{ target, other }) => Effect.sync(() => {\n${inner}\n})`
-                      )
-                    : prop(inner)
-                }`;
-              };
-              const direct = `assert.strictEqual(${showExpr(left)}, ${showExpr(right)});`;
-              const source = wrap(direct);
-              const flagged = Arr.some(
-                scan(source),
-                (f) => f.code !== UNRESOLVED
-              );
-              const outcomes = Arr.makeBy(16, (i) => {
-                const [a, b] = interpret(body, [left, right], seed + i * 7919);
-                return a === b;
-              });
-              const falsified = Arr.some(outcomes, (same) => !same);
-              assert.isFalse(flagged && falsified, source);
-              if (flagged) seen.flagged += 1;
-              if (falsified) seen.falsified += 1;
-              const subject = left.k === "field" ? showExpr(left) : "v1";
-              const chained = wrap(
-                `${chain(depth, subject)}assert.strictEqual(${last(depth)}, ${subject});`
-              );
-              const codes = Arr.map(scan(chained), (f) => f.code);
-              assert.strictEqual(codes.length, 1, chained);
-              const reshaped = Str.includes("defineProperty")(chained);
-              assert.include(
-                reshaped
-                  ? [CIRCULAR, VACUOUS, UNRESOLVED]
-                  : [CIRCULAR, VACUOUS],
-                codes[0],
-                chained
-              );
-              if (codes[0] === CIRCULAR) seen.circular += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(seen.flagged, 20);
-        assert.isAtLeast(seen.falsified, 200);
-        assert.isAtLeast(seen.circular, 300);
-      }),
-    30_000
-  );
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.claimed, seen.falsifiable), 30);
+    }),
+  30_000
+);
 
-  it.effect(
-    "copies the characters of a string source through every setter they reach",
-    () =>
-      Effect.gen(function* () {
-        const seen = { claimed: 0, falsified: 0 };
-        const verdict = yield* exhaustive({
-          axes: {
-            setter: SETTERS,
-            source: SOURCES,
-            copy: COPIES,
-            captured: [false, true],
-          },
-          prop: ({ setter, source: from, copy, captured }) =>
-            Effect.sync(() => {
-              const program = `const m = { r: target }; ${setter}
+it.effect(
+  "never flags an equality that an independent interpreter can falsify, and always flags its alias chain",
+  () =>
+    Effect.gen(function* () {
+      const seen = { flagged: 0, falsified: 0, circular: 0 };
+      const verdict = yield* checkTape({
+        seed: 0x0246_0003,
+        runs: 500,
+        gen: (t) => ({
+          body: genBody(t, 2),
+          left: genExpr(t, 1),
+          right: genExpr(t, 1),
+          depth: t.int(1, 4),
+          seed: t.next(),
+          viaTape: t.int(0, 1) === 0,
+        }),
+        prop: ({ body, left, right, depth, seed, viaTape }) =>
+          Effect.sync(() => {
+            const wrap = (tail: string) => {
+              const inner = `${PRELUDE}\n${showBody(body)}\n${tail}`;
+              return `${IMPORTS}${
+                viaTape
+                  ? tape(
+                      "return { target: t.big(), other: t.big() };",
+                      `{ target, other }) => Effect.sync(() => {\n${inner}\n})`
+                    )
+                  : prop(inner)
+              }`;
+            };
+            const direct = `assert.strictEqual(${showExpr(left)}, ${showExpr(right)});`;
+            const source = wrap(direct);
+            const flagged = Arr.some(
+              scan(source),
+              (f) => f.code !== UNRESOLVED
+            );
+            const outcomes = Arr.makeBy(16, (i) => {
+              const [a, b] = interpret(body, [left, right], seed + i * 7919);
+              return a === b;
+            });
+            const falsified = Arr.some(outcomes, (same) => !same);
+            assert.isFalse(flagged && falsified, source);
+            if (flagged) seen.flagged += 1;
+            if (falsified) seen.falsified += 1;
+            const subject = left.k === "field" ? showExpr(left) : "v1";
+            const chained = wrap(
+              `${chain(depth, subject)}assert.strictEqual(${last(depth)}, ${subject});`
+            );
+            const codes = Arr.map(scan(chained), (f) => f.code);
+            assert.strictEqual(codes.length, 1, chained);
+            const reshaped = Str.includes("defineProperty")(chained);
+            assert.include(
+              reshaped ? [CIRCULAR, VACUOUS, UNRESOLVED] : [CIRCULAR, VACUOUS],
+              codes[0],
+              chained
+            );
+            if (codes[0] === CIRCULAR) seen.circular += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(seen.flagged, 20);
+      assert.isAtLeast(seen.falsified, 200);
+      assert.isAtLeast(seen.circular, 300);
+    }),
+  30_000
+);
+
+it.effect(
+  "copies the characters of a string source through every setter they reach",
+  () =>
+    Effect.gen(function* () {
+      const seen = { claimed: 0, falsified: 0 };
+      const verdict = yield* exhaustive({
+        axes: {
+          setter: SETTERS,
+          source: SOURCES,
+          copy: COPIES,
+          captured: [false, true],
+        },
+        prop: ({ setter, source: from, copy, captured }) =>
+          Effect.sync(() => {
+            const program = `const m = { r: target }; ${setter}
 const k = ${captured ? "m.r" : "target"}; ${Str.replace("#", from)(copy)}`;
-              const { source, claimed } = claimsEnd(program);
-              const wrong = falsified(program, claimed ? 12 : 3);
-              assert.isFalse(claimed && wrong, source);
-              if (claimed) seen.claimed += 1;
-              if (wrong) seen.falsified += 1;
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 60);
-      }),
-    30_000
-  );
-});
+            const { source, claimed } = claimsEnd(program);
+            const wrong = falsified(program, claimed ? 12 : 3);
+            assert.isFalse(claimed && wrong, source);
+            if (claimed) seen.claimed += 1;
+            if (wrong) seen.falsified += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(Math.min(seen.claimed, seen.falsified), 60);
+    }),
+  30_000
+);

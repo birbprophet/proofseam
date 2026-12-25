@@ -1,11 +1,11 @@
 import { join } from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import { runCrateRustRealization } from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
+import { exhaustive } from "../exhaustive.ts";
 import { withFixture } from "./crate-fixture.ts";
 import {
   SEQUENCE_FILES,

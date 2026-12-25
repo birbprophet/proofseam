@@ -4,12 +4,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
+
+import { exhaustive } from "../exhaustive.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {

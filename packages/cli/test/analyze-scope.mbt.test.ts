@@ -3,7 +3,6 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -13,6 +12,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
 import { AnalyzeReport, runCli } from "../src/index.ts";
 import { callMcpTool } from "../src/mcp.ts";
 import { putFile, withConsumer } from "./consumer-harness.ts";

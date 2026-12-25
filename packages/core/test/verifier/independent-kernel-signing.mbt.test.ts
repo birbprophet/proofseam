@@ -2,12 +2,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import { exhaustive } from "../exhaustive.ts";
 import { withRoot } from "../staged-harness.ts";
 import * as LeanServices from "./lean-services.ts";
 

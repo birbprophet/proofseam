@@ -4,7 +4,6 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
@@ -13,6 +12,7 @@ import {
   replaceOnce,
   resolveDepPolicy,
 } from "../../src/verifier/olean-deps.ts";
+import { exhaustive } from "../exhaustive.ts";
 import { LEAN, TIMEOUT, withFixture } from "./olean-harness.ts";
 
 const exec = promisify(execFile);

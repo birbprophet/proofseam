@@ -1,5 +1,4 @@
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import {
   AllowedNoStdDep,
   decodeProofseamConfig,
@@ -20,6 +19,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
 import { HEADER, packageToml, withFixture } from "./crate-fixture.ts";
 
 const LIBM = { name: "libm", exactVersion: "=0.2.16" };

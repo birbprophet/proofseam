@@ -1,11 +1,11 @@
 import { join } from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import { runCrateRustRealization } from "@proofseam/core/realize";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
 import { tinyRequest, tinyWorkspace } from "./tiny-crate.ts";
 
 const REQUIRED = (process.env["PROOFSEAM_AENEAS_CACHE"] ?? "") !== "";

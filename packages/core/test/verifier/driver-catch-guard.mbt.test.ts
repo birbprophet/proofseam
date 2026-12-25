@@ -2,8 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
@@ -18,6 +17,8 @@ import {
   guardVerdict,
 } from "../../scripts/driver-catch-guard/source.ts";
 import * as driver from "../../src/verifier/lean-driver.ts";
+import { exhaustive } from "../exhaustive.ts";
+import { it } from "../split-suite.ts";
 
 const TIMEOUT = 60_000;
 const ROOT = path.resolve(import.meta.dirname, "../../../..");

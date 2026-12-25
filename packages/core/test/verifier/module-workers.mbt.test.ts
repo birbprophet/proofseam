@@ -3,7 +3,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -15,6 +14,7 @@ import {
   buildModules,
   exactReplay,
 } from "../../src/verifier/module-workers.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 30_000;
 const passed = (verdict: { readonly _tag: string }) =>

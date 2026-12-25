@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
@@ -10,6 +10,7 @@ import * as Str from "effect/String";
 import * as B from "../../scripts/kcheck-optimize-gate/boundaries.ts";
 import * as L from "../../scripts/kcheck-optimize-gate/llbc.ts";
 import * as M from "../../scripts/kcheck-optimize-gate/realize.ts";
+import { exhaustive } from "../exhaustive.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const SOURCES = M.readPureSources(ROOT);

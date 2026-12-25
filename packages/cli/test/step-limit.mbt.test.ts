@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../../core/test/exhaustive.ts";
+import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import { VerifyStepLimit } from "../src/cli-shared.ts";
 import { runCli } from "../src/index.ts";
 import { putFile, withConsumer } from "./consumer-harness.ts";
@@ -60,6 +60,6 @@ it.live(
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       })
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );

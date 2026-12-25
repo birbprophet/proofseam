@@ -89,6 +89,12 @@ const KERNEL_CLEAN = [
   "proofseam.witnesssound",
   "proofseam.zygotepool",
 ] as const;
+const KERNEL_SLOWEST: ReadonlyArray<string> = [
+  "proofseam.kcheck.session",
+  "proofseam.kcheck.whnfconformance",
+  "proofseam.kcheck.arena",
+  "proofseam.kcheck.jsoncodec",
+] satisfies ReadonlyArray<(typeof KERNEL_CLEAN)[number]>;
 const KERNEL_STEP_LIMIT_MS = 180_000;
 const KERNEL_GAPS: ReadonlyMap<string, string> = new Map();
 
@@ -278,7 +284,15 @@ const kernelStage = (
       `Lean modules not matching the kernel classification: ${Arr.join(drift, ", ")}`
     );
     const verified = yield* Effect.forEach(
-      Arr.sortWith(KERNEL_CLEAN, closureBytes, Order.flip(Order.Number)),
+      Arr.sort(
+        KERNEL_CLEAN,
+        Order.combine(
+          Order.mapInput(Order.flip(Order.Boolean), (name: string) =>
+            KERNEL_SLOWEST.includes(name)
+          ),
+          Order.mapInput(Order.flip(Order.Number), closureBytes)
+        )
+      ),
       (moduleName) =>
         Effect.gen(function* () {
           const cliFlags = ["verify", moduleName, "--json"];
