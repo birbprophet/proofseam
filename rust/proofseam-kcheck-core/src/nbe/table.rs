@@ -53,7 +53,13 @@ const MOST_KEPT: usize = 1 << 20;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
 
-#[derive(Clone, Debug)]
+pub fn widen(list: &mut Vec<u32>, len: usize) {
+    while let Some(missing) = len.checked_sub(list.len()).filter(|&missing| missing != 0) {
+        list.extend_from_slice([0; PAGE].get(..missing).unwrap_or(&[0; PAGE]));
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct Paged {
     places: Vec<u32>,
     pages: Vec<u32>,
@@ -61,13 +67,12 @@ pub struct Paged {
 }
 
 impl Paged {
-    #[must_use]
-    pub fn new(len: usize) -> Self {
-        Self {
-            places: vec![0; len.wrapping_shr(PAGE_BITS).saturating_add(1)],
-            pages: vec![0; PAGE],
-            opened: Vec::new(),
-        }
+    pub fn fit(&mut self, len: usize) {
+        self.clear();
+        widen(&mut self.pages, PAGE);
+        let places = len.wrapping_shr(PAGE_BITS).saturating_add(1);
+        self.places.truncate(places);
+        widen(&mut self.places, places);
     }
 
     #[must_use]
@@ -88,8 +93,7 @@ impl Paged {
             };
             *page = next;
             self.opened.push(place);
-            let size = self.pages.len().saturating_add(PAGE);
-            self.pages.resize(size, 0);
+            self.pages.extend_from_slice(&[0; PAGE]);
         }
         if let Some(slot) = self.pages.get_mut(index(*page) | at & (PAGE - 1)) {
             *slot = value;
@@ -175,6 +179,11 @@ impl Interner {
         self.len = self.len.saturating_add(1);
     }
 
+    #[must_use]
+    pub const fn size(&self) -> usize {
+        self.slots.len()
+    }
+
     const fn room(&self) -> usize {
         let size = self.slots.len();
         if size > LARGE {
@@ -235,6 +244,11 @@ impl Memo {
             limit,
             enabled,
         }
+    }
+
+    #[must_use]
+    pub const fn size(&self) -> usize {
+        self.slots.len()
     }
 
     #[must_use]

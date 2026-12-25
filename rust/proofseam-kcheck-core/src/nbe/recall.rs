@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use super::table::{Memo, index, pair, split};
 use super::value::Val;
 
-const START: usize = 1 << 10;
+const START: usize = 1 << 8;
 const MOST: usize = 1 << 18;
 const NEAR: usize = 8;
 pub const WIDE: usize = 16;

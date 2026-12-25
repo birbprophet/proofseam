@@ -12,7 +12,7 @@ const PROJECTIONS: u32 = 1 << 30;
 const COPIED: u32 = 1 << 31;
 const DEPTH: u32 = 1 << 6;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Copies {
     enabled: bool,
     start: usize,
@@ -45,15 +45,11 @@ fn ranks(all: u32, left: u32, right: u32) -> u64 {
 }
 
 impl Copies {
-    #[must_use]
-    pub fn new(terms: usize) -> Self {
-        Self {
-            enabled: false,
-            start: 0,
-            near: Vec::new(),
-            far: Paged::new(terms),
-            slots: Vec::new(),
-        }
+    pub fn fit(&mut self, terms: usize) {
+        self.enabled = false;
+        self.start = 0;
+        self.near.clear();
+        self.far.fit(terms);
     }
 
     #[inline]

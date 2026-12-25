@@ -9,7 +9,7 @@ use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
 use super::block::{Block, Decoded, Run};
 use super::error::CheckError;
 use super::store::Store;
-use super::{MAX_LINE_BYTES, StreamState, handle_bytes};
+use super::{MAX_LINE_BYTES, StreamState, UNSHARED_BLOCKS, handle_bytes};
 use crate::json::{Decimal, JsonBuffers};
 
 const READ_BUFFER: usize = 1 << 18;
@@ -89,8 +89,7 @@ impl<'a, S: Store> Feeder<'a, S> {
         }
     }
 
-    fn feed(&mut self, buf: &[u8]) -> Result<(), CheckError> {
-        let mut buffers = JsonBuffers::default();
+    fn feed<'b>(&mut self, buf: &'b [u8], buffers: &mut JsonBuffers<'b>) -> Result<(), CheckError> {
         let mut rest = buf;
         loop {
             if self.spill.is_empty() {
@@ -127,7 +126,7 @@ impl<'a, S: Store> Feeder<'a, S> {
                 return Ok(());
             }
             if self.spill.is_empty() {
-                handle_bytes(self.state, self.line_no, line, &mut buffers)?;
+                handle_bytes(self.state, self.line_no, line, buffers)?;
             } else {
                 self.spill.extend_from_slice(line);
                 handle_bytes(
@@ -143,6 +142,7 @@ impl<'a, S: Store> Feeder<'a, S> {
     }
 
     fn stitch(&mut self, block: &Block) -> Result<(), CheckError> {
+        let mut buffers = JsonBuffers::default();
         for piece in &block.pieces {
             if let Some(run) = &piece.run
                 && self.spill.is_empty()
@@ -157,7 +157,8 @@ impl<'a, S: Store> Feeder<'a, S> {
                     continue;
                 }
             }
-            self.feed(block.bytes.get(piece.bytes.clone()).unwrap_or_default())?;
+            let bytes = block.bytes.get(piece.bytes.clone()).unwrap_or_default();
+            self.feed(bytes, &mut buffers)?;
         }
         match &block.fault {
             Some(err) => Err(CheckError::io(self.line_no, err.to_string())),
@@ -216,7 +217,7 @@ pub fn read_serially<R: BufRead>(
             return feeder.finish();
         }
         let len = buf.len();
-        feeder.feed(buf)?;
+        feeder.feed(buf, &mut JsonBuffers::default())?;
         reader.consume(len);
     }
 }
@@ -233,7 +234,7 @@ pub fn read_blocks<R: Read + Send>(
     let mut source = Source::new(reader, size);
     let mut block = Block::default();
     let mut feeder = Feeder::new(state);
-    for _ in 0..2 {
+    for _ in 0..UNSHARED_BLOCKS {
         if !source.fill(&mut block) {
             return feeder.finish();
         }

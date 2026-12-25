@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 use core::borrow::Borrow;
 
 const EMPTY_SLOT: u64 = u64::MAX;
-const INITIAL_CAPACITY: usize = 16;
+const INITIAL_CAPACITY: usize = 64;
+const SMALL_CAPACITY: usize = 1024;
 const SPREAD: u64 = 0x9e37_79b1_85eb_ca87;
 const SETTLE: u64 = 0x94d0_49bb_1331_11eb;
 
@@ -192,7 +193,12 @@ impl InternTable {
     }
 
     fn grow(&mut self) -> Option<()> {
-        let size = self.slots.len().checked_mul(2)?.max(INITIAL_CAPACITY);
+        let factor = if self.slots.len() < SMALL_CAPACITY {
+            4
+        } else {
+            2
+        };
+        let size = self.slots.len().checked_mul(factor)?.max(INITIAL_CAPACITY);
         let old = core::mem::replace(&mut self.slots, vec![EMPTY_SLOT; size]);
         for entry in old {
             if entry != EMPTY_SLOT {

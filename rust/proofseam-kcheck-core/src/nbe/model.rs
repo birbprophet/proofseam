@@ -3074,6 +3074,44 @@ fn a_limit_met_while_certifying_is_reported_and_never_read_as_a_refutation() -> 
     Ok(())
 }
 
+#[test]
+fn admission_spends_the_same_steps_over_kept_or_new_buffers() -> Made<()> {
+    let mut scripts = Vec::from([orchard(&[2, 5])?]);
+    for style in STYLES {
+        scripts.push(library(style)?);
+    }
+    let (mut kept, mut refused) = (0, 0);
+    for script in &scripts {
+        for switches in [Switches::ALL, Switches::NONE, Switches(0x2a5)] {
+            for max_steps in [LIMITS.max_steps, 3_000, 200] {
+                let limits = Limits {
+                    max_steps,
+                    ..LIMITS
+                };
+                let setup = Setup {
+                    switches,
+                    limits,
+                    ..Setup::PLAIN
+                };
+                let open = || Session::open(script, setup).map_err(|err| format!("{err:?}"));
+                let (mut own, mut other) = (open()?, open()?);
+                for item in &script.items {
+                    kept += usize::from(other.checker.take_spare());
+                    let found = own.admit(item);
+                    assert_eq!(found, other.admit(item), "{switches:?} {max_steps}");
+                    assert_eq!(own.checker.steps, other.checker.steps);
+                    if found.is_err() {
+                        refused += 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    assert!(kept > 1_000 && refused > 5, "{kept} {refused}");
+    Ok(())
+}
+
 fn uses(session: &mut Session, held: Vec<Verified>) -> Made<[Result<(), KernelError>; 7]> {
     let fail = |err: KernelError| format!("{err:?}");
     let store = &mut session.own.store;

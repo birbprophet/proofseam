@@ -9,6 +9,9 @@ use super::words::Word;
 use crate::level::NameId;
 
 pub(super) fn native_word(library: &Library, name: NameId) -> Option<(Word, Option<Native>)> {
+    if !library.is_word(name) {
+        return None;
+    }
     [
         (Word::Add, Some(Native::Add)),
         (Word::Sub, Some(Native::Sub)),

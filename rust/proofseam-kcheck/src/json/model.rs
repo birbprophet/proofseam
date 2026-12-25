@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use super::{
-    Application, Binder, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue, application,
-    binder, parse_json,
+    Application, Binder, Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue,
+    application, binder, parse_json,
 };
 
 type Parsed<T> = Result<T, &'static str>;
@@ -380,6 +380,46 @@ fn expected_ids_match_their_exact_text() {
         let next_read = u64::try_from(next).is_ok_and(|n| n < 10_000_000_000);
         assert_eq!(next_found.is_some(), next_read, "{value}->{next}");
     }
+}
+
+#[test]
+fn an_index_reads_the_same_however_little_follows_it() {
+    let mut generator = Generator(67);
+    let (mut read, mut cut, mut refused) = (0_usize, 0_usize, 0_usize);
+    for _ in 0..120_000_u32 {
+        let count = generator.below(12);
+        let digits: String = (0..count)
+            .map(|_| generator.pick("0|1|2|3|4|5|6|7|8|9"))
+            .collect();
+        let rest = [
+            generator.pick("|}|,|]|:|a|-|/|:"),
+            "}\n .\"0123".get(..generator.below(10)).unwrap_or(""),
+        ]
+        .concat();
+        let line = format!("{digits}{rest}");
+        let ended = line.bytes().take_while(u8::is_ascii_digit).count();
+        let written = line.get(..ended).unwrap_or("");
+        let plain = written == "0" || !written.is_empty() && !written.starts_with('0');
+        let expected = written.parse::<usize>().ok().filter(|_| plain);
+        let mut at = Cursor(line.as_bytes());
+        let found = at.index_after(b"");
+        if ended == line.len() {
+            assert!(found.is_none() || at.0.is_empty(), "{line}");
+            assert!(at.skip(b"}").is_none(), "{line}");
+            cut = cut.saturating_add(1);
+            continue;
+        }
+        assert_eq!(found, expected, "{line}");
+        if found.is_some() {
+            assert_eq!(at.0, line.as_bytes().get(ended..).unwrap_or_default());
+            read = read.saturating_add(1);
+        } else {
+            assert_eq!(at.0, line.as_bytes());
+            refused = refused.saturating_add(1);
+        }
+    }
+    let least = read.min(cut).min(refused);
+    assert!(least > 1_000, "{read} {cut} {refused}");
 }
 
 fn plain_application(line: &str, value: usize) -> Option<Application> {

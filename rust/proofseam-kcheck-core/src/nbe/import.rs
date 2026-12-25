@@ -10,7 +10,7 @@ use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_famil
 use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
-use super::state::{Core, Switches};
+use super::state::{Core, Spare, Switches};
 use super::table::index;
 use super::tables::Tables;
 use super::term::TermId;
@@ -61,6 +61,7 @@ pub struct Checker {
     identity: Identity,
     counts: EnvCounts,
     failed: bool,
+    spare: Option<Box<Spare>>,
     #[cfg(test)]
     pub(super) steps: u64,
 }
@@ -234,6 +235,7 @@ impl Checker {
             identity,
             counts: EnvCounts::default(),
             failed: false,
+            spare: None,
             #[cfg(test)]
             steps: 0,
         })
@@ -279,21 +281,38 @@ impl Checker {
     }
 
     pub fn worker<'a>(&'a self, tables: &'a Tables) -> Result<Worker<'a>, KernelError> {
+        self.worker_over(tables, None)
+    }
+
+    fn worker_over<'a>(
+        &'a self,
+        tables: &'a Tables,
+        spare: Option<Box<Spare>>,
+    ) -> Result<Worker<'a>, KernelError> {
         if self.failed {
             return Err(KernelError::InvalidExpr);
         }
         Ok(Worker {
-            inspector: self.inspector(tables)?,
+            inspector: self.inspector_over(tables, spare)?,
             owner: self.identity.key(),
         })
     }
 
     pub fn inspector<'a>(&'a self, tables: &'a Tables) -> Result<Inspector<'a>, KernelError> {
+        self.inspector_over(tables, None)
+    }
+
+    fn inspector_over<'a>(
+        &'a self,
+        tables: &'a Tables,
+        spare: Option<Box<Spare>>,
+    ) -> Result<Inspector<'a>, KernelError> {
         if !tables.belongs_to(&self.identity) {
             return Err(KernelError::InvalidExpr);
         }
+        let (library, limits, on) = (&self.library, self.limits, self.switches);
         Ok(Inspector {
-            core: Core::new(tables, &self.library, self.limits, self.switches, self.v320),
+            core: Core::new(tables, library, limits, on, self.v320, spare),
             items: &self.items,
         })
     }
@@ -340,13 +359,18 @@ impl Checker {
 
     fn check_rest(&mut self, tables: &mut Tables) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
-            let mut worker = own.worker(tables)?;
+            let spare = own.spare.take();
+            let mut worker = own.worker_over(tables, spare)?;
             let found = worker.verify(own.checked..own.items.len());
+            let core = worker.inspector.core;
+            #[cfg(test)]
+            let steps = core.steps;
+            let spare = found.is_ok().then(|| core.retire()).flatten();
             #[cfg(test)]
             {
-                let steps = worker.inspector.core.steps;
                 own.steps = steps;
             }
+            own.spare = spare;
             own.confirm(Vec::from([found.map_err(|(_, err)| err)?]))
         })
     }
@@ -434,13 +458,13 @@ impl Checker {
             && let Some((word, native)) = native_word(&self.library, name)
         {
             let params = params.to_vec();
-            let certified = {
-                let mut inspector = self.inspector(tables)?;
-                let core = &mut inspector.core;
-                core.look_back(self.library.constants.len());
-                begin(core);
-                satisfies(core, word, &Header { name, params, ty }, value)
-            };
+            let spare = self.spare.take();
+            let mut core = self.inspector_over(tables, spare)?.core;
+            core.look_back(self.library.constants.len());
+            begin(&mut core);
+            let certified = satisfies(&mut core, word, &Header { name, params, ty }, value);
+            let spare = certified.is_ok().then(|| core.retire()).flatten();
+            self.spare = spare;
             if let Err(code) = certified
                 && code.fail(0).exhausted()
             {
@@ -504,11 +528,12 @@ impl Checker {
         let task = if foretold == Ok(true) {
             Task::Family(Box::new(block))
         } else {
-            let mut inspector = self.inspector(tables)?;
-            let core = &mut inspector.core;
+            let spare = self.spare.take();
+            let mut core = self.inspector_over(tables, spare)?.core;
             core.look_back(visible);
-            certified = admit_family(core, &block).map_err(|code| report(core, code))?;
+            certified = admit_family(&mut core, &block).map_err(|code| report(&core, code))?;
             own = core::mem::take(&mut core.own);
+            self.spare = core.retire();
             Task::Done
         };
         self.library
@@ -518,6 +543,11 @@ impl Checker {
             self.library.certify(word);
         }
         self.push(tables, visible, task)
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_spare(&mut self) -> bool {
+        self.spare.take().is_some()
     }
 
     #[cfg(test)]

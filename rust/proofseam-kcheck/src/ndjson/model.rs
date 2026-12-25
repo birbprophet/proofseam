@@ -716,7 +716,8 @@ fn line_limit_is_the_same_for_every_buffer_shape() {
         assert_eq!(read_stream(&mut head.as_bytes(), &mut direct), Ok(()));
         let framed = format!("{line}\n{:9}", "");
         let read = direct.read_record(framed.as_bytes()).map(<[u8]>::len);
-        assert_eq!(read, (length == near).then_some(9), "{length}");
+        let fits = length <= MAX_LINE_BYTES;
+        assert_eq!(read, fits.then_some(9), "{length}");
         let refusal = CheckError::parse(13, "line length limit exceeded");
         let expected = if length <= MAX_LINE_BYTES {
             Ok(())

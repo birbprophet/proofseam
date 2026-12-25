@@ -257,7 +257,10 @@ impl<'a> Cursor<'a> {
     #[inline]
     pub fn index_after<const N: usize>(&mut self, prefix: &[u8; N]) -> Option<usize> {
         self.skip(prefix)?;
-        let digits = u64::from_le_bytes(*self.0.first_chunk()?) ^ (ONES * 0x30);
+        let Some(word) = self.0.first_chunk() else {
+            return self.short_index();
+        };
+        let digits = u64::from_le_bytes(*word) ^ (ONES * 0x30);
         let marks = digit_ends(digits);
         if marks == 0 {
             return self.long_index(digits);
@@ -269,6 +272,21 @@ impl<'a> Cursor<'a> {
         self.0 = self.0.get(count..)?;
         let unused = (marks.trailing_zeros() & !7).wrapping_neg();
         usize::try_from(eight_digits(digits.wrapping_shl(unused))).ok()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn short_index(&mut self) -> Option<usize> {
+        let count = self.0.iter().position(|b| !b.is_ascii_digit())?;
+        let (digits, rest) = self.0.split_at_checked(count)?;
+        let (&first, _) = digits.split_first()?;
+        if first == b'0' && count != 1 {
+            return None;
+        }
+        self.0 = rest;
+        digits.iter().try_fold(0_usize, |value, &b| {
+            value.checked_mul(10)?.checked_add(usize::from(b & 0xf))
+        })
     }
 
     #[inline]

@@ -6,7 +6,7 @@ use super::recall::Key;
 use super::source::Source;
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::tally::{Event, hit};
-use super::term::{Term, TermId, Terms};
+use super::term::{self, Term, TermId, Terms};
 use crate::level::{LevelId, NameId};
 
 const ID_LIMIT: u32 = (1 << 31) - 1;
@@ -125,6 +125,20 @@ struct Context {
     level: u32,
 }
 
+#[derive(Debug, Default)]
+pub struct Spare {
+    terms: term::Spare,
+    slots: Vec<Slot>,
+    known: Interner,
+    pool: Vec<u32>,
+    vars: Vec<Val>,
+    buffer: Vec<u32>,
+    roots: Vec<(u32, u32)>,
+    known_roots: Interner,
+    contexts: Vec<Context>,
+    known_contexts: Interner,
+}
+
 #[derive(Debug)]
 pub struct Heap<'a> {
     epoch: u64,
@@ -182,25 +196,62 @@ const fn void() -> &'static Slot {
 }
 
 impl<'a> Heap<'a> {
+    #[cfg(test)]
     #[must_use]
     pub fn new(source: &'a Source, max_nodes: u32, caches: bool, share_locals: bool) -> Self {
+        Self::over(source, max_nodes, caches, share_locals, Spare::default())
+    }
+
+    #[must_use]
+    pub fn over(
+        source: &'a Source,
+        max_nodes: u32,
+        caches: bool,
+        share_locals: bool,
+        spare: Spare,
+    ) -> Self {
         let mut heap = Self {
             epoch: UNOPENED,
-            terms: Terms::new(source, max_nodes, caches),
-            slots: Vec::new(),
-            known: Interner::new(),
-            pool: Vec::new(),
-            vars: Vec::new(),
-            buffer: Vec::new(),
-            roots: Vec::new(),
-            known_roots: Interner::new(),
-            contexts: Vec::new(),
-            known_contexts: Interner::new(),
+            terms: Terms::new(source, max_nodes, caches, spare.terms),
+            slots: spare.slots,
+            known: spare.known,
+            pool: spare.pool,
+            vars: spare.vars,
+            buffer: spare.buffer,
+            roots: spare.roots,
+            known_roots: spare.known_roots,
+            contexts: spare.contexts,
+            known_contexts: spare.known_contexts,
             max_nodes: index(max_nodes.min(ID_LIMIT)),
             share_locals,
         };
         heap.clear();
         heap
+    }
+
+    #[must_use]
+    pub fn retire(self) -> Spare {
+        Spare {
+            terms: self.terms.retire(),
+            slots: self.slots,
+            known: self.known,
+            pool: self.pool,
+            vars: self.vars,
+            buffer: self.buffer,
+            roots: self.roots,
+            known_roots: self.known_roots,
+            contexts: self.contexts,
+            known_contexts: self.known_contexts,
+        }
+    }
+
+    #[must_use]
+    pub const fn tables_size(&self) -> usize {
+        self.known
+            .size()
+            .saturating_add(self.known_roots.size())
+            .saturating_add(self.known_contexts.size())
+            .saturating_add(self.terms.tables_size())
     }
 
     pub fn clear(&mut self) {
