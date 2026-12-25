@@ -1,0 +1,644 @@
+import { assert, describe, it } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Order from "effect/Order";
+import * as Result from "effect/Result";
+import * as S from "effect/Schema";
+import * as Str from "effect/String";
+
+import { checkTapeRuns, type Tape } from "../tape-replay.ts";
+
+type AuditInput = C.RealEntrypointAuditInput;
+type Seam = C.SeamEntrypointContract;
+type Inv = C.ProductionEntrypointRecord;
+type Trace = C.SeamExecutionTrace;
+type Target = C.EntrypointTargetKind;
+type Code = C.RealEntrypointViolationCode;
+
+const TARGETS: ReadonlyArray<Target> = ["rust", "wasm", "ffi", "ts"];
+
+const codesOf = (v: C.RealEntrypointAuditVerdict): ReadonlyArray<Code> =>
+  Arr.sort(Arr.dedupe(Arr.map(v.findings, (f) => f.code)), Order.String);
+
+const evaluateBoth = (input: AuditInput): C.RealEntrypointAuditVerdict => {
+  const verdict = C.evaluateRealEntrypointAudit(input);
+  const raw = S.encodeSync(S.fromJsonString(C.RealEntrypointAuditInput))(input);
+  assert.deepStrictEqual(C.evaluateRealEntrypointAuditJson(raw), verdict);
+  assert.isTrue(
+    Result.isSuccess(S.decodeResult(C.RealEntrypointAuditVerdict)(verdict))
+  );
+  return verdict;
+};
+
+const artifactFor = (target: Target, idx: number) => {
+  if (target === "rust")
+    return {
+      modulePath: `rust/kcheck_${idx}/src/lib.rs`,
+      artifactPath: `rust/target/release/libkcheck_${idx}.rlib`,
+      symbol: `check_stream_${idx}`,
+      callee: `kcheck_${idx}::check_stream_${idx}`,
+    };
+  if (target === "wasm")
+    return {
+      modulePath: `crates/engine_${idx}/src/wasm.rs`,
+      artifactPath: `pkg/engine_${idx}_bg.wasm`,
+      symbol: `wasm_eval_${idx}`,
+      callee: `engine_${idx}.wasm_eval_${idx}`,
+    };
+  if (target === "ffi")
+    return {
+      modulePath: `crates/native_${idx}/src/ffi.rs`,
+      artifactPath: `target/release/libnative_${idx}.so`,
+      symbol: `ffi_verify_${idx}`,
+      callee: `ffi_verify_${idx}`,
+    };
+  return {
+    modulePath: `packages/core/src/contract/gate_${idx}.ts`,
+    artifactPath: `packages/core/dist/contract/gate_${idx}.mjs`,
+    symbol: `evaluateGate${idx}`,
+    callee: `gate_${idx}#evaluateGate${idx}`,
+  };
+};
+
+const genCleanInput = (t: Tape): AuditInput => {
+  const base = t.int(1, 50) * 10;
+  const seams: Array<Seam> = [];
+  const inventory: Array<Inv> = [];
+  const traces: Array<Trace> = [];
+  for (let i = 0; i < TARGETS.length; i += 1) {
+    const target = Arr.getUnsafe(TARGETS, i);
+    const id = base + i;
+    const spec = artifactFor(target, id);
+    const digest = C.sha256Digest(`${target}:${spec.artifactPath}:${id}`);
+    const seam = `seam-${target}-${id}`;
+    const minVectors = t.int(1, 5);
+    const executedVectors = minVectors + t.int(0, 20);
+    seams.push({
+      seam,
+      target,
+      symbol: spec.symbol,
+      modulePath: spec.modulePath,
+      artifactPath: spec.artifactPath,
+      expectedArtifactDigest: digest,
+      minVectors,
+    });
+    inventory.push({
+      target,
+      symbol: spec.symbol,
+      modulePath: spec.modulePath,
+      artifactPath: spec.artifactPath,
+      artifactDigest: digest,
+      resolvedOriginPath: spec.modulePath,
+      resolvedOriginSymbol: spec.symbol,
+      exportChain: [spec.symbol],
+      implementationMarker: "compiled-production",
+      isTestOnly: false,
+    });
+    traces.push({
+      seam,
+      target,
+      symbol: spec.symbol,
+      artifactPath: spec.artifactPath,
+      artifactDigest: digest,
+      actualCallee: spec.callee,
+      actualModulePath: spec.modulePath,
+      calleeChain: [spec.callee],
+      executedVectors,
+      status: "executed",
+    });
+  }
+  return {
+    schemaVersion: C.REAL_ENTRYPOINT_AUDIT_SCHEMA_VERSION,
+    seams,
+    inventory,
+    traces,
+  };
+};
+
+const updateTrace0 = (
+  input: AuditInput,
+  fn: (t: Trace) => Trace
+): AuditInput => ({
+  ...input,
+  traces: Arr.map(input.traces, (tr, i) => (i === 0 ? fn(tr) : tr)),
+});
+
+const updateInv0 = (input: AuditInput, fn: (r: Inv) => Inv): AuditInput => ({
+  ...input,
+  inventory: Arr.map(input.inventory, (r, i) => (i === 0 ? fn(r) : r)),
+});
+
+const updateSeam0 = (input: AuditInput, fn: (s: Seam) => Seam): AuditInput => ({
+  ...input,
+  seams: Arr.map(input.seams, (s, i) => (i === 0 ? fn(s) : s)),
+});
+
+const SCENARIOS: ReadonlyArray<{
+  readonly name: string;
+  readonly mutate: (input: AuditInput) => AuditInput;
+  readonly expectedCodes: ReadonlyArray<Code>;
+}> = [
+  {
+    name: "not-built-yet-callee",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({ ...t, actualCallee: "NotBuiltYet" })),
+    expectedCodes: ["shadowed-entrypoint", "stubbed-callee"],
+  },
+  {
+    name: "not-built-yet-error-marker",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        errorMarker: "NotBuiltYet: rust artifact missing",
+      })),
+    expectedCodes: ["stubbed-callee"],
+  },
+  {
+    name: "mock-builder-callee",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        actualCallee: `mockBuilder::${t.symbol}`,
+      })),
+    expectedCodes: ["stubbed-callee"],
+  },
+  {
+    name: "stub-status-trace",
+    mutate: (i) => updateTrace0(i, (t) => ({ ...t, status: "stubbed" })),
+    expectedCodes: ["stubbed-callee"],
+  },
+  {
+    name: "fake-shim-callee-chain",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        calleeChain: [t.actualCallee ?? t.symbol, "wasmShimFake"],
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
+    name: "test-only-callee-chain",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        calleeChain: ["packages/core/test/helpers/engine.ts"],
+      })),
+    expectedCodes: ["synthetic-implementation"],
+  },
+  {
+    name: "inventory-test-only-flag",
+    mutate: (i) => updateInv0(i, (r) => ({ ...r, isTestOnly: true })),
+    expectedCodes: ["synthetic-implementation"],
+  },
+  {
+    name: "inventory-stub-marker",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({ ...r, implementationMarker: "NotBuiltYet" })),
+    expectedCodes: ["stubbed-callee"],
+  },
+  {
+    name: "aliased-stub-origin-symbol",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        resolvedOriginSymbol: "stubCheckStream",
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
+    name: "aliased-stub-origin-test-only-path",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        resolvedOriginPath: "packages/core/test/helpers/kcheck.ts",
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
+    name: "aliased-stub-origin-marker-path",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        resolvedOriginPath: "packages/core/src/mock_kcheck.ts",
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
+    name: "reexported-stub-chain",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        exportChain: [r.symbol, "internalAlias", "placeholderKernel"],
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
+    name: "shadowed-by-local-helper-flag",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({ ...t, shadowedByLocalHelper: true })),
+    expectedCodes: ["shadowed-entrypoint"],
+  },
+  {
+    name: "shadowed-by-wrong-leaf-callee",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({ ...t, actualCallee: "localHelperEval" })),
+    expectedCodes: ["shadowed-entrypoint"],
+  },
+  {
+    name: "shadowed-by-local-qualifier",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        actualCallee: `local_helper::${t.symbol}`,
+      })),
+    expectedCodes: ["shadowed-entrypoint"],
+  },
+  {
+    name: "shadowed-callee-chain-qualifier",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        calleeChain: [t.actualCallee ?? t.symbol, `local_helper::${t.symbol}`],
+      })),
+    expectedCodes: ["shadowed-entrypoint"],
+  },
+  {
+    name: "missing-from-inventory",
+    mutate: (i) => ({ ...i, inventory: Arr.drop(i.inventory, 1) }),
+    expectedCodes: ["missing-entrypoint"],
+  },
+  {
+    name: "missing-inventory-digest",
+    mutate: (i) => updateInv0(i, (r) => ({ ...r, artifactDigest: null })),
+    expectedCodes: ["missing-artifact-digest"],
+  },
+  {
+    name: "missing-trace-digest",
+    mutate: (i) => updateTrace0(i, (t) => ({ ...t, artifactDigest: null })),
+    expectedCodes: ["missing-artifact-digest"],
+  },
+  {
+    name: "missing-declared-digest",
+    mutate: (i) =>
+      updateSeam0(i, (s) => ({ ...s, expectedArtifactDigest: null })),
+    expectedCodes: ["missing-artifact-digest"],
+  },
+  {
+    name: "inventory-digest-mismatch",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        artifactDigest: C.sha256Digest("tampered-inventory-artifact"),
+      })),
+    expectedCodes: ["artifact-digest-mismatch"],
+  },
+  {
+    name: "trace-digest-mismatch",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        artifactDigest: C.sha256Digest("tampered-runtime-artifact"),
+      })),
+    expectedCodes: ["artifact-digest-mismatch"],
+  },
+  {
+    name: "colluding-inventory-and-trace-digest-mismatch",
+    mutate: (i) => {
+      const forged = C.sha256Digest("colluding-forged-artifact");
+      return updateTrace0(
+        updateInv0(i, (r) => ({ ...r, artifactDigest: forged })),
+        (t) => ({ ...t, artifactDigest: forged })
+      );
+    },
+    expectedCodes: ["artifact-digest-mismatch"],
+  },
+  {
+    name: "inventory-module-mismatch",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({ ...r, modulePath: "rust/other/src/lib.rs" })),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "trace-module-mismatch",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        actualModulePath: "rust/other/src/lib.rs",
+      })),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "trace-module-omitted",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        seam: t.seam,
+        target: t.target,
+        symbol: t.symbol,
+        artifactPath: t.artifactPath,
+        artifactDigest: t.artifactDigest,
+        actualCallee: t.actualCallee,
+        executedVectors: t.executedVectors,
+        status: t.status,
+      })),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "trace-artifact-mismatch",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        artifactPath: "rust/target/release/libother.rlib",
+      })),
+    expectedCodes: ["artifact-path-mismatch"],
+  },
+  {
+    name: "unexercised-entrypoint",
+    mutate: (i) => ({ ...i, traces: Arr.drop(i.traces, 1) }),
+    expectedCodes: ["unexercised-entrypoint"],
+  },
+  {
+    name: "target-skipped-rust",
+    mutate: (i) => updateTrace0(i, (t) => ({ ...t, status: "skipped" })),
+    expectedCodes: ["target-skipped"],
+  },
+  {
+    name: "target-skipped-wasm",
+    mutate: (i) => ({
+      ...i,
+      traces: Arr.map(i.traces, (t) =>
+        t.target === "wasm" ? { ...t, status: "skipped" as const } : t
+      ),
+    }),
+    expectedCodes: ["target-skipped"],
+  },
+  {
+    name: "target-skipped-ffi",
+    mutate: (i) => ({
+      ...i,
+      traces: Arr.map(i.traces, (t) =>
+        t.target === "ffi" ? { ...t, status: "skipped" as const } : t
+      ),
+    }),
+    expectedCodes: ["target-skipped"],
+  },
+  {
+    name: "zero-executed-vectors",
+    mutate: (i) => updateTrace0(i, (t) => ({ ...t, executedVectors: 0 })),
+    expectedCodes: ["zero-executed-vectors"],
+  },
+  {
+    name: "inconclusive-trace",
+    mutate: (i) => updateTrace0(i, (t) => ({ ...t, status: "inconclusive" })),
+    expectedCodes: ["trace-not-executed"],
+  },
+  {
+    name: "undeclared-seam-trace",
+    mutate: (i) => ({
+      ...i,
+      traces: [
+        ...i.traces,
+        {
+          ...Arr.getUnsafe(i.traces, 0),
+          seam: "undeclared-shadow-seam",
+        },
+      ],
+    }),
+    expectedCodes: ["undeclared-seam-trace"],
+  },
+  {
+    name: "duplicate-seam-declaration",
+    mutate: (i) => ({
+      ...i,
+      seams: [...i.seams, Arr.getUnsafe(i.seams, 0)],
+    }),
+    expectedCodes: ["duplicate-declaration"],
+  },
+  {
+    name: "duplicate-inventory-entry",
+    mutate: (i) => ({
+      ...i,
+      inventory: [...i.inventory, Arr.getUnsafe(i.inventory, 0)],
+    }),
+    expectedCodes: ["duplicate-declaration"],
+  },
+  {
+    name: "empty-inventory",
+    mutate: (i) => ({ ...i, inventory: [] }),
+    expectedCodes: ["empty-inventory", "missing-entrypoint"],
+  },
+  {
+    name: "empty-seams",
+    mutate: (i) => ({ ...i, seams: [] }),
+    expectedCodes: ["empty-seams", "undeclared-seam-trace"],
+  },
+  {
+    name: "empty-traces",
+    mutate: (i) => ({ ...i, traces: [] }),
+    expectedCodes: ["empty-traces", "unexercised-entrypoint"],
+  },
+  {
+    name: "malformed-path-escape",
+    mutate: (i) =>
+      updateSeam0(i, (s) => ({ ...s, modulePath: "../outside/lib.rs" })),
+    expectedCodes: ["malformed-declaration", "undeclared-seam-trace"],
+  },
+];
+
+const MALFORMED_JSON: ReadonlyArray<(valid: string) => string> = [
+  () => "",
+  () => "{broken",
+  (j) => `${j} extra`,
+  (j) =>
+    Str.replace(
+      '"schemaVersion":',
+      '"schemaVersion":"real-entrypoint-audit/1","schemaVersion":'
+    )(j),
+  (j) => Str.replace("real-entrypoint-audit/1", "real-entrypoint-audit/999")(j),
+  (j) => `{"unexpected":true,${Str.slice(1)(j)}`,
+  (j) => `{"__proto__":{"evil":1},${Str.slice(1)(j)}`,
+  (j) => `{"constructor":{"evil":1},${Str.slice(1)(j)}`,
+  (j) => `{"prototype":{"evil":1},${Str.slice(1)(j)}`,
+];
+
+describe("real-entrypoint-audit MBT", () => {
+  it.effect(
+    "accepts real production bindings across rust/wasm/ffi/ts with order-invariant digests",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x0285_2001,
+          runs: 120,
+          gen: (t) => genCleanInput(t),
+          prop: (input) =>
+            Effect.sync(() => {
+              const v = evaluateBoth(input);
+              assert.isTrue(v.accepted, JSON.stringify(v.findings));
+              assert.strictEqual(v.auditedSeams.length, TARGETS.length);
+              assert.strictEqual(v.exercisedSymbols.length, TARGETS.length);
+              const expectedVectors = Arr.reduce(
+                input.traces,
+                0,
+                (acc, tr) => acc + tr.executedVectors
+              );
+              assert.strictEqual(v.totalExecutedVectors, expectedVectors);
+
+              const reversed: AuditInput = {
+                schemaVersion: input.schemaVersion,
+                seams: Arr.reverse(input.seams),
+                inventory: Arr.reverse(input.inventory),
+                traces: Arr.reverse(input.traces),
+              };
+              const vRev = evaluateBoth(reversed);
+              assert.isTrue(vRev.accepted, JSON.stringify(vRev.findings));
+              assert.strictEqual(vRev.verdictDigest, v.verdictDigest);
+              assert.deepStrictEqual(vRev.auditedSeams, v.auditedSeams);
+              assert.deepStrictEqual(vRev.exercisedSymbols, v.exercisedSymbols);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam",
+    () =>
+      checkTapeRuns({
+        seed: 0x0285_2002,
+        runs: SCENARIOS.length * 3,
+        concurrency: 1,
+        gen: (t, run) => ({
+          base: genCleanInput(t),
+          scenario: Arr.getUnsafe(SCENARIOS, run % SCENARIOS.length),
+        }),
+        prop: ({ base, scenario }) =>
+          Effect.sync(() => {
+            const mutated = scenario.mutate(base);
+            const v = evaluateBoth(mutated);
+            assert.isFalse(v.accepted, scenario.name);
+            assert.deepStrictEqual(
+              codesOf(v),
+              Arr.sort([...scenario.expectedCodes], Order.String),
+              JSON.stringify({ name: scenario.name, findings: v.findings })
+            );
+            if (
+              scenario.name === "colluding-inventory-and-trace-digest-mismatch"
+            )
+              assert.strictEqual(
+                Arr.filter(
+                  v.findings,
+                  (f) => f.code === "artifact-digest-mismatch"
+                ).length,
+                2
+              );
+            if (scenario.name === "duplicate-inventory-entry") {
+              const firstInv = Arr.getUnsafe(base.inventory, 0);
+              const altInv: Inv = {
+                ...firstInv,
+                modulePath: "rust/alt/src/lib.rs",
+              };
+              const vA = evaluateBoth({
+                ...base,
+                inventory: [...base.inventory, altInv],
+              });
+              const vB = evaluateBoth({
+                ...base,
+                inventory: [altInv, ...base.inventory],
+              });
+              assert.strictEqual(vA.verdictDigest, vB.verdictDigest);
+            }
+            for (const f of v.findings) {
+              assert.isAbove(f.seam.length, 0);
+              assert.isAbove(f.symbol.length, 0);
+              assert.isAbove(f.artifactPath.length, 0);
+              assert.isAbove(f.message.length, 0);
+            }
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "detects stub markers across camelCase, snake_case, kebab-case, and phrases without false positives",
+    () =>
+      Effect.gen(function* () {
+        const badTokens = [
+          "NotBuiltYet",
+          "not_built_yet",
+          "not-built-yet",
+          "createMockEngine",
+          "stub_ffi_verify",
+          "fakeWasmRunner",
+          "wasmShimExport",
+          "placeholderVerifier",
+          "DummyBuilder",
+          "noopCheck",
+          "synthetic_harness",
+          "unimplementedEntry",
+          "unreachableKernel",
+          "dryRunExecutor",
+          "todo_kernel",
+          "in_memory_fake_store",
+        ];
+        const cleanTokens = [
+          "check_stream",
+          "wasm_eval_quote",
+          "ffi_verify_proof",
+          "evaluateContractLock",
+          "realEntrypointAudit",
+          "nonEmptyProof",
+          "shimmering_light",
+        ];
+        const verdict = yield* checkTape({
+          seed: 0x0285_2003,
+          runs: 60,
+          gen: (t) => ({
+            bad: t.pick(badTokens) ?? "NotBuiltYet",
+            clean: t.pick(cleanTokens) ?? "check_stream",
+          }),
+          prop: ({ bad, clean }) =>
+            Effect.sync(() => {
+              assert.isDefined(C.detectStubMarker(bad), bad);
+              assert.isUndefined(C.detectStubMarker(clean), clean);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "refuses malformed JSON, duplicate keys, excess properties, and prototype pollution",
+    () =>
+      checkTapeRuns({
+        seed: 0x0285_2004,
+        runs: MALFORMED_JSON.length * 2,
+        concurrency: 1,
+        gen: (t, run) => ({
+          base: genCleanInput(t),
+          corrupt: Arr.getUnsafe(MALFORMED_JSON, run % MALFORMED_JSON.length),
+        }),
+        prop: ({ base, corrupt }) =>
+          Effect.sync(() => {
+            const raw = JSON.stringify(base);
+            const v = C.evaluateRealEntrypointAuditJson(corrupt(raw));
+            assert.isFalse(v.accepted);
+            assert.deepStrictEqual(codesOf(v), ["invalid-input"]);
+            for (const key of ["__proto__", "constructor", "prototype"]) {
+              const polluted = `{"${key}":{"evil":1},${Str.slice(1)(raw)}`;
+              const pv = C.evaluateRealEntrypointAuditJson(polluted);
+              assert.isFalse(pv.accepted);
+              assert.deepStrictEqual(codesOf(pv), ["invalid-input"]);
+              assert.isTrue(
+                Str.includes("Disallowed prototype key")(
+                  pv.findings[0]?.message ?? ""
+                )
+              );
+            }
+          }),
+      }),
+    30_000
+  );
+});
