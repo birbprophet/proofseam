@@ -15,9 +15,11 @@ import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { writeFileAtomic } from "@milkenjoyer/lint/fs-atomic";
+import * as Contract from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FS from "effect/FileSystem";
+import * as Order from "effect/Order";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -47,6 +49,19 @@ const DriftSchema = Schema.Struct({
   error: Schema.Null,
 });
 
+const PlantedFaultSchema = Schema.Struct({
+  gate: Schema.Literal("planted-fault"),
+  ok: Schema.Boolean,
+  verdict: Schema.Struct({ accepted: Schema.Boolean }),
+  error: Schema.Null,
+});
+
+const WASM_HELPERS = [
+  "checkWasmAbi",
+  "formatWasmAbiFindings",
+  "inspectWasmInterface",
+];
+
 const isCoreSpecifier = (specifier: string): boolean =>
   specifier === "@proofseam/core" ||
   Str.startsWith("@proofseam/core/")(specifier);
@@ -61,11 +76,24 @@ const findCoreImports = (dir: string): Array<string> => {
     }
     if (!entry.isFile() || !/\.(?:mjs|d\.mts)$/u.test(entry.name)) continue;
     const parsed = parseSync(full, readFileSync(full, "utf8"));
-    for (const imp of parsed.module.staticImports) {
-      if (isCoreSpecifier(imp.moduleRequest.value)) {
-        hits.push(`${entry.name}: ${imp.moduleRequest.value}`);
-      }
-    }
+    const requested = [
+      ...Arr.map(parsed.module.staticImports, (i) => i.moduleRequest.value),
+      ...Arr.flatMap(parsed.module.staticExports, ({ entries }) =>
+        Arr.flatMap(entries, ({ moduleRequest }) =>
+          moduleRequest === null ? [] : [moduleRequest.value]
+        )
+      ),
+      ...Arr.map(
+        [
+          ...readFileSync(full, "utf8").matchAll(
+            /\bimport\(\s*["']([^"']+)["']\s*\)/gu
+          ),
+        ],
+        ([, specifier = ""]) => specifier
+      ),
+    ];
+    for (const specifier of requested)
+      if (isCoreSpecifier(specifier)) hits.push(`${entry.name}: ${specifier}`);
   }
   return hits;
 };
@@ -113,6 +141,51 @@ if (Result.isFailure(manifest)) throw manifest.failure;
 const ids: ReadonlyArray<string> = manifest.success.workflows.map((w) => w.id);
 console.log(ids.join());
 `;
+
+const PURE_IMPORT = `import { createHook } from "node:async_hooks";
+import { writeSync } from "node:fs";
+const state = () => JSON.stringify([
+  Reflect.ownKeys(globalThis).map(String),
+  process.eventNames().map((name) => [String(name), process.listenerCount(name)]),
+  Object.entries(process.env),
+  process.exitCode ?? null,
+  process.cwd(),
+]);
+const { Effect } = await import("effect");
+Effect.runSync(Effect.sync(() => undefined));
+const before = state();
+const started = [];
+const hook = createHook({ init: (_id, type) => { started.push(type); } }).enable();
+const contract = await import("@proofseam/cli/contract");
+hook.disable();
+const effects = started.filter((type) => !/^(?:PROMISE|FSREQPROMISE|FILEHANDLE|FILEHANDLECLOSEREQ|FSREQCALLBACK|TickObject|Immediate)$/u.test(type));
+writeSync(1, JSON.stringify({ names: Object.keys(contract).sort(), effects, pure: before === state() }));
+`;
+const PureImport = Schema.Struct({
+  names: Schema.Array(Schema.String),
+  effects: Schema.Array(Schema.String),
+  pure: Schema.Boolean,
+});
+const CONTRACT_CONSUMER = `import { type AdversarialSeam, checkWasmAbi, evaluateNonInterferenceSeamJson, evaluateTotalitySeamJson, formatWasmAbiFindings, inspectWasmInterface, runAdversarialSeam, WASM_ABI_SCHEMA_VERSION, type WasmAbiVerdict, type WasmInterface } from "@proofseam/cli/contract";
+type IsAny<T> = 0 extends 1 & T ? true : false;
+const typed: [IsAny<AdversarialSeam>, IsAny<WasmAbiVerdict>, IsAny<WasmInterface>, IsAny<typeof runAdversarialSeam>, IsAny<typeof checkWasmAbi>] = [false, false, false, false, false];
+const empty = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+const abi = { schemaVersion: WASM_ABI_SCHEMA_VERSION, imports: [], exports: [] } as const;
+const open: WasmAbiVerdict = checkWasmAbi({ bytes: empty, abi });
+const broken: WasmAbiVerdict = checkWasmAbi({ bytes: empty.slice(1), abi });
+console.log(JSON.stringify([open.accepted, broken.accepted, formatWasmAbiFindings(broken).length > 0, evaluateTotalitySeamJson("{").accepted, evaluateNonInterferenceSeamJson("{").accepted, typeof inspectWasmInterface, typed.length]));
+`;
+const FAULT = {
+  file: "src/double.ts",
+  find: "amount <= cap",
+  replace: "amount < cap",
+};
+const plantedFault = (breaks: ReadonlyArray<typeof FAULT>) =>
+  JSON.stringify({
+    schemaVersion: "fault-strength-diff/1",
+    baseSpecs: { mbt: { "src/double.mbt.test.ts": { breaks: [FAULT] } } },
+    headSpecs: { mbt: { "src/double.mbt.test.ts": { breaks } } },
+  });
 
 const CONSUMER_FILES = {
   ".gitignore": "node_modules\nlean\n.lake\nxdg\n",
@@ -320,6 +393,67 @@ const program = Effect.gen(function* () {
   for (const [args, status] of lockRuns) yield* expectExit(args, status);
   yield* fs.writeFileString(join(repo, ACTION_FILE), "name: setup\nruns: {}\n");
   for (const [args] of Arr.drop(lockRuns, 1)) yield* expectExit(args, 2);
+  yield* ensure(
+    readFileSync(join(unpacked, "dist/skills/proofseam/SKILL.md"), "utf8") ===
+      readFileSync(join(ROOT, "skills/proofseam/SKILL.md"), "utf8"),
+    "Packed SKILL.md differs from skills/proofseam/SKILL.md"
+  );
+  const runGate = (name: string, raw: string, status: number) =>
+    Effect.gen(function* () {
+      const input = join(consumerDir, `${name}.json`);
+      yield* fs.writeFileString(input, raw);
+      const ran = spawnSync(
+        "node",
+        [cliBin, "gate", "planted-fault", input, "--json"],
+        { cwd: consumerDir, encoding: "utf8", timeout: 60_000 }
+      );
+      const report = yield* Schema.decodeEffect(
+        Schema.fromJsonString(PlantedFaultSchema)
+      )(ran.stdout);
+      yield* ensure(
+        ran.status === status &&
+          report.ok === (status === 0) &&
+          report.verdict.accepted === report.ok,
+        `planted-fault ${name}: exit ${String(ran.status)}: ${ran.stdout}${ran.stderr}`
+      );
+    });
+  yield* runGate("kept", plantedFault([FAULT]), 0);
+  yield* runGate("dropped", plantedFault([]), 2);
+  yield* runGate("malformed", "{", 2);
+  yield* fs.writeFileString(join(consumerDir, "pure.mjs"), PURE_IMPORT);
+  const pureRun = spawnSync("node", ["pure.mjs"], {
+    cwd: consumerDir,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  yield* ensure(
+    pureRun.status === 0 && pureRun.stderr === "",
+    `Contract import failed: ${pureRun.stdout}${pureRun.stderr}`
+  );
+  const imports = yield* Schema.decodeEffect(Schema.fromJsonString(PureImport))(
+    pureRun.stdout
+  );
+  yield* ensure(
+    imports.pure && imports.effects.length === 0,
+    `Contract import has side effects: state kept ${String(imports.pure)}, started ${Arr.join(imports.effects, ", ")}`
+  );
+  const wanted = Arr.sort(
+    [...Record.keys(Contract), ...WASM_HELPERS],
+    Order.String
+  );
+  yield* ensure(
+    Arr.join(Arr.sort(imports.names, Order.String), ",") ===
+      Arr.join(wanted, ","),
+    "Packed contract exports differ from core contract exports"
+  );
+  yield* ensure(
+    !existsSync(join(nodeModules, "@proofseam/core")),
+    "Consumer must not need @proofseam/core"
+  );
+  yield* fs.writeFileString(
+    join(consumerDir, "contract.mts"),
+    CONTRACT_CONSUMER
+  );
   yield* fs.writeFileString(join(consumerDir, "consumer.mts"), LOCK_CONSUMER);
   const typed = spawnSync(
     join(ROOT, "node_modules/.bin/tsc"),
@@ -334,6 +468,7 @@ const program = Effect.gen(function* () {
       "--types",
       "",
       "consumer.mts",
+      "contract.mts",
     ],
     { cwd: consumerDir, encoding: "utf8", timeout: 60_000 }
   );
@@ -347,9 +482,20 @@ const program = Effect.gen(function* () {
     imported.status === 0 && Str.trim(imported.stdout) === "ci",
     `Consumer import failed: ${imported.stdout}${imported.stderr}`
   );
+  const contracted = spawnSync("node", ["contract.mts"], {
+    cwd: consumerDir,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  yield* ensure(
+    contracted.status === 0 &&
+      Str.trim(contracted.stdout) ===
+        '[true,false,true,false,false,"function",5]',
+    `Contract consumer failed: ${contracted.stdout}${contracted.stderr}`
+  );
   yield* smokeConsumer(consumerDir, cliBin);
   process.stdout.write(
-    "smoke-pack-cli: ok (fail-closed exit 2, Node formal, Lean roots, JSON refusal, Assay, contract lock)\n"
+    "smoke-pack-cli: ok (fail-closed exit 2, Node formal, Lean roots, JSON refusal, Assay, contract lock, planted fault, contract subpath)\n"
   );
 }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 

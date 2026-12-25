@@ -21538,6 +21538,189 @@
           "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
         }
       ]
+    },
+    "packages/cli/src/planted-fault-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "finishGate(gateRep(name, strength.accepted, strength))",
+          "replace": "finishGate(gateRep(name, true, strength))",
+          "killedBy": "gates planted faults on the exact strength verdict and never on malformed input"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "C.evaluateFaultStrengthDiffJson(raw.success)",
+          "replace": "C.evaluateFaultStrengthDiff(JSON.parse(raw.success))",
+          "killedBy": "gates planted faults on the exact strength verdict and never on malformed input"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"planted-fault\": new Set(),",
+          "replace": "\"planted-fault\": new Set([\"baseManifest\", \"cwd\"]),",
+          "killedBy": "gates planted faults on the exact strength verdict and never on malformed input"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"planted-fault\",\n",
+          "replace": "",
+          "killedBy": "gates planted faults on the exact strength verdict and never on malformed input"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate planted-fault [INPUT] [--input PATH] [--json]\n",
+          "replace": "",
+          "killedBy": "gates planted faults on the exact strength verdict and never on malformed input"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|planted-fault|",
+          "replace": "|",
+          "killedBy": "gates planted faults on the exact strength verdict and never on malformed input"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "inputFlag: cfg.manifest, manifest: O.none()",
+          "replace": "inputFlag: cfg.manifest",
+          "killedBy": "reads a seam request from --manifest exactly as from INPUT and never from both"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "  O.isNone(cfg.inputArg) &&\n",
+          "replace": "",
+          "killedBy": "reads a seam request from --manifest exactly as from INPUT and never from both"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "  O.isNone(cfg.inputFlag)\n",
+          "replace": "  true\n",
+          "killedBy": "reads a seam request from --manifest exactly as from INPUT and never from both"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "O.contains(cfg.name, \"seam-manifest\") &&\n",
+          "replace": "",
+          "killedBy": "gates planted faults on the exact strength verdict and never on malformed input"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/contract-export.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/contract.ts",
+        "packages/cli/vite.config.ts",
+        "packages/cli/package.json"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/contract.ts",
+          "find": "  runAdversarialSeam,\n",
+          "replace": "",
+          "killedBy": "the public contract entry exports every core contract name and the WASM ABI helpers"
+        },
+        {
+          "file": "packages/cli/src/contract.ts",
+          "find": "  type SeamDurable,\n",
+          "replace": "",
+          "killedBy": "the public contract entry exports every core contract name and the WASM ABI helpers"
+        },
+        {
+          "file": "packages/cli/src/contract.ts",
+          "find": "  inspectWasmInterface,\n",
+          "replace": "",
+          "killedBy": "the public contract entry exports every core contract name and the WASM ABI helpers"
+        },
+        {
+          "file": "packages/cli/src/contract.ts",
+          "find": "  checkWasmAbi,\n",
+          "replace": "  auditRustCrate as checkWasmAbi,\n",
+          "killedBy": "the public contract entry exports every core contract name and the WASM ABI helpers"
+        },
+        {
+          "file": "packages/cli/vite.config.ts",
+          "find": "      \"src/contract.ts\",\n",
+          "replace": "",
+          "killedBy": "every public subpath is packed from a source entry of its own"
+        },
+        {
+          "file": "packages/cli/package.json",
+          "find": "\"types\": \"./dist/contract.d.mts\"",
+          "replace": "\"types\": \"./dist/index.d.mts\"",
+          "killedBy": "every public subpath is packed from a source entry of its own"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/check-math-paths.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/config.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (math !== undefined && math.exitCode !== 0)",
+          "replace": "if (false)",
+          "killedBy": "check refuses a magic constant wherever the chosen config declares math paths"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "runAnalyzeReport({ cwd, config: file })",
+          "replace": "runAnalyzeReport({ cwd })",
+          "killedBy": "check refuses a magic constant wherever the chosen config declares math paths"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "cfg.witness?.mathPaths === undefined",
+          "replace": "true",
+          "killedBy": "check refuses a magic constant wherever the chosen config declares math paths"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "readConfig(root, opts.config)",
+          "replace": "readConfig(root, undefined)",
+          "killedBy": "check refuses a magic constant wherever the chosen config declares math paths"
+        },
+        {
+          "file": "packages/cli/src/config.ts",
+          "find": "return { file, config: dec.success }",
+          "replace": "return { file, config: { ...dec.success, witness: {} } }",
+          "killedBy": "check refuses a magic constant wherever the chosen config declares math paths"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "if (escapes(fs.realpathSync.native(abs)))",
+          "replace": "if (false)",
+          "killedBy": "no source file link leads check or analyze outside the root"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "real !== root && !T.startsWith(pre)(real)",
+          "replace": "!T.startsWith(root)(real)",
+          "killedBy": "no source file link leads check or analyze outside the root"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "confineSources(cwd),",
+          "replace": "E.void,",
+          "killedBy": "no source file link leads check or analyze outside the root"
+        },
+        {
+          "file": "packages/cli/src/config.ts",
+          "find": "if (R.isFailure(unique))",
+          "replace": "if (false)",
+          "killedBy": "a repeated config key never switches the math gate off"
+        }
+      ],
+      "timeoutSeconds": 120
     }
   }
 }

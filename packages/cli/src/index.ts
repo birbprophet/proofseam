@@ -81,12 +81,12 @@ export {
 export {
   leanLibRoots,
   loadConfig,
-  type LoadedConfig,
   renderCheck,
   runCheck,
   type RunCheckInput,
 } from "./cli-check.ts";
 export type { CliResult } from "./cli-commands.ts";
+export type { LoadedConfig } from "./config.ts";
 export {
   ANALYZE_USAGE,
   CHECK_USAGE,
@@ -170,7 +170,7 @@ Commands:
   trace-audit --manifest PATH [RECEIPT...]   trace seam receipt gate
   witness ...                                delegate to proofseam-witness
   verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
-  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop|seam-manifest|zero-magic-constant ...  validate a contract/boundary gate
+  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop|seam-manifest|planted-fault|zero-magic-constant ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   lock [WORKFLOW]... [--check|--update] ...  write, update, or check a contract-lock manifest
   cache key|put|get|verify ...               Merkle content-hash receipt cache

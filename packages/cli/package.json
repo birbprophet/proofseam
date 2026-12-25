@@ -32,6 +32,10 @@
       "types": "./dist/cli.d.mts",
       "default": "./dist/cli.mjs"
     },
+    "./contract": {
+      "types": "./dist/contract.d.mts",
+      "default": "./dist/contract.mjs"
+    },
     "./witness-cli": {
       "types": "./dist/witness-cli.d.mts",
       "default": "./dist/witness-cli.mjs"
