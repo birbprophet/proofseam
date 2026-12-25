@@ -28,6 +28,13 @@ const MAX_U128 = (1n << 128n) - 1n;
 const BPS = 10_000n;
 const UINT_RE = /^(?:0|[1-9]\d*)$/u;
 const NEG_INT_RE = /^-[1-9]\d*$/u;
+const JSON_STRING_OR_NUMBER_MEMBER_RE =
+  /("[^"\\]*(?:\\.[^"\\]*)*")(?:\s*:\s*(-?\d[\d.eE+-]*))?/gu;
+const EXACT_JSON_KEYS: ReadonlyArray<unknown> = [
+  "startBps",
+  "maxRateBps",
+  "era",
+];
 
 const RollingWindowMs = S.Int.check(
   S.isGreaterThanOrEqualTo(MIN_ROLLING_WINDOW_MS)
@@ -39,11 +46,17 @@ export const HaircutCurve = St({
 });
 export type HaircutCurve = typeof HaircutCurve.Type;
 
-export const isValidHaircutCurve = (curve: HaircutCurve): boolean => {
-  const startBps = BigInt(curve.startBps);
-  const maxRateBps = BigInt(curve.maxRateBps);
-  return startBps < BPS && maxRateBps < BPS && maxRateBps <= BPS - startBps;
-};
+export const isValidHaircutCurve = ({
+  startBps,
+  maxRateBps,
+}: HaircutCurve): boolean =>
+  Number.isSafeInteger(startBps) &&
+  Number.isSafeInteger(maxRateBps) &&
+  startBps >= 0 &&
+  maxRateBps >= 0 &&
+  startBps < 10_000 &&
+  maxRateBps < 10_000 &&
+  maxRateBps <= 10_000 - startBps;
 
 export const utilizationBps = ({
   lp,
@@ -51,7 +64,10 @@ export const utilizationBps = ({
 }: {
   readonly lp: bigint;
   readonly reserved: bigint;
-}): bigint => (lp + reserved === 0n ? 0n : (reserved * BPS) / (lp + reserved));
+}): bigint => {
+  if (lp < 0n || reserved < 0n) return BPS;
+  return lp + reserved === 0n ? 0n : (reserved * BPS) / (lp + reserved);
+};
 
 export const haircutRateBps = ({
   curve,
@@ -60,6 +76,7 @@ export const haircutRateBps = ({
   readonly curve: HaircutCurve;
   readonly utilization: bigint;
 }): bigint => {
+  if (!isValidHaircutCurve(curve) || utilization < 0n) return BPS;
   const startBps = BigInt(curve.startBps);
   const clamped = utilization < BPS ? utilization : BPS;
   return clamped <= startBps
@@ -73,7 +90,10 @@ export const haircutAmount = ({
 }: {
   readonly fairBid: bigint;
   readonly rateBps: bigint;
-}): bigint => (fairBid * rateBps) / BPS;
+}): bigint => {
+  if (fairBid <= 0n) return 0n;
+  return rateBps < 0n || rateBps > BPS ? fairBid : (fairBid * rateBps) / BPS;
+};
 
 export const offeredBid = ({
   fairBid,
@@ -84,8 +104,8 @@ export const offeredBid = ({
   readonly rateBps: bigint;
   readonly available: bigint;
 }): bigint => {
-  const haircut = haircutAmount({ fairBid, rateBps });
-  const afterHaircut = fairBid > haircut ? fairBid - haircut : 0n;
+  if (fairBid <= 0n || available <= 0n) return 0n;
+  const afterHaircut = fairBid - haircutAmount({ fairBid, rateBps });
   return afterHaircut < available ? afterHaircut : available;
 };
 
@@ -198,6 +218,8 @@ export const ConservationOutflowViolationCode = Lit([
   "per-wallet-utc-day-outflow-exceeded",
   "global-utc-day-outflow-exceeded",
   "sponsor-outflow-cap-exceeded",
+  "incomplete-pool-state",
+  "unbacked-supply",
   "invalid-pool-transition",
   "pool-conservation-violation",
   "share-conservation-violation",
@@ -243,6 +265,14 @@ export const ConservationOutflowVerdict = St({
 );
 export type ConservationOutflowVerdict = typeof ConservationOutflowVerdict.Type;
 
+interface ParsedPool {
+  readonly lp: bigint;
+  readonly supply: bigint;
+  readonly era: number;
+  readonly paused: boolean;
+  readonly haircut: HaircutCurve;
+}
+
 interface ParsedState {
   readonly vault: bigint;
   readonly trackedVault: bigint;
@@ -253,11 +283,7 @@ interface ParsedState {
   readonly cuts: bigint;
   readonly totalStakes: bigint;
   readonly sponsorVault: bigint | undefined;
-  readonly lp: bigint | undefined;
-  readonly supply: bigint | undefined;
-  readonly era: number | undefined;
-  readonly paused: boolean | undefined;
-  readonly haircut: HaircutCurve | undefined;
+  readonly pool: ParsedPool | undefined;
 }
 
 interface ParsedPolicy {
@@ -380,6 +406,19 @@ const checkedAdd = (
   return sum;
 };
 
+const POOL_KEYS = ["lp", "supply", "era", "paused", "haircut"] as const;
+
+const rawPoolOf = (state: PoolAccountingState) => {
+  const { lp, supply, era, paused, haircut } = state;
+  return lp === undefined ||
+    supply === undefined ||
+    era === undefined ||
+    paused === undefined ||
+    haircut === undefined
+    ? undefined
+    : { lp, supply, era, paused, haircut };
+};
+
 const parseState = (
   state: PoolAccountingState,
   ctx: FindingContext,
@@ -412,14 +451,13 @@ const parseState = (
     state.sponsorVault === undefined
       ? undefined
       : parseUintAmount(state.sponsorVault, ctx, "sponsorVault", push);
+  const rawPool = rawPoolOf(state);
   const lp =
-    state.lp === undefined
-      ? undefined
-      : parseUintAmount(state.lp, ctx, "lp", push);
+    rawPool === undefined ? 0n : parseUintAmount(rawPool.lp, ctx, "lp", push);
   const supply =
-    state.supply === undefined
-      ? undefined
-      : parseUintAmount(state.supply, ctx, "supply", push);
+    rawPool === undefined
+      ? 0n
+      : parseUintAmount(rawPool.supply, ctx, "supply", push);
   if (
     vault === undefined ||
     trackedVault === undefined ||
@@ -430,8 +468,8 @@ const parseState = (
     cuts === undefined ||
     totalStakes === undefined ||
     (state.sponsorVault !== undefined && sponsorVault === undefined) ||
-    (state.lp !== undefined && lp === undefined) ||
-    (state.supply !== undefined && supply === undefined)
+    lp === undefined ||
+    supply === undefined
   )
     return undefined;
   return {
@@ -444,11 +482,7 @@ const parseState = (
     cuts,
     totalStakes,
     sponsorVault,
-    lp,
-    supply,
-    era: state.era,
-    paused: state.paused,
-    haircut: state.haircut,
+    pool: rawPool === undefined ? undefined : { ...rawPool, lp, supply },
   };
 };
 
@@ -578,8 +612,11 @@ const parsePolicy = (
   };
 };
 
-const LP_STATE_FIELDS = ["lp", "supply", "era", "paused", "haircut"] as const;
-const LP_FRAME_FIELDS = ["supply", "era", "paused", "haircut"] as const;
+type PooledState = ParsedState & { readonly pool: ParsedPool };
+
+const isPooled = (state: ParsedState): state is PooledState =>
+  state.pool !== undefined;
+
 const BUCKET_FIELDS = [
   "hardReserve",
   "owed",
@@ -588,9 +625,8 @@ const BUCKET_FIELDS = [
   "cuts",
   "totalStakes",
 ] as const;
-type PoolField =
-  | (typeof LP_STATE_FIELDS)[number]
-  | (typeof BUCKET_FIELDS)[number];
+const LP_FRAME_FIELDS = ["supply", "era", "paused", "haircut"] as const;
+type PoolField = (typeof POOL_KEYS)[number] | (typeof BUCKET_FIELDS)[number];
 
 const FIELD_CODES: Readonly<
   Record<PoolField, ConservationOutflowViolationCode>
@@ -608,13 +644,30 @@ const FIELD_CODES: Readonly<
   haircut: "governance-drift",
 };
 
-const renderPoolField = (state: ParsedState, field: PoolField): string => {
-  if (field === "haircut")
-    return state.haircut === undefined
-      ? "<absent>"
-      : canonicalJson([state.haircut.startBps, state.haircut.maxRateBps]);
-  const value = state[field];
-  return value === undefined ? "<absent>" : String(value);
+const renderCurve = (curve: HaircutCurve): string =>
+  canonicalJson([curve.startBps, curve.maxRateBps]);
+
+const renderFields = (
+  state: PooledState
+): Readonly<Record<PoolField, string>> => ({
+  lp: state.pool.lp.toString(),
+  supply: state.pool.supply.toString(),
+  era: String(state.pool.era),
+  paused: String(state.pool.paused),
+  haircut: renderCurve(state.pool.haircut),
+  hardReserve: state.hardReserve.toString(),
+  owed: state.owed.toString(),
+  fees: state.fees.toString(),
+  peakPayout: state.peakPayout.toString(),
+  cuts: state.cuts.toString(),
+  totalStakes: state.totalStakes.toString(),
+});
+
+const poolsEqual = (a: ParsedState, b: ParsedState): boolean => {
+  if (!isPooled(a) || !isPooled(b)) return a.pool === b.pool;
+  const left = renderFields(a);
+  const right = renderFields(b);
+  return Arr.every(POOL_KEYS, (key) => left[key] === right[key]);
 };
 
 const checkStateInvariants = (
@@ -634,17 +687,17 @@ const checkStateInvariants = (
       ? undefined
       : checkedAdd(hrPlusOwed, state.fees, ctx, "hardReserve+owed+fees", push);
   const requiredBacking =
-    liabilities === undefined || state.lp === undefined
+    liabilities === undefined || state.pool === undefined
       ? liabilities
       : checkedAdd(
           liabilities,
-          state.lp,
+          state.pool.lp,
           ctx,
           "lp+hardReserve+owed+fees",
           push
         );
   const buckets =
-    state.lp === undefined
+    state.pool === undefined
       ? "hardReserve + owed + fees"
       : "lp + hardReserve + owed + fees";
   if (requiredBacking !== undefined) {
@@ -701,13 +754,25 @@ const checkStateInvariants = (
           "hardReserve fell below max(peakPayout + cuts, totalStakes) void-vs-settlement dominance bound",
       });
   }
-  if (state.haircut !== undefined && !isValidHaircutCurve(state.haircut))
+  if (state.pool === undefined) return;
+  const { lp, supply, haircut } = state.pool;
+  if (supply === 0n && lp + state.hardReserve > 0n)
+    push({
+      ...ctx,
+      account: "supply",
+      expected: "> 0 while lp + hardReserve > 0",
+      actual: "0",
+      excess: (lp + state.hardReserve).toString(),
+      code: "unbacked-supply",
+      message: "Pool holds LP or reserve assets that no share owns",
+    });
+  if (!isValidHaircutCurve(haircut))
     push({
       ...ctx,
       account: "haircut",
       expected:
         "startBps < 10000, maxRateBps < 10000, maxRateBps <= 10000 - startBps",
-      actual: renderPoolField(state, "haircut"),
+      actual: renderCurve(haircut),
       excess: "0",
       code: "invalid-haircut-curve",
       message: "Haircut curve is out of range or steeper than slope one",
@@ -731,33 +796,32 @@ const findingKey = (f: ConservationOutflowFinding): string =>
     f.message,
   ]);
 
-const canonicalState = (s: PoolAccountingState | null): S.Json =>
-  s === null
-    ? null
-    : [
-        s.vault,
-        s.trackedVault,
-        s.hardReserve,
-        s.owed,
-        s.fees,
-        s.peakPayout,
-        s.cuts,
-        s.totalStakes,
-        s.sponsorVault ?? null,
-        ...(Arr.every(LP_STATE_FIELDS, (field) => s[field] === undefined)
-          ? []
-          : [
-              [
-                s.lp ?? null,
-                s.supply ?? null,
-                s.era ?? null,
-                s.paused ?? null,
-                s.haircut === undefined
-                  ? null
-                  : [s.haircut.startBps, s.haircut.maxRateBps],
-              ],
-            ]),
-      ];
+const canonicalState = (s: PoolAccountingState | null): S.Json => {
+  if (s === null) return null;
+  const pool = rawPoolOf(s);
+  return [
+    s.vault,
+    s.trackedVault,
+    s.hardReserve,
+    s.owed,
+    s.fees,
+    s.peakPayout,
+    s.cuts,
+    s.totalStakes,
+    s.sponsorVault ?? null,
+    ...(pool === undefined
+      ? []
+      : [
+          [
+            pool.lp,
+            pool.supply,
+            pool.era,
+            pool.paused,
+            [pool.haircut.startBps, pool.haircut.maxRateBps],
+          ],
+        ]),
+  ];
+};
 
 const buildVerdict = (input: {
   readonly evaluatedOps: number;
@@ -847,10 +911,7 @@ const statesEqual = (a: ParsedState, b: ParsedState): boolean =>
   a.cuts === b.cuts &&
   a.totalStakes === b.totalStakes &&
   a.sponsorVault === b.sponsorVault &&
-  Arr.every(
-    LP_STATE_FIELDS,
-    (field) => renderPoolField(a, field) === renderPoolField(b, field)
-  );
+  poolsEqual(a, b);
 
 interface PoolStep {
   readonly kind: ConservationOpKind;
@@ -858,8 +919,8 @@ interface PoolStep {
   readonly outflow: bigint;
   readonly shares: bigint | undefined;
   readonly fairBid: bigint | undefined;
-  readonly prev: ParsedState;
-  readonly after: ParsedState;
+  readonly prev: PooledState;
+  readonly after: PooledState;
 }
 
 type Refuse = (
@@ -871,27 +932,11 @@ type Refuse = (
   excess?: bigint
 ) => void;
 
-const refuseMissing = (
-  refuse: Refuse,
-  kind: ConservationOpKind,
-  needs: string
-): undefined => {
-  refuse(
-    kind,
-    `${needs} present`,
-    "<absent>",
-    "invalid-pool-transition",
-    `Operation ${kind} requires ${needs}`
-  );
-};
-
 const expectDeposit = (
   { inflow, shares, prev }: PoolStep,
   refuse: Refuse
-): ParsedState | undefined => {
-  const { lp, supply, paused } = prev;
-  if (lp === undefined || supply === undefined || paused === undefined)
-    return refuseMissing(refuse, "deposit", "lp, supply and paused");
+): PooledState => {
+  const { lp, supply } = prev.pool;
   const base = lp + prev.hardReserve;
   let minted = 0n;
   if (supply === 0n) minted = inflow;
@@ -912,23 +957,24 @@ const expectDeposit = (
       "share-conservation-violation",
       "Declared deposit shares differ from the exact rounded-down mint"
     );
-  return { ...prev, lp: lp + inflow, supply: supply + minted };
+  return {
+    ...prev,
+    pool: { ...prev.pool, lp: lp + inflow, supply: supply + minted },
+  };
 };
 
 const expectExit = (
   { shares, prev }: PoolStep,
   refuse: Refuse
-): ParsedState | undefined => {
-  const { lp, supply } = prev;
-  if (lp === undefined || supply === undefined || shares === undefined)
-    return refuseMissing(refuse, "exit", "lp, supply and shares");
-  if (shares === 0n || shares > supply) {
+): PooledState | undefined => {
+  const { lp, supply } = prev.pool;
+  if (shares === undefined || shares === 0n || shares > supply) {
     refuse(
       "shares",
       `1..${supply.toString()}`,
-      shares.toString(),
+      shares === undefined ? "<absent>" : shares.toString(),
       "invalid-pool-transition",
-      "Exit shares must be positive and covered by supply"
+      "Exit shares must be declared, positive and covered by supply"
     );
     return undefined;
   }
@@ -951,19 +997,13 @@ const expectExit = (
     );
   return {
     ...prev,
-    lp: lp - paid,
-    supply: supply - shares,
     owed: prev.owed + paid,
+    pool: { ...prev.pool, lp: lp - paid, supply: supply - shares },
   };
 };
 
-const expectRestart = (
-  { prev }: PoolStep,
-  refuse: Refuse
-): ParsedState | undefined => {
-  const { lp, supply, era } = prev;
-  if (lp === undefined || supply === undefined || era === undefined)
-    return refuseMissing(refuse, "restart", "lp, supply and era");
+const expectRestart = ({ prev }: PoolStep, refuse: Refuse): PooledState => {
+  const { lp, supply, era } = prev.pool;
   if (!(lp === 0n && prev.hardReserve === 0n && supply > 0n))
     refuse(
       "emptyRound",
@@ -976,29 +1016,24 @@ const expectRestart = (
       "invalid-pool-transition",
       "Restart requires an empty round"
     );
-  return { ...prev, supply: 0n, era: era + 1 };
-};
-
-const expectGovernance = (
-  { kind, prev, after }: PoolStep,
-  refuse: Refuse
-): ParsedState | undefined => {
-  const field = kind === "setPaused" ? "paused" : "haircut";
-  if (prev[field] === undefined || after[field] === undefined)
-    return refuseMissing(refuse, kind, field);
-  return kind === "setPaused"
-    ? { ...prev, paused: after.paused }
-    : { ...prev, haircut: after.haircut };
+  return { ...prev, pool: { ...prev.pool, supply: 0n, era: era + 1 } };
 };
 
 const checkOfferedBid = (
   { outflow, fairBid, prev, after }: PoolStep,
   refuse: Refuse
-): undefined => {
-  if (fairBid === undefined && prev.haircut === undefined) return undefined;
-  const { lp, haircut } = prev;
-  if (fairBid === undefined || lp === undefined || haircut === undefined)
-    return refuseMissing(refuse, "cashOut", "fairBid, lp and haircut");
+) => {
+  if (fairBid === undefined) {
+    refuse(
+      "fairBid",
+      "fairBid present",
+      "<absent>",
+      "invalid-pool-transition",
+      "Pool cash-out must declare its fair bid"
+    );
+    return;
+  }
+  const { lp, haircut } = prev.pool;
   const freed = prev.hardReserve - after.hardReserve;
   const charged = after.fees - prev.fees;
   const credited = after.owed - prev.owed;
@@ -1016,7 +1051,7 @@ const checkOfferedBid = (
       "invalid-pool-transition",
       "Cash-out moved a pool bucket in the wrong direction"
     );
-    return undefined;
+    return;
   }
   const utilization = utilizationBps({ lp, reserved: prev.hardReserve });
   const rateBps = haircutRateBps({ curve: haircut, utilization });
@@ -1041,26 +1076,15 @@ const checkOfferedBid = (
     );
 };
 
-const bucketTotal = (state: ParsedState, lp: bigint): bigint =>
-  lp + state.hardReserve + state.owed + state.fees;
+const bucketTotal = (state: ParsedState): bigint =>
+  (state.pool?.lp ?? 0n) + state.hardReserve + state.owed + state.fees;
 
 const checkBucketFlow = (
   { inflow, outflow, prev, after }: PoolStep,
   refuse: Refuse
 ) => {
-  if (prev.lp === undefined && after.lp === undefined) return;
-  if (prev.lp === undefined || after.lp === undefined) {
-    refuse(
-      "lp",
-      renderPoolField(prev, "lp"),
-      renderPoolField(after, "lp"),
-      "pool-conservation-violation",
-      "Transition changed optional lp presence"
-    );
-    return;
-  }
-  const credit = bucketTotal(prev, prev.lp) + inflow;
-  const debit = bucketTotal(after, after.lp) + outflow;
+  const credit = bucketTotal(prev) + inflow;
+  const debit = bucketTotal(after) + outflow;
   if (credit !== debit)
     refuse(
       "buckets",
@@ -1075,14 +1099,16 @@ const checkBucketFlow = (
 const expectPoolState = (
   step: PoolStep,
   refuse: Refuse
-): ParsedState | undefined => {
-  const { kind } = step;
+): PooledState | undefined => {
+  const { kind, prev, after } = step;
   if (kind === "deposit") return expectDeposit(step, refuse);
   if (kind === "exit") return expectExit(step, refuse);
   if (kind === "restart") return expectRestart(step, refuse);
-  return kind === "setPaused" || kind === "setHaircut"
-    ? expectGovernance(step, refuse)
-    : step.prev;
+  if (kind === "setPaused")
+    return { ...prev, pool: { ...prev.pool, paused: after.pool.paused } };
+  return kind === "setHaircut"
+    ? { ...prev, pool: { ...prev.pool, haircut: after.pool.haircut } }
+    : prev;
 };
 
 const LP_KINDS: ReadonlyArray<ConservationOpKind> = [
@@ -1097,6 +1123,66 @@ const PAUSABLE_KINDS: ReadonlyArray<ConservationOpKind> = [
   "cashOut",
   "deposit",
 ];
+
+const FROZEN_FIELDS: Readonly<
+  Partial<Record<ConservationOpKind, ReadonlyArray<PoolField>>>
+> = {
+  open: ["owed", "fees"],
+  claim: ["lp", "hardReserve", "fees"],
+  withdrawFee: ["lp", "hardReserve", "owed"],
+  closeAta: ["lp", "hardReserve", "owed", "fees"],
+  donateVault: ["lp"],
+};
+
+const isPauseGated = (kind: ConservationOpKind, prev: ParsedState): boolean =>
+  prev.pool?.paused === true && PAUSABLE_KINDS.includes(kind);
+
+const checkPoolMode = (
+  input: ConservationOutflowInput,
+  push: (f: ConservationOutflowFinding) => void
+) => {
+  const states = [
+    {
+      ctx: { opIndex: -1, slot: 0, timestampMs: 0, actor: "<initial>" },
+      state: input.initialState,
+    },
+    ...Arr.map(input.transitions, (op, opIndex) => ({
+      ctx: {
+        opIndex,
+        slot: op.slot,
+        timestampMs: op.timestampMs,
+        actor: op.actor,
+      },
+      state: op.after,
+    })),
+  ];
+  const pooled =
+    Arr.some(states, ({ state }) =>
+      Arr.some(POOL_KEYS, (key) => state[key] !== undefined)
+    ) ||
+    Arr.some(input.transitions, (op) => LP_KINDS.includes(op.kind)) ||
+    Arr.some(
+      input.transitions,
+      (op) => op.shares !== undefined || op.fairBid !== undefined
+    );
+  if (!pooled) return;
+  for (const { ctx, state } of states) {
+    const missing = Arr.filter(POOL_KEYS, (key) => state[key] === undefined);
+    if (missing.length > 0)
+      push({
+        ...ctx,
+        account: "pool",
+        expected: canonicalJson(POOL_KEYS),
+        actual: canonicalJson(
+          Arr.filter(POOL_KEYS, (key) => state[key] !== undefined)
+        ),
+        excess: String(missing.length),
+        code: "incomplete-pool-state",
+        message:
+          "Pool accounting requires every LP field on every state of the trace",
+      });
+  }
+};
 
 const checkPoolStep = (
   step: PoolStep,
@@ -1123,7 +1209,7 @@ const checkPoolStep = (
     });
   };
   const isLpKind = LP_KINDS.includes(kind);
-  if (prev.paused === true && PAUSABLE_KINDS.includes(kind))
+  if (isPauseGated(kind, prev))
     refuse(
       "paused",
       "false",
@@ -1152,25 +1238,41 @@ const checkPoolStep = (
     );
   if (kind === "cashOut") checkOfferedBid(step, refuse);
   if (kind !== "donateVault" && !isLpKind) checkBucketFlow(step, refuse);
+  if (
+    (kind === "settle" || kind === "void") &&
+    (after.pool.lp < prev.pool.lp ||
+      after.owed < prev.owed ||
+      after.fees < prev.fees)
+  )
+    refuse(
+      "released",
+      "lp, owed and fees never fall",
+      canonicalJson([
+        after.pool.lp.toString(),
+        after.owed.toString(),
+        after.fees.toString(),
+      ]),
+      "pool-conservation-violation",
+      `Operation ${kind} must be funded only by released reserve`
+    );
   const expected = expectPoolState(step, refuse);
   if (expected === undefined) return;
-  let fields: ReadonlyArray<PoolField> = LP_FRAME_FIELDS;
-  if (isLpKind) fields = [...LP_STATE_FIELDS, ...BUCKET_FIELDS];
-  else if (kind === "donateVault") fields = LP_STATE_FIELDS;
-  for (const field of fields) {
-    const want = renderPoolField(expected, field);
-    const got = renderPoolField(after, field);
-    if (want !== got)
+  const fields: ReadonlyArray<PoolField> = isLpKind
+    ? [...POOL_KEYS, ...BUCKET_FIELDS]
+    : [...LP_FRAME_FIELDS, ...(FROZEN_FIELDS[kind] ?? [])];
+  const want = renderFields(expected);
+  const got = renderFields(after);
+  for (const field of fields)
+    if (want[field] !== got[field])
       refuse(
         field,
-        want,
-        got,
+        want[field],
+        got[field],
         kind === "donateVault"
           ? "donated-vault-accounting-drift"
           : FIELD_CODES[field],
         `Operation ${kind} left ${field} off its exact expected value`
       );
-  }
 };
 
 const checkOutflowCaps = (
@@ -1479,6 +1581,17 @@ export const evaluateConservationOutflow = (
   const push = (f: ConservationOutflowFinding) => {
     findings.push(f);
   };
+  const refused = () =>
+    buildVerdict({
+      evaluatedOps: 0,
+      finalState: null,
+      totalDonated: 0n,
+      totalOutflow: 0n,
+      totalSponsorOutflow: 0n,
+      findings,
+    });
+  checkPoolMode(input, push);
+  if (findings.length > 0) return refused();
   const policy = parsePolicy(input.policy, push);
   const initCtx: FindingContext = {
     opIndex: -1,
@@ -1489,15 +1602,7 @@ export const evaluateConservationOutflow = (
   const initialParsed = parseState(input.initialState, initCtx, push);
   if (initialParsed !== undefined)
     checkStateInvariants(initialParsed, initCtx, push);
-  if (policy === undefined || initialParsed === undefined)
-    return buildVerdict({
-      evaluatedOps: 0,
-      finalState: null,
-      totalDonated: 0n,
-      totalOutflow: 0n,
-      totalSponsorOutflow: 0n,
-      findings,
-    });
+  if (policy === undefined || initialParsed === undefined) return refused();
 
   let prev = initialParsed;
   let finalRaw: PoolAccountingState = input.initialState;
@@ -1581,13 +1686,14 @@ export const evaluateConservationOutflow = (
     checkStateInvariants(after, ctx, push);
     const donatedSurplusBefore =
       prev.vault >= prev.trackedVault ? prev.vault - prev.trackedVault : 0n;
-    const prevRequired = bucketTotal(prev, prev.lp ?? 0n);
+    const prevRequired = bucketTotal(prev);
 
     if (op.blocked === true) {
       if (
         donatedSurplusBefore > 0n &&
         prev.trackedVault >= prevRequired &&
-        op.kind !== "donateVault"
+        op.kind !== "donateVault" &&
+        !isPauseGated(op.kind, prev)
       )
         push({
           ...ctx,
@@ -1625,11 +1731,12 @@ export const evaluateConservationOutflow = (
       continue;
     }
 
-    checkPoolStep(
-      { kind: op.kind, inflow, outflow, shares, fairBid, prev, after },
-      ctx,
-      push
-    );
+    if (isPooled(prev) && isPooled(after))
+      checkPoolStep(
+        { kind: op.kind, inflow, outflow, shares, fairBid, prev, after },
+        ctx,
+        push
+      );
 
     if (op.kind === "donateVault") {
       if (inflow === 0n)
@@ -1986,11 +2093,28 @@ export const evaluateConservationOutflow = (
   });
 };
 
+const inexactInteger = (raw: string): string | undefined => {
+  for (const [, name = "", token] of Str.matchAll(
+    JSON_STRING_OR_NUMBER_MEMBER_RE
+  )(raw)) {
+    if (token === undefined || UINT_RE.test(token)) continue;
+    const key = parseStrictJson(name);
+    if (Result.isFailure(key) || EXACT_JSON_KEYS.includes(key.success))
+      return token;
+  }
+  return undefined;
+};
+
 export const evaluateConservationOutflowJson = (
   raw: string
 ): ConservationOutflowVerdict => {
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed)) return refuseInput(parsed.failure.message);
+  const inexact = inexactInteger(raw);
+  if (inexact !== undefined)
+    return refuseInput(
+      `Number ${inexact} is not a canonical integer for an exact pool field`
+    );
   const decoded = S.decodeUnknownResult(ConservationOutflowInput)(
     parsed.success,
     strict
