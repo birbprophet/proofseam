@@ -15544,6 +15544,16 @@
           "file": "packages/core/src/contract/non-interference-seam.ts",
           "find": "if (inexactNumber !== undefined)",
           "replace": "if (false && inexactNumber !== undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "message === \"Non-finite JSON number\" ? Str.slice(0, offset)(raw) : \"\"",
+          "replace": "\"\""
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "message === \"Non-finite JSON number\" ? Str.slice(0, offset)(raw) : \"\"",
+          "replace": "Str.slice(0, offset)(raw)"
         }
       ]
     }

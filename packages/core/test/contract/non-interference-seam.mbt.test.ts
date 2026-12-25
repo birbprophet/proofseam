@@ -1155,6 +1155,10 @@ describe("non-interference-seam contract (equity_non_interference MBT)", () => {
               `${t.int(1, 1_000)}.00000000000000000000001`,
               `${tenths}e-400`,
               `-${tenths}e-400`,
+              "1e309",
+              "-1e309",
+              `${tenths}E+${t.int(309, 9_999)}`,
+              `-${tenths}${Str.repeat(309)("0")}.5`,
             ],
             exact: [
               ["9007199254740991", "9007199254740991.0"],
@@ -1204,6 +1208,19 @@ describe("non-interference-seam contract (equity_non_interference MBT)", () => {
               assert.deepStrictEqual(codesOf(diverged), [
                 "public-state-divergence",
               ]);
+            }
+            for (const lexeme of ["1e309", "-1e309"]) {
+              const nested = C.evaluateNonInterferenceSeamJson(
+                `{"label":"7e999","nested":[${lexeme}]}`
+              );
+              assert.strictEqual(nested.witnesses[0]?.perturbedValue, lexeme);
+              const unterminated = C.evaluateNonInterferenceSeamJson(
+                `{"nested":["${lexeme}`
+              );
+              assert.strictEqual(
+                unterminated.witnesses[0]?.perturbedValue,
+                "Unterminated string literal"
+              );
             }
             const signedZero = C.evaluateNonInterferenceSeamJson(
               render("0", "-0")

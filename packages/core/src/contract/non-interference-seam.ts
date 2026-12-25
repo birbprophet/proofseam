@@ -1845,21 +1845,12 @@ export const evaluateNonInterferenceSeamJson = (
   raw: string
 ): NonInterferenceVerdict => {
   const parsed = parseStrictJson(raw);
-  if (Result.isFailure(parsed))
-    return refuseInput("<input>", "<input>", [
-      {
-        code: "invalid-input",
-        channel: "<json>",
-        baselineRunId: "<none>",
-        perturbedRunId: "<none>",
-        fieldPath: "<json>",
-        baselineValue: "strict RFC 8259 JSON",
-        perturbedValue: parsed.failure.message,
-        privateDeltaFields: [],
-        message: parsed.failure.message,
-      },
-    ]);
-  const inexactNumber = findInexactJsonNumber(raw);
+  const scannedPrefix = Result.match(parsed, {
+    onSuccess: () => raw,
+    onFailure: ({ message, offset }) =>
+      message === "Non-finite JSON number" ? Str.slice(0, offset)(raw) : "",
+  });
+  const inexactNumber = findInexactJsonNumber(scannedPrefix);
   if (inexactNumber !== undefined)
     return refuseInput("<input>", "<input>", [
       {
@@ -1873,6 +1864,20 @@ export const evaluateNonInterferenceSeamJson = (
         perturbedValue: inexactNumber,
         privateDeltaFields: [],
         message: `JSON number ${inexactNumber} loses precision; encode it as a string or IEEE-754 bits`,
+      },
+    ]);
+  if (Result.isFailure(parsed))
+    return refuseInput("<input>", "<input>", [
+      {
+        code: "invalid-input",
+        channel: "<json>",
+        baselineRunId: "<none>",
+        perturbedRunId: "<none>",
+        fieldPath: "<json>",
+        baselineValue: "strict RFC 8259 JSON",
+        perturbedValue: parsed.failure.message,
+        privateDeltaFields: [],
+        message: parsed.failure.message,
       },
     ]);
   return evaluateUnknownNonInterference(parsed.success);
