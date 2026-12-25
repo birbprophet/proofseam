@@ -2212,96 +2212,6 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
-    "bounds resolver work across globs, members, and names",
-    () =>
-      Effect.gen(function* () {
-        const lines = (count: number, line: (k: string) => string) =>
-          Arr.join(
-            Arr.makeBy(count, (k) => line(String(k))),
-            "\n"
-          );
-        const stepsPer = { glob: 3, member: 1 } as const;
-        const sourceOf = (kind: "glob" | "member", count: number) =>
-          kind === "glob"
-            ? `${lines(count, (k) => `use anchor_lang::m${k}::*;`)}\nfn f(a: u64) -> u64 { a * FEE }`
-            : `enum E { A }\nuse E::*;\n${lines(count, (k) => `impl S${k} { fn g() {} }`)}\nfn f(a: u64) -> u64 { a * identity!(fee) }`;
-        const perLookup = yield* exhaustive({
-          axes: {
-            kind: ["glob", "member"] as const,
-            count: [1, 50, 6_000, 7_000, 11_000, 21_000] as const,
-          },
-          prop: ({ kind, count }) =>
-            Effect.sync(() => {
-              const source = sourceOf(kind, count);
-              const res = runGate([{ path: RS_FILE, source }]);
-              assertValidVerdict(res);
-              assert.strictEqual(
-                res.accepted,
-                count * stepsPer[kind] <= 20_000,
-                `${kind} ${String(count)}`
-              );
-            }),
-        });
-        assert.strictEqual(perLookup._tag, "Passed", perLookup._tag);
-
-        const perFile = yield* exhaustive({
-          axes: {
-            globs: [1, 1_000, 50_000] as const,
-            names: [1, 300] as const,
-          },
-          prop: ({ globs, names }) =>
-            Effect.sync(() => {
-              const uses = lines(globs, (k) => `use crate::m${k}::*;`);
-              const reads = lines(
-                names,
-                (k) => `fn g${k}(a: u64) -> u64 { a * FEE${k} }`
-              );
-              const res = runGate([
-                { path: RS_FILE, source: `${uses}\n${reads}\n` },
-              ]);
-              assertValidVerdict(res);
-              assert.strictEqual(
-                Arr.filter(res.violations, (v) =>
-                  Str.startsWith("FEE")(v.expression ?? "")
-                ).length,
-                names
-              );
-            }),
-        });
-        assert.strictEqual(perFile._tag, "Passed", perFile._tag);
-
-        const afterwards = yield* exhaustive({
-          axes: { names: [1, 200] as const, macro: [false, true] as const },
-          prop: ({ names, macro }) =>
-            Effect.sync(() => {
-              const uses = lines(50_000, (k) => `use crate::m${k}::*;`);
-              const reads = lines(names, (k) => `g(FEE${k});`);
-              const read = macro ? "id!(b * ONE)" : "b * ONE";
-              const head = `${uses}\nconst ONE: u64 = 1;\nfn f(b: u64) -> u64 { g(${read});\n`;
-              const res = runGate([
-                { path: RS_FILE, source: `${head}${reads}\n${read} }\n` },
-              ]);
-              assertValidVerdict(res);
-              const refused = (name: string) =>
-                Arr.map(
-                  Arr.filter(res.violations, (v) => v.expression === name),
-                  (v) => (v.span?.start ?? 0) > head.length
-                );
-              const expected = names === 1 ? [] : [true];
-              assert.deepStrictEqual(refused("ONE"), expected);
-              assert.deepStrictEqual(refused("b"), expected);
-            }),
-        });
-        assert.strictEqual(
-          afterwards._tag,
-          "Passed",
-          JSON.stringify(afterwards)
-        );
-      }),
-    TIMEOUT
-  );
-
-  it.effect(
     "changes verdicts when governedConfigModules or liveStateCalls change",
     () =>
       Effect.gen(function* () {
@@ -2465,6 +2375,96 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.isAbove(sawAccepted, 20);
         assert.isAbove(sawRejected, 100);
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "bounds resolver work across globs, members, and names",
+    () =>
+      Effect.gen(function* () {
+        const lines = (count: number, line: (k: string) => string) =>
+          Arr.join(
+            Arr.makeBy(count, (k) => line(String(k))),
+            "\n"
+          );
+        const stepsPer = { glob: 3, member: 1 } as const;
+        const sourceOf = (kind: "glob" | "member", count: number) =>
+          kind === "glob"
+            ? `${lines(count, (k) => `use anchor_lang::m${k}::*;`)}\nfn f(a: u64) -> u64 { a * FEE }`
+            : `enum E { A }\nuse E::*;\n${lines(count, (k) => `impl S${k} { fn g() {} }`)}\nfn f(a: u64) -> u64 { a * identity!(fee) }`;
+        const perLookup = yield* exhaustive({
+          axes: {
+            kind: ["glob", "member"] as const,
+            count: [1, 50, 6_000, 7_000, 11_000, 21_000] as const,
+          },
+          prop: ({ kind, count }) =>
+            Effect.sync(() => {
+              const source = sourceOf(kind, count);
+              const res = runGate([{ path: RS_FILE, source }]);
+              assertValidVerdict(res);
+              assert.strictEqual(
+                res.accepted,
+                count * stepsPer[kind] <= 20_000,
+                `${kind} ${String(count)}`
+              );
+            }),
+        });
+        assert.strictEqual(perLookup._tag, "Passed", perLookup._tag);
+
+        const perFile = yield* exhaustive({
+          axes: {
+            globs: [1, 1_000, 50_000] as const,
+            names: [1, 300] as const,
+          },
+          prop: ({ globs, names }) =>
+            Effect.sync(() => {
+              const uses = lines(globs, (k) => `use crate::m${k}::*;`);
+              const reads = lines(
+                names,
+                (k) => `fn g${k}(a: u64) -> u64 { a * FEE${k} }`
+              );
+              const res = runGate([
+                { path: RS_FILE, source: `${uses}\n${reads}\n` },
+              ]);
+              assertValidVerdict(res);
+              assert.strictEqual(
+                Arr.filter(res.violations, (v) =>
+                  Str.startsWith("FEE")(v.expression ?? "")
+                ).length,
+                names
+              );
+            }),
+        });
+        assert.strictEqual(perFile._tag, "Passed", perFile._tag);
+
+        const afterwards = yield* exhaustive({
+          axes: { names: [1, 200] as const, macro: [false, true] as const },
+          prop: ({ names, macro }) =>
+            Effect.sync(() => {
+              const uses = lines(50_000, (k) => `use crate::m${k}::*;`);
+              const reads = lines(names, (k) => `g(FEE${k});`);
+              const read = macro ? "id!(b * ONE)" : "b * ONE";
+              const head = `${uses}\nconst ONE: u64 = 1;\nfn f(b: u64) -> u64 { g(${read});\n`;
+              const res = runGate([
+                { path: RS_FILE, source: `${head}${reads}\n${read} }\n` },
+              ]);
+              assertValidVerdict(res);
+              const refused = (name: string) =>
+                Arr.map(
+                  Arr.filter(res.violations, (v) => v.expression === name),
+                  (v) => (v.span?.start ?? 0) > head.length
+                );
+              const expected = names === 1 ? [] : [true];
+              assert.deepStrictEqual(refused("ONE"), expected);
+              assert.deepStrictEqual(refused("b"), expected);
+            }),
+        });
+        assert.strictEqual(
+          afterwards._tag,
+          "Passed",
+          JSON.stringify(afterwards)
+        );
       }),
     TIMEOUT
   );

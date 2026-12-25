@@ -302,7 +302,7 @@
       }
     },
     "proofseam.kcheck.arena": {
-      "specHash": "sha256:eb2c22733f68eac44b31d3cb985a75c0f7225dfec272f764d8cd202fe794885c",
+      "specHash": "sha256:12968f6cb6ce4e4434f1833527520db8f645fd2f50d58bf9dfa7483b0d096f13",
       "theorems": {
         "Proofseam.KCheck.Arena.DecodedRow.Sound.eq_1": "sha256:910f1500a696d5fb8d06f4da7764d56243a4376c188854e0bcf2ad695a9a1625",
         "Proofseam.KCheck.Arena.DecodedRow.Sound.eq_2": "sha256:97afec3b110b710ea9bc1f700080a3388c2c5f40553f25b8f934dcf2a323753e",
@@ -527,7 +527,7 @@
       }
     },
     "proofseam.kcheck.jsoncodec": {
-      "specHash": "sha256:66405706e4a12e976d553b33b19378a1c6ab2e5572e44dc507c6a8eea21baba5",
+      "specHash": "sha256:ef19b51ae2b8931ce4f2d65bd62ac1ccc34ee150b7910ff38337f86ba511531b",
       "theorems": {
         "Char.ofNatAux.eq_1": "sha256:a971bb013718d67b51ed5448b556b5fe67d9d7ffccf3de6af90524815439baaf",
         "Nat.repr.eq_1": "sha256:a0084a4de437f30c83cc4a83039a3f2419d26cb3800d75e9fa524039ad9f2213",
@@ -561,6 +561,7 @@
         "Proofseam.KCheck.JsonCodec.jsonQuote_no_control": "sha256:503f6a6859b415ba2bd46ec174aa5c875bf0c207026fe7b1499daab523abb746",
         "Proofseam.KCheck.JsonCodec.jsonQuote_no_control_bool": "sha256:31cc79708c35d995944a07a223354eb45d6eadce8423a005c30dc900f9b8ca87",
         "Proofseam.KCheck.JsonCodec.jsonTaggedRow_ne_of_verdict_prefix": "sha256:84f34607fee645741b758967eef08ba50beeb22ee430c28e4635c96dd1e0b438",
+        "Proofseam.KCheck.JsonCodec.jsonTaggedRow_ne_of_verdict_prefix_nonvacuous": "sha256:a915c492be489ef0341b722ceec39306b48a7fa006016a4055385f3124f673af",
         "Proofseam.KCheck.JsonCodec.jsonTaggedRow_payload_inj": "sha256:c4d9ec167c66b8a8ae908e9058c92ca0635353411ac5b0d7b08b4042ce999326",
         "Proofseam.KCheck.JsonCodec.jsonUnquote_jsonQuote": "sha256:ffd75971b8c42397113b219b516233272bae1d3d145ad1e9edf14f5fe49445db",
         "Proofseam.KCheck.JsonCodec.list_append_ne_of_zip_ne": "sha256:275195a54623ce0a12e98d822797c4309263af56a2634a083deed976d6a881d5",
@@ -677,7 +678,7 @@
       }
     },
     "proofseam.kcheck.session": {
-      "specHash": "sha256:c4895009035907bd57e7a84932c887a76fea4595d88852e8c06490a81486a72c",
+      "specHash": "sha256:a2bea57f89c19c2c7217b7aacf53d1d4168354295ae689b252bd61a0b0826793",
       "theorems": {
         "Proofseam.KCheck.Session.ArenaIds.bound": "sha256:7100a666cd0b882a2ffacc2fcf1ca7af9a032ba4a66c80a912bf8e4b837f9cf0",
         "Proofseam.KCheck.Session.Decl.usedConsts.eq_1": "sha256:f3ed0cee9782ae3fa155d3809420879d523892fcf4eed3d8952898fae83448fd",
@@ -944,7 +945,7 @@
       }
     },
     "proofseam.kcheck.whnfconformance": {
-      "specHash": "sha256:8ffcd9e3e7737f9333144ba1b34bea222d46b7f569e022ac8444047c241bafdc",
+      "specHash": "sha256:90ea2cbcf7de5950d2f94635ebaf5ca9afd8834c9e88a7c65f2e62254012eb19",
       "theorems": {
         "Proofseam.KCheck.WhnfConformance.RowRecord.render.eq_1": "sha256:2c0975849873ba88f3606a7257b31be938197684e7ca675cd2ef0a253536d9f3",
         "Proofseam.KCheck.WhnfConformance.defEqRecord_domain": "sha256:28bc8514de7ddedc1e288e4635da28a8f835446068ed7f9c5784af6473e03ece",

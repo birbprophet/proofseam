@@ -289,6 +289,11 @@ theorem jsonTaggedRow_ne_of_verdict_prefix (d v1 v2 t1 t2 : String) (p1 p2 : Lis
   have hlist : pfx1.toList ++ sfx1.toList = pfx2.toList ++ sfx2.toList := by rw [← String.toList_append, ← String.toList_append]; exact congrArg String.toList hstr
   exact list_append_ne_of_zip_ne pfx1.toList pfx2.toList sfx1.toList sfx2.toList hne hlist
 
+theorem jsonTaggedRow_ne_of_verdict_prefix_nonvacuous : ∃ d v1 v2 : String,
+    ((("[" ++ jsonQuote d ++ "," ++ jsonQuote v1 ++ ",").toList).zip
+      (("[" ++ jsonQuote d ++ "," ++ jsonQuote v2 ++ ",").toList)).any (fun p => p.1 != p.2) = true :=
+  ⟨"", "t", "f", by decide⟩
+
 theorem jsonTaggedRow_payload_inj {d v t : String} {p1 p2 : List String}
     (h : jsonTaggedRow d v t p1 = jsonTaggedRow d v t p2) : String.intercalate " " p1 = String.intercalate " " p2 := by
   unfold jsonTaggedRow at h; have hl := congrArg String.toList h; simp only [String.toList_append] at hl
