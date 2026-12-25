@@ -1,0 +1,766 @@
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Num from "effect/Number";
+import * as Result from "effect/Result";
+import * as S from "effect/Schema";
+
+import { canonicalJson } from "./receipt.ts";
+import { parseStrictJson } from "./strict-json.ts";
+import {
+  decodeStrict,
+  digestOf,
+  kit,
+  Sha256Digest as H,
+  WellFormedString as NE,
+} from "./text.ts";
+
+export const RECONCILIATION_CONVERGENCE_SCHEMA_VERSION =
+  "reconciliation-convergence/1" as const;
+
+const { Struct: St, Array: A, Literal: L, Literals: Lit } = S;
+const between = (low: number, high: number) =>
+  S.Int.check(S.isGreaterThanOrEqualTo(low), S.isLessThanOrEqualTo(high));
+const Nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
+const Pos = S.Int.check(S.isGreaterThanOrEqualTo(1));
+const MAX_PROBES = 10_000;
+
+export const ReconciliationState = St({
+  state: NE,
+  external: S.NullOr(NE),
+});
+export type ReconciliationState = typeof ReconciliationState.Type;
+
+export const ReconciliationScenario = St({
+  schemaVersion: L(RECONCILIATION_CONVERGENCE_SCHEMA_VERSION),
+  seamId: NE,
+  horizonMs: Pos,
+  probeStepMs: Pos,
+  nowMs: Nat,
+  states: A(ReconciliationState).check(S.isMinLength(2), S.isMaxLength(4)),
+  maxFlips: between(2, 4),
+  maxFaults: between(1, 2),
+  maxTicks: between(5, 8),
+  maxOpsPerTick: between(1, 64),
+  maxStates: between(1, 10_000_000),
+}).check(
+  S.makeFilter(
+    (s) =>
+      kit.uniqueBy(s.states, (x) => x.state) || "item states must be unique"
+  ),
+  S.makeFilter(
+    (s) =>
+      new Set(Arr.map(s.states, (x) => x.external)).size > 1 ||
+      "item states must project to at least two external states"
+  ),
+  S.makeFilter(
+    (s) =>
+      s.nowMs >= s.horizonMs - 1 || "nowMs must cover the full active horizon"
+  ),
+  S.makeFilter(
+    (s) =>
+      s.horizonMs / s.probeStepMs <= MAX_PROBES ||
+      `at most ${String(MAX_PROBES)} probe ages`
+  )
+);
+export type ReconciliationScenario = typeof ReconciliationScenario.Type;
+
+export const decodeReconciliationScenario = decodeStrict(
+  ReconciliationScenario
+);
+export const decodeReconciliationScenarioJson = (raw: string) =>
+  Result.flatMap(parseStrictJson(raw), decodeReconciliationScenario);
+
+export const ReconciliationItem = St({ key: NE, atMs: Nat, state: NE });
+export type ReconciliationItem = typeof ReconciliationItem.Type;
+
+export const ReconciliationRecord = St({ key: NE, state: NE });
+export type ReconciliationRecord = typeof ReconciliationRecord.Type;
+
+export const ReconciliationWrite = S.TaggedUnion({
+  create: { key: NE, state: NE },
+  set: { key: NE, state: S.NullOr(NE) },
+});
+export type ReconciliationWrite = typeof ReconciliationWrite.Type;
+
+export class ReconciliationAckLost extends S.TaggedError<
+  ReconciliationAckLost,
+  { readonly brand: unique symbol }
+>()("ReconciliationAckLost", { op: Pos }) {}
+
+export interface ReconciliationTickInput {
+  readonly cache: S.Json;
+  readonly truth: ReadonlyArray<ReconciliationItem>;
+  readonly external: ReadonlyArray<ReconciliationRecord>;
+  readonly nowMs: number;
+  readonly write: (
+    write: ReconciliationWrite
+  ) => Effect.Effect<void, ReconciliationAckLost>;
+  readonly save: (cache: S.Json) => Effect.Effect<void, ReconciliationAckLost>;
+}
+
+export interface ReconciliationSeam<E = never, R = never> {
+  readonly empty: S.Json;
+  readonly tick: (input: ReconciliationTickInput) => Effect.Effect<void, E, R>;
+}
+
+export const ReconciliationFault = St({
+  op: Pos,
+  kind: Lit(["lost-ack", "lost-request", "crash"]),
+});
+export type ReconciliationFault = typeof ReconciliationFault.Type;
+
+export const ReconciliationWitnessStep = S.TaggedUnion({
+  flip: { key: NE, state: NE },
+  wait: { nowMs: Nat },
+  tick: {
+    cache: Lit(["saved", "empty"]),
+    fault: S.NullOr(ReconciliationFault),
+  },
+});
+export type ReconciliationWitnessStep = typeof ReconciliationWitnessStep.Type;
+
+export const ReconciliationViolationCode = Lit([
+  "invalid-input",
+  "adapter-failure",
+  "nondeterministic-adapter",
+  "desired-divergence",
+  "cold-start-divergence",
+  "lost-ack-divergence",
+  "missed-flip",
+  "state-budget-exceeded",
+]);
+export type ReconciliationViolationCode =
+  typeof ReconciliationViolationCode.Type;
+
+export const ReconciliationFinding = St({
+  code: ReconciliationViolationCode,
+  target: NE,
+  expected: NE,
+  actual: NE,
+  probeAgeMs: S.NullOr(Nat),
+  initialState: S.NullOr(NE),
+  witness: A(ReconciliationWitnessStep),
+});
+export type ReconciliationFinding = typeof ReconciliationFinding.Type;
+
+export const ReconciliationVerdict = St({
+  schemaVersion: L(RECONCILIATION_CONVERGENCE_SCHEMA_VERSION),
+  seamId: NE,
+  accepted: S.Boolean,
+  probes: Nat,
+  states: Nat,
+  faultsInjected: Nat,
+  flipsReturned: Nat,
+  violations: A(ReconciliationFinding),
+  verdictDigest: H,
+}).check(
+  S.makeFilter(
+    (v) =>
+      v.accepted === (v.violations.length === 0) ||
+      "accepted iff zero violations"
+  )
+);
+export type ReconciliationVerdict = typeof ReconciliationVerdict.Type;
+
+type Records = ReadonlyArray<ReconciliationRecord>;
+type Breach = Pick<
+  ReconciliationFinding,
+  "code" | "target" | "expected" | "actual"
+>;
+const breach = (
+  code: ReconciliationViolationCode,
+  target: string,
+  expected: string,
+  actual: string
+): Breach => ({ code, target, expected, actual });
+
+interface World {
+  readonly external: Records;
+  readonly cache: S.Json;
+  readonly externalKey: string;
+  readonly cacheKey: string;
+}
+
+interface Node {
+  readonly items: ReadonlyArray<ReconciliationItem>;
+  readonly itemsKey: string;
+  readonly truthKey: string;
+  readonly held: ReadonlyArray<ReadonlyArray<string>>;
+  readonly returned: ReadonlyArray<string>;
+  readonly world: World;
+  readonly nowMs: number;
+  readonly flips: number;
+  readonly faults: number;
+  readonly ticks: number;
+  readonly calm: World | null;
+  readonly parent: Node | null;
+  readonly via: ReconciliationWitnessStep | null;
+}
+
+interface Ran {
+  readonly world: World;
+  readonly ops: number;
+}
+
+interface Clean {
+  readonly world: World;
+  readonly cache: "saved" | "empty";
+  readonly ran: Ran;
+  readonly isSound: boolean;
+}
+
+const recordKey = (r: ReconciliationRecord) => canonicalJson([r.key, r.state]);
+const recordsJson = (records: Records) =>
+  canonicalJson(Arr.map(records, (r) => [r.key, r.state]));
+const worldOf = (external: Records, cache: S.Json): World => ({
+  external,
+  cache,
+  externalKey: recordsJson(external),
+  cacheKey: canonicalJson(cache),
+});
+const sameRan = (a: Ran, b: Ran) =>
+  a.ops === b.ops &&
+  a.world.externalKey === b.world.externalKey &&
+  a.world.cacheKey === b.world.cacheKey;
+const statesAt = (records: Records, key: string) =>
+  canonicalJson(Arr.flatMap(records, (r) => (r.key === key ? [r.state] : [])));
+
+const applyWrite = (external: Records, write: ReconciliationWrite): Records => {
+  const { key, state } = write;
+  const kept =
+    write._tag === "create"
+      ? external
+      : Arr.filter(external, (r) => r.key !== key);
+  return kit.sortBy(
+    state === null ? kept : [...kept, { key, state }],
+    recordKey
+  );
+};
+
+const decodeWrite = decodeStrict(ReconciliationWrite);
+const decodeCache = (value: S.Json) =>
+  Result.map(decodeStrict(S.Json)(value), (cache) => structuredClone(cache));
+
+const runTick = Effect.fnUntraced(function* <E, R>(input: {
+  readonly seam: ReconciliationSeam<E, R>;
+  readonly scenario: ReconciliationScenario;
+  readonly items: Node["items"];
+  readonly nowMs: number;
+  readonly world: World;
+  readonly fault: ReconciliationFault | null;
+}): Effect.fn.Return<Result.Result<Ran, Breach>, never, R> {
+  const { seam, scenario, items, nowMs, world, fault } = input;
+  let { external, cache } = world;
+  let ops = 0;
+  let isDown = false;
+  let refused: Breach | undefined;
+  const refuse = (expected: string, actual: string) => {
+    refused ??= breach("adapter-failure", "tick", expected, actual);
+    isDown = true;
+    return Effect.interrupt;
+  };
+  const port =
+    <T>(
+      name: string,
+      decode: (value: T) => Result.Result<T, unknown>,
+      apply: (value: T) => void
+    ) =>
+    (value: T): Effect.Effect<void, ReconciliationAckLost> =>
+      Effect.suspend(() => {
+        if (isDown) return Effect.interrupt;
+        ops += 1;
+        if (ops > scenario.maxOpsPerTick)
+          return refuse(
+            `at most ${String(scenario.maxOpsPerTick)} operations`,
+            "more operations"
+          );
+        const decoded = decode(value);
+        if (Result.isFailure(decoded))
+          return refuse(`a well-formed ${name}`, `a malformed ${name}`);
+        const kind = fault?.op === ops ? fault.kind : null;
+        if (kind !== "lost-request") apply(decoded.success);
+        if (kind === null) return Effect.void;
+        isDown = kind === "crash";
+        return isDown
+          ? Effect.interrupt
+          : Effect.fail(ReconciliationAckLost.make({ op: ops }));
+      });
+  const exit = yield* Effect.exit(
+    Effect.suspend(() =>
+      seam.tick({
+        ...structuredClone({
+          cache,
+          truth: items,
+          external,
+          nowMs,
+        }),
+        write: port("write", decodeWrite, (write) => {
+          external = applyWrite(external, write);
+        }),
+        save: port("cache", decodeCache, (saved) => {
+          cache = saved;
+        }),
+      })
+    )
+  );
+  isDown = true;
+  if (refused !== undefined) return Result.fail(refused);
+  return Exit.isFailure(exit) && fault === null
+    ? Result.fail(
+        breach("adapter-failure", "tick", "a completed tick", "a failed tick")
+      )
+    : Result.succeed({ world: worldOf(external, cache), ops });
+});
+
+const pathTo = (node: Node): ReadonlyArray<ReconciliationWitnessStep> => {
+  const steps: Array<ReconciliationWitnessStep> = [];
+  for (let at: Node | null = node; at !== null; at = at.parent)
+    if (at.via !== null) steps.push(at.via);
+  return Arr.reverse(steps);
+};
+
+const truthOf = (
+  truth: Pick<Node, "items" | "held" | "returned">
+): Pick<Node, "items" | "held" | "returned" | "itemsKey" | "truthKey"> => {
+  const itemsKey = canonicalJson(Arr.map(truth.items, (i) => i.state));
+  return {
+    ...truth,
+    itemsKey,
+    truthKey: canonicalJson([itemsKey, truth.held, truth.returned]),
+  };
+};
+
+const nodeKey = (n: Node) =>
+  Arr.join(
+    [
+      n.truthKey,
+      n.world.externalKey,
+      n.world.cacheKey,
+      canonicalJson([n.nowMs, n.flips, n.faults, n.ticks]),
+      n.calm === null ? "" : n.calm.externalKey,
+      n.calm === null ? "" : n.calm.cacheKey,
+    ],
+    "\n"
+  );
+
+const desiredOf = (
+  scenario: ReconciliationScenario,
+  items: Node["items"]
+): Records =>
+  Arr.flatMap(items, ({ key, state }) => {
+    const goal = Arr.findFirst(scenario.states, (s) => s.state === state);
+    return goal._tag === "Some" && goal.value.external !== null
+      ? [{ key, state: goal.value.external }]
+      : [];
+  });
+
+const judge = (input: {
+  readonly desired: Records;
+  readonly external: Records;
+  readonly returned: ReadonlyArray<string>;
+  readonly calm: Records | null;
+}): ReadonlyArray<Breach> => {
+  const { desired, external, returned, calm } = input;
+  const keys = Arr.dedupe(Arr.map([...desired, ...external], (r) => r.key));
+  return Arr.flatMap(keys, (key) => {
+    const [expected, actual] = [
+      statesAt(desired, key),
+      statesAt(external, key),
+    ];
+    if (expected === actual) return [];
+    const unfaulted = returned.includes(key)
+      ? "missed-flip"
+      : "desired-divergence";
+    return [
+      breach(
+        calm !== null && statesAt(calm, key) === expected
+          ? "lost-ack-divergence"
+          : unfaulted,
+        key,
+        expected,
+        actual
+      ),
+    ];
+  });
+};
+
+const faultsOf = (ops: number): ReadonlyArray<ReconciliationFault> =>
+  ops === 0
+    ? []
+    : Arr.flatMap(Arr.makeBy(ops, Num.increment), (op) =>
+        Arr.map(ReconciliationFault.fields.kind.literals, (kind) => ({
+          op,
+          kind,
+        }))
+      );
+
+const flipsOf = (
+  scenario: ReconciliationScenario,
+  node: Node
+): ReadonlyArray<Node> =>
+  node.flips >= scenario.maxFlips
+    ? []
+    : Arr.flatMap(node.items, ({ key, state }, at) =>
+        Arr.flatMap(scenario.states, ({ state: next }) => {
+          if (next === state) return [];
+          const seen = node.held[at] ?? [];
+          return [
+            {
+              ...node,
+              ...truthOf({
+                items: Arr.map(node.items, (item, i) =>
+                  i === at ? { ...item, state: next } : item
+                ),
+                held: Arr.map(node.held, (states, i) =>
+                  i === at ? Arr.dedupe([...states, next]) : states
+                ),
+                returned: seen.includes(next)
+                  ? Arr.dedupe([...node.returned, key])
+                  : node.returned,
+              }),
+              flips: node.flips + 1,
+              parent: node,
+              via: { _tag: "flip" as const, key, state: next },
+            },
+          ];
+        })
+      );
+
+const probeAges = ({
+  horizonMs,
+  probeStepMs,
+}: ReconciliationScenario): ReadonlyArray<number> =>
+  Arr.dedupe([
+    ...Arr.makeBy(Math.ceil(horizonMs / probeStepMs), (i) => i * probeStepMs),
+    horizonMs - 1,
+  ]);
+
+const buildVerdict = (
+  body: Omit<
+    ReconciliationVerdict,
+    "schemaVersion" | "accepted" | "verdictDigest"
+  >
+): ReconciliationVerdict => {
+  const verdict = {
+    schemaVersion: RECONCILIATION_CONVERGENCE_SCHEMA_VERSION,
+    accepted: body.violations.length === 0,
+    ...body,
+  };
+  return {
+    ...verdict,
+    verdictDigest: digestOf("reconciliation-convergence-verdict/1", [
+      S.encodeSync(S.fromJsonString(S.Unknown))(verdict),
+    ]),
+  };
+};
+
+export interface RunReconciliationConvergenceInput<E, R> {
+  readonly seam: ReconciliationSeam<E, R>;
+  readonly scenario: ReconciliationScenario;
+}
+
+export const runReconciliationConvergence = Effect.fnUntraced(function* <
+  E = never,
+  R = never,
+>(
+  input: RunReconciliationConvergenceInput<E, R>
+): Effect.fn.Return<ReconciliationVerdict, never, R> {
+  const { seam } = input;
+  const findings = new Map<
+    ReconciliationViolationCode,
+    ReconciliationFinding
+  >();
+  const fail = (
+    found: Breach,
+    at: Pick<ReconciliationFinding, "probeAgeMs" | "initialState" | "witness">
+  ) => {
+    const known = findings.get(found.code);
+    if (known === undefined || at.witness.length < known.witness.length)
+      findings.set(found.code, { ...found, ...at });
+  };
+  const nowhere = { probeAgeMs: null, initialState: null, witness: [] };
+  const counts = { probes: 0, states: 0, faultsInjected: 0, flipsReturned: 0 };
+  const verdict = (seamId: string) =>
+    buildVerdict({
+      seamId,
+      ...counts,
+      violations: kit.sortBy([...findings.values()], (f) => f.code),
+    });
+  const decoded = decodeReconciliationScenario(input.scenario);
+  const empty = decodeCache(seam.empty);
+  if (Result.isFailure(decoded) || Result.isFailure(empty)) {
+    fail(
+      breach(
+        "invalid-input",
+        Result.isFailure(decoded) ? "scenario" : "empty",
+        "well-formed input",
+        "malformed input"
+      ),
+      nowhere
+    );
+    return verdict(
+      Result.isFailure(decoded) ? "invalid" : decoded.success.seamId
+    );
+  }
+  const scenario = decoded.success;
+  const emptyKey = canonicalJson(empty.success);
+
+  const explore = Effect.fnUntraced(function* (
+    probeAgeMs: number,
+    initialState: string
+  ): Effect.fn.Return<void, never, R> {
+    const known = new Map<string, Result.Result<Ran, Breach>>();
+    const attempt = Effect.fnUntraced(function* (
+      { items, itemsKey, nowMs }: Node,
+      world: World,
+      fault: ReconciliationFault | null
+    ): Effect.fn.Return<Result.Result<Ran, Breach>, never, R> {
+      const key = Arr.join(
+        [
+          itemsKey,
+          String(nowMs),
+          world.externalKey,
+          world.cacheKey,
+          fault === null ? "" : `${String(fault.op)} ${fault.kind}`,
+        ],
+        "\n"
+      );
+      const hit = known.get(key);
+      if (hit !== undefined) return hit;
+      const first = yield* runTick({
+        seam,
+        scenario,
+        items,
+        nowMs,
+        world,
+        fault,
+      });
+      const again = yield* runTick({
+        seam,
+        scenario,
+        items,
+        nowMs,
+        world,
+        fault,
+      });
+      const isStable =
+        Result.isSuccess(first) && Result.isSuccess(again)
+          ? sameRan(first.success, again.success)
+          : Result.isSuccess(first) === Result.isSuccess(again);
+      const ran = isStable
+        ? first
+        : Result.fail(
+            breach(
+              "nondeterministic-adapter",
+              "tick",
+              "equal effects from equal inputs",
+              "different effects"
+            )
+          );
+      known.set(key, ran);
+      return ran;
+    });
+
+    const queue: Array<Node> = [];
+    const visited = new Set<string>();
+    const push = (node: Node) => {
+      const key = nodeKey(node);
+      if (visited.has(key)) return;
+      visited.add(key);
+      queue.push(node);
+    };
+    const item = (key: string, ageMs: number): ReconciliationItem => ({
+      key,
+      atMs: scenario.nowMs - ageMs,
+      state: initialState,
+    });
+    push({
+      ...truthOf({
+        items: [
+          item("probe", probeAgeMs),
+          item(
+            "peer",
+            Math.max(probeAgeMs, scenario.horizonMs - 1 - probeAgeMs)
+          ),
+        ],
+        held: [[initialState], [initialState]],
+        returned: [],
+      }),
+      world: worldOf([], empty.success),
+      nowMs: scenario.nowMs - probeAgeMs,
+      flips: 0,
+      faults: 0,
+      ticks: 0,
+      calm: null,
+      parent: null,
+      via: null,
+    });
+
+    const expand = Effect.fnUntraced(function* (
+      node: Node
+    ): Effect.fn.Return<void, never, R> {
+      const report = (found: Breach, via: ReconciliationWitnessStep) => {
+        fail(found, {
+          probeAgeMs,
+          initialState,
+          witness: [...pathTo(node), via],
+        });
+      };
+      const desired = kit.sortBy(desiredOf(scenario, node.items), recordKey);
+      const desiredKey = recordsJson(desired);
+      const { cacheKey } = node.world;
+      const sources = [
+        { cache: "saved" as const, world: node.world },
+        ...(cacheKey === emptyKey
+          ? []
+          : [
+              {
+                cache: "empty" as const,
+                world: {
+                  ...node.world,
+                  cache: empty.success,
+                  cacheKey: emptyKey,
+                },
+              },
+            ]),
+      ];
+      const results = yield* Effect.forEach(
+        sources,
+        Effect.fnUntraced(function* ({
+          cache,
+          world,
+        }): Effect.fn.Return<ReadonlyArray<Clean>, never, R> {
+          const via = { _tag: "tick" as const, cache, fault: null };
+          const ran = yield* attempt(node, world, null);
+          if (Result.isFailure(ran)) {
+            report(ran.failure, via);
+            return [];
+          }
+          const { external, externalKey } = ran.success.world;
+          const isSound = externalKey === desiredKey;
+          if (!isSound) {
+            const twin =
+              node.calm === null
+                ? null
+                : yield* attempt(
+                    node,
+                    cache === "saved"
+                      ? node.calm
+                      : {
+                          ...node.calm,
+                          cache: empty.success,
+                          cacheKey: emptyKey,
+                        },
+                    null
+                  );
+            const calm =
+              twin !== null && Result.isSuccess(twin)
+                ? twin.success.world.external
+                : null;
+            for (const found of judge({
+              desired,
+              external,
+              returned: node.returned,
+              calm,
+            }))
+              report(found, via);
+          }
+          return [{ world, cache, ran: ran.success, isSound }];
+        }),
+        { concurrency: 1 }
+      );
+      const clean = Arr.flatten(results);
+      const [warm, cold] = clean;
+      if (warm !== undefined && cold !== undefined) {
+        const [expected, actual] = [
+          cold.ran.world.externalKey,
+          warm.ran.world.externalKey,
+        ];
+        if (expected !== actual)
+          report(
+            breach("cold-start-divergence", "external", expected, actual),
+            { _tag: "tick", cache: "saved", fault: null }
+          );
+      }
+      if (clean.length < sources.length || !Arr.every(clean, (c) => c.isSound))
+        return;
+      if (node.returned.length > 0) counts.flipsReturned += 1;
+      const ticks = node.ticks + 1;
+      if (ticks < scenario.maxTicks)
+        yield* Effect.forEach(
+          clean,
+          ({ world, cache, ran }) => {
+            const advance = (
+              next: World,
+              fault: ReconciliationFault | null
+            ) => {
+              push({
+                ...node,
+                world: next,
+                faults: node.faults + (fault === null ? 0 : 1),
+                ticks,
+                calm: fault === null ? null : ran.world,
+                parent: node,
+                via: { _tag: "tick", cache, fault },
+              });
+            };
+            advance(ran.world, null);
+            const faults =
+              node.faults >= scenario.maxFaults ? [] : faultsOf(ran.ops);
+            return Effect.forEach(
+              faults,
+              (fault) =>
+                Effect.map(attempt(node, world, fault), (broken) => {
+                  counts.faultsInjected += 1;
+                  if (Result.isSuccess(broken))
+                    advance(broken.success.world, fault);
+                  else report(broken.failure, { _tag: "tick", cache, fault });
+                }),
+              { concurrency: 1, discard: true }
+            );
+          },
+          { concurrency: 1, discard: true }
+        );
+      for (const next of flipsOf(scenario, node)) push(next);
+      if (node.nowMs < scenario.nowMs)
+        push({
+          ...node,
+          nowMs: scenario.nowMs,
+          parent: node,
+          via: { _tag: "wait", nowMs: scenario.nowMs },
+        });
+    });
+
+    let at = 0;
+    yield* Effect.whileLoop({
+      while: () => at < queue.length && counts.states < scenario.maxStates,
+      body: () => {
+        const node = queue[at];
+        at += 1;
+        counts.states += 1;
+        return node === undefined ? Effect.void : expand(node);
+      },
+      step: () => undefined,
+    });
+    if (at < queue.length)
+      fail(
+        breach(
+          "state-budget-exceeded",
+          "scenario",
+          `at most ${String(scenario.maxStates)} states`,
+          "exploration incomplete"
+        ),
+        nowhere
+      );
+  });
+
+  const ages = probeAges(scenario);
+  counts.probes = ages.length;
+  yield* Effect.forEach(
+    Arr.cartesian(ages, scenario.states),
+    ([age, { state }]) => explore(age, state),
+    { concurrency: 1, discard: true }
+  );
+  return verdict(scenario.seamId);
+});

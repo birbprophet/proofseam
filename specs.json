@@ -21140,6 +21140,289 @@
           "killedBy": "@proofseam/core Zero-Magic-Constant limits MBT reports every name once the resolver has spent its work for the file"
         }
       ]
+    },
+    "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/reconciliation-convergence-seam.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "kit.uniqueBy(s.states, (x) => x.state) ||",
+          "replace": "true ||",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "new Set(Arr.map(s.states, (x) => x.external)).size > 1 ||",
+          "replace": "true ||",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "s.nowMs >= s.horizonMs - 1 ||",
+          "replace": "true ||",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "s.horizonMs / s.probeStepMs <= MAX_PROBES ||",
+          "replace": "true ||",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "maxFlips: between(2, 4)",
+          "replace": "maxFlips: between(1, 4)",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "maxFaults: between(1, 2)",
+          "replace": "maxFaults: between(0, 2)",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "maxTicks: between(5, 8)",
+          "replace": "maxTicks: between(4, 8)",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "decodeStrict(\n  ReconciliationScenario\n)",
+          "replace": "S.decodeUnknownResult(\n  ReconciliationScenario\n)",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Result.flatMap(parseStrictJson(raw), decodeReconciliationScenario)",
+          "replace": "decodeReconciliationScenario(JSON.parse(raw))",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0) ||",
+          "replace": "true ||",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": " || Result.isFailure(empty)) {",
+          "replace": ") {",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (at < queue.length)",
+          "replace": "if (false)",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "counts.states < scenario.maxStates",
+          "replace": "counts.states <= scenario.maxStates",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "(verdict),\n    ]),",
+          "replace": "({}),\n    ]),",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "write._tag === \"create\"",
+          "replace": "false",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "decodeStrict(ReconciliationWrite)",
+          "replace": "S.decodeUnknownResult(ReconciliationWrite)",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "(cache) => structuredClone(cache)",
+          "replace": "(cache) => cache",
+          "killedBy": "reconciliation convergence seam accepts every level-triggered reconciler with faults and returning flips exercised"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "        if (isDown) return Effect.interrupt;\n",
+          "replace": "",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "  isDown = true;\n  if (refused",
+          "replace": "  if (refused",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (ops > scenario.maxOpsPerTick)",
+          "replace": "if (false)",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (kind !== \"lost-request\") apply",
+          "replace": "apply",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (kind !== \"lost-request\") apply",
+          "replace": "if (kind !== \"lost-ack\") apply",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "isDown = kind === \"crash\";",
+          "replace": "isDown = false;",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (refused !== undefined) return Result.fail(refused);",
+          "replace": "",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Exit.isFailure(exit) && fault === null",
+          "replace": "Exit.isFailure(exit) && false",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "calm !== null && statesAt(calm, key) === expected",
+          "replace": "calm !== null",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "calm !== null && statesAt(calm, key) === expected",
+          "replace": "false",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "const unfaulted = returned.includes(key)",
+          "replace": "const unfaulted = false",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "returned: seen.includes(next)",
+          "replace": "returned: false",
+          "killedBy": "reconciliation convergence seam accepts every level-triggered reconciler with faults and returning flips exercised"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "node.flips >= scenario.maxFlips",
+          "replace": "true",
+          "killedBy": "reconciliation convergence seam accepts every level-triggered reconciler with faults and returning flips exercised"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "node.faults >= scenario.maxFaults ?",
+          "replace": "true ?",
+          "killedBy": "reconciliation convergence seam accepts every level-triggered reconciler with faults and returning flips exercised"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "),\n    horizonMs - 1,\n  ]);",
+          "replace": "),\n  ]);",
+          "killedBy": "reconciliation convergence seam refutes every scan shorter than the full week at every probed age"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Math.max(probeAgeMs, scenario.horizonMs - 1 - probeAgeMs)",
+          "replace": "probeAgeMs",
+          "killedBy": "reconciliation convergence seam refutes every scan shorter than the full week at every probed age"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (node.nowMs < scenario.nowMs)",
+          "replace": "if (false)",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "          String(nowMs),\n",
+          "replace": "",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "canonicalJson([n.nowMs, n.flips,",
+          "replace": "canonicalJson([n.flips,",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "at.witness.length < known.witness.length",
+          "replace": "at.witness.length > known.witness.length",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "? sameRan(first.success, again.success)",
+          "replace": "? true",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": ": Result.isSuccess(first) === Result.isSuccess(again)",
+          "replace": ": true",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "...(cacheKey === emptyKey",
+          "replace": "...(true",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "const isSound = externalKey === desiredKey;",
+          "replace": "const isSound = true;",
+          "killedBy": "reconciliation convergence seam refutes a blind interval at any age and accepts only an empty one"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "        if (expected !== actual)\n          report(",
+          "replace": "        if (false)\n          report(",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "calm: fault === null ? null : ran.world,",
+          "replace": "calm: null,",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "else report(broken.failure, { _tag: \"tick\", cache, fault });",
+          "replace": "",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Arr.cartesian(ages, scenario.states)",
+          "replace": "Arr.cartesian(ages, scenario.states.slice(0, 1))",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Arr.cartesian(ages, scenario.states)",
+          "replace": "Arr.cartesian(ages.slice(0, 1), scenario.states)",
+          "killedBy": "reconciliation convergence seam refutes a blind interval at any age and accepts only an empty one"
+        }
+      ]
     }
   }
 }
