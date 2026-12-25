@@ -65,13 +65,22 @@ import {
   codeDiag,
 } from "./rust-diagnostics.ts";
 import { isolatedTempRoot, RUST_TOOLCHAIN_CHANNEL } from "./rust-guard.ts";
-import type { NoStdRustRealizationConfig } from "./rust-spec.ts";
+import {
+  renderRustType,
+  type RustFunctionSignature,
+  type RustType,
+} from "./rust-ir.ts";
+import {
+  formatSchemaIssueSummary,
+  type NoStdRustRealizationConfig,
+} from "./rust-spec.ts";
 import { prepareRustSyntax } from "./rust-syntax.ts";
 import {
   type ProbedToolchain,
   probeToolchain,
   toolchainPinIssues,
 } from "./rust-toolchain.ts";
+import { checkWasmAbi, formatWasmAbiFindings } from "./wasm-abi.ts";
 
 type Extra = Parameters<typeof rejected>[0]["extra"];
 type OptFiber = Fiber.Fiber<ProcResult> | "failed" | undefined;
@@ -292,6 +301,23 @@ const checkAudit = (
   return undefined;
 };
 
+const ownerCrates = (
+  p: PreparedCrateRealization,
+  ws: string,
+  ids: ReadonlyArray<string>
+) => [
+  ...new Map(
+    A.filterMap(ids, (id) => {
+      const o = p.pathById.get(id)?.owner;
+      if (!o || o.main) return R.failVoid;
+      return R.succeed([
+        o.ownerPackage,
+        { crateName: o.ownerPackage, crateDir: join(ws, o.ownerPath) },
+      ] as const);
+    })
+  ).values(),
+];
+
 const stageVec = (
   p: PreparedCrateRealization,
   t: ProbedToolchain,
@@ -321,22 +347,14 @@ const stageVec = (
       "\n"
     )
   );
-  const owners = [
-    ...new Map(
-      A.filterMap(p.validatedVectors, (v) => {
-        const o = p.pathById.get(v.fnName)?.owner;
-        if (!o || o.main) return R.failVoid;
-        return R.succeed([
-          o.ownerPackage,
-          { crateName: o.ownerPackage, crateDir: join(ws, o.ownerPath) },
-        ] as const);
-      })
-    ).values(),
-  ];
   const toml = vecHarnessCargoToml({
     crateName: p.req.crateManifest.crateName,
     crateDir,
-    ownerCrates: owners,
+    ownerCrates: ownerCrates(
+      p,
+      ws,
+      A.map(p.validatedVectors, (v) => v.fnName)
+    ),
   });
   const main = `fn main() {\n  let mut bad: Vec<String> = Vec::new();\n${A.join(body, "\n")}\n  if bad.is_empty() { println!("OK"); } else { println!("BAD\\t{}", bad.join(",")); }\n}\n`;
   const tm = join(dir, "Cargo.toml");
@@ -361,6 +379,101 @@ const stageVec = (
     )
   );
 };
+
+const passesByValue = (t: RustType) =>
+  t.kind === "scalar" && !S.endsWith("128")(t.scalar);
+
+const wasmExport = (
+  sig: RustFunctionSignature,
+  rustPath: string,
+  index: number
+) => {
+  const byValue = passesByValue(sig.returnType);
+  const returned = renderRustType(sig.returnType);
+  const params = A.map(sig.params, ({ type }, i) => {
+    const rendered = renderRustType(type);
+    return `a${String(i)}: ${passesByValue(type) ? rendered : `*const ${rendered}`}`;
+  });
+  const args = A.map(sig.params, ({ type }, i) =>
+    passesByValue(type) ? `a${String(i)}` : `a${String(i)}.read()`
+  );
+  const call = `${rustPath}(${A.join(args, ", ")})`;
+  const inputs = byValue ? params : [...params, `out: *mut ${returned}`];
+  return `#[unsafe(export_name = ${encJ(sig.rustPath)})]
+pub unsafe extern "C" fn export_${String(index)}(${A.join(inputs, ", ")})${byValue ? ` -> ${returned}` : ""} {
+  unsafe { ${byValue ? call : `out.write(${call})`} }
+}
+`;
+};
+
+const buildWasm = (
+  p: PreparedCrateRealization,
+  t: ProbedToolchain,
+  stage: string,
+  ws: string,
+  crateDir: string,
+  ch: string
+): E.Effect<R.Result<Uint8Array, string>> =>
+  E.gen(function* () {
+    const target = "wasm32-unknown-unknown";
+    const env = cargoEnv(stage, ch, "target-wasm");
+    const cargo = (args: ReadonlyArray<string>, manifest: string) =>
+      runProcSafe({
+        cmd: t.cargo,
+        args: [
+          ...args,
+          "--lib",
+          "--target",
+          target,
+          "--manifest-path",
+          manifest,
+        ],
+        cwd: stage,
+        env,
+      });
+    const checked = yield* cargo(["check"], join(crateDir, "Cargo.toml"));
+    if (checked.code !== 0) return R.fail(checked.stderr);
+    const dir = join(stage, "wasm_harness");
+    const manifest = join(dir, "Cargo.toml");
+    const toml = vecHarnessCargoToml({
+      crateName: p.req.crateManifest.crateName,
+      crateDir,
+      ownerCrates: ownerCrates(
+        p,
+        ws,
+        A.map(p.sigs, (s) => s.rustPath)
+      ),
+    });
+    const staged = yield* stageEphemeralFiles({
+      files: [
+        {
+          path: manifest,
+          data: `${toml}[lib]\nname = "wasm_harness"\ncrate-type = ["cdylib"]\n`,
+        },
+        {
+          path: join(dir, "src", "lib.rs"),
+          data: A.join(
+            A.map(p.sigs, (sig, i) =>
+              wasmExport(sig, p.pathById.get(sig.rustPath)?.rustPath ?? "", i)
+            ),
+            ""
+          ),
+        },
+      ],
+      concurrency: 2,
+    });
+    if (!staged) return R.fail("Failed to stage wasm32 harness");
+    const built = yield* cargo(["build", "--release"], manifest);
+    if (built.code !== 0) return R.fail(built.stderr);
+    return R.mapError(
+      R.try(() =>
+        readFileSync(
+          join(stage, "target-wasm", target, "release", "wasm_harness.wasm")
+        )
+      ),
+      () => "wasm32 build produced no readable artifact"
+    );
+  });
 
 const fileDigest = (file: string): string | undefined =>
   R.getOrUndefined(
@@ -465,7 +578,8 @@ const executeStaged = (
   p: PreparedCrateRealization,
   cfg: Omit<NoStdRustRealizationConfig, "workspaceRoot"> | undefined,
   workspaceRoot: string,
-  stage: string
+  stage: string,
+  wasmAbi: C.WasmAbiSpec | undefined
 ): E.Effect<CrateRustRealizationOutcome> =>
   E.scoped(
     E.gen(function* () {
@@ -573,22 +687,8 @@ const executeStaged = (
           coverage: p.coverage,
         });
       const wasmF =
-        p.req.checkWasm === true
-          ? yield* E.forkScoped(
-              runProcSafe({
-                cmd: t.cargo,
-                args: [
-                  "check",
-                  "--lib",
-                  "--target",
-                  "wasm32-unknown-unknown",
-                  "--manifest-path",
-                  crateToml,
-                ],
-                cwd: stage,
-                env: cargoEnv(stage, chW, "target-wasm"),
-              })
-            )
+        p.req.checkWasm === true || wasmAbi !== undefined
+          ? yield* E.forkScoped(buildWasm(p, t, stage, ws, crateDir, chW))
           : undefined;
       const aeR = yield* Fiber.join(aeF);
       if (aeR._tag === "Rejected") return aeR;
@@ -789,14 +889,21 @@ const executeStaged = (
       let wasmChecked = false;
       if (wasmF) {
         const wr = yield* Fiber.join(wasmF);
-        if (wr.code !== 0) {
-          const msg = `wasm32 check failed: ${S.trim(wr.stderr)}`;
+        if (R.isFailure(wr)) {
+          const msg = `wasm32 check failed: ${S.trim(wr.failure)}`;
           const d = codeDiag({ code: "CRATE_WASM_CHECK_FAILED", message: msg });
           return rej("wasm", msg, {
             ...base,
-            diagnostics: [d, ...clsDc(wr.stderr), ...p.deadCodeDiags],
+            diagnostics: [d, ...clsDc(wr.failure), ...p.deadCodeDiags],
           });
         }
+        const abi = checkWasmAbi({ bytes: wr.success, abi: wasmAbi });
+        if (!abi.accepted)
+          return rej(
+            "wasm",
+            `wasm32 ABI closure failed: ${formatWasmAbiFindings(abi)}`,
+            base
+          );
         wasmChecked = true;
       }
       return {
@@ -826,6 +933,7 @@ export const runCrateRustRealization = (i: {
   readonly workspaceRoot: string;
   readonly request: unknown;
   readonly config?: Omit<NoStdRustRealizationConfig, "workspaceRoot">;
+  readonly wasmAbi?: unknown;
 }): E.Effect<CrateRustRealizationOutcome> =>
   E.suspend(() => {
     const pinIssues = toolchainPinIssues(i.config?.expectedToolchainPins);
@@ -839,6 +947,17 @@ export const runCrateRustRealization = (i: {
         })
       );
     }
+    const wasmAbi =
+      i.wasmAbi === undefined
+        ? R.succeed(undefined)
+        : C.decodeWasmAbiSpec(i.wasmAbi);
+    if (R.isFailure(wasmAbi))
+      return E.succeed(
+        rej(
+          "wasm",
+          `Invalid WASM ABI contract: ${formatSchemaIssueSummary(wasmAbi.failure)}`
+        )
+      );
     const realize = E.suspend(() => {
       const prep = prepareCrateRealization({
         workspaceRoot: i.workspaceRoot,
@@ -846,7 +965,13 @@ export const runCrateRustRealization = (i: {
       });
       if (prep._tag === "Rejected") return E.succeed(prep);
       const stage = mkdtempSync(join(isolatedTempRoot(), "proofseam-crate-"));
-      return executeStaged(prep.data, i.config, i.workspaceRoot, stage).pipe(
+      return executeStaged(
+        prep.data,
+        i.config,
+        i.workspaceRoot,
+        stage,
+        wasmAbi.success
+      ).pipe(
         E.catchCause((c) => E.succeed(rej("validate", String(c)))),
         E.ensuring(
           E.sync(() =>

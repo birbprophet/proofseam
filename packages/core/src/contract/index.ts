@@ -538,3 +538,17 @@ export {
   ZeroMagicConstantVerdict,
   ZeroMagicConstantViolationCode,
 } from "./zero-magic-constant.ts";
+export {
+  decodeWasmAbiSpec,
+  WASM_ABI_SCHEMA_VERSION,
+  WasmAbiExport,
+  WasmAbiFinding,
+  WasmAbiImport,
+  WasmAbiSpec,
+  WasmAbiVerdict,
+  WasmAbiViolationCode,
+  WasmExternType,
+  wasmImportSymbol,
+  WasmReferenceType,
+  WasmValueType,
+} from "./wasm-abi.ts";
