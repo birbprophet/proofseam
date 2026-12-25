@@ -112,22 +112,25 @@ const real = fs.existsSync;
 fs.existsSync = (p) => !String(p).includes("tree-sitter-rust.wasm") && real(p);
 require("node:module").syncBuiltinESMExports();
 const probe = async () => {
-  const W = await import(workerData);
-  const run = (path, source) => W.runZeroMagicConstantGateJson(JSON.stringify({
-    schemaVersion: "zero-magic-constant/1", policy: { mathPaths: [path] }, files: [{ path, source }],
+  const W = await import(workerData.url);
+  return Promise.all(workerData.files.map(async (file) => {
+    const verdict = await W.runZeroMagicConstantGateJson(JSON.stringify({
+      schemaVersion: "zero-magic-constant/1", policy: { mathPaths: [file.path] }, files: [file],
+    }));
+    return [verdict.accepted, ...verdict.violations.map((v) => v.code)];
   }));
-  const rust = await run("m/a.rs", "fn f() {}");
-  const ts = await run("m/a.ts", "export const one = 1;");
-  return [rust.accepted, rust.violations[0].code, ts.accepted];
 };
 probe().then((x) => parentPort.postMessage(x), (e) => parentPort.postMessage(String(e)));
 `;
 
-const probeImport = () =>
+const probeImport = (files: ReadonlyArray<C.ZeroMagicConstantSource>) =>
   new Promise<unknown>((resolve, reject) => {
     const worker = new Worker(IMPORT_PROBE, {
       eval: true,
-      workerData: new URL("../../src/witness/index.ts", import.meta.url).href,
+      workerData: {
+        url: new URL("../../src/witness/index.ts", import.meta.url).href,
+        files,
+      },
     });
     worker.once("message", resolve);
     worker.once("error", reject);
@@ -135,12 +138,9 @@ const probeImport = () =>
 
 describe("@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT", () => {
   it.effect(
-    "imports without WASM, refuses Rust while unavailable, and recovers on demand",
+    "refuses Rust while unavailable and recovers on demand",
     () =>
       Effect.gen(function* () {
-        const imported = yield* Effect.promise(probeImport);
-        assert.deepStrictEqual(imported, [false, "analyzer-unavailable", true]);
-
         const clean = {
           path: RS_FILE,
           source: "pub fn f(x: u64) -> u64 { x }",
@@ -2375,6 +2375,41 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.isAbove(sawAccepted, 20);
         assert.isAbove(sawRejected, 100);
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "imports without WASM and keeps TypeScript available",
+    () =>
+      Effect.gen(function* () {
+        const sources = {
+          rs: "fn f() {}",
+          ts: "export const one = 1;",
+        } as const;
+        const languages = ["rs", "ts"] as const;
+        const verdict = yield* exhaustive({
+          axes: { first: languages, second: languages },
+          prop: ({ first, second }) =>
+            Effect.gen(function* () {
+              const order = [first, second];
+              const imported = yield* Effect.promise(() =>
+                probeImport(
+                  Arr.map(order, (language) => ({
+                    path: `m/a.${language}`,
+                    source: sources[language],
+                  }))
+                )
+              );
+              assert.deepStrictEqual(
+                imported,
+                Arr.map(order, (language) =>
+                  language === "rs" ? [false, "analyzer-unavailable"] : [true]
+                )
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     TIMEOUT
   );

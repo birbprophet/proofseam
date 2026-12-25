@@ -2,6 +2,7 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },
+  test: { pool: "threads", isolate: false },
   pack: {
     dts: true,
     entry: [
