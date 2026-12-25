@@ -2,7 +2,11 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { parseStrictJson } from "@proofseam/core/contract";
+import {
+  CoverageManifest,
+  MutationBreak,
+  parseStrictJson,
+} from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
@@ -13,6 +17,10 @@ const SPECS_PATH = "specs.json";
 const MAIN_REF = "refs/remotes/origin/main";
 const REF_MISSING = 2;
 
+const LOCAL_GIT_ENV =
+  /^GIT_(?:CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)|DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|GRAFT_FILE|SHALLOW_FILE|NAMESPACE)$/u;
+
+const RepoFile = MutationBreak.fields.file;
 const Break = S.Struct({
   file: S.String,
   find: S.String,
@@ -21,28 +29,52 @@ const Break = S.Struct({
 });
 type Break = typeof Break.Type;
 type Suites = Readonly<Record<string, ReadonlyArray<Break>>>;
-const decodeSpecs = S.decodeUnknownResult(
-  S.Struct({
-    mbt: S.Record(S.String, S.Struct({ breaks: S.Array(S.Unknown) })),
-  })
-);
-const decodeBreaks = S.decodeUnknownResult(S.Array(Break), {
-  onExcessProperty: "error",
+const Positive = S.Int.check(S.isGreaterThanOrEqualTo(1));
+const Suite = S.Struct({
+  covers: S.NonEmptyArray(RepoFile),
+  breaks: S.NonEmptyArray(Break),
+  tests: S.optionalKey(S.NonEmptyArray(S.NonEmptyString)),
+  generated: S.optionalKey(S.NonEmptyArray(S.NonEmptyString)),
+  config: S.optionalKey(RepoFile),
+  kind: S.optionalKey(S.Literals(["every", "z3"])),
+  samples: S.optionalKey(Positive),
+  timeoutSeconds: S.optionalKey(Positive),
 });
+const Section = S.Record(RepoFile, Suite);
+const decodeManifest = S.decodeUnknownResult(
+  S.Struct({
+    ...CoverageManifest.fields,
+    mbt: Section,
+    proofs: S.optionalKey(Section),
+    security: S.optionalKey(Section),
+  }),
+  { onExcessProperty: "error" }
+);
+
+const decodeText = (bytes: Buffer): Result.Result<string, string> =>
+  Result.try({
+    try: () =>
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    catch: () => "the text is not valid UTF-8",
+  });
 
 const parseSuites = (input: {
-  readonly text: string;
+  readonly bytes: Buffer;
   readonly origin: string;
 }): Result.Result<Suites, string> =>
-  parseStrictJson(input.text).pipe(
-    Result.flatMap(decodeSpecs),
-    Result.mapError(({ message }) => message),
-    Result.flatMap(({ mbt }) =>
-      Result.all(
-        R.map(mbt, ({ breaks }, suite) =>
-          Result.mapError(
-            decodeBreaks(breaks),
-            ({ message }) => `${suite} breaks: ${message}`
+  decodeText(input.bytes).pipe(
+    Result.flatMap((text) =>
+      parseStrictJson(text).pipe(
+        Result.flatMap(decodeManifest),
+        Result.mapError(({ message }) => message)
+      )
+    ),
+    Result.map(({ mbt, proofs = {}, security = {} }) =>
+      R.fromEntries(
+        Arr.flatMap(R.toEntries({ mbt, proofs, security }), ([name, section]) =>
+          Arr.map(
+            R.toEntries(section),
+            ([suite, { breaks }]) => [`${name} ${suite}`, breaks] as const
           )
         )
       )
@@ -155,13 +187,17 @@ const runGit = (root: string, args: ReadonlyArray<string>) =>
   spawnSync(
     "git",
     ["--no-replace-objects", "--git-dir", join(root, ".git"), ...args],
-    { cwd: root, encoding: "utf8", maxBuffer: 67_108_864 }
+    {
+      cwd: root,
+      env: R.filter(process.env, (_, name) => !LOCAL_GIT_ENV.test(name)),
+      maxBuffer: 67_108_864,
+    }
   );
 
 const git = (
   root: string,
   args: ReadonlyArray<string>
-): Result.Result<string, string> => {
+): Result.Result<Buffer, string> => {
   const run = runGit(root, args);
   return run.status === 0
     ? Result.succeed(run.stdout)
@@ -170,12 +206,17 @@ const git = (
       );
 };
 
+const gitLine = (
+  root: string,
+  args: ReadonlyArray<string>
+): Result.Result<string, string> =>
+  Result.map(git(root, args), (bytes) => Str.trim(bytes.toString("utf8")));
+
 const baseRefs = (input: {
   readonly root: string;
-  readonly before: string | undefined;
+  readonly configured: ReadonlyArray<string>;
 }): Result.Result<ReadonlyArray<string>, string> => {
-  const { root, before } = input;
-  const configured = before === undefined ? [] : [before];
+  const { root, configured } = input;
   const dotGit = lstatSync(join(root, ".git"), { throwIfNoEntry: false });
   if (dotGit === undefined) return Result.succeed(configured);
   const { status, stderr } = runGit(root, ["show-ref", "--exists", MAIN_REF]);
@@ -192,19 +233,16 @@ const baseCommits = (input: {
   Result.gen(function* () {
     const { root, refs } = input;
     if (refs.length === 0) return [];
-    const head = Str.trim(yield* git(root, ["rev-parse", "--verify", "HEAD"]));
-    const merged = Arr.map(
-      yield* Result.all(
-        Arr.map(refs, (ref) =>
-          git(root, ["merge-base", "--end-of-options", ref, "HEAD"])
-        )
-      ),
-      Str.trim
+    const head = yield* gitLine(root, ["rev-parse", "--verify", "HEAD"]);
+    const merged = yield* Result.all(
+      Arr.map(refs, (ref) =>
+        gitLine(root, ["merge-base", "--end-of-options", ref, "HEAD"])
+      )
     );
     if (Arr.some(merged, (commit) => commit !== head))
       return Arr.dedupe(merged);
     const [header] = Str.split("\n\n")(
-      yield* git(root, ["cat-file", "commit", head])
+      yield* gitLine(root, ["cat-file", "commit", head])
     );
     const parent = /^parent ([0-9a-f]+)$/mu.exec(header)?.[1];
     return parent === undefined ? [head] : [head, parent];
@@ -213,33 +251,67 @@ const baseCommits = (input: {
 const specsAt = (
   root: string,
   commit: string
-): Result.Result<string | undefined, string> =>
+): Result.Result<Buffer | undefined, string> =>
   Result.flatMap(
-    git(root, ["ls-tree", "--name-only", commit, "--", SPECS_PATH]),
+    gitLine(root, ["ls-tree", "--name-only", commit, "--", SPECS_PATH]),
     (listed) =>
       listed === ""
         ? Result.succeed(undefined)
         : git(root, ["cat-file", "blob", `${commit}:${SPECS_PATH}`])
   );
 
+const Event = S.fromJsonString(
+  S.Struct({
+    pull_request: S.optionalKey(
+      S.Struct({ base: S.Struct({ sha: S.NonEmptyString }) })
+    ),
+    before: S.optionalKey(S.String),
+  })
+);
+const decodeEvent = S.decodeUnknownResult(Event);
+
+export const configuredRefs = (input: {
+  readonly base: string | undefined;
+  readonly eventPath: string | undefined;
+}): Result.Result<ReadonlyArray<string>, string> => {
+  const { base = "", eventPath = "" } = input;
+  if (eventPath === "")
+    return Result.succeed(Arr.filter([base], Str.isNonEmpty));
+  return Result.try({
+    try: () => readFileSync(eventPath, "utf8"),
+    catch: () => "the file is missing or unreadable",
+  }).pipe(
+    Result.flatMap((text) =>
+      Result.mapError(decodeEvent(text), ({ message }) => message)
+    ),
+    Result.mapBoth({
+      onSuccess: ({ pull_request, before = "" }) =>
+        Arr.dedupe(
+          Arr.filter([base, pull_request?.base.sha ?? before], Str.isNonEmpty)
+        ),
+      onFailure: (problem) => `cannot read GITHUB_EVENT_PATH: ${problem}`,
+    })
+  );
+};
+
 export const checkSpecs = (input: {
   readonly root: string;
-  readonly before: string | undefined;
+  readonly configured: ReadonlyArray<string>;
 }): Result.Result<string, ReadonlyArray<string>> =>
   Result.gen(function* () {
     const { root } = input;
-    const text = (yield* Result.mapError(
+    const bytes = yield* Result.mapError(
       readTarget({ root, file: SPECS_PATH }),
       (problem) => `${SPECS_PATH}: ${problem}`
-    )).toString("utf8");
-    const suites = yield* parseSuites({ text, origin: "in the working tree" });
+    );
+    const suites = yield* parseSuites({ bytes, origin: "in the working tree" });
     const commits = yield* baseCommits({ root, refs: yield* baseRefs(input) });
     const problems = [...auditAnchors({ root, suites })];
     for (const commit of commits) {
-      const baseText = yield* specsAt(root, commit);
-      if (baseText === undefined || baseText === text) continue;
+      const baseBytes = yield* specsAt(root, commit);
+      if (baseBytes === undefined || baseBytes.equals(bytes)) continue;
       const base = yield* parseSuites({
-        text: baseText,
+        bytes: baseBytes,
         origin: `at ${commit}`,
       });
       problems.push(...auditBaseline({ suites, base, commit }));
