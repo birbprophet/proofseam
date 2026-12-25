@@ -1,5 +1,6 @@
 use alloc::vec::Vec;
 
+use super::conv::NATIVE_BUDGET;
 use super::fail::{Fail, Res};
 use super::state::{Core, Kind, Mode, Native, Side, Word};
 use super::term::{Node, TermId};
@@ -10,6 +11,7 @@ use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
 
 const LARGE: usize = 64;
+const MOST_RETREATS: u32 = 4;
 
 fn multiplied(a: &Nat, b: &Nat) -> Nat {
     if a.as_limbs().len() <= 1 && b.as_limbs().len() <= 1 {
@@ -99,6 +101,20 @@ impl Core {
     }
 
     pub(super) fn native_step(&mut self, native: Native, base: usize) -> Res<Option<Val>> {
+        if self.retreats >= MOST_RETREATS {
+            return self.native_result(native, base);
+        }
+        let retreats = core::mem::replace(&mut self.retreats, MOST_RETREATS);
+        let result = self.attempt(u64::MAX, |core| core.native_result(native, base));
+        self.retreats = retreats;
+        let result = result?;
+        if result.is_none() {
+            self.retreats = retreats.saturating_add(1);
+        }
+        Ok(result.flatten())
+    }
+
+    fn native_result(&mut self, native: Native, base: usize) -> Res<Option<Val>> {
         let end = self.args.len();
         let left = self.arg(base, end, 0).ok_or(Fail::Invalid)?;
         let right = self.arg(base, end, 1).ok_or(Fail::Invalid)?;
@@ -290,6 +306,32 @@ impl Core {
             core.spread(at);
             core.native_step(native, base)
         })
+    }
+
+    pub(super) fn outgrows(&mut self, at: Val, kind: Kind, other: Val) -> Res<bool> {
+        let Kind::Definition {
+            native: Some(Native::Pow),
+            ..
+        } = kind
+        else {
+            return Ok(false);
+        };
+        let Some(bits) = self.nat_literal(other).map(Nat::bit_len) else {
+            return Ok(false);
+        };
+        let (Cell::App(inner, exponent), 0) = (self.heap.cell(at), self.heap.level(at)) else {
+            return Ok(false);
+        };
+        let Cell::App(_, radix) = self.heap.cell(inner) else {
+            return Ok(false);
+        };
+        let bits = Nat::from_u64(u64::try_from(bits).unwrap_or(u64::MAX));
+        let outgrown = self.attempt(NATIVE_BUDGET, |core| {
+            let (radix, exponent) = (core.eval_nat(radix)?, core.eval_nat(exponent)?);
+            Ok(radix.is_some_and(|radix| radix.bit_len() >= 2)
+                && exponent.is_some_and(|exponent| exponent >= bits))
+        })?;
+        Ok(outgrown == Some(true))
     }
 
     pub(super) fn literal_form(&mut self, cell: Cell) -> Res<Val> {

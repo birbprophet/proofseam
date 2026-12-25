@@ -1,6 +1,6 @@
 use super::fail::{Fail, Res};
 use super::recall::Key;
-use super::state::Core;
+use super::state::{Core, Side};
 use super::table::{index, pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
@@ -271,6 +271,10 @@ impl Core {
         match self.heap.cell(at) {
             Cell::Pi { .. } | Cell::Lam { .. } => self.body_with(at, value),
             Cell::PiOf(lambda) => {
+                let known = self.caches.get(Side::Body, lambda);
+                if known != Val::NONE {
+                    return Ok(known);
+                }
                 let body = self.codomain(lambda, value)?;
                 self.infer(body)
             }

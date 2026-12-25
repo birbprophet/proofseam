@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use super::fail::{Fail, Res};
+use super::fail::{Code, Fail, Res};
 use super::state::{Core, Kind, Mode, Proof, Side, Traits, Word};
 use super::table::{index, pair};
 use super::tally::{Event, hit};
@@ -19,11 +19,15 @@ struct Look {
 
 const ALIGN_BUDGET: u64 = 1 << 12;
 const SAME_BUDGET: u64 = 1 << 20;
+const HEAVY_STEPS: u64 = ALIGN_BUDGET >> 1;
+const REFUTED: u64 = 0;
+const HEAVY: u64 = 1;
 const LEAST_BUDGET: u64 = 1 << 8;
 const MOST_WASTED: u64 = 1 << 23;
-const NATIVE_BUDGET: u64 = 1 << 16;
+pub(super) const NATIVE_BUDGET: u64 = 1 << 16;
 const SUM_BUDGET: u64 = 1 << 12;
 const SUM_UNFOLDS: u32 = 4;
+const RETURN_UNFOLDS: u32 = 4;
 
 const NAMELESS: NameId = NameId(u32::MAX);
 
@@ -59,7 +63,15 @@ impl Core {
             hit(Event::ConvCached);
             return Ok(known != 0);
         }
-        let equal = self.nested(|core, _| core.compare(a, b))?;
+        let start = self.steps;
+        let result = self.nested(|core, _| core.compare(a, b));
+        if result == Err(Code::BUDGET) && self.steps.saturating_sub(start) >= HEAVY_STEPS {
+            let probed = failed_key(a, b);
+            if self.caches.conv.get(probed).is_none() {
+                self.caches.conv.set(probed, HEAVY);
+            }
+        }
+        let equal = result?;
         self.caches.conv.set(key, u64::from(equal));
         Ok(equal)
     }
@@ -209,6 +221,9 @@ impl Core {
     }
 
     fn aligned(&mut self, a: Val, b: Val) -> Res<bool> {
+        if self.caches.conv.get(failed_key(a, b)).is_some() {
+            return Ok(false);
+        }
         let (first, second) = (self.heap.head(a), self.heap.head(b));
         let result = match (self.heap.cell(first), self.heap.cell(second)) {
             (
@@ -350,6 +365,34 @@ impl Core {
         Ok((result, self.look(result)?))
     }
 
+    fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
+        let reached = self.attempt(ALIGN_BUDGET, |core| {
+            let mut rest = at;
+            loop {
+                core.tick()?;
+                let Cell::App(f, arg) = core.heap.cell(rest) else {
+                    return Ok(false);
+                };
+                if arg == goal {
+                    break;
+                }
+                rest = f;
+            }
+            let (mut next, mut look) = (at, *look);
+            for _ in 0..RETURN_UNFOLDS {
+                if core.rank(&look).is_none() {
+                    break;
+                }
+                (next, look) = core.unfold(next, &look)?;
+                if next == goal {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })?;
+        Ok(reached == Some(true))
+    }
+
     const fn compares_first(look: &Look) -> bool {
         matches!(look.kind, Kind::Definition { method, .. } if method != 0)
     }
@@ -398,7 +441,11 @@ impl Core {
                 }
                 match self.attempt(NATIVE_BUDGET, |core| core.native_try(at, look.kind))? {
                     Some(Some(value)) => return self.conv(value, other).map(Step::Decided),
-                    Some(None) => {}
+                    Some(None) => {
+                        if self.outgrows(at, look.kind, other)? {
+                            return Ok(Step::Decided(false));
+                        }
+                    }
                     None => *heavy = true,
                 }
             }
@@ -420,9 +467,9 @@ impl Core {
             } else {
                 if self.is(left.name, Word::Add)
                     && left.name == right.name
-                    && self.same_sum(a, b)?
+                    && let Some(result) = self.same_sum(a, b)?
                 {
-                    return Ok(Step::Decided(true));
+                    return Ok(Step::Decided(result));
                 }
                 if first == second
                     && left.name == right.name
@@ -433,6 +480,12 @@ impl Core {
                 }
                 let (old, other) = (a, b);
                 let lone = first.is_none() || second.is_none();
+                if !lone
+                    && ((first < second && self.returns(a, &left, b)?)
+                        || (second < first && self.returns(b, &right, a)?))
+                {
+                    return Ok(Step::Decided(true));
+                }
                 let turns = if heavy.0 != heavy.1 && !lone {
                     (heavy.1, heavy.0)
                 } else {
@@ -471,19 +524,22 @@ impl Core {
         }
     }
 
-    fn same_sum(&mut self, a: Val, b: Val) -> Res<bool> {
+    fn same_sum(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
         if !self.certified(Word::Add) {
-            return Ok(false);
+            return Ok(None);
         }
         let equal = self.attempt(SUM_BUDGET, |core| {
             let (left, first) = core.addends(a)?;
             let (right, second) = core.addends(b)?;
-            if first != second || first.is_zero() {
-                return Ok(false);
+            if first != second {
+                return Ok((left == right).then_some(false));
             }
-            core.conv(left, right)
+            if first.is_zero() {
+                return Ok(None);
+            }
+            Ok(core.conv(left, right)?.then_some(true))
         })?;
-        Ok(equal == Some(true))
+        Ok(equal.flatten())
     }
 
     fn addends(&mut self, at: Val) -> Res<(Val, Nat)> {
@@ -524,18 +580,16 @@ impl Core {
             return Ok(false);
         }
         let failed = failed_key(a, b);
-        if self.caches.conv.get(failed) == Some(0) {
+        if self.caches.conv.get(failed) == Some(REFUTED) {
             return Ok(false);
         }
         hit(Event::SameHead);
-        let equal = self.shortcut(SAME_BUDGET, |core| {
-            core.nested(|core, _| core.spines(a, b, left.name))
-        })?;
+        let equal = self.shortcut(SAME_BUDGET, |core| core.spines(a, b, left.name))?;
         if equal != Some(true) {
             hit(Event::SameHeadFailed);
         }
         if equal == Some(false) {
-            self.caches.conv.set(failed, 0);
+            self.caches.conv.set(failed, REFUTED);
         }
         Ok(equal == Some(true))
     }

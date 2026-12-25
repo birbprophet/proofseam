@@ -377,6 +377,53 @@ fn reads_from_file_path() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn a_refused_pipe_keeps_its_refusal_and_never_waits_for_a_second_writer() -> Result<(), String> {
+    let failed = |err: std::io::Error| err.to_string();
+    let dir = std::env::temp_dir().join(format!("proofseam-kcheck-pipe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(failed)?;
+    let stream = [
+        meta_line("3.1.0"),
+        String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"assumed\"}}"),
+        String::from("{\"in\":2,\"str\":{\"pre\":0,\"str\":\"claim\"}}"),
+        String::from("{\"ie\":0,\"sort\":0}"),
+        String::from("{\"axiom\":{\"name\":1,\"levelParams\":[],\"type\":0,\"isUnsafe\":false}}"),
+        String::from(
+            "{\"thm\":{\"all\":[2],\"levelParams\":[],\"name\":2,\"type\":0,\"value\":0}}",
+        ),
+    ]
+    .join("\n");
+    let (file, pipe) = (dir.join("file.ndjson"), dir.join("pipe.ndjson"));
+    std::fs::write(&file, &stream).map_err(failed)?;
+    let explained = run_cli(&[&file.to_string_lossy()], "")?;
+    assert_eq!(explained.status.code(), Some(1));
+    let made = Command::new("mkfifo").arg(&pipe).status().map_err(failed)?;
+    assert!(made.success());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_proofseam-kcheck"))
+        .arg(&pipe)
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    std::fs::write(&pipe, &stream).map_err(failed)?;
+    let mut code = None;
+    for _ in 0..600 {
+        code = child.try_wait().map_err(failed)?;
+        if code.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if code.is_none() {
+        child.kill().map_err(failed)?;
+    }
+    let output = child.wait_with_output().map_err(failed)?;
+    std::fs::remove_dir_all(&dir).map_err(failed)?;
+    assert_eq!(code.and_then(|status| status.code()), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("disallowed axiom: assumed"));
+    Ok(())
+}
+
 const SCALING: &str = include_str!("scaling.ndjson");
 const SHIFT_RIGHT: &str = include_str!("shift-right.ndjson");
 const FAMILIES: &str = include_str!("families.ndjson");

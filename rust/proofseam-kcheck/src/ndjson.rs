@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::fmt;
-use std::io::BufRead;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 
 use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{
@@ -13,7 +14,7 @@ use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
 use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
 use proofseam_kcheck_core::nbe::{Binding, Entry, Records, Switches};
-use proofseam_kcheck_core::policy::AxiomPolicy;
+use proofseam_kcheck_core::policy::{AxiomPolicy, PolicyError};
 
 use crate::json::{
     Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, binder, parse_json,
@@ -31,14 +32,18 @@ const EXPR_LIMIT: &str = "expression limit exceeded";
 const LEVEL_LIMIT: &str = "universe level limit exceeded";
 const ID_LIMIT: &str = "external id limit exceeded";
 const DECL_LIMIT: &str = "declaration limit exceeded";
+pub const READ_BUFFER: usize = 1 << 18;
 const NAME_BYTES: usize = 24;
+const MAX_EXPLAINED: usize = 4;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CheckErrorKind {
     Parse,
+    Exporter,
     TypeCheck,
-    Policy,
+    Limit,
+    Policy(String),
     Duplicate,
     Io,
 }
@@ -67,11 +72,13 @@ impl CheckError {
         }
     }
 
-    fn policy(line: usize, message: impl Into<String>) -> Self {
+    fn policy(line: usize, err: PolicyError) -> Self {
+        let message = err.to_string();
+        let PolicyError::DisallowedAxiom { name } = err;
         Self {
-            kind: CheckErrorKind::Policy,
+            kind: CheckErrorKind::Policy(name),
             line,
-            message: message.into(),
+            message,
         }
     }
 
@@ -168,6 +175,7 @@ struct StreamState<S> {
     free_ids: u32,
     literal_steps: u64,
     parse_only: bool,
+    any_exporter: bool,
     payload: Cell<usize>,
     max_payload: usize,
     format_version: Option<&'static str>,
@@ -193,6 +201,7 @@ impl<S: Store> StreamState<S> {
             free_ids: max_export,
             literal_steps: limits.max_steps,
             parse_only,
+            any_exporter: false,
             payload: Cell::new(0),
             max_payload: payload_limit(limits.max_nodes),
             format_version: None,
@@ -240,11 +249,12 @@ impl<S: Store> StreamState<S> {
         let exporter = req_obj(meta, "exporter", line_no)?;
         expect_fields(exporter, 2, "exporter", line_no)?;
         let exporter_name = req_str(exporter, "name", line_no)?;
-        if exporter_name != "lean4export" {
-            return Err(CheckError::parse(
-                line_no,
-                format!("unsupported exporter: {exporter_name}"),
-            ));
+        if exporter_name != "lean4export" && !self.any_exporter {
+            return Err(CheckError {
+                kind: CheckErrorKind::Exporter,
+                line: line_no,
+                message: format!("unsupported exporter: {exporter_name}"),
+            });
         }
         let _ = req_str(exporter, "version", line_no)?;
         let format = req_obj(meta, "format", line_no)?;
@@ -1416,17 +1426,23 @@ fn number_name_into<'a>(buf: &'a mut String, prefix: &str, mut part: u64) -> &'a
 
 fn map_kernel_err(line_no: usize, err: KernelError) -> CheckError {
     match err {
-        KernelError::Policy(err) => CheckError::policy(line_no, err.to_string()),
+        KernelError::Policy(err) => CheckError::policy(line_no, err),
         KernelError::Env(err) => map_env_err(line_no, err),
+        KernelError::StepLimitExceeded
+        | KernelError::DepthLimitExceeded
+        | KernelError::ArenaExhausted
+        | KernelError::NatLimitExceeded => CheckError {
+            kind: CheckErrorKind::Limit,
+            line: line_no,
+            message: err.to_string(),
+        },
         other => CheckError::type_check(line_no, other.to_string()),
     }
 }
 
 fn map_env_err(line_no: usize, err: EnvError) -> CheckError {
     match err {
-        EnvError::PolicyViolation(policy_err) => {
-            CheckError::policy(line_no, policy_err.to_string())
-        }
+        EnvError::PolicyViolation(policy_err) => CheckError::policy(line_no, policy_err),
         EnvError::DuplicateDeclaration { .. } | EnvError::DuplicateLevelParam { .. } => {
             CheckError::duplicate(line_no, err.to_string())
         }
@@ -1447,6 +1463,61 @@ pub fn check_ndjson_stream<R: BufRead>(
     let mut state = StreamState::new(store, policy, limits, max_export, parse_only);
     read_stream(&mut reader, &mut state)?;
     state.finish()
+}
+
+pub fn check_ndjson_file(
+    mut file: &File,
+    policy: AxiomPolicy,
+    limits: Limits,
+    max_export: u32,
+    parse_only: bool,
+) -> Result<StreamSummary, CheckError> {
+    let replayable = !parse_only
+        && file.metadata().is_ok_and(|found| found.is_file())
+        && file.stream_position().is_ok_and(|at| at == 0);
+    let read = || BufReader::with_capacity(READ_BUFFER, file);
+    let result = check_ndjson_stream(read(), policy.clone(), limits, max_export, parse_only);
+    match result {
+        Err(refusal) if replayable => {
+            Err(explain_refusal(refusal, policy, limits, max_export, || {
+                let mut source = file;
+                source.seek(SeekFrom::Start(0)).ok()?;
+                Some(read())
+            }))
+        }
+        other => other,
+    }
+}
+
+fn explain_refusal<R: BufRead>(
+    refusal: CheckError,
+    policy: AxiomPolicy,
+    limits: Limits,
+    max_export: u32,
+    mut replay: impl FnMut() -> Option<R>,
+) -> CheckError {
+    let mut policy = policy;
+    let mut found = refusal.clone();
+    let mut any_exporter = false;
+    for _ in 0..MAX_EXPLAINED {
+        match found.kind {
+            CheckErrorKind::Exporter => any_exporter = true,
+            CheckErrorKind::Policy(name) => policy = policy.with_allowed(&name),
+            CheckErrorKind::TypeCheck | CheckErrorKind::Duplicate => return found,
+            _ => return refusal,
+        }
+        let Some(mut reader) = replay() else {
+            return refusal;
+        };
+        let store = Shared::new(limits, max_export, Switches::ALL);
+        let mut state = StreamState::new(store, policy.clone(), limits, max_export, false);
+        state.any_exporter = any_exporter;
+        let Err(next) = read_stream(&mut reader, &mut state) else {
+            return refusal;
+        };
+        found = next;
+    }
+    refusal
 }
 
 fn read_stream<R: BufRead>(
@@ -1530,7 +1601,7 @@ fn handle_bytes<'a>(
     buffers: &mut JsonBuffers<'a>,
 ) -> Result<(), CheckError> {
     let line = std::str::from_utf8(bytes)
-        .map_err(|_| CheckError::io(line_no, "stream did not contain valid UTF-8"))?
+        .map_err(|_| CheckError::parse(line_no, "stream did not contain valid UTF-8"))?
         .trim_matches(is_json_whitespace);
     if line.is_empty() {
         return Ok(());
@@ -1737,6 +1808,9 @@ mod differential;
 mod model;
 
 #[cfg(test)]
+mod refusal;
+
+#[cfg(test)]
 mod tree;
 
 #[cfg(test)]
@@ -1800,7 +1874,7 @@ mod tests {
         assert!(matches!(
             result,
             Err(CheckError {
-                kind: CheckErrorKind::Io,
+                kind: CheckErrorKind::Parse,
                 line: 2,
                 ..
             })

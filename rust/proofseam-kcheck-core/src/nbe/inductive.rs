@@ -108,6 +108,17 @@ impl Shape {
     }
 }
 
+fn same_mutual_flags(first: Traits, own: Traits) -> Res<()> {
+    for (one, reason) in [
+        (Traits::IMPREDICATIVE, Reason::IncorrectImpredicativityFlag),
+        (Traits::K, Reason::IncorrectKLikeFlag),
+        (Traits::LARGE, Reason::IncorrectLargeEliminationFlag),
+    ] {
+        require(first.has(one) == own.has(one), reason)?;
+    }
+    Ok(())
+}
+
 const fn declared(flags: InductiveFlags) -> Traits {
     match flags {
         InductiveFlags::V310 => Traits(0),
@@ -867,13 +878,7 @@ impl Family<'_> {
                 Reason::IncorrectLargeEliminationFlag,
             )?;
             let traits = declared(decl.flags);
-            let known = *shared.get_or_insert(traits);
-            require(
-                [Traits::LARGE, Traits::IMPREDICATIVE, Traits::K]
-                    .into_iter()
-                    .all(|one| known.has(one) == traits.has(one)),
-                Reason::InconsistentMutualFlags,
-            )?;
+            same_mutual_flags(*shared.get_or_insert(traits), traits)?;
         }
         let traits = shared.ok_or(Fail::Invalid)?;
         for member in self.members.iter().skip(self.block.types.len()) {

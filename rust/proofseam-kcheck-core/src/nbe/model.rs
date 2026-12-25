@@ -20,6 +20,7 @@ use crate::env::{
 use crate::expr::{ExportNode, ExprId};
 use crate::level::{Level as Known, LevelId, NameId};
 use crate::limits::Limits;
+use crate::nat::Nat;
 use crate::policy::AxiomPolicy;
 use script::{
     LIMITS, Level, Made, Random, Script, Session, Setup, Shape, Verdict, current, expand, header,
@@ -1000,7 +1001,11 @@ fn chain(length: usize) -> Made<Script> {
         }
         ends.push(script.shape(Shape::App(p?, chain))?);
     }
-    let &[from, to] = ends.as_slice() else {
+    implication(script, &ends)
+}
+
+fn implication(mut script: Script, ends: &[u32]) -> Made<Script> {
+    let &[from, to] = ends else {
         return Err("two ends".into());
     };
     let ty = script.shape(Shape::Pi(from, to))?;
@@ -1036,6 +1041,289 @@ fn chains_that_differ_in_ignored_arguments_are_compared_in_bounded_steps() -> Ma
         let thread = std::thread::Builder::new().stack_size(1 << 30).spawn(work);
         let found = thread.map_err(|err| format!("{err}"))?.join();
         assert!(matches!(found, Ok(Ok(()))), "{length} {found:?}");
+    }
+    Ok(())
+}
+
+fn trees(height: usize, length: usize, end: &str) -> Made<Script> {
+    let mut text = String::from(
+        "(axiom N () Type) (axiom O () N) (axiom left () (-> N N)) (axiom right () (-> N N))
+        (axiom R () Type) (axiom leaf () (-> N R)) (axiom node () (-> R R R)) (axiom P () (-> R Prop))
+        (def same () N O) (def other () N (right O)) (def grow0 () (-> N R) (\\ (p N) (leaf p)))",
+    );
+    for (at, next) in (0..height).zip(1_usize..) {
+        write!(
+            text,
+            "(def grow{next} () (-> N R) (\\ (p N) (node (grow{at} (left p)) (grow{at} (right p)))))"
+        )
+        .map_err(|err| format!("{err}"))?;
+    }
+    let mut script = Script::parse(&text)?;
+    let grow = format!("grow{height}");
+    let mut ends = Vec::new();
+    for end in ["O", end] {
+        let [step, start, grow, holds] = ["left", end, &grow, "P"]
+            .map(|name| script.shape(Shape::Const(name.into(), Vec::new())));
+        let (step, mut chain) = (step?, start?);
+        for _ in 0..length {
+            chain = script.shape(Shape::App(step, chain))?;
+        }
+        let tree = script.shape(Shape::App(grow?, chain))?;
+        ends.push(script.shape(Shape::App(holds?, tree))?);
+    }
+    implication(script, &ends)
+}
+
+#[test]
+fn long_equal_arguments_are_found_before_a_tree_is_unfolded() -> Made<()> {
+    let setup = Setup {
+        limits: Limits {
+            max_steps: 1 << 20,
+            max_depth: 1 << 15,
+            ..LIMITS
+        },
+        ..Setup::PLAIN
+    };
+    for (height, length) in [(0, 3), (3, 40), (12, 600), (12, 5_000)] {
+        for (end, wanted) in [("same", Verdict::Accept), ("other", Verdict::Reject)] {
+            let script = trees(height, length, end)?;
+            let work = move || verdict(&script, setup);
+            let thread = std::thread::Builder::new().stack_size(1 << 30).spawn(work);
+            let found = thread.map_err(|err| format!("{err}"))?.join();
+            let found = found.map_err(|_| "the checker panicked")?;
+            assert_eq!(found, wanted, "{height} {length} {end}");
+        }
+    }
+    Ok(())
+}
+
+fn aliases(length: usize, count: usize) -> Made<Script> {
+    let spine = " O".repeat(length);
+    let mut text = format!(
+        "(axiom N () Type) (axiom O () N) (axiom R () Type) (axiom P () (-> R Prop))
+        (axiom wide () (->{} R)) (def low () (->{} R) wide) (axiom end () R) (def high0 () R end)",
+        " N".repeat(length),
+        " N".repeat(length)
+    );
+    for (at, next) in (0..count).zip(1_usize..) {
+        write!(text, "(def high{next} () R high{at})").map_err(|err| format!("{err}"))?;
+    }
+    write!(
+        text,
+        "(thm t () (-> (P (low{spine})) (P high{count})) (\\ (h (P (low{spine}))) h))"
+    )
+    .map_err(|err| format!("{err}"))?;
+    Script::parse(&text)
+}
+
+#[test]
+fn every_argument_inspected_while_aliases_unfold_is_paid_for() -> Made<()> {
+    for (length, count) in [(250, 100), (300, 200)] {
+        let script = aliases(length, count)?;
+        let inspected = u64::try_from(length * count).map_err(|err| format!("{err}"))?;
+        for (max_steps, wanted) in [
+            (inspected, Verdict::Limit),
+            (inspected * 3, Verdict::Reject),
+        ] {
+            let limits = Limits {
+                max_steps,
+                ..LIMITS
+            };
+            let setup = Setup {
+                limits,
+                ..Setup::PLAIN
+            };
+            assert_eq!(verdict(&script, setup), wanted, "{length} {count}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn falling_back_to_unfolding_is_capped_until_the_next_declaration() -> Made<()> {
+    let mut script = library(STYLES[0])?;
+    script.read(DOUBLING)?;
+    let mut session = opened(&script)?;
+    let names = ["Nat.add", "twice"].map(|name| session.own.store.intern_name(name));
+    let [Some(add), Some(twice)] = names else {
+        return Err("no names".into());
+    };
+    let mut result = Ok(());
+    let work = |core: &mut Core| {
+        result = (|| {
+            for _ in 0..2 {
+                super::decl::begin(core);
+                core.reset();
+                assert_eq!(core.retreats, 0);
+                let [add, twice] =
+                    [add, twice].map(|name| core.heap.make(Cell::Const { name, levels: 0 }));
+                let (add, twice) = (add?, twice?);
+                let mut deep = twice;
+                for value in [10, 0] {
+                    let value = core.nat_value(Nat::from_u64(value))?;
+                    deep = core.heap.app(deep, value)?;
+                }
+                let partial = core.heap.app(add, deep)?;
+                let mut failed = false;
+                for extra in 1..=8_u64 {
+                    let before = core.retreats;
+                    let extra = core.nat_value(Nat::from_u64(extra))?;
+                    let sum = core.heap.app(partial, extra)?;
+                    let found = core.whnf(sum, Mode::Full);
+                    assert!(core.retreats <= 4);
+                    if before == 4 {
+                        assert_eq!(found, Err(Code::DEPTH));
+                        failed = true;
+                        break;
+                    }
+                    assert!(found.is_ok() && core.retreats > before);
+                }
+                assert!(failed);
+            }
+            Ok::<(), Code>(())
+        })();
+    };
+    let done = session.checker.inside(&mut session.own.store, work);
+    done.map_err(|err| format!("{err:?}"))?;
+    result.map_err(|err| format!("{err:?}"))
+}
+
+const DOUBLING: &str = "(def twice () (-> Nat Nat Nat) (\\ (n Nat) ((@ Nat.rec 1) (\\ (_ Nat) (-> Nat Nat)) (\\ (a Nat) (Nat.add a 1)) (\\ (_ Nat) (i (-> Nat Nat)) (a Nat) (i (i a))) n)))";
+
+#[test]
+fn counts_beyond_the_depth_limit_are_judged_by_unfolding() -> Made<()> {
+    let mut base = library(STYLES[0])?;
+    base.read(DOUBLING)?;
+    let deep = usize::try_from(LIMITS.max_depth).map_err(|err| format!("{err}"))?;
+    let mut beyond = 0;
+    for power in 0..11_u32 {
+        let laws = [
+            ("(Nat.add (twice $n x) 3)", "(Nat.add (twice $n x) 3)", true),
+            (
+                "(Nat.add (twice $n x) 3)",
+                "(Nat.add (twice $n x) 4)",
+                false,
+            ),
+            (
+                "(Nat.add (twice $n 0) 1)",
+                "(Nat.add (twice $n 0) 2)",
+                false,
+            ),
+            (
+                "((@ Bool.rec 1) (\\ (_ Bool) Nat) x x (Nat.beq (twice $n 0) x))",
+                "x",
+                false,
+            ),
+        ];
+        for (left, right, holds) in laws {
+            let text = format!(
+                "(thm t () (! (x Nat) ($eq Nat {left} {right})) (\\ (x Nat) ($refl Nat {right})))"
+            );
+            let text = law(&text).replace("$n", &format!("{power}"));
+            let mut script = base.clone();
+            script.read(&text)?;
+            let wanted = if holds {
+                Verdict::Accept
+            } else {
+                Verdict::Reject
+            };
+            for setup in setups() {
+                let found = verdict(&script, setup);
+                assert!(wanted.agrees(found), "{setup:?} {text}");
+            }
+            assert_eq!(verdict(&script, Setup::PLAIN), wanted, "{text}");
+            if 1_usize << power > deep {
+                beyond += 1;
+            }
+        }
+    }
+    assert!(beyond >= 8, "{beyond}");
+    Ok(())
+}
+
+fn outgrown(core: &mut Core, radix: u64, exponent: Nat, literal: u64) -> Result<bool, Code> {
+    let name = core.word(Word::Pow);
+    let kind = core.constant(name).ok_or(Fail::Invalid)?.kind;
+    let mut power = core.named(Word::Pow)?;
+    for value in [Nat::from_u64(radix), exponent] {
+        let value = core.nat_value(value)?;
+        power = core.heap.app(power, value)?;
+    }
+    let literal = core.nat_value(Nat::from_u64(literal))?;
+    core.outgrows(power, kind, literal)
+}
+
+#[test]
+fn powers_outgrow_only_literals_they_exceed() -> Made<()> {
+    let base = library(STYLES[0])?;
+    let mut session = opened(&base)?;
+    let mut result = Ok(0_usize);
+    let work = |core: &mut Core| {
+        result = (|| {
+            let mut count = 0_usize;
+            for radix in 0..5_u64 {
+                for literal in 0..140_u64 {
+                    for exponent in 0..12_u32 {
+                        let found = outgrown(core, radix, Nat::from_u64(exponent.into()), literal)?;
+                        let bits = u64::BITS.saturating_sub(literal.leading_zeros());
+                        assert_eq!(found, radix >= 2 && exponent >= bits);
+                        assert!(!found || radix.pow(exponent) > literal);
+                        count = count.saturating_add(usize::from(found));
+                    }
+                    let found = outgrown(core, radix, Nat::ONE.shl(64), literal)?;
+                    assert_eq!(found, radix >= 2, "{radix} {literal}");
+                }
+            }
+            Ok::<usize, Code>(count)
+        })();
+    };
+    let opened = session.checker.inside(&mut session.own.store, work);
+    opened.map_err(|err| format!("{err:?}"))?;
+    assert!(result.map_err(|err| format!("{err:?}"))? > 1000);
+    for (radix, claim, wanted) in [
+        (2, 0, Verdict::Reject),
+        (3, 9, Verdict::Reject),
+        (1, 1, Verdict::Accept),
+        (1, 0, Verdict::Reject),
+        (0, 0, Verdict::Accept),
+    ] {
+        let mut script = base.clone();
+        script.read(&law(&format!(
+            "(thm t () ($eq Nat (Nat.pow {radix} 18446744073709551616) {claim}) ($refl Nat {claim}))"
+        )))?;
+        assert_eq!(verdict(&script, Setup::PLAIN), wanted, "{radix} {claim}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ladders_of_redexes_have_the_sum_of_their_arguments() -> Made<()> {
+    let mut random = Random::new(41);
+    let base = based()?;
+    for length in [1_usize, 2, 9, 40, 100] {
+        let values: Vec<usize> = (0..length).map(|_| random.below(9)).collect();
+        let body = (0..length).fold(String::from("0"), |sum, at| {
+            format!("(Nat.add x{at} {sum})")
+        });
+        let ladder = values
+            .iter()
+            .enumerate()
+            .rev()
+            .fold(body, |body, (at, value)| {
+                format!("((\\ (x{at} Nat) {body}) {value})")
+            });
+        let total: usize = values.iter().sum();
+        for (claim, wanted) in [(total, Verdict::Accept), (total + 1, Verdict::Reject)] {
+            let mut script = base.clone();
+            script.read(&law(&format!(
+                "(thm t () ($eq Nat {ladder} {claim}) ($refl Nat {claim}))"
+            )))?;
+            for setup in setups() {
+                let found = verdict(&script, setup);
+                assert!(wanted.agrees(found), "{setup:?} {length}");
+            }
+            assert_eq!(verdict(&script, Setup::PLAIN), wanted, "{length} {claim}");
+        }
     }
     Ok(())
 }
