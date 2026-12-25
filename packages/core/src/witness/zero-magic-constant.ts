@@ -15,6 +15,20 @@ import {
 } from "web-tree-sitter";
 
 import * as C from "../contract/index.ts";
+import {
+  type Binding,
+  type BindingKind,
+  collectRustNames,
+  isLiveStateCall,
+  isTrustedRoot,
+  isTrustedTsModule,
+  meetAll,
+  meetProvenance,
+  type Provenance,
+  rustPathSegments,
+  ScopeStack,
+  unrawRust,
+} from "./zero-magic-provenance.ts";
 
 interface EmbeddedFile extends Blob {
   readonly name?: string;
@@ -52,33 +66,59 @@ const loadWasm = async (pkg: string, file: string): Promise<Uint8Array> => {
   }
 };
 
-const initRustParser = async (): Promise<Parser> => {
-  let alreadyInit = false;
+export type LoadWasmAsset = (pkg: string, file: string) => Promise<Uint8Array>;
+export type RustAnalyzerStatus =
+  | { readonly ready: true }
+  | { readonly ready: false; readonly message: string };
+
+let rustParser: Parser | undefined;
+let rustPending: Promise<RustAnalyzerStatus> | undefined;
+let rustRefusal = "Rust analyzer has not been prepared";
+
+const isParserRuntimeReady = (): boolean => {
   try {
-    const probe = new Parser();
-    probe.delete();
-    alreadyInit = true;
+    new Parser().delete();
+    return true;
   } catch {
-    alreadyInit = false;
+    return false;
   }
-  if (!alreadyInit) {
-    await Parser.init({
-      wasmBinary: await loadWasm("web-tree-sitter", "web-tree-sitter.wasm"),
-    });
-  }
-  const p = new Parser();
-  p.setLanguage(
-    await Language.load(
-      await loadWasm("tree-sitter-rust", "tree-sitter-rust.wasm")
-    )
-  );
-  return p;
 };
 
-const rustParser = await initRustParser();
+const startRustParser = async (
+  load: LoadWasmAsset
+): Promise<RustAnalyzerStatus> => {
+  try {
+    const grammar = await load("tree-sitter-rust", "tree-sitter-rust.wasm");
+    if (!isParserRuntimeReady())
+      await Parser.init({
+        wasmBinary: await load("web-tree-sitter", "web-tree-sitter.wasm"),
+      });
+    const parser = new Parser();
+    parser.setLanguage(await Language.load(grammar));
+    rustParser = parser;
+    return { ready: true };
+  } catch (error) {
+    rustRefusal = error instanceof Error ? error.message : String(error);
+    return { ready: false, message: rustRefusal };
+  }
+};
 
-const withRustTree = <T>(src: string, fn: (tree: Tree) => T): T => {
-  const tree = rustParser.parse(src);
+export const prepareRustAnalyzer = (
+  load: LoadWasmAsset = loadWasm
+): Promise<RustAnalyzerStatus> => {
+  if (rustParser !== undefined) return Promise.resolve({ ready: true });
+  rustPending ??= startRustParser(load).finally(() => {
+    rustPending = undefined;
+  });
+  return rustPending;
+};
+
+const withRustTree = <T>(
+  parser: Parser,
+  src: string,
+  fn: (tree: Tree) => T
+): T => {
+  const tree = parser.parse(src);
   if (!tree) throw new Error("Failed to parse Rust source");
   try {
     return fn(tree);
@@ -88,7 +128,6 @@ const withRustTree = <T>(src: string, fn: (tree: Tree) => T): T => {
 };
 
 type AstNode = Record<string, unknown>;
-type BindingKind = "trivial" | "magic" | "shadowed-config" | "dynamic";
 type ExprClass =
   | { readonly kind: "trivial"; readonly identity: C.TrivialMathIdentity }
   | {
@@ -328,50 +367,6 @@ const isCanonicalZero = (raw: string, lang: "ts" | "rust"): boolean => {
   );
 };
 
-class ScopeStack {
-  private readonly frames: Array<Map<string, BindingKind>> = [
-    new Map<string, BindingKind>(),
-  ];
-
-  push(): void {
-    this.frames.push(new Map());
-  }
-
-  pop(): void {
-    if (this.frames.length > 1) this.frames.pop();
-  }
-
-  set(name: string, kind: BindingKind): void {
-    const top = this.frames[this.frames.length - 1];
-    if (top !== undefined) top.set(name, kind);
-  }
-
-  updateExisting(name: string, kind: BindingKind): void {
-    for (let i = this.frames.length - 1; i >= 0; i -= 1) {
-      const frame = this.frames[i];
-      if (frame !== undefined && frame.has(name)) {
-        frame.set(name, kind);
-        return;
-      }
-    }
-    this.set(name, kind);
-  }
-
-  get(name: string): BindingKind | undefined {
-    for (let i = this.frames.length - 1; i >= 0; i -= 1) {
-      const frame = this.frames[i];
-      if (frame !== undefined && frame.has(name)) return frame.get(name);
-    }
-    return undefined;
-  }
-}
-
-const isTrustedRoot = (
-  name: string,
-  policy: C.ResolvedZeroMagicConstantPolicy
-): boolean =>
-  policy.governedConfigRoots.has(name) || policy.liveStateRoots.has(name);
-
 const tsParserOptions = (
   filename: string,
   language: "typescript" | "javascript"
@@ -517,7 +512,10 @@ const stripJsGlobal = (chain: ReadonlyArray<string>): ReadonlyArray<string> =>
     ? chain.slice(1)
     : chain;
 
-const tsRootIdent = (node: unknown): string | undefined => {
+const tsRootIdent = (
+  node: unknown,
+  isGlobal: (name: string) => boolean = () => true
+): string | undefined => {
   let cur = unwrapTs(node);
   while (isRec(cur)) {
     const t = strProp(cur, "type");
@@ -529,6 +527,7 @@ const tsRootIdent = (node: unknown): string | undefined => {
       const name = chain === undefined ? "" : A.join(stripJsGlobal(chain), ".");
       if (
         (name === "BigInt" || name === "Number") &&
+        isGlobal(chain?.[0] ?? "") &&
         listProp(cur, "arguments").length === 1
       ) {
         cur = unwrapTs(listProp(cur, "arguments")[0]);
@@ -567,6 +566,84 @@ const tsPatternNames = (pat: unknown, out: Array<string>): void => {
     return;
   }
   if (t === "TSParameterProperty") tsPatternNames(pat["parameter"], out);
+};
+
+const enumMembers = (decl: AstNode): ReadonlyArray<unknown> =>
+  isRec(decl["body"])
+    ? listProp(decl["body"], "members")
+    : listProp(decl, "members");
+
+const TS_FUNCTIONS = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ClassDeclaration",
+  "ClassExpression",
+]);
+
+const TS_VALUE_GLOBALS = new Set([
+  "Array",
+  "BigInt",
+  "Boolean",
+  "JSON",
+  "Map",
+  "Math",
+  "Number",
+  "Object",
+  "Set",
+  "String",
+  "parseFloat",
+  "parseInt",
+  "structuredClone",
+]);
+
+const TS_MUTATORS = new Set([
+  "Object.assign",
+  "Object.defineProperties",
+  "Object.defineProperty",
+  "Object.setPrototypeOf",
+  "Reflect.defineProperty",
+  "Reflect.set",
+  "Reflect.setPrototypeOf",
+]);
+
+const childNodes = (node: AstNode): ReadonlyArray<AstNode> =>
+  A.flatMap(Rec.toEntries(node), ([key, value]) =>
+    key === "loc" || key === "extra"
+      ? []
+      : A.filter(A.isArray(value) ? value : [value], isRec)
+  );
+
+const tsMutatedNames = (root: unknown): ReadonlySet<string> => {
+  const out: Array<string> = [];
+  const target = (node: unknown): void => {
+    tsPatternNames(node, out);
+    const name = tsRootIdent(node);
+    if (name !== undefined) out.push(name);
+    if (isRec(node) && Str.endsWith("Pattern")(strProp(node, "type") ?? ""))
+      for (const child of childNodes(node)) target(child);
+  };
+  const visit = (node: AstNode): void => {
+    const t = strProp(node, "type");
+    if (t === "AssignmentExpression") target(node["left"]);
+    else if (t === "UpdateExpression") target(node["argument"]);
+    else if (t === "ForOfStatement" || t === "ForInStatement")
+      target(node["left"]);
+    else if (t === "VariableDeclaration" && node["kind"] === "var")
+      for (const d of listProp(node, "declarations"))
+        target(isRec(d) ? d["id"] : undefined);
+    else if (t === "CallExpression") {
+      const chain = tsMemberChain(node["callee"]);
+      if (
+        chain !== undefined &&
+        TS_MUTATORS.has(A.join(stripJsGlobal(chain), "."))
+      )
+        target(listProp(node, "arguments")[0]);
+    }
+    for (const child of childNodes(node)) visit(child);
+  };
+  if (isRec(root)) visit(root);
+  return new Set(out);
 };
 
 const analyzeTsSource = (input: {
@@ -647,6 +724,147 @@ const analyzeTsSource = (input: {
   const findings: Array<C.ZeroMagicConstantFinding> = [];
   const emitted = new Set<string>();
   const scopes = new ScopeStack();
+  const program = attempt.parsed.program;
+  const mutated = tsMutatedNames(program);
+  const isGlobal = (name: string): boolean => scopes.get(name) === undefined;
+
+  const globalCallee = (callee: unknown): string => {
+    const chain = tsMemberChain(callee);
+    return chain === undefined || !isGlobal(chain[0] ?? "")
+      ? ""
+      : A.join(stripJsGlobal(chain), ".");
+  };
+
+  const moduleProvenance = (specifier: string | undefined): Provenance =>
+    specifier !== undefined && isTrustedTsModule({ file, specifier, policy })
+      ? "verified"
+      : "unverified";
+
+  const nameProvenance = (name: string): Provenance => {
+    const prov =
+      scopes.get(name)?.prov ?? (name === "undefined" ? "input" : "unverified");
+    if (prov === "unset") return "unverified";
+    return mutated.has(name) ? meetProvenance([prov, "input"]) : prov;
+  };
+
+  const callProvenance = (node: AstNode): Provenance => {
+    const callee = unwrapTs(node["callee"]);
+    const args = listProp(node, "arguments");
+    const chain = tsMemberChain(callee);
+    if (chain === undefined)
+      return isRec(callee) && callee["type"] === "MemberExpression"
+        ? meetProvenance(["input", provenanceOf(callee["object"])])
+        : meetProvenance(["input", provenanceOf(callee)]);
+    const root = chain[0] ?? "";
+    const binding = scopes.get(root);
+    if (binding === undefined) {
+      if (root === "require" && chain.length === 1)
+        return moduleProvenance(tsStaticString(args[0]));
+      return TS_VALUE_GLOBALS.has(stripJsGlobal(chain)[0] ?? "") &&
+        !A.some(args, (arg) => tsStaticString(arg) !== undefined)
+        ? meetAll(A.map(args, provenanceOf))
+        : "unverified";
+    }
+    const prov = nameProvenance(root);
+    const path =
+      binding.path === undefined && chain.length === 1
+        ? []
+        : [...(binding.path ?? [root]), ...chain.slice(1)];
+    return prov === "verified" && isLiveStateCall({ path, policy })
+      ? "verified"
+      : meetProvenance(["input", prov]);
+  };
+
+  const provenanceOf = (node: unknown): Provenance => {
+    const cur = unwrapTs(node);
+    if (!isRec(cur)) return "input";
+    const t = strProp(cur, "type") ?? "";
+    if (t === "Identifier") return nameProvenance(strProp(cur, "name") ?? "");
+    if (t === "MemberExpression") return provenanceOf(cur["object"]);
+    if (t === "ChainExpression") return provenanceOf(cur["expression"]);
+    if (t === "AwaitExpression" || t === "YieldExpression")
+      return provenanceOf(cur["argument"]);
+    if (t === "CallExpression" || t === "NewExpression")
+      return callProvenance(cur);
+    if (t === "ImportExpression")
+      return moduleProvenance(tsStaticString(cur["source"]));
+    if (t === "Literal" || t === "ThisExpression" || TS_FUNCTIONS.has(t))
+      return "input";
+    if (t === "ConditionalExpression")
+      return meetAll([
+        provenanceOf(cur["consequent"]),
+        provenanceOf(cur["alternate"]),
+      ]);
+    if (t === "Property") return provenanceOf(cur["value"]);
+    if (t === "AssignmentExpression") return provenanceOf(cur["right"]);
+    if (t === "SequenceExpression")
+      return provenanceOf(listProp(cur, "expressions").at(-1));
+    if (t === "TaggedTemplateExpression" || t === "MetaProperty")
+      return "unverified";
+    return meetAll(A.map(childNodes(cur), provenanceOf));
+  };
+
+  const isExternalRoot = (name: string): boolean =>
+    scopes.get(name)?.external === true &&
+    nameProvenance(name) === "unverified";
+
+  const isUnverifiedRoot = (name: string): boolean =>
+    isExternalRoot(name) ||
+    (isTrustedRoot({ name, policy }) && nameProvenance(name) === "unverified");
+
+  const isModuleLoad = (node: unknown): boolean => {
+    const cur = unwrapTs(node);
+    if (!isRec(cur)) return false;
+    const t = strProp(cur, "type");
+    if (t === "AwaitExpression") return isModuleLoad(cur["argument"]);
+    if (t === "MemberExpression") return isModuleLoad(cur["object"]);
+    return (
+      t === "ImportExpression" ||
+      (t === "CallExpression" && globalCallee(cur["callee"]) === "require")
+    );
+  };
+
+  const patternProvenance = (
+    pat: unknown,
+    prov: Provenance
+  ): ReadonlyArray<readonly [string, Provenance]> => {
+    if (!isRec(pat)) return [];
+    const t = strProp(pat, "type");
+    if (t === "Identifier") return [[strProp(pat, "name") ?? "", prov]];
+    if (t === "AssignmentPattern")
+      return patternProvenance(
+        pat["left"],
+        meetProvenance([prov, provenanceOf(pat["right"])])
+      );
+    if (t === "RestElement") return patternProvenance(pat["argument"], prov);
+    if (t === "TSParameterProperty")
+      return patternProvenance(pat["parameter"], prov);
+    if (t === "Property") return patternProvenance(pat["value"], prov);
+    if (t === "ArrayPattern" || t === "ObjectPattern")
+      return A.flatMap(
+        listProp(pat, t === "ArrayPattern" ? "elements" : "properties"),
+        (child) => patternProvenance(child, prov)
+      );
+    return [];
+  };
+
+  const bindPattern = (pat: unknown, init: unknown): boolean => {
+    let changed = false;
+    const external = isModuleLoad(init);
+    for (const [name, prov] of patternProvenance(pat, provenanceOf(init)))
+      changed =
+        scopes.set(name, {
+          kind: bindingKindForInit(name, init),
+          prov,
+          external,
+        }) || changed;
+    return changed;
+  };
+
+  const declarePattern = (pat: unknown, prov: Provenance): void => {
+    for (const [name, met] of patternProvenance(pat, prov))
+      scopes.set(name, { kind: "dynamic", prov: met });
+  };
 
   const spanOf = (node: AstNode): C.ZeroMagicConstantSpan => {
     const s = numProp(node, "start") ?? 0;
@@ -692,10 +910,12 @@ const analyzeTsSource = (input: {
       return false;
     const expClass = classifyExpr(expNode);
     if (expClass.kind !== "dynamic") return false;
-    const root = tsRootIdent(expNode);
-    if (root === undefined || !isTrustedRoot(root, policy)) return false;
-    const binding = scopes.get(root);
-    return binding !== "magic" && binding !== "shadowed-config";
+    const root = tsRootIdent(expNode, isGlobal);
+    return (
+      root !== undefined &&
+      isTrustedRoot({ name: root, policy }) &&
+      nameProvenance(root) === "verified"
+    );
   };
 
   const classifyExpr = (node: unknown): ExprClass => {
@@ -765,9 +985,7 @@ const analyzeTsSource = (input: {
       return { kind: "dynamic" };
     }
     if (t === "CallExpression") {
-      const chain = tsMemberChain(node["callee"]);
-      const calleeName =
-        chain === undefined ? "" : A.join(stripJsGlobal(chain), ".");
+      const calleeName = globalCallee(node["callee"]);
       const args = listProp(node, "arguments");
       if (
         calleeName === "Math.pow" &&
@@ -803,7 +1021,7 @@ const analyzeTsSource = (input: {
     }
     if (t === "Identifier") {
       const name = strProp(node, "name") ?? "";
-      const b = scopes.get(name);
+      const b = scopes.kind(name);
       if (b === "trivial") return { kind: "trivial", identity: "1" };
       if (b === "shadowed-config")
         return { kind: "magic", code: "untrusted-config-source" };
@@ -828,7 +1046,7 @@ const analyzeTsSource = (input: {
       }
       const root = tsRootIdent(node["object"]);
       if (root !== undefined) {
-        const b = scopes.get(root);
+        const b = scopes.kind(root);
         if (b === "shadowed-config")
           return { kind: "magic", code: "untrusted-config-source" };
         if (b === "magic")
@@ -874,79 +1092,150 @@ const analyzeTsSource = (input: {
     const cls = classifyExpr(init);
     if (cls.kind === "trivial") return "trivial";
     if (cls.kind === "magic" || cls.kind === "constant-container") {
-      return isTrustedRoot(name, policy) ? "shadowed-config" : "magic";
+      return isTrustedRoot({ name, policy }) ? "shadowed-config" : "magic";
     }
     return "dynamic";
   };
 
-  const collectStmtDecls = (
-    stmts: ReadonlyArray<unknown>
-  ): ReadonlyArray<{
-    readonly names: ReadonlyArray<string>;
-    readonly init: unknown;
-  }> => {
-    const out: Array<{
-      readonly names: ReadonlyArray<string>;
-      readonly init: unknown;
-    }> = [];
-    for (const stmt of stmts) {
-      if (!isRec(stmt)) continue;
-      let decl: unknown = stmt;
-      if (
-        stmt["type"] === "ExportNamedDeclaration" ||
-        stmt["type"] === "ExportDefaultDeclaration"
-      )
-        decl = stmt["declaration"];
-      if (!isRec(decl)) continue;
-      if (decl["type"] === "VariableDeclaration") {
-        for (const d of listProp(decl, "declarations")) {
-          if (!isRec(d) || d["init"] === null || d["init"] === undefined)
-            continue;
-          const names: Array<string> = [];
-          tsPatternNames(d["id"], names);
-          if (names.length > 0) out.push({ names, init: d["init"] });
-        }
-      } else if (decl["type"] === "TSEnumDeclaration") {
-        const enumName = isRec(decl["id"])
-          ? strProp(decl["id"], "name")
-          : undefined;
-        if (enumName !== undefined) {
-          const members = isRec(decl["body"])
-            ? listProp(decl["body"], "members")
-            : listProp(decl, "members");
-          const hasMagicMember = A.some(members, (m) => {
-            if (!isRec(m)) return false;
-            const init = m["initializer"];
-            if (init === null || init === undefined) return false;
-            return classifyExpr(init).kind !== "trivial";
-          });
-          if (hasMagicMember)
-            scopes.set(
-              enumName,
-              isTrustedRoot(enumName, policy) ? "shadowed-config" : "magic"
-            );
-        }
-      }
-    }
-    return out;
+  const enumBinding = (decl: AstNode, name: string): Binding => {
+    const hasMagicMember = A.some(enumMembers(decl), (m) => {
+      const init = isRec(m) ? m["initializer"] : undefined;
+      return (
+        init !== null &&
+        init !== undefined &&
+        classifyExpr(init).kind !== "trivial"
+      );
+    });
+    const magic = isTrustedRoot({ name, policy }) ? "shadowed-config" : "magic";
+    return { kind: hasMagicMember ? magic : "dynamic", prov: "input" };
   };
 
   const prebindBlockDecls = (stmts: ReadonlyArray<unknown>): void => {
-    const decls = collectStmtDecls(stmts);
+    const vars: Array<AstNode> = [];
+    const enums: Array<AstNode> = [];
+    for (const stmt of stmts) {
+      if (!isRec(stmt)) continue;
+      const decl = Str.startsWith("Export")(strProp(stmt, "type") ?? "")
+        ? stmt["declaration"]
+        : stmt;
+      if (!isRec(decl)) continue;
+      const t = strProp(decl, "type") ?? "";
+      if (t === "VariableDeclaration") {
+        for (const d of listProp(decl, "declarations")) {
+          if (!isRec(d)) continue;
+          declarePattern(d["id"], "unset");
+          if (d["init"] !== null && d["init"] !== undefined) vars.push(d);
+        }
+        continue;
+      }
+      const name = strProp(decl["id"], "name");
+      if (name === undefined) continue;
+      if (t === "TSEnumDeclaration") enums.push(decl);
+      else if (TS_FUNCTIONS.has(t) || t === "TSModuleDeclaration")
+        scopes.set(name, { kind: "dynamic", prov: "input" });
+      else if (t === "TSImportEqualsDeclaration") {
+        const ref = decl["moduleReference"];
+        scopes.set(name, {
+          kind: "dynamic",
+          prov: isRec(ref)
+            ? moduleProvenance(tsStaticString(ref["expression"]))
+            : "unverified",
+          external: true,
+          path: [],
+        });
+      }
+    }
     for (let pass = 0; pass < 16; pass += 1) {
       let changed = false;
-      for (const { names, init } of decls) {
-        for (const name of names) {
-          const next = bindingKindForInit(name, init);
-          const prev = scopes.get(name);
-          if (prev !== next) {
-            scopes.set(name, next);
-            changed = true;
-          }
-        }
+      for (const d of vars)
+        changed = bindPattern(d["id"], d["init"]) || changed;
+      for (const d of enums) {
+        const name = strProp(d["id"], "name") ?? "";
+        changed = scopes.set(name, enumBinding(d, name)) || changed;
       }
       if (!changed) break;
     }
+  };
+
+  const bindImports = (stmts: ReadonlyArray<unknown>): void => {
+    for (const stmt of stmts) {
+      if (!isRec(stmt) || stmt["type"] !== "ImportDeclaration") continue;
+      const prov = moduleProvenance(tsStaticString(stmt["source"]));
+      for (const spec of listProp(stmt, "specifiers")) {
+        if (!isRec(spec)) continue;
+        const name = strProp(spec["local"], "name");
+        if (name === undefined) continue;
+        const imported =
+          strProp(spec["imported"], "name") ?? tsStaticString(spec["imported"]);
+        scopes.set(name, {
+          kind: "dynamic",
+          prov,
+          external: true,
+          path:
+            spec["type"] === "ImportNamespaceSpecifier"
+              ? []
+              : [imported ?? "default"],
+        });
+      }
+    }
+  };
+
+  const inspectPattern = (pat: unknown, ctxName: string | undefined): void => {
+    if (!isRec(pat)) return;
+    const t = strProp(pat, "type") ?? "";
+    for (const d of listProp(pat, "decorators")) inspectExpr(d, ctxName);
+    if (t === "Identifier" || TS_TYPE_ONLY.has(t)) return;
+    if (t === "AssignmentPattern") {
+      const names: Array<string> = [];
+      tsPatternNames(pat["left"], names);
+      inspectPattern(pat["left"], ctxName);
+      inspectExpr(pat["right"], names[0] ?? ctxName);
+      return;
+    }
+    if (t === "RestElement") {
+      inspectPattern(pat["argument"], ctxName);
+      return;
+    }
+    if (t === "TSParameterProperty") {
+      inspectPattern(pat["parameter"], ctxName);
+      return;
+    }
+    if (t === "ArrayPattern") {
+      for (const el of listProp(pat, "elements")) inspectPattern(el, ctxName);
+      return;
+    }
+    if (t === "ObjectPattern") {
+      for (const prop of listProp(pat, "properties"))
+        inspectPattern(prop, ctxName);
+      return;
+    }
+    if (t === "Property") {
+      inspectKey(pat, ctxName);
+      inspectPattern(pat["value"], ctxName);
+      return;
+    }
+    inspectExpr(pat, ctxName);
+  };
+
+  const inspectKey = (owner: AstNode, ctxName: string | undefined): void => {
+    if (
+      owner["computed"] === true ||
+      tsNumericRaw(owner["key"], source) !== undefined
+    )
+      inspectExpr(owner["key"], ctxName);
+  };
+
+  const inspectCallee = (
+    callee: unknown,
+    ctxName: string | undefined
+  ): void => {
+    const chain = tsMemberChain(callee) ?? [];
+    const name = chain[0] ?? "";
+    const callable =
+      chain.length === 1
+        ? isUnverifiedRoot(name)
+        : isExternalRoot(name) && !isTrustedRoot({ name, policy });
+    if (!callable) inspectExpr(callee, ctxName);
   };
 
   const inspectExpr = (node: unknown, ctxName: string | undefined): void => {
@@ -1070,14 +1359,13 @@ const analyzeTsSource = (input: {
         }
       }
       inspectExpr(node["left"], ctxName);
-      inspectExpr(node["right"], ctxName);
+      if (op === "instanceof") inspectCallee(node["right"], ctxName);
+      else inspectExpr(node["right"], ctxName);
       return;
     }
 
     if (t === "CallExpression") {
-      const chain = tsMemberChain(node["callee"]);
-      const calleeName =
-        chain === undefined ? "" : A.join(stripJsGlobal(chain), ".");
+      const calleeName = globalCallee(node["callee"]);
       const args = listProp(node, "arguments");
       if (
         calleeName === "Math.pow" &&
@@ -1131,14 +1419,14 @@ const analyzeTsSource = (input: {
           return;
         }
       }
-      inspectExpr(node["callee"], ctxName);
+      inspectCallee(node["callee"], ctxName);
       for (const a of args) inspectExpr(a, ctxName);
       return;
     }
 
     if (t === "Identifier") {
       const name = strProp(node, "name") ?? "";
-      const b = scopes.get(name);
+      const b = scopes.kind(name);
       if (b === "shadowed-config") {
         emit(
           node,
@@ -1152,6 +1440,13 @@ const analyzeTsSource = (input: {
           "aliased-magic-constant",
           ctxName ?? name,
           `Aliased magic constant identifier ${name} used in declared money/risk math path`
+        );
+      } else if (isUnverifiedRoot(name)) {
+        emit(
+          node,
+          "untrusted-config-source",
+          ctxName ?? name,
+          `Config/state binding ${name} has no governed import or live-state call provenance`
         );
       }
       return;
@@ -1181,7 +1476,7 @@ const analyzeTsSource = (input: {
       }
       const root = tsRootIdent(node["object"]);
       if (root !== undefined) {
-        const b = scopes.get(root);
+        const b = scopes.kind(root);
         if (b === "shadowed-config") {
           emit(
             node,
@@ -1215,10 +1510,19 @@ const analyzeTsSource = (input: {
       tsPatternNames(left, leftNames);
       const nextCtx = leftNames[0] ?? ctxName;
       inspectExpr(right, nextCtx);
-      for (const name of leftNames) {
-        scopes.updateExisting(name, bindingKindForInit(name, right));
-      }
-      if (leftNames.length === 0) inspectExpr(left, ctxName);
+      for (const [name, prov] of patternProvenance(left, provenanceOf(right)))
+        scopes.assign(name, { kind: bindingKindForInit(name, right), prov });
+      inspectPattern(left, ctxName);
+      return;
+    }
+
+    if (t === "ObjectPattern" || t === "ArrayPattern") {
+      inspectPattern(node, ctxName);
+      return;
+    }
+
+    if (t === "ClassExpression") {
+      inspectStatement(node, ctxName);
       return;
     }
 
@@ -1240,11 +1544,7 @@ const analyzeTsSource = (input: {
           isRec(keyNode) && keyNode["type"] === "Identifier"
             ? strProp(keyNode, "name")
             : undefined;
-        if (
-          prop["computed"] === true ||
-          (isRec(keyNode) && tsNumericRaw(keyNode, source) !== undefined)
-        )
-          inspectExpr(keyNode, ctxName);
+        inspectKey(prop, ctxName);
         inspectExpr(prop["value"], keyName ?? ctxName);
       }
       return;
@@ -1256,7 +1556,7 @@ const analyzeTsSource = (input: {
     }
 
     if (t === "NewExpression") {
-      inspectExpr(node["callee"], ctxName);
+      inspectCallee(node["callee"], ctxName);
       for (const a of listProp(node, "arguments")) inspectExpr(a, ctxName);
       return;
     }
@@ -1278,13 +1578,12 @@ const analyzeTsSource = (input: {
 
   const inspectFunction = (fn: AstNode, fnName: string | undefined): void => {
     scopes.push();
+    const selfName = strProp(fn["id"], "name");
+    if (selfName !== undefined && fn["type"] === "FunctionExpression")
+      scopes.set(selfName, { kind: "dynamic", prov: "input" });
     for (const param of listProp(fn, "params")) {
-      const pNames: Array<string> = [];
-      tsPatternNames(param, pNames);
-      for (const pName of pNames) scopes.set(pName, "dynamic");
-      if (isRec(param) && param["type"] === "AssignmentPattern") {
-        inspectExpr(param["right"], pNames[0] ?? fnName);
-      }
+      declarePattern(param, "input");
+      inspectPattern(param, fnName);
     }
     const body = fn["body"];
     if (isRec(body) && body["type"] === "BlockStatement") {
@@ -1315,10 +1614,9 @@ const analyzeTsSource = (input: {
         const nameHint = names[0] ?? ctxName;
         if (init !== null && init !== undefined) {
           inspectExpr(init, nameHint);
-          for (const n of names) {
-            scopes.set(n, bindingKindForInit(n, init));
-          }
-        }
+          bindPattern(d["id"], init);
+        } else declarePattern(d["id"], "unset");
+        inspectPattern(d["id"], nameHint);
       }
       return;
     }
@@ -1331,11 +1629,9 @@ const analyzeTsSource = (input: {
       const enumName = isRec(stmt["id"])
         ? strProp(stmt["id"], "name")
         : ctxName;
-      const members = isRec(stmt["body"])
-        ? listProp(stmt["body"], "members")
-        : listProp(stmt, "members");
-      for (const member of members) {
+      for (const member of enumMembers(stmt)) {
         if (!isRec(member)) continue;
+        if (member["computed"] === true) inspectExpr(member["id"], enumName);
         const mName = isRec(member["id"])
           ? (strProp(member["id"], "name") ?? enumName)
           : enumName;
@@ -1350,14 +1646,21 @@ const analyzeTsSource = (input: {
     if (t === "ClassDeclaration" || t === "ClassExpression") {
       const clsName = isRec(stmt["id"]) ? strProp(stmt["id"], "name") : ctxName;
       const body = isRec(stmt["body"]) ? listProp(stmt["body"], "body") : [];
+      inspectCallee(stmt["superClass"], clsName);
+      for (const d of listProp(stmt, "decorators")) inspectExpr(d, clsName);
       for (const item of body) {
         if (!isRec(item)) continue;
+        for (const d of listProp(item, "decorators")) inspectExpr(d, clsName);
+        inspectKey(item, clsName);
         const keyNode = item["key"];
         const memberName =
           isRec(keyNode) && keyNode["type"] === "Identifier"
             ? strProp(keyNode, "name")
             : clsName;
-        if (item["type"] === "PropertyDefinition") {
+        if (
+          item["type"] === "PropertyDefinition" ||
+          item["type"] === "AccessorProperty"
+        ) {
           inspectExpr(item["value"], memberName);
         } else if (
           item["type"] === "MethodDefinition" &&
@@ -1403,8 +1706,18 @@ const analyzeTsSource = (input: {
     }
     if (t === "ForOfStatement" || t === "ForInStatement") {
       scopes.push();
-      inspectStatement(stmt["left"], ctxName);
+      const left = stmt["left"];
+      const items = meetProvenance(["input", provenanceOf(stmt["right"])]);
       inspectExpr(stmt["right"], ctxName);
+      if (isRec(left) && left["type"] === "VariableDeclaration") {
+        inspectStatement(left, ctxName);
+        for (const d of listProp(left, "declarations"))
+          declarePattern(isRec(d) ? d["id"] : undefined, items);
+      } else {
+        inspectPattern(left, ctxName);
+        for (const [name, prov] of patternProvenance(left, items))
+          scopes.assign(name, { kind: "dynamic", prov });
+      }
       inspectStatement(stmt["body"], ctxName);
       scopes.pop();
       return;
@@ -1416,17 +1729,25 @@ const analyzeTsSource = (input: {
     }
     if (t === "SwitchStatement") {
       inspectExpr(stmt["discriminant"], ctxName);
-      for (const c of listProp(stmt, "cases")) {
-        if (!isRec(c)) continue;
+      scopes.push();
+      const cases = A.filter(listProp(stmt, "cases"), isRec);
+      prebindBlockDecls(A.flatMap(cases, (c) => listProp(c, "consequent")));
+      for (const c of cases) {
         inspectExpr(c["test"], ctxName);
-        inspectStatements(listProp(c, "consequent"), ctxName);
+        for (const s of listProp(c, "consequent")) inspectStatement(s, ctxName);
       }
+      scopes.pop();
       return;
     }
     if (t === "TryStatement") {
       inspectStatement(stmt["block"], ctxName);
-      if (isRec(stmt["handler"]))
+      if (isRec(stmt["handler"])) {
+        scopes.push();
+        declarePattern(stmt["handler"]["param"], "input");
+        inspectPattern(stmt["handler"]["param"], ctxName);
         inspectStatement(stmt["handler"]["body"], ctxName);
+        scopes.pop();
+      }
       inspectStatement(stmt["finalizer"], ctxName);
       return;
     }
@@ -1434,6 +1755,21 @@ const analyzeTsSource = (input: {
       inspectExpr(stmt["argument"], ctxName);
       return;
     }
+    if (t === "LabeledStatement") {
+      inspectStatement(stmt["body"], ctxName);
+      return;
+    }
+    if (t === "BreakStatement" || t === "ContinueStatement") return;
+    if (t === "TSModuleDeclaration") {
+      const body = stmt["body"];
+      if (isRec(body) && body["type"] === "TSModuleBlock") {
+        scopes.push();
+        inspectStatements(listProp(body, "body"), ctxName);
+        scopes.pop();
+      } else inspectStatement(body, ctxName);
+      return;
+    }
+    if (t === "TSImportEqualsDeclaration") return;
     inspectExpr(stmt, ctxName);
   };
 
@@ -1445,7 +1781,9 @@ const analyzeTsSource = (input: {
     for (const stmt of stmts) inspectStatement(stmt, ctxName);
   };
 
-  inspectStatements(attempt.parsed.program.body, undefined);
+  bindImports(program.body);
+  scopes.push();
+  inspectStatements(program.body, undefined);
   return findings;
 };
 
@@ -1456,20 +1794,76 @@ const RUST_SKIP_TYPES = new Set([
   "inner_attribute_item",
   "use_declaration",
   "extern_crate_declaration",
-  "type_arguments",
-  "type_parameters",
+  "lifetime",
+  "label",
+]);
+
+const RUST_INERT_TYPES = new Set([
+  "boolean_literal",
+  "block_comment",
+  "crate",
+  "identifier",
+  "lifetime",
+  "line_comment",
+  "metavariable",
+  "mutable_specifier",
+  "never_type",
   "primitive_type",
-  "generic_type",
-  "reference_type",
-  "array_type",
-  "tuple_type",
+  "self",
+  "super",
+]);
+
+const RUST_NESTED_TYPES = new Set([
+  "abstract_type",
+  "bounded_type",
+  "bracketed_type",
+  "dynamic_type",
+  "for_lifetimes",
+  "function_modifiers",
   "function_type",
+  "generic_type",
+  "generic_type_with_turbofish",
+  "higher_ranked_trait_bound",
+  "lifetime_parameter",
+  "parameter",
+  "parameters",
   "pointer_type",
+  "qualified_type",
+  "reference_type",
+  "removed_trait_bound",
+  "trait_bounds",
+  "tuple_type",
+  "type_arguments",
+  "type_binding",
+  "type_parameter",
+  "type_parameters",
+  "unit_type",
+  "use_bounds",
+  "where_clause",
+  "where_predicate",
+]);
+
+const RUST_TYPE_NODES = new Set([
+  ...RUST_NESTED_TYPES,
+  "array_type",
+  "const_parameter",
+  "never_type",
+  "primitive_type",
   "scoped_type_identifier",
   "type_identifier",
-  "lifetime",
-  "where_clause",
 ]);
+
+const RUST_CONST_LITERALS = new Set([
+  "block",
+  "float_literal",
+  "integer_literal",
+  "negative_literal",
+  "unary_expression",
+]);
+
+const RUST_TYPE_CONTAINERS = new Set(["Box", "Option"]);
+const RUST_VALUE_WRAPPERS = new Set(["Err", "Ok", "Some"]);
+const RUST_UNWRAPPERS = new Set(["expect", "unwrap"]);
 
 const RUST_FOLD_OPS = new Set([
   "+",
@@ -1506,8 +1900,6 @@ const RUST_FOLD_METHODS = new Set([
 ]);
 
 const RUST_COERCE_ASSOC = new Set(["from_str", "from_str_radix"]);
-
-const unrawRust = (name: string): string => Str.replace(/^r#/u, "")(name);
 
 const rustSpan = (node: RustNode): C.ZeroMagicConstantSpan => ({
   start: node.startIndex,
@@ -1576,26 +1968,87 @@ const rustRootIdent = (node: RustNode | null): string | undefined => {
   return undefined;
 };
 
+const isRustConstantName = (name: string): boolean => /^[A-Z]/u.test(name);
+
 const rustPatternNames = (node: RustNode | null, out: Array<string>): void => {
   if (node === null) return;
-  if (node.type === "identifier") {
-    out.push(unrawRust(node.text));
-    return;
-  }
-  if (node.type === "mutable_specifier" || node.type === "ref_pattern") {
-    for (const c of node.namedChildren) rustPatternNames(c, out);
-    return;
-  }
   if (
-    node.type === "tuple_pattern" ||
-    node.type === "tuple_struct_pattern" ||
-    node.type === "slice_pattern" ||
-    node.type === "struct_pattern" ||
-    node.type === "field_pattern" ||
-    node.type === "mut_pattern"
+    node.type === "identifier" ||
+    node.type === "shorthand_field_identifier"
   ) {
-    for (const c of node.namedChildren) rustPatternNames(c, out);
+    const name = unrawRust(node.text);
+    if (!isRustConstantName(name)) out.push(name);
+    return;
   }
+  if (node.type === "match_pattern") {
+    rustPatternNames(node.namedChildren[0] ?? null, out);
+    return;
+  }
+  if (Str.endsWith("_pattern")(node.type)) {
+    const type = node.childForFieldName("type");
+    for (const c of node.namedChildren)
+      if (type === null || c.id !== type.id) rustPatternNames(c, out);
+  }
+};
+
+const rustPlaceRoot = (node: RustNode | null): string | undefined => {
+  let cur = unwrapRust(node);
+  while (
+    cur !== null &&
+    (cur.type === "field_expression" ||
+      cur.type === "index_expression" ||
+      cur.type === "unary_expression")
+  )
+    cur = unwrapRust(cur.namedChildren[0] ?? null);
+  return cur !== null && cur.type === "identifier"
+    ? unrawRust(cur.text)
+    : undefined;
+};
+
+const isRustCallee = (node: RustNode): boolean => {
+  const parent = node.parent;
+  return (
+    parent !== null &&
+    (parent.type === "call_expression" || parent.type === "generic_function") &&
+    parent.childForFieldName("function")?.id === node.id
+  );
+};
+
+const rustTokenPath = (node: RustNode): ReadonlyArray<string> => {
+  const path = [unrawRust(node.text)];
+  if (node.nextSibling?.text === "::") return [];
+  let sep = node.previousSibling;
+  if (sep?.text === ".") return [];
+  while (sep?.text === "::") {
+    const head = sep.previousSibling;
+    if (head === null) break;
+    path.unshift(unrawRust(head.text));
+    sep = head.previousSibling;
+  }
+  return path;
+};
+
+const rustMutationTarget = (node: RustNode): RustNode | null => {
+  if (
+    node.type === "assignment_expression" ||
+    node.type === "compound_assignment_expr"
+  )
+    return node.childForFieldName("left");
+  return node.type === "reference_expression" &&
+    A.some(node.namedChildren, (c) => c.type === "mutable_specifier")
+    ? node.childForFieldName("value")
+    : null;
+};
+
+const rustMutatedNames = (root: RustNode): ReadonlySet<string> => {
+  const out = new Set<string>();
+  const visit = (node: RustNode): void => {
+    const name = rustPlaceRoot(rustMutationTarget(node));
+    if (name !== undefined) out.add(name);
+    for (const child of node.namedChildren) visit(child);
+  };
+  visit(root);
+  return out;
 };
 
 const rustBinaryOp = (node: RustNode): string => {
@@ -1624,7 +2077,16 @@ const analyzeRustSource = (input: {
   readonly policy: C.ResolvedZeroMagicConstantPolicy;
 }): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const { file, source, policy } = input;
-  return withRustTree(source, (tree) => {
+  if (rustParser === undefined)
+    return [
+      {
+        code: "analyzer-unavailable",
+        file,
+        category: "syntax-or-target",
+        message: `Rust analyzer unavailable, refusing ${file}: ${rustRefusal}`,
+      },
+    ];
+  return withRustTree(rustParser, source, (tree) => {
     const root = tree.rootNode;
     if (root.hasError) {
       const errNode = findFirstRustError(root) ?? root;
@@ -1646,6 +2108,333 @@ const analyzeRustSource = (input: {
     const findings: Array<C.ZeroMagicConstantFinding> = [];
     const emitted = new Set<string>();
     const scopes = new ScopeStack();
+    const names = collectRustNames({ root, policy });
+    const mutated = rustMutatedNames(root);
+
+    const nameProvenance = (name: string): Provenance => {
+      const binding = scopes.get(name);
+      if (binding === undefined) {
+        if (names.isTrusted([name])) return "verified";
+        return names.isImported(name) ||
+          names.hasUntrustedGlob ||
+          isTrustedRoot({ name, policy })
+          ? "unverified"
+          : "input";
+      }
+      if (binding.prov === "unset") return "unverified";
+      return mutated.has(name)
+        ? meetProvenance([binding.prov, "input"])
+        : binding.prov;
+    };
+
+    const isUnverifiedRoot = (name: string): boolean =>
+      isTrustedRoot({ name, policy }) && nameProvenance(name) === "unverified";
+
+    const pathCallProvenance = (
+      target: RustNode,
+      args: ReadonlyArray<RustNode>
+    ): Provenance => {
+      const segments = rustPathSegments(target);
+      const first = segments?.[0];
+      if (segments === undefined || first === undefined) return "unverified";
+      const head = target.childForFieldName("path");
+      if (
+        head?.type === "primitive_type" ||
+        /^(?:[iu](?:8|16|32|64|128|size)|f(?:32|64))$/u.test(first) ||
+        (segments.length === 1 && RUST_VALUE_WRAPPERS.has(first))
+      )
+        return meetAll(A.map(args, provenanceOf));
+      if (first === "Self") return "input";
+      if (segments.length === 1) {
+        const local = scopes.get(first);
+        if (local !== undefined) return meetProvenance(["input", local.prov]);
+        if (names.isFunction(first)) return "input";
+      }
+      const resolved = names.resolve(segments);
+      if (resolved === undefined)
+        return names.isImported(first) ? "unverified" : "input";
+      if (!names.isTrusted(segments)) return "unverified";
+      return isLiveStateCall({ path: resolved, policy }) ? "verified" : "input";
+    };
+
+    const provenanceOf = (node: RustNode | null): Provenance => {
+      const cur = unwrapRust(node);
+      if (cur === null) return "input";
+      switch (cur.type) {
+        case "identifier":
+          return nameProvenance(unrawRust(cur.text));
+        case "field_expression":
+          return provenanceOf(cur.childForFieldName("value"));
+        case "await_expression":
+          return provenanceOf(cur.namedChildren[0] ?? null);
+        case "index_expression":
+        case "unary_expression":
+        case "expression_statement":
+          return meetProvenance([
+            "input",
+            provenanceOf(cur.namedChildren[0] ?? null),
+          ]);
+        case "scoped_identifier":
+          return names.isTrusted(rustPathSegments(cur) ?? [])
+            ? "verified"
+            : "unverified";
+        case "call_expression": {
+          const fn = cur.childForFieldName("function");
+          const target =
+            fn?.type === "generic_function"
+              ? fn.childForFieldName("function")
+              : fn;
+          const args = cur.childForFieldName("arguments")?.namedChildren ?? [];
+          if (target === null) return "unverified";
+          if (target.type !== "field_expression")
+            return pathCallProvenance(target, args);
+          const receiver = target.childForFieldName("value");
+          const method = target.childForFieldName("field")?.text ?? "";
+          const prov = provenanceOf(receiver);
+          const live = isLiveStateCall({
+            path: [rustPlaceRoot(receiver) ?? "", method],
+            policy,
+          });
+          return prov === "verified" && (RUST_UNWRAPPERS.has(method) || live)
+            ? "verified"
+            : meetProvenance(["input", prov]);
+        }
+        case "if_expression":
+          return meetAll([
+            provenanceOf(cur.childForFieldName("consequence")),
+            provenanceOf(cur.childForFieldName("alternative")),
+          ]);
+        case "else_clause":
+        case "block":
+          return meetProvenance([
+            "input",
+            provenanceOf(cur.namedChildren.at(-1) ?? null),
+          ]);
+        case "match_expression":
+          return meetAll(
+            A.map(cur.childForFieldName("body")?.namedChildren ?? [], (arm) =>
+              provenanceOf(arm.childForFieldName("value"))
+            )
+          );
+        case "field_initializer":
+          return provenanceOf(cur.childForFieldName("value"));
+        case "struct_expression":
+          return provenanceOf(cur.childForFieldName("body"));
+        case "array_expression":
+        case "base_field_initializer":
+        case "binary_expression":
+        case "field_initializer_list":
+        case "shorthand_field_initializer":
+        case "tuple_expression":
+          return meetAll(A.map(cur.namedChildren, provenanceOf));
+        case "boolean_literal":
+        case "break_expression":
+        case "char_literal":
+        case "closure_expression":
+        case "continue_expression":
+        case "field_identifier":
+        case "float_literal":
+        case "integer_literal":
+        case "let_declaration":
+        case "return_expression":
+        case "self":
+        case "string_literal":
+        case "unit_expression":
+          return "input";
+        default:
+          return "unverified";
+      }
+    };
+
+    const isTrustedRustType = (node: RustNode | null): boolean => {
+      if (node === null) return false;
+      if (node.type === "reference_type")
+        return isTrustedRustType(node.childForFieldName("type"));
+      const segments = rustPathSegments(node);
+      if (segments === undefined || node.type === "primitive_type")
+        return false;
+      const args = A.filter(
+        node.childForFieldName("type_arguments")?.namedChildren ?? [],
+        (arg) => arg.type !== "lifetime"
+      );
+      const container =
+        args.length > 0 &&
+        segments.length === 1 &&
+        RUST_TYPE_CONTAINERS.has(segments[0] ?? "") &&
+        !names.isImported(segments[0] ?? "");
+      return (
+        (container || names.isTrusted(segments)) &&
+        A.every(args, isTrustedRustType)
+      );
+    };
+
+    const bindRustPattern = (
+      pattern: RustNode | null,
+      prov: Provenance,
+      init?: RustNode | null
+    ): void => {
+      const bound: Array<string> = [];
+      rustPatternNames(pattern, bound);
+      for (const name of bound)
+        scopes.set(name, {
+          kind:
+            init === undefined ? "dynamic" : bindingKindForRustInit(name, init),
+          prov,
+        });
+    };
+
+    const bindRustParameter = (param: RustNode): void => {
+      if (param.type === "self_parameter") {
+        scopes.set("self", { kind: "dynamic", prov: "input" });
+        return;
+      }
+      const typed = param.type === "parameter";
+      const pattern = typed ? param.childForFieldName("pattern") : param;
+      const type = typed ? param.childForFieldName("type") : null;
+      bindRustPattern(pattern, isTrustedRustType(type) ? "verified" : "input");
+      inspectRustPattern(pattern, undefined);
+      inspectRustType(type, undefined, false);
+    };
+
+    const inspectRustPattern = (
+      node: RustNode | null,
+      ctxName: string | undefined
+    ): void => {
+      if (node === null || node.type === "shorthand_field_identifier") return;
+      if (node.type === "match_pattern") {
+        inspectRustPattern(node.namedChildren[0] ?? null, ctxName);
+        inspectRustNode(node.childForFieldName("condition"), ctxName);
+        return;
+      }
+      if (Str.endsWith("_pattern")(node.type)) {
+        for (const child of node.namedChildren)
+          inspectRustPattern(child, ctxName);
+        return;
+      }
+      if (
+        node.type !== "identifier" ||
+        isRustConstantName(unrawRust(node.text))
+      )
+        inspectRustNode(node, ctxName);
+    };
+
+    const emitExternalRust = (
+      node: RustNode,
+      ctxName: string | undefined
+    ): void => {
+      emit(
+        node,
+        "untrusted-config-source",
+        ctxName ?? clipExpr(node.text),
+        `Constant ${clipExpr(node.text)} comes from outside this file without governed module provenance`
+      );
+    };
+
+    const inspectRustConstName = (
+      node: RustNode,
+      ctxName: string | undefined
+    ): void => {
+      const segments = rustPathSegments(node) ?? [];
+      const direct = segments.length === 1 || segments[0] === "Self";
+      const name = (direct ? segments.at(-1) : segments.at(-2)) ?? "";
+      const kind = scopes.kind(name);
+      if (
+        node.parent?.type === "type_arguments" &&
+        kind === undefined &&
+        names.isExternalConstArgument(segments)
+      )
+        emitExternalRust(node, ctxName);
+      if (kind === "magic")
+        emit(
+          node,
+          "aliased-magic-constant",
+          ctxName,
+          `Aliased magic constant ${clipExpr(node.text)} used as a const generic argument`
+        );
+      else if (kind === "shadowed-config")
+        emit(
+          node,
+          "untrusted-config-source",
+          ctxName,
+          `Locally shadowed config/state binding ${clipExpr(node.text)} used as a const generic argument`
+        );
+    };
+
+    const inspectRustType = (
+      node: RustNode | null,
+      ctxName: string | undefined,
+      inExpression: boolean
+    ): void => {
+      if (node === null || RUST_INERT_TYPES.has(node.type)) return;
+      if (RUST_CONST_LITERALS.has(node.type)) {
+        inspectRustNode(node, ctxName);
+        return;
+      }
+      if (node.type === "type_identifier") {
+        inspectRustConstName(node, ctxName);
+        return;
+      }
+      if (node.type === "scoped_type_identifier") {
+        inspectRustConstName(node, ctxName);
+        inspectRustType(node.childForFieldName("path"), ctxName, inExpression);
+        return;
+      }
+      if (node.type === "scoped_identifier") {
+        inspectRustType(node.childForFieldName("path"), ctxName, inExpression);
+        return;
+      }
+      if (node.type === "array_type") {
+        inspectRustType(
+          node.childForFieldName("element"),
+          ctxName,
+          inExpression
+        );
+        const length = node.childForFieldName("length");
+        if (
+          inExpression ||
+          (length !== null &&
+            length.type !== "integer_literal" &&
+            length.type !== "identifier" &&
+            length.type !== "scoped_identifier")
+        )
+          inspectRustNode(length, ctxName);
+        return;
+      }
+      if (node.type === "const_parameter") {
+        const name = node.childForFieldName("name");
+        inspectRustNode(
+          node.childForFieldName("value"),
+          name === null ? ctxName : unrawRust(name.text)
+        );
+        return;
+      }
+      if (RUST_NESTED_TYPES.has(node.type)) {
+        for (const child of node.namedChildren)
+          inspectRustType(child, ctxName, inExpression);
+        return;
+      }
+      emit(
+        node,
+        "obfuscated-constant-expression",
+        ctxName,
+        `Unsupported const generic argument ${clipExpr(node.text)} in declared money/risk math path`
+      );
+    };
+
+    const inspectRustCallee = (
+      fn: RustNode | null,
+      ctxName: string | undefined
+    ): void => {
+      if (fn === null) return;
+      if (fn.type === "generic_function") {
+        inspectRustCallee(fn.childForFieldName("function"), ctxName);
+        inspectRustType(fn.childForFieldName("type_arguments"), ctxName, true);
+      } else if (
+        fn.type !== "identifier" ||
+        !isUnverifiedRoot(unrawRust(fn.text))
+      )
+        inspectRustNode(fn, ctxName);
+    };
 
     const emit = (
       node: RustNode,
@@ -1683,10 +2472,11 @@ const analyzeRustSource = (input: {
         return false;
       if (classifyRustExpr(expNode).kind !== "dynamic") return false;
       const rootName = rustRootIdent(expNode);
-      if (rootName === undefined || !isTrustedRoot(rootName, policy))
-        return false;
-      const b = scopes.get(rootName);
-      return b !== "magic" && b !== "shadowed-config";
+      return (
+        rootName !== undefined &&
+        isTrustedRoot({ name: rootName, policy }) &&
+        nameProvenance(rootName) === "verified"
+      );
     };
 
     const classifyRustExpr = (node: RustNode | null): ExprClass => {
@@ -1822,7 +2612,7 @@ const analyzeRustSource = (input: {
       }
       if (node.type === "identifier") {
         const name = unrawRust(node.text);
-        const b = scopes.get(name);
+        const b = scopes.kind(name);
         if (b === "trivial") return { kind: "trivial", identity: "1" };
         if (b === "shadowed-config")
           return { kind: "magic", code: "untrusted-config-source" };
@@ -1836,13 +2626,13 @@ const analyzeRustSource = (input: {
         const name = nameNode !== null ? unrawRust(nameNode.text) : "";
         const pathText = pathNode?.text ?? "";
         if (pathText === "Self" || pathText === "self") {
-          const b = scopes.get(name);
+          const b = scopes.kind(name);
           if (b === "shadowed-config")
             return { kind: "magic", code: "untrusted-config-source" };
           if (b === "magic")
             return { kind: "magic", code: "aliased-magic-constant" };
         }
-        const bPath = scopes.get(unrawRust(pathText));
+        const bPath = scopes.kind(unrawRust(pathText));
         if (bPath === "shadowed-config")
           return { kind: "magic", code: "untrusted-config-source" };
         if (bPath === "magic")
@@ -1852,7 +2642,7 @@ const analyzeRustSource = (input: {
       if (node.type === "field_expression") {
         const rootName = rustRootIdent(node.childForFieldName("value"));
         if (rootName !== undefined) {
-          const b = scopes.get(rootName);
+          const b = scopes.kind(rootName);
           if (b === "shadowed-config")
             return { kind: "magic", code: "untrusted-config-source" };
           if (b === "magic")
@@ -1893,14 +2683,19 @@ const analyzeRustSource = (input: {
       const cls = classifyRustExpr(init);
       if (cls.kind === "trivial") return "trivial";
       if (cls.kind === "magic" || cls.kind === "constant-container") {
-        return isTrustedRoot(name, policy) ? "shadowed-config" : "magic";
+        return isTrustedRoot({ name, policy }) ? "shadowed-config" : "magic";
       }
       return "dynamic";
     };
 
+    const constantBinding = (name: string): Binding => ({
+      kind: isTrustedRoot({ name, policy }) ? "shadowed-config" : "magic",
+      prov: "input",
+    });
+
     const prebindRustItems = (items: ReadonlyArray<RustNode>): void => {
       const decls: Array<{
-        readonly names: ReadonlyArray<string>;
+        readonly name: string;
         readonly init: RustNode | null;
       }> = [];
       for (const item of items) {
@@ -1908,15 +2703,10 @@ const analyzeRustSource = (input: {
           const nm = item.childForFieldName("name");
           if (nm !== null) {
             decls.push({
-              names: [unrawRust(nm.text)],
+              name: unrawRust(nm.text),
               init: item.childForFieldName("value"),
             });
           }
-        } else if (item.type === "let_declaration") {
-          const names: Array<string> = [];
-          rustPatternNames(item.childForFieldName("pattern"), names);
-          const init = item.childForFieldName("value");
-          if (names.length > 0 && init !== null) decls.push({ names, init });
         } else if (item.type === "enum_item") {
           const nm = item.childForFieldName("name");
           const body = item.childForFieldName("body");
@@ -1928,10 +2718,7 @@ const analyzeRustSource = (input: {
             });
             if (hasMagic) {
               const enumName = unrawRust(nm.text);
-              scopes.set(
-                enumName,
-                isTrustedRoot(enumName, policy) ? "shadowed-config" : "magic"
-              );
+              scopes.set(enumName, constantBinding(enumName));
             }
           }
         } else if (item.type === "mod_item") {
@@ -1946,28 +2733,38 @@ const analyzeRustSource = (input: {
             });
             if (hasMagicConst) {
               const modName = unrawRust(nm.text);
-              scopes.set(
-                modName,
-                isTrustedRoot(modName, policy) ? "shadowed-config" : "magic"
-              );
+              scopes.set(modName, constantBinding(modName));
             }
           }
         }
       }
       for (let pass = 0; pass < 16; pass += 1) {
         let changed = false;
-        for (const { names, init } of decls) {
-          for (const name of names) {
-            const next = bindingKindForRustInit(name, init);
-            const prev = scopes.get(name);
-            if (prev !== next) {
-              scopes.set(name, next);
-              changed = true;
-            }
-          }
-        }
+        for (const { name, init } of decls)
+          changed =
+            scopes.set(name, {
+              kind: bindingKindForRustInit(name, init),
+              prov: provenanceOf(init),
+            }) || changed;
         if (!changed) break;
       }
+    };
+
+    const inspectRustSignature = (
+      node: RustNode,
+      ctxName: string | undefined
+    ): void => {
+      for (const field of [
+        "type_parameters",
+        "return_type",
+        "trait",
+        "type",
+        "bounds",
+      ])
+        inspectRustType(node.childForFieldName(field), ctxName, false);
+      for (const child of node.namedChildren)
+        if (child.type === "where_clause")
+          inspectRustType(child, ctxName, false);
     };
 
     const inspectRustNode = (
@@ -1975,60 +2772,77 @@ const analyzeRustSource = (input: {
       ctxName: string | undefined
     ): void => {
       if (node === null || RUST_SKIP_TYPES.has(node.type)) return;
+      if (RUST_TYPE_NODES.has(node.type)) {
+        inspectRustType(node, ctxName, true);
+        return;
+      }
 
       if (node.type === "const_item" || node.type === "static_item") {
         const nm = node.childForFieldName("name");
         const name = nm !== null ? unrawRust(nm.text) : ctxName;
         const val = node.childForFieldName("value");
+        inspectRustType(node.childForFieldName("type"), name, false);
         inspectRustNode(val, name);
-        if (nm !== null)
-          scopes.set(
-            unrawRust(nm.text),
-            bindingKindForRustInit(unrawRust(nm.text), val)
-          );
+        if (name !== undefined)
+          scopes.set(name, {
+            kind: bindingKindForRustInit(name, val),
+            prov: provenanceOf(val),
+          });
         return;
       }
 
       if (node.type === "let_declaration") {
-        const names: Array<string> = [];
-        rustPatternNames(node.childForFieldName("pattern"), names);
+        const pattern = node.childForFieldName("pattern");
+        const bound: Array<string> = [];
+        rustPatternNames(pattern, bound);
         const val = node.childForFieldName("value");
-        const nameHint = names[0] ?? ctxName;
+        const type = node.childForFieldName("type");
+        const nameHint = bound[0] ?? ctxName;
+        inspectRustType(type, nameHint, false);
         inspectRustNode(val, nameHint);
-        if (val !== null) {
-          for (const n of names) scopes.set(n, bindingKindForRustInit(n, val));
+        inspectRustNode(node.childForFieldName("alternative"), ctxName);
+        if (val === null) bindRustPattern(pattern, "unset");
+        else {
+          const prov = provenanceOf(val);
+          const place = rustPlaceRoot(val) !== undefined;
+          bindRustPattern(
+            pattern,
+            place && prov !== "unverified" && isTrustedRustType(type)
+              ? "verified"
+              : prov,
+            val
+          );
         }
+        inspectRustPattern(pattern, nameHint);
         return;
       }
 
       if (node.type === "assignment_expression") {
         const left = node.childForFieldName("left");
         const right = node.childForFieldName("right");
-        const names: Array<string> = [];
-        rustPatternNames(left, names);
-        inspectRustNode(right, names[0] ?? ctxName);
-        for (const n of names)
-          scopes.updateExisting(n, bindingKindForRustInit(n, right));
-        if (names.length === 0) inspectRustNode(left, ctxName);
+        const assigned: Array<string> = [];
+        rustPatternNames(left, assigned);
+        inspectRustNode(right, assigned[0] ?? ctxName);
+        for (const n of assigned)
+          scopes.assign(n, {
+            kind: bindingKindForRustInit(n, right),
+            prov: provenanceOf(right),
+          });
+        if (assigned.length === 0) inspectRustNode(left, ctxName);
         return;
       }
 
-      if (node.type === "function_item") {
+      if (
+        node.type === "function_item" ||
+        node.type === "function_signature_item"
+      ) {
         const fnName = node.childForFieldName("name");
         const nextCtx = fnName !== null ? unrawRust(fnName.text) : ctxName;
         scopes.push();
-        const params = node.childForFieldName("parameters");
-        if (params !== null) {
-          for (const p of params.namedChildren) {
-            if (p.type === "parameter") {
-              const pNames: Array<string> = [];
-              rustPatternNames(p.childForFieldName("pattern"), pNames);
-              for (const n of pNames) scopes.set(n, "dynamic");
-            } else if (p.type === "self_parameter") {
-              scopes.set("self", "dynamic");
-            }
-          }
-        }
+        for (const p of node.childForFieldName("parameters")?.namedChildren ??
+          [])
+          bindRustParameter(p);
+        inspectRustSignature(node, nextCtx);
         inspectRustNode(node.childForFieldName("body"), nextCtx);
         scopes.pop();
         return;
@@ -2036,16 +2850,74 @@ const analyzeRustSource = (input: {
 
       if (node.type === "closure_expression") {
         scopes.push();
-        const params = node.childForFieldName("parameters");
-        if (params !== null) {
-          for (const p of params.namedChildren) {
-            const pNames: Array<string> = [];
-            rustPatternNames(p, pNames);
-            for (const n of pNames) scopes.set(n, "dynamic");
-          }
-        }
+        for (const p of node.childForFieldName("parameters")?.namedChildren ??
+          [])
+          bindRustParameter(p);
+        inspectRustSignature(node, ctxName);
         inspectRustNode(node.childForFieldName("body"), ctxName);
         scopes.pop();
+        return;
+      }
+
+      if (node.type === "if_expression" || node.type === "while_expression") {
+        scopes.push();
+        inspectRustNode(node.childForFieldName("condition"), ctxName);
+        inspectRustNode(
+          node.childForFieldName("consequence") ??
+            node.childForFieldName("body"),
+          ctxName
+        );
+        scopes.pop();
+        inspectRustNode(node.childForFieldName("alternative"), ctxName);
+        return;
+      }
+
+      if (node.type === "let_condition") {
+        const value = node.childForFieldName("value");
+        const pattern = node.childForFieldName("pattern");
+        inspectRustNode(value, ctxName);
+        bindRustPattern(
+          pattern,
+          meetProvenance(["input", provenanceOf(value)])
+        );
+        inspectRustPattern(pattern, ctxName);
+        return;
+      }
+
+      if (node.type === "for_expression") {
+        const value = node.childForFieldName("value");
+        const pattern = node.childForFieldName("pattern");
+        inspectRustNode(value, ctxName);
+        scopes.push();
+        bindRustPattern(
+          pattern,
+          meetProvenance(["input", provenanceOf(value)])
+        );
+        inspectRustPattern(pattern, ctxName);
+        inspectRustNode(node.childForFieldName("body"), ctxName);
+        scopes.pop();
+        return;
+      }
+
+      if (node.type === "match_expression") {
+        const value = node.childForFieldName("value");
+        const prov = meetProvenance(["input", provenanceOf(value)]);
+        inspectRustNode(value, ctxName);
+        for (const arm of node.childForFieldName("body")?.namedChildren ?? []) {
+          if (arm.type !== "match_arm") continue;
+          const pattern = arm.childForFieldName("pattern");
+          scopes.push();
+          bindRustPattern(pattern, prov);
+          inspectRustPattern(pattern, ctxName);
+          inspectRustNode(arm.childForFieldName("value"), ctxName);
+          scopes.pop();
+        }
+        return;
+      }
+
+      if (node.type === "macro_invocation") {
+        for (const child of node.namedChildren)
+          if (child.type === "token_tree") inspectRustNode(child, ctxName);
         return;
       }
 
@@ -2062,18 +2934,20 @@ const analyzeRustSource = (input: {
         node.type === "impl_item" ||
         node.type === "trait_item"
       ) {
-        const body = node.childForFieldName("body");
-        inspectRustNode(body, ctxName);
+        inspectRustSignature(node, ctxName);
+        inspectRustNode(node.childForFieldName("body"), ctxName);
         return;
       }
 
       if (node.type === "enum_item") {
         const nm = node.childForFieldName("name");
         const enumName = nm !== null ? unrawRust(nm.text) : ctxName;
+        inspectRustSignature(node, enumName);
         const body = node.childForFieldName("body");
         if (body !== null) {
           for (const variant of body.namedChildren) {
             if (variant.type !== "enum_variant") continue;
+            inspectRustNode(variant.childForFieldName("body"), enumName);
             const vName = variant.childForFieldName("name");
             const val = variant.childForFieldName("value");
             if (val !== null)
@@ -2083,6 +2957,29 @@ const analyzeRustSource = (input: {
               );
           }
         }
+        return;
+      }
+
+      if (node.type === "struct_item" || node.type === "union_item") {
+        inspectRustSignature(node, ctxName);
+        inspectRustNode(node.childForFieldName("body"), ctxName);
+        return;
+      }
+
+      if (node.type === "field_declaration") {
+        inspectRustType(node.childForFieldName("type"), ctxName, false);
+        return;
+      }
+
+      if (node.type === "ordered_field_declaration_list") {
+        for (const child of node.namedChildren)
+          if (RUST_TYPE_NODES.has(child.type))
+            inspectRustType(child, ctxName, false);
+        return;
+      }
+
+      if (node.type === "type_item" || node.type === "associated_type") {
+        inspectRustSignature(node, ctxName);
         return;
       }
 
@@ -2274,6 +3171,7 @@ const analyzeRustSource = (input: {
             args.length === 2 &&
             isAllowedRustBase10Pow(args[0] ?? null, args[1] ?? null)
           ) {
+            inspectRustCallee(fn, ctxName);
             inspectRustNode(args[1] ?? null, ctxName);
             return;
           }
@@ -2302,7 +3200,7 @@ const analyzeRustSource = (input: {
             }
           }
         }
-        inspectRustNode(fn, ctxName);
+        inspectRustCallee(fn, ctxName);
         for (const a of args) inspectRustNode(a, ctxName);
         return;
       }
@@ -2312,7 +3210,7 @@ const analyzeRustSource = (input: {
         const fieldNode = node.childForFieldName("field");
         const rootName = rustRootIdent(valueNode);
         if (rootName !== undefined) {
-          const b = scopes.get(rootName);
+          const b = scopes.kind(rootName);
           if (b === "shadowed-config") {
             emit(
               node,
@@ -2343,8 +3241,17 @@ const analyzeRustSource = (input: {
         const nameNode = node.childForFieldName("name");
         const pathText = pathNode?.text ?? "";
         const name = nameNode !== null ? unrawRust(nameNode.text) : "";
+        inspectRustType(pathNode, ctxName, true);
+        if (
+          !isRustCallee(node) &&
+          scopes.get(rustPathSegments(node)?.[0] ?? "") === undefined &&
+          names.isExternalValue(rustPathSegments(node) ?? [])
+        ) {
+          emitExternalRust(node, ctxName);
+          return;
+        }
         if (pathText === "Self" || pathText === "self") {
-          const b = scopes.get(name);
+          const b = scopes.kind(name);
           if (b === "shadowed-config") {
             emit(
               node,
@@ -2364,7 +3271,7 @@ const analyzeRustSource = (input: {
             return;
           }
         }
-        const bPath = scopes.get(unrawRust(pathText));
+        const bPath = scopes.kind(unrawRust(pathText));
         if (bPath === "shadowed-config") {
           emit(
             node,
@@ -2388,7 +3295,7 @@ const analyzeRustSource = (input: {
 
       if (node.type === "identifier") {
         const name = unrawRust(node.text);
-        const b = scopes.get(name);
+        const b = scopes.kind(name);
         if (b === "shadowed-config") {
           emit(
             node,
@@ -2403,6 +3310,28 @@ const analyzeRustSource = (input: {
             ctxName ?? name,
             `Aliased magic constant identifier ${name} used in declared money/risk math path`
           );
+        } else if (
+          isUnverifiedRoot(name) &&
+          (node.parent?.type !== "token_tree" ||
+            ((scopes.get(name) !== undefined || names.isImported(name)) &&
+              node.previousSibling?.text !== "." &&
+              node.previousSibling?.text !== "::"))
+        ) {
+          emit(
+            node,
+            "untrusted-config-source",
+            ctxName ?? name,
+            `Config/state binding ${name} has no governed import or live-state call provenance`
+          );
+        } else if (b === undefined && !isRustCallee(node)) {
+          const path =
+            node.parent?.type === "token_tree" ? rustTokenPath(node) : [name];
+          if (
+            path.length > 0 &&
+            scopes.get(path[0] ?? "") === undefined &&
+            names.isExternalValue(path)
+          )
+            emitExternalRust(node, ctxName);
         }
         return;
       }
@@ -2480,12 +3409,15 @@ export const evaluateZeroMagicConstantGate = (
       violations.push(finding);
   }
 
-  if (checkedFiles.length === 0 && policy.requireNonEmptyMatches) {
+  for (const glob of C.idleMathPaths({
+    mathPaths: policy.mathPaths,
+    files: checkedFiles,
+  })) {
     violations.push({
       code: "empty-math-scope",
       file: "<math-scope>",
       category: "syntax-or-target",
-      message: `No source files matched declared mathPaths: ${A.join(policy.mathPaths, ", ")}`,
+      message: `No source file matched declared math path: ${glob}`,
     });
   }
 
@@ -2496,17 +3428,51 @@ export const evaluateZeroMagicConstantGate = (
   });
 };
 
+const invalidGateInput = (message: string): C.ZeroMagicConstantVerdict =>
+  C.makeZeroMagicConstantFailVerdict({
+    code: "invalid-input",
+    file: "<input>",
+    category: "syntax-or-target",
+    message,
+  });
+
 export const evaluateZeroMagicConstantGateJson = (
   raw: string
 ): C.ZeroMagicConstantVerdict => {
   const decoded = C.decodeZeroMagicConstantInputJson(raw);
-  if (R.isFailure(decoded)) {
-    return C.makeZeroMagicConstantFailVerdict({
-      code: "invalid-input",
-      file: "<input>",
-      category: "syntax-or-target",
-      message: decoded.failure,
-    });
-  }
+  return R.isFailure(decoded)
+    ? invalidGateInput(decoded.failure)
+    : evaluateZeroMagicConstantGate(decoded.success);
+};
+
+export const needsRustAnalyzer = (input: {
+  readonly mathPaths: ReadonlyArray<string> | undefined;
+  readonly files: ReadonlyArray<string>;
+}): boolean => {
+  const { mathPaths, files } = input;
+  return (
+    mathPaths !== undefined &&
+    A.some(
+      files,
+      (file) =>
+        C.classifyZeroMagicConstantTarget({ file }) === "rust" &&
+        C.isMathPathMatch({ mathPaths, file })
+    )
+  );
+};
+
+export const runZeroMagicConstantGateJson = async (
+  raw: string
+): Promise<C.ZeroMagicConstantVerdict> => {
+  const decoded = C.decodeZeroMagicConstantInputJson(raw);
+  if (R.isFailure(decoded)) return invalidGateInput(decoded.failure);
+  const { policy, files } = decoded.success;
+  if (
+    needsRustAnalyzer({
+      mathPaths: policy.mathPaths,
+      files: A.map(files, (f) => f.path),
+    })
+  )
+    await prepareRustAnalyzer();
   return evaluateZeroMagicConstantGate(decoded.success);
 };

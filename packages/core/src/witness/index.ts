@@ -345,6 +345,9 @@ export {
   analyzeZeroMagicConstantSource,
   evaluateZeroMagicConstantGate,
   evaluateZeroMagicConstantGateJson,
+  needsRustAnalyzer,
+  prepareRustAnalyzer,
+  runZeroMagicConstantGateJson,
 } from "./zero-magic-constant.ts";
 export {
   bindWitnessTranscript,

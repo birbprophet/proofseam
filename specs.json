@@ -17573,7 +17573,9 @@
       "covers": [
         "packages/core/src/contract/zero-magic-constant.ts",
         "packages/core/src/witness/zero-magic-constant.ts",
-        "packages/core/src/witness/dx.ts"
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/zero-magic-provenance.ts",
+        "packages/core/src/contract/text.ts"
       ],
       "breaks": [
         {
@@ -17583,8 +17585,8 @@
         },
         {
           "file": "packages/core/src/contract/zero-magic-constant.ts",
-          "find": "requireNonEmptyMatches: policy.requireNonEmptyMatches ?? true,",
-          "replace": "requireNonEmptyMatches: policy.requireNonEmptyMatches ?? false,"
+          "find": "!Arr.some(input.files, (file) => matchesSourceGlob({ glob, file }))",
+          "replace": "input.files.length === 0"
         },
         {
           "file": "packages/core/src/contract/zero-magic-constant.ts",
@@ -17658,12 +17660,12 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "return isTrustedRoot(name, policy) ? \"shadowed-config\" : \"magic\";\n    }\n    return \"dynamic\";\n  };",
+          "find": "return isTrustedRoot({ name, policy }) ? \"shadowed-config\" : \"magic\";\n    }\n    return \"dynamic\";\n  };",
           "replace": "return \"magic\";\n    }\n    return \"dynamic\";\n  };"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "return isTrustedRoot(name, policy) ? \"shadowed-config\" : \"magic\";\n      }\n      return \"dynamic\";\n    };",
+          "find": "return isTrustedRoot({ name, policy }) ? \"shadowed-config\" : \"magic\";\n      }\n      return \"dynamic\";\n    };",
           "replace": "return \"magic\";\n      }\n      return \"dynamic\";\n    };"
         },
         {
@@ -17683,12 +17685,197 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "if (checkedFiles.length === 0 && policy.requireNonEmptyMatches) {",
-          "replace": "if (false) {"
+          "find": "files: checkedFiles,",
+          "replace": "files: policy.mathPaths,"
         },
         {
           "file": "packages/core/src/witness/dx.ts",
           "find": "!C.isMathPathMatch({ mathPaths: i.mathPaths, file: i.filename })",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectPattern(param, fnName);",
+          "replace": "      "
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectPattern(d[\"id\"], nameHint);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectPattern(stmt[\"handler\"][\"param\"], ctxName);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectPattern(left, ctxName);\n        for (const [name, prov]",
+          "replace": "        for (const [name, prov]"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectPattern(left, ctxName);\n      return;",
+          "replace": "      return;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "inspectExpr(pat[\"right\"], names[0] ?? ctxName);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectKey(pat, ctxName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectKey(item, clsName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectCallee(stmt[\"superClass\"], clsName);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustType(fn.childForFieldName(\"type_arguments\"), ctxName, true);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustType(pathNode, ctxName, true);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustNode(node.childForFieldName(\"alternative\"), ctxName);\n        if (val === null)",
+          "replace": "        if (val === null)"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          inExpression ||\n",
+          "replace": "          false ||\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustConstName(node, ctxName);\n        inspectRustType(node.childForFieldName(\"path\")",
+          "replace": "        inspectRustType(node.childForFieldName(\"path\")"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (RUST_NESTED_TYPES.has(node.type)) {",
+          "replace": "if (true) {"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "isTrustedRoot({ name: root, policy }) &&\n      nameProvenance(root) === \"verified\"",
+          "replace": "isTrustedRoot({ name: root, policy })"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "isTrustedRoot({ name: rootName, policy }) &&\n        nameProvenance(rootName) === \"verified\"",
+          "replace": "isTrustedRoot({ name: rootName, policy })"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return prov === \"verified\" && isLiveStateCall({ path, policy })",
+          "replace": "return prov === \"verified\""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return isLiveStateCall({ path: resolved, policy }) ? \"verified\" : \"input\";",
+          "replace": "return \"verified\";"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "isTrustedRustType(type) ? \"verified\" : \"input\"",
+          "replace": "\"verified\""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "} else if (isUnverifiedRoot(name)) {",
+          "replace": "} else if (false) {"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          isUnverifiedRoot(name) &&\n",
+          "replace": "          false &&\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "  rustPending ??= startRustParser(load).finally(() => {\n    rustPending = undefined;\n  });",
+          "replace": "  rustPending ??= startRustParser(load);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "let rustParser: Parser | undefined;",
+          "replace": "await loadWasm(\"tree-sitter-rust\", \"tree-sitter-rust.wasm\");\nlet rustParser: Parser | undefined;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (resolved === undefined) return false;",
+          "replace": "if (resolved === undefined) return true;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "segments[i] === part",
+          "replace": "segments[i]?.startsWith(part) === true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (head === undefined || declared.has(head)) return undefined;",
+          "replace": "if (head === undefined) return undefined;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "  ...policy.governedConfigModules,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(!Str.startsWith(\".\")(s) && !/\\s/u.test(s)) ||",
+          "replace": "true ||"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    isExternalRoot(name) ||\n",
+          "replace": "    false ||\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "const external = isModuleLoad(init);",
+          "replace": "const external = false;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": ": isExternalRoot(name) && !isTrustedRoot({ name, policy });",
+          "replace": ": false;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        names.isExternalConstArgument(segments)\n",
+          "replace": "        false\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          names.isExternalValue(rustPathSegments(node) ?? [])\n",
+          "replace": "          false\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            names.isExternalValue(path)\n",
+          "replace": "            false\n"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (fileModules.has(head)) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "!RUST_STANDARD.has(expand(path)?.[0] ?? \"\")",
           "replace": "true"
         }
       ]
@@ -17704,8 +17891,8 @@
       "breaks": [
         {
           "file": "packages/cli/src/cli-commands.ts",
-          "find": "if (mode.gate === \"zero-magic-constant\") {\n      const v = W.evaluateZeroMagicConstantGateJson(raw.success);\n      return yield* finishGate(gateRep(name, v.accepted, v));\n    }",
-          "replace": "if (mode.gate === \"zero-magic-constant\") {\n      const v = W.evaluateZeroMagicConstantGateJson(raw.success);\n      return yield* finishGate(gateRep(name, true, v));\n    }"
+          "find": "finishGate(gateRep(name, verdict.accepted, verdict))",
+          "replace": "finishGate(gateRep(name, true, verdict))"
         },
         {
           "file": "packages/cli/src/analyze.ts",
@@ -17719,8 +17906,8 @@
         },
         {
           "file": "packages/cli/src/analyze.ts",
-          "find": "W.collectDiagnostics({\n      source: src.get(f.rel) ?? \"\",\n      filename: f.rel,\n      mathPaths,\n    })",
-          "replace": "W.collectDiagnostics({\n      source: src.get(f.rel) ?? \"\",\n      filename: f.rel,\n    })"
+          "find": "      ...math,\n",
+          "replace": ""
         },
         {
           "file": "packages/cli/src/index.ts",

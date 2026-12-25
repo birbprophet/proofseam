@@ -19,9 +19,9 @@ const decodeAnalyze = S.decodeUnknownEffect(S.fromJsonString(AnalyzeReport));
 const decodeVerdict = S.decodeUnknownResult(C.ZeroMagicConstantVerdict);
 
 const CLEAN_TS =
-  "export const fee = (amount: bigint, config: { feeBps: bigint; bpsScale: bigint }) => (amount * config.feeBps) / config.bpsScale;\nexport const scale = (amount: bigint, mint: { decimals: number }) => amount * (10n ** BigInt(mint.decimals));\n";
+  'import { getMint } from "@solana/spl-token";\nconst mint = await getMint(connection, key);\nexport const fee = (amount: bigint, config: { feeBps: bigint; bpsScale: bigint }) => (amount * config.feeBps) / config.bpsScale;\nexport const scale = (amount: bigint) => amount * (10n ** BigInt(mint.decimals));\n';
 const CLEAN_RS =
-  "pub fn fee(amount: u64, config: &Cfg) -> u64 { (amount * config.fee_bps) / config.bps_scale }\npub fn rent(space: usize) -> Result<u64, Err> { let r = Rent::get()?; Ok(r.minimum_balance(space)) }\n";
+  "use solana_program::rent::Rent;\npub fn fee(amount: u64, config: &Cfg) -> u64 { (amount * config.fee_bps) / config.bps_scale }\npub fn rent(space: usize) -> Result<u64, Err> { let r = Rent::get()?; Ok(r.minimum_balance(space)) }\n";
 const DIRTY_TS =
   "const FEE = 30n;\nexport const fee = (amount: bigint) => (amount * FEE) / (5_000n + 5_000n);\n";
 const DIRTY_RS =
@@ -99,6 +99,17 @@ describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
                 "unsupported-target",
               ] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
             },
+            idleGlob: {
+              payload: JSON.stringify({
+                schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+                policy: { mathPaths: ["src/math/**", "src/risk/**"] },
+                files: [{ path: "src/math/fee.ts", source: CLEAN_TS }],
+              }),
+              exitCode: 2,
+              codes: [
+                "empty-math-scope",
+              ] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
+            },
             emptyScope: {
               payload: JSON.stringify({
                 schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
@@ -125,6 +136,7 @@ describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
             "dirtyRs",
             "broken",
             "unsupported",
+            "idleGlob",
             "emptyScope",
             "badJson",
           ] as const;
@@ -278,6 +290,40 @@ describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+          const governed = yield* exhaustive({
+            axes: {
+              modules: [undefined, ["src/config"]] as const,
+              calls: [undefined, ["loadMarket"]] as const,
+            },
+            prop: ({ modules, calls }) =>
+              Effect.gen(function* () {
+                const sub = path.join(
+                  dir,
+                  `gov-${String(modules)}-${String(calls)}`
+                );
+                putFile(sub)(
+                  "src/math/fee.ts",
+                  'import { loadMarket } from "../config/market.ts";\nconst market = loadMarket();\nexport const fee = (a: bigint) => a * (10n ** BigInt(market.decimals));\n'
+                );
+                putFile(sub)(
+                  "proofseam.json",
+                  JSON.stringify({
+                    version: 1,
+                    mode: "gate",
+                    witness: {
+                      mathPaths: ["src/math/**"],
+                      governedConfigModules: modules,
+                      liveStateCalls: calls,
+                    },
+                  })
+                );
+                const ran = yield* runCli(["analyze", "--cwd", sub, "--json"]);
+                const proven = modules !== undefined && calls !== undefined;
+                assert.strictEqual(ran.exitCode, proven ? 0 : 2, ran.output);
+              }),
+          });
+          assert.strictEqual(governed._tag, "Passed", JSON.stringify(governed));
 
           const idleDir = path.join(dir, "idle-math");
           putFile(idleDir)("src/ui/layout.ts", NON_MATH_TS);

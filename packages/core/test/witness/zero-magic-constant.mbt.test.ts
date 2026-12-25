@@ -1,4 +1,6 @@
-import { assert, describe, it } from "@effect/vitest";
+import { Worker } from "node:worker_threads";
+
+import { assert, beforeAll, describe, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
@@ -21,9 +23,18 @@ const defaultPolicy = (
   ...extra,
 });
 
+const singlePolicy = (
+  files: ReadonlyArray<C.ZeroMagicConstantSource>
+): C.ZeroMagicConstantPolicy => {
+  const rust = Arr.some(files, (f) => Str.startsWith("programs/")(f.path));
+  return defaultPolicy([rust ? "programs/**/math/*.rs" : "src/math/**"]);
+};
+
+const GOVERNED = ["@acme/governed", "crate::config", "src/config"] as const;
+
 const runGate = (
   files: ReadonlyArray<C.ZeroMagicConstantSource>,
-  policy: C.ZeroMagicConstantPolicy = defaultPolicy()
+  policy: C.ZeroMagicConstantPolicy = singlePolicy(files)
 ): C.ZeroMagicConstantVerdict =>
   W.evaluateZeroMagicConstantGate({
     schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
@@ -54,7 +65,127 @@ const assertValidVerdict = (verdict: C.ZeroMagicConstantVerdict) => {
   }
 };
 
+const TS_FILE = "src/math/case.ts";
+const RS_FILE = "programs/vault/math/case.rs";
+
+interface Expectation {
+  readonly file: typeof TS_FILE | typeof RS_FILE;
+  readonly source: string;
+  readonly code: C.ZeroMagicConstantViolationCode | "accepted";
+}
+
+const expecting =
+  (file: Expectation["file"], code: Expectation["code"]) =>
+  (source: string): Expectation => ({ file, code, source });
+
+const checkExpectations = (
+  cases: ReadonlyArray<Expectation>,
+  extra: Partial<C.ZeroMagicConstantPolicy> = {
+    governedConfigModules: GOVERNED,
+  }
+) =>
+  Effect.gen(function* () {
+    const verdict = yield* exhaustive({
+      axes: { item: cases, pad: [0, 2] as const },
+      prop: ({ item, pad }) =>
+        Effect.sync(() => {
+          const { file, source, code } = item;
+          const res = runGate(
+            [{ path: file, source: `${Str.repeat(pad)("\n")}${source}\n` }],
+            { ...singlePolicy([{ path: file, source }]), ...extra }
+          );
+          assertValidVerdict(res);
+          assert.deepStrictEqual(
+            codesOf(res),
+            code === "accepted" ? [] : [code],
+            `${source}: ${JSON.stringify(res.violations)}`
+          );
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+  });
+
+const IMPORT_PROBE = `
+const { parentPort, workerData } = require("node:worker_threads");
+const fs = require("node:fs");
+const real = fs.existsSync;
+fs.existsSync = (p) => !String(p).includes("tree-sitter-rust.wasm") && real(p);
+require("node:module").syncBuiltinESMExports();
+const probe = async () => {
+  const W = await import(workerData);
+  const run = (path, source) => W.runZeroMagicConstantGateJson(JSON.stringify({
+    schemaVersion: "zero-magic-constant/1", policy: { mathPaths: [path] }, files: [{ path, source }],
+  }));
+  const rust = await run("m/a.rs", "fn f() {}");
+  const ts = await run("m/a.ts", "export const one = 1;");
+  return [rust.accepted, rust.violations[0].code, ts.accepted];
+};
+probe().then((x) => parentPort.postMessage(x), (e) => parentPort.postMessage(String(e)));
+`;
+
+const probeImport = () =>
+  new Promise<unknown>((resolve, reject) => {
+    const worker = new Worker(IMPORT_PROBE, {
+      eval: true,
+      workerData: new URL("../../src/witness/index.ts", import.meta.url).href,
+    });
+    worker.once("message", resolve);
+    worker.once("error", reject);
+  });
+
+describe("@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT", () => {
+  it.effect(
+    "imports without WASM, refuses Rust while unavailable, and recovers on demand",
+    () =>
+      Effect.gen(function* () {
+        const imported = yield* Effect.promise(probeImport);
+        assert.deepStrictEqual(imported, [false, "analyzer-unavailable", true]);
+
+        const clean = {
+          path: RS_FILE,
+          source: "pub fn f(x: u64) -> u64 { x }",
+        };
+        const refusal = () => {
+          const verdict = runGate([clean]);
+          assertValidVerdict(verdict);
+          return codesOf(verdict);
+        };
+        assert.deepStrictEqual(refusal(), ["analyzer-unavailable"]);
+        const verdict = yield* exhaustive({
+          axes: { failure: ["reject", "throw"] as const },
+          prop: ({ failure }) =>
+            Effect.gen(function* () {
+              const status = yield* Effect.promise(() =>
+                W.prepareRustAnalyzer(() => {
+                  if (failure === "throw") throw new Error("asset missing");
+                  return Promise.reject(new Error("asset missing"));
+                })
+              );
+              assert.deepStrictEqual(status, {
+                ready: false,
+                message: "asset missing",
+              });
+              assert.deepStrictEqual(refusal(), ["analyzer-unavailable"]);
+              assert.include(
+                runGate([clean]).violations[0]?.message ?? "",
+                "asset missing"
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const ready = yield* Effect.promise(() => W.prepareRustAnalyzer());
+        assert.deepStrictEqual(ready, { ready: true });
+        assert.deepStrictEqual(refusal(), []);
+      }),
+    TIMEOUT
+  );
+});
+
 describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
+  beforeAll(async () => {
+    await W.prepareRustAnalyzer();
+  });
+
   it.effect(
     "enforces strict contract decoding, fail-closed invalid JSON, and order-independent verdict digests",
     () =>
@@ -181,9 +312,8 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
       Effect.gen(function* () {
         const tsAllowed = [
           "export const fee = (amount: bigint, config: { feeBps: bigint; bpsScale: bigint }) => (amount * config.feeBps) / config.bpsScale;",
-          "export const scale = (amount: bigint, mint: { decimals: number }) => amount * (10n ** BigInt(mint.decimals));",
-          "export const scaleFloat = (amount: number, mint: { decimals: number }) => amount * Math.pow(10, mint.decimals);",
-          "export const scaleCfg = (amount: bigint, config: { decimals: number }) => amount * (10n ** BigInt(config.decimals));",
+          'import { getMint } from "@solana/spl-token";\nconst mint = await getMint(connection, key);\nexport const scale = (amount: bigint) => amount * (10n ** BigInt(mint.decimals));',
+          'import * as spl from "@solana/spl-token";\nconst mint = await spl.getMint(connection, key);\nexport const scaleFloat = (amount: number) => amount * Math.pow(10, mint.decimals);',
           "export const util = (u: number, riskParams: { base: number; slope: number }) => riskParams.base + (1.0 - u) * riskParams.slope;",
           "export const rent = (rent: { minimumBalance: (n: number) => bigint }, space: number) => rent.minimumBalance(space);",
           "export const midpoint = (a: bigint, b: bigint) => (a + b) / 2n;",
@@ -194,9 +324,9 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
 
         const rustAllowed = [
           "pub fn fee(amount: u64, config: &FeeConfig) -> u64 { amount.saturating_mul(config.fee_bps) / config.bps_scale }",
-          "pub fn scale_from_mint(amount: u128, mint: &Mint) -> u128 { amount * 10u128.pow(mint.decimals as u32) }",
-          "pub fn scale_checked(amount: u64, mint: &Mint) -> Option<u64> { amount.checked_mul(u64::checked_pow(10, u32::from(mint.decimals))?) }",
-          "pub fn rent_exempt(space: usize) -> Result<u64, Err> { let rent = Rent::get()?; Ok(rent.minimum_balance(space)) }",
+          "use spl_token::state::Mint;\npub fn scale_from_mint(amount: u128, mint: &Mint) -> u128 { amount * 10u128.pow(mint.decimals as u32) }",
+          "use anchor_spl::token::Mint;\nuse anchor_lang::prelude::*;\npub fn scale_checked(amount: u64, mint: &Account<'_, Mint>) -> Option<u64> { amount.checked_mul(u64::checked_pow(10, u32::from(mint.decimals))?) }",
+          "use solana_program::rent::Rent;\npub fn rent_exempt(space: usize) -> Result<u64, Err> { let rent = Rent::get()?; Ok(rent.minimum_balance(space)) }",
           "pub fn util_rate(u: f64, risk_params: &RiskParams) -> f64 { risk_params.base + (1.0 - u) * risk_params.slope }",
           "pub fn midpoint(a: u64, b: u64) -> u64 { (a + b) / 2u64 }",
           "pub fn clamp_sign(x: i64) -> i64 { if x < 0i64 { -1i64 } else if x == 0i64 { 0i64 } else { 1i64 } }",
@@ -831,12 +961,72 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         assert.isFalse(emptyDefault.accepted);
         assert.deepStrictEqual(codesOf(emptyDefault), ["empty-math-scope"]);
 
-        const emptyAllowed = runGate(
-          [{ path: "src/other/file.ts", source: "export const x = 1;\n" }],
-          defaultPolicy(["src/math/**"], { requireNonEmptyMatches: false })
-        );
-        assertValidVerdict(emptyAllowed);
-        assert.isTrue(emptyAllowed.accepted);
+        const globs = [
+          "src/math/**",
+          "src/risk/*.ts",
+          "programs/**/math/*.rs",
+        ] as const;
+        const vScope = yield* exhaustive({
+          axes: {
+            math: [false, true] as const,
+            risk: [false, true] as const,
+            rust: [false, true] as const,
+          },
+          prop: ({ math, risk, rust }) =>
+            Effect.sync(() => {
+              const present = [math, risk, rust];
+              const files = [
+                { path: "src/math/a.ts", source: "export const a = 1;\n" },
+                { path: "src/risk/b.ts", source: "export const b = 1;\n" },
+                { path: RS_FILE, source: "pub fn f(x: u64) -> u64 { x }\n" },
+              ];
+              const res = runGate(
+                [
+                  ...Arr.filter(files, (_, i) => present[i] === true),
+                  { path: "src/ui/c.ts", source: "export const c = 9;\n" },
+                ],
+                defaultPolicy([...globs])
+              );
+              assertValidVerdict(res);
+              const idle = Arr.filter(globs, (_, i) => present[i] !== true);
+              assert.strictEqual(res.accepted, idle.length === 0);
+              assert.strictEqual(res.violations.length, idle.length);
+              for (const glob of idle)
+                assert.isTrue(
+                  Arr.some(
+                    res.violations,
+                    (v) =>
+                      v.code === "empty-math-scope" &&
+                      Str.endsWith(`: ${glob}`)(v.message)
+                  ),
+                  glob
+                );
+            }),
+        });
+        assert.strictEqual(vScope._tag, "Passed", JSON.stringify(vScope));
+
+        const vRemoved = yield* exhaustive({
+          axes: {
+            policy: [
+              { requireNonEmptyMatches: false },
+              { governedConfigModules: ["./config"] },
+              { governedConfigModules: ["../config"] },
+            ],
+          },
+          prop: ({ policy }) =>
+            Effect.sync(() => {
+              const res = W.evaluateZeroMagicConstantGateJson(
+                JSON.stringify({
+                  schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+                  policy: { mathPaths: ["src/math/**"], ...policy },
+                  files: [],
+                })
+              );
+              assertValidVerdict(res);
+              assert.deepStrictEqual(codesOf(res), ["invalid-input"]);
+            }),
+        });
+        assert.strictEqual(vRemoved._tag, "Passed", JSON.stringify(vRemoved));
 
         const narrowPolicy = defaultPolicy(["src/math/**"], {
           allowedTrivialIdentities: ["0", "1"],
@@ -870,6 +1060,311 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
           source: "export const fee = (a: bigint) => (a * 30n) / 10_000n;\n",
         });
         assert.strictEqual(diagsWithoutMath.length, 0);
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "inspects defaults and computed keys in every binding pattern position",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            "export function fee({ rate = 999 }, amount) { return amount * rate; }",
+            "export const f = ([rate = 999], a) => a * rate;",
+            "export const f = ({ a: { b = 999 } }, x) => x * b;",
+            "export const f = ({ a = 999 } = {}, x) => x * a;",
+            "export const f = ({ [key(999)]: v }, a) => a * v;",
+            "const { [`x${999}`]: v } = o;",
+            "const { a: { b = 999 } } = o;",
+            "const [...[rate = 999]] = o;",
+            "try { g(); } catch ({ rate = 999 }) { g(rate); }",
+            "for (const { rate = 999 } of xs) g(rate);",
+            "for (const [rate = 999] in xs) g(rate);",
+            "for (let { rate = 999 } = o; ; ) g(rate);",
+            "let r; for ({ r = 999 } of xs) g(r);",
+            "let r; ({ r = 999 } = o);",
+            "class A { constructor(private rate = 999) {} }",
+            "class A { m({ rate = 999 }) { return rate; } }",
+            "class A { [key(999)] = 1; }",
+            "class A extends mixin(999) {}",
+            "const A = class { [key(999)]() {} };",
+            "switch (x) { case 1: { const { r = 999 } = o; g(r); } }",
+          ],
+          expecting(TS_FILE, "hardcoded-magic-constant")
+        ),
+        ...Arr.map(
+          [
+            "export const f = ({ rate = 1 }, a) => a * rate;",
+            "export const f = ({ [key(1)]: v }, a) => a * v;",
+            "for (const { rate = 0 } of xs) g(rate);",
+            "try { g(); } catch ({ rate = 2 }) { g(rate); }",
+            "class A { constructor(private rate = 1) {} }",
+          ],
+          expecting(TS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "inspects const generic arguments in every Rust type position and refuses unsupported ones",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            "fn f(a: u64) -> u64 { scale::<10000>(a) }",
+            "fn f(a: u64) -> u64 { a.scale::<10000>() }",
+            "fn f(a: u64) -> u64 { S::<10000>::g(a) }",
+            "fn f(a: u64) -> u64 { <S<10000>>::g(a) }",
+            "fn f(a: u64) -> u64 { <S<10000> as T>::g(a) }",
+            "struct S;\nfn f(a: u64) -> u64 { a * S::<10000>::V }",
+            "fn f(a: u64) -> S { S::<10000> { a } }",
+            "fn f(a: usize) -> usize { a * size_of::<[u8; 10000]>() }",
+            "fn f(a: S<10000>) -> u64 { a.x }",
+            "fn f(a: u64) -> S<10000> { g(a) }",
+            "fn f<const N: u64 = 10000>(a: u64) -> u64 { a }",
+            "fn f(a: u64) where S: T<10000> {}",
+            "fn f(a: u64) { let x: S<10000> = g(a); }",
+            "fn f(a: u64) { let g = |x: S<10000>| x; }",
+            "fn f(a: u64) { let x = a as W<10000>; }",
+            "struct Q<const N: u64 = 10000> { x: u64 }",
+            "struct Q { x: S<10000> }",
+            "struct Q(S<10000>);",
+            "enum E { A(S<10000>) }",
+            "type A = S<10000>;",
+            "impl S<10000> {}",
+            "impl T<10000> for S {}",
+            "trait T: S<10000> {}",
+            "trait T { fn f(a: S<10000>); }",
+            "trait T { type X: S<10000>; }",
+            "fn f(a: u64) -> u64 { let Some(x) = y else { return a * 10000 }; x }",
+          ],
+          expecting(RS_FILE, "hardcoded-magic-constant")
+        ),
+        ...Arr.map(
+          [
+            "fn f(a: u64) -> u64 { scale::<{ 100 * 100 }>(a) }",
+            "fn f(a: u64) -> u64 { scale::<0x10>(a) }",
+            "fn f(a: u64) -> u64 { scale::<m!(3)>(a) }",
+            "fn f(a: u64) -> u64 { scale::<'x'>(a) }",
+            "const FEE: u64 = 2 + 1;\nfn f(a: u64) -> u64 { a }",
+          ],
+          expecting(RS_FILE, "obfuscated-constant-expression")
+        ),
+        ...Arr.map(
+          [
+            "mod c { pub const FEE: u64 = g(); }\nfn f(a: u64) -> u64 { scale::<c::FEE>(a) }",
+          ],
+          expecting(RS_FILE, "aliased-magic-constant")
+        ),
+        ...Arr.map(
+          ["fn f(a: u64) -> u64 { scale::<-5>(a) }"],
+          expecting(RS_FILE, "unparseable-source")
+        ),
+        ...Arr.map(
+          [
+            "fn f(a: u64) -> u64 { scale::<2>(a) }",
+            "fn f(a: u64) -> u64 { scale::<true, u64, _>(a) }",
+            "fn f<const N: usize>(a: u64) -> u64 { g::<N>(a) + g::<{ N }>(a) }",
+            "fn f(k: [u8; 32], v: Vec<S<1>>, w: Vec<[u8; 32]>) -> Option<u64> { g(k, v, w) }",
+          ],
+          expecting(RS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "requires governed import or live-state call provenance for trusted names",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            'import { config } from "../evil.ts";\nexport const f = (a) => a * config.k;',
+            'import { config } from "../config-evil.ts";\nexport const f = (a) => a * config.k;',
+            'import { config } from "../config/../evil.ts";\nexport const f = (a) => a * config.k;',
+            'import { config } from "../../../evil.ts";\nexport const f = (a) => a * config.k;',
+            'import { config } from "@acme/governed/../evil";\nexport const f = (a) => a * config.k;',
+            'import { config } from "../evil.ts";\nconst { feeBps } = config;\nexport const f = (a) => a * feeBps;',
+            'import { load } from "../evil.ts";\nconst config = load();\nexport const f = (a) => a * config.k;',
+            'import { load } from "../evil.ts";\nexport const f = (a, on) => { const config = on ? a : load(); return a * config.k; };',
+            "export const f = (a) => a * config.k;",
+            "export const f = (a) => { let config; return a * config.k; };",
+            'const config = require("../evil.cjs");\nexport const f = (a) => a * config.k;',
+            "const config = JSON.parse('{\"k\":30}');\nexport const f = (a) => a * config.k;",
+          ],
+          expecting(TS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "use crate::evil::config;\nfn f(a: u64) -> u64 { a * config.k }",
+            "fn f(a: u64) -> u64 { let config = evil::load(); a * config.k }",
+            "fn f(a: u64) -> u64 { let rent = Rent::get()?; rent.minimum_balance(a) }",
+            "use evil::*;\nuse anchor_lang::prelude::*;\nfn f(a: u64) -> u64 { let rent = Rent::get()?; rent.minimum_balance(a) }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "export const f = (a: bigint, mint: { decimals: number }) => a * (10n ** BigInt(mint.decimals));",
+            "export const f = (a: number, mint: { decimals: number }) => a * Math.pow(10, mint.decimals);",
+            "const getMint = () => ({ decimals: 2 });\nconst mint = getMint();\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));",
+            'import { getMint } from "@solana/spl-token";\nconst mint = (await getMint()) ?? { decimals: 2 };\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+            'import { getMint } from "@solana/spl-token";\nconst mint = await getMint();\nmint.decimals = g();\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+            'import { getMint } from "@solana/spl-token";\nconst mint = await getMint();\nObject.assign(mint, { decimals: 2 });\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+            'import { getMint } from "@solana/spl-token";\nconst mint = await getMint(c, k);\nexport const f = (a: bigint, mint) => a * (10n ** BigInt(mint.decimals));',
+            'import { other } from "@solana/spl-token";\nconst mint = other();\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+            'import { fake as getMint } from "@solana/spl-token";\nconst mint = await getMint();\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+            'import { mint } from "../config/x.ts";\nconst BigInt = (x) => x;\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+          ],
+          expecting(TS_FILE, "hardcoded-magic-constant")
+        ),
+        ...Arr.map(
+          [
+            "fn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "use evil::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "use evil::Fake as Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "struct Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "mod spl_token {}\nuse spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "use evil as spl_token;\nuse spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "use spl_token::state::Mint;\nfn f<Mint>(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "use spl_token::state::Mint;\nfn f(a: u64, mint: &Mint, q: Q) -> u64 { if let Some(mint) = q { a * 10u64.pow(mint.decimals as u32) } else { a } }",
+            "use spl_token::state::Mint;\nfn f(a: u64, mint: &Mint, q: Q) -> u64 { match q { Some(mint) => a * 10u64.pow(mint.decimals as u32), _ => a } }",
+            "use spl_token::state::Mint;\nfn f(a: u64, mint: &Mint, q: Q) -> u64 { let Q { mint } = q; a * 10u64.pow(mint.decimals as u32) }",
+            "use spl_token::state::Mint;\nfn f(a: u64, mint: &Mint, q: Q) { for mint in q { g(a * 10u64.pow(mint.decimals as u32)); } }",
+            "use spl_token::state::Mint;\nfn f(a: u64, mint: &mut Mint) -> u64 { mint.decimals = a; a * 10u64.pow(mint.decimals as u32) }",
+            "use spl_token::state::Mint;\nfn f(a: u64) -> u64 { let mint: Mint = Mint { decimals: 2 }; a * 10u64.pow(mint.decimals as u32) }",
+            "use solana_program::rent::Rent;\nfn f(a: u64, x: R) -> u64 { let mint = Rent::get().unwrap_or(x); a * 10u64.pow(mint.decimals as u32) }",
+            "use solana_program::rent::Rent;\nfn f(a: u64) -> u64 { let mint = Rent::other(); a * 10u64.pow(mint.decimals as u32) }",
+          ],
+          expecting(RS_FILE, "hardcoded-magic-constant")
+        ),
+        ...Arr.map(
+          [
+            'import { mint } from "../config/tokens.ts";\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+            'import { config } from "@acme/governed/fees";\nexport const f = (a) => a * config.k;',
+            'import { getMint } from "@solana/spl-token";\nconst mint = await getMint(c, k);\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+            'import { getMint as load } from "@solana/spl-token";\nconst mint = await load(c, k);\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+            "export const f = (a, config) => a * config.k;",
+            "export const f = (a, { config }) => { const { k } = config; const pool = config.pool; return a * k * pool.x; };",
+            "export const f = (xs) => { let n = 0; for (const pool of xs) n += pool.x; return n; };",
+            "type X = { config: 3 };\nexport const f = (market) => ({ market, pool: market.pool });",
+          ],
+          expecting(TS_FILE, "accepted")
+        ),
+        ...Arr.map(
+          [
+            "use spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "use spl_token::state::Mint;\nfn f(a: u64, d: &D) -> u64 { let mint = Mint::unpack(d)?; a * 10u64.pow(mint.decimals as u32) }",
+            "use crate::config::Cfg;\nfn f(a: u64, config: &Cfg) -> u64 { a * 10u64.pow(config.decimals) }",
+            "fn f(a: u64, config: &Cfg) -> u64 { a * config.k }",
+            "use anchor_lang::prelude::*;\nfn f(a: usize) -> Result<u64, E> { let rent = Rent::get()?; Ok(rent.minimum_balance(a)) }\nmod tests { use super::*; }",
+            "fn f(ctx: Context<D>, a: u64) -> u64 { let pool = &mut ctx.accounts.pool; pool.x += a; let market = pool.market.load()?; a * market.k }",
+            "trait T { fn f(pool: &Pool); }",
+            "fn f(xs: &[P], v: V) -> u64 { for pool in xs { g(pool.x); } match v { V::A { pool } => pool.x, Some(vault) if vault.x > 0 => 1, _ => 0 } }",
+          ],
+          expecting(RS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "refuses imported constants under any name without governed provenance",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            'import { config as c } from "../evil.ts";\nexport const f = (a) => a * c.k;',
+            'import { FEE_BPS } from "../evil.ts";\nexport const f = (a) => a * FEE_BPS;',
+            'import * as k from "../evil.ts";\nexport const f = (a) => a * k.FEE;',
+            'import { FEE } from "../evil.ts";\nconst x = FEE;\nexport const f = (a) => a * x;',
+            'import { FEE } from "../evil.ts";\nexport const f = (a) => g(a, FEE);',
+            'const { FEE } = require("../evil.cjs");\nexport const f = (a) => a * FEE;',
+            'const k = await import("../evil.ts");\nexport const f = (a) => a * k.FEE;',
+          ],
+          expecting(TS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "use crate::evil::FEE_BPS;\nfn f(a: u64) -> u64 { a * FEE_BPS }",
+            "fn f(a: u64) -> u64 { a * crate::evil::FEE_BPS }",
+            "use crate::evil::FEE;\nfn f(a: u64) -> u64 { scale::<FEE>(a) }",
+            "fn f(a: u64) -> u64 { scale::<crate::evil::FEE>(a) }",
+            "use crate::evil::*;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod evil;\nfn f(a: u64) -> u64 { a * evil::FEE }",
+            "use super::Vault;\nfn f(a: u64) -> u64 { a * Vault::FEE }",
+            "use crate::evil::fee;\nfn f(a: u64) -> u64 { a * fee }",
+            "fn f(a: u64) -> u64 { require!(a < evil::FEE); a }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            'import { helper } from "../math.ts";\nexport const f = (a) => helper(a) * a;',
+            'import * as S from "effect/Schema";\nexport const X = S.Struct({ a: S.make() });',
+            'import { FEE } from "../config/fees.ts";\nexport const f = (a) => a * FEE;',
+            'import { Base } from "../base.ts";\nexport class X extends Base {}',
+          ],
+          expecting(TS_FILE, "accepted")
+        ),
+        ...Arr.map(
+          [
+            "fn f(a: u64) -> u64 { a.min(u64::MAX) + std::u64::MAX }",
+            "use crate::config::FEE;\nfn f(a: u64) -> u64 { scale::<FEE>(a * FEE) }",
+            "use crate::m::mul_div;\nfn f(a: u64) -> u64 { mul_div(a, a) * a }",
+            "use crate::e::Side;\nfn f(a: u64, s: Side) -> u64 { match s { Side::Bid => a, _ => g(Side::Ask) } }",
+            "trait T { const F: u64; }\nfn f<X: T, const N: u64>(a: u64) -> u64 { a * X::F * N }",
+          ],
+          expecting(RS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "changes verdicts when governedConfigModules or liveStateCalls change",
+    () =>
+      Effect.gen(function* () {
+        const governed =
+          'import { mint } from "../config/tokens.ts";\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));';
+        const live =
+          'import { getMint } from "@solana/spl-token";\nconst mint = await getMint(c, k);\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));';
+        const liveRust =
+          "use spl_token::state::Mint;\nfn f(a: u64, d: &D) -> u64 { let mint = Mint::unpack(d)?; a * 10u64.pow(mint.decimals as u32) }";
+        yield* checkExpectations([expecting(TS_FILE, "accepted")(governed)], {
+          governedConfigModules: ["src/config/tokens.ts"],
+        });
+        const without = runGate([{ path: TS_FILE, source: governed }]);
+        assertValidVerdict(without);
+        assert.include(codesOf(without), "untrusted-config-source");
+        assert.include(codesOf(without), "hardcoded-magic-constant");
+        yield* checkExpectations(
+          [
+            expecting(TS_FILE, "accepted")(live),
+            expecting(RS_FILE, "accepted")(liveRust),
+          ],
+          { liveStateCalls: ["getMint", "Mint::unpack"] }
+        );
+        yield* checkExpectations(
+          [
+            expecting(TS_FILE, "hardcoded-magic-constant")(live),
+            expecting(RS_FILE, "hardcoded-magic-constant")(liveRust),
+          ],
+          { liveStateCalls: [] }
+        );
+        const spoofed = runGate([
+          {
+            path: TS_FILE,
+            source:
+              'import { mint } from "../evil.ts";\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));',
+          },
+        ]);
+        assert.deepStrictEqual(codesOf(spoofed), [
+          "hardcoded-magic-constant",
+          "untrusted-config-source",
+        ]);
       }),
     TIMEOUT
   );

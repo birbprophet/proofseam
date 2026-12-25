@@ -722,8 +722,10 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
       return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
     if (mode.gate === "zero-magic-constant") {
-      const v = W.evaluateZeroMagicConstantGateJson(raw.success);
-      return yield* finishGate(gateRep(name, v.accepted, v));
+      const verdict = yield* E.promise(() =>
+        W.runZeroMagicConstantGateJson(raw.success)
+      );
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
     const json = Sh.decJson(raw.success);
     if (R.isFailure(json))

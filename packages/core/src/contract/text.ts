@@ -336,6 +336,13 @@ export const AntiTheaterBinding = St({
 export type AntiTheaterBinding = typeof AntiTheaterBinding.Type;
 export const decodeAntiTheaterBindingJson = (raw: string) =>
   S.decodeResult(S.fromJsonString(AntiTheaterBinding))(raw, strict);
+export const GovernedModule = NE.check(
+  F(
+    (s: string) =>
+      (!Str.startsWith(".")(s) && !/\s/u.test(s)) ||
+      "governed module must be a package, repo path, or Rust path, never a relative specifier"
+  )
+);
 export const ProofseamConfig = St({
   version: L(1),
   mode: ProofseamMode.pipe(
@@ -350,6 +357,8 @@ export const ProofseamConfig = St({
       include: Opt(SourceGlobs),
       exclude: Opt(SourceGlobs),
       mathPaths: Opt(SourceGlobs),
+      governedConfigModules: Opt(A(GovernedModule)),
+      liveStateCalls: Opt(A(NE)),
     })
   ),
   realize: Opt(Realize),

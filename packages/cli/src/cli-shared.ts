@@ -38,6 +38,8 @@ mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratche
 proofseam.json. An include glob that matches no source file, or globs that leave none, exit 1.
 --math-path declares money/risk math globs (or witness.mathPaths in proofseam.json) checked
 by the fail-closed AST Zero-Magic-Constant Formula Gate (TypeScript/JS and Rust).
+witness.governedConfigModules and witness.liveStateCalls name the modules and calls that prove
+a config or chain-state value. An imported or unresolved config name without that proof is refused.
 A scoped run keeps baseline entries outside the scope.
 --dry-run requires --fix. --preview and --baseline init|update are mutually exclusive.
 --fix and --baseline init|update are mutually exclusive.

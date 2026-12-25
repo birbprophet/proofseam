@@ -10,6 +10,7 @@ import { matchesSourceGlob, SourceGlobs } from "./source-glob.ts";
 import { parseStrictJson } from "./strict-json.ts";
 import {
   digestOf,
+  GovernedModule,
   Sha256Digest as H,
   kit,
   Nat,
@@ -117,14 +118,32 @@ export const DEFAULT_LIVE_STATE_ROOTS: ReadonlyArray<string> = [
 export const DEFAULT_LIVE_STATE_CALLS: ReadonlyArray<string> = [
   "Clock::get",
   "EpochSchedule::get",
+  "Mint::unpack",
   "Rent::get",
+  "fetchMint",
   "getMinimumBalanceForRentExemption",
+  "getMint",
   "minimum_balance",
   "rent.minimum_balance",
 ];
 
+export const DEFAULT_LIVE_STATE_MODULES: ReadonlyArray<string> = [
+  "@solana-program/token",
+  "@solana/kit",
+  "@solana/spl-token",
+  "@solana/web3.js",
+  "anchor_lang",
+  "anchor_spl",
+  "pinocchio",
+  "solana_program",
+  "solana_sdk",
+  "spl_token",
+  "spl_token_2022",
+];
+
 export const ZeroMagicConstantViolationCode = Lit([
   "invalid-input",
+  "analyzer-unavailable",
   "empty-math-scope",
   "unsupported-target",
   "unparseable-source",
@@ -181,11 +200,10 @@ export type ZeroMagicConstantFinding = typeof ZeroMagicConstantFinding.Type;
 export const ZeroMagicConstantPolicy = St({
   mathPaths: SourceGlobs,
   governedConfigRoots: Opt(A(IdentRoot)),
-  governedConfigModules: Opt(A(NE)),
+  governedConfigModules: Opt(A(GovernedModule)),
   liveStateRoots: Opt(A(IdentRoot)),
   liveStateCalls: Opt(A(NE)),
   allowedTrivialIdentities: Opt(A(TrivialMathIdentity)),
-  requireNonEmptyMatches: Opt(B),
 });
 export type ZeroMagicConstantPolicy = typeof ZeroMagicConstantPolicy.Type;
 
@@ -231,8 +249,8 @@ export interface ResolvedZeroMagicConstantPolicy {
   readonly governedConfigModules: ReadonlySet<string>;
   readonly liveStateRoots: ReadonlySet<string>;
   readonly liveStateCalls: ReadonlySet<string>;
+  readonly liveStateModules: ReadonlySet<string>;
   readonly allowedTrivialIdentities: ReadonlySet<TrivialMathIdentity>;
-  readonly requireNonEmptyMatches: boolean;
 }
 
 export const resolveZeroMagicConstantPolicy = (
@@ -245,11 +263,21 @@ export const resolveZeroMagicConstantPolicy = (
   governedConfigModules: new Set(policy.governedConfigModules ?? []),
   liveStateRoots: new Set(policy.liveStateRoots ?? DEFAULT_LIVE_STATE_ROOTS),
   liveStateCalls: new Set(policy.liveStateCalls ?? DEFAULT_LIVE_STATE_CALLS),
+  liveStateModules: new Set(DEFAULT_LIVE_STATE_MODULES),
   allowedTrivialIdentities: new Set(
     policy.allowedTrivialIdentities ?? DEFAULT_TRIVIAL_IDENTITIES
   ),
-  requireNonEmptyMatches: policy.requireNonEmptyMatches ?? true,
 });
+
+export const idleMathPaths = (input: {
+  readonly mathPaths: ReadonlyArray<string>;
+  readonly files: ReadonlyArray<string>;
+}): ReadonlyArray<string> =>
+  Arr.filter(
+    input.mathPaths,
+    (glob) =>
+      !Arr.some(input.files, (file) => matchesSourceGlob({ glob, file }))
+  );
 
 export const isMathPathMatch = (input: {
   readonly mathPaths: ReadonlyArray<string>;

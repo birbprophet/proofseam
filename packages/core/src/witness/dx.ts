@@ -355,6 +355,8 @@ export const collectDiagnostics = (i: {
   readonly source: string;
   readonly filename: string;
   readonly mathPaths?: ReadonlyArray<string> | undefined;
+  readonly governedConfigModules?: ReadonlyArray<string> | undefined;
+  readonly liveStateCalls?: ReadonlyArray<string> | undefined;
 }): ReadonlyArray<C.DiagnosticFinding> => {
   const out: Array<C.DiagnosticFinding> = [];
   const seen = new Set<string>();
@@ -373,6 +375,12 @@ export const collectDiagnostics = (i: {
       return;
     const policy = C.resolveZeroMagicConstantPolicy({
       mathPaths: i.mathPaths,
+      ...(i.governedConfigModules === undefined
+        ? {}
+        : { governedConfigModules: i.governedConfigModules }),
+      ...(i.liveStateCalls === undefined
+        ? {}
+        : { liveStateCalls: i.liveStateCalls }),
     });
     for (const finding of analyzeZeroMagicConstantSource({
       file: i.filename,

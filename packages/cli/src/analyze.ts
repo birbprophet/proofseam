@@ -185,15 +185,19 @@ const resolveScope = E.fnUntraced(function* (
   const loaded = yield* loadConfig(root, undefined).pipe(
     E.mapError((e) => fail(e.code === "io" ? "io" : "config", e.message))
   );
-  const { include, exclude, mathPaths } = loaded?.config.witness ?? {};
-  const resolvedMathPaths = flagMathPaths ?? mathPaths;
+  const { include, exclude, mathPaths, governedConfigModules, liveStateCalls } =
+    loaded?.config.witness ?? {};
   return {
     scope: {
       ...(include === undefined ? {} : { include }),
       ...(exclude === undefined ? {} : { exclude }),
       ...flags,
     },
-    mathPaths: resolvedMathPaths,
+    math: {
+      mathPaths: flagMathPaths ?? mathPaths,
+      governedConfigModules,
+      liveStateCalls,
+    },
   };
 });
 const collectFiles = E.fnUntraced(function* (
@@ -212,17 +216,17 @@ const collectFiles = E.fnUntraced(function* (
   const isCandidate = (name: string, next: string) =>
     SRC_RE.test(name) || matchesAnyMath(next);
   const add = (rel: string, abs: string, sym: boolean) => {
-    const posix = toPosix(rel);
-    candidates.push(posix);
-    if (!C.isInSourceScope({ scope, file: posix })) return;
+    candidates.push(toPosix(rel));
+    if (!C.isInSourceScope({ scope, file: toPosix(rel) })) return;
     const real = fs.realpathSync.native(abs);
     const i = seen.get(real);
     if (i !== undefined) {
-      if (!sym && files[i]?.sym === true) files[i] = { rel: posix, sym: false };
+      if (!sym && files[i]?.sym === true)
+        files[i] = { rel: toPosix(rel), sym: false };
       return;
     }
     seen.set(real, files.length);
-    files.push({ rel: posix, sym });
+    files.push({ rel: toPosix(rel), sym });
   };
   const walk = (dir: string, rel: string, viaSym: boolean): void => {
     const ents = A.sort(
@@ -271,11 +275,7 @@ const collectFiles = E.fnUntraced(function* (
   if (refusal !== undefined) return yield* fail("usage", refusal);
   if (mathPaths !== undefined) {
     const scopedRels = A.map(files, (f) => f.rel);
-    const idleMath = A.filter(
-      mathPaths,
-      (glob) =>
-        !A.some(scopedRels, (file) => C.matchesSourceGlob({ glob, file }))
-    );
+    const idleMath = C.idleMathPaths({ mathPaths, files: scopedRels });
     if (idleMath.length > 0)
       return yield* fail(
         "usage",
@@ -396,8 +396,15 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   if (!isDir(rawCwd)) return yield* fail("io", `Not a directory: ${rawCwd}`);
   const root = yield* io(() => fs.realpathSync.native(rawCwd));
   const basePath = path.resolve(root, BASE);
-  const { scope, mathPaths } = yield* resolveScope(root, opts);
-  const files = yield* collectFiles(root, scope, mathPaths);
+  const { scope, math } = yield* resolveScope(root, opts);
+  const files = yield* collectFiles(root, scope, math.mathPaths);
+  if (
+    W.needsRustAnalyzer({
+      mathPaths: math.mathPaths,
+      files: A.map(files, (f) => f.rel),
+    })
+  )
+    yield* E.promise(() => W.prepareRustAnalyzer());
   const src = new Map<string, string>();
   yield* io(() => {
     for (const f of files)
@@ -451,7 +458,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     W.collectDiagnostics({
       source: src.get(f.rel) ?? "",
       filename: f.rel,
-      mathPaths,
+      ...math,
     })
   );
   const findings = A.map(raw, (f) => enrich(f, fxLines));
