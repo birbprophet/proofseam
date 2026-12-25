@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -10,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import { withRoot } from "../staged-harness.ts";
+import * as LeanServices from "./lean-services.ts";
 
 const SECRET = "independent-kernel-signing-secret";
 const checker = (kernelId: string) => ({
@@ -66,6 +66,6 @@ it.live(
           ),
       });
       assert.strictEqual(verdict.runs, 2);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(LeanServices.layer)),
   120_000
 );

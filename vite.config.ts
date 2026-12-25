@@ -61,6 +61,7 @@ export default defineConfig({
           exclude: [
             "packages/core/test/realize/rust-realize*.test.ts",
             "packages/core/test/realize/sdf-equiv.test.ts",
+            splitSuites,
           ],
           testTimeout: 30_000,
         },

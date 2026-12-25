@@ -28,6 +28,7 @@ import { makeLeanDriverCache } from "./sandbox.ts";
 import {
   CONST_RE,
   fail,
+  type LeanDriverCache,
   mkErr,
   toErr,
   type VerifierError,
@@ -75,6 +76,7 @@ export interface AntiTheaterMintInput {
   readonly artifactPath: string;
   readonly samples?: number | undefined;
   readonly timeoutMs?: number | undefined;
+  readonly driverCache?: LeanDriverCache | undefined;
 }
 
 export interface AntiTheaterMintResult {
@@ -128,7 +130,7 @@ export const mintAntiTheaterReceipt = (
         workspaceDir: projectDir,
         sandboxMode: "strict",
         timeoutMs: input.timeoutMs,
-        driverCache: MINT_DRIVERS,
+        driverCache: input.driverCache ?? MINT_DRIVERS,
       } as const;
       const request = {
         moduleName,

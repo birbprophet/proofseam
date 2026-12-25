@@ -23,12 +23,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
 import { loadConfig } from "../src/cli-check.ts";
-import { VerifyStepLimit } from "../src/cli-shared.ts";
+import { DRIVER_CACHE, VerifyStepLimit } from "../src/cli-shared.ts";
 import { runCli } from "../src/index.ts";
 import * as Lake from "./dogfood-lake.ts";
 import { attributeMint, MINT_BINDINGS } from "./dogfood-mint.ts";
@@ -192,6 +194,54 @@ const profileStage = Effect.gen(function* () {
   return Arr.map(all, (d) => ({ ...d, file: relative(ROOT, d.file) }));
 });
 
+const runCommand = ({
+  command,
+  args,
+  cwd,
+}: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd: string;
+}) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(command, [...args], {
+        cwd,
+        extendEnv: true,
+        stdin: "ignore",
+        stderr: "inherit",
+      })
+    );
+    const [stdout, exitCode] = yield* Effect.all(
+      [child.stdout.pipe(Stream.decodeText, Stream.mkString), child.exitCode],
+      { concurrency: 2 }
+    );
+    return { stdout, exitCode: Number(exitCode) };
+  }).pipe(
+    Effect.scoped,
+    Effect.catchTag("PlatformError", (cause) =>
+      Effect.fail(DogfoodError.make({ message: cause.message, cause }))
+    )
+  );
+
+const seamScan = Effect.gen(function* () {
+  const { exitCode, stdout } = yield* runCommand({
+    command: process.execPath,
+    args: [
+      join(ROOT, "packages/cli/src/witness-cli.ts"),
+      "analyze",
+      "--cwd",
+      ROOT,
+    ],
+    cwd: ROOT,
+  });
+  const output = Str.trimEnd(stdout);
+  yield* ensure(exitCode === 0, `seam scan regressed:\n${output}`);
+  yield* ensure(output !== "", "seam scan reported nothing");
+  return output;
+});
+
 const seamStage = Effect.gen(function* () {
   const loaded = yield* loadConfig(ROOT, undefined).pipe(
     Effect.mapError((e) => DogfoodError.make({ message: e.message, cause: e }))
@@ -200,14 +250,11 @@ const seamStage = Effect.gen(function* () {
   const baseline = loaded.config.witness?.baseline;
   if (baseline === undefined)
     return yield* fail("proofseam.json declares no witness.baseline");
-  const r = yield* W.runCli(["analyze", "--cwd", ROOT]).pipe(
-    Effect.mapError((e) => DogfoodError.make({ message: e.message, cause: e }))
-  );
-  yield* ensure(r.exitCode === 0, `seam scan regressed:\n${r.output}`);
+  const output = yield* seamScan;
   const manifest = yield* Schema.decodeEffect(
     Schema.fromJsonString(C.BaselineManifest)
   )(readFileSync(join(ROOT, baseline), "utf8"));
-  return { mode: loaded.config.mode, manifest, output: r.output };
+  return { mode: loaded.config.mode, manifest, output };
 });
 
 const kernelStage = (
@@ -385,16 +432,23 @@ const prepareLake = (root: string) =>
         );
       }
     }
-    for (const variant of ["exact", "swapped"]) {
-      const built = spawnSync("lake", ["build", "--wfail"], {
-        cwd: join(root, variant, "app"),
-        encoding: "utf8",
-      });
-      yield* ensure(
-        built.status === 0,
-        `Lake fixture ${variant} did not build:\n${built.stdout}${built.stderr}`
-      );
-    }
+    yield* Effect.forEach(
+      ["exact", "swapped"],
+      (variant) =>
+        Effect.flatMap(
+          runCommand({
+            command: "lake",
+            args: ["build", "--wfail"],
+            cwd: join(root, variant, "app"),
+          }),
+          ({ exitCode, stdout }) =>
+            ensure(
+              exitCode === 0,
+              `Lake fixture ${variant} did not build:\n${stdout}`
+            )
+        ),
+      { concurrency: 2, discard: true }
+    );
   });
 
 const lakeStage = Effect.gen(function* () {
@@ -453,8 +507,10 @@ const lakeStage = Effect.gen(function* () {
           files.statements,
         ]);
     });
-  const model = yield* baseline("fixture.model");
-  const patterns = yield* baseline("fixture.patterns");
+  const [model, patterns] = yield* Effect.all(
+    [baseline("fixture.model"), baseline("fixture.patterns")],
+    { concurrency: 2 }
+  );
   const runs = {
     pinned: external("exact", pin),
     unpinned: external("exact", "upstream"),
@@ -499,6 +555,7 @@ const mintStage = (kernel: ReadonlyArray<C.VerificationReceipt>) =>
           specHash,
           artifactPath,
           timeoutMs: 300_000,
+          driverCache: DRIVER_CACHE,
         }).pipe(
           Effect.mapError((e) =>
             DogfoodError.make({
@@ -542,10 +599,12 @@ const program = Effect.gen(function* () {
     base: yield* orFail(yield* baseFile({ root: ROOT, file: LOCK_PATH })),
   });
   const outside = yield* profileStage;
-  const seam = yield* seamStage;
   const lean = leanBinaryDigest();
   const secret = Seal.newReceiptKey();
-  const receipts = yield* kernelStage(gitSha.value, gitDirty, lean, secret);
+  const [receipts, seam] = yield* Effect.all(
+    [kernelStage(gitSha.value, gitDirty, lean, secret), seamStage],
+    { concurrency: 2 }
+  );
   const statements = yield* statementStage(receipts, secret);
   const mints = yield* Lake.mintThenLake({
     mint: mintStage(receipts),

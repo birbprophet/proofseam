@@ -280,7 +280,7 @@ export const regularFile = (i: {
 };
 export const errorMessage = (c: Cause.Cause<unknown>) =>
   causeMsg(Cause.squash(c));
-const DRIVER_CACHE = V.makeLeanDriverCache();
+export const DRIVER_CACHE = V.makeLeanDriverCache();
 export const VerifyStepLimit = Ctx.Reference<number>(
   "@proofseam/cli/VerifyStepLimit",
   { defaultValue: () => 60_000 }

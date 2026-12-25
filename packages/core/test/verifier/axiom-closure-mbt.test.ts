@@ -4,7 +4,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -15,6 +14,7 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { drawTapeRuns, replayTapeRuns, type Tape } from "../tape-replay.ts";
+import * as LeanServices from "./lean-services.ts";
 
 const AXIOMS = ["ax0", "ax1", "ax2", "ax3"] as const;
 const KINDS = ["theorem", "sum", "mutual", "definition"] as const;
@@ -96,7 +96,7 @@ const audit = (
         sandboxMode: "auto",
         driverCache,
         expectedAxioms,
-      }).pipe(Layer.provide(NodeServices.layer))
+      }).pipe(Layer.provide(LeanServices.layer))
     ),
     Effect.result
   );

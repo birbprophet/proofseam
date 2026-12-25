@@ -1,6 +1,5 @@
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -11,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import { mintAntiTheaterReceipt } from "../../src/verifier/anti-theater-mint.ts";
+import * as LeanServices from "./lean-services.ts";
 import { project, withFixture } from "./olean-harness.ts";
 
 const TIMEOUT = 120_000;
@@ -89,7 +89,7 @@ it.live(
           assert.isTrue(Result.isFailure(minted));
           if (Result.isFailure(minted))
             assert.include(minted.failure.message, "emitter target");
-        }).pipe(Effect.provide(NodeServices.layer)),
+        }).pipe(Effect.provide(LeanServices.layer)),
     }),
   TIMEOUT
 );

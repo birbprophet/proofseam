@@ -1012,7 +1012,8 @@
         "packages/core/src/contract/text.ts",
         "packages/core/test/realize/crate-fixture.ts",
         "packages/core/src/realize/rust-extern-refs.ts",
-        "packages/core/src/realize/rust-syntax.ts"
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/test/realize/audit-allowlist-2-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -1119,7 +1120,22 @@
           "file": "packages/core/src/realize/rust-crate-toml.ts",
           "find": "sp[\"default-features\"] !== \"false\" &&",
           "replace": "raw[\"default-features\"] !== \"false\" &&"
-        },
+        }
+      ]
+    },
+    "packages/core/test/realize/audit-allowlist-2-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/crate-audit.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/rust-crate-toml.ts",
+        "packages/core/src/realize/rust-crate-collect.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/test/realize/crate-fixture.ts",
+        "packages/core/src/realize/rust-extern-refs.ts",
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/test/realize/audit-allowlist-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/realize/rust-crate-toml.ts",
           "find": "!A.contains(i.allowedFeatures ?? [], `${n}/default`)",
@@ -2574,7 +2590,10 @@
         "packages/core/test/verifier/kcheck-mutant-harness.ts",
         "rust/proofseam-kcheck/tests/conformance/rules.rs",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
-        "rust/proofseam-kcheck/tests/support/xorshift.rs"
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/test/verifier/kcheck-rules-4-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-5-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-6-mutants.test.ts"
       ],
       "breaks": [
         {
@@ -2591,7 +2610,29 @@
           "file": "rust/proofseam-kcheck-core/src/check.rs",
           "find": "if !self.is_def_eq(actual_ty, expected_ty)? {",
           "replace": "if false && !self.is_def_eq(actual_ty, expected_ty)? {"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-rules-4-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/env.rs",
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "rust/proofseam-kcheck-core/src/infer.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
+        "rust/proofseam-kcheck-core/src/signature.rs",
+        "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/test/verifier/kcheck-rules-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-5-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-6-mutants.test.ts"
+      ],
+      "breaks": [
         {
           "file": "rust/proofseam-kcheck-core/src/check.rs",
           "find": "if !check_expr_level_params(self.levels, self.exprs, value, declared_params)? {",
@@ -2618,7 +2659,10 @@
         "packages/core/test/verifier/kcheck-mutant-harness.ts",
         "rust/proofseam-kcheck/tests/conformance/rules.rs",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
-        "rust/proofseam-kcheck/tests/support/xorshift.rs"
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/test/verifier/kcheck-rules-4-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-5-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-6-mutants.test.ts"
       ],
       "breaks": [
         {
@@ -2635,7 +2679,29 @@
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",
           "find": "if !self.is_def_eq(domain, expected)? {",
           "replace": "if false && !self.is_def_eq(domain, expected)? {"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-rules-6-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/env.rs",
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "rust/proofseam-kcheck-core/src/infer.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
+        "rust/proofseam-kcheck-core/src/signature.rs",
+        "packages/core/test/verifier/kcheck-rules-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/test/verifier/kcheck-rules-4-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-5-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts"
+      ],
+      "breaks": [
         {
           "file": "rust/proofseam-kcheck-core/src/whnf.rs",
           "find": "NatOp::Div => self.mk_nat_lit(a.div_rem(&b).0),",
@@ -2662,7 +2728,10 @@
         "packages/core/test/verifier/kcheck-mutant-harness.ts",
         "rust/proofseam-kcheck/tests/conformance/rules.rs",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
-        "rust/proofseam-kcheck/tests/support/xorshift.rs"
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/test/verifier/kcheck-rules-4-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-5-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-6-mutants.test.ts"
       ],
       "breaks": [
         {
@@ -2684,7 +2753,29 @@
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",
           "find": "if equal {\n                    return tc.is_def_eq_args(lhs, rhs);",
           "replace": "if equal {\n                    return Ok(true);"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/kcheck-rules-5-mutants.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/env.rs",
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "rust/proofseam-kcheck-core/src/infer.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
+        "rust/proofseam-kcheck-core/src/signature.rs",
+        "packages/core/test/verifier/kcheck-rules-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-2-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-mutant-harness.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/test/verifier/kcheck-rules-3-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-4-mutants.test.ts",
+        "packages/core/test/verifier/kcheck-rules-6-mutants.test.ts"
+      ],
+      "breaks": [
         {
           "file": "rust/proofseam-kcheck-core/src/defeq.rs",
           "find": "if term == constant {\n                    return Ok(true);",
@@ -2813,7 +2904,11 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/vacuity-premise-3-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-4-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-5-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-6-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2840,7 +2935,20 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isKnownInhabited env cSet q (strict := true)",
           "replace": "isKnownInhabited env cSet q"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-premise-3-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/vacuity-premise-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-4-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-5-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-6-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(← premiseSets all claims) ++ fieldSets do",
@@ -2860,7 +2968,20 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else",
           "replace": "if isIdle then pure false else"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-premise-4-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/vacuity-premise-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-3-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-5-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-6-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(! ·) <$> isKnownInhabited env cSet q (strict := true) else",
@@ -2887,7 +3008,11 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/vacuity-premise-mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/vacuity-premise-3-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-4-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-5-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-6-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2914,7 +3039,20 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(← premiseSets all claims) ++ fieldSets do",
           "replace": "(← premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-premise-5-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/vacuity-premise-mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-3-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-4-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-6-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "while let some next ← Meta.delta? cur do",
@@ -2934,7 +3072,20 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let vac ← goals.anyM (isVacuous env cSet)",
           "replace": "let vac := false"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-premise-6-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/vacuity-premise-mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/vacuity-premise-2-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-3-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-4-mbt.test.ts",
+        "packages/core/test/verifier/vacuity-premise-5-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "else claims.toList.mapM (withoutClaim xs)",
@@ -3103,7 +3254,8 @@
     "packages/core/test/verifier/axiom-closure-mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/axiom-closure-2-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3125,7 +3277,16 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "    | some (.axiomInfo _) => NameSet.empty.insert c\n",
           "replace": "    | some (.axiomInfo _) => {}\n"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/axiom-closure-2-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/axiom-closure-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for ctor in v.ctors do types := (← find ctor).type :: types",
@@ -3461,7 +3622,8 @@
           "find": "runD(\"audit\", \"audit\", n, sc.closure)",
           "replace": "runD(\"audit\", \"audit\", n, local.closure)"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/olean-roots.mbt.test.ts": {
       "covers": [
@@ -3661,7 +3823,8 @@
         "packages/core/test/verifier/assay-emitter-integration-3-mbt.test.ts",
         "packages/core/test/verifier/assay-universality-mbt.test.ts",
         "packages/core/test/verifier/assay-universality-2-mbt.test.ts",
-        "packages/core/test/verifier/assay-discovery-mbt.test.ts"
+        "packages/core/test/verifier/assay-discovery-mbt.test.ts",
+        "packages/core/test/verifier/assay-emitter-integration-4-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3688,7 +3851,8 @@
         "packages/core/test/verifier/assay-emitter-integration-3-mbt.test.ts",
         "packages/core/test/verifier/assay-universality-mbt.test.ts",
         "packages/core/test/verifier/assay-universality-2-mbt.test.ts",
-        "packages/core/test/verifier/assay-discovery-mbt.test.ts"
+        "packages/core/test/verifier/assay-discovery-mbt.test.ts",
+        "packages/core/test/verifier/assay-emitter-integration-4-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3715,14 +3879,33 @@
         "packages/core/test/verifier/assay-emitter-integration-2-mbt.test.ts",
         "packages/core/test/verifier/assay-universality-mbt.test.ts",
         "packages/core/test/verifier/assay-universality-2-mbt.test.ts",
-        "packages/core/test/verifier/assay-discovery-mbt.test.ts"
+        "packages/core/test/verifier/assay-discovery-mbt.test.ts",
+        "packages/core/test/verifier/assay-emitter-integration-4-mbt.test.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "if (compiled.code !== 0 || diagnostics !== \"\")",
           "replace": "if (false)"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/assay-emitter-integration-4-mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/test/verifier/assay-emitter-integration-mbt.test.ts",
+        "packages/core/test/verifier/assay-harness.ts",
+        "packages/core/test/verifier/assay-emitter-integration-2-mbt.test.ts",
+        "packages/core/test/verifier/assay-universality-mbt.test.ts",
+        "packages/core/test/verifier/assay-universality-2-mbt.test.ts",
+        "packages/core/test/verifier/assay-discovery-mbt.test.ts",
+        "packages/core/test/verifier/assay-emitter-integration-3-mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/vacuity-gate.ts",
           "find": "assay.specHash === audit.receipt.specHash &&\n      assayGatePassed(assay.reports);",
@@ -3742,7 +3925,8 @@
         "packages/core/test/verifier/assay-emitter-integration-2-mbt.test.ts",
         "packages/core/test/verifier/assay-emitter-integration-3-mbt.test.ts",
         "packages/core/test/verifier/assay-universality-2-mbt.test.ts",
-        "packages/core/test/verifier/assay-discovery-mbt.test.ts"
+        "packages/core/test/verifier/assay-discovery-mbt.test.ts",
+        "packages/core/test/verifier/assay-emitter-integration-4-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3788,7 +3972,8 @@
         "packages/core/test/verifier/assay-emitter-integration-mbt.test.ts",
         "packages/core/test/verifier/assay-emitter-integration-2-mbt.test.ts",
         "packages/core/test/verifier/assay-emitter-integration-3-mbt.test.ts",
-        "packages/core/test/verifier/assay-discovery-mbt.test.ts"
+        "packages/core/test/verifier/assay-discovery-mbt.test.ts",
+        "packages/core/test/verifier/assay-emitter-integration-4-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3834,7 +4019,8 @@
         "packages/core/test/verifier/assay-emitter-integration-2-mbt.test.ts",
         "packages/core/test/verifier/assay-emitter-integration-3-mbt.test.ts",
         "packages/core/test/verifier/assay-universality-mbt.test.ts",
-        "packages/core/test/verifier/assay-universality-2-mbt.test.ts"
+        "packages/core/test/verifier/assay-universality-2-mbt.test.ts",
+        "packages/core/test/verifier/assay-emitter-integration-4-mbt.test.ts"
       ],
       "breaks": [
         {
@@ -4586,7 +4772,8 @@
           "find": "outputDigest: C.sha256Digest(ran.out),",
           "replace": "outputDigest: wanted.artifactDigest,"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/anti-theater-mint-2-mbt.test.ts": {
       "covers": [
@@ -4606,7 +4793,8 @@
           "find": "if (ran.code !== 0 || Str.trim(ran.err) !== \"\")",
           "replace": "if (false)"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/verifier/assay-external-flags-mbt.test.ts": {
       "covers": ["packages/core/src/verifier/assay-gate.ts"],
@@ -4804,7 +4992,9 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/driver-batch.ts",
         "packages/core/test/verifier/lean-option-corpus.ts",
-        "packages/core/test/verifier/lean-options-2.mbt.test.ts"
+        "packages/core/test/verifier/lean-options-2.mbt.test.ts",
+        "packages/core/test/verifier/lean-options-3.mbt.test.ts",
+        "packages/core/test/verifier/lean-options-4.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -4822,7 +5012,20 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "raw.toString == id.toString && optionOk raw.toString value",
           "replace": "optionOk id.toString value"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/lean-options-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-batch.ts",
+        "packages/core/test/verifier/lean-option-corpus.ts",
+        "packages/core/test/verifier/lean-options-2.mbt.test.ts",
+        "packages/core/test/verifier/lean-options.mbt.test.ts",
+        "packages/core/test/verifier/lean-options-4.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "unless optionArgsOk cs do die",
@@ -4944,7 +5147,8 @@
       "covers": [
         "packages/cli/src/cli-commands.ts",
         "packages/core/src/verifier/lean-audit.ts",
-        "packages/core/src/verifier/lean-driver.ts"
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/cli/test/empty-run-2.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -4962,7 +5166,18 @@
           "file": "packages/cli/src/cli-commands.ts",
           "find": "if (refusesEmpty(audit)) return empty;",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/cli/test/empty-run-2.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/cli/test/empty-run.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "(t) => !t.isDerived).length",
@@ -5687,7 +5902,8 @@
           "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
           "replace": "if (false)"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/cli/test/merge-base-mbt.test.ts": {
       "covers": ["packages/cli/scripts/merge-base.ts"],
@@ -5877,7 +6093,8 @@
           "find": "before !== C.canonicalJson(entry) &&",
           "replace": "before !== C.canonicalJson({ ...entry, description: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.description : entry.description) }) &&"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/contract/step-order.mbt.test.ts": {
       "covers": [
@@ -6429,7 +6646,8 @@
         "packages/core/src/realize/counterexample-replay.ts",
         "packages/core/src/realize/trace-diff.ts",
         "packages/core/src/realize/rust-guard.ts",
-        "packages/core/test/staged-harness.ts"
+        "packages/core/test/staged-harness.ts",
+        "packages/core/test/realize/proc-staging-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -6491,7 +6709,21 @@
           "file": "packages/core/src/realize/trace-diff.ts",
           "find": "    identity: \"fresh\",\n",
           "replace": ""
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/realize/proc-staging-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/realize/counterexample-replay.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/rust-guard.ts",
+        "packages/core/test/staged-harness.ts",
+        "packages/core/test/realize/proc-staging.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/realize/rust-guard.ts",
           "find": "R.isSuccess(resolveStagedExec(resolve(p)))",
@@ -6552,7 +6784,8 @@
           "find": "orElse: () => E.fail(LOST_VIEW.late),",
           "replace": "orElse: () => E.void,"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/witness/witness-staging.mbt.test.ts": {
       "covers": [
@@ -6972,7 +7205,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/driver-batch.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/forbidden-closure-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -6994,7 +7228,18 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      reached := reached.insert user\n      todo := user :: todo",
           "replace": "      reached := reached.insert user"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/forbidden-closure-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-batch.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/forbidden-closure.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "exact ++ declared.filter fun c => (privateToUserName c).toString == s",
@@ -7022,7 +7267,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/driver-batch.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/premise-enumeration-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -7049,7 +7295,18 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "Meta.mkForallFVars (all.extract 0 i) xt",
           "replace": "Meta.mkForallFVars (all.extract 0 i) xt (usedOnly := true)"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/premise-enumeration-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-batch.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/premise-enumeration.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "s!\"{places.getD i s!\"{branch}{i}\"}:{normExpr .anonymous closed}\"",
@@ -7242,7 +7499,9 @@
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-check.ts",
         "packages/cli/src/contract-gates.ts",
-        "packages/cli/test/consumer-harness.ts"
+        "packages/cli/test/consumer-harness.ts",
+        "packages/cli/test/verify-refusal-2.mbt.test.ts",
+        "packages/cli/test/verify-refusal-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -7254,7 +7513,21 @@
           "file": "packages/cli/src/contract-gates.ts",
           "find": ": encImmutabilityRefusal({\n            ...verdict,",
           "replace": ": encImmutability({\n            ...verdict,"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/test/verify-refusal-3.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/test/consumer-harness.ts",
+        "packages/cli/test/verify-refusal-2.mbt.test.ts",
+        "packages/cli/test/verify-refusal.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "...(ok\n          ? {}\n          : {",
@@ -7264,7 +7537,21 @@
           "file": "packages/cli/src/cli-shared.ts",
           "find": "i.reports.length === 0\n    ? `${i.moduleName} has",
           "replace": "i.reports.length < 0\n    ? `${i.moduleName} has"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/test/verify-refusal-2.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/test/consumer-harness.ts",
+        "packages/cli/test/verify-refusal.mbt.test.ts",
+        "packages/cli/test/verify-refusal-3.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "json: cfg.json,\n        moduleName: mod,",
@@ -7280,7 +7567,8 @@
           "find": "A.every(results, (r) => r.ok),\n        A.every(results, (r) => r.ok) ? 0 : 2,",
           "replace": "true,\n        0,"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/cli/test/check-config-mbt.test.ts": {
       "covers": [
@@ -7547,7 +7835,8 @@
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/statement-immutability.ts",
-        "packages/core/test/verifier/olean-harness.ts"
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/axiom-types-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -7564,7 +7853,19 @@
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": " ++ axioms.map ((\"AXM\", ·))",
           "replace": ""
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/axiom-types-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/axiom-types.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "  for ms in mods do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env",
@@ -7583,7 +7884,9 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/test/verifier/driver-batch.ts",
         "packages/core/test/verifier/lean-option-corpus.ts",
-        "packages/core/test/verifier/lean-options.mbt.test.ts"
+        "packages/core/test/verifier/lean-options.mbt.test.ts",
+        "packages/core/test/verifier/lean-options-3.mbt.test.ts",
+        "packages/core/test/verifier/lean-options-4.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -7601,7 +7904,20 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "option == name && digits.toNat?.any (· <= cap)",
           "replace": "option == name"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/lean-options-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-batch.ts",
+        "packages/core/test/verifier/lean-option-corpus.ts",
+        "packages/core/test/verifier/lean-options.mbt.test.ts",
+        "packages/core/test/verifier/lean-options-2.mbt.test.ts",
+        "packages/core/test/verifier/lean-options-3.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "option == name && digits.toNat?.any (· <= cap)",
@@ -7626,7 +7942,11 @@
         "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -7653,7 +7973,23 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "&& e.attrKind == .global &&",
           "replace": "&&"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry-6.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-9.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(targetType ci.type).getAppFn.constName?.any decidableClasses.contains &&",
@@ -7688,7 +8024,11 @@
         "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -7715,7 +8055,23 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "indNames.contains ind && isSafeLocalDef locals n",
           "replace": "indNames.contains ind"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry-7.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-9.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if isSameCtorHet nm && matchesSameCtor",
@@ -7750,7 +8106,11 @@
         "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -7777,7 +8137,23 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "a.levelParams == b.levelParams && a.type",
           "replace": "a.type"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry-8.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-9.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "a.type == b.type &&\n        a.value",
@@ -7812,7 +8188,11 @@
         "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -7839,7 +8219,23 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
           "replace": "[\"casesOn\", \"ctorIdx\", \"ctorElim\"].map indName.str"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/generated-entry-9.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/generated-entry.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-8.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
@@ -7874,7 +8270,11 @@
         "packages/core/test/verifier/generated-entry-2.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-3.mbt.test.ts",
         "packages/core/test/verifier/generated-entry-4.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/test/verifier/generated-entry-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -7984,7 +8384,8 @@
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/sandbox.ts",
-        "packages/core/test/verifier/olean-harness.ts"
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/decidable-audit-2.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -8002,7 +8403,20 @@
           "file": "packages/core/src/verifier/index.ts",
           "find": "wrapErr({ mod, lbl, ms, closure: local.closure })",
           "replace": "wrapErr({ mod, lbl, ms })"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/decidable-audit-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/decidable-audit.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "wrapInspectErr({ mod, lbl, ms, closure: local.closure })",
@@ -8021,7 +8435,10 @@
       ]
     },
     "packages/core/test/verifier/olean-parts.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/olean-parts-2.mbt.test.ts"
+      ],
       "timeoutSeconds": 120,
       "breaks": [
         {
@@ -8033,7 +8450,16 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "  for part in parts do\n    checkSimpEntries \"input\" part",
           "replace": "  for part in [data] do\n    checkSimpEntries \"input\" part"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/olean-parts-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/olean-parts.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "    checkSimpEntries \"input\" part (full.setExporting false)\n",
@@ -8281,24 +8707,78 @@
         "packages/core/src/verifier/olean-stage.ts",
         "packages/core/src/verifier/module-workers.ts",
         "packages/core/test/verifier/meta-deps-2.mbt.test.ts",
-        "packages/core/test/verifier/olean-harness.ts"
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-5.mbt.test.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(if isMetaModule name then inert else parts)",
           "replace": "parts"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-deps-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/test/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(if isMetaModule name then inert else parts) #[] (",
           "replace": "(if isMetaModule name then inert else parts) ((import_state% Lean.ImportedModule.irParts) m) ("
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-deps-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/test/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-deps.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-5.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let imported := withoutLibraryCode loaded",
           "replace": "let imported := loaded"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-deps-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/test/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-deps.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-5.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for ax in ← axiomsOf env memo c do found := found.insert ax",
@@ -8315,7 +8795,10 @@
         "packages/core/src/verifier/olean-stage.ts",
         "packages/core/src/verifier/module-workers.ts",
         "packages/core/test/verifier/meta-deps.mbt.test.ts",
-        "packages/core/test/verifier/olean-harness.ts"
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/test/verifier/meta-deps-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -8360,7 +8843,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/index.ts",
-        "packages/core/test/verifier/olean-harness.ts"
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-source-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -8372,7 +8856,18 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "!metaRoots.isEmpty && isToolchainModule m",
           "replace": "false && isToolchainModule m"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-source-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-source.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let cSet := nameSet allConsts",
@@ -8388,7 +8883,8 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/olean-deps.ts",
-        "packages/core/test/verifier/olean-harness.ts"
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-compare-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -8405,7 +8901,21 @@
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "if isMetaModule mn then continue",
           "replace": "if false then continue"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/verifier/meta-compare-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/test/verifier/olean-harness.ts",
+        "packages/core/test/verifier/meta-compare.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "input.metaRoots?.has(Str.split(\".\")(def.module)[0]) !== true",
@@ -9737,7 +10247,10 @@
       "covers": [
         "packages/core/src/witness/nondeterminism.ts",
         "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/js-parse.ts"
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/nondeterminism-2.mbt.test.ts",
+        "packages/core/test/witness/nondeterminism-3.mbt.test.ts",
+        "packages/core/test/witness/nondeterminism-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -9919,7 +10432,19 @@
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "          ...resolve(v[\"right\"]),\n",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/nondeterminism-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/nondeterminism-2.mbt.test.ts",
+        "packages/core/test/witness/nondeterminism.mbt.test.ts",
+        "packages/core/test/witness/nondeterminism-4.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "            ? resolve(v[\"left\"])\n",
@@ -10099,7 +10624,19 @@
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "  if (WRAPPERS.has(type)) return targetsOf(target[\"expression\"]);\n",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/nondeterminism-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/nondeterminism.mbt.test.ts",
+        "packages/core/test/witness/nondeterminism-3.mbt.test.ts",
+        "packages/core/test/witness/nondeterminism-4.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "  if (type === \"AssignmentPattern\") return targetsOf(target[\"left\"]);\n",
@@ -10279,7 +10816,19 @@
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "  \"ArrowFunctionExpression\",\n",
           "replace": ""
-        },
+        }
+      ]
+    },
+    "packages/core/test/witness/nondeterminism-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/nondeterminism.mbt.test.ts",
+        "packages/core/test/witness/nondeterminism-2.mbt.test.ts",
+        "packages/core/test/witness/nondeterminism-3.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "    case \"Program\":\n",
@@ -10898,7 +11447,12 @@
         "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
         "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
         "packages/core/test/witness/obligation-tautology-4.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -11100,7 +11654,28 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];",
           "replace": "const item = variant[0];"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/witness/obligation-tautology-7.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-9.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "flagged += 1;\n    const into = kind === \"unresolved\" ? unresolved : findings;\n    if (into.has(node)) return;",
@@ -11296,7 +11871,8 @@
           "find": "made.jumbled = cell.jumbled;",
           "replace": ""
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/witness/obligation-tautology-2.mbt.test.ts": {
       "covers": [
@@ -11308,7 +11884,12 @@
         "packages/core/test/witness/obligation-tautology.mbt.test.ts",
         "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
         "packages/core/test/witness/obligation-tautology-4.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -11706,7 +12287,8 @@
           "find": "if (base.tag === \"obj\" && base.isArray && mayAct(v)) convert(st, v);",
           "replace": ""
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/witness/obligation-tautology-3.mbt.test.ts": {
       "covers": [
@@ -11718,7 +12300,12 @@
         "packages/core/test/witness/obligation-tautology.mbt.test.ts",
         "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
         "packages/core/test/witness/obligation-tautology-4.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -11920,7 +12507,28 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "const falsifiable = stated || values.truth(v) !== true;",
           "replace": "const falsifiable = true;"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/witness/obligation-tautology-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-9.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/js-parse.ts",
           "find": "return asJsx.errors.length === 0 ? asJsx : parsed;",
@@ -12020,7 +12628,28 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (held === undefined && !known && cell.traps.size > 0) {",
           "replace": "if (false) {"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/witness/obligation-tautology-8.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-9.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "observe(st, from, false);",
@@ -12116,7 +12745,8 @@
           "find": "fresh(undefined, mayAct(from))",
           "replace": "fresh()"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/witness/obligation-tautology-4.mbt.test.ts": {
       "covers": [
@@ -12128,7 +12758,12 @@
         "packages/core/test/witness/obligation-tautology.mbt.test.ts",
         "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
         "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-9.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -12330,7 +12965,28 @@
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "((op === \"and\" || op === \"or\") && Arr.every(args, isBoolean))",
           "replace": "op === \"and\" || op === \"or\""
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/witness/obligation-tautology-6.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-9.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (other !== base && c.escaped && (cell.escaped || c.roams))\n        forget(c, key);",
@@ -12430,7 +13086,28 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "const known = cell.complete && key !== null && !isComputed(key);",
           "replace": "const known = false;"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/witness/obligation-tautology-9.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/test/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/test/tape-replay.ts",
+        "packages/core/test/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/test/witness/obligation-tautology-8.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "observe(st, v, false);",
@@ -12526,7 +13203,8 @@
           "find": "fresh(undefined, cell.hides)",
           "replace": "fresh()"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/test/contract/coverage-drop.mbt.test.ts": {
       "covers": [
@@ -12692,7 +13370,10 @@
         "packages/core/scripts/driver-catch-guard/source.ts",
         "packages/core/scripts/driver-catch-guard.ts",
         "toolchain.manifest.json",
-        "packages/core/src/verifier/lean-driver.ts"
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-catch-guard-2.mbt.test.ts",
+        "packages/core/test/verifier/driver-catch-guard-3.mbt.test.ts",
+        "packages/core/test/verifier/driver-catch-guard-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -12804,7 +13485,21 @@
           "file": "toolchain.manifest.json",
           "find": "\"args\": [\"run\", \"packages/core/scripts/driver-catch-guard.ts\"]",
           "replace": "\"args\": [\"--version\"]"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/driver-catch-guard-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/driver-catch-guard/scan.ts",
+        "packages/core/scripts/driver-catch-guard/source.ts",
+        "packages/core/scripts/driver-catch-guard.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-catch-guard-2.mbt.test.ts",
+        "packages/core/test/verifier/driver-catch-guard.mbt.test.ts",
+        "packages/core/test/verifier/driver-catch-guard-4.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "catch _ => savedU.restore",
@@ -12914,7 +13609,21 @@
           "file": "packages/core/scripts/driver-catch-guard/scan.ts",
           "find": "INTERPOLATES.test(source.slice(Math.max(0, start - 3), start)) ||",
           "replace": "true ||"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/driver-catch-guard-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/driver-catch-guard/scan.ts",
+        "packages/core/scripts/driver-catch-guard/source.ts",
+        "packages/core/scripts/driver-catch-guard.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-catch-guard.mbt.test.ts",
+        "packages/core/test/verifier/driver-catch-guard-3.mbt.test.ts",
+        "packages/core/test/verifier/driver-catch-guard-4.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/driver-catch-guard/scan.ts",
           "find": "INTERPOLATES.test(source.slice(Math.max(0, start - 3), start)) ||",
@@ -13024,7 +13733,21 @@
           "file": "packages/core/scripts/driver-catch-guard/scan.ts",
           "find": "token.text === \"|\" && expected.at(-1) === \"}\"",
           "replace": "false"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/driver-catch-guard-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/scripts/driver-catch-guard/scan.ts",
+        "packages/core/scripts/driver-catch-guard/source.ts",
+        "packages/core/scripts/driver-catch-guard.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/driver-catch-guard.mbt.test.ts",
+        "packages/core/test/verifier/driver-catch-guard-2.mbt.test.ts",
+        "packages/core/test/verifier/driver-catch-guard-3.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/scripts/driver-catch-guard/scan.ts",
           "find": "!isPlainTarget(tokens, at, sites)",
@@ -13138,7 +13861,10 @@
       ]
     },
     "packages/core/test/verifier/vacuity-exhaustion.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/lean-driver.ts"],
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/vacuity-exhaustion-2.mbt.test.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -13149,7 +13875,15 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "try m catch _ => unresolved \"inhabitation instance search\"",
           "replace": "try m catch _ => pure false"
-        },
+        }
+      ]
+    },
+    "packages/core/test/verifier/vacuity-exhaustion-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/test/verifier/vacuity-exhaustion.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "goals.anyM (isVacuous env cSet)",
@@ -13864,6 +14598,111 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)(?:\\.|(?=\\[))/u;",
           "replace": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)\\.?/u;"
+        }
+      ]
+    },
+    "packages/core/test/verifier/lean-services.mbt.test.ts": {
+      "covers": ["packages/core/test/verifier/lean-services.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "(paths.has(at) ? relocated(word) : word)",
+          "replace": "(paths.has(at) ? relocated(word) : \"\")"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "          ([name, value]) => [\n            name,\n",
+          "replace": "          ([name, value]) => [\n            name.length,\n"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "sha256(fs.readFileSync(input.value)),",
+          "replace": "\"\","
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "Arr.map([real, shared], identityOf)",
+          "replace": "Arr.map([real], identityOf)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "Arr.map([real, shared], identityOf)",
+          "replace": "Arr.map([shared], identityOf)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "    extendEnv !== false ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": " &&\n    (info.mode & 0o077) === 0",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "const info = fs.lstatSync(dir);",
+          "replace": "const info = fs.statSync(dir);"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "  return `${key}-${sha256(fs.readFileSync(file))}` === found.value\n    ? file\n    : undefined;",
+          "replace": "  return file;"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "!isOlder(path.join(dir, entry), REUSE_MS, now)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "isOlder(file, EXPIRE_MS, now)",
+          "replace": "isOlder(file, REUSE_MS, now)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "isOlder(file, EXPIRE_MS, now)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "status._tag === \"Exited\" && Number(status.code) === 0",
+          "replace": "status._tag === \"Exited\""
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "claimed.held = claim(lock, now);",
+          "replace": "claimed.held = true;"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "if (isOlder(lock, CLAIM_MS, now))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "(paths.has(at) ? relocated(word) : word)",
+          "replace": "(paths.has(at) ? relocated(word) : Str.replaceAll(cwd, \".\")(word))"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "              : value,",
+          "replace": "              : Str.replaceAll(cwd, \".\")(String(value)),"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "name === \"LEAN_PATH\" && Predicate.isString(value)",
+          "replace": "Predicate.isString(value)"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "      ? { inside: path.relative(cwd, file) }\n      : file;",
+          "replace": "      ? file\n      : file;"
+        },
+        {
+          "file": "packages/core/test/verifier/lean-services.ts",
+          "find": "start + rest.lastIndexOf(input.value),",
+          "replace": "...words.keys(),"
         }
       ]
     }

@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
@@ -9,6 +8,7 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { withTempProject, writeLeanFile } from "./assay-harness.ts";
+import * as LeanServices from "./lean-services.ts";
 
 const DRIVER_CACHE = V.makeLeanDriverCache();
 
@@ -72,7 +72,7 @@ theorem emitScore_spec (b : Bool) (x : Nat) :
           },
           checkEmitters: true,
           samples: picked.samples,
-        }).pipe(Effect.provide(NodeServices.layer));
+        }).pipe(Effect.provide(LeanServices.layer));
         assert.isTrue(soundRes.ok);
         assert.deepStrictEqual(soundRes.targets, ["emitScore"]);
         assert.isDefined(soundRes.assay);
@@ -91,7 +91,7 @@ theorem emitScore_spec (b : Bool) (x : Nat) :
           },
           checkEmitters: true,
           samples: picked.samples,
-        }).pipe(Effect.provide(NodeServices.layer));
+        }).pipe(Effect.provide(LeanServices.layer));
         assert.isTrue(budgetRes.ok);
         assert.notStrictEqual(
           budgetRes.audit.receipt.specHash,
@@ -119,7 +119,7 @@ def externalEmit (x : Nat) : Nat := x + ${picked.step}
             },
             targets: ["externalEmit"],
             samples: picked.samples,
-          }).pipe(Effect.provide(NodeServices.layer))
+          }).pipe(Effect.provide(LeanServices.layer))
         );
         assert.isTrue(Result.isFailure(externalRes));
         if (Result.isFailure(externalRes))
@@ -150,7 +150,7 @@ theorem leakyEmit_pos (flag : Bool) : leakyEmit flag > 0 := by
           assayTargets: ["goodEmit"],
           checkEmitters: true,
           samples: picked.samples,
-        }).pipe(Effect.provide(NodeServices.layer));
+        }).pipe(Effect.provide(LeanServices.layer));
         assert.isFalse(unionRes.ok);
         assert.deepStrictEqual(unionRes.targets, ["goodEmit", "leakyEmit"]);
         assert.isDefined(unionRes.assay);
@@ -182,7 +182,7 @@ theorem warnEmit_spec (x y : Nat) : warnEmit x y = x + 1 := rfl
             },
             targets: ["warnEmit"],
             samples: 20,
-          }).pipe(Effect.provide(NodeServices.layer))
+          }).pipe(Effect.provide(LeanServices.layer))
         );
         assert.isTrue(Result.isFailure(warnRes));
         if (Result.isFailure(warnRes)) {
@@ -199,7 +199,7 @@ theorem warnEmit_spec (x y : Nat) : warnEmit x y = x + 1 := rfl
               sourcePath: "SoundEmitter.lean",
             },
             targets: ["emitScore"],
-          }).pipe(Effect.provide(NodeServices.layer))
+          }).pipe(Effect.provide(LeanServices.layer))
         );
         assert.isTrue(Result.isFailure(noSandbox));
         if (Result.isFailure(noSandbox))
@@ -214,7 +214,7 @@ theorem warnEmit_spec (x y : Nat) : warnEmit x y = x + 1 := rfl
               sourcePath: "SoundEmitter.lean",
             },
             targets: [],
-          }).pipe(Effect.provide(NodeServices.layer))
+          }).pipe(Effect.provide(LeanServices.layer))
         );
         assert.isTrue(Result.isFailure(emptyTargets));
         if (Result.isFailure(emptyTargets))
@@ -230,7 +230,7 @@ theorem warnEmit_spec (x y : Nat) : warnEmit x y = x + 1 := rfl
             },
             targets: ["doesNotExist"],
             samples: 10,
-          }).pipe(Effect.provide(NodeServices.layer))
+          }).pipe(Effect.provide(LeanServices.layer))
         );
         assert.isTrue(Result.isFailure(missingTarget));
         if (Result.isFailure(missingTarget))

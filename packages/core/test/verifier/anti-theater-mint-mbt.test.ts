@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -14,6 +13,8 @@ import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
+
+import * as LeanServices from "./lean-services.ts";
 
 const DRIVER_CACHE = V.makeLeanDriverCache();
 
@@ -78,7 +79,7 @@ it.live(
               specHash: "unpinned",
               sourcePath: "Live.lean",
             },
-          }).pipe(Effect.provide(NodeServices.layer));
+          }).pipe(Effect.provide(LeanServices.layer));
           const specHash = C.sha256Digest(
             fs.readFileSync(path.join(dir, "Live.lean"))
           );

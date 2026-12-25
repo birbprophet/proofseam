@@ -51,6 +51,152 @@ const BUILDS = [
 const DAMAGE = ["none", "none", "none", "flip", "drop", "add", "wipe"] as const;
 
 it.live(
+  "never lets a missing bundle or the caller's Lean environment reach the build",
+  () =>
+    withTemp((dir) =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x257_0002,
+          runs: 40,
+          gen: (t) => ({
+            absent: t.pick(ASSAY_BUNDLE_FILES) ?? "lakefile.toml",
+            hostile:
+              t.pick([
+                "LEAN_PATH",
+                "LEAN_SRC_PATH",
+                "LEAN_SYSROOT",
+                "LAKE",
+                "LAKE_HOME",
+                "LAKE_PKG_URL_MAP",
+                "LAKE_ARTIFACT_CACHE",
+                "GIT_DIR",
+                "GIT_CONFIG_GLOBAL",
+                "LD_PRELOAD",
+              ] as const) ?? "LEAN_PATH",
+            xdg: t.pick(["", "relative", "./x", "/abs/cache"] as const) ?? "",
+          }),
+          prop: ({ absent, hostile, xdg }) =>
+            Effect.gen(function* () {
+              const bundleDir = fs.mkdtempSync(path.join(dir, "bundle-"));
+              for (const f of ASSAY_BUNDLE_FILES)
+                if (f !== absent)
+                  fs.copyFileSync(
+                    path.join(DEFAULT_LEAN_DIR, f),
+                    path.join(bundleDir, f)
+                  );
+              let built = false;
+              const result = yield* provisionAssayLibraries({
+                bundleDir,
+                cacheHome: path.join(dir, "cache"),
+                platform: HOST_PLATFORM,
+                build: () =>
+                  Effect.sync(() => {
+                    built = true;
+                  }),
+              }).pipe(Effect.result);
+              assert.isTrue(Result.isFailure(result));
+              assert.isFalse(built);
+              const [env] = buildEnv({
+                PATH: "/usr/bin",
+                HTTPS_PROXY: "http://proxy",
+                [hostile]: "/evil",
+              });
+              assert.isUndefined(env[hostile]);
+              assert.strictEqual(env["HTTPS_PROXY"], "http://proxy");
+              const root = assayCacheHome({ XDG_CACHE_HOME: xdg });
+              assert.isTrue(path.isAbsolute(root));
+              assert.strictEqual(
+                root,
+                xdg === "/abs/cache" ? xdg : path.join(os.homedir(), ".cache")
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
+  "refuses a symlink at every cache and library directory component",
+  () =>
+    withTemp((dir) =>
+      Effect.gen(function* () {
+        const source =
+          Arr.filter(verifierLeanDirs(), (d) =>
+            fs.existsSync(rootOlean(d))
+          )[0] ?? DEFAULT_LEAN_DIR;
+        const verdict = yield* exhaustive({
+          axes: {
+            part: LINKED_PARTS,
+            target: ["genuine", "dangling"] as const,
+          },
+          prop: ({ part, target }) =>
+            Effect.gen(function* () {
+              const cacheHome = fs.mkdtempSync(path.join(dir, "cache-"));
+              let builds = 0;
+              const provision = provisionAssayLibraries({
+                bundleDir: DEFAULT_LEAN_DIR,
+                cacheHome,
+                platform: HOST_PLATFORM,
+                build: (project) =>
+                  Effect.sync(() => {
+                    builds += 1;
+                    for (const name of NAMES)
+                      fs.cpSync(libDir(source, name), libDir(project, name), {
+                        recursive: true,
+                      });
+                  }),
+              }).pipe(Effect.result);
+              assert.isTrue(Result.isSuccess(yield* provision));
+              const root = path.join(cacheHome, "proofseam/assay");
+              const key = Arr.join(fs.readdirSync(root), " ");
+              assert.match(key, /^sha256-[0-9a-f]{64}$/u);
+              const at = path.join(
+                cacheHome,
+                Str.replace("ENTRY", `proofseam/assay/${key}`)(part)
+              );
+              const moved = path.join(cacheHome, "moved");
+              fs.renameSync(at, moved);
+              fs.symlinkSync(
+                target === "genuine" ? moved : path.join(cacheHome, "gone"),
+                at
+              );
+              const result = yield* provision;
+              assert.isTrue(Result.isFailure(result), part);
+              if (Result.isFailure(result))
+                assert.include(result.failure.message, `symlink: ${at}`);
+              assert.strictEqual(builds, 1, part);
+              assert.isTrue(fs.lstatSync(at).isSymbolicLink(), part);
+              if (Str.startsWith("ENTRY")(part) && target === "genuine")
+                assert.isTrue(
+                  Result.isFailure(readAssayLibraries([path.join(root, key)])),
+                  part
+                );
+              fs.rmSync(cacheHome, { recursive: true, force: true });
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+const LINKED_PARTS = [
+  "proofseam",
+  "proofseam/assay",
+  "ENTRY",
+  "ENTRY/.lake",
+  "ENTRY/.lake/packages",
+  "ENTRY/.lake/packages/assay",
+  "ENTRY/.lake/packages/plausible/.lake",
+  "ENTRY/.lake/packages/plausible/.lake/build",
+  "ENTRY/.lake/packages/assay/.lake/build/lib",
+  "ENTRY/.lake/packages/assay/.lake/build/lib/lean",
+  "ENTRY/.lake/packages/assay/.lake/build/lib/lean/Assay",
+] as const;
+
+it.live(
   "serves only pinned library bytes across builds, cache damage, and platforms",
   () =>
     withTemp((dir) =>
@@ -180,152 +326,6 @@ it.live(
                   }),
                 { concurrency: 1, discard: true }
               );
-              fs.rmSync(cacheHome, { recursive: true, force: true });
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      })
-    ).pipe(Effect.provide(NodeServices.layer)),
-  TIMEOUT
-);
-
-it.live(
-  "never lets a missing bundle or the caller's Lean environment reach the build",
-  () =>
-    withTemp((dir) =>
-      Effect.gen(function* () {
-        const verdict = yield* checkTape({
-          seed: 0x257_0002,
-          runs: 40,
-          gen: (t) => ({
-            absent: t.pick(ASSAY_BUNDLE_FILES) ?? "lakefile.toml",
-            hostile:
-              t.pick([
-                "LEAN_PATH",
-                "LEAN_SRC_PATH",
-                "LEAN_SYSROOT",
-                "LAKE",
-                "LAKE_HOME",
-                "LAKE_PKG_URL_MAP",
-                "LAKE_ARTIFACT_CACHE",
-                "GIT_DIR",
-                "GIT_CONFIG_GLOBAL",
-                "LD_PRELOAD",
-              ] as const) ?? "LEAN_PATH",
-            xdg: t.pick(["", "relative", "./x", "/abs/cache"] as const) ?? "",
-          }),
-          prop: ({ absent, hostile, xdg }) =>
-            Effect.gen(function* () {
-              const bundleDir = fs.mkdtempSync(path.join(dir, "bundle-"));
-              for (const f of ASSAY_BUNDLE_FILES)
-                if (f !== absent)
-                  fs.copyFileSync(
-                    path.join(DEFAULT_LEAN_DIR, f),
-                    path.join(bundleDir, f)
-                  );
-              let built = false;
-              const result = yield* provisionAssayLibraries({
-                bundleDir,
-                cacheHome: path.join(dir, "cache"),
-                platform: HOST_PLATFORM,
-                build: () =>
-                  Effect.sync(() => {
-                    built = true;
-                  }),
-              }).pipe(Effect.result);
-              assert.isTrue(Result.isFailure(result));
-              assert.isFalse(built);
-              const [env] = buildEnv({
-                PATH: "/usr/bin",
-                HTTPS_PROXY: "http://proxy",
-                [hostile]: "/evil",
-              });
-              assert.isUndefined(env[hostile]);
-              assert.strictEqual(env["HTTPS_PROXY"], "http://proxy");
-              const root = assayCacheHome({ XDG_CACHE_HOME: xdg });
-              assert.isTrue(path.isAbsolute(root));
-              assert.strictEqual(
-                root,
-                xdg === "/abs/cache" ? xdg : path.join(os.homedir(), ".cache")
-              );
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      })
-    ).pipe(Effect.provide(NodeServices.layer)),
-  TIMEOUT
-);
-
-const LINKED_PARTS = [
-  "proofseam",
-  "proofseam/assay",
-  "ENTRY",
-  "ENTRY/.lake",
-  "ENTRY/.lake/packages",
-  "ENTRY/.lake/packages/assay",
-  "ENTRY/.lake/packages/plausible/.lake",
-  "ENTRY/.lake/packages/plausible/.lake/build",
-  "ENTRY/.lake/packages/assay/.lake/build/lib",
-  "ENTRY/.lake/packages/assay/.lake/build/lib/lean",
-  "ENTRY/.lake/packages/assay/.lake/build/lib/lean/Assay",
-] as const;
-
-it.live(
-  "refuses a symlink at every cache and library directory component",
-  () =>
-    withTemp((dir) =>
-      Effect.gen(function* () {
-        const source =
-          Arr.filter(verifierLeanDirs(), (d) =>
-            fs.existsSync(rootOlean(d))
-          )[0] ?? DEFAULT_LEAN_DIR;
-        const verdict = yield* exhaustive({
-          axes: {
-            part: LINKED_PARTS,
-            target: ["genuine", "dangling"] as const,
-          },
-          prop: ({ part, target }) =>
-            Effect.gen(function* () {
-              const cacheHome = fs.mkdtempSync(path.join(dir, "cache-"));
-              let builds = 0;
-              const provision = provisionAssayLibraries({
-                bundleDir: DEFAULT_LEAN_DIR,
-                cacheHome,
-                platform: HOST_PLATFORM,
-                build: (project) =>
-                  Effect.sync(() => {
-                    builds += 1;
-                    for (const name of NAMES)
-                      fs.cpSync(libDir(source, name), libDir(project, name), {
-                        recursive: true,
-                      });
-                  }),
-              }).pipe(Effect.result);
-              assert.isTrue(Result.isSuccess(yield* provision));
-              const root = path.join(cacheHome, "proofseam/assay");
-              const key = Arr.join(fs.readdirSync(root), " ");
-              assert.match(key, /^sha256-[0-9a-f]{64}$/u);
-              const at = path.join(
-                cacheHome,
-                Str.replace("ENTRY", `proofseam/assay/${key}`)(part)
-              );
-              const moved = path.join(cacheHome, "moved");
-              fs.renameSync(at, moved);
-              fs.symlinkSync(
-                target === "genuine" ? moved : path.join(cacheHome, "gone"),
-                at
-              );
-              const result = yield* provision;
-              assert.isTrue(Result.isFailure(result), part);
-              if (Result.isFailure(result))
-                assert.include(result.failure.message, `symlink: ${at}`);
-              assert.strictEqual(builds, 1, part);
-              assert.isTrue(fs.lstatSync(at).isSymbolicLink(), part);
-              if (Str.startsWith("ENTRY")(part) && target === "genuine")
-                assert.isTrue(
-                  Result.isFailure(readAssayLibraries([path.join(root, key)])),
-                  part
-                );
               fs.rmSync(cacheHome, { recursive: true, force: true });
             }),
         });

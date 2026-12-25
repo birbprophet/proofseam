@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
@@ -11,6 +10,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+
+import * as LeanServices from "./lean-services.ts";
 
 const auditSource = Effect.fnUntraced(function* (source: string) {
   const dir = yield* Effect.acquireRelease(
@@ -25,7 +26,7 @@ const auditSource = Effect.fnUntraced(function* (source: string) {
       projectDir: dir,
       workspaceDir: dir,
       sandboxMode: "auto",
-    }).pipe(Layer.provide(NodeServices.layer))
+    }).pipe(Layer.provide(LeanServices.layer))
   );
   return yield* Context.get(services, V.VerifierBackend).auditModule({
     moduleName: "Sample",
