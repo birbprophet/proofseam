@@ -113,12 +113,14 @@ fs.existsSync = (p) => !String(p).includes("tree-sitter-rust.wasm") && real(p);
 require("node:module").syncBuiltinESMExports();
 const probe = async () => {
   const W = await import(workerData.url);
-  return Promise.all(workerData.files.map(async (file) => {
+  const results = [];
+  for (const file of workerData.files) {
     const verdict = await W.runZeroMagicConstantGateJson(JSON.stringify({
       schemaVersion: "zero-magic-constant/1", policy: { mathPaths: [file.path] }, files: [file],
     }));
-    return [verdict.accepted, ...verdict.violations.map((v) => v.code)];
-  }));
+    results.push([verdict.accepted, ...verdict.violations.map((v) => v.code)]);
+  }
+  return results;
 };
 probe().then((x) => parentPort.postMessage(x), (e) => parentPort.postMessage(String(e)));
 `;
