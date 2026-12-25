@@ -242,7 +242,7 @@ interface Attempt {
   readonly epochFloor: number;
   readonly nonceFloor: number;
   readonly versionFloor: number;
-  readonly barred: boolean;
+  readonly lifts: ReadonlyArray<number> | null;
   readonly mustAccept: boolean;
   readonly outcome: SeamOutcome | null;
 }
@@ -287,7 +287,7 @@ const PENDING: Attempt = {
   epochFloor: 0,
   nonceFloor: -1,
   versionFloor: -1,
-  barred: false,
+  lifts: null,
   mustAccept: false,
   outcome: null,
 };
@@ -412,10 +412,6 @@ const ineligible = (
   target: string
 ): ReadonlyArray<Breach> => {
   const out: Array<Breach> = [];
-  if (attempt.barred)
-    out.push(
-      breach("spend-while-halted", target, "no spend after a halt", "applied")
-    );
   if (
     request._tag === "deliver" &&
     !inWindow(request, attempt.nowMs, scenario.ttlMs)
@@ -501,26 +497,43 @@ const judgeState = (
     target: `requests[${String(i)}]`,
   }));
   type Call = (typeof calls)[number];
+  const isCurrent = (r: SeamRequest) =>
+    r._tag === "govern" &&
+    r.epoch === now.governance.epoch &&
+    r.mode === now.governance.mode &&
+    r.proposalId === now.governance.proposalId;
+  const tookEffect = ({ request: r, attempt }: Call) =>
+    attempt.outcome === "accepted" ||
+    (attempt.lost !== null &&
+      (isCurrent(r) ||
+        (r._tag === "govern" && r.epoch < now.governance.epoch)));
+  const halted = ({ attempt: { lifts }, target }: Call) =>
+    lifts === null ||
+    Arr.some(calls, (c, i) => lifts.includes(i) && tookEffect(c))
+      ? []
+      : [
+          breach(
+            "spend-while-halted",
+            target,
+            "no spend unless a resume took effect",
+            "applied"
+          ),
+        ];
+  for (const call of calls)
+    if (call.attempt.outcome === "accepted") out.push(...halted(call));
   const attribute = (
     matches: (request: SeamRequest) => boolean,
     unexplained: () => void
   ) => {
-    const sources = Arr.filter(
-      calls,
-      ({ request, attempt }: Call) =>
-        matches(request) &&
-        (attempt.outcome === "accepted" || attempt.lost !== null)
-    );
-    if (
-      Arr.some(
-        sources,
-        ({ attempt }) =>
-          attempt.outcome === "accepted" || attempt.lost?.length === 0
-      )
-    )
-      return;
+    const sources = Arr.flatMap(calls, (call) => {
+      const { outcome, lost } = call.attempt;
+      if (!matches(call.request)) return [];
+      if (outcome === "accepted") return [[]];
+      return lost === null ? [] : [[...lost, ...halted(call)]];
+    });
+    if (Arr.some(sources, (breaches) => breaches.length === 0)) return;
     if (sources.length === 0) unexplained();
-    for (const { attempt } of sources) out.push(...(attempt.lost ?? []));
+    out.push(...sources.flat());
   };
   const acceptedOnce = (
     matches: (request: SeamRequest) => boolean,
@@ -668,11 +681,6 @@ const judgeState = (
     Math.max(n, r.epoch)
   );
   const { epoch, mode, proposalId } = now.governance;
-  const isCurrent = (r: SeamRequest) =>
-    r._tag === "govern" &&
-    r.epoch === epoch &&
-    r.mode === mode &&
-    r.proposalId === proposalId;
   const torn = () =>
     add(
       "torn-state",
@@ -1034,7 +1042,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
                     a.epochFloor,
                     a.nonceFloor,
                     a.versionFloor,
-                    a.barred,
+                    canonicalJson(a.lifts),
                     a.mustAccept,
                     a.outcome,
                   ],
@@ -1074,7 +1082,11 @@ const explore = Effect.fnUntraced(function* <E, R>(
     if (breaches.length === 0)
       push({
         ...node,
-        attempts: Arr.map(node.attempts, (a) => ({ ...a, lost: null })),
+        attempts: Arr.map(node.attempts, (a) => ({
+          ...a,
+          lost: null,
+          lifts: null,
+        })),
         checked: observed.success,
       });
   });
@@ -1095,6 +1107,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
         if (a.phase !== "running" || request === undefined) return a;
         return {
           ...PENDING,
+          lifts: a.lifts,
           lost: a.wrote
             ? ineligible(scenario, a, request, `requests[${String(i)}]`)
             : null,
@@ -1121,10 +1134,8 @@ const explore = Effect.fnUntraced(function* <E, R>(
     const current = governanceNow(scenario, node);
     const mayResume = (r: SeamRequest) =>
       r._tag === "govern" && r.mode === "active" && r.epoch > current.epoch;
-    const resuming = Arr.some(
-      scenario.requests,
-      ({ request: r }, i) =>
-        mayResume(r) && node.attempts[i]?.phase === "running"
+    const resuming = Arr.flatMap(scenario.requests, ({ request: r }, i) =>
+      mayResume(r) && node.attempts[i]?.phase === "running" ? [i] : []
     );
     return {
       ...node,
@@ -1136,10 +1147,10 @@ const explore = Effect.fnUntraced(function* <E, R>(
             nowMs,
             epochFloor: current.epoch,
             ...deliveryFloors(scenario, node, request),
-            barred:
-              request._tag === "spend" &&
-              !resuming &&
-              current.mode !== "active",
+            lifts:
+              request._tag === "spend" && current.mode !== "active"
+                ? resuming
+                : null,
             mustAccept:
               alone && mustAccept(scenario, node.checked, request, nowMs),
           };
@@ -1147,7 +1158,10 @@ const explore = Effect.fnUntraced(function* <E, R>(
           ? {
               ...a,
               mustAccept: false,
-              barred: a.barred && !mayResume(request),
+              lifts:
+                a.lifts !== null && mayResume(request)
+                  ? [...a.lifts, index]
+                  : a.lifts,
             }
           : a;
       }),
@@ -1256,6 +1270,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
       attempts: replace({
         ...PENDING,
         phase: "done",
+        lifts: attempt.lifts,
         outcome: step.outcome,
       }),
       parent: node,

@@ -94,6 +94,12 @@ const pinsOf = (g: SeamGuarantee): ReadonlyArray<string> => [
     ? []
     : [`#invariant=${g.invariantDigest}`]),
 ];
+const PIN_KINDS = ["#statement=", "#invariant="] as const;
+const keepsPins = (from: string, to: string) =>
+  Arr.every(
+    PIN_KINDS,
+    (kind) => !Str.includes(kind)(from) || Str.includes(kind)(to)
+  );
 const pinnedKey = (g: SeamGuarantee) =>
   `${guaranteeKey(g)}${Arr.join(pinsOf(g), "")}`;
 
@@ -580,8 +586,43 @@ const CONTROL_MARKER = /proofseam-control ([^\s"'`{}]+) killed/gu;
 
 const OUTPUT_CALL =
   /(?:\b(?:e?println|e?print)!|\b(?:console|Console)\.(?:log|info|warn|error)|\bprocess\.std(?:out|err)\.write)\s*$/u;
-const CONTROL_FLOW = /\b(?:if|while|for|switch|match|return|catch|with)\s*$/u;
-const CALLEE = /[A-Za-z0-9_$!>)\]]\s*$/u;
+const TYPE_ARGUMENTS = /(?:::)?<(?:[\w$\s.,:[\]]|<[\w$\s.,:[\]]*>)*>$/u;
+const CALL_NAME = /(?<![\w$])([A-Za-z_$][\w$]*)!?$/u;
+const MEMBER = /(?<!\.)\.\s*$/u;
+const DECLARES = /\b(?:function\s*\*?|fn)\s*$/u;
+const KEYWORDS: ReadonlySet<string> = new Set(
+  Str.split(" ")(
+    "as assert asserts async await break case catch const continue default delete do else export extends finally for function fn if implements import in infer instanceof is keyof let loop match move mut new of readonly ref return satisfies static switch throw typeof unique unsafe var void where while with yield"
+  )
+);
+
+const openerBefore = (code: string, end: number): number => {
+  let depth = 0;
+  let open = end - 1;
+  for (; open >= 0; open -= 1) {
+    const ch = code[open] ?? "";
+    if (/[)\]}]/u.test(ch)) depth += 1;
+    else if (/[([{]/u.test(ch)) {
+      if (depth === 0) break;
+      depth -= 1;
+    }
+  }
+  return open;
+};
+
+const isCallTarget = (before: string): boolean => {
+  let code = Str.trimEnd(before);
+  while (/[)\]]$/u.test(code))
+    code = Str.trimEnd(
+      Str.slice(0, Math.max(0, openerBefore(code, code.length - 1)))(code)
+    );
+  if (Str.endsWith(">")(code))
+    code = Str.trimEnd(Str.replace(TYPE_ARGUMENTS, "")(code));
+  const name = CALL_NAME.exec(code);
+  if (name?.[1] === undefined) return false;
+  const lead = Str.slice(0, name.index)(code);
+  return MEMBER.test(lead) || (!KEYWORDS.has(name[1]) && !DECLARES.test(lead));
+};
 
 const calleesOf = (
   { text, code }: ScannedSource,
@@ -592,16 +633,7 @@ const calleesOf = (
   let at = 0;
   for (const spot of spots.slice(0, -1)) {
     at += spot.length;
-    let depth = 0;
-    let open = at - 1;
-    for (; open >= 0; open -= 1) {
-      const ch = code[open] ?? "";
-      if (/[)\]}]/u.test(ch)) depth += 1;
-      else if (/[([{]/u.test(ch)) {
-        if (depth === 0) break;
-        depth -= 1;
-      }
-    }
+    const open = openerBefore(code, at);
     if (code[open] === "(") callees.push(Str.slice(0, open)(code));
     at += wanted.length;
   }
@@ -610,10 +642,7 @@ const calleesOf = (
 
 const isLiveText = (source: ScannedSource, wanted: string): boolean =>
   Str.includes(wanted)(source.code) ||
-  Arr.some(
-    calleesOf(source, wanted),
-    (callee) => CALLEE.test(callee) && !CONTROL_FLOW.test(callee)
-  );
+  Arr.some(calleesOf(source, wanted), isCallTarget);
 
 const mutationProblem = (
   control: Extract<SeamControl, { readonly _tag: "mutation" }>,
@@ -823,6 +852,7 @@ const checkRatchet = (
             r.item === item &&
             r.from === key &&
             fresh.has(r.to) &&
+            (item !== "guarantee" || keepsPins(key, r.to)) &&
             !spent.has(canonicalJson([was.id, item, r.to]))
         );
         if (swap._tag === "Some") {
@@ -977,7 +1007,17 @@ const checkExecution = (
 
   for (const m of evidence.mutations)
     record(m.seam, m.id, "mutation", m.outcome);
+  const seams = new Set(Arr.map(manifest.seams, (s) => s.id));
   for (const [index, run] of evidence.runs.entries()) {
+    if (!seams.has(run.seam)) {
+      push(
+        "undeclared-evidence",
+        run.seam,
+        `runs[${String(index)}]`,
+        "Manifest declares no seam with this id"
+      );
+      continue;
+    }
     if (run.exitCode !== 0) {
       push(
         "failed-run",

@@ -39,6 +39,10 @@ const FAULTS = [
   "checksLast",
   "acceptsTwice",
   "resumedBulk",
+  "trustsPendingResume",
+  "trustsStaleResume",
+  "withdrawsResume",
+  "earlyResume",
   "lazyRecovery",
   "inventsOnRecover",
   "lateRead",
@@ -244,9 +248,70 @@ const ledgerSeam = (
           transaction: true,
         };
   };
+  const announces =
+    fault === "trustsPendingResume" ||
+    fault === "trustsStaleResume" ||
+    fault === "withdrawsResume" ||
+    fault === "earlyResume";
+  const announced = (input: C.SeamStepInput, db: Ledger): C.SeamStep => {
+    const { durable, local, request } = input;
+    if (local !== null) {
+      if (fault === "earlyResume")
+        return { _tag: "done", durable, outcome: "accepted" };
+      if (fault === "withdrawsResume" && db.boots === 2)
+        return {
+          _tag: "done",
+          durable: { ...durable, boots: 0 },
+          outcome: "refused",
+        };
+    }
+    if (
+      fault === "trustsStaleResume" &&
+      request._tag === "govern" &&
+      request.epoch <= db.gov.epoch
+    )
+      return local === null
+        ? {
+            _tag: "advance",
+            durable: { ...durable, boots: 1 },
+            local: "announced",
+          }
+        : {
+            _tag: "done",
+            durable: { ...durable, boots: 0 },
+            outcome: "refused",
+          };
+    const trusted = request._tag === "spend" && db.boots > 0;
+    const decision = decide(
+      "none",
+      scenario,
+      trusted ? { ...db, gov: OPEN_GOV } : db,
+      input
+    );
+    if ("outcome" in decision)
+      return { _tag: "done", durable, outcome: decision.outcome };
+    const written = { ...durable, ...Rec.fromEntries(decision.writes) };
+    if (
+      local === null &&
+      request._tag === "govern" &&
+      request.mode === "active"
+    )
+      return {
+        _tag: "advance",
+        durable: fault === "earlyResume" ? written : { ...durable, boots: 1 },
+        local: "announced",
+      };
+    return {
+      _tag: "done",
+      durable: { ...written, boots: trusted ? 2 : 0 },
+      outcome: "accepted",
+      transaction: true,
+    };
+  };
   const step = (input: C.SeamStepInput): C.SeamStep => {
     const { durable, local } = input;
     const db = readLedger(durable);
+    if (announces) return announced(input, db);
     if (fault === "neverDone") return { _tag: "advance", durable, local };
     if (fault === "countsForever")
       return {
@@ -416,6 +481,8 @@ const ledgerSeam = (
                   transaction: true,
                 },
               ];
+        if (announces)
+          return boots === 0 ? [] : [{ durable: { ...durable, boots: 0 } }];
         if (fault === "resumedBulk" && journal !== null && boots === 1)
           return [
             { durable: { ...durable, ...journal, journal: null, boots: 0 } },
@@ -555,6 +622,12 @@ const HELPED: C.AdversarialSeamScenario = {
   ...CONTENDED,
   pools: base.pools,
 };
+const INTERRUPTED: C.AdversarialSeamScenario = { ...RESUMED, maxCrashes: 1 };
+const REHALTED: C.AdversarialSeamScenario = {
+  ...INTERRUPTED,
+  requests: [...RESUMED.requests, change(3, "halted")],
+};
+const STALE_RESUME: C.AdversarialSeamScenario = { ...HALTED, maxCrashes: 1 };
 const SCENARIOS = [
   ...STANDARD,
   LONE,
@@ -566,6 +639,9 @@ const SCENARIOS = [
   REPAUSED,
   TWIN_PROPOSALS,
   HELPED,
+  INTERRUPTED,
+  REHALTED,
+  STALE_RESUME,
 ];
 const OPEN: C.AdversarialSeamScenario = {
   ...Arr.getUnsafe(STANDARD, 0),
@@ -613,6 +689,12 @@ const EXPECTED: ReadonlyArray<
   readonly [fault: Fault, scenario: number, codes: ReadonlyArray<Code>]
 > = [
   ["lateRead", 6, []],
+  ["trustsPendingResume", 6, []],
+  ["trustsPendingResume", 14, ["spend-while-halted"]],
+  ["trustsStaleResume", 16, ["spend-while-halted"]],
+  ["withdrawsResume", 6, ["spend-while-halted"]],
+  ["earlyResume", 14, []],
+  ["earlyResume", 15, []],
   ["acceptsStale", 7, ["stale-version-accepted"]],
   ["checksLast", 2, ["expired-delivery"]],
   ["checksLast", 3, ["epoch-regression", "spend-while-halted", "torn-state"]],
@@ -758,6 +840,21 @@ describe("adversarial seam harness", () => {
             const v = yield* run(fault, scenario);
             const label = `${fault} ${String(at)}`;
             assert.deepStrictEqual(codesOf(v), [...codes], label);
+            if (
+              fault === "trustsPendingResume" ||
+              fault === "trustsStaleResume"
+            )
+              for (const { witness } of v.violations) {
+                assert.deepInclude(
+                  witness.at(-1),
+                  { action: "crash-before-reply", attempt: 0 },
+                  label
+                );
+                assert.isTrue(
+                  Arr.some(witness, (x) => x.attempt === 2),
+                  label
+                );
+              }
             yield* Effect.forEach(
               v.violations,
               ({ code, witness }) =>

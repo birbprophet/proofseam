@@ -244,6 +244,20 @@ const pinTo = (
 const H1 = C.sha256Digest("n <= 10");
 const H2 = C.sha256Digest("n <= 11");
 type Fault = (w: World, id: string) => World;
+type Pins = Pick<C.SeamGuarantee, "statementHash" | "invariantDigest">;
+const suffix = (pins: Pins) =>
+  `${pins.statementHash === undefined ? "" : `#statement=${pins.statementHash}`}${pins.invariantDigest === undefined ? "" : `#invariant=${pins.invariantDigest}`}`;
+const stripped = (w: World, id: string, from: Pins, to: Pins): World => ({
+  ...pinTo(w, id, to),
+  base: pinTo(w, id, from).seams,
+  replacements: [
+    {
+      ...replacing(id),
+      from: `theorem:${id}.capped${suffix(from)}`,
+      to: `theorem:${id}.capped${suffix(to)}`,
+    },
+  ],
+});
 const FAULTS = {
   intact: [(w) => w, []],
   raisedFloor: [
@@ -400,6 +414,56 @@ const FAULTS = {
       ],
     }),
     ["item-dropped", "stale-replacement"],
+  ],
+  strippedStatement: [
+    (w, id) => stripped(w, id, { statementHash: H1 }, {}),
+    ["item-dropped", "stale-replacement"],
+  ],
+  strippedInvariant: [
+    (w, id) => stripped(w, id, { invariantDigest: H1 }, {}),
+    ["item-dropped", "stale-replacement"],
+  ],
+  swappedPinKind: [
+    (w, id) => stripped(w, id, { statementHash: H1 }, { invariantDigest: H1 }),
+    ["item-dropped", "stale-replacement"],
+  ],
+  halfStrippedPins: [
+    (w, id) =>
+      stripped(
+        w,
+        id,
+        { statementHash: H1, invariantDigest: H1 },
+        { statementHash: H2 }
+      ),
+    ["item-dropped", "stale-replacement"],
+  ],
+  renamedWithoutPin: [
+    (w, id) => ({
+      ...renamed(w, id),
+      base: pinTo(w, id, { statementHash: H1 }).seams,
+      replacements: [
+        { ...replacing(id), from: `theorem:${id}.capped#statement=${H1}` },
+      ],
+    }),
+    ["item-dropped", "stale-replacement"],
+  ],
+  repinnedStatement: [
+    (w, id) => stripped(w, id, { statementHash: H1 }, { statementHash: H2 }),
+    [],
+  ],
+  foreignRun: [
+    (w) =>
+      editEvidence(w, {
+        runs: [...w.evidence.runs, { seam: "ghost", exitCode: 0, output: "" }],
+      }),
+    ["undeclared-evidence"],
+  ],
+  foreignFailedRun: [
+    (w) =>
+      editEvidence(w, {
+        runs: [{ seam: "ghost", exitCode: 1, output: "" }, ...w.evidence.runs],
+      }),
+    ["undeclared-evidence"],
   ],
   unreadableMutation: [
     (w, id) => editMutation(w, id, { replace: "`" }),
@@ -934,6 +998,61 @@ const USES: ReadonlyArray<readonly [string, string, ReadonlyArray<Code>]> = [
   ["rs", 'fn f() { reserve(1); let s = "open; }', ["unresolved-source"]],
 ];
 
+const TEXT = '"caps every reservation"';
+const EXPECTATIONS: ReadonlyArray<readonly [text: string, live: boolean]> = [
+  ...Arr.map(
+    [
+      `run(${TEXT});`,
+      `new Label(${TEXT});`,
+      `typeof run(${TEXT});`,
+      `it.each([[1], [2]])(${TEXT}, run);`,
+      `names[0](${TEXT});`,
+      `run<Array<number>>(${TEXT});`,
+      `seen.delete(${TEXT});`,
+      `run!(${TEXT});`,
+    ],
+    (text) => [text, true] as const
+  ),
+  ...Arr.map(
+    [
+      ...Arr.map(
+        [
+          "typeof",
+          "void",
+          "delete",
+          "await",
+          "new",
+          "yield",
+          "return",
+          "throw",
+          "case",
+          "key in",
+          "key instanceof",
+          "for (const key of",
+          "key as",
+          "key satisfies",
+          "!",
+          "-",
+          "1 >",
+          "key < 2 && 3 >",
+          "key >",
+          "() =>",
+          "[...typeof",
+        ],
+        (operator) => `const unused = ${operator} (${TEXT});`
+      ),
+      `if (ready) (${TEXT});`,
+      `while (ready) (${TEXT});`,
+      `switch (${TEXT}) {}`,
+      `(${TEXT});`,
+      `function unused(label = ${TEXT}) {}`,
+      `function* unused(label = ${TEXT}) {}`,
+      `run((${TEXT}));`,
+    ],
+    (text) => [text, false] as const
+  ),
+];
+
 const CORRUPT: ReadonlyArray<(json: string) => string> = [
   () => "",
   () => "[]",
@@ -997,7 +1116,9 @@ describe("seam manifest ratchet", () => {
             assert.strictEqual(v.anchor, "base-manifest");
             assert.strictEqual(
               v.replaced.length,
-              name === "replacedGuarantee" || name === "replacementReused"
+              name === "replacedGuarantee" ||
+                name === "replacementReused" ||
+                name === "repinnedStatement"
                 ? 1
                 : 0
             );
@@ -1032,6 +1153,35 @@ describe("seam manifest ratchet", () => {
             );
             const v = judge(requestOf(next), sourcesOf(next));
             assert.deepStrictEqual(codesOf(v), [...codes], text);
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "accepts an expected failure only inside the arguments of a call",
+    () =>
+      checkTapeRuns({
+        seed: 0x0287_2004,
+        runs: EXPECTATIONS.length,
+        concurrency: 1,
+        gen: (t, run) => ({
+          w: genWorld(t),
+          expectation: Arr.getUnsafe(EXPECTATIONS, run),
+        }),
+        prop: ({ w, expectation: [text, live] }) =>
+          Effect.sync(() => {
+            const next = editFile(
+              w,
+              "test/pool0.test.ts",
+              (s) => `${swap("caps every reservation", "works")(s)}${text}\n`
+            );
+            const v = judge(requestOf(next), sourcesOf(next));
+            assert.deepStrictEqual(
+              codesOf(v),
+              live ? [] : ["unwired-control"],
+              text
+            );
           }),
       }),
     30_000
