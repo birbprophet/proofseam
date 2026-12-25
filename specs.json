@@ -15011,6 +15011,286 @@
           "replace": "true &&"
         }
       ]
+    },
+    "packages/core/test/contract/fault-strength-diff.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/fault-strength-diff.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) return key;",
+          "replace": "if (FORBIDDEN_KEYS.has(key) && key !== \"__proto__\") return key;"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (w.faultPinDigest !== expectedPin) {",
+          "replace": "if (w.faultPinDigest.length !== expectedPin.length) {"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (w.reason !== reasonTrim || w.signedOffBy !== signerTrim) {",
+          "replace": "if (w.reason !== reasonTrim && w.signedOffBy !== signerTrim) {"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (reasonTrim.length < 8) {",
+          "replace": "if (reasonTrim.length < 1) {"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "PLACEHOLDER_SIGNERS.has(Str.toLowerCase(signerTrim))",
+          "replace": "PLACEHOLDER_SIGNERS.has(signerTrim)"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (out.has(key)) {",
+          "replace": "if (out.has(key) && out.size > 10) {"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (v.used) continue;",
+          "replace": "if (v.used || v.waiver.headFind !== null) continue;"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (prevSuite !== undefined) {",
+          "replace": "if (prevSuite !== undefined && prevSuite === suite) {"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (baseFaultCount === 0)",
+          "replace": "if (baseFaultCount < 0)"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (headFaultCount === 0)",
+          "replace": "if (headFaultCount < 0)"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (head.profile.tier < base.profile.tier) return true;",
+          "replace": "if (head.profile.tier + 1 < base.profile.tier) return true;"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (isBoundaryMutation(removed, added)) {",
+          "replace": "if (isBoundaryMutation(removed, added) && removed.length > 1) {"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (fault.expectCompileError === true) {",
+          "replace": "if (fault.expectCompileError === true && fault.find.length === 0) {"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (Str.includes(headTrim)(baseTrim) && headTrim.length < baseTrim.length)",
+          "replace": "if (Str.includes(headTrim)(baseTrim) && headTrim.length < 2)"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (unwaivedInSuite > 0 || baseFaults.length === 0) {",
+          "replace": "if (unwaivedInSuite > 1 || baseFaults.length === 0) {"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (b.find === b.replace || Str.trim(b.find) === Str.trim(b.replace))",
+          "replace": "if (b.find === b.replace)"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (!weakened && !selWeakened && !findChanged) continue;",
+          "replace": "if (!weakened && !selWeakened) continue;"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (posAtoms.has(child.baseNorm)) taut = true;",
+          "replace": "if (posAtoms.has(child.baseNorm) && child.baseNorm.length > 100) taut = true;"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "const reflexive = lhs.norm !== \"\" && lhs.norm === rhs.norm;",
+          "replace": "const reflexive = lhs.norm !== \"\" && lhs.norm === rhs.norm && cmpHit.op === \"==\";"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "const preservedConjuncts = tier <= 2 ? 0 : countConjuncts(replaceTokens);",
+          "replace": "const preservedConjuncts = countConjuncts(replaceTokens);"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "checkDuplicateTriples(baseSuites, \"base\", findings);",
+          "replace": "if (baseFaultCount < 0) checkDuplicateTriples(baseSuites, \"base\", findings);"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "pin.headFind === null ? null : (pin.headExpectCompileError ?? false),",
+          "replace": "null,"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "w.baseExpectCompileError ?? false,\n    w.headFind,",
+          "replace": "false,\n    w.headFind,"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "w.headFind === null &&\n      w.headExpectCompileError !== undefined &&\n      w.headExpectCompileError !== null",
+          "replace": "w.headFind === null && w.headExpectCompileError === null"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (child.flatOp === logicOp && child.flatItems !== undefined) {",
+          "replace": "if (child.flatOp === undefined && child.flatItems !== undefined) {"
+        }
+      ]
+    },
+    "packages/core/test/contract/real-entrypoint-audit.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/real-entrypoint-audit.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) return key;",
+          "replace": "if (FORBIDDEN_KEYS.has(key) && key !== \"constructor\") return key;"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (input.seams.length === 0)",
+          "replace": "if (input.seams.length < 0)"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (input.inventory.length === 0)",
+          "replace": "if (input.inventory.length < 0)"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (input.traces.length === 0)",
+          "replace": "if (input.traces.length < 0)"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (record.isTestOnly === true)",
+          "replace": "if (record.isTestOnly === true && record.target === \"ts\")"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (record.resolvedOriginSymbol !== undefined) {",
+          "replace": "if (record.resolvedOriginSymbol !== undefined && record.target === \"ts\") {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "originPathMarker !== undefined ||",
+          "replace": "originPathMarker !== undefined &&"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (hopMarker !== undefined || isTestOnlyPath(hop)) {",
+          "replace": "if (hopMarker !== undefined && isTestOnlyPath(hop)) {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (trace.status === \"skipped\") {",
+          "replace": "if (trace.status === \"skipped\" && contract.target === \"ts\") {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (trace.executedVectors < requiredVectors) {",
+          "replace": "if (trace.executedVectors < 0) {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "trace.artifactDigest !== contract.expectedArtifactDigest",
+          "replace": "trace.artifactDigest.length !== contract.expectedArtifactDigest.length"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "trace.actualModulePath !== contract.modulePath",
+          "replace": "trace.actualModulePath === \"\""
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (trace.artifactPath !== contract.artifactPath) {",
+          "replace": "if (trace.artifactPath === \"\") {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (trace.shadowedByLocalHelper === true) {",
+          "replace": "if (trace.shadowedByLocalHelper === true && trace.target === \"ts\") {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (leaf !== contract.symbol) {",
+          "replace": "if (leaf === \"\") {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "for (const hop of trace.calleeChain ?? []) {",
+          "replace": "for (const hop of (trace.calleeChain ?? []).slice(0, 1)) {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "!allowed.has(Arr.join(qualSegs, \"::\"))",
+          "replace": "qualSegs.length > 10"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (contract.target !== \"ffi\") {",
+          "replace": "if (contract.target === \"ts\") {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (matchedInventoryKeys.has(exKey)) continue;",
+          "replace": "if (matchedInventoryKeys.has(exKey) || record.target === \"rust\") continue;"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "r.isTestOnly ?? null,",
+          "replace": "null,"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "for (const dup of duplicateInventoryRecords) {",
+          "replace": "for (const dup of duplicateInventoryRecords.slice(0, 0)) {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (Str.includes(needle)(compact)) return label;",
+          "replace": "if (compact === needle && needle.length > 20) return label;"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (/shim(?!mer)/u.test(compact)) return \"shim\";",
+          "replace": "if (/shim(?!mer)/u.test(compact) && compact.length < 3) return \"shim\";"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "const RUST_COLLAPSE_STEMS = new Set([\"lib\", \"main\", \"mod\"]);",
+          "replace": "const RUST_COLLAPSE_STEMS = new Set([\"lib\", \"main\", \"mod\", \"index\"]);"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (contract.target !== \"rust\") {\n    const artNorm = normalizeQualifierSegments(",
+          "replace": "if (contract.artifactPath !== \"\") {\n    const artNorm = normalizeQualifierSegments("
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "    if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(token)))\n      return \"todo\";",
+          "replace": "    if (Str.startsWith(\"todo\")(token) || Str.endsWith(\"todo\")(token))\n      return \"todo\";"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  for (const token of tokens) {\n    if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(token)))\n      return \"todo\";\n  }",
+          "replace": "  if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(compact)))\n    return \"todo\";"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download)|to(?:double|domain|doc|down))/gu;",
+          "replace": "  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download))/gu;"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  [\"to\", \"do\"],\n",
+          "replace": ""
+        }
+      ]
     }
   }
 }
