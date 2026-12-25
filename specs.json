@@ -13430,6 +13430,442 @@
           "replace": "      continue;"
         }
       ]
+    },
+    "packages/core/test/contract/totality-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/totality-seam.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (silentDropCount > 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (outputCount > inputCount || accounted > inputCount) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (isPartial && !hasMappings) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (inputCount === 0 && !allowEmptyInput) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (rawCount === 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "} else if (rejectedInputs.has(inIdx)) {",
+          "replace": "} else if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "} else if (mappedOutputs.has(outIdx)) {",
+          "replace": "} else if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (entryValid) validUniqueIndices.add(idx);",
+          "replace": "validUniqueIndices.add(idx);"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  v >= 0 &&\n  !Object.is(v, -0);",
+          "replace": "  v >= 0;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  Number.isSafeInteger(v) &&\n  v >= 0 &&",
+          "replace": "  v >= 0 &&"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "  const frozenInputItems: ReadonlyArray<I> = Object.freeze(\n    Arr.copy(preCallItems)\n  );",
+          "replace": "  const frozenInputItems: ReadonlyArray<I> = input.items;"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "    inputCount: preCallInputCount,\n    ...metaFields,",
+          "replace": "    inputCount: input.items.length,\n    ...metaFields,"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (mutationReason !== undefined) {",
+          "replace": "if (false) {"
+        }
+      ]
+    },
+    "packages/core/test/contract/cross-target-oracle.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/cross-target-oracle.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (declaredTargets.length < 2) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (!seenTraceTargets.has(target)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (status !== \"ok\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (rawSteps.length === 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (requireMonotonicTicks && prevTick !== undefined && tick <= prevTick) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (ls.events.length !== rs.events.length) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (!hitNeg || !hitPos) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (maxObserved < minCount) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (pathTokens === null) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (topology === \"all-pairs\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (nanPolicy === \"forbid\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (signedZeroPolicy === \"distinct\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (!Number.isFinite(fa) || !Number.isFinite(fb))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right))\n      return {",
+          "replace": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right)) return undefined;\n    if (false)\n      return {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (typeof bits !== \"string\" || !F64_HEX_RE.test(bits))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (typeof bits !== \"string\" || !F32_HEX_RE.test(bits))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "return `[\"ieee754\",\"${decoded.success.kind}\",\"${decoded.success.bits}\"]`;",
+          "replace": "return `[\"ieee754\",\"${decoded.success.kind}\",\"${decoded.success.bits}\",\"${decoded.success.display ?? \"\"}\"]`;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (baseRes.success.mode !== \"exact\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (!isExactFieldKey(fieldKey))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`",
+          "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`",
+          "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsNanPolicy === \"forbid\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsNanPolicy === \"bit-identical\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsSignedZeroPolicy === \"distinct\")",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "    Rec.has(raw, \"signedZeroPolicy\") &&\n    raw[\"signedZeroPolicy\"] !== undefined &&\n    raw[\"signedZeroPolicy\"] !== \"distinct\"",
+          "replace": "    false"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "    Rec.has(raw, \"nanPolicy\") &&\n    raw[\"nanPolicy\"] !== undefined &&\n    raw[\"nanPolicy\"] !== \"forbid\"",
+          "replace": "    false"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "      (sz === \"equivalent\" ||\n        np === \"bit-identical\" ||\n        np === \"canonical-equal\") &&\n      reason === undefined",
+          "replace": "      false"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    hasRelaxReason && policy.signedZeroPolicy === \"equivalent\"\n      ? \"equivalent\"\n      : \"distinct\";",
+          "replace": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    policy.signedZeroPolicy === \"equivalent\" ? \"equivalent\" : \"distinct\";"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  const bitsSignedZeroPolicy: SeamSignedZeroPolicy =\n    hasRelaxReason && policy.signedZeroPolicy === \"equivalent\"\n      ? \"equivalent\"\n      : \"distinct\";",
+          "replace": "  const bitsSignedZeroPolicy: SeamSignedZeroPolicy =\n    policy.signedZeroPolicy === \"equivalent\" ? \"equivalent\" : \"distinct\";"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  return {\n    mode: \"exact\",\n    signedZeroPolicy: \"distinct\",\n    nanPolicy: \"forbid\",\n    infinityPolicy: policy.infinityPolicy ?? \"exact\",\n  };",
+          "replace": "  return policy;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (nanPolicy === \"bit-identical\")",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/core/test/contract/seek-equivalence.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/seek-equivalence.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (rawSchedule.length === 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (maxTick !== undefined && (targetTick > maxTick || endTick > maxTick)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (input.requireDeterminismCheck !== false) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (expected.events.length !== observed.events.length) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (observed.tick !== expectedTick) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (run === undefined) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "state: cloneSeamValue(obs.state),",
+          "replace": "state: obs.state,"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "input.shrinkWitness !== false",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (typeof engine.attemptFailedLoad !== \"function\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (!rejected) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (isFailedLoad && run.faultRejected !== true) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "code: sawFailedLoad ? \"post-failed-load-contamination\" : diff.code,",
+          "replace": "code: diff.code,"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(attempt)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(validatedRejection)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const seekPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const seekPolicy = policy;"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const stepPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const stepPolicy = policy;"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(rejRes)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const obsPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const obsPolicy = policy;"
+        }
+      ]
+    },
+    "packages/core/test/contract/two-phase-oracle.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/two-phase-oracle.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/test/tape-replay.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (declared.size < 2) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (!declared.has(args.referenceTarget)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (rawDigests.length === 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (expectedTicks !== undefined && rawDigests.length < expectedTicks) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (tickVal <= prevTick) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (peerDigests.length !== refDigests.length) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "} else if (peerEntry.digest !== refEntry.digest) {",
+          "replace": "} else if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (p1TickRaw !== undefined && p1TickRaw !== meta.tick) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (refEntities.size === 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (entityMap.has(entName)) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (refFields !== undefined && peerFields === undefined) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (\n    p1TickRaw !== undefined &&\n    violations.length === 0 &&\n    toleratedDeviations.length === 0\n  ) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "p1.ticksScanned < refLen",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "} else if (computedDigest !== expectedP1Digest) {",
+          "replace": "} else if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "        snapDigest !== undefined &&\n        isSha256Digest(snapDigest) &&\n        computedDigest !== snapDigest",
+          "replace": "        false"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "        ...(phase1TickDigests !== undefined ? { phase1TickDigests } : {}),",
+          "replace": "        ...(false ? { phase1TickDigests } : {}),"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "      suppliedVerdictDigest !== undefined &&\n      suppliedVerdictDigest !== p1.verdictDigest",
+          "replace": "      false"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)(?:\\.|(?=\\[))/u;",
+          "replace": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)\\.?/u;"
+        }
+      ]
     }
   }
 }
