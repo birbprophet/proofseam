@@ -136,15 +136,35 @@ export const isD = (x?: string): x is string =>
 export const words = (x: string) =>
   A.filter(Str.split(/\s+/)(x), (v) => v !== "");
 
-const sysL = `/ /tmp /private/tmp /private /var /Users /home /etc /usr /System /Library /Volumes /root /opt /dev /var/tmp /var/folders /bin /sbin /boot /mnt /media /run /snap ${homedir()}`;
-const sysC = new Set(A.map(words(sysL), pK));
-const sysSub = A.map(words("/etc /private/etc /proc"), pK);
-const homeK = pK(homedir());
-const cacheRootK = pK(j(homedir(), ".cache"));
-const witnessCacheK = [
-  pK(j(homedir(), ".cache/proofseam-witness")),
-  pK(j(homedir(), ".cache/proofseam-witness-run")),
-];
+const SYSTEM_DIRS =
+  "/ /tmp /private/tmp /private /var /Users /home /etc /usr /System /Library /Volumes /root /opt /dev /var/tmp /var/folders /bin /sbin /boot /mnt /media /run /snap";
+
+interface SystemPaths {
+  readonly exact: ReadonlySet<string>;
+  readonly trees: SArr;
+  readonly home: string;
+}
+
+const readSystemPaths = (): SystemPaths => {
+  const home = homedir();
+  const cache = j(home, ".cache");
+  return {
+    exact: new Set(A.map([...words(SYSTEM_DIRS), home, cache], pK)),
+    trees: A.map(
+      [
+        "/etc",
+        "/private/etc",
+        "/proc",
+        j(cache, "proofseam-witness"),
+        j(cache, "proofseam-witness-run"),
+      ],
+      pK
+    ),
+    home: pK(home),
+  };
+};
+
+let systemPaths: SystemPaths | undefined;
 
 export const sysBad = ({
   x,
@@ -153,9 +173,10 @@ export const sysBad = ({
   readonly x: string;
   readonly tmp?: string;
 }): boolean => {
+  const { exact, trees, home } = (systemPaths ??= readSystemPaths());
   const z = pK(x);
-  const hs = inPath({ root: homeK, x: z })
-    ? A.filter(Str.split(/[\\/]+/)(Str.slice(homeK.length)(z)), Boolean)
+  const hs = inPath({ root: home, x: z })
+    ? A.filter(Str.split(/[\\/]+/)(Str.slice(home.length)(z)), Boolean)
     : [];
   const badHomeSeg = A.some(hs, (q, idx) => {
     if (q.length <= 1 || !Str.startsWith(".")(q)) return false;
@@ -164,11 +185,9 @@ export const sysBad = ({
     return true;
   });
   return (
-    sysC.has(z) ||
-    z === cacheRootK ||
-    A.some(witnessCacheK, (r) => inPath({ root: r, x: z })) ||
+    exact.has(z) ||
     (tmp !== "" && inPath({ root: z, x: tmp })) ||
-    A.some(sysSub, (r) => inPath({ root: r, x: z })) ||
+    A.some(trees, (r) => inPath({ root: r, x: z })) ||
     A.some(Str.split(/[\\/]+/)(z), (q) => Str.toLowerCase(q) === ".git") ||
     badHomeSeg
   );

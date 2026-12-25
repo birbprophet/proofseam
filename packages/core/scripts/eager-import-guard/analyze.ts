@@ -15,10 +15,13 @@ import {
   type AstNode,
   type Binding,
   type Imported,
+  type ParseProgram,
   type Scope,
   type SourceModule,
+  SELF,
   child,
   childrenOf,
+  isClassField,
   isErased,
   isFunction,
   isMember,
@@ -26,7 +29,9 @@ import {
   lineOf,
   list,
   lookup,
+  offsetOf,
   parseModule,
+  parseProgram,
   storeTarget,
   text,
   unwrap,
@@ -43,8 +48,10 @@ interface Site {
 
 export interface Finding {
   readonly entry: string;
+  readonly statement: number;
   readonly file: string;
   readonly line: number;
+  readonly offset: number;
   readonly reason: string;
   readonly via: ReadonlyArray<string>;
 }
@@ -76,6 +83,9 @@ const IMPLICIT = new Set(["then", "toJSON", "toString", "valueOf"]);
 const COLLECTIONS = new Set(["Map", "Set", "WeakMap", "WeakSet"]);
 const META = new Set(["dirname", "filename", "url"]);
 
+const isSelf = (node: AstNode): boolean =>
+  node.type === "ThisExpression" || node.type === "Super";
+
 const chainOf = (node: AstNode): Chain => {
   const path: Array<string> = [];
   let root = unwrap(node);
@@ -88,37 +98,55 @@ const chainOf = (node: AstNode): Chain => {
   return { root, path };
 };
 
-export const auditImports = (
-  sources: ReadonlyMap<string, string>
-): ReadonlyArray<Finding> => {
+export const auditImports = ({
+  sources,
+  parseSource = parseProgram,
+}: {
+  readonly sources: ReadonlyMap<string, string>;
+  readonly parseSource?: ParseProgram;
+}): ReadonlyArray<Finding> => {
   const modules = new Map<string, SourceModule>();
   const refusals = new Map<string, Finding>();
   const refuse = (finding: Finding): void => {
-    const key = `${finding.entry} ${finding.file}:${String(finding.line)}: ${finding.reason}`;
+    const { entry: from, statement: at, file, offset, reason } = finding;
+    const key = JSON.stringify([from, at, file, offset, reason]);
     if (!refusals.has(key)) refusals.set(key, finding);
   };
   for (const [file, source] of sources) {
-    const parsed = parseModule({ file, source });
+    const parsed = parseModule({ file, source, parseSource });
     if (Result.isSuccess(parsed)) modules.set(file, parsed.success);
     else
-      refuse({ entry: file, file, line: 0, reason: parsed.failure, via: [] });
+      refuse({
+        entry: file,
+        statement: 0,
+        file,
+        line: 0,
+        offset: 0,
+        reason: parsed.failure,
+        via: [],
+      });
   }
   if (sources.size === 0)
     refuse({
       entry: "",
+      statement: 0,
       file: "",
       line: 0,
+      offset: 0,
       reason: "no source files to check",
       via: [],
     });
 
   let entry = "";
+  let statement = 0;
   const trail: Array<string> = [];
   const report = (site: Site, node: AstNode, what: string): void => {
     refuse({
       entry,
+      statement,
       file: site.module.file,
       line: lineOf(node),
+      offset: offsetOf(node),
       reason: `${what} during module evaluation`,
       via: [...trail],
     });
@@ -180,6 +208,12 @@ export const auditImports = (
         kind: "value",
         permission: META.has(path[0] ?? "") ? "allow" : "refuse",
       };
+    if (isSelf(root)) {
+      const owner = lookup(SELF)(site.scope);
+      return owner === undefined
+        ? { kind: "expression" }
+        : { kind: "binding", binding: owner };
+    }
     if (root.type !== "Identifier") return { kind: "expression" };
     const name = text("name")(root);
     const binding = lookup(name)(site.scope);
@@ -268,10 +302,7 @@ export const auditImports = (
 
   const visitReference = (node: AstNode, site: Site): void => {
     const chain = chainOf(node);
-    if (
-      chain.path.includes("constructor") &&
-      chain.root.type !== "ThisExpression"
-    )
+    if (chain.path.includes("constructor"))
       report(site, node, `reads ${labelOf(chain)}`);
     follow(targetOf(chain, site), site, node, labelOf(chain));
     for (
@@ -284,7 +315,10 @@ export const auditImports = (
         visit(property, { ...site, use: "evaluated" });
       if (child("object")(part) === undefined) break;
     }
-    if (chain.root.type !== "Identifier" && chain.root.type !== "MetaProperty")
+    if (
+      !/^(?:Identifier|MetaProperty)$/u.test(chain.root.type) &&
+      !isSelf(chain.root)
+    )
       visit(chain.root, site);
   };
 
@@ -361,6 +395,11 @@ export const auditImports = (
       visitTarget(plain, site);
       return;
     }
+    const parameter = child("parameter")(plain);
+    if (parameter !== undefined) {
+      visitPattern(parameter, { ...site, use: "escaped" });
+      return;
+    }
     const right = child("right")(plain);
     if (plain.type === "AssignmentPattern" && right !== undefined)
       visit(right, site);
@@ -371,7 +410,6 @@ export const auditImports = (
       ...list("properties")(plain),
       child("left")(plain),
       child("argument")(plain),
-      child("parameter")(plain),
       plain.type === "ObjectProperty" ? child("value")(plain) : undefined,
     ])
       if (part !== undefined) visitPattern(part, site);
@@ -402,6 +440,7 @@ export const auditImports = (
   };
 
   const visitProperty = (node: AstNode, site: Site): void => {
+    const scope = site.module.scopes.get(node) ?? site.scope;
     const key = child("key")(node);
     if (node["computed"] === true && key !== undefined) visit(key, site);
     const value = child("value")(node);
@@ -411,6 +450,7 @@ export const auditImports = (
     if (instance && use === "evaluated") return;
     visit(value, {
       ...site,
+      scope,
       use,
       top: site.top && !instance,
     });
@@ -425,13 +465,12 @@ export const auditImports = (
     else if (
       node.type === "Identifier" ||
       node.type === "MetaProperty" ||
+      isSelf(node) ||
       isMember(node)
     )
       visitReference(node, site);
-    else if (
-      /^(?:Object|Class|ClassPrivate|ClassAccessor)Property$/u.test(node.type)
-    )
-      visitProperty(node, site);
+    else if (node.type === "ObjectProperty" || isClassField(node))
+      visitProperty(node, outer);
     else if (node.type === "VariableDeclarator") {
       const id = child("id")(node);
       const init = child("init")(node);
@@ -504,6 +543,17 @@ export const auditImports = (
     if (scope === undefined) continue;
     const site: Site = { module, scope, use: "evaluated", top: true };
     entry = module.file;
+    statement = 0;
+    for (const node of module.unreviewed)
+      refuse({
+        entry,
+        statement,
+        file: module.file,
+        line: lineOf(node),
+        offset: offsetOf(node),
+        reason: `contains the unreviewed syntax ${node.type}`,
+        via: [],
+      });
     for (const { node, specifier, bare } of module.imports) {
       if (bare) report(site, node, `imports ${specifier} for its side effects`);
       if (
@@ -513,18 +563,18 @@ export const auditImports = (
       )
         report(site, node, `loads the unreviewed module ${specifier}`);
     }
-    for (const statement of list("body")(module.program)) {
-      entry = `${module.file}:${String(lineOf(statement))}`;
+    for (const node of list("body")(module.program)) {
+      statement = offsetOf(node);
       invoked.clear();
       invokedModules.clear();
-      visit(statement, site);
+      visit(node, site);
     }
   }
   return Arr.sort(
     refusals.values(),
     Order.combine(
       Order.mapInput(Order.String, (finding: Finding) => finding.file),
-      Order.mapInput(Order.Number, (finding: Finding) => finding.line)
+      Order.mapInput(Order.Number, (finding: Finding) => finding.offset)
     )
   );
 };

@@ -6,7 +6,9 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
+import * as runtime from "web-tree-sitter";
 
+import { resolveZeroMagicConstantPolicy } from "../../src/contract/index.ts";
 import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 60_000;
@@ -145,6 +147,78 @@ it.effect(
               Str.includes("pub fn add")(
                 syntax.maskRustSource({ src: SOURCE }) ?? ""
               )
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const loadCold = (failures: number) =>
+  Effect.promise(async () => {
+    let inits = 0;
+    let started = false;
+    class ColdParser extends runtime.Parser {
+      static override async init(
+        options?: Parameters<typeof runtime.Parser.init>[0]
+      ) {
+        inits += 1;
+        const broken = inits <= failures;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (broken) throw new Error("no runtime");
+        await runtime.Parser.init(options);
+        started = true;
+      }
+      constructor() {
+        if (!started) throw new Error("the runtime has not started");
+        super();
+      }
+    }
+    vi.doMock("web-tree-sitter", () => ({ ...runtime, Parser: ColdParser }));
+    const loaded = await load();
+    vi.doUnmock("web-tree-sitter");
+    return { ...loaded, inits: () => inits };
+  });
+
+it.effect(
+  "starts one cold WASM runtime for simultaneous realize and witness callers and retries a failed start",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          first: ["realize", "witness"] as const,
+          failures: [0, 1, 2],
+        },
+        prop: ({ first, failures }) =>
+          Effect.gen(function* () {
+            const { syntax, uses, witness, inits } = yield* loadCold(failures);
+            const realize = Effect.map(
+              Effect.result(syntax.prepareRustSyntax()),
+              Result.isSuccess
+            );
+            const analyze = Effect.map(
+              Effect.promise(() => witness.prepareRustAnalyzer()),
+              ({ ready }) => ready
+            );
+            const starts =
+              first === "realize" ? [realize, analyze] : [analyze, realize];
+            for (let round = 1; round <= failures + 1; round += 1) {
+              const ready = yield* Effect.all(starts, { concurrency: 2 });
+              const succeeds = round > failures;
+              assert.deepStrictEqual(ready, [succeeds, succeeds]);
+              assert.strictEqual(inits(), round);
+            }
+            for (const use of uses) use();
+            assert.deepStrictEqual(
+              witness.analyzeZeroMagicConstantSource({
+                file: "lib.rs",
+                source: SOURCE,
+                policy: resolveZeroMagicConstantPolicy({
+                  mathPaths: ["lib.rs"],
+                }),
+              }),
+              []
             );
           }),
       });

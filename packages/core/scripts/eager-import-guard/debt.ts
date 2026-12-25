@@ -1,26 +1,13 @@
 import * as Arr from "effect/Array";
-import * as Str from "effect/String";
 
 import type { Finding } from "./analyze.ts";
 
 export type Debt = ReadonlyMap<string, number>;
 
-const WITNESS_CORE = "packages/core/src/witness/core.ts";
-const owed = (use: string, count: number): readonly [string, number] => [
-  `${WITNESS_CORE}: uses ${use} during module evaluation`,
-  count,
-];
+export const KNOWN_DEBT: Debt = new Map();
 
-export const KNOWN_DEBT: Debt = new Map([
-  owed("fs.existsSync", 5),
-  owed("fs.lstatSync", 5),
-  owed("fs.realpathSync.native", 5),
-  owed("fs.statSync", 15),
-  owed("homedir", 6),
-]);
-
-const keyOf = ({ entry, reason }: Finding): string =>
-  `${Str.replace(/:\d+$/u, "")(entry)}: ${reason}`;
+const keyOf = ({ entry, file, offset, reason }: Finding): string =>
+  `${entry} -> ${file}@${String(offset)}: ${reason}`;
 
 const describe = ({ file, line, reason, via }: Finding): string =>
   `${file}:${String(line)}: ${reason}${via.length === 0 ? "" : ` (reached from ${Arr.join(via, " -> ")})`}`;
