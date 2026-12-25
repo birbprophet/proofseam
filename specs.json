@@ -17754,6 +17754,7 @@
         "packages/core/src/witness/zero-magic-constant.ts",
         "packages/core/src/witness/dx.ts",
         "packages/core/src/witness/zero-magic-provenance.ts",
+        "packages/core/src/witness/ast-walker.ts",
         "packages/core/src/contract/text.ts"
       ],
       "breaks": [
@@ -19234,6 +19235,134 @@
         }
       ],
       "timeoutSeconds": 120
+    },
+    "packages/core/test/witness/ast-walker.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/ast-walker.ts",
+        "packages/core/src/witness/zero-magic-constant.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (role === \"unhandled\") {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (!reached) unreached(node);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "covered || settled.has(grammar.idOf(node))",
+          "replace": "settled.has(grammar.idOf(node))"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return JS_STRUCTURAL.has(kind) ? \"structural\" : \"unhandled\";",
+          "replace": "return \"structural\";"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return RUST_STRUCTURAL.has(kind) ? \"structural\" : \"unhandled\";",
+          "replace": "return \"structural\";"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "      visitor.initializer(pattern);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "      visitor.key(pattern);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  each(pattern[\"decorators\"], visitor.decorator);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "      visitor.target(pattern);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "(child) => !RUST_COMMENTS.has(child.type)",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "? \"type\"\n    : \"unhandled\"",
+          "replace": "? \"type\"\n    : \"inert\""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"match_arm\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"TSParameterProperty\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "grammar: JS_GRAMMAR,",
+          "replace": "grammar: { ...JS_GRAMMAR, roleOf: () => \"inert\" as const },"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          settled.add(arg);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        settled.add(node[\"left\"]);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        settled.add(args[0]);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(arg.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(recv?.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(args[0]?.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        else settled.add(length?.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        else settled.add(fieldNode?.id);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "child.type !== \"attribute_item\" &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "child.type !== \"visibility_modifier\"",
+          "replace": "true"
+        }
+      ]
     }
   }
 }

@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as A from "effect/Array";
-import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as Str from "effect/String";
 import {
@@ -15,6 +14,19 @@ import {
 } from "web-tree-sitter";
 
 import * as C from "../contract/index.ts";
+import {
+  auditSyntax,
+  JS_GRAMMAR,
+  JS_TYPE_ONLY,
+  jsChildren,
+  jsKind,
+  type JsNode as AstNode,
+  RUST_GRAMMAR,
+  RUST_NESTED_TYPES,
+  rustChildren,
+  rustGenericRole,
+  visitJsPattern,
+} from "./ast-walker.ts";
 import {
   type Binding,
   type BindingKind,
@@ -128,7 +140,6 @@ const withRustTree = <T>(
   }
 };
 
-type AstNode = Record<string, unknown>;
 type ExprClass =
   | { readonly kind: "trivial"; readonly identity: C.TrivialMathIdentity }
   | {
@@ -398,21 +409,6 @@ const TS_WRAPPERS = new Set([
   "TSInstantiationExpression",
 ]);
 
-const TS_TYPE_ONLY = new Set([
-  "TSTypeAnnotation",
-  "TSTypeAliasDeclaration",
-  "TSInterfaceDeclaration",
-  "TSTypeParameterDeclaration",
-  "TSTypeParameterInstantiation",
-  "TSPropertySignature",
-  "TSMethodSignature",
-  "TSDeclareFunction",
-  "TSDeclareMethod",
-  "TSIndexSignature",
-  "ImportDeclaration",
-  "ExportAllDeclaration",
-]);
-
 const TS_FOLD_OPS = new Set([
   "+",
   "-",
@@ -649,13 +645,6 @@ const TS_MUTATORS = new Set([
   "Reflect.setPrototypeOf",
 ]);
 
-const childNodes = (node: AstNode): ReadonlyArray<AstNode> =>
-  A.flatMap(Rec.toEntries(node), ([key, value]) =>
-    key === "loc" || key === "extra"
-      ? []
-      : A.filter(A.isArray(value) ? value : [value], isRec)
-  );
-
 const tsMutatedNames = (root: unknown): ReadonlySet<string> => {
   const out: Array<string> = [];
   const target = (node: unknown): void => {
@@ -663,7 +652,7 @@ const tsMutatedNames = (root: unknown): ReadonlySet<string> => {
     const name = tsRootIdent(node);
     if (name !== undefined) out.push(name);
     if (isRec(node) && Str.endsWith("Pattern")(strProp(node, "type") ?? ""))
-      for (const child of childNodes(node)) target(child);
+      for (const child of jsChildren(node)) target(child);
   };
   const visit = (node: AstNode): void => {
     const t = strProp(node, "type");
@@ -682,7 +671,7 @@ const tsMutatedNames = (root: unknown): ReadonlySet<string> => {
       )
         target(listProp(node, "arguments")[0]);
     }
-    for (const child of childNodes(node)) visit(child);
+    for (const child of jsChildren(node)) visit(child);
   };
   if (isRec(root)) visit(root);
   return new Set(out);
@@ -765,6 +754,7 @@ const analyzeTsSource = (input: {
 
   const findings: Array<C.ZeroMagicConstantFinding> = [];
   const emitted = new Set<string>();
+  const settled = new Set<unknown>();
   const scopes = new ScopeStack();
   const program = attempt.parsed.program;
   const mutated = tsMutatedNames(program);
@@ -893,7 +883,7 @@ const analyzeTsSource = (input: {
       return provenanceOf(listProp(cur, "expressions").at(-1));
     if (t === "TaggedTemplateExpression" || t === "MetaProperty")
       return "unverified";
-    return meetAll(A.map(childNodes(cur), provenanceOf));
+    return meetAll(A.map(jsChildren(cur), provenanceOf));
   };
 
   const isExternalRoot = (name: string): boolean =>
@@ -1005,6 +995,7 @@ const analyzeTsSource = (input: {
     contextName: string | undefined,
     message: string
   ): void => {
+    settled.add(node);
     const span = spanOf(node);
     const expr = textOf(node);
     const key = `${String(span.start)}:${String(span.end)}:${code}`;
@@ -1308,41 +1299,26 @@ const analyzeTsSource = (input: {
     }
   };
 
-  const inspectPattern = (pat: unknown, ctxName: string | undefined): void => {
-    if (!isRec(pat)) return;
-    const t = strProp(pat, "type") ?? "";
-    for (const d of listProp(pat, "decorators")) inspectExpr(d, ctxName);
-    if (t === "Identifier" || TS_TYPE_ONLY.has(t)) return;
-    if (t === "AssignmentPattern") {
-      const names: Array<string> = [];
-      tsPatternNames(pat["left"], names);
-      inspectPattern(pat["left"], ctxName);
-      inspectExpr(pat["right"], names[0] ?? ctxName);
-      return;
-    }
-    if (t === "RestElement") {
-      inspectPattern(pat["argument"], ctxName);
-      return;
-    }
-    if (t === "TSParameterProperty") {
-      inspectPattern(pat["parameter"], ctxName);
-      return;
-    }
-    if (t === "ArrayPattern") {
-      for (const el of listProp(pat, "elements")) inspectPattern(el, ctxName);
-      return;
-    }
-    if (t === "ObjectPattern") {
-      for (const prop of listProp(pat, "properties"))
-        inspectPattern(prop, ctxName);
-      return;
-    }
-    if (t === "Property") {
-      inspectKey(pat, ctxName);
-      inspectPattern(pat["value"], ctxName);
-      return;
-    }
-    inspectExpr(pat, ctxName);
+  const inspectPattern = (root: unknown, ctxName: string | undefined): void => {
+    visitJsPattern({
+      pattern: root,
+      visitor: {
+        decorator: (node) => {
+          inspectExpr(node, ctxName);
+        },
+        initializer: (pat) => {
+          const names: Array<string> = [];
+          tsPatternNames(pat["left"], names);
+          inspectExpr(pat["right"], names[0] ?? ctxName);
+        },
+        key: (pat) => {
+          inspectKey(pat, ctxName);
+        },
+        target: (node) => {
+          inspectExpr(node, ctxName);
+        },
+      },
+    });
   };
 
   const inspectKey = (owner: AstNode, ctxName: string | undefined): void => {
@@ -1447,7 +1423,7 @@ const analyzeTsSource = (input: {
   const inspectExpr = (node: unknown, ctxName: string | undefined): void => {
     if (!isRec(node)) return;
     const t = strProp(node, "type") ?? "";
-    if (TS_TYPE_ONLY.has(t)) return;
+    if (JS_TYPE_ONLY.has(t)) return;
 
     if (TS_WRAPPERS.has(t)) {
       const inner = node["expression"];
@@ -1462,6 +1438,7 @@ const analyzeTsSource = (input: {
 
     const rawNum = tsNumericRaw(node, source);
     if (rawNum !== undefined) {
+      settled.add(node);
       const cls = classifyNumericRaw(
         rawNum,
         "ts",
@@ -1492,6 +1469,7 @@ const analyzeTsSource = (input: {
       if (op === "-") {
         const directRaw = tsNumericRaw(arg, source);
         if (directRaw !== undefined) {
+          settled.add(arg);
           const cls = classifyExpr(node);
           if (cls.kind === "magic") {
             emit(
@@ -1540,6 +1518,7 @@ const analyzeTsSource = (input: {
       const op = strProp(node, "operator") ?? "";
       if (op === "**" && isAllowedBase10LivePow(node["left"], node["right"])) {
         inspectExpr(node["right"], ctxName);
+        settled.add(node["left"]);
         return;
       }
       if (TS_FOLD_OPS.has(op)) {
@@ -1585,6 +1564,7 @@ const analyzeTsSource = (input: {
         isAllowedBase10LivePow(args[0], args[1])
       ) {
         inspectExpr(args[1], ctxName);
+        settled.add(args[0]);
         return;
       }
       if (TS_COERCE_CALLEES.has(calleeName) && args.length >= 1) {
@@ -1778,14 +1758,7 @@ const analyzeTsSource = (input: {
       return;
     }
 
-    for (const [k, v] of Rec.toEntries(node)) {
-      if (k === "loc" || k === "type" || k === "start" || k === "end") continue;
-      if (A.isArray(v)) {
-        for (const item of v) inspectExpr(item, ctxName);
-      } else if (isRec(v)) {
-        inspectExpr(v, ctxName);
-      }
-    }
+    for (const child of jsChildren(node)) inspectExpr(child, ctxName);
   };
 
   const inspectFunction = (fn: AstNode, fnName: string | undefined): void => {
@@ -1812,7 +1785,7 @@ const analyzeTsSource = (input: {
   ): void => {
     if (!isRec(stmt)) return;
     const t = strProp(stmt, "type") ?? "";
-    if (TS_TYPE_ONLY.has(t)) return;
+    if (JS_TYPE_ONLY.has(t)) return;
     if (t === "ExportNamedDeclaration" || t === "ExportDefaultDeclaration") {
       inspectStatement(stmt["declaration"], ctxName);
       return;
@@ -2003,6 +1976,27 @@ const analyzeTsSource = (input: {
   bindImports(program.body);
   scopes.push();
   inspectStatements(program.body, undefined);
+  auditSyntax({
+    grammar: JS_GRAMMAR,
+    root: { ...program },
+    settled,
+    unhandled: (node) => {
+      emit(
+        node,
+        "unparseable-source",
+        undefined,
+        `Unhandled ${language} syntax ${jsKind(node)} in declared money/risk math path`
+      );
+    },
+    unreached: (node) => {
+      emit(
+        node,
+        "unparseable-source",
+        undefined,
+        `Numeric constant ${textOf(node)} sits in syntax the analyzer does not inspect`
+      );
+    },
+  });
   return findings;
 };
 
@@ -2015,69 +2009,6 @@ const RUST_SKIP_TYPES = new Set([
   "extern_crate_declaration",
   "lifetime",
   "label",
-]);
-
-const RUST_INERT_TYPES = new Set([
-  "boolean_literal",
-  "block_comment",
-  "crate",
-  "identifier",
-  "lifetime",
-  "line_comment",
-  "metavariable",
-  "mutable_specifier",
-  "never_type",
-  "primitive_type",
-  "self",
-  "super",
-]);
-
-const RUST_NESTED_TYPES = new Set([
-  "abstract_type",
-  "bounded_type",
-  "bracketed_type",
-  "dynamic_type",
-  "for_lifetimes",
-  "function_modifiers",
-  "function_type",
-  "generic_type",
-  "generic_type_with_turbofish",
-  "higher_ranked_trait_bound",
-  "lifetime_parameter",
-  "parameter",
-  "parameters",
-  "pointer_type",
-  "qualified_type",
-  "reference_type",
-  "removed_trait_bound",
-  "trait_bounds",
-  "tuple_type",
-  "type_arguments",
-  "type_binding",
-  "type_parameter",
-  "type_parameters",
-  "unit_type",
-  "use_bounds",
-  "where_clause",
-  "where_predicate",
-]);
-
-const RUST_TYPE_NODES = new Set([
-  ...RUST_NESTED_TYPES,
-  "array_type",
-  "const_parameter",
-  "never_type",
-  "primitive_type",
-  "scoped_type_identifier",
-  "type_identifier",
-]);
-
-const RUST_CONST_LITERALS = new Set([
-  "block",
-  "float_literal",
-  "integer_literal",
-  "negative_literal",
-  "unary_expression",
 ]);
 
 const RUST_LEXICAL_ITEMS = new Set([
@@ -2155,11 +2086,11 @@ const unwrapRust = (node: RustNode | null): RustNode | null => {
   let cur = node;
   while (cur !== null) {
     if (cur.type === "parenthesized_expression") {
-      cur = cur.namedChildren[0] ?? null;
+      cur = rustChildren(cur)[0] ?? null;
     } else if (cur.type === "type_cast_expression") {
       cur = cur.childForFieldName("value");
     } else if (cur.type === "try_expression") {
-      cur = cur.namedChildren[0] ?? null;
+      cur = rustChildren(cur)[0] ?? null;
     } else if (cur.type === "reference_expression") {
       cur = cur.childForFieldName("value");
     } else {
@@ -2177,7 +2108,7 @@ const rustRootIdent = (node: RustNode | null): string | undefined => {
       cur = unwrapRust(cur.childForFieldName("value"));
     } else if (cur.type === "call_expression") {
       const fn = cur.childForFieldName("function");
-      const args = cur.childForFieldName("arguments")?.namedChildren ?? [];
+      const args = rustChildren(cur.childForFieldName("arguments"));
       if (fn !== null && fn.type === "scoped_identifier" && args.length === 1) {
         const fnName = fn.childForFieldName("name")?.text;
         if (fnName === "from" || fnName === "try_from") {
@@ -2213,12 +2144,12 @@ const rustPatternNames = (node: RustNode | null, out: Array<string>): void => {
     return;
   }
   if (node.type === "match_pattern") {
-    rustPatternNames(node.namedChildren[0] ?? null, out);
+    rustPatternNames(rustChildren(node)[0] ?? null, out);
     return;
   }
   if (Str.endsWith("_pattern")(node.type)) {
     const type = node.childForFieldName("type");
-    for (const c of node.namedChildren)
+    for (const c of rustChildren(node))
       if (type === null || c.id !== type.id) rustPatternNames(c, out);
   }
 };
@@ -2231,7 +2162,7 @@ const rustPlaceRoot = (node: RustNode | null): string | undefined => {
       cur.type === "index_expression" ||
       cur.type === "unary_expression")
   )
-    cur = unwrapRust(cur.namedChildren[0] ?? null);
+    cur = unwrapRust(rustChildren(cur)[0] ?? null);
   return cur !== null && cur.type === "identifier"
     ? unrawRust(cur.text)
     : undefined;
@@ -2267,7 +2198,7 @@ const rustMutationTarget = (node: RustNode): RustNode | null => {
   )
     return node.childForFieldName("left");
   return node.type === "reference_expression" &&
-    A.some(node.namedChildren, (c) => c.type === "mutable_specifier")
+    A.some(rustChildren(node), (c) => c.type === "mutable_specifier")
     ? node.childForFieldName("value")
     : null;
 };
@@ -2277,7 +2208,7 @@ const rustMutatedNames = (root: RustNode): ReadonlySet<string> => {
   const visit = (node: RustNode): void => {
     const name = rustPlaceRoot(rustMutationTarget(node));
     if (name !== undefined) out.add(name);
-    for (const child of node.namedChildren) visit(child);
+    for (const child of rustChildren(node)) visit(child);
   };
   visit(root);
   return out;
@@ -2339,6 +2270,7 @@ const analyzeRustSource = (input: {
 
     const findings: Array<C.ZeroMagicConstantFinding> = [];
     const emitted = new Set<string>();
+    const settled = new Set<unknown>();
     const scopes = new ScopeStack();
     const names = collectRustNames({ root, policy });
     const valueOf = (name: string): Binding | undefined => {
@@ -2403,13 +2335,13 @@ const analyzeRustSource = (input: {
         case "field_expression":
           return provenanceOf(cur.childForFieldName("value"));
         case "await_expression":
-          return provenanceOf(cur.namedChildren[0] ?? null);
+          return provenanceOf(rustChildren(cur)[0] ?? null);
         case "index_expression":
         case "unary_expression":
         case "expression_statement":
           return meetProvenance([
             "input",
-            provenanceOf(cur.namedChildren[0] ?? null),
+            provenanceOf(rustChildren(cur)[0] ?? null),
           ]);
         case "scoped_identifier":
           return names.isTrusted(rustPathSegments(cur) ?? [])
@@ -2421,7 +2353,7 @@ const analyzeRustSource = (input: {
             fn?.type === "generic_function"
               ? fn.childForFieldName("function")
               : fn;
-          const args = cur.childForFieldName("arguments")?.namedChildren ?? [];
+          const args = rustChildren(cur.childForFieldName("arguments"));
           if (target === null) return "unverified";
           if (target.type !== "field_expression")
             return pathCallProvenance(target, args);
@@ -2445,11 +2377,11 @@ const analyzeRustSource = (input: {
         case "block":
           return meetProvenance([
             "input",
-            provenanceOf(cur.namedChildren.at(-1) ?? null),
+            provenanceOf(rustChildren(cur).at(-1) ?? null),
           ]);
         case "match_expression":
           return meetAll(
-            A.map(cur.childForFieldName("body")?.namedChildren ?? [], (arm) =>
+            A.map(rustChildren(cur.childForFieldName("body")), (arm) =>
               provenanceOf(arm.childForFieldName("value"))
             )
           );
@@ -2463,7 +2395,7 @@ const analyzeRustSource = (input: {
         case "field_initializer_list":
         case "shorthand_field_initializer":
         case "tuple_expression":
-          return meetAll(A.map(cur.namedChildren, provenanceOf));
+          return meetAll(A.map(rustChildren(cur), provenanceOf));
         case "boolean_literal":
         case "break_expression":
         case "char_literal":
@@ -2491,7 +2423,7 @@ const analyzeRustSource = (input: {
       if (segments === undefined || node.type === "primitive_type")
         return false;
       const args = A.filter(
-        node.childForFieldName("type_arguments")?.namedChildren ?? [],
+        rustChildren(node.childForFieldName("type_arguments")),
         (arg) => arg.type !== "lifetime"
       );
       const container =
@@ -2539,13 +2471,13 @@ const analyzeRustSource = (input: {
     ): void => {
       if (node === null || node.type === "shorthand_field_identifier") return;
       if (node.type === "match_pattern") {
-        inspectRustPattern(node.namedChildren[0] ?? null, ctxName);
+        inspectRustPattern(rustChildren(node)[0] ?? null, ctxName);
         inspectRustNode(node.childForFieldName("condition"), ctxName);
         return;
       }
       if (Str.endsWith("_pattern")(node.type)) {
         const type = node.childForFieldName("type");
-        for (const child of node.namedChildren)
+        for (const child of rustChildren(node))
           if (child.id === type?.id) inspectRustType(child, ctxName, true);
           else inspectRustPattern(child, ctxName);
         return;
@@ -2563,7 +2495,7 @@ const analyzeRustSource = (input: {
     const isExternalRustPath = (node: RustNode): boolean => {
       const segments = rustPathSegments(node);
       if (segments !== undefined) return names.isExternalValue(segments);
-      const owner = node.childForFieldName("path")?.namedChildren[0];
+      const owner = rustChildren(node.childForFieldName("path"))[0];
       const name = unrawRust(node.childForFieldName("name")?.text ?? "");
       return (
         owner?.type !== "qualified_type" ||
@@ -2628,8 +2560,10 @@ const analyzeRustSource = (input: {
       ctxName: string | undefined,
       inExpression: boolean
     ): void => {
-      if (node === null || RUST_INERT_TYPES.has(node.type)) return;
-      if (RUST_CONST_LITERALS.has(node.type)) {
+      if (node === null) return;
+      const role = rustGenericRole(node.type);
+      if (role === "inert") return;
+      if (role === "constant") {
         inspectRustNode(node, ctxName);
         return;
       }
@@ -2661,6 +2595,7 @@ const analyzeRustSource = (input: {
             length.type !== "scoped_identifier")
         )
           inspectRustNode(length, ctxName);
+        else settled.add(length?.id);
         return;
       }
       if (node.type === "const_parameter") {
@@ -2672,7 +2607,7 @@ const analyzeRustSource = (input: {
         return;
       }
       if (RUST_NESTED_TYPES.has(node.type)) {
-        for (const child of node.namedChildren)
+        for (const child of rustChildren(node))
           inspectRustType(child, ctxName, inExpression);
         return;
       }
@@ -2705,6 +2640,7 @@ const analyzeRustSource = (input: {
       ctxName: string | undefined,
       message: string
     ): void => {
+      settled.add(node.id);
       const span = rustSpan(node);
       const expr = clipExpr(node.text);
       const key = `${String(span.start)}:${String(span.end)}:${code}`;
@@ -2754,7 +2690,7 @@ const analyzeRustSource = (input: {
           node.type === "type_cast_expression" ||
           node.type === "reference_expression"
             ? node.childForFieldName("value")
-            : (node.namedChildren[0] ?? null);
+            : (rustChildren(node)[0] ?? null);
         return classifyRustExpr(inner);
       }
       if (node.type === "integer_literal" || node.type === "float_literal") {
@@ -2766,7 +2702,7 @@ const analyzeRustSource = (input: {
       }
       if (node.type === "unary_expression") {
         const op = rustUnaryOp(node);
-        const arg = node.namedChildren[0] ?? null;
+        const arg = rustChildren(node)[0] ?? null;
         if (op === "-") {
           if (
             arg !== null &&
@@ -2814,7 +2750,7 @@ const analyzeRustSource = (input: {
       }
       if (node.type === "call_expression") {
         const fn = node.childForFieldName("function");
-        const args = node.childForFieldName("arguments")?.namedChildren ?? [];
+        const args = rustChildren(node.childForFieldName("arguments"));
         const target =
           fn !== null && fn.type === "generic_function"
             ? fn.childForFieldName("function")
@@ -2930,7 +2866,7 @@ const analyzeRustSource = (input: {
             const c = classifyRustExpr(n);
             return c.kind === "magic" || c.kind === "constant-container";
           }
-          return A.some(n.namedChildren, hasMagic);
+          return A.some(rustChildren(n), hasMagic);
         };
         return hasMagic(node)
           ? { kind: "constant-container" }
@@ -2974,7 +2910,7 @@ const analyzeRustSource = (input: {
           const nm = item.childForFieldName("name");
           const body = item.childForFieldName("body");
           if (nm !== null && body !== null) {
-            const hasMagic = A.some(body.namedChildren, (v) => {
+            const hasMagic = A.some(rustChildren(body), (v) => {
               if (v.type !== "enum_variant") return false;
               const val = v.childForFieldName("value");
               return val !== null && classifyRustExpr(val).kind !== "trivial";
@@ -2988,7 +2924,7 @@ const analyzeRustSource = (input: {
           const nm = item.childForFieldName("name");
           const body = item.childForFieldName("body");
           if (nm !== null && body !== null) {
-            const hasMagicConst = A.some(body.namedChildren, (c) => {
+            const hasMagicConst = A.some(rustChildren(body), (c) => {
               if (c.type !== "const_item" && c.type !== "static_item")
                 return false;
               const val = c.childForFieldName("value");
@@ -3026,7 +2962,7 @@ const analyzeRustSource = (input: {
         "bounds",
       ])
         inspectRustType(node.childForFieldName(field), ctxName, false);
-      for (const child of node.namedChildren)
+      for (const child of rustChildren(node))
         if (child.type === "where_clause")
           inspectRustType(child, ctxName, false);
     };
@@ -3049,7 +2985,7 @@ const analyzeRustSource = (input: {
       ctxName: string | undefined
     ): void => {
       if (node === null || RUST_SKIP_TYPES.has(node.type)) return;
-      if (RUST_TYPE_NODES.has(node.type)) {
+      if (rustGenericRole(node.type) === "type") {
         inspectRustType(node, ctxName, true);
         return;
       }
@@ -3117,8 +3053,7 @@ const analyzeRustSource = (input: {
         const fnName = node.childForFieldName("name");
         const nextCtx = fnName !== null ? unrawRust(fnName.text) : ctxName;
         scopes.push();
-        for (const p of node.childForFieldName("parameters")?.namedChildren ??
-          [])
+        for (const p of rustChildren(node.childForFieldName("parameters")))
           bindRustParameter(p);
         inspectRustSignature(node, nextCtx);
         inspectRustNode(node.childForFieldName("body"), nextCtx);
@@ -3128,8 +3063,7 @@ const analyzeRustSource = (input: {
 
       if (node.type === "closure_expression") {
         scopes.push();
-        for (const p of node.childForFieldName("parameters")?.namedChildren ??
-          [])
+        for (const p of rustChildren(node.childForFieldName("parameters")))
           bindRustParameter(p);
         inspectRustSignature(node, ctxName);
         inspectRustNode(node.childForFieldName("body"), ctxName);
@@ -3181,7 +3115,7 @@ const analyzeRustSource = (input: {
         const value = node.childForFieldName("value");
         const prov = meetProvenance(["input", provenanceOf(value)]);
         inspectRustNode(value, ctxName);
-        for (const arm of node.childForFieldName("body")?.namedChildren ?? []) {
+        for (const arm of rustChildren(node.childForFieldName("body"))) {
           if (arm.type !== "match_arm") continue;
           const pattern = arm.childForFieldName("pattern");
           scopes.push();
@@ -3194,15 +3128,15 @@ const analyzeRustSource = (input: {
       }
 
       if (node.type === "macro_invocation") {
-        for (const child of node.namedChildren)
+        for (const child of rustChildren(node))
           if (child.type === "token_tree") inspectRustNode(child, ctxName);
         return;
       }
 
       if (node.type === "block" || node.type === "declaration_list") {
         scopes.push();
-        prebindRustItems(node.namedChildren);
-        for (const child of node.namedChildren) inspectRustNode(child, ctxName);
+        prebindRustItems(rustChildren(node));
+        for (const child of rustChildren(node)) inspectRustNode(child, ctxName);
         scopes.pop();
         return;
       }
@@ -3223,7 +3157,7 @@ const analyzeRustSource = (input: {
         inspectRustSignature(node, enumName);
         const body = node.childForFieldName("body");
         if (body !== null) {
-          for (const variant of body.namedChildren) {
+          for (const variant of rustChildren(body)) {
             if (variant.type !== "enum_variant") continue;
             inspectRustNode(variant.childForFieldName("body"), enumName);
             const vName = variant.childForFieldName("name");
@@ -3250,8 +3184,11 @@ const analyzeRustSource = (input: {
       }
 
       if (node.type === "ordered_field_declaration_list") {
-        for (const child of node.namedChildren)
-          if (RUST_TYPE_NODES.has(child.type))
+        for (const child of rustChildren(node))
+          if (
+            child.type !== "attribute_item" &&
+            child.type !== "visibility_modifier"
+          )
             inspectRustType(child, ctxName, false);
         return;
       }
@@ -3262,6 +3199,7 @@ const analyzeRustSource = (input: {
       }
 
       if (node.type === "integer_literal" || node.type === "float_literal") {
+        settled.add(node.id);
         const cls = classifyNumericRaw(
           node.text,
           "rust",
@@ -3282,12 +3220,13 @@ const analyzeRustSource = (input: {
 
       if (node.type === "unary_expression") {
         const op = rustUnaryOp(node);
-        const arg = node.namedChildren[0] ?? null;
+        const arg = rustChildren(node)[0] ?? null;
         if (op === "-") {
           if (
             arg !== null &&
             (arg.type === "integer_literal" || arg.type === "float_literal")
           ) {
+            settled.add(arg.id);
             const cls = classifyRustExpr(node);
             if (cls.kind === "magic") {
               emit(
@@ -3357,7 +3296,7 @@ const analyzeRustSource = (input: {
 
       if (node.type === "call_expression") {
         const fn = node.childForFieldName("function");
-        const args = node.childForFieldName("arguments")?.namedChildren ?? [];
+        const args = rustChildren(node.childForFieldName("arguments"));
         const target =
           fn !== null && fn.type === "generic_function"
             ? fn.childForFieldName("function")
@@ -3394,6 +3333,7 @@ const analyzeRustSource = (input: {
             isAllowedRustBase10Pow(recv, args[0] ?? null)
           ) {
             inspectRustNode(args[0] ?? null, ctxName);
+            settled.add(recv?.id);
             return;
           }
           if (RUST_FOLD_METHODS.has(method) && args.length >= 1) {
@@ -3451,6 +3391,7 @@ const analyzeRustSource = (input: {
           ) {
             inspectRustCallee(fn, ctxName);
             inspectRustNode(args[1] ?? null, ctxName);
+            settled.add(args[0]?.id);
             return;
           }
           if (RUST_FOLD_METHODS.has(fnName) && args.length >= 2) {
@@ -3511,6 +3452,7 @@ const analyzeRustSource = (input: {
         inspectRustNode(valueNode, ctxName);
         if (fieldNode !== null && fieldNode.type !== "integer_literal")
           inspectRustNode(fieldNode, ctxName);
+        else settled.add(fieldNode?.id);
         return;
       }
 
@@ -3626,11 +3568,32 @@ const analyzeRustSource = (input: {
         return;
       }
 
-      for (const child of node.namedChildren) inspectRustNode(child, ctxName);
+      for (const child of rustChildren(node)) inspectRustNode(child, ctxName);
     };
 
-    prebindRustItems(root.namedChildren);
-    for (const child of root.namedChildren) inspectRustNode(child, undefined);
+    prebindRustItems(rustChildren(root));
+    for (const child of rustChildren(root)) inspectRustNode(child, undefined);
+    auditSyntax({
+      grammar: RUST_GRAMMAR,
+      root,
+      settled,
+      unhandled: (node) => {
+        emit(
+          node,
+          "unparseable-source",
+          undefined,
+          `Unhandled Rust syntax ${node.type} in declared money/risk math path`
+        );
+      },
+      unreached: (node) => {
+        emit(
+          node,
+          "unparseable-source",
+          undefined,
+          `Numeric constant ${clipExpr(node.text)} sits in syntax the analyzer does not inspect`
+        );
+      },
+    });
     return findings;
   });
 };
