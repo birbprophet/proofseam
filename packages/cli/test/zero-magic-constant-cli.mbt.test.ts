@@ -1,0 +1,321 @@
+import * as path from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import { exhaustive } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as S from "effect/Schema";
+import * as Str from "effect/String";
+
+import { AnalyzeReport, runCli } from "../src/index.ts";
+import { callMcpTool } from "../src/mcp.ts";
+import { putFile, withConsumer } from "./consumer-harness.ts";
+
+const TIMEOUT = 60_000;
+const decodeAnalyze = S.decodeUnknownEffect(S.fromJsonString(AnalyzeReport));
+const decodeVerdict = S.decodeUnknownResult(C.ZeroMagicConstantVerdict);
+
+const CLEAN_TS =
+  "export const fee = (amount: bigint, config: { feeBps: bigint; bpsScale: bigint }) => (amount * config.feeBps) / config.bpsScale;\nexport const scale = (amount: bigint, mint: { decimals: number }) => amount * (10n ** BigInt(mint.decimals));\n";
+const CLEAN_RS =
+  "pub fn fee(amount: u64, config: &Cfg) -> u64 { (amount * config.fee_bps) / config.bps_scale }\npub fn rent(space: usize) -> Result<u64, Err> { let r = Rent::get()?; Ok(r.minimum_balance(space)) }\n";
+const DIRTY_TS =
+  "const FEE = 30n;\nexport const fee = (amount: bigint) => (amount * FEE) / (5_000n + 5_000n);\n";
+const DIRTY_RS =
+  "const FEE: u64 = 30;\npub fn fee(amount: u64) -> u64 { (amount * FEE) / 0x2710_u64 }\n";
+const BROKEN_TS = "export const fee = (a: bigint => a * ;\n";
+const NON_MATH_TS = "export const UI_WIDTH = 1280;\n";
+
+describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
+  it.effect(
+    "gates TS and Rust inputs fail-closed via proofseam gate zero-magic-constant",
+    () =>
+      withConsumer((dir) =>
+        Effect.gen(function* () {
+          const cases = {
+            clean: {
+              payload: JSON.stringify({
+                schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+                policy: { mathPaths: ["src/math/**", "programs/**/math/*.rs"] },
+                files: [
+                  { path: "src/math/fee.ts", source: CLEAN_TS },
+                  { path: "programs/vault/math/fee.rs", source: CLEAN_RS },
+                  { path: "src/ui/layout.ts", source: NON_MATH_TS },
+                ],
+              }),
+              exitCode: 0,
+              codes: [] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
+            },
+            dirtyTs: {
+              payload: JSON.stringify({
+                schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+                policy: { mathPaths: ["src/math/**"] },
+                files: [{ path: "src/math/fee.ts", source: DIRTY_TS }],
+              }),
+              exitCode: 2,
+              codes: [
+                "aliased-magic-constant",
+                "hardcoded-magic-constant",
+                "obfuscated-constant-expression",
+              ] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
+            },
+            dirtyRs: {
+              payload: JSON.stringify({
+                schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+                policy: { mathPaths: ["programs/**/math/*.rs"] },
+                files: [
+                  { path: "programs/vault/math/fee.rs", source: DIRTY_RS },
+                ],
+              }),
+              exitCode: 2,
+              codes: [
+                "aliased-magic-constant",
+                "hardcoded-magic-constant",
+                "obfuscated-constant-expression",
+              ] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
+            },
+            broken: {
+              payload: JSON.stringify({
+                schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+                policy: { mathPaths: ["src/math/**"] },
+                files: [{ path: "src/math/bad.ts", source: BROKEN_TS }],
+              }),
+              exitCode: 2,
+              codes: [
+                "unparseable-source",
+              ] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
+            },
+            unsupported: {
+              payload: JSON.stringify({
+                schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+                policy: { mathPaths: ["src/math/**"] },
+                files: [{ path: "src/math/fee.sol", source: "contract X {}" }],
+              }),
+              exitCode: 2,
+              codes: [
+                "unsupported-target",
+              ] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
+            },
+            emptyScope: {
+              payload: JSON.stringify({
+                schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+                policy: { mathPaths: ["src/math/**"] },
+                files: [{ path: "src/ui/layout.ts", source: NON_MATH_TS }],
+              }),
+              exitCode: 2,
+              codes: [
+                "empty-math-scope",
+              ] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
+            },
+            badJson: {
+              payload: "{broken",
+              exitCode: 2,
+              codes: [
+                "invalid-input",
+              ] as ReadonlyArray<C.ZeroMagicConstantViolationCode>,
+            },
+          } as const;
+
+          const caseKeys = [
+            "clean",
+            "dirtyTs",
+            "dirtyRs",
+            "broken",
+            "unsupported",
+            "emptyScope",
+            "badJson",
+          ] as const;
+
+          const verdict = yield* exhaustive({
+            axes: {
+              kind: caseKeys,
+              viaFlag: [false, true] as const,
+            },
+            prop: ({ kind, viaFlag }) =>
+              Effect.gen(function* () {
+                const entry = cases[kind];
+                const file = path.join(dir, `${kind}-${String(viaFlag)}.json`);
+                putFile(dir)(`${kind}-${String(viaFlag)}.json`, entry.payload);
+                const args = viaFlag
+                  ? ["gate", "zero-magic-constant", "--input", file, "--json"]
+                  : ["gate", "zero-magic-constant", file, "--json"];
+                const res = yield* runCli(args);
+                assert.strictEqual(res.exitCode, entry.exitCode, kind);
+                assert.strictEqual(res.gate?.gate, "zero-magic-constant", kind);
+                assert.strictEqual(res.gate?.ok, entry.exitCode === 0, kind);
+                const dec = decodeVerdict(res.gate?.verdict);
+                assert.isTrue(Result.isSuccess(dec), kind);
+                if (Result.isSuccess(dec)) {
+                  assert.strictEqual(
+                    dec.success.accepted,
+                    entry.exitCode === 0,
+                    kind
+                  );
+                  for (const expectedCode of entry.codes) {
+                    assert.isTrue(
+                      Arr.some(
+                        dec.success.violations,
+                        (v) => v.code === expectedCode
+                      ),
+                      `${kind}: missing ${expectedCode}`
+                    );
+                  }
+                }
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+          const badFlag = yield* Effect.result(
+            runCli([
+              "gate",
+              "zero-magic-constant",
+              "--manifest",
+              path.join(dir, "clean-false.json"),
+            ])
+          );
+          assert.isTrue(Result.isFailure(badFlag));
+          if (Result.isFailure(badFlag))
+            assert.strictEqual(badFlag.failure.code, "usage");
+
+          const missingFile = yield* runCli([
+            "gate",
+            "zero-magic-constant",
+            path.join(dir, "missing.json"),
+          ]);
+          assert.strictEqual(missingFile.exitCode, 1);
+          assert.strictEqual(missingFile.gate?.error?.code, "io");
+        })
+      ).pipe(Effect.provide(NodeServices.layer)),
+    TIMEOUT
+  );
+
+  it.effect(
+    "wires --math-path and proofseam.json witness.mathPaths into proofseam analyze and MCP",
+    () =>
+      withConsumer((dir) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: {
+              state: ["clean", "dirtyTs", "dirtyRs", "unsupported"] as const,
+              sourceMode: ["flag", "config"] as const,
+              preview: [false, true] as const,
+            },
+            prop: ({ state, sourceMode, preview }) =>
+              Effect.gen(function* () {
+                const sub = path.join(
+                  dir,
+                  `az-${state}-${sourceMode}-${String(preview)}`
+                );
+                putFile(sub)("src/ui/layout.ts", NON_MATH_TS);
+                putFile(sub)(
+                  "src/math/fee.ts",
+                  state === "dirtyTs" ? DIRTY_TS : CLEAN_TS
+                );
+                putFile(sub)(
+                  "programs/vault/math/fee.rs",
+                  state === "dirtyRs" ? DIRTY_RS : CLEAN_RS
+                );
+                if (state === "unsupported")
+                  putFile(sub)("src/math/fee.py", "fee = amount * 30\n");
+                if (sourceMode === "config") {
+                  putFile(sub)(
+                    "proofseam.json",
+                    JSON.stringify({
+                      version: 1,
+                      mode: "gate",
+                      witness: {
+                        mathPaths: ["src/math/**", "programs/**/math/*.rs"],
+                      },
+                    })
+                  );
+                }
+                const args = [
+                  "analyze",
+                  "--cwd",
+                  sub,
+                  "--json",
+                  ...(preview ? ["--preview"] : []),
+                  ...(sourceMode === "flag"
+                    ? [
+                        "--math-path",
+                        "src/math/**",
+                        "--math-path",
+                        "programs/**/math/*.rs",
+                      ]
+                    : []),
+                ];
+                const ran = yield* runCli(args);
+                const report = yield* decodeAnalyze(ran.output);
+                const expectedDirty = state !== "clean";
+                assert.strictEqual(
+                  ran.exitCode,
+                  expectedDirty && !preview ? 2 : 0,
+                  `${state}/${sourceMode}/${String(preview)}`
+                );
+                assert.strictEqual(
+                  report.findings.length > 0,
+                  expectedDirty,
+                  `${state}/${sourceMode}/${String(preview)}`
+                );
+                if (expectedDirty) {
+                  assert.isTrue(
+                    Arr.every(
+                      report.findings,
+                      (f) => f.code === "PROOFSEAM_MAGIC_CONSTANT"
+                    )
+                  );
+                  if (state === "unsupported") {
+                    assert.isTrue(
+                      Arr.some(report.findings, (f) =>
+                        Str.includes("[unsupported-target]")(f.message)
+                      )
+                    );
+                  }
+                }
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+          const idleDir = path.join(dir, "idle-math");
+          putFile(idleDir)("src/ui/layout.ts", NON_MATH_TS);
+          const idleRes = yield* Effect.result(
+            runCli(["analyze", "--cwd", idleDir, "--math-path", "src/math/**"])
+          );
+          assert.isTrue(Result.isFailure(idleRes));
+          if (Result.isFailure(idleRes))
+            assert.strictEqual(idleRes.failure.code, "usage");
+
+          const explainRes = yield* callMcpTool("proofseam_explain", {
+            code: "PROOFSEAM_MAGIC_CONSTANT",
+          });
+          assert.isTrue(Result.isSuccess(explainRes));
+          if (Result.isSuccess(explainRes)) {
+            assert.isFalse(explainRes.success.isError);
+            assert.strictEqual(
+              explainRes.success.structuredContent["code"],
+              "PROOFSEAM_MAGIC_CONSTANT"
+            );
+          }
+
+          const mcpDir = path.join(dir, "mcp-math");
+          putFile(mcpDir)("src/math/fee.ts", DIRTY_TS);
+          const mcpAnalyze = yield* callMcpTool("proofseam_analyze", {
+            cwd: mcpDir,
+            mathPaths: ["src/math/**"],
+          });
+          assert.isTrue(Result.isSuccess(mcpAnalyze));
+          if (Result.isSuccess(mcpAnalyze)) {
+            assert.isFalse(mcpAnalyze.success.isError);
+            assert.strictEqual(
+              mcpAnalyze.success.structuredContent["exitCode"],
+              2
+            );
+          }
+        })
+      ).pipe(Effect.provide(NodeServices.layer)),
+    TIMEOUT
+  );
+});

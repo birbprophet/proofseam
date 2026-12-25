@@ -111,6 +111,7 @@ export interface AnalyzeOptions {
   readonly baselineMode?: "init" | "update" | undefined;
   readonly include?: ReadonlyArray<string> | undefined;
   readonly exclude?: ReadonlyArray<string> | undefined;
+  readonly mathPaths?: ReadonlyArray<string> | undefined;
 }
 
 const fail = (code: AnalyzeErrorKind, message: string) =>
@@ -163,6 +164,16 @@ const groupByCode = (fsList: ReadonlyArray<AnalyzeFinding>) => {
     };
   });
 };
+const decodeMathPaths = (
+  raw: ReadonlyArray<string> | undefined
+): E.Effect<ReadonlyArray<string> | undefined, AnalyzeCliError> =>
+  raw === undefined
+    ? E.undefined
+    : S.decodeUnknownEffect(C.SourceGlobs)(raw).pipe(
+        E.mapError((e) =>
+          fail("usage", `Invalid --math-path glob: ${e.message}`)
+        )
+      );
 const resolveScope = E.fnUntraced(function* (
   root: string,
   opts: AnalyzeOptions
@@ -170,37 +181,48 @@ const resolveScope = E.fnUntraced(function* (
   const flags = yield* W.decodeSourceScope(opts).pipe(
     E.mapError((e) => fail("usage", e.message))
   );
+  const flagMathPaths = yield* decodeMathPaths(opts.mathPaths);
   const loaded = yield* loadConfig(root, undefined).pipe(
     E.mapError((e) => fail(e.code === "io" ? "io" : "config", e.message))
   );
-  const { include, exclude } = loaded?.config.witness ?? {};
+  const { include, exclude, mathPaths } = loaded?.config.witness ?? {};
+  const resolvedMathPaths = flagMathPaths ?? mathPaths;
   return {
-    ...(include === undefined ? {} : { include }),
-    ...(exclude === undefined ? {} : { exclude }),
-    ...flags,
+    scope: {
+      ...(include === undefined ? {} : { include }),
+      ...(exclude === undefined ? {} : { exclude }),
+      ...flags,
+    },
+    mathPaths: resolvedMathPaths,
   };
 });
 const collectFiles = E.fnUntraced(function* (
   root: string,
-  scope: C.SourceScope
+  scope: C.SourceScope,
+  mathPaths: ReadonlyArray<string> | undefined
 ) {
   const pre = T.endsWith(path.sep)(root) ? root : `${root}${path.sep}`;
   const files: Array<{ readonly rel: string; readonly sym: boolean }> = [];
   const anc = new Set([root]);
   const seen = new Map<string, number>();
   const candidates: Array<string> = [];
+  const matchesAnyMath = (rel: string) =>
+    mathPaths !== undefined &&
+    C.isMathPathMatch({ mathPaths, file: toPosix(rel) });
+  const isCandidate = (name: string, next: string) =>
+    SRC_RE.test(name) || matchesAnyMath(next);
   const add = (rel: string, abs: string, sym: boolean) => {
-    candidates.push(toPosix(rel));
-    if (!C.isInSourceScope({ scope, file: toPosix(rel) })) return;
+    const posix = toPosix(rel);
+    candidates.push(posix);
+    if (!C.isInSourceScope({ scope, file: posix })) return;
     const real = fs.realpathSync.native(abs);
     const i = seen.get(real);
     if (i !== undefined) {
-      if (!sym && files[i]?.sym === true)
-        files[i] = { rel: toPosix(rel), sym: false };
+      if (!sym && files[i]?.sym === true) files[i] = { rel: posix, sym: false };
       return;
     }
     seen.set(real, files.length);
-    files.push({ rel: toPosix(rel), sym });
+    files.push({ rel: posix, sym });
   };
   const walk = (dir: string, rel: string, viaSym: boolean): void => {
     const ents = A.sort(
@@ -219,7 +241,7 @@ const collectFiles = E.fnUntraced(function* (
       if (ent.isDirectory()) walk(full, next, viaSym);
       else if (ent.isSymbolicLink()) {
         const st = fs.statSync(full, { throwIfNoEntry: false });
-        if (st === undefined && SRC_RE.test(ent.name)) fs.statSync(full);
+        if (st === undefined && isCandidate(ent.name, next)) fs.statSync(full);
         else if (st?.isDirectory()) {
           const tgt = fs.realpathSync.native(full);
           if (tgt !== root && !T.startsWith(pre)(tgt))
@@ -230,15 +252,36 @@ const collectFiles = E.fnUntraced(function* (
           anc.add(tgt);
           walk(full, next, true);
           anc.delete(tgt);
-        } else if (st?.isFile() && SRC_RE.test(ent.name) && !SKIP_RE.test(next))
+        } else if (
+          st?.isFile() &&
+          isCandidate(ent.name, next) &&
+          !SKIP_RE.test(next)
+        )
           add(next, full, true);
-      } else if (ent.isFile() && SRC_RE.test(ent.name) && !SKIP_RE.test(next))
+      } else if (
+        ent.isFile() &&
+        isCandidate(ent.name, next) &&
+        !SKIP_RE.test(next)
+      )
         add(next, full, viaSym);
     }
   };
   yield* io(() => walk(root, "", false));
   const refusal = C.sourceScopeRefusal({ scope, files: candidates });
   if (refusal !== undefined) return yield* fail("usage", refusal);
+  if (mathPaths !== undefined) {
+    const scopedRels = A.map(files, (f) => f.rel);
+    const idleMath = A.filter(
+      mathPaths,
+      (glob) =>
+        !A.some(scopedRels, (file) => C.matchesSourceGlob({ glob, file }))
+    );
+    if (idleMath.length > 0)
+      return yield* fail(
+        "usage",
+        `Math path glob matches no file in scope: ${A.join(idleMath, ", ")}`
+      );
+  }
   return A.sort(
     files,
     Ord.mapInput(Ord.String, (x: { readonly rel: string }) => x.rel)
@@ -353,8 +396,8 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   if (!isDir(rawCwd)) return yield* fail("io", `Not a directory: ${rawCwd}`);
   const root = yield* io(() => fs.realpathSync.native(rawCwd));
   const basePath = path.resolve(root, BASE);
-  const scope = yield* resolveScope(root, opts);
-  const files = yield* collectFiles(root, scope);
+  const { scope, mathPaths } = yield* resolveScope(root, opts);
+  const files = yield* collectFiles(root, scope, mathPaths);
   const src = new Map<string, string>();
   yield* io(() => {
     for (const f of files)
@@ -405,7 +448,11 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     A.map(rem, (e) => fxKey(e.fix.file, e.fix.line, e.fix.code))
   );
   const raw = A.flatMap(files, (f) =>
-    W.collectDiagnostics({ source: src.get(f.rel) ?? "", filename: f.rel })
+    W.collectDiagnostics({
+      source: src.get(f.rel) ?? "",
+      filename: f.rel,
+      mathPaths,
+    })
   );
   const findings = A.map(raw, (f) => enrich(f, fxLines));
   const hasBase = fs.existsSync(basePath);

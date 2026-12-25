@@ -19,6 +19,7 @@ import {
   analyzeObligations,
   type ObligationFindingKind,
 } from "./obligation-tautology.ts";
+import { analyzeZeroMagicConstantSource } from "./zero-magic-constant.ts";
 
 const SKIP = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/;
 const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
@@ -353,6 +354,7 @@ const OBLIGATION_CODES: Readonly<
 export const collectDiagnostics = (i: {
   readonly source: string;
   readonly filename: string;
+  readonly mathPaths?: ReadonlyArray<string> | undefined;
 }): ReadonlyArray<C.DiagnosticFinding> => {
   const out: Array<C.DiagnosticFinding> = [];
   const seen = new Set<string>();
@@ -361,6 +363,39 @@ export const collectDiagnostics = (i: {
     if (seen.has(key)) return;
     seen.add(key);
     out.push(makeFinding(i.filename, line, code));
+  };
+  const appendMagic = () => {
+    if (
+      i.mathPaths === undefined ||
+      !A.isReadonlyArrayNonEmpty(i.mathPaths) ||
+      !C.isMathPathMatch({ mathPaths: i.mathPaths, file: i.filename })
+    )
+      return;
+    const policy = C.resolveZeroMagicConstantPolicy({
+      mathPaths: i.mathPaths,
+    });
+    for (const finding of analyzeZeroMagicConstantSource({
+      file: i.filename,
+      source: i.source,
+      policy,
+    })) {
+      const line = finding.line ?? finding.span?.line ?? 1;
+      const exprPart =
+        finding.expression === undefined ? "" : ` (${finding.expression})`;
+      const colPart =
+        finding.column === undefined ? "" : `:${String(finding.column)}`;
+      const msg = `[${finding.code}]${exprPart}${colPart}: ${finding.message}`;
+      const key = `${String(line)}:${String(finding.column ?? 0)}:${finding.code}:${finding.expression ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        code: "PROOFSEAM_MAGIC_CONSTANT",
+        severity: "error",
+        file: i.filename,
+        line,
+        message: msg,
+      });
+    }
   };
   if (Str.endsWith(".lean")(i.filename)) {
     const scan = scanLeanTokens(i.source);
@@ -374,7 +409,10 @@ export const collectDiagnostics = (i: {
     }
     if (!scan.closed)
       record(scan.unclosedLine ?? 1, "PROOFSEAM_FORBIDDEN_SYNTAX");
-    return out;
+    appendMagic();
+    return A.sort(
+      Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
+    )(out);
   }
   if (JS_RE.test(i.filename)) {
     const parsed = parseSourceSync({ filename: i.filename, source: i.source });
@@ -403,11 +441,15 @@ export const collectDiagnostics = (i: {
       source: i.source,
     }))
       record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
+    appendMagic();
     return A.sort(
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
     )(out);
   }
-  return out;
+  appendMagic();
+  return A.sort(
+    Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
+  )(out);
 };
 
 const fmt = (fs0: ReadonlyArray<C.DiagnosticFinding>) =>

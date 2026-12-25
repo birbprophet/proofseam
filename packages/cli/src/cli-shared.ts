@@ -28,7 +28,7 @@ export const CLI_VERSION = "1.1.0";
 export const STRICT = { onExcessProperty: "error" } as const;
 export const UNPINNED = "unpinned";
 
-export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--include GLOB]... [--exclude GLOB]... [--preview] [--fix]
+export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix]
   [--dry-run] [--baseline init|update] [--json]
 Scan source files for PROOFSEAM_* diagnostics, optionally preview or apply safe
 mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratchet
@@ -36,6 +36,8 @@ mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratche
 --include and --exclude take globs relative to DIR: * and ? stay inside one path segment,
 ** spans any number of segments. Each flag replaces witness.include or witness.exclude from
 proofseam.json. An include glob that matches no source file, or globs that leave none, exit 1.
+--math-path declares money/risk math globs (or witness.mathPaths in proofseam.json) checked
+by the fail-closed AST Zero-Magic-Constant Formula Gate (TypeScript/JS and Rust).
 A scoped run keeps baseline entries outside the scope.
 --dry-run requires --fix. --preview and --baseline init|update are mutually exclusive.
 --fix and --baseline init|update are mutually exclusive.
@@ -95,6 +97,7 @@ proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [-
 proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
 proofseam gate coverage-drop [INPUT] [--input PATH] [--json]
 proofseam gate seam-manifest [INPUT] [--input PATH] [--base-manifest PATH] [--cwd DIR] [--json]
+proofseam gate zero-magic-constant [INPUT] [--input PATH] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
 code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
@@ -103,6 +106,7 @@ It reads the named sources under DIR, refuses unwired entrypoints, controls, and
 manifest had and the head lost, controls not killed, and Rust/TypeScript vectors that differ or fall below their floor.
 --base-manifest PATH refuses an input that anchors to any other manifest or to a bootstrap; use it in CI.
 It runs nothing itself: evidence is trusted as supplied, but only for the exact manifest and sources it names.
+zero-magic-constant runs the fail-closed AST formula gate over declared money/risk math paths (TS/JS and Rust).
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
@@ -187,6 +191,7 @@ export const GateName = S.Literals([
   "contract-lock",
   "coverage-drop",
   "seam-manifest",
+  "zero-magic-constant",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({
@@ -426,7 +431,7 @@ export const assayRefusalMessage = (i: {
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude --math-path"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"

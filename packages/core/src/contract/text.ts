@@ -349,6 +349,7 @@ export const ProofseamConfig = St({
       theorems: Opt(A(NE)),
       include: Opt(SourceGlobs),
       exclude: Opt(SourceGlobs),
+      mathPaths: Opt(SourceGlobs),
     })
   ),
   realize: Opt(Realize),
@@ -408,6 +409,7 @@ export const ProofseamDiagnosticCode = Lit([
   "PROOFSEAM_CIRCULAR_OBLIGATION",
   "PROOFSEAM_VACUOUS_OBLIGATION",
   "PROOFSEAM_UNRESOLVED_OBLIGATION",
+  "PROOFSEAM_MAGIC_CONSTANT",
 ]);
 export type ProofseamDiagnosticCode = typeof ProofseamDiagnosticCode.Type;
 export const RepairRecipe = St({
@@ -492,6 +494,15 @@ const RECIPES: ReadonlyArray<RepairRecipe> = [
       "Fix the syntax error or split the file so its obligations resolve.",
     before: "checkTape({ gen, prop: (x) => { assert(x === f(x) })",
     after: "checkTape({ gen, prop: (x) => { assert(x === f(x)); } })",
+  },
+  {
+    code: "PROOFSEAM_MAGIC_CONSTANT",
+    category: "boundary",
+    title: "Hardcoded magic constant in money/risk math",
+    summary:
+      "Read economic and risk parameters from versioned governed config or live chain state.",
+    before: "const fee = (amount * 30n) / 10_000n;",
+    after: "const fee = (amount * config.feeBps) / config.bpsScale;",
   },
 ];
 export const DIAGNOSTIC_REGISTRY: ReadonlyMap<

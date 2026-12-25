@@ -17568,6 +17568,171 @@
           "replace": "if (false)"
         }
       ]
+    },
+    "packages/core/test/witness/zero-magic-constant.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/zero-magic-constant.ts",
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/witness/dx.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "if (input.language !== undefined && input.language !== inferred)\n    return undefined;",
+          "replace": "if (input.language !== undefined && input.language !== inferred)\n    return inferred;"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "requireNonEmptyMatches: policy.requireNonEmptyMatches ?? true,",
+          "replace": "requireNonEmptyMatches: policy.requireNonEmptyMatches ?? false,"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "part !== \"\" && part !== \".\" && part !== \"..\"",
+          "replace": "part !== \"\""
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "verdict.accepted === (verdict.violations.length === 0)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "kit.uniqueBy(input.files, (file) => file.path)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "const checkedFiles = sortedUnique(input.checkedFiles);",
+          "replace": "const checkedFiles = input.checkedFiles;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "HEX_BIN_OCT_RE.test(trimmed) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "SCI_RE.test(trimmed) ||",
+          "replace": "false ||"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "OBFUSCATED_TRIVIAL_FLOAT_RE.test(trimmed)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (attempt.parsed.errors.length > 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (root.hasError) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (op === \"**\" && isAllowedBase10LivePow(node[\"left\"], node[\"right\"])) {\n        inspectExpr(node[\"right\"], ctxName);",
+          "replace": "if (false) {\n        inspectExpr(node[\"right\"], ctxName);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (TS_FOLD_OPS.has(op)) {\n        const l = classifyExpr(node[\"left\"]);\n        const r = classifyExpr(node[\"right\"]);\n        if (\n          (l.kind === \"trivial\" || l.kind === \"magic\") &&\n          (r.kind === \"trivial\" || r.kind === \"magic\")\n        ) {\n          emit(",
+          "replace": "if (false) {\n        const l = classifyExpr(node[\"left\"]);\n        const r = classifyExpr(node[\"right\"]);\n        if (\n          (l.kind === \"trivial\" || l.kind === \"magic\") &&\n          (r.kind === \"trivial\" || r.kind === \"magic\")\n        ) {\n          emit("
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (RUST_FOLD_OPS.has(op)) {\n          const l = classifyRustExpr(left);\n          const r = classifyRustExpr(right);\n          if (\n            (l.kind === \"trivial\" || l.kind === \"magic\") &&\n            (r.kind === \"trivial\" || r.kind === \"magic\")\n          ) {\n            emit(",
+          "replace": "if (false) {\n          const l = classifyRustExpr(left);\n          const r = classifyRustExpr(right);\n          if (\n            (l.kind === \"trivial\" || l.kind === \"magic\") &&\n            (r.kind === \"trivial\" || r.kind === \"magic\")\n          ) {\n            emit("
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (tsStaticString(first) !== undefined) {\n          emit(\n            node,\n            \"obfuscated-constant-expression\",\n            ctxName,\n            `String-coerced numeric constant",
+          "replace": "if (false) {\n          emit(\n            node,\n            \"obfuscated-constant-expression\",\n            ctxName,\n            `String-coerced numeric constant"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (method === \"parse\" && isRustStringLit(recv)) {\n            emit(",
+          "replace": "if (false) {\n            emit("
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return isTrustedRoot(name, policy) ? \"shadowed-config\" : \"magic\";\n    }\n    return \"dynamic\";\n  };",
+          "replace": "return \"magic\";\n    }\n    return \"dynamic\";\n  };"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return isTrustedRoot(name, policy) ? \"shadowed-config\" : \"magic\";\n      }\n      return \"dynamic\";\n    };",
+          "replace": "return \"magic\";\n      }\n      return \"dynamic\";\n    };"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (propName === \"length\") {\n        const obj = unwrapTs(node[\"object\"]);\n        if (\n          tsStaticString(obj) !== undefined ||\n          (isRec(obj) && obj[\"type\"] === \"ArrayExpression\")\n        ) {\n          emit(",
+          "replace": "if (false) {\n        const obj = unwrapTs(node[\"object\"]);\n        if (\n          tsStaticString(obj) !== undefined ||\n          (isRec(obj) && obj[\"type\"] === \"ArrayExpression\")\n        ) {\n          emit("
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (\n            method === \"len\" &&\n            args.length === 0 &&\n            (isRustStringLit(recv) ||\n              unwrapRust(recv)?.type === \"array_expression\")\n          ) {\n            emit(",
+          "replace": "if (false) {\n            emit("
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (target === undefined) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (checkedFiles.length === 0 && policy.requireNonEmptyMatches) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "!C.isMathPathMatch({ mathPaths: i.mathPaths, file: i.filename })",
+          "replace": "true"
+        }
+      ]
+    },
+    "packages/cli/test/zero-magic-constant-cli.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/mcp.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (mode.gate === \"zero-magic-constant\") {\n      const v = W.evaluateZeroMagicConstantGateJson(raw.success);\n      return yield* finishGate(gateRep(name, v.accepted, v));\n    }",
+          "replace": "if (mode.gate === \"zero-magic-constant\") {\n      const v = W.evaluateZeroMagicConstantGateJson(raw.success);\n      return yield* finishGate(gateRep(name, true, v));\n    }"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "if (idleMath.length > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "const isCandidate = (name: string, next: string) =>\n    SRC_RE.test(name) || matchesAnyMath(next);",
+          "replace": "const isCandidate = (name: string, next: string) =>\n    SRC_RE.test(name);"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "W.collectDiagnostics({\n      source: src.get(f.rel) ?? \"\",\n      filename: f.rel,\n      mathPaths,\n    })",
+          "replace": "W.collectDiagnostics({\n      source: src.get(f.rel) ?? \"\",\n      filename: f.rel,\n    })"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "...(c.mathPath.length > 0 ? { mathPaths: c.mathPath } : {}),",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/mcp.ts",
+          "find": "mathPaths: o.mathPaths,",
+          "replace": ""
+        }
+      ]
     }
   }
 }

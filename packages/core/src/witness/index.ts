@@ -342,6 +342,11 @@ export type {
   ObligationFindingKind,
 } from "./obligation-tautology.ts";
 export {
+  analyzeZeroMagicConstantSource,
+  evaluateZeroMagicConstantGate,
+  evaluateZeroMagicConstantGateJson,
+} from "./zero-magic-constant.ts";
+export {
   bindWitnessTranscript,
   decodeWitnessTranscriptBinding,
   projectWitnessReplayEvent,
