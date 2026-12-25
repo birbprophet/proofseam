@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { assert, it, vi } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
+import * as runtime from "web-tree-sitter";
 
 import { resolveZeroMagicConstantPolicy } from "../../src/contract/index.ts";
 import { exhaustive } from "../exhaustive.ts";
@@ -155,30 +155,27 @@ it.effect(
   TIMEOUT
 );
 
-const RUNTIME = pathToFileURL(
-  path.join(MODULES, "web-tree-sitter/web-tree-sitter.js")
-).href;
-const importRuntime: (
-  url: string
-) => Promise<typeof import("web-tree-sitter")> = (url) => import(url);
-let copies = 0;
-
 const loadCold = (failures: number) =>
   Effect.promise(async () => {
-    copies += 1;
-    const runtime = await importRuntime(`${RUNTIME}?cold=${String(copies)}`);
-    const { Parser } = runtime;
-    const start = Parser.init.bind(Parser);
     let inits = 0;
-    Parser.init = async (options) => {
-      inits += 1;
-      const broken = inits <= failures;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      if (broken) throw new Error("no runtime");
-      await start(options);
-    };
-    assert.throws(() => new Parser());
-    vi.doMock("web-tree-sitter", () => ({ ...runtime }));
+    let started = false;
+    class ColdParser extends runtime.Parser {
+      static override async init(
+        options?: Parameters<typeof runtime.Parser.init>[0]
+      ) {
+        inits += 1;
+        const broken = inits <= failures;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (broken) throw new Error("no runtime");
+        await runtime.Parser.init(options);
+        started = true;
+      }
+      constructor() {
+        if (!started) throw new Error("the runtime has not started");
+        super();
+      }
+    }
+    vi.doMock("web-tree-sitter", () => ({ ...runtime, Parser: ColdParser }));
     const loaded = await load();
     vi.doUnmock("web-tree-sitter");
     return { ...loaded, inits: () => inits };
