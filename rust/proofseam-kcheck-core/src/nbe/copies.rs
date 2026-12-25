@@ -7,16 +7,18 @@ use super::term::{Node, Term, TermId};
 const FAR: u32 = 1 << 31;
 const LAMBDA: u64 = 1 << 63;
 const PI: u64 = 1 << 31;
-const VARIABLE: u32 = u32::MAX;
+const VARIABLE: u32 = COPIED - 1;
 const PROJECTIONS: u32 = 1 << 30;
 const COPIED: u32 = 1 << 31;
 const DEPTH: u32 = 1 << 6;
+const UNKNOWN: (u64, u64) = (u64::MAX, u64::MAX);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Copies {
     enabled: bool,
     start: usize,
-    near: Vec<u32>,
+    near: Vec<u64>,
+    outlines: Vec<(u64, u64)>,
     far: Paged,
     slots: Vec<u64>,
 }
@@ -45,19 +47,16 @@ fn ranks(all: u32, left: u32, right: u32) -> u64 {
 }
 
 impl Copies {
-    #[must_use]
-    pub fn new(terms: usize) -> Self {
-        Self {
-            enabled: false,
-            start: 0,
-            near: Vec::new(),
-            far: Paged::new(terms),
-            slots: Vec::new(),
-        }
+    pub fn fit(&mut self, terms: usize) {
+        self.enabled = false;
+        self.start = 0;
+        self.near.clear();
+        self.outlines.clear();
+        self.far.fit(terms);
     }
 
     #[inline]
-    fn close(&self, term: TermId) -> Option<u32> {
+    fn close(&self, term: TermId) -> Option<u64> {
         let at = index(term.0).wrapping_sub(self.start);
         self.near.get(at).copied()
     }
@@ -65,13 +64,19 @@ impl Copies {
     #[must_use]
     #[inline]
     pub fn copied(&self, term: TermId) -> bool {
-        self.close(term).is_some_and(|entry| entry & COPIED != 0)
+        self.close(term)
+            .is_some_and(|entry| entry & u64::from(COPIED) != 0)
     }
 
     #[inline]
     pub fn first(&mut self, terms: &[Term], term: TermId) -> TermId {
         if let Some(entry) = self.close(term) {
-            return TermId(entry & !COPIED);
+            let first = split(entry).1 & !COPIED;
+            return if first == VARIABLE {
+                term
+            } else {
+                TermId(first)
+            };
         }
         TermId(self.distant(terms, term, DEPTH))
     }
@@ -95,11 +100,13 @@ impl Copies {
 
     #[inline]
     fn child(&mut self, terms: &[Term], at: TermId, depth: u32) -> Option<(u32, u32)> {
+        if let Some(entry) = self.close(at) {
+            let (mask, first) = split(entry);
+            return Some((first & !COPIED, mask));
+        }
         let term = terms.get(index(at.0))?;
         let first = if matches!(term.node, Node::BVar(_)) {
             VARIABLE
-        } else if let Some(entry) = self.close(at) {
-            entry & !COPIED
         } else {
             self.distant(terms, at, depth)
         };
@@ -127,26 +134,44 @@ impl Copies {
     pub fn note(&mut self, terms: &[Term], range: Range<usize>) {
         self.enabled = true;
         self.near.clear();
+        self.outlines.clear();
         self.far.clear();
         self.slots.clear();
         self.start = range.start;
         let size = range.len().saturating_mul(2).next_power_of_two();
         self.slots.resize(size, 0);
-        for (at, term) in terms.iter().enumerate().take(range.end).skip(range.start) {
-            let Ok(id) = u32::try_from(at) else {
-                return;
+        let own = terms.get(range).unwrap_or_default();
+        self.near.reserve(own.len());
+        self.outlines.reserve(own.len());
+        let Ok(start) = u32::try_from(self.start) else {
+            return;
+        };
+        for (id, term) in (start..).zip(own) {
+            let entry = match term.node {
+                Node::BVar(_) => VARIABLE,
+                _ if term.closed() || term.mask & FAR != 0 => id,
+                _ => match self.find(terms, id, term, DEPTH) {
+                    None => id,
+                    Some(first) => {
+                        let at = index(first).wrapping_sub(self.start);
+                        if let Some(entry) = self.near.get_mut(at) {
+                            *entry |= u64::from(COPIED);
+                        }
+                        first | COPIED
+                    }
+                },
             };
-            let open = !term.closed() && term.mask & FAR == 0;
-            let first = open.then(|| self.find(terms, id, term, DEPTH)).flatten();
-            if let Some(first) = first {
-                let at = index(first).wrapping_sub(self.start);
-                if let Some(entry) = self.near.get_mut(at) {
-                    *entry |= COPIED;
-                }
-                self.near.push(first | COPIED);
-            } else {
-                self.near.push(id);
-            }
+            self.near.push(pair(term.mask, entry));
+            self.outlines.resize(self.near.len(), UNKNOWN);
+        }
+    }
+
+    #[inline]
+    fn outline_of(&mut self, terms: &[Term], id: u32) -> Option<(u64, u64)> {
+        let at = index(id).wrapping_sub(self.start);
+        match self.outlines.get(at) {
+            Some(&outline) if outline != UNKNOWN => Some(outline),
+            _ => self.outline(terms, terms.get(index(id))?, 0),
         }
     }
 
@@ -158,11 +183,14 @@ impl Copies {
         if tag == hash
             && known != 0
             && known != id
-            && self.outline(terms, terms.get(index(known))?, 0) == Some(outline)
+            && self.outline_of(terms, known) == Some(outline)
         {
             return Some(known);
         }
         *self.slots.get_mut(slot)? = pair(hash, id);
+        if index(id).wrapping_sub(self.start) == self.outlines.len() {
+            self.outlines.push(outline);
+        }
         None
     }
 }

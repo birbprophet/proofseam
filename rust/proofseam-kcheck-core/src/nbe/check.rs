@@ -199,6 +199,7 @@ impl Core<'_> {
         let mut head = term;
         while let Node::App(f, x) = self.node(head) {
             self.spine.push(x);
+            self.stride(self.spine.len().wrapping_sub(base))?;
             head = f;
         }
         let node = self.node(head);
@@ -208,6 +209,7 @@ impl Core<'_> {
             let found = self.check(head, scope, want)?;
             (found.value, found.ty)
         };
+        let args = self.args.len();
         while self.spine.len() > base {
             ty = self.as_pi(ty)?.ok_or(Fail::NotFunction(ty.0))?;
             let vars = self.heap.vars_len();
@@ -217,12 +219,12 @@ impl Core<'_> {
                 let arg = self.check_goal(arg, scope, expected, true)?;
                 ty = self.codomain(ty, arg)?;
                 if want {
-                    value = self.heap.app(value, arg)?;
+                    self.args.push(arg);
                 }
                 continue;
             };
             hit(Event::Telescope);
-            let mut frame = self.heap.opened(ty)?;
+            let mut frame = self.heap.frame(ty)?;
             let mut body = term;
             while self.spine.len() > base
                 && let Node::Pi(domain, inner) = self.node(body)
@@ -232,32 +234,42 @@ impl Core<'_> {
                 let used = want || self.heap.terms.get(inner).uses_bound();
                 let node = self.node(arg);
                 let found = if matches!(node, Node::Lam(..)) {
-                    let expected = self.eval(domain, &frame)?;
+                    let expected = self.eval(domain, frame.scope())?;
                     self.check_goal(arg, scope, expected, used)?
                 } else if let Some((value, ty)) = self.ready(node, arg, scope) {
-                    self.expect(ty, domain, &frame)?;
+                    self.expect(ty, domain, frame.scope())?;
                     value
                 } else {
                     let found = self.check(arg, scope, used)?;
-                    self.expect(found.ty, domain, &frame)?;
+                    self.expect(found.ty, domain, frame.scope())?;
                     found.value
                 };
                 if want {
-                    value = self.heap.app(value, found)?;
+                    self.args.push(found);
                 }
-                self.heap.extend(&mut frame, found)?;
+                self.heap.grow(&mut frame, found)?;
                 body = inner;
             }
             let known = if want && self.spine.len() == base {
+                if let Some(own) = self.args.get_mut(args..) {
+                    own.reverse();
+                }
+                value = self.wrap(value, args)?;
                 self.caches.get(Side::Type, value)
             } else {
                 Val::NONE
             };
             ty = match known.some() {
                 Some(known) => known,
-                None => self.eval(body, &frame)?,
+                None => self.eval(body, frame.scope())?,
             };
             self.heap.vars.truncate(vars);
+        }
+        if self.args.len() > args {
+            if let Some(own) = self.args.get_mut(args..) {
+                own.reverse();
+            }
+            value = self.wrap(value, args)?;
         }
         Ok(Typed {
             ty,
@@ -275,7 +287,7 @@ impl Core<'_> {
                     _ => None,
                 }
             }
-            Node::Const { .. } | Node::Sort(_) | Node::Nat(_) if scope.root == 0 => {
+            Node::Const { .. } | Node::Sort(_) | Node::Nat(_) if scope.root() == 0 => {
                 let value = self.fixed.get(term).some()?;
                 let ty = self.caches.get(Side::Type, value).some()?;
                 Some((value, ty))
@@ -405,29 +417,48 @@ impl Core<'_> {
         Ok(())
     }
 
+    #[inline]
+    fn is_prefix(&mut self, known: Val, actual: Val, past: usize) -> Res<bool> {
+        if past == 0 {
+            return Ok(known == actual);
+        }
+        let rest = self.arity(actual).saturating_sub(past);
+        if self.heap.head(known) != self.heap.head(actual) || self.arity(known) != rest {
+            return Ok(false);
+        }
+        self.walk(rest)?;
+        Ok(self.heap.args(actual).get(past..) == Some(self.heap.args(known)))
+    }
+
     fn fits(&mut self, term: TermId, scope: &Scope, actual: Val) -> Res<bool> {
-        let (mut term, mut actual) = (term, actual);
+        let (mut term, mut actual, mut past) = (term, actual, 0_usize);
         loop {
             let info = self.heap.terms.get(term);
             let known = self.leaf_of(info, term, scope);
             if known != Val::NONE {
-                return Ok(known == actual);
+                return self.is_prefix(known, actual, past);
             }
             let node = info.node;
-            match (node, self.heap.cell(actual)) {
-                (Node::App(f, x), Cell::App(g, y)) => {
-                    let known = self.leaf(x, scope);
-                    let same = if known == Val::NONE {
-                        self.fits(x, scope, y)?
-                    } else {
-                        known == y
-                    };
-                    if !same {
-                        return Ok(false);
-                    }
-                    term = f;
-                    actual = g;
+            if let Some(&arg) = self.heap.args(actual).get(past) {
+                let Node::App(f, x) = node else {
+                    return Ok(false);
+                };
+                let known = self.leaf(x, scope);
+                let same = if known == Val::NONE {
+                    self.fits(x, scope, arg)?
+                } else {
+                    known == arg
+                };
+                if !same {
+                    return Ok(false);
                 }
+                (term, past) = (f, past.wrapping_add(1));
+                continue;
+            }
+            if past != 0 {
+                (actual, past) = (self.heap.head(actual), 0);
+            }
+            match (node, self.heap.cell(actual)) {
                 (Node::Lam(..), Cell::Lam { .. }) | (Node::Pi(..), Cell::Pi { .. }) => {
                     return Ok(self.heap.covers(term, scope, actual));
                 }

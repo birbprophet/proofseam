@@ -43,6 +43,7 @@ const DECL_LIMIT: &str = "declaration limit exceeded";
 const NAME_BYTES: usize = 24;
 const MAX_EXPLAINED: usize = 4;
 const MOST_READERS: usize = 16;
+const UNSHARED_BLOCKS: usize = 2;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 
 struct Lines<'a> {
@@ -1424,10 +1425,13 @@ pub fn check_ndjson_file(
     parse_only: bool,
     pool: Pool,
 ) -> Result<StreamSummary, CheckError> {
-    let regular = file.metadata().is_ok_and(|found| found.is_file());
+    let found = file.metadata().ok().filter(std::fs::Metadata::is_file);
+    let regular = found.is_some();
+    let whole = u64::try_from(pool.block.saturating_mul(UNSHARED_BLOCKS)).unwrap_or(u64::MAX);
+    let shared = found.is_some_and(|found| found.len() > whole);
     let replayable = !parse_only && regular && file.stream_position().is_ok_and(|at| at == 0);
     let pool = Pool {
-        readers: if regular {
+        readers: if shared {
             pool.jobs.min(MOST_READERS)
         } else {
             1

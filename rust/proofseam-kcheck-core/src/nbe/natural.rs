@@ -93,10 +93,10 @@ impl Core<'_> {
     }
 
     pub(super) fn succ_arg(&self, at: Val) -> Option<Val> {
-        let Cell::App(f, arg) = self.heap.cell(at) else {
+        let &[arg] = self.heap.args(at) else {
             return None;
         };
-        match self.heap.cell(f) {
+        match self.heap.cell(self.heap.head(at)) {
             Cell::Const { name, .. } if self.is(name, Word::Succ) => Some(arg),
             _ => None,
         }
@@ -144,13 +144,10 @@ impl Core<'_> {
     }
 
     fn computed(&mut self, at: Val) -> Res<Option<Nat>> {
-        let Cell::App(inner, right) = self.heap.cell(at) else {
+        let &[right, left] = self.heap.args(at) else {
             return Ok(None);
         };
-        let Cell::App(head, left) = self.heap.cell(inner) else {
-            return Ok(None);
-        };
-        let Cell::Const { name, .. } = self.heap.cell(head) else {
+        let Cell::Const { name, .. } = self.heap.cell(self.heap.head(at)) else {
             return Ok(None);
         };
         let Some(Kind::Definition {
@@ -305,7 +302,7 @@ impl Core<'_> {
             return Ok(None);
         }
         self.nested(|core, base| {
-            core.spread(at);
+            core.spread(at)?;
             core.native_step(native, base)
         })
     }
@@ -321,10 +318,7 @@ impl Core<'_> {
         let Some(bits) = self.nat_literal(other).map(Nat::bit_len) else {
             return Ok(false);
         };
-        let (Cell::App(inner, exponent), 0) = (self.heap.cell(at), self.heap.level(at)) else {
-            return Ok(false);
-        };
-        let Cell::App(_, radix) = self.heap.cell(inner) else {
+        let (&[exponent, radix], 0) = (self.heap.args(at), self.heap.level(at)) else {
             return Ok(false);
         };
         let bits = Nat::from_u64(u64::try_from(bits).unwrap_or(u64::MAX));
@@ -362,20 +356,17 @@ impl Core<'_> {
         let wrap = self.declared_at(wrap, 0)?;
         let nil = self.declared_at(Word::Nil, zero)?;
         let cons = self.declared_at(Word::Cons, zero)?;
-        let cons = self.heap.app(cons, element)?;
         let mut list = self.heap.app(nil, element)?;
         for code in codes.into_iter().rev() {
             let code = self.nat_value(Nat::from_u64(u64::from(code)))?;
             let item = self.heap.app(wrap, code)?;
-            let head = self.heap.app(cons, item)?;
-            list = self.heap.app(head, list)?;
+            list = self.heap.apply(cons, &[list, item, element])?;
         }
         let outer = if matches!(cell, Cell::Str(_)) {
             self.declared_at(Word::OfList, 0)?
         } else {
             let array = self.declared_at(Word::ArrayMk, zero)?;
-            let array = self.heap.app(array, element)?;
-            list = self.heap.app(array, list)?;
+            list = self.heap.apply(array, &[list, element])?;
             self.declared_at(Word::BytesMk, 0)?
         };
         self.heap.app(outer, list)

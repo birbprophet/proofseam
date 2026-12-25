@@ -12,14 +12,14 @@ use crate::level::NameId;
 use crate::nat::Nat;
 
 #[derive(Clone, Copy)]
-struct Look {
+pub(super) struct Look {
     name: NameId,
     levels: u32,
     kind: Kind,
     proof: Proof,
 }
 
-const ALIGN_BUDGET: u64 = 1 << 12;
+pub(super) const ALIGN_BUDGET: u64 = 1 << 12;
 const SAME_BUDGET: u64 = 1 << 20;
 const HEAVY_STEPS: u64 = ALIGN_BUDGET >> 1;
 const REFUTED: u64 = 0;
@@ -144,9 +144,7 @@ impl Core<'_> {
             } else {
                 Val::NONE
             };
-            scope = self.heap.bind(&scope, local)?;
-            frame.top = scope.top;
-            frame.count = scope.count;
+            self.heap.bind_pair(&mut scope, &mut frame, local)?;
             left = body;
             right = inner;
         }
@@ -156,7 +154,7 @@ impl Core<'_> {
         self.conv(first, second)
     }
 
-    fn look(&self, at: Val) -> Res<Look> {
+    pub(super) fn look(&self, at: Val) -> Res<Look> {
         let mut look = Look {
             name: NAMELESS,
             levels: 0,
@@ -339,21 +337,16 @@ impl Core<'_> {
             let arity = self.arity(at);
             let result = self
                 .nested(|core, base| {
+                    core.spread(at)?;
                     let start = if let Kind::Definition { method, .. } = look.kind
                         && method != 0
                         && arity >= method
                     {
-                        let mut prefix = at;
-                        for _ in method..arity {
-                            let Cell::App(f, a) = core.heap.cell(prefix) else {
-                                return Err(Fail::Invalid.into());
-                            };
-                            core.args.push(a);
-                            prefix = f;
-                        }
+                        core.args
+                            .truncate(base.saturating_add(arity.wrapping_sub(method)));
+                        let prefix = core.heap.prefix(at, method)?;
                         core.method(prefix, look.name, look.levels, value)?
                     } else {
-                        core.spread(at);
                         core.expand(look.name, look.levels, value, base, None)?
                             .value()
                     };
@@ -368,18 +361,16 @@ impl Core<'_> {
         Ok((result, self.look(result)?))
     }
 
-    fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
+    pub(super) fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
         let reached = self.attempt(ALIGN_BUDGET, |core| {
-            let mut rest = at;
+            let mut past = 0_usize;
             loop {
                 core.tick()?;
-                let Cell::App(f, arg) = core.heap.cell(rest) else {
-                    return Ok(false);
-                };
-                if arg == goal {
-                    break;
+                match core.heap.args(at).get(past) {
+                    None => return Ok(false),
+                    Some(&arg) if arg == goal => break,
+                    Some(_) => past = past.wrapping_add(1),
                 }
-                rest = f;
             }
             let (mut next, mut look) = (at, *look);
             for _ in 0..RETURN_UNFOLDS {
@@ -553,9 +544,7 @@ impl Core<'_> {
             self.tick()?;
             let look = self.look(next)?;
             if self.is(look.name, Word::Add)
-                && let Cell::App(inner, right) = self.heap.cell(next)
-                && let Cell::App(head, left) = self.heap.cell(inner)
-                && head == self.heap.head(next)
+                && let &[right, left] = self.heap.args(next)
             {
                 if self.heap.level(right) != 0 {
                     break;
@@ -598,36 +587,18 @@ impl Core<'_> {
     }
 
     fn spines(&mut self, a: Val, b: Val, name: NameId) -> Res<bool> {
-        let base = self.args.len();
-        let (mut a, mut b) = (a, b);
-        while a != b {
-            match (self.heap.cell(a), self.heap.cell(b)) {
-                (Cell::App(first, left), Cell::App(second, right)) => {
-                    self.args.push(left);
-                    self.args.push(right);
-                    a = first;
-                    b = second;
-                }
-                (Cell::App(..), _) | (_, Cell::App(..)) => {
-                    self.args.truncate(base);
-                    return Ok(false);
-                }
-                _ => break,
-            }
+        let count = self.arity(a);
+        if count != self.arity(b) {
+            return Ok(false);
         }
+        self.walk(count)?;
         let mut skip = self.constant(name).map_or(0, |c| c.skip);
-        if skip != 0 {
-            for _ in 0..self.arity(a) {
-                skip = skip.wrapping_shr(1);
-            }
-        }
-        while self.args.len() > base {
-            let right = self.args.pop().ok_or(Fail::Invalid)?;
-            let left = self.args.pop().ok_or(Fail::Invalid)?;
+        for at in (0..count).rev() {
+            let (left, right) = (self.heap.args(a).get(at), self.heap.args(b).get(at));
+            let (&left, &right) = left.zip(right).ok_or(Fail::Invalid)?;
             let skipped = skip & 1 != 0;
             skip = skip.wrapping_shr(1);
-            if !skipped && !self.conv(left, right)? {
-                self.args.truncate(base);
+            if !skipped && left != right && !self.conv(left, right)? {
                 return Ok(false);
             }
         }
@@ -740,7 +711,7 @@ impl Core<'_> {
         }
         let local = self.open_with(&[a, b], domain)?;
         let left = self.codomain(a, local)?;
-        let right = self.heap.app(b, local)?;
+        let right = self.applied(b, local)?;
         self.conv(left, right)
     }
 
@@ -755,7 +726,7 @@ impl Core<'_> {
             return Ok(false);
         }
         let base = self.args.len();
-        self.spread(a);
+        self.spread(a)?;
         let args: Vec<Val> = self.args.drain(base..).collect();
         if args.len() != ctor.params.saturating_add(ctor.fields) {
             return Ok(false);
@@ -811,8 +782,8 @@ impl Core<'_> {
         };
         let domain = self.domain(ty)?;
         let local = self.open_with(&[a, b], domain)?;
-        let left = self.heap.app(a, local)?;
-        let right = self.heap.app(b, local)?;
+        let left = self.applied(a, local)?;
+        let right = self.applied(b, local)?;
         self.conv(left, right)
     }
 

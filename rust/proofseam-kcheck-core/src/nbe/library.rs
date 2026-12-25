@@ -23,7 +23,9 @@ pub struct Library {
     param_lists: BTreeMap<Vec<NameId>, u32>,
     param_names: Vec<Vec<NameId>>,
     pub(super) known: Vec<NameId>,
+    last_word: Option<NameId>,
     certified: Vec<usize>,
+    latest: Certified,
 }
 
 impl Library {
@@ -36,8 +38,14 @@ impl Library {
             calls: Vec::new(),
             param_lists: BTreeMap::new(),
             param_names: Vec::new(),
+            last_word: known.iter().max().copied(),
             known,
             certified: vec![usize::MAX; WORDS.len()],
+            latest: Certified {
+                words: 0,
+                from: 0,
+                until: usize::MAX,
+            },
         }
     }
 
@@ -46,6 +54,10 @@ impl Library {
             .get(index(word.at()))
             .copied()
             .unwrap_or(NameId(u32::MAX))
+    }
+
+    pub(super) fn is_word(&self, name: NameId) -> bool {
+        Some(name) <= self.last_word && self.known.contains(&name)
     }
 
     #[inline]
@@ -83,9 +95,17 @@ impl Library {
         if let Some(slot) = self.certified.get_mut(index(word.at())) {
             *slot = self.constants.len();
         }
+        self.latest = self.certified_at(self.constants.len());
     }
 
     pub(super) fn certified_before(&self, visible: usize) -> Certified {
+        if visible >= self.latest.from {
+            return self.latest;
+        }
+        self.certified_at(visible)
+    }
+
+    fn certified_at(&self, visible: usize) -> Certified {
         let mut found = Certified {
             words: 0,
             from: 0,

@@ -21,6 +21,7 @@ const SHARED: u32 = 1 << 31;
 const SEEN: u32 = 1 << 30;
 const FLAGS: u32 = SHARED | SEEN;
 const PARAMS_MAX: u32 = (1 << 22) - 1;
+const FEW: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct TermId(pub(super) u32);
@@ -157,6 +158,15 @@ impl Base {
         self.marks.get_mut(block)?.0 |= 1_u64.wrapping_shl(u32::try_from(at).ok()?);
         self.far.push(range);
         Some(())
+    }
+
+    #[inline]
+    pub(super) fn gather(&self, ahead: &[[u32; 2]]) {
+        let mut seen = 0;
+        for at in ahead.as_flattened() {
+            seen |= self.get(at & !SCRATCH).map_or(0, |term| term.shape);
+        }
+        core::hint::black_box(seen);
     }
 
     #[inline]
@@ -337,11 +347,10 @@ impl<'a> Meta<'a> {
     #[must_use]
     pub fn params_declared(&self, term: &Term, declared: &[NameId]) -> bool {
         self.sets.get(term.params()).is_some_and(|set| {
-            let declared: BTreeSet<_> = if set.is_empty() {
-                BTreeSet::new()
-            } else {
-                declared.iter().collect()
-            };
+            if set.len().saturating_mul(declared.len()) <= FEW {
+                return set.iter().all(|name| declared.contains(name));
+            }
+            let declared: BTreeSet<_> = declared.iter().collect();
             set.iter().all(|name| declared.contains(name))
         })
     }
@@ -390,6 +399,15 @@ impl<'a> Meta<'a> {
     }
 
     fn level_params(&mut self, arena: &LevelArena, level: LevelId) -> Result<u32, Code> {
+        let mut level = level;
+        while let Some(Level::Succ(inner)) = arena.get(level) {
+            level = inner;
+        }
+        match arena.get(level) {
+            Some(Level::Zero) => return Ok(0),
+            Some(Level::Param(name)) => return self.param_set(vec![name]),
+            _ => {}
+        }
         let mut todo = vec![level];
         let mut seen = BTreeSet::new();
         let mut set = Vec::new();
@@ -559,6 +577,16 @@ impl<'a> Meta<'a> {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Spare {
+    copies: Copies,
+    scratch: Base,
+    levels: Vec<u32>,
+    known_scratch: Interner,
+    fresh_nats: Vec<Nat>,
+    known_fresh_nats: Interner,
+}
+
 #[derive(Clone, Debug)]
 pub struct Terms<'a> {
     source: &'a Source,
@@ -576,20 +604,42 @@ pub struct Terms<'a> {
 
 impl<'a> Terms<'a> {
     #[must_use]
-    pub fn new(source: &'a Source, max_scratch: u32, caches: bool) -> Self {
-        Self {
+    pub fn new(source: &'a Source, max_scratch: u32, caches: bool, spare: Spare) -> Self {
+        let mut made = Self {
             source,
             base: source.base().all(),
-            copies: Copies::new(source.base_len()),
+            copies: spare.copies,
             meta: Meta::over(source.meta(), caches),
-            scratch: Base::default(),
-            levels: Vec::new(),
-            known_scratch: Interner::new(),
-            fresh_nats: Vec::new(),
-            known_fresh_nats: Interner::new(),
+            scratch: spare.scratch,
+            levels: spare.levels,
+            known_scratch: spare.known_scratch,
+            fresh_nats: spare.fresh_nats,
+            known_fresh_nats: spare.known_fresh_nats,
             fresh_payload: 0,
             max_scratch: index(max_scratch.min(SCRATCH - 1)),
+        };
+        made.copies.fit(source.base_len());
+        made.clear_scratch();
+        made
+    }
+
+    #[must_use]
+    pub fn retire(self) -> Spare {
+        Spare {
+            copies: self.copies,
+            scratch: self.scratch,
+            levels: self.levels,
+            known_scratch: self.known_scratch,
+            fresh_nats: self.fresh_nats,
+            known_fresh_nats: self.known_fresh_nats,
         }
+    }
+
+    #[must_use]
+    pub const fn tables_size(&self) -> usize {
+        self.known_scratch
+            .size()
+            .saturating_add(self.known_fresh_nats.size())
     }
 
     #[must_use]

@@ -59,9 +59,7 @@ pub(super) fn begin(core: &mut Core<'_>) {
     core.retreats = 0;
     core.fresh_level = 0;
     core.levels.refuel(core.limits.max_steps);
-    if !core.persist || core.heap.size() > super::value::EPOCH {
-        core.reset();
-    }
+    core.begin();
 }
 
 pub(super) fn check_header(core: &mut Core<'_>, header: &Header) -> Res<LevelId> {

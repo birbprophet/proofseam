@@ -17,7 +17,7 @@ impl Core<'_> {
             return self.heap.lookup(scope, idx);
         }
         if info.closed() {
-            if scope.root == 0 || info.params() == 0 {
+            if scope.root() == 0 || info.params() == 0 {
                 let known = self.fixed.get(term);
                 if known != Val::NONE {
                     return Ok(known);
@@ -38,14 +38,14 @@ impl Core<'_> {
     }
 
     fn eval_closed(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
-        if scope.root == 0 || self.heap.terms.get(term).params() == 0 {
+        if scope.root() == 0 || self.heap.terms.get(term).params() == 0 {
             let value = self.eval_node(term, scope)?;
             if self.caches.enabled(7) {
                 self.fixed.set(term, value);
             }
             return Ok(value);
         }
-        let key = pair(term.0, scope.root);
+        let key = pair(term.0, scope.root());
         if let Some(known) = self.caches.rooted.get(key) {
             return Ok(Val(split(known).1));
         }
@@ -76,11 +76,11 @@ impl Core<'_> {
             Node::Lam(..) => self.heap.close(Shape::Lam, term, scope)?,
             Node::Pi(..) => self.heap.close(Shape::Pi, term, scope)?,
             Node::Const { name, levels } => {
-                let levels = self.list_at(levels, scope.root)?;
+                let levels = self.list_at(levels, scope.root())?;
                 self.heap.make(Cell::Const { name, levels })?
             }
             Node::Sort(level) => {
-                let level = self.level_at(level, scope.root)?;
+                let level = self.level_at(level, scope.root())?;
                 self.sort(level)?
             }
             Node::Let(_, value, body) => {
@@ -135,7 +135,7 @@ impl Core<'_> {
         if let Node::BVar(idx) = info.node {
             return self.heap.peek(scope, idx);
         }
-        if info.closed() && (scope.root == 0 || info.params() == 0) {
+        if info.closed() && (scope.root() == 0 || info.params() == 0) {
             return self.fixed.get(term);
         }
         Val::NONE
@@ -143,23 +143,9 @@ impl Core<'_> {
 
     fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
         self.enter()?;
-        let base = self.spine.len();
+        let base = self.args.len();
         let (mut head, mut last) = (f, x);
-        let mut info = self.heap.terms.get(head);
-        while let Node::App(f, x) = info.node
-            && !info.closed()
-        {
-            self.spine.push(last);
-            last = x;
-            head = f;
-            info = self.heap.terms.get(head);
-        }
-        let mut redex = matches!(info.node, Node::BVar(_));
-        let mut value = self.leaf_of(info, head, scope);
-        if value == Val::NONE {
-            value = self.eval_branch(head, scope)?;
-        }
-        loop {
+        let info = loop {
             let own = self.heap.terms.get(last);
             let mut arg = self.leaf_of(own, last, scope);
             if arg == Val::NONE {
@@ -169,29 +155,23 @@ impl Core<'_> {
                     self.eval_node(last, scope)?
                 };
             }
-            if redex && matches!(self.heap.cell(value), Cell::Lam { .. }) {
-                let args = self.args.len();
-                while self.spine.len() > base {
-                    let at = base.wrapping_add(self.args.len().wrapping_sub(args));
-                    let Some(&next) = self.spine.get(at) else {
-                        break;
-                    };
-                    let next = self.eval(next, scope)?;
-                    self.args.push(next);
-                }
-                self.args.push(arg);
-                self.spine.truncate(base);
-                value = self.beta(value, args)?;
-                value = self.wrap(value, args)?;
-                break;
+            self.args.push(arg);
+            self.stride(self.args.len().wrapping_sub(base))?;
+            let info = self.heap.terms.get(head);
+            match info.node {
+                Node::App(f, x) if !info.closed() => (head, last) = (f, x),
+                _ => break info,
             }
-            redex = false;
-            value = self.heap.app(value, arg)?;
-            if self.spine.len() == base {
-                break;
-            }
-            last = self.spine.pop().ok_or(Fail::Invalid)?;
+        };
+        let redex = matches!(info.node, Node::BVar(_));
+        let mut value = self.leaf_of(info, head, scope);
+        if value == Val::NONE {
+            value = self.eval_branch(head, scope)?;
         }
+        if redex && matches!(self.heap.cell(value), Cell::Lam { .. }) {
+            value = self.beta(value, base)?;
+        }
+        value = self.wrap(value, base)?;
         self.leave();
         Ok(value)
     }
@@ -203,28 +183,35 @@ impl Core<'_> {
         {
             self.tick()?;
             let start = self.heap.vars_len();
-            let mut scope = self.heap.opened(head)?;
+            let mut frame = self.heap.frame(head)?;
             let mut body = term;
             while self.args.len() > base
                 && let Node::Lam(_, inner) = self.node(body)
             {
                 let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                self.heap.extend(&mut scope, arg)?;
+                self.heap.grow(&mut frame, arg)?;
                 body = inner;
             }
-            head = self.eval(body, &scope)?;
+            head = self.eval(body, frame.scope())?;
             self.heap.vars.truncate(start);
         }
         Ok(head)
     }
 
     pub(super) fn wrap(&mut self, head: Val, base: usize) -> Res<Val> {
-        let mut value = head;
-        while self.args.len() > base {
-            let arg = self.args.pop().ok_or(Fail::Invalid)?;
-            value = self.heap.app(value, arg)?;
+        if self.args.len() > base && matches!(self.heap.cell(head), Cell::App { .. }) {
+            self.pay(self.arity(head))?;
         }
+        let args = self.args.get(base..).unwrap_or_default();
+        let value = self.heap.apply(head, args)?;
+        self.args.truncate(base);
         Ok(value)
+    }
+
+    pub(super) fn applied(&mut self, function: Val, arg: Val) -> Res<Val> {
+        let base = self.args.len();
+        self.args.push(arg);
+        self.wrap(function, base)
     }
 
     pub(super) fn body_with(&mut self, at: Val, value: Val) -> Res<Val> {

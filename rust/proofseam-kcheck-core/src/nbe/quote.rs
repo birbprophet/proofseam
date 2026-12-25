@@ -273,10 +273,15 @@ impl Core<'_> {
 
     fn quote_cell(&mut self, at: Val) -> Res<TermId> {
         let node = match self.heap.cell(at) {
-            Cell::App(f, a) => {
-                let f = self.quote(f)?;
-                let a = self.quote(a)?;
-                return self.heap.terms.app(f, a);
+            Cell::App { count, .. } => {
+                let mut term = self.quote(self.heap.head(at))?;
+                self.spend(u64::from(count.saturating_sub(1)))?;
+                for past in (0..index(count)).rev() {
+                    let &arg = self.heap.args(at).get(past).ok_or(Fail::Invalid)?;
+                    let arg = self.quote(arg)?;
+                    term = self.heap.terms.app(term, arg)?;
+                }
+                return Ok(term);
             }
             Cell::Const { name, levels } => Node::Const { name, levels },
             Cell::Sort(level) => Node::Sort(level),

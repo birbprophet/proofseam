@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -11,15 +12,18 @@ use super::fail::{Code, Fail, Res};
 use super::library::{Certified, Draft, Library, Meter, Own};
 use super::quote::QuoteMap;
 use super::recall::{Found, Key, Recall};
-use super::table::{Memo, Paged, index, stacked};
+use super::table::{Memo, Paged, index, stacked, widen};
 use super::tables::Tables;
 use super::term::{Node, TermId};
-use super::value::{Cell, EPOCH, Heap, Val};
+use super::value::{self, Cell, EPOCH, Heap, Val};
 use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
 const SIDE_CAP: usize = EPOCH << 1;
+const SIDE_LEAST: usize = 1 << 8;
 const RECENT: usize = 16;
+pub(super) const STRIDE_BITS: u32 = 3;
+const MOST_SPARED: usize = 1 << 13;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Mode {
@@ -92,18 +96,16 @@ impl Side {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Fixed {
     base: Paged,
     scratch: Vec<u32>,
 }
 
 impl Fixed {
-    fn new(terms: usize) -> Self {
-        Self {
-            base: Paged::new(terms),
-            scratch: Vec::new(),
-        }
+    fn fit(&mut self, terms: usize) {
+        self.base.fit(terms);
+        self.scratch.clear();
     }
 
     #[inline]
@@ -181,6 +183,21 @@ impl Caches {
         self.switches.has(bit)
     }
 
+    fn tables_size(&self) -> usize {
+        [
+            &self.conv,
+            &self.fits,
+            &self.levels,
+            &self.lists,
+            &self.rooted,
+            &self.stuck,
+            &self.spare.0,
+            &self.spare.1,
+        ]
+        .iter()
+        .fold(0, |size, memo| size.saturating_add(memo.size()))
+    }
+
     #[inline]
     pub(super) fn get(&self, side: Side, at: Val) -> Val {
         let known = self
@@ -207,7 +224,8 @@ impl Caches {
             return;
         };
         if list.len() <= at {
-            list.resize(at.saturating_add(1).saturating_add(at.wrapping_shr(1)), 0);
+            let len = at.saturating_add(1).saturating_add(at.wrapping_shr(1));
+            widen(list, len.max(SIDE_LEAST));
         }
         if let Some(slot) = list.get_mut(at) {
             *slot = value.0;
@@ -314,7 +332,45 @@ impl Caches {
     }
 }
 
+pub(super) struct Spare {
+    heap: value::Spare,
+    caches: Caches,
+    fixed: Fixed,
+    own: Own,
+    args: Vec<Val>,
+    trail: Vec<Val>,
+    spine: Vec<TermId>,
+    list_buffer: Vec<LevelId>,
+    quote_map: QuoteMap,
+    import_cache: QuoteMap,
+}
+
+impl Spare {
+    fn new(on: Switches) -> Self {
+        Self {
+            heap: value::Spare::default(),
+            caches: Caches::new(on),
+            fixed: Fixed::default(),
+            own: Own::default(),
+            args: Vec::new(),
+            trail: Vec::new(),
+            spine: Vec::new(),
+            list_buffer: Vec::new(),
+            quote_map: QuoteMap::new(MEMO_LIMIT),
+            import_cache: QuoteMap::new(MEMO_LIMIT),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Wear {
+    Fresh,
+    Opened,
+    Used,
+}
+
 pub struct Core<'a> {
+    wear: Wear,
     pub(super) heap: Heap<'a>,
     pub(super) levels: LevelArena,
     pub(super) caches: Caches,
@@ -351,21 +407,28 @@ impl<'a> Core<'a> {
         limits: Limits,
         on: Switches,
         v320: bool,
+        spare: Option<Box<Spare>>,
     ) -> Self {
-        Self {
-            heap: Heap::new(&tables.terms, limits.max_nodes, on.has(5), on.has(8)),
+        let spare = match spare {
+            Some(spare) if spare.caches.switches == on => spare,
+            _ => Box::new(Spare::new(on)),
+        };
+        let (nodes, terms) = (limits.max_nodes, &tables.terms);
+        let mut core = Self {
+            wear: Wear::Fresh,
+            heap: Heap::over(terms, nodes, on.has(5), on.has(8), spare.heap),
             levels: tables.levels.clone(),
-            caches: Caches::new(on),
-            fixed: Fixed::new(tables.terms.base_len()),
+            caches: spare.caches,
+            fixed: spare.fixed,
             library,
             names: &tables.names,
             tables,
-            own: Own::default(),
+            own: spare.own,
             visible: 0,
             certified: library.certified_before(0),
-            args: Vec::new(),
-            trail: Vec::new(),
-            spine: Vec::new(),
+            args: spare.args,
+            trail: spare.trail,
+            spine: spare.spine,
             fault: 0,
             var_types: BTreeMap::new(),
             limits,
@@ -377,32 +440,61 @@ impl<'a> Core<'a> {
             retreats: 0,
             fresh_level: 0,
             persist: on.has(9),
-            list_buffer: Vec::new(),
-            quote_map: QuoteMap::new(MEMO_LIMIT),
-            import_cache: QuoteMap::new(MEMO_LIMIT),
+            list_buffer: spare.list_buffer,
+            quote_map: spare.quote_map,
+            import_cache: spare.import_cache,
+        };
+        core.own.clear();
+        core.forget_values();
+        core.fixed.fit(terms.base_len());
+        core
+    }
+
+    pub(super) fn retire(self) -> Option<Box<Spare>> {
+        let size = self.heap.tables_size();
+        let size = size.saturating_add(self.caches.tables_size());
+        if self.caches.pending.is_some() || size > MOST_SPARED {
+            return None;
         }
+        Some(Box::new(Spare {
+            heap: self.heap.retire(),
+            caches: self.caches,
+            fixed: self.fixed,
+            own: self.own,
+            args: self.args,
+            trail: self.trail,
+            spine: self.spine,
+            list_buffer: self.list_buffer,
+            quote_map: self.quote_map,
+            import_cache: self.import_cache,
+        }))
     }
 
     pub(super) fn renew(&mut self, terms: Range<usize>) {
-        self.reset();
-        self.visible = 0;
-        self.levels.clone_from(&self.tables.levels);
-        self.heap.terms.forget();
+        if self.wear != Wear::Fresh {
+            self.reset();
+            self.visible = 0;
+            self.levels.clone_from(&self.tables.levels);
+            self.heap.terms.forget();
+            self.wear = Wear::Fresh;
+        }
         if self.caches.enabled(10) {
             self.heap.terms.note_copies(terms);
         }
     }
 
     pub(super) fn look_back(&mut self, visible: usize) {
+        let used = self.wear != Wear::Fresh;
+        self.wear = if used { Wear::Used } else { Wear::Opened };
         self.own.clear();
-        if visible < self.visible {
+        if used && visible < self.visible {
             self.reset();
         }
         self.visible = visible;
         if visible < self.certified.from || visible >= self.certified.until {
             let words = self.certified.words;
             self.certified = self.library.certified_before(visible);
-            if self.certified.words != words {
+            if used && self.certified.words != words {
                 self.reset();
             }
         }
@@ -473,6 +565,14 @@ impl<'a> Core<'a> {
         self.heap.root(params, levels)
     }
 
+    pub(super) fn begin(&mut self) {
+        let used = core::mem::replace(&mut self.wear, Wear::Used) == Wear::Used;
+        let kept = self.persist && self.heap.size() <= EPOCH;
+        if used && !kept {
+            self.reset();
+        }
+    }
+
     #[inline]
     pub(super) const fn tick(&mut self) -> Res<()> {
         self.spend(1)
@@ -488,6 +588,24 @@ impl<'a> Core<'a> {
             return Ok(());
         }
         Err(self.spent())
+    }
+
+    #[inline]
+    pub(super) fn pay(&mut self, count: usize) -> Res<()> {
+        self.spend(u64::try_from(count).unwrap_or(u64::MAX))
+    }
+
+    #[inline]
+    pub(super) fn walk(&mut self, count: usize) -> Res<()> {
+        self.pay(count.wrapping_shr(STRIDE_BITS))
+    }
+
+    #[inline]
+    pub(super) const fn stride(&mut self, done: usize) -> Res<()> {
+        if done.trailing_zeros() >= STRIDE_BITS {
+            return self.tick();
+        }
+        Ok(())
     }
 
     #[cold]
@@ -546,11 +664,15 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn reset(&mut self) {
-        self.caches.clear();
+        self.forget_values();
         self.fixed.clear();
+        self.heap.clear();
+    }
+
+    fn forget_values(&mut self) {
+        self.caches.clear();
         self.quote_map.clear();
         self.import_cache.clear();
-        self.heap.clear();
         self.args.clear();
         self.trail.clear();
         self.spine.clear();

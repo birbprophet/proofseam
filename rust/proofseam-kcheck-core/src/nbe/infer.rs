@@ -28,8 +28,8 @@ impl Core<'_> {
         hit(Event::Infer);
         self.tick()?;
         match self.heap.cell(at) {
-            Cell::App(..) => {
-                let head = self.spread(at);
+            Cell::App { .. } => {
+                let head = self.spread(at)?;
                 let ty = self.infer(head)?;
                 self.apply_type(ty, base)
             }
@@ -72,17 +72,17 @@ impl Core<'_> {
             };
             let vars = self.heap.vars_len();
             hit(Event::Telescope);
-            let mut scope = self.heap.opened(ty)?;
+            let mut frame = self.heap.frame(ty)?;
             let mut body = term;
             while self.args.len() > base
                 && let Node::Pi(_, inner) = self.node(body)
             {
                 hit(Event::TelescopeBinder);
                 let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                self.heap.extend(&mut scope, arg)?;
+                self.heap.grow(&mut frame, arg)?;
                 body = inner;
             }
-            ty = self.eval(body, &scope)?;
+            ty = self.eval(body, frame.scope())?;
             self.heap.vars.truncate(vars);
         }
         Ok(ty)

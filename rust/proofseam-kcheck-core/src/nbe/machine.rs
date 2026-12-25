@@ -4,7 +4,7 @@ use super::state::{Core, Mode, Side};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
-use super::value::{Cell, Scope, Val};
+use super::value::{Cell, Frame, Val};
 use super::words::Word;
 use crate::env::QuotKind;
 use crate::level::NameId;
@@ -106,20 +106,20 @@ impl Core<'_> {
                 return Ok(Next::Head(known));
             }
             match self.heap.cell(head) {
-                Cell::App(f, a) => {
+                Cell::App { count, .. } => {
+                    self.spend(u64::from(count.saturating_sub(1)))?;
                     if origin.is_none() {
                         origin = Some((head, self.args.len()));
                     }
-                    self.args.push(a);
-                    head = f;
+                    head = self.unstack(head);
                 }
                 Cell::Lam { term, .. } => {
                     if self.args.len() <= base {
                         break;
                     }
                     let vars = self.heap.vars_len();
-                    let scope = self.heap.opened(head)?;
-                    let next = self.descend(term, scope, base, pick)?;
+                    let frame = self.heap.frame(head)?;
+                    let next = self.descend(term, frame, base, pick)?;
                     self.heap.vars.truncate(vars);
                     let Next::Head(next) = next else {
                         return Ok(next);
@@ -168,14 +168,10 @@ impl Core<'_> {
         }
         let count = self.args.len().wrapping_sub(base);
         let at = match self.heap.cell(head) {
-            Cell::App(..) if count == 0 => head,
+            Cell::App { .. } if count == 0 => head,
             Cell::Proj { .. } if (1..=MOST_PASSED).contains(&count) => {
-                let mut at = head;
-                for arg in (base..self.args.len()).rev() {
-                    let arg = *self.args.get(arg).ok_or(Fail::Invalid)?;
-                    at = self.heap.app(at, arg)?;
-                }
-                at
+                let args = self.args.get(base..).unwrap_or_default();
+                self.heap.apply(head, args)?
             }
             _ => return Ok(None),
         };
@@ -221,69 +217,74 @@ impl Core<'_> {
         }
     }
 
-    fn picked(&self, term: TermId, pick: Pick) -> Option<TermId> {
+    fn picked(&mut self, term: TermId, pick: Pick) -> Res<Option<TermId>> {
         let (mut head, mut count) = (term, 0_usize);
         while let Node::App(f, _) = self.node(head) {
             count = count.saturating_add(1);
+            self.stride(count)?;
             head = f;
         }
         let Node::Const { name, .. } = self.node(head) else {
-            return None;
+            return Ok(None);
         };
-        let Kind::Constructor(ctor) = self.constant(name)?.kind else {
-            return None;
+        let Some(Kind::Constructor(ctor)) = self.constant(name).map(|c| c.kind) else {
+            return Ok(None);
         };
         let at = index(pick.idx);
         if ctor.induct != pick.name
             || at >= ctor.fields
             || count != ctor.params.saturating_add(ctor.fields)
         {
-            return None;
+            return Ok(None);
         }
         let mut at = ctor.fields.saturating_sub(at).saturating_sub(1);
         let mut term = term;
         while let Node::App(f, x) = self.node(term) {
             if at == 0 {
-                return Some(x);
+                return Ok(Some(x));
             }
             at = at.saturating_sub(1);
             term = f;
         }
-        None
+        Ok(None)
     }
 
     fn descend(
         &mut self,
         term: TermId,
-        scope: Scope,
+        frame: Frame,
         base: usize,
         pick: Option<Pick>,
     ) -> Res<Next> {
-        let (mut term, mut scope) = (term, scope);
+        let (mut term, mut frame, mut passed) = (term, frame, 0_usize);
         loop {
+            if !matches!(self.node(term), Node::Lam(..)) {
+                passed = passed.wrapping_add(1);
+                self.stride(passed)?;
+            }
             match self.node(term) {
                 Node::App(f, x) => {
                     if let Some(pick) = pick
                         && self.args.len() == base
-                        && let Some(field) = self.picked(term, pick)
+                        && let Some(field) = self.picked(term, pick)?
                     {
-                        return self.eval(field, &scope).map(Next::Field);
+                        return self.eval(field, frame.scope()).map(Next::Field);
                     }
-                    let arg = self.eval(x, &scope)?;
+                    let arg = self.eval(x, frame.scope())?;
                     self.args.push(arg);
                     term = f;
                 }
                 Node::Lam(_, body) if self.args.len() > base => {
                     let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                    self.heap.extend(&mut scope, arg)?;
+                    self.heap.grow(&mut frame, arg)?;
                     term = body;
                 }
                 Node::Let(_, value, body) => {
-                    let value = self.eval(value, &scope)?;
-                    self.heap.extend(&mut scope, value)?;
+                    let value = self.eval(value, frame.scope())?;
+                    self.heap.grow(&mut frame, value)?;
                     term = body;
                 }
-                _ => return self.eval(term, &scope).map(Next::Head),
+                _ => return self.eval(term, frame.scope()).map(Next::Head),
             }
         }
     }
@@ -312,11 +313,8 @@ impl Core<'_> {
                     return Ok(Some(Next::Head(result)));
                 }
                 if method != 0 && self.args.len().saturating_sub(base) >= method {
-                    let mut at = self.heap.make(Cell::Const { name, levels })?;
-                    for _ in 0..method {
-                        let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                        at = self.heap.app(at, arg)?;
-                    }
+                    let at = self.heap.make(Cell::Const { name, levels })?;
+                    let at = self.wrap(at, self.args.len().saturating_sub(method))?;
                     let head = self.method(at, name, levels, value)?;
                     return Ok(Some(Next::Head(head)));
                 }
@@ -349,8 +347,8 @@ impl Core<'_> {
     ) -> Res<Next> {
         let root = self.const_root(name, levels)?;
         let vars = self.heap.vars_len();
-        let scope = self.heap.scope(root)?;
-        let head = self.descend(value, scope, base, pick)?;
+        let frame = self.heap.root_frame(root)?;
+        let head = self.descend(value, frame, base, pick)?;
         self.heap.vars.truncate(vars);
         Ok(head)
     }
@@ -362,7 +360,7 @@ impl Core<'_> {
         }
         let result = self
             .nested(|core, base| {
-                core.spread(at);
+                core.spread(at)?;
                 let head = core.expand(name, levels, value, base, None)?.value();
                 core.run(head, base, Mode::Core, None)
             })?
@@ -371,13 +369,14 @@ impl Core<'_> {
         Ok(result)
     }
 
-    pub(super) fn spread(&mut self, at: Val) -> Val {
-        let mut at = at;
-        while let Cell::App(f, a) = self.heap.cell(at) {
-            self.args.push(a);
-            at = f;
-        }
-        at
+    pub(super) fn spread(&mut self, at: Val) -> Res<Val> {
+        self.walk(self.arity(at))?;
+        Ok(self.unstack(at))
+    }
+
+    fn unstack(&mut self, at: Val) -> Val {
+        self.args.extend_from_slice(self.heap.args(at));
+        self.heap.head(at)
     }
 
     pub(super) fn head_const(&self, at: Val) -> Option<(NameId, u32)> {
@@ -404,16 +403,9 @@ impl Core<'_> {
             return Ok(None);
         }
         let total = ctor.params.saturating_add(ctor.fields);
-        let wanted = ctor.fields.saturating_sub(index(idx));
-        let (mut at, mut count, mut found) = (subject, 0_usize, None);
-        while let Cell::App(f, a) = self.heap.cell(at) {
-            count = count.saturating_add(1);
-            if count == wanted {
-                found = Some(a);
-            }
-            at = f;
-        }
-        Ok(found.filter(|_| count == total))
+        let args = self.heap.args(subject);
+        let past = ctor.fields.saturating_sub(index(idx)).saturating_sub(1);
+        Ok(args.get(past).copied().filter(|_| args.len() == total))
     }
 
     pub(super) fn as_ctor(&self, at: Val) -> Option<Ctor> {
@@ -437,10 +429,10 @@ impl Core<'_> {
                 Some(Kind::Quot(QuotKind::Ctor))
             )
         });
-        let Cell::App(_, element) = self.heap.cell(subject) else {
+        let &[element, _, _] = self.heap.args(subject) else {
             return Ok(None);
         };
-        if !made || self.arity(subject) != 3 {
+        if !made {
             return Ok(None);
         }
         self.args
@@ -450,12 +442,7 @@ impl Core<'_> {
     }
 
     pub(super) fn arity(&self, at: Val) -> usize {
-        let (mut at, mut count) = (at, 0_usize);
-        while let Cell::App(f, _) = self.heap.cell(at) {
-            count = count.saturating_add(1);
-            at = f;
-        }
-        count
+        self.heap.args(at).len()
     }
 
     fn iota(&mut self, name: NameId, levels: u32, at: u32, base: usize) -> Res<Option<Val>> {
@@ -487,6 +474,7 @@ impl Core<'_> {
                 Some(rule) => rule,
                 None if eta && (self.v320 || !proven) => {
                     let count = u32::try_from(first.fields).map_err(|_| Fail::Nodes)?;
+                    self.walk(first.fields)?;
                     for idx in (0..count).rev() {
                         let field = self.projection(induct, idx, major)?;
                         self.args.push(field);
@@ -503,21 +491,21 @@ impl Core<'_> {
         if calls != 0 {
             let root = self.const_root(name, levels)?;
             let vars = self.heap.vars_len();
-            let mut scope = self.heap.scope(root)?;
+            let mut frame = self.heap.root_frame(root)?;
             for at in 0..prefix {
                 let value = self.arg(base, end, at).ok_or(Fail::Invalid)?;
-                self.heap.extend(&mut scope, value)?;
+                self.heap.grow(&mut frame, value)?;
             }
             for at in 0..fields {
                 let value = self
                     .arg(end, end.saturating_add(fields), at)
                     .ok_or(Fail::Invalid)?;
-                self.heap.extend(&mut scope, value)?;
+                self.heap.grow(&mut frame, value)?;
             }
             let from = self.args.len();
             for at in (start..start.saturating_add(calls)).rev() {
                 let call = self.library.call(&self.own, at).ok_or(Fail::Invalid)?;
-                let call = self.eval(call, &scope)?;
+                let call = self.eval(call, frame.scope())?;
                 self.args.push(call);
             }
             self.args.extend_from_within(end..from);
@@ -562,7 +550,7 @@ impl Core<'_> {
             return Ok(None);
         };
         let start = self.args.len();
-        self.spread(value);
+        self.spread(value)?;
         let count = self.args.len().saturating_sub(start);
         let rec = self.recursor(at).ok_or(Fail::Invalid)?;
         if let Some(rule) = rec.rules.get(index(ctor.cidx)).copied()
@@ -585,7 +573,13 @@ impl Core<'_> {
         })
     }
 
-    fn k_applies(&mut self, major: Val, induct: NameId, ctor: NameId, params: usize) -> Res<bool> {
+    pub(super) fn k_applies(
+        &mut self,
+        major: Val,
+        induct: NameId,
+        ctor: NameId,
+        params: usize,
+    ) -> Res<bool> {
         let ty = self.infer(major)?;
         let ty = self.whnf(ty, Mode::Full)?;
         let Some((name, levels)) = self.head_const(ty) else {
@@ -598,14 +592,9 @@ impl Core<'_> {
         if count <= params {
             return Ok(count == params);
         }
-        let mut at = ty;
-        for _ in params..count {
-            let Cell::App(f, _) = self.heap.cell(at) else {
-                return Err(Fail::Invalid.into());
-            };
-            at = f;
-        }
-        let made = self.ctor_type(ctor, levels, at)?;
+        self.walk(params)?;
+        let family = self.heap.prefix(ty, params)?;
+        let made = self.ctor_type(ctor, levels, family)?;
         self.conv(ty, made)
     }
 
@@ -613,7 +602,7 @@ impl Core<'_> {
         let head = self.heap.make(Cell::Const { name: ctor, levels })?;
         let ty = self.infer(head)?;
         self.nested(|core, base| {
-            core.spread(family);
+            core.spread(family)?;
             core.apply_type(ty, base)
         })
     }
