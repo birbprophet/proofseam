@@ -14,6 +14,7 @@ import {
 } from "web-tree-sitter";
 
 import * as C from "../contract/index.ts";
+import { startParserRuntime } from "../contract/parser-runtime.ts";
 import {
   auditSyntax,
   JS_GRAMMAR,
@@ -105,10 +106,12 @@ const startRustParser = async (
 ): Promise<RustAnalyzerStatus> => {
   try {
     const grammar = await load("tree-sitter-rust", "tree-sitter-rust.wasm");
-    if (!isParserRuntimeReady())
-      await Parser.init({
-        wasmBinary: await load("web-tree-sitter", "web-tree-sitter.wasm"),
+    if (!isParserRuntimeReady()) {
+      const wasmBinary = await load("web-tree-sitter", "web-tree-sitter.wasm");
+      await startParserRuntime(async () => {
+        if (!isParserRuntimeReady()) await Parser.init({ wasmBinary });
       });
+    }
     const parser = new Parser();
     parser.setLanguage(await Language.load(grammar));
     rustParser = parser;

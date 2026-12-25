@@ -12,6 +12,7 @@ import * as S from "effect/String";
 import { Language, type Node, Parser, type Tree } from "web-tree-sitter";
 
 import { OutsideProfileDiagnostic } from "../contract/index.ts";
+import { startParserRuntime } from "../contract/parser-runtime.ts";
 
 export type RustNode = Node;
 type Span = readonly [number, number];
@@ -81,7 +82,9 @@ const isRuntimeReady = (): boolean =>
 const startParser = async (load: LoadWasmAsset): Promise<void> => {
   const grammar = await load("tree-sitter-rust", "tree-sitter-rust.wasm");
   const runtime = await load("web-tree-sitter", "web-tree-sitter.wasm");
-  if (!isRuntimeReady()) await Parser.init({ wasmBinary: runtime });
+  await startParserRuntime(async () => {
+    if (!isRuntimeReady()) await Parser.init({ wasmBinary: runtime });
+  });
   const started = new Parser();
   started.setLanguage(await Language.load(grammar));
   parser = started;

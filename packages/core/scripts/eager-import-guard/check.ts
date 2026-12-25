@@ -34,7 +34,10 @@ export const checkEagerImports = (
 ): { readonly exitCode: 0 | 1; readonly text: string } => {
   const problems = Result.match(
     Result.try(() =>
-      settle({ findings: auditImports(readSources(root)), debt: KNOWN_DEBT })
+      settle({
+        findings: auditImports({ sources: readSources(root) }),
+        debt: KNOWN_DEBT,
+      })
     ),
     {
       onFailure: (error) => [`cannot check ${SOURCE_DIR}: ${String(error)}`],

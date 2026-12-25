@@ -6,13 +6,15 @@ import * as path from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Rec from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { auditImports } from "../../scripts/eager-import-guard/analyze.ts";
 import { checkEagerImports } from "../../scripts/eager-import-guard/check.ts";
-import { settle } from "../../scripts/eager-import-guard/debt.ts";
+import { KNOWN_DEBT, settle } from "../../scripts/eager-import-guard/debt.ts";
+import { parseProgram } from "../../scripts/eager-import-guard/syntax.ts";
 import { exhaustive } from "../exhaustive.ts";
 
 const TIMEOUT = 60_000;
@@ -36,7 +38,7 @@ const reasonsOf = (
   files: Readonly<Record<string, string>>
 ): ReadonlyArray<string> =>
   Arr.map(
-    auditImports(new Map(Rec.toEntries(files))),
+    auditImports({ sources: new Map(Rec.toEntries(files)) }),
     ({ file, reason }) => `${file}: ${reason}`
   );
 const RUNNERS = new Set(["runtime", "piped", "package"]);
@@ -101,6 +103,42 @@ const EAGER = {
   stored: 'const m = new Map(); m.set("a", () => @); m.get("a")();',
   parameter: "const f = (a = @) => a; f();",
   destructured: "const { a = @ } = {};",
+  defaulted: "function f(g = () => @) { g(); } f();",
+  chained: "const f = (g = () => @, h = g) => h(); f();",
+  unpacked: "function f({ g = () => @ } = {}) { g(); } f();",
+  packed: "function f({ g } = { g: () => @ }) { g(); } f();",
+  indexed: "function f([g = () => @] = []) { g(); } f();",
+  redeclared: "function f(g = () => @) { var g; g(); } f();",
+  shadowed:
+    "function f(g = () => @) { var readFileSync, fs, def, launch, http, fetch, homedir, Parser, WebAssembly, Bun, globalThis, process, setTimeout; g(); } f();",
+  reassigned: "let g; ({ g = () => @ } = {}); g();",
+  stepped: "let g; for ({ g = () => @ } of [{}]) g();",
+  caught: "try { throw {}; } catch ({ g = () => @ }) { g(); }",
+  promoted:
+    "class X { constructor(private g = () => @) { this.g(); } } new X();",
+  own: "class X { static r() { @; } static { this.r(); } }",
+  computedOwn: 'class X { static r() { @; } static { this["r"](); } }',
+  initializer: "class X { static r() { return @; } static a = this.r(); }",
+  arrowOwn: "class X { static r = () => @; static { (() => this.r())(); } }",
+  selfAlias:
+    "class X { static r() { @; } static { const self = this; self.r(); } }",
+  unpackedOwn:
+    "class X { static r() { @; } static { const { r } = this; r(); } }",
+  handedOwn:
+    "const f = (x) => x.r(); class X { static r() { @; } static { f(this); } }",
+  nestedOwn:
+    "class X { static r() { @; } static { class Y { static [this.r()] = 1; } } }",
+  keyedOwn:
+    "class X { static r() { @; } static { class Y { static [(() => this.r())()] = 1; } } }",
+  transitive:
+    "class X { static r() { @; } static q() { this.r(); } static { this.q(); } }",
+  privateOwn: "class X { static #r() { @; } static { this.#r(); } }",
+  expressed: "(class { static r() { @; } static { this.r(); } });",
+  parent:
+    "class B { static r() { @; } } class X extends B { static { super.r(); } }",
+  inheritedOwn:
+    "class B { static r() { @; } } class X extends B { static { this.r(); } }",
+  curriedMethod: "const o = { a() { this.b()(); }, b: () => () => @ }; o.a();",
   thrown: "try { throw () => @; } catch (e) { e(); }",
   looped: "for (const f of [() => @]) f();",
   branch: "if (true) { @; }",
@@ -129,6 +167,11 @@ const LAZY = {
   instance: "export class X { a = @; b() { return @; } }",
   curried: "const mk = () => () => @; export const f = mk();",
   stored: 'const m = new Map(); m.set("a", () => @);',
+  defaulted: "export function f(g = () => @) { g(); }",
+  unused: "function f(g = () => @) { return 1; } f();",
+  own: "export class X { static r() { @; } static { this.a = 1; } }",
+  foreign:
+    "export class X { static r() { @; } static { (function () { this.r(); }); } }",
   lazy: "let a; export const f = () => (a ??= @);",
 } as const;
 
@@ -186,6 +229,7 @@ const REFUSED = [
   "const { env } = process;",
   "process.exitCode = 1;",
   "fs.x = 1;",
+  'class X { static { this.constructor("x")(); } }',
   "Array.prototype.x = 1;",
   '(() => {}).constructor("x")();',
   'import.meta.require("fs");',
@@ -249,7 +293,7 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.isNotEmpty(auditImports(new Map()));
+      assert.isNotEmpty(auditImports({ sources: new Map() }));
     }),
   TIMEOUT
 );
@@ -337,27 +381,43 @@ it.effect(
   TIMEOUT
 );
 
-const finding = (entry: string, line: number) => ({
+const SAME_LINE = [
+  ["(homedir(), homedir());", 2],
+  ["homedir(); homedir();", 2],
+  ["const f = () => homedir(); f(); f();", 2],
+  ["const f = () => (homedir(), homedir()); f();", 2],
+] as const;
+
+const finding = (entry: string, statement: number) => ({
   entry,
+  statement,
   file: "b.ts",
-  line,
+  line: 1,
+  offset: 7,
   reason: "uses x",
   via: [],
 });
 
 it.effect(
-  "accepts recorded debt only at its exact count and entry module",
+  "accepts recorded debt only at its exact count, entry module, file, and site",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { owed: [0, 1, 2, 3], seen: [0, 1, 2, 3], same: [true, false] },
-        prop: ({ owed, seen, same }) =>
+        axes: {
+          owed: [0, 1, 2, 3],
+          seen: [0, 1, 2, 3],
+          moved: ["none", "entry", "file", "offset"] as const,
+        },
+        prop: ({ owed, seen, moved }) =>
           Effect.sync(() => {
-            const findings = Arr.map(Arr.take([1, 2, 3], seen), (line) =>
-              finding(`${same ? "a" : "c"}.ts:${String(line)}`, line)
-            );
+            const same = moved === "none";
+            const findings = Arr.map(Arr.take([1, 2, 3], seen), (at) => ({
+              ...finding(moved === "entry" ? "c.ts" : "a.ts", at),
+              ...(moved === "file" ? { file: "d.ts" } : {}),
+              ...(moved === "offset" ? { offset: 8 } : {}),
+            }));
             const debt = new Map(
-              owed === 0 ? [] : [["a.ts: uses x", owed] as const]
+              owed === 0 ? [] : [["a.ts -> b.ts@7: uses x", owed] as const]
             );
             const problems = settle({ findings, debt });
             const exact = same ? owed === seen : owed === 0 && seen === 0;
@@ -371,6 +431,67 @@ it.effect(
           reasons(shared + Str.repeat(calls)("f();\n")).length,
           calls
         );
+      assert.strictEqual(KNOWN_DEBT.size, 0);
+      for (const [source, count] of SAME_LINE)
+        assert.strictEqual(reasons(source).length, count, source);
+    }),
+  TIMEOUT
+);
+
+const FUTURE = ["TSFutureExpression", "FutureExpression"] as const;
+const HOSTS = {
+  statement: "@;",
+  lazy: "export const f = () => @;",
+  argument: "String(@);",
+  parameter: "export const f = (a = @) => a;",
+  member: "export class X { a = @; }",
+  type: "export type T = { [@]: 1 };",
+  annotated: "export const f = (a: typeof HOLE) => a;",
+} as const;
+
+const graft = (value: unknown, type: string): unknown => {
+  if (Arr.isArray(value)) return Arr.map(value, (item) => graft(item, type));
+  if (!Predicate.isObject(value)) return value;
+  const grafted = Rec.map(value, (item) => graft(item, type));
+  return grafted["type"] === "Identifier" && grafted["name"] === "HOLE"
+    ? { ...grafted, type }
+    : grafted;
+};
+
+it.effect(
+  "refuses a syntax kind it has not reviewed wherever the kind appears",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { kind: ["Identifier", ...FUTURE], host: Rec.keys(HOSTS) },
+        prop: ({ kind, host }) =>
+          Effect.sync(() => {
+            const source = Str.replaceAll("@", "HOLE")(HOSTS[host]);
+            const problems = Arr.map(
+              auditImports({
+                sources: new Map([["src/a.ts", `const HOLE = 1;\n${source}`]]),
+                parseSource: (input) => {
+                  const program = parseProgram(input);
+                  return kind === "Identifier" ? program : graft(program, kind);
+                },
+              }),
+              ({ reason }) => reason
+            );
+            if (kind === "Identifier") assert.deepStrictEqual(problems, []);
+            else
+              assert.include(
+                problems,
+                `contains the unreviewed syntax ${kind}`,
+                source
+              );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isNotEmpty(
+        auditImports({
+          sources: new Map([["src/a.tsx", "export const f = () => <a />;"]]),
+        })
+      );
     }),
   TIMEOUT
 );
@@ -386,7 +507,7 @@ const runGuard = (args: ReadonlyArray<string>) =>
   spawnSync("bun", ["run", SCRIPT, ...args], { cwd: ROOT, encoding: "utf8" });
 
 it.effect(
-  "runs in the guard lane and fails on an effect, a paid debt, or an unreadable file",
+  "runs in the guard lane and fails on an effect or an unreadable file",
   () =>
     Effect.acquireUseRelease(
       Effect.sync(() =>
@@ -419,7 +540,10 @@ it.effect(
                 if (debris === "bytes")
                   fs.writeFileSync(extra, Buffer.from([0xff]));
                 const { exitCode, text } = checkEagerImports(dir);
-                assert.strictEqual(exitCode, 1);
+                assert.strictEqual(
+                  exitCode,
+                  waits || debris !== "none" ? 1 : 0
+                );
                 const readable = debris === "none";
                 assert.strictEqual(
                   Str.includes("cannot check")(text),
@@ -433,13 +557,10 @@ it.effect(
                   Str.includes("src/a.mts:1: awaits")(text),
                   readable && waits
                 );
-                assert.strictEqual(
-                  Str.includes("debt is paid")(text),
-                  readable
-                );
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          fs.rmSync(path.join(dir, "packages"), { recursive: true });
           assert.strictEqual(runGuard([dir]).status, 1);
         }),
       (dir) =>

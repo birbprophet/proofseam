@@ -18989,7 +18989,8 @@
         "packages/core/scripts/eager-import-guard/debt.ts",
         "packages/core/scripts/eager-import-guard/policy.ts",
         "packages/core/scripts/eager-import-guard/syntax.ts",
-        "toolchain.manifest.json"
+        "toolchain.manifest.json",
+        "packages/core/src/witness/core.ts"
       ],
       "breaks": [
         {
@@ -19181,6 +19182,101 @@
           "file": "toolchain.manifest.json",
           "find": "\"args\": [\"run\", \"packages/core/scripts/eager-import-guard.ts\"]",
           "replace": "\"args\": [\"run\", \"packages/core/scripts/driver-catch-guard.ts\"]"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "    for (const [name, node] of defaultsOf(pattern))\n      bind(scope, name, { node, scope });\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "const values = right === undefined ? outer : [...outer, right];",
+          "replace": "const values = right === undefined ? [] : [right];"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "outer?.names.has(name) === true ? outer : target",
+          "replace": "target"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "        caller !== undefined ||\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "assigned.push([name, { node: initial, scope }]);",
+          "replace": "scopes.get(initial);"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "node.type.endsWith(\"Method\") ? owner : undefined",
+          "replace": "undefined"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "if (node.type === \"StaticBlock\" && owner !== undefined)",
+          "replace": "if (node.type === \"Program\" && owner !== undefined)"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "} else if (isClassField(node) && owner !== undefined) {",
+          "replace": "} else if (node.type === \"Program\" && owner !== undefined) {"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "if (part === computed) visit(part, outer);",
+          "replace": "if (part === computed) visit(part, scope);"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "ERASED.has(type) || EVALUATED.has(type) ||",
+          "replace": "type.startsWith(\"TS\") || EVALUATED.has(type) ||"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/syntax.ts",
+          "find": "(isReviewedKind(node) ? [] : [node])",
+          "replace": "(node.type === \"Program\" ? [] : [])"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "node.type === \"ThisExpression\" || node.type === \"Super\"",
+          "replace": "node.type === \"ThisExpression\""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "visitPattern(parameter, { ...site, use: \"escaped\" });",
+          "replace": "visitPattern(parameter, site);"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "if (chain.path.includes(\"constructor\"))",
+          "replace": "if (chain.path.includes(\"constructor\") && !isSelf(chain.root))"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "JSON.stringify([from, at, file, offset, reason])",
+          "replace": "JSON.stringify([from, at, file, reason])"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/analyze.ts",
+          "find": "      statement = offsetOf(node);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/debt.ts",
+          "find": "`${entry} -> ${file}@${String(offset)}: ${reason}`",
+          "replace": "`${entry} -> b.ts@${String(offset)}: ${reason}`"
+        },
+        {
+          "file": "packages/core/scripts/eager-import-guard/debt.ts",
+          "find": "${file}@${String(offset)}: ${reason}`;\n",
+          "replace": "${file}@7: ${reason}`;\n"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "let systemPaths: SystemPaths | undefined;",
+          "replace": "let systemPaths: SystemPaths | undefined = readSystemPaths();"
         }
       ],
       "timeoutSeconds": 120
@@ -19190,7 +19286,8 @@
         "packages/core/src/realize/rust-syntax.ts",
         "packages/core/src/realize/crate-audit.ts",
         "packages/core/src/realize/rust-crate-exec.ts",
-        "packages/core/src/witness/zero-magic-constant.ts"
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/contract/parser-runtime.ts"
       ],
       "breaks": [
         {
@@ -19232,6 +19329,26 @@
           "file": "packages/core/src/realize/rust-crate-exec.ts",
           "find": "codeDiag({ code: \"CRATE_TOOLCHAIN_UNAVAILABLE\", message }),",
           "replace": "codeDiag({ code: \"CRATE_INVALID_REQUEST\", message }),"
+        },
+        {
+          "file": "packages/core/src/contract/parser-runtime.ts",
+          "find": "(pending ??= start()",
+          "replace": "(pending = start()"
+        },
+        {
+          "file": "packages/core/src/contract/parser-runtime.ts",
+          "find": "    pending = undefined;\n",
+          "replace": "    pending = pending;\n"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "await startParserRuntime(async () => {",
+          "replace": "await ((start: () => Promise<void>) => start())(async () => {"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "await startParserRuntime(async () => {",
+          "replace": "await ((start: () => Promise<void>) => start())(async () => {"
         }
       ],
       "timeoutSeconds": 120
