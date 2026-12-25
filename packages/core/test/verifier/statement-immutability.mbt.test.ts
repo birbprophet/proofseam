@@ -276,6 +276,7 @@ const runScenario = (
     toolchain,
     tcbLoc: 120,
     deBruijnBudgetLoc: 2200,
+    policy: C.DEFAULT_VERIFICATION_POLICY,
     theoremCount: 2,
     claims: [claimA, claimB],
     mode: "strict",

@@ -136,6 +136,7 @@ const unsignedOf = (
       evidence: `lean4 kernel proof; axioms: ${Arr.join(unit.axioms, ",")}; mem=none`,
     })),
     mode: "strict",
+    policy: C.DEFAULT_VERIFICATION_POLICY,
   };
 };
 const receiptOf = (unit: Unit, secret = SECRET, toolchain = TOOLCHAIN) =>
@@ -198,6 +199,27 @@ const spared = (edit: Edit) => {
   const kept = extra("proofseam.kept", "Kept.t");
   return { ...edit, units: [...edit.units, kept] };
 };
+
+const WEAK_POLICY = C.makeVerificationPolicy({
+  ...C.DEFAULT_VERIFICATION_POLICY,
+  sandboxMode: "auto",
+});
+const reissued = (
+  { units, at }: Edit,
+  policy: C.VerificationPolicy | undefined
+): World => ({
+  ...steady(units),
+  head: Arr.map(units, (u, i) => {
+    if (i !== at) return receiptOf(u);
+    const { policy: _, ...rest } = unsignedOf(u);
+    return settled(
+      C.signReceiptHmac(
+        { ...rest, ...(policy === undefined ? {} : { policy }) },
+        SECRET
+      )
+    );
+  }),
+});
 
 const WORLDS = {
   same: ({ units }) => steady(units),
@@ -336,6 +358,8 @@ const WORLDS = {
     ...steady(units),
     head: Arr.map(units, (u) => unsignedOf(u)),
   }),
+  weakPolicy: (e) => reissued(e, WEAK_POLICY),
+  noPolicy: (e) => reissued(e, undefined),
 } as const satisfies Record<string, (edit: Edit) => World>;
 type Kind = keyof typeof WORLDS;
 const EXPECTED: Readonly<Record<Kind, RegExp | null>> = {
@@ -371,6 +395,8 @@ const EXPECTED: Readonly<Record<Kind, RegExp | null>> = {
   contradictoryReport: /contradicts itself on/u,
   foreignKey: /hmac-mismatch$/u,
   unsigned: /missing-hmac$/u,
+  weakPolicy: /\[policy-weakened\] Sandbox mode weakened/u,
+  noPolicy: /\[policy-weakened\] Head receipt records no policy/u,
 };
 const KINDS = Rec.keys(WORLDS);
 const MEASURED: Readonly<Partial<Record<Kind, "all" | "none" | "one">>> = {

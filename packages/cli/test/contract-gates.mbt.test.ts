@@ -68,6 +68,7 @@ const makeReceipt = (
   toolchain: "leanprover/lean4:v4.36.0",
   tcbLoc: 100,
   deBruijnBudgetLoc: 2200,
+  policy: C.DEFAULT_VERIFICATION_POLICY,
   theoremCount: 2,
   claims: [
     {

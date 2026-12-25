@@ -32,8 +32,8 @@ export const oleanFailure = (message: string) =>
     Str.startsWith(`uncaught exception: ${code} `)(message)
   );
 
-export const SandboxMode = Schema.Literals(["strict", "auto", "off"]);
-export type SandboxMode = typeof SandboxMode.Type;
+export const SandboxMode = C.SandboxMode;
+export type SandboxMode = C.SandboxMode;
 
 export const VerifierDiagnosticCode = Schema.Literals([
   ...OLEAN_CODES,

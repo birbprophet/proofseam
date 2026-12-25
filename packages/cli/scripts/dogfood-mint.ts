@@ -66,6 +66,8 @@ export const bindMint = ({
     return refuse(`expected 1 kernel receipt, got ${String(receipts.length)}`);
   if (receipts[0]?.specHash !== minted.specHash)
     return refuse("mint spec hash differs from the kernel receipt");
+  if (receipts[0].policy?.policyDigest !== minted.policyDigest)
+    return refuse("mint policy differs from the kernel receipt");
   if (minted.assay.emission?.artifactDigest !== artifactDigest)
     return refuse("mint artifact differs from the committed artifact");
   return Result.succeed(minted);

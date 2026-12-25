@@ -40,6 +40,7 @@ export const StatementImmutabilityViolationCode = Lit([
   "dependency-altered",
   "premise-altered",
   "forbid-dropped",
+  "policy-weakened",
 ]);
 export type StatementImmutabilityViolationCode =
   typeof StatementImmutabilityViolationCode.Type;
@@ -1415,6 +1416,16 @@ export const compareStatementImmutability = (
           message: `Reused olean set altered or inconsistent: ${baseReuse} -> ${headReuse}`,
         });
       }
+      for (const message of C.policyWeakenings({
+        base: base.policy,
+        head: head.policy,
+      })) {
+        violations.push({
+          code: "policy-weakened",
+          moduleName: base.moduleName,
+          message,
+        });
+      }
       const stillForbidden = new Set(head.forbiddenDecls ?? []);
       for (const name of base.forbiddenDecls ?? []) {
         if (!stillForbidden.has(name)) {
@@ -1979,6 +1990,24 @@ export const compareStatementImmutability = (
           code: "budget-raised",
           moduleName: head.moduleName,
           message: `Additive module closure LOC budget ${String(head.deBruijnBudgetLoc)} exceeds the largest base budget ${String(largestBudget)}`,
+        });
+      }
+      const affording = Arr.filter(
+        baseReceipts,
+        (base) => head.deBruijnBudgetLoc <= base.deBruijnBudgetLoc
+      );
+      const weakenings = Arr.map(
+        affording.length === 0 ? baseReceipts : affording,
+        (base) => C.policyWeakenings({ base: base.policy, head: head.policy })
+      );
+      if (
+        weakenings.length > 0 &&
+        Arr.every(weakenings, (found) => found.length > 0)
+      ) {
+        violations.push({
+          code: "policy-weakened",
+          moduleName: head.moduleName,
+          message: `No single base receipt permits the additive module's whole policy:${Arr.join(weakenings[0] ?? [], "; ")}`,
         });
       }
       const reused = reuseRecords(head);

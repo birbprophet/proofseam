@@ -305,7 +305,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               statement: `${id} < ${String(i)}`,
               digest: hash(`premise-${String(i)}`),
             }));
-            const loose: Omit<Required<Receipt>, "rung"> = {
+            const loose: Omit<Required<Receipt>, "rung" | "policy"> = {
               moduleName: `Mod${id}`,
               specHash: hash("spec"),
               backend: t.int(0, 1) === 0 ? "lean4" : "independent-kernel",
@@ -347,7 +347,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               },
               provenance,
             };
-            const sealed: Required<Receipt> = {
+            const sealed: Omit<Required<Receipt>, "policy"> = {
               ...loose,
               mode: "strict",
               rung: t.int(0, 1) === 0 ? "Differential" : "Kernel-Proven",
@@ -443,7 +443,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               assert.isDefined(witnessed);
               const signedLoose = accepts(loose);
               const altered = [
-                ...alter<Omit<Receipt, "rung">>(signedLoose, {
+                ...alter<Omit<Receipt, "rung" | "policy">>(signedLoose, {
                   moduleName: ["Other"],
                   specHash: [other],
                   backend: [
@@ -508,6 +508,20 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 ]),
               ];
               for (const receipt of altered) refuses(receipt, "hmac-mismatch");
+              const policyAt = (axiom: string) =>
+                C.makeVerificationPolicy({
+                  maxTcbLoc: loose.deBruijnBudgetLoc,
+                  leanDeps: [],
+                  sandboxMode: "strict",
+                  allowAxioms: [axiom],
+                  vacuityMode: "refute-vacuous",
+                });
+              const governed = accepts({ ...loose, policy: policyAt(id) });
+              for (const receipt of [
+                { ...governed, policy: policyAt(`${id}-other`) },
+                ...without(governed, ["policy"]),
+              ])
+                refuses(receipt, "hmac-mismatch");
               const signedSealed = accepts(sealed);
               for (const receipt of [
                 { ...signedSealed, rung: "SMT-Bounded" },

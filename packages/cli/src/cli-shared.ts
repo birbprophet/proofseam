@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { NodeTerminal } from "@effect/platform-node";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
+import * as Mint from "@proofseam/core/verifier/anti-theater-mint";
 import * as VG from "@proofseam/core/verifier/vacuity-gate";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -47,6 +48,7 @@ export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check
   [--assay-samples N] [--json] [--tui]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
 verifier.leanRoots in proofseam.json lists the Lake projects to verify (default ["lean"]).
+verifier.antiTheater lists bindings whose anti-theater receipts are minted and validated each run.
 Assay flags apply to every listed project. A verifier block whose lakefile.toml is missing fails.
 realize.check "verify" adds a full crate realization of each crate's request to the static audit.
 --check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
@@ -62,12 +64,12 @@ export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source P
   [--base-statements PATH] [--closure-digest HASH] [--patch-digest HASH]
   [--forbid-decl NAME]... [--show] [--theorem NAME]...
   [--assay DEF]... [--check-emitters] [--assay-samples N] [--allow-empty]
-  [--json]
+  [--anti-theater BINDING] [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
 --source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
 --base-receipt diffs the verified head receipt against a base VerificationReceipt fail-closed.
-It refuses a raised closure LOC budget, a changed set of reused .olean files, a new premise,
-and a --forbid-decl name that the base receipt records but the head run omits.
+It refuses a raised closure LOC budget, a weaker recorded verification policy, a changed set of
+reused .olean files, a new premise, and a --forbid-decl name that the base receipt records but the head run omits.
 --base-statements takes the --show --json report of the base revision, which covers the
 theorems of every imported project module and reused dependency.
 --forbid-decl NAME refuses the run when any audited theorem depends on NAME through its
@@ -79,6 +81,9 @@ modules it imports, or only for --theorem NAME in MODULE.
 --assay DEF and --check-emitters run sandboxed Assay definition-hole checks on executable Lean defs.
 --check-emitters discovers emitters in MODULE via Lean metadata; use proofseam check to cover imported modules.
 --assay-samples N requires --assay or --check-emitters.
+--anti-theater BINDING mints and validates an anti-theater receipt for MODULE. BINDING is a JSON
+file inside --cwd with moduleName, target, theorem, entry, seed, and artifactPath (relative to --cwd).
+The mint fixes its own policy, so it takes only --project, --cwd, --spec-hash, and --json.
 --base-receipt cannot be combined with --assay or --check-emitters; run them separately.
 The first Assay run from an npm install builds the pinned Assay libraries with lake and git,
 then caches them under XDG_CACHE_HOME (default ~/.cache) in proofseam/assay.
@@ -88,7 +93,10 @@ Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection, an
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
 proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [--base-statements PATH] [--head-statements PATH] [--closure-digest HASH] [--patch-digest HASH] [--json]
 proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
+proofseam gate coverage-drop [INPUT] [--input PATH] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
+coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
+code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
@@ -137,6 +145,11 @@ export const TIERS: ReadonlyArray<Tier> = [
   "realize",
   "verifier",
 ];
+export const AntiTheaterEvidence = S.Struct({
+  receipt: C.VerificationReceipt,
+  minted: Mint.MintedAntiTheaterReceipt,
+});
+export type AntiTheaterEvidence = typeof AntiTheaterEvidence.Type;
 export const TierOutcome = S.Struct({
   tier: Tier,
   ok: S.Boolean,
@@ -144,6 +157,7 @@ export const TierOutcome = S.Struct({
   summary: S.String,
   note: S.optionalKey(S.String),
   report: S.optionalKey(S.Unknown),
+  antiTheater: S.optionalKey(S.Array(AntiTheaterEvidence)),
 });
 export type TierOutcome = typeof TierOutcome.Type;
 export const CheckReport = S.Struct({
@@ -165,6 +179,7 @@ export const GateName = S.Literals([
   "stateful-drift",
   "immutability",
   "contract-lock",
+  "coverage-drop",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({
@@ -253,7 +268,7 @@ export const insideCwd = (i: {
 export const regularFile = (i: {
   readonly cwd: string;
   readonly rel: string;
-}) => {
+}): E.Effect<boolean, ProofseamCliError> => {
   const parts = T.split(path.sep)(i.rel);
   let at = i.cwd;
   for (const [idx, part] of parts.entries()) {
@@ -330,6 +345,13 @@ export const VerifyAssayReport = S.Struct({
   )
 );
 export type VerifyAssayReport = typeof VerifyAssayReport.Type;
+export const VerifyAntiTheaterReport = S.Struct({
+  tool: S.Literal("proofseam"),
+  command: S.Literal("verify"),
+  ok: S.Literal(true),
+  moduleName: C.WellFormedString,
+  ...AntiTheaterEvidence.fields,
+});
 
 export const VerifyRefusal = S.Struct({
   tool: S.Literal("proofseam"),
@@ -397,7 +419,7 @@ export const assayRefusalMessage = (i: {
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --manifest --base-manifest --observed --script --replace --include --exclude"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"

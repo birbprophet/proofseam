@@ -5,7 +5,6 @@ import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as E from "effect/Effect";
-import * as O from "effect/Option";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
@@ -336,52 +335,22 @@ const buildPinnedDigests = (input: {
   });
 };
 
-export interface ImmutabilityGateCliInput {
-  readonly inputArg: O.Option<string>;
-  readonly inputFlag: O.Option<string>;
-  readonly baseReceipt: O.Option<string>;
-  readonly headReceipt: O.Option<string>;
-  readonly baseStatements: O.Option<string>;
-  readonly headStatements: O.Option<string>;
-  readonly closureDigest: O.Option<string>;
-  readonly patchDigest: O.Option<string>;
-}
+export type ImmutabilitySource =
+  | { readonly _tag: "Envelope"; readonly input: string | undefined }
+  | {
+      readonly _tag: "Receipts";
+      readonly basePath: string | undefined;
+      readonly headPath: string | undefined;
+      readonly baseStmtPath: string | undefined;
+      readonly headStmtPath: string | undefined;
+      readonly closureDigest: string | undefined;
+      readonly patchDigest: string | undefined;
+    };
 
-export const executeImmutabilityGate = (cfg: ImmutabilityGateCliInput) =>
+export const executeImmutabilityGate = (source: ImmutabilitySource) =>
   E.gen(function* () {
-    const g = O.getOrUndefined;
-    const [inArg, inFlag] = [g(cfg.inputArg), g(cfg.inputFlag)];
-    const [basePath, headPath] = [g(cfg.baseReceipt), g(cfg.headReceipt)];
-    const [baseStmtPath, headStmtPath] = [
-      g(cfg.baseStatements),
-      g(cfg.headStatements),
-    ];
-    const [closureDigest, patchDigest] = [
-      g(cfg.closureDigest),
-      g(cfg.patchDigest),
-    ];
-
-    if (inArg !== undefined && inFlag !== undefined)
-      return yield* Sh.fail({
-        code: "usage",
-        message: "Use either INPUT or --input, not both",
-      });
-    const hasFileFlags =
-      basePath !== undefined ||
-      headPath !== undefined ||
-      baseStmtPath !== undefined ||
-      headStmtPath !== undefined ||
-      closureDigest !== undefined ||
-      patchDigest !== undefined;
-    if ((inArg !== undefined || inFlag !== undefined) && hasFileFlags)
-      return yield* Sh.fail({
-        code: "usage",
-        message:
-          "Cannot combine INPUT/--input with --base-receipt/--head-receipt flags",
-      });
-
-    if (!hasFileFlags) {
-      const raw = yield* Sh.readGateInput(inFlag ?? inArg);
+    if (source._tag === "Envelope") {
+      const raw = yield* Sh.readGateInput(source.input);
       const verdict = R.isFailure(raw)
         ? makeImmutabilityFailVerdict("missing-receipt", "<input>", raw.failure)
         : V.evaluateStatementImmutabilityJson(raw.success);
@@ -391,6 +360,8 @@ export const executeImmutabilityGate = (cfg: ImmutabilityGateCliInput) =>
         verdict
       );
     }
+    const { basePath, headPath, baseStmtPath, headStmtPath } = source;
+    const { closureDigest, patchDigest } = source;
 
     if (basePath === undefined || headPath === undefined) {
       const verdict = makeImmutabilityFailVerdict(
@@ -549,44 +520,25 @@ export const verifyAgainstBaseReceipt = (input: {
     };
   });
 
-export interface ContractLockGateCliInput {
-  readonly inputArg: O.Option<string>;
-  readonly inputFlag: O.Option<string>;
-  readonly manifest: O.Option<string>;
-  readonly baseManifest: O.Option<string>;
-  readonly observed: O.Option<string>;
-  readonly cwd: O.Option<string>;
-}
+export type ContractLockSource =
+  | { readonly _tag: "Envelope"; readonly input: string | undefined }
+  | {
+      readonly _tag: "Manifest";
+      readonly manifestPath: string | undefined;
+      readonly baseManifestPath: string | undefined;
+      readonly observedPath: string | undefined;
+    };
 
-export const executeContractLockGate = (cfg: ContractLockGateCliInput) =>
+export const executeContractLockGate = ({
+  source,
+  cwd,
+}: {
+  readonly source: ContractLockSource;
+  readonly cwd: string;
+}) =>
   E.gen(function* () {
-    const g = O.getOrUndefined;
-    const [inArg, inFlag] = [g(cfg.inputArg), g(cfg.inputFlag)];
-    const [manifestPath, baseManifestPath, observedPath, cwdRaw] = [
-      g(cfg.manifest),
-      g(cfg.baseManifest),
-      g(cfg.observed),
-      g(cfg.cwd),
-    ];
-
-    if (inArg !== undefined && inFlag !== undefined)
-      return yield* Sh.fail({
-        code: "usage",
-        message: "Use either INPUT or --input, not both",
-      });
-    const hasManifestFlags =
-      manifestPath !== undefined ||
-      baseManifestPath !== undefined ||
-      observedPath !== undefined;
-    if ((inArg !== undefined || inFlag !== undefined) && hasManifestFlags)
-      return yield* Sh.fail({
-        code: "usage",
-        message:
-          "Cannot combine INPUT/--input with --manifest/--base-manifest/--observed flags",
-      });
-
-    if (!hasManifestFlags) {
-      const raw = yield* Sh.readGateInput(inFlag ?? inArg);
+    if (source._tag === "Envelope") {
+      const raw = yield* Sh.readGateInput(source.input);
       if (R.isFailure(raw)) {
         const verdict = makeContractFailVerdict(
           "invalid-manifest",
@@ -616,16 +568,14 @@ export const executeContractLockGate = (cfg: ContractLockGateCliInput) =>
         );
         return yield* finishStructuredGate("contract-lock", false, verdict);
       }
-      const verdict = evaluateLockOnDisk({
-        cwd: path.resolve(cwdRaw ?? "."),
-        input: decoded.success,
-      });
+      const verdict = evaluateLockOnDisk({ cwd, input: decoded.success });
       return yield* finishStructuredGate(
         "contract-lock",
         verdict.accepted,
         verdict
       );
     }
+    const { manifestPath, baseManifestPath, observedPath } = source;
 
     if (manifestPath === undefined) {
       const verdict = makeContractFailVerdict(
@@ -690,7 +640,7 @@ export const executeContractLockGate = (cfg: ContractLockGateCliInput) =>
     }
 
     const verdict = evaluateLockOnDisk({
-      cwd: path.resolve(cwdRaw ?? "."),
+      cwd,
       input: {
         manifest: manifestDec.success,
         ...(baseManifest === undefined ? {} : { baseManifest }),

@@ -13,6 +13,7 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
+import { describeMint, mintEvidence } from "./anti-theater.ts";
 import * as Sh from "./cli-shared.ts";
 import { formalWithProver } from "./formal-runner.ts";
 import { outsideVerdict, scanProfile } from "./profile.ts";
@@ -486,6 +487,61 @@ const runVerifier = (
   );
 };
 
+const mintBindings = (
+  cwd: string,
+  roots: ReadonlyArray<string>,
+  bindings: ReadonlyArray<C.AntiTheaterBinding>
+) =>
+  E.forEach(
+    bindings,
+    (binding) =>
+      E.gen(function* () {
+        const { moduleName } = binding;
+        const source = `${T.replaceAll(".", "/")(moduleName)}.lean`;
+        const owners = yield* E.filter(roots, (root) =>
+          Sh.regularFile({ cwd, rel: path.join(root, source) })
+        );
+        const [owner] = owners;
+        if (owner === undefined || owners.length !== 1)
+          return yield* cf(
+            "config",
+            `${moduleName}: anti-theater binding matches ${String(owners.length)} Lean projects, expected 1`
+          );
+        return yield* mintEvidence({
+          cwd,
+          projectDir: path.join(cwd, owner),
+          specHash: Sh.UNPINNED,
+          binding,
+        });
+      }),
+    { concurrency: 1 }
+  );
+
+const withMints = (
+  cwd: string,
+  roots: ReadonlyArray<string>,
+  bindings: ReadonlyArray<C.AntiTheaterBinding>,
+  verified: Sh.TierOutcome
+) =>
+  bindings.length === 0 || !verified.ok
+    ? E.succeed(verified)
+    : E.map(
+        E.result(mintBindings(cwd, roots, bindings)),
+        (minted): Sh.TierOutcome =>
+          R.isFailure(minted)
+            ? {
+                ...verified,
+                ok: false,
+                exitCode: 2,
+                summary: `${verified.summary}\n${minted.failure.message}`,
+              }
+            : {
+                ...verified,
+                note: A.join(A.map(minted.success, describeMint), "; "),
+                antiTheater: minted.success,
+              }
+      );
+
 export interface TierProgressEvent {
   readonly tier: Sh.Tier;
   readonly status: "running" | "done";
@@ -596,7 +652,16 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
         checkEmitters: input.checkEmitters,
         assayTargets: input.assayTargets,
         samples: input.samples,
-      })
+      }).pipe(
+        E.flatMap((verified) =>
+          withMints(
+            cwd,
+            A.map(leanRoots, (r) => r.root),
+            cfg?.verifier?.antiTheater ?? [],
+            verified
+          )
+        )
+      )
     );
   if (input.strict)
     for (const d of yield* scanProfile(cwd)) verdicts.push(outsideVerdict(d));

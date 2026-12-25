@@ -356,6 +356,7 @@ export const statementPair = (
         deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,
         theoremCount: claims.length,
         claims,
+        policy: C.DEFAULT_VERIFICATION_POLICY,
       };
     }
   );

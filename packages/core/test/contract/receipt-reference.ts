@@ -80,6 +80,7 @@ export const referenceDigest = (r: Receipt): string => {
           ],
         ]
       : []),
+    ...present("policy", r.policy?.policyDigest),
     ...(r.provenance ? [provenanceParts(r.provenance)] : []),
   ]);
   return `sha256:${createHash("sha256").update(body, "utf8").digest("hex")}`;

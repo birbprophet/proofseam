@@ -42,6 +42,7 @@ const MintBody = {
   entry: C.WellFormedString,
   seed: S.Int,
   specHash: C.Sha256Digest,
+  policyDigest: C.Sha256Digest,
   nodes: S.Array(C.WellFormedString),
   assay: ModuleAssayReport,
   receipt: C.AntiTheaterReceipt,
@@ -161,6 +162,13 @@ export const mintAntiTheaterReceipt = (
         entry,
       });
       const verdict = C.acceptAntiTheaterReceipt(candidate.receipt);
+      const { policy } = audit.receipt;
+      if (policy === undefined)
+        return yield* mkErr({
+          m: moduleName,
+          msg: "Kernel audit records no verification policy",
+          code: "process-failed",
+        });
       const emitters = selectModuleEmitterTargets({ audit, moduleName });
       if (!verdict.accepted)
         return { verdict, candidate, emitters, minted: undefined };
@@ -172,6 +180,7 @@ export const mintAntiTheaterReceipt = (
         entry,
         seed,
         specHash,
+        policyDigest: policy.policyDigest,
         nodes: candidate.nodes,
         assay,
         receipt: candidate.receipt,

@@ -23,6 +23,7 @@ export { ProofseamMode, RepairRecipe, Sha256Digest } from "./text.ts";
 export { TaggedValue, ToolchainPin, VerifierBackendKind } from "./text.ts";
 export { WellFormedString, WellFormedText, WorkerReply } from "./text.ts";
 export { WorkerRequest, computeMerkleCacheKey } from "./text.ts";
+export { AntiTheaterBinding, decodeAntiTheaterBindingJson } from "./text.ts";
 export { decodeProofseamConfig, explainDiagnostic } from "./text.ts";
 export { digestOf, formatExplain, isSettledTrustStatus } from "./text.ts";
 export { makeBaselineManifest, ratchetBaseline, rungRank } from "./text.ts";
@@ -32,12 +33,22 @@ export { AssumptionsLedger, AssuranceArtifact } from "./receipt.ts";
 export { AssuranceManifest, AssuranceSource } from "./receipt.ts";
 export { AssuranceStatus, AssuranceTheorem, CandidateId } from "./receipt.ts";
 export { CaseId, ConformanceVector } from "./receipt.ts";
-export { DEFAULT_DE_BRUIJN_BUDGET_LOC } from "./receipt.ts";
+export {
+  DEFAULT_DE_BRUIJN_BUDGET_LOC,
+  DEFAULT_VERIFICATION_POLICY,
+} from "./receipt.ts";
 export { DifferentialVectorDigest, GATE_EXIT_CODES } from "./receipt.ts";
 export { GateVerdict } from "./receipt.ts";
 export { GitSha, HmacSha256Tag, IntentLedger } from "./receipt.ts";
 export { KernelAxiom } from "./receipt.ts";
-export { NonVacuityMode, RealizationEvidenceBinding } from "./receipt.ts";
+export { RealizationEvidenceBinding } from "./receipt.ts";
+export {
+  makeVerificationPolicy,
+  NonVacuityMode,
+  policyWeakenings,
+  SandboxMode,
+  VerificationPolicy,
+} from "./policy.ts";
 export { RealizationKind, RealizedArtifact } from "./receipt.ts";
 export { ReceiptProvenance, STANDARD_KERNEL_AXIOMS } from "./receipt.ts";
 export {

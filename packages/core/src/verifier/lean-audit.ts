@@ -645,6 +645,16 @@ export const auditReceipt = ({
               metaRoots: metaDeps.roots,
             },
           }),
+      policy: C.makeVerificationPolicy({
+        maxTcbLoc: budgetLoc,
+        leanDeps: Arr.map(
+          cfg.leanDeps ?? [],
+          ({ root, sha256 = null, meta = false }) => ({ root, sha256, meta })
+        ),
+        sandboxMode: cfg.sandboxMode ?? "strict",
+        allowAxioms: cfg.expectedAxioms ?? [],
+        vacuityMode: nonVacuityMode,
+      }),
     },
     metrics: {
       customDefCount,

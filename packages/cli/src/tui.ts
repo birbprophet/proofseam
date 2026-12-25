@@ -295,6 +295,8 @@ export const inspectMerkleCache = (i: {
 }): typeof CacheInfo.Type => {
   const bypassed = i.bypassed === true;
   const bySpec = new Map<string, string>();
+  const specOf = (r: C.VerificationReceipt) =>
+    `${r.moduleName}:${r.specHash}:${r.policy?.policyDigest ?? ""}`;
   const hmac = E.runSyncExit(readHmacOption);
   const names = R.try(() => fs.readdirSync(i.cacheDir));
   if (Exit.isSuccess(hmac) && R.isSuccess(names)) {
@@ -308,14 +310,14 @@ export const inspectMerkleCache = (i: {
       });
       if (R.isFailure(found) || found.success._tag !== "Hit") continue;
       const { key, receipt } = found.success.entry;
-      bySpec.set(`${receipt.moduleName}:${receipt.specHash}`, key.cacheKey);
+      bySpec.set(specOf(receipt), key.cacheKey);
     }
   }
   const entries: Array<typeof CacheItem.Type> = [];
   let hits = 0;
   let misses = 0;
   for (const r of i.receipts) {
-    const key = bySpec.get(`${r.moduleName}:${r.specHash}`);
+    const key = bySpec.get(specOf(r));
     if (bypassed) {
       entries.push({
         target: r.moduleName,
