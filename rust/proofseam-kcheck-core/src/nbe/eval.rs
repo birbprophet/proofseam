@@ -1,7 +1,7 @@
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
-use super::table::{index, pair, split};
+use super::table::{pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
 use super::value::{Cell, Scope, Shape, Val};
@@ -9,7 +9,7 @@ use crate::level::{LevelId, NameId};
 
 const LARGE: u32 = 8;
 
-impl Core {
+impl Core<'_> {
     #[inline]
     pub(super) fn eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         let info = self.heap.terms.get(term);
@@ -68,7 +68,7 @@ impl Core {
         });
         let value = match info.node {
             Node::App(f, x) => {
-                if info.size() > LARGE && info.shared() && !info.closed() {
+                if info.size() > LARGE && !info.closed() && self.heap.terms.shared(term, info) {
                     return self.eval_shared(term, f, x, scope);
                 }
                 return self.eval_app(f, x, scope);
@@ -260,7 +260,7 @@ impl Core {
     pub(super) fn uses_bound(&self, at: Val) -> bool {
         match self.heap.cell(at) {
             Cell::Lam { term, .. } | Cell::Pi { term, .. } => match self.node(term) {
-                Node::Lam(_, body) | Node::Pi(_, body) => self.heap.terms.get(body).uses(0),
+                Node::Lam(_, body) | Node::Pi(_, body) => self.heap.terms.get(body).uses_bound(),
                 _ => true,
             },
             _ => true,
@@ -291,10 +291,10 @@ impl Core {
             return Ok(LevelId(split(known).1));
         }
         let (params, list) = self.heap.root_parts(root).ok_or(Fail::Invalid)?;
-        let names = self.param_names.get(index(params)).ok_or(Fail::Invalid)?;
+        let names = self.library.params(params)?;
         let cost = u64::try_from(names.len()).unwrap_or(u64::MAX);
         self.spend(cost)?;
-        let names = self.param_names.get(index(params)).ok_or(Fail::Invalid)?;
+        let names = self.library.params(params)?;
         let args = self.heap.terms.levels(list);
         let value = self
             .levels

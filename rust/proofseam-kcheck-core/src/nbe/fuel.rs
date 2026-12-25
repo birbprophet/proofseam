@@ -2,9 +2,10 @@ use alloc::vec::Vec;
 
 use super::fail::Res;
 use super::primitive::{nat_equal, proof_argument};
-use super::state::{Core, Word};
+use super::state::Core;
 use super::table::{Memo, pair, split};
 use super::term::{Node, TermId};
+use super::words::Word;
 
 const FUEL_MEMO_LIMIT: usize = 1 << 17;
 
@@ -14,7 +15,7 @@ pub(super) struct Loop {
     pair: TermId,
 }
 
-pub(super) fn fuel_equations(core: &mut Core, word: Word, value: TermId) -> Res<bool> {
+pub(super) fn fuel_equations(core: &mut Core<'_>, word: Word, value: TermId) -> Res<bool> {
     let nat = core.word_app(Word::Nat, &[])?;
     let (x, y, k) = (core.var(nat)?, core.var(nat)?, core.var(nat)?);
     let zero = core.word_app(Word::Zero, &[])?;
@@ -44,7 +45,7 @@ pub(super) fn fuel_equations(core: &mut Core, word: Word, value: TermId) -> Res<
 }
 
 pub(super) fn bit_step(
-    core: &mut Core,
+    core: &mut Core<'_>,
     word: Word,
     found: &Loop,
     step: TermId,
@@ -60,12 +61,7 @@ pub(super) fn bit_step(
     let open = core.reduce(step)?;
     let target_x = core.word_app(Word::Mod, &[sx, two])?;
     let target_y = core.word_app(Word::Mod, &[sy, two])?;
-    let min_level = core
-        .heap
-        .terms
-        .get(sx)
-        .level()
-        .min(core.heap.terms.get(sy).level());
+    let min_level = core.heap.terms.level(sx).min(core.heap.terms.level(sy));
     let mut memo = Memo::new(FUEL_MEMO_LIMIT, true);
     let open = replace(core, open, min_level, &mut memo, &mut |core, term| {
         let Node::App(prev, _) = core.node(term) else {
@@ -82,7 +78,7 @@ pub(super) fn bit_step(
         }
         Ok(None)
     })?;
-    let k_level = core.heap.terms.get(k).level();
+    let k_level = core.heap.terms.level(k);
     memo.clear();
     let Some((inner, reduced)) = find_inner(core, open, found.head, k, k_level, &mut memo)? else {
         return Ok(false);
@@ -112,7 +108,7 @@ pub(super) fn bit_step(
     Ok(true)
 }
 
-fn is_loop_entry(core: &Core, term: TermId, expected_head: TermId, expected_k: TermId) -> bool {
+fn is_loop_entry(core: &Core<'_>, term: TermId, expected_head: TermId, expected_k: TermId) -> bool {
     let Node::App(f5, _) = core.node(term) else {
         return false;
     };
@@ -137,7 +133,7 @@ fn is_loop_entry(core: &Core, term: TermId, expected_head: TermId, expected_k: T
     head == expected_head
 }
 
-fn is_binary_lam_app(core: &Core, term: TermId) -> bool {
+fn is_binary_lam_app(core: &Core<'_>, term: TermId) -> bool {
     matches!(
         core.node(term),
         Node::App(f1, _)
@@ -146,7 +142,7 @@ fn is_binary_lam_app(core: &Core, term: TermId) -> bool {
 }
 
 fn find_inner(
-    core: &mut Core,
+    core: &mut Core<'_>,
     term: TermId,
     head: TermId,
     k: TermId,
@@ -161,7 +157,7 @@ fn find_inner(
     core.enter()?;
     seen.set(key, 1);
     let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
+    if core.heap.terms.level(term) < min_level {
         core.leave();
         return Ok(None);
     }
@@ -200,7 +196,7 @@ fn find_inner(
 }
 
 pub(super) fn find_loop(
-    core: &mut Core,
+    core: &mut Core<'_>,
     value: TermId,
     x: TermId,
     y: TermId,
@@ -230,7 +226,7 @@ pub(super) fn find_loop(
     Ok(Some(Loop { head, fixed, pair }))
 }
 
-fn supplies(core: &mut Core, fuel: TermId, wanted: TermId) -> Res<bool> {
+fn supplies(core: &mut Core<'_>, fuel: TermId, wanted: TermId) -> Res<bool> {
     if nat_equal(core, fuel, wanted)? {
         return Ok(true);
     }
@@ -247,7 +243,7 @@ fn supplies(core: &mut Core, fuel: TermId, wanted: TermId) -> Res<bool> {
     let gated = core.app(gate, n)?;
     let gated = core.reduce(gated)?;
     let test = core.word_app(Word::Beq, &[n, n])?;
-    let min_level = core.heap.terms.get(test).level();
+    let min_level = core.heap.terms.level(test);
     let mut memo = Memo::new(FUEL_MEMO_LIMIT, true);
     let open = replace(core, gated, min_level, &mut memo, &mut |_, term| {
         Ok((term == test).then_some(z))
@@ -259,7 +255,7 @@ fn supplies(core: &mut Core, fuel: TermId, wanted: TermId) -> Res<bool> {
 }
 
 pub(super) fn enter_loop(
-    core: &mut Core,
+    core: &mut Core<'_>,
     found: &Loop,
     fuel: TermId,
     a: TermId,
@@ -273,7 +269,7 @@ pub(super) fn enter_loop(
 }
 
 fn continues(
-    core: &mut Core,
+    core: &mut Core<'_>,
     found: &Loop,
     term: TermId,
     fuel: TermId,
@@ -298,18 +294,14 @@ fn continues(
     Ok(core.equal(ty, other)? && core.equal(*pair, expected)?)
 }
 
-pub(super) fn depends(core: &mut Core, term: TermId, vars: &[TermId]) -> Res<bool> {
-    let Some(min_level) = vars
-        .iter()
-        .map(|&var| core.heap.terms.get(var).level())
-        .min()
-    else {
+pub(super) fn depends(core: &mut Core<'_>, term: TermId, vars: &[TermId]) -> Res<bool> {
+    let Some(min_level) = vars.iter().map(|&var| core.heap.terms.level(var)).min() else {
         core.tick()?;
         core.enter()?;
         core.leave();
         return Ok(false);
     };
-    if core.heap.terms.get(term).level() < min_level {
+    if core.heap.terms.level(term) < min_level {
         core.tick()?;
         core.enter()?;
         core.leave();
@@ -325,7 +317,7 @@ pub(super) fn depends(core: &mut Core, term: TermId, vars: &[TermId]) -> Res<boo
 }
 
 fn depends_at(
-    core: &mut Core,
+    core: &mut Core<'_>,
     term: TermId,
     vars: &[TermId],
     min_level: u32,
@@ -338,7 +330,7 @@ fn depends_at(
     core.tick()?;
     core.enter()?;
     let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
+    if core.heap.terms.level(term) < min_level {
         core.leave();
         seen.set(key, 1);
         return Ok(false);
@@ -366,11 +358,11 @@ fn depends_at(
 }
 
 fn replace(
-    core: &mut Core,
+    core: &mut Core<'_>,
     term: TermId,
     min_level: u32,
     memo: &mut Memo,
-    test: &mut dyn FnMut(&mut Core, TermId) -> Res<Option<TermId>>,
+    test: &mut dyn FnMut(&mut Core<'_>, TermId) -> Res<Option<TermId>>,
 ) -> Res<TermId> {
     let key = pair(1, term.0);
     if let Some(known) = memo.get(key) {
@@ -379,7 +371,7 @@ fn replace(
     core.tick()?;
     core.enter()?;
     let info = *core.heap.terms.get(term);
-    if info.level() < min_level {
+    if core.heap.terms.level(term) < min_level {
         core.leave();
         memo.set(key, pair(0, term.0));
         return Ok(term);

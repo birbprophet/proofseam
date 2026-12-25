@@ -1,7 +1,6 @@
 use std::cell::Cell;
-use std::fmt;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 
 use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{
@@ -12,16 +11,25 @@ use proofseam_kcheck_core::expr::{ExportId, ExportNode, ExprId, Literal, Proof, 
 use proofseam_kcheck_core::level::{Level, LevelId, NameId};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
-use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
+use proofseam_kcheck_core::nbe::tally::{Event, hit};
 use proofseam_kcheck_core::nbe::{Binding, Entry, Records, Switches};
-use proofseam_kcheck_core::policy::{AxiomPolicy, PolicyError};
+use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use crate::json::{
     Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, binder, parse_json,
 };
 
+mod block;
+mod error;
+mod pipeline;
+mod pool;
 mod store;
 
+pub use error::{CheckError, CheckErrorKind, StreamSummary};
+pub use pool::{Pool, stack_for};
+
+use pipeline::read_blocks;
+use pool::Fault;
 use store::{Shared, Store};
 
 const MAX_LINE_BYTES: usize = 32 << 20;
@@ -32,93 +40,10 @@ const EXPR_LIMIT: &str = "expression limit exceeded";
 const LEVEL_LIMIT: &str = "universe level limit exceeded";
 const ID_LIMIT: &str = "external id limit exceeded";
 const DECL_LIMIT: &str = "declaration limit exceeded";
-pub const READ_BUFFER: usize = 1 << 18;
 const NAME_BYTES: usize = 24;
 const MAX_EXPLAINED: usize = 4;
+const MOST_READERS: usize = 16;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CheckErrorKind {
-    Parse,
-    Exporter,
-    TypeCheck,
-    Limit,
-    Policy(String),
-    Duplicate,
-    Io,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckError {
-    pub kind: CheckErrorKind,
-    pub line: usize,
-    pub message: String,
-}
-
-impl CheckError {
-    fn parse(line: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind: CheckErrorKind::Parse,
-            line,
-            message: message.into(),
-        }
-    }
-
-    fn type_check(line: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind: CheckErrorKind::TypeCheck,
-            line,
-            message: message.into(),
-        }
-    }
-
-    fn policy(line: usize, err: PolicyError) -> Self {
-        let message = err.to_string();
-        let PolicyError::DisallowedAxiom { name } = err;
-        Self {
-            kind: CheckErrorKind::Policy(name),
-            line,
-            message,
-        }
-    }
-
-    fn duplicate(line: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind: CheckErrorKind::Duplicate,
-            line,
-            message: message.into(),
-        }
-    }
-
-    fn io(line: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind: CheckErrorKind::Io,
-            line,
-            message: message.into(),
-        }
-    }
-}
-
-impl fmt::Display for CheckError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.line == 0 {
-            f.write_str(&self.message)
-        } else {
-            write!(f, "line {}: {}", self.line, self.message)
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StreamSummary {
-    pub format_version: String,
-    pub lean_version: String,
-    pub names_count: usize,
-    pub levels_count: usize,
-    pub exprs_count: usize,
-    pub total_decls: usize,
-    pub counts: EnvCounts,
-}
 
 struct Lines<'a> {
     rest: &'a [u8],
@@ -176,6 +101,7 @@ struct StreamState<S> {
     literal_steps: u64,
     parse_only: bool,
     any_exporter: bool,
+    admitted: Vec<usize>,
     payload: Cell<usize>,
     max_payload: usize,
     format_version: Option<&'static str>,
@@ -202,6 +128,7 @@ impl<S: Store> StreamState<S> {
             literal_steps: limits.max_steps,
             parse_only,
             any_exporter: false,
+            admitted: Vec::new(),
             payload: Cell::new(0),
             max_payload: payload_limit(limits.max_nodes),
             format_version: None,
@@ -633,22 +560,32 @@ impl<S: Store> StreamState<S> {
             return Ok((bytes, 0));
         }
         let free = usize::try_from(self.free_ids).unwrap_or(0);
-        let start = self.store.export_len();
         let mut records = Lines {
             rest: bytes,
             next: self.next_expr,
             names: self.name_ids.len(),
         };
-        let count = self.store.append_run(free, &mut records).ok_or_else(|| {
+        let count = self.append(&mut records, free, line_no)?;
+        self.next_expr = records.next;
+        Ok((records.rest, count))
+    }
+
+    fn append(
+        &mut self,
+        records: &mut impl Records,
+        most: usize,
+        line_no: usize,
+    ) -> Result<usize, CheckError> {
+        let start = self.store.export_len();
+        let count = self.store.append_run(most, records).ok_or_else(|| {
             let kept = self.store.export_len().saturating_sub(start);
             CheckError::parse(line_no.saturating_add(kept), EXPR_LIMIT)
         })?;
-        self.next_expr = records.next;
         self.free_ids = u32::try_from(count)
             .ok()
             .and_then(|count| self.free_ids.checked_sub(count))
             .ok_or_else(|| CheckError::parse(line_no, ID_LIMIT))?;
-        Ok((records.rest, count))
+        Ok(count)
     }
 
     #[inline]
@@ -716,7 +653,9 @@ impl<S: Store> StreamState<S> {
             value,
             hints,
         };
-        Some(match self.store.admit_entry(&entry)? {
+        let admitted = self.store.admit_entry(&entry)?;
+        self.admitted.push(line_no);
+        Some(match admitted {
             Ok(()) => Ok(rest),
             Err(err) => Err(map_kernel_err(line_no, err)),
         })
@@ -1108,10 +1047,9 @@ impl<S: Store> StreamState<S> {
 
     fn insert(&mut self, line_no: usize, block: Vec<Declaration>) -> Result<(), CheckError> {
         if !self.parse_only {
-            return self
-                .store
-                .admit(block)
-                .map_err(|err| map_kernel_err(line_no, err));
+            self.admitted.push(line_no);
+            let admitted = self.store.admit(block);
+            return admitted.map_err(|err| map_kernel_err(line_no, err));
         }
         for decl in block {
             self.env
@@ -1328,6 +1266,18 @@ impl<S: Store> StreamState<S> {
         Ok(id)
     }
 
+    fn settle(&mut self, read: Result<(), CheckError>) -> Result<(), CheckError> {
+        match self.store.settle() {
+            Ok(()) => read,
+            Err(Fault::Refused(at, err)) => Err(map_kernel_err(
+                self.admitted.get(at).copied().unwrap_or(0),
+                err,
+            )),
+            Err(Fault::Failed) => read.and_then(|()| Err(CheckError::io(0, "checker failed"))),
+            Err(Fault::Broken) => Err(CheckError::io(0, "checker thread failed")),
+        }
+    }
+
     fn finish(self) -> Result<StreamSummary, CheckError> {
         let format_version = self
             .format_version
@@ -1452,16 +1402,17 @@ fn map_env_err(line_no: usize, err: EnvError) -> CheckError {
     }
 }
 
-pub fn check_ndjson_stream<R: BufRead>(
-    mut reader: R,
+pub fn check_ndjson_stream<R: Read + Send>(
+    reader: R,
     policy: AxiomPolicy,
     limits: Limits,
     max_export: u32,
     parse_only: bool,
+    pool: Pool,
 ) -> Result<StreamSummary, CheckError> {
-    let store = Shared::new(limits, max_export, Switches::ALL);
+    let store = Shared::new(limits, max_export, Switches::ALL, pool);
     let mut state = StreamState::new(store, policy, limits, max_export, parse_only);
-    read_stream(&mut reader, &mut state)?;
+    read_stream(reader, &mut state, pool)?;
     state.finish()
 }
 
@@ -1471,29 +1422,42 @@ pub fn check_ndjson_file(
     limits: Limits,
     max_export: u32,
     parse_only: bool,
+    pool: Pool,
 ) -> Result<StreamSummary, CheckError> {
-    let replayable = !parse_only
-        && file.metadata().is_ok_and(|found| found.is_file())
-        && file.stream_position().is_ok_and(|at| at == 0);
-    let read = || BufReader::with_capacity(READ_BUFFER, file);
-    let result = check_ndjson_stream(read(), policy.clone(), limits, max_export, parse_only);
+    let regular = file.metadata().is_ok_and(|found| found.is_file());
+    let replayable = !parse_only && regular && file.stream_position().is_ok_and(|at| at == 0);
+    let pool = Pool {
+        readers: if regular {
+            pool.jobs.min(MOST_READERS)
+        } else {
+            1
+        },
+        ..pool
+    };
+    let result = check_ndjson_stream(file, policy.clone(), limits, max_export, parse_only, pool);
     match result {
-        Err(refusal) if replayable => {
-            Err(explain_refusal(refusal, policy, limits, max_export, || {
+        Err(refusal) if replayable => Err(explain_refusal(
+            refusal,
+            policy,
+            limits,
+            max_export,
+            pool,
+            || {
                 let mut source = file;
                 source.seek(SeekFrom::Start(0)).ok()?;
-                Some(read())
-            }))
-        }
+                Some(file)
+            },
+        )),
         other => other,
     }
 }
 
-fn explain_refusal<R: BufRead>(
+fn explain_refusal<R: Read + Send>(
     refusal: CheckError,
     policy: AxiomPolicy,
     limits: Limits,
     max_export: u32,
+    pool: Pool,
     mut replay: impl FnMut() -> Option<R>,
 ) -> CheckError {
     let mut policy = policy;
@@ -1506,13 +1470,13 @@ fn explain_refusal<R: BufRead>(
             CheckErrorKind::TypeCheck | CheckErrorKind::Duplicate => return found,
             _ => return refusal,
         }
-        let Some(mut reader) = replay() else {
+        let Some(reader) = replay() else {
             return refusal;
         };
-        let store = Shared::new(limits, max_export, Switches::ALL);
+        let store = Shared::new(limits, max_export, Switches::ALL, pool);
         let mut state = StreamState::new(store, policy.clone(), limits, max_export, false);
         state.any_exporter = any_exporter;
-        let Err(next) = read_stream(&mut reader, &mut state) else {
+        let Err(next) = read_stream(reader, &mut state, pool) else {
             return refusal;
         };
         found = next;
@@ -1520,73 +1484,13 @@ fn explain_refusal<R: BufRead>(
     refusal
 }
 
-fn read_stream<R: BufRead>(
-    reader: &mut R,
+fn read_stream<R: Read + Send>(
+    reader: R,
     state: &mut StreamState<impl Store>,
+    pool: Pool,
 ) -> Result<(), CheckError> {
-    let mut spill = Vec::with_capacity(256);
-    let mut line_no = 1_usize;
-    loop {
-        let buf = match reader.fill_buf() {
-            Ok(buf) => buf,
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(CheckError::io(line_no, err.to_string())),
-        };
-        if buf.is_empty() {
-            if !spill.is_empty() {
-                handle_bytes(state, line_no, &spill, &mut JsonBuffers::default())?;
-            }
-            return Ok(());
-        }
-        let len = buf.len();
-        let mut buffers = JsonBuffers::default();
-        let mut rest = buf;
-        loop {
-            if spill.is_empty() {
-                let count;
-                (rest, count) = state.read_run(rest, line_no)?;
-                line_no = line_no.saturating_add(count);
-                hit_many(Event::ReadRun, count);
-            }
-            if spill.is_empty()
-                && let Some(next) = state.read_record(rest)
-            {
-                hit(Event::ReadDirect);
-                rest = next;
-                line_no = line_no.saturating_add(1);
-                continue;
-            }
-            if spill.is_empty()
-                && let Some(next) = state.read_entry(rest, line_no)
-            {
-                hit(Event::ReadDirect);
-                rest = next?;
-                line_no = line_no.saturating_add(1);
-                continue;
-            }
-            let line = rest;
-            let taken = rest.skip_until(b'\n').unwrap_or(0);
-            let line = line.get(..taken).unwrap_or(line);
-            let ended = line.strip_suffix(b"\n");
-            let line = ended.unwrap_or(line);
-            if spill.len().saturating_add(line.len()) > MAX_LINE_BYTES {
-                return Err(CheckError::parse(line_no, "line length limit exceeded"));
-            }
-            if ended.is_none() {
-                spill.extend_from_slice(line);
-                break;
-            }
-            if spill.is_empty() {
-                handle_bytes(state, line_no, line, &mut buffers)?;
-            } else {
-                spill.extend_from_slice(line);
-                handle_bytes(state, line_no, &spill, &mut JsonBuffers::default())?;
-                spill.clear();
-            }
-            line_no = line_no.saturating_add(1);
-        }
-        reader.consume(len);
-    }
+    let read = read_blocks(reader, state, pool.readers, pool.block);
+    state.settle(read)
 }
 
 #[inline]
@@ -1808,6 +1712,9 @@ mod differential;
 mod model;
 
 #[cfg(test)]
+mod parallel;
+
+#[cfg(test)]
 mod refusal;
 
 #[cfg(test)]
@@ -1815,9 +1722,7 @@ mod tree;
 
 #[cfg(test)]
 mod tests {
-    use std::io::BufReader;
-
-    use super::{AxiomPolicy, CheckError, CheckErrorKind, Limits, check_ndjson_stream};
+    use super::{AxiomPolicy, CheckError, CheckErrorKind, Limits, Pool, check_ndjson_stream};
 
     pub const NODES: u32 = Limits::DEFAULT.max_nodes;
     pub const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4","githash":"0"}}}"#;
@@ -1834,9 +1739,18 @@ mod tests {
         ]
         .join("\r\n");
         for size in 1..=records.len() {
-            let reader = BufReader::with_capacity(size, records.as_bytes());
-            let summary =
-                check_ndjson_stream(reader, AxiomPolicy::strict(), Limits::DEFAULT, NODES, false)?;
+            let summary = check_ndjson_stream(
+                records.as_bytes(),
+                AxiomPolicy::strict(),
+                Limits::DEFAULT,
+                NODES,
+                false,
+                Pool {
+                    readers: 2,
+                    block: size,
+                    ..Pool::ALONE
+                },
+            )?;
             assert_eq!(summary.names_count, 1);
             assert_eq!(summary.exprs_count, 3);
         }
@@ -1858,6 +1772,7 @@ mod tests {
                 Limits::DEFAULT,
                 NODES,
                 false,
+                Pool::ALONE,
             );
             assert!(
                 matches!(result, Err(CheckError { kind: CheckErrorKind::Parse, line: 3, ref message }) if message.contains("duplicate key") || message.contains("surrogate"))
@@ -1870,6 +1785,7 @@ mod tests {
             Limits::DEFAULT,
             NODES,
             false,
+            Pool::ALONE,
         );
         assert!(matches!(
             result,

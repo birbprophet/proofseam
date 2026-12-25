@@ -1,4 +1,3 @@
-use alloc::vec;
 use alloc::vec::Vec;
 
 use super::table::{Memo, index, pair, split};
@@ -48,6 +47,7 @@ struct Entry<const N: usize> {
 struct Table<const N: usize> {
     entries: Vec<Entry<N>>,
     hashes: Vec<u32>,
+    size: usize,
     stored: usize,
     noted: Vec<u32>,
     epoch: u32,
@@ -64,6 +64,7 @@ impl<const N: usize> Table<N> {
         Self {
             entries: Vec::new(),
             hashes: Vec::new(),
+            size: 0,
             stored: 0,
             noted: Vec::new(),
             epoch: 1,
@@ -72,7 +73,7 @@ impl<const N: usize> Table<N> {
 
     #[inline]
     fn find(&self, key: &Key) -> Found {
-        let slot = index(key.hash) & self.entries.len().wrapping_sub(1);
+        let slot = index(key.hash) & self.size.wrapping_sub(1);
         match (self.entries.get(slot), key.words.first_chunk::<N>()) {
             (Some(entry), Some(words)) if entry.stamp == self.epoch && entry.key == *words => {
                 entry.found
@@ -83,10 +84,10 @@ impl<const N: usize> Table<N> {
 
     #[inline]
     fn store(&mut self, key: &Key, found: Found, pending: bool) {
-        if self.stored >= self.entries.len() && self.entries.len() < MOST {
+        if self.stored >= self.size && self.size < MOST {
             self.grow();
         }
-        let slot = index(key.hash) & self.entries.len().wrapping_sub(1);
+        let slot = index(key.hash) & self.size.wrapping_sub(1);
         let (Some(entry), Some(words)) = (self.entries.get_mut(slot), key.words.first_chunk::<N>())
         else {
             return;
@@ -117,18 +118,22 @@ impl<const N: usize> Table<N> {
     #[cold]
     fn grow(&mut self) {
         self.forget_noted();
-        let size = self.entries.len().wrapping_mul(2).max(START);
-        let entries = core::mem::replace(&mut self.entries, vec![Self::EMPTY; size]);
-        let hashes = core::mem::replace(&mut self.hashes, vec![0; size]);
-        for (entry, hash) in entries.into_iter().zip(hashes) {
-            if entry.stamp != self.epoch {
-                continue;
-            }
-            let slot = index(hash) & size.wrapping_sub(1);
-            if let (Some(own), Some(known)) =
-                (self.entries.get_mut(slot), self.hashes.get_mut(slot))
-            {
-                (*own, *known) = (entry, hash);
+        let old = self.size;
+        self.size = old.wrapping_mul(2).max(START);
+        if self.entries.len() < self.size {
+            self.entries.resize(self.size, Self::EMPTY);
+            self.hashes.resize(self.size, 0);
+        }
+        for at in 0..old {
+            let hash = self.hashes.get(at).copied().unwrap_or(0);
+            let slot = index(hash) & self.size.wrapping_sub(1);
+            let live = self
+                .entries
+                .get(at)
+                .is_some_and(|own| own.stamp == self.epoch);
+            if live && slot != at {
+                self.entries.swap(at, slot);
+                self.hashes.swap(at, slot);
             }
         }
     }
@@ -147,6 +152,7 @@ impl<const N: usize> Table<N> {
             return;
         }
         self.stored = 0;
+        self.size = 0;
         if let Some(next) = self.epoch.checked_add(1) {
             self.epoch = next;
         } else {
@@ -419,5 +425,51 @@ mod tests {
         }
         assert!(recall.near.epoch >= 1 && recall.near.epoch < 16);
         assert!(recall.wide.epoch >= 1 && recall.wide.epoch < 16);
+    }
+
+    #[test]
+    fn a_cleared_recall_answers_like_a_new_one_whatever_it_held() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from(state >> 32).unwrap_or(0)
+        };
+        let mut used = Recall::new();
+        let mut lost = 0;
+        for held in [0, 900, 1_100, 5_000, 40, 20_000, 3_000] {
+            for _ in 0..held {
+                let key = make_key(if next() & 1 == 0 { NEAR } else { WIDE }, next(), 0);
+                let found = Found {
+                    value: Val(next() | 1),
+                    ty: Val::NONE,
+                };
+                used.store(&key, found, next().trailing_zeros() >= 3);
+            }
+            used.clear();
+            let mut fresh = Recall::new();
+            for at in 0..6_000 {
+                let key = make_key(if next() & 1 == 0 { NEAR } else { WIDE }, next() & 0xfff, 0);
+                let found = [&used, &fresh].map(|recall| {
+                    let found = recall.find(&key);
+                    (found.value, found.ty)
+                });
+                assert_eq!(found[0], found[1], "{held} {at}");
+                let kept = Found {
+                    value: Val(at + 1),
+                    ty: Val::NONE,
+                };
+                let pending = next().trailing_zeros() >= 6;
+                for recall in [&mut used, &mut fresh] {
+                    recall.store(&key, kept, pending);
+                    if pending && at.trailing_zeros() >= 2 {
+                        recall.forget_noted();
+                    }
+                }
+            }
+            lost += 12_000 - u32::try_from(fresh.held()).unwrap_or(0);
+        }
+        assert!(lost > 0);
     }
 }

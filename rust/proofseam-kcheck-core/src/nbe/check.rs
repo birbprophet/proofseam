@@ -2,11 +2,12 @@ use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
 use super::recall::Key;
-use super::state::{Core, Side, Word};
+use super::state::{Core, Side};
 use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, Val};
+use super::words::Word;
 use crate::expr::is_byte_hex;
 use crate::level::LevelId;
 
@@ -18,7 +19,7 @@ pub(super) struct Typed {
     pub(super) value: Val,
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
         let info = self.heap.terms.get(term);
         match info.node {
@@ -36,7 +37,7 @@ impl Core {
             }
             _ => {}
         }
-        let shared = info.shared();
+        let shared = self.heap.terms.shared(term, info);
         let mut key = Key::EMPTY;
         if shared {
             self.heap.key(term, scope, &mut key)?;
@@ -131,7 +132,7 @@ impl Core {
         ty: TermId,
         body: TermId,
     ) -> Res<(LevelId, Scope)> {
-        let used = self.heap.terms.get(body).uses(0);
+        let used = self.heap.terms.get(body).uses_bound();
         let (level, domain) = self.check_sort(ty, scope, used)?;
         let local = self.binder_local(term, scope, body, domain)?;
         Ok((level, self.heap.deepen(scope, local)?))
@@ -144,7 +145,7 @@ impl Core {
         body: TermId,
         domain: Val,
     ) -> Res<Val> {
-        if !self.heap.terms.get(body).uses(0) {
+        if !self.heap.terms.get(body).uses_bound() {
             return Ok(Val::NONE);
         }
         let depth = self.heap.reach(term, scope)?.max(self.heap.level(domain));
@@ -228,7 +229,7 @@ impl Core {
             {
                 hit(Event::TelescopeBinder);
                 let arg = self.spine.pop().ok_or(Fail::Invalid)?;
-                let used = want || self.heap.terms.get(inner).uses(0);
+                let used = want || self.heap.terms.get(inner).uses_bound();
                 let node = self.node(arg);
                 let found = if matches!(node, Node::Lam(..)) {
                     let expected = self.eval(domain, &frame)?;
@@ -330,7 +331,7 @@ impl Core {
             }
             return Ok(found.value);
         }
-        let memo = if info.shared() {
+        let memo = if self.heap.terms.shared(term, info) {
             let at = self.heap.close(Shape::Lam, term, scope)?;
             Some(pair(at.0, expected.0))
         } else {
@@ -376,8 +377,8 @@ impl Core {
                 && let Node::Pi(domain, codomain) = self.node(goal)
             {
                 self.tick()?;
-                let used =
-                    self.heap.terms.get(body).uses(0) || self.heap.terms.get(codomain).uses(0);
+                let used = self.heap.terms.get(body).uses_bound()
+                    || self.heap.terms.get(codomain).uses_bound();
                 let (_, own) = self.check_sort(ty, &scope, true)?;
                 self.expect(own, domain, &frame)?;
                 let local = if used {

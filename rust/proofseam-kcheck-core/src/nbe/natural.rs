@@ -1,10 +1,12 @@
 use alloc::vec::Vec;
 
+use super::constant::{Kind, Native};
 use super::conv::NATIVE_BUDGET;
 use super::fail::{Fail, Res};
-use super::state::{Core, Kind, Mode, Native, Side, Word};
+use super::state::{Core, Mode, Side};
 use super::term::{Node, TermId};
 use super::value::{Cell, Val};
+use super::words::Word;
 use crate::expr::is_byte_hex;
 use crate::limbs::{cost_of, merged, product};
 use crate::limits::MAX_NAT_BITS;
@@ -32,7 +34,7 @@ fn raised(value: Nat, extra: u64) -> Nat {
     }
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn nat_value(&mut self, value: Nat) -> Res<Val> {
         if value.bit_len() > MAX_NAT_BITS {
             return Err(Fail::NatSize.into());

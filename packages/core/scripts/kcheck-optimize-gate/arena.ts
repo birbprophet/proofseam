@@ -76,6 +76,18 @@ const MALFORMED = [
       "renovation/169_byteArrayNotString",
     ],
   },
+  {
+    message: "stream did not contain valid UTF-8",
+    reason: "the case itself is a byte sequence that is not valid UTF-8",
+    cases: [
+      "other/name-invalid-byte",
+      "other/name-utf8-surrogate",
+      "other/str-cesu8-surrogate-pair",
+      "other/str-invalid-bytes",
+      "other/str-overlong",
+      "other/str-utf8-surrogates",
+    ],
+  },
 ];
 const REVIEWED = {
   revision: "e1b0de229177a1bc8dedca2280c250e3c287d2e8",

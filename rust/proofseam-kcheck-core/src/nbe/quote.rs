@@ -2,10 +2,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
-use super::state::{Core, Mode, Side, Word};
+use super::state::{Core, Mode, Side};
 use super::table::{hash1, index, pair};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
+use super::words::Word;
 use crate::level::{LevelId, NameId};
 
 const START: usize = 1 << 6;
@@ -249,7 +250,7 @@ impl BinderView<'_> {
     }
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn local_term(&mut self, at: Val) -> Res<TermId> {
         let level = self.heap.level(at);
         self.make(Node::FVar { id: at.0, level })
@@ -395,7 +396,7 @@ impl Core {
     }
 
     pub(super) fn abstracted(&mut self, term: TermId, locals: &[u32]) -> Res<TermId> {
-        let level = self.heap.terms.get(term).level();
+        let level = self.heap.terms.level(term);
         if level == 0 || locals.is_empty() {
             return Ok(term);
         }
@@ -420,7 +421,7 @@ impl Core {
     }
 
     fn abstracted_with(&mut self, term: TermId, view: BinderView<'_>) -> Res<TermId> {
-        let level = self.heap.terms.get(term).level();
+        let level = self.heap.terms.level(term);
         if level == 0 || view.locals.is_empty() || level < view.min_level {
             return Ok(term);
         }
@@ -430,7 +431,7 @@ impl Core {
 
     fn abstract_at(&mut self, term: TermId, view: BinderView<'_>, depth: u32) -> Res<TermId> {
         let info = *self.heap.terms.get(term);
-        if info.level() < view.min_level {
+        if self.heap.terms.level(term) < view.min_level {
             return Ok(term);
         }
         let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
@@ -629,7 +630,9 @@ impl Core {
         depth: u32,
     ) -> Res<TermId> {
         let info = *self.heap.terms.get(term);
-        if (value.is_none() || info.range() <= depth) && (root == 0 || info.params() == 0) {
+        if (value.is_none() || self.heap.terms.range(term, &info) <= depth)
+            && (root == 0 || info.params() == 0)
+        {
             return Ok(term);
         }
         let next = depth.checked_add(1).ok_or(Fail::Nodes)?;

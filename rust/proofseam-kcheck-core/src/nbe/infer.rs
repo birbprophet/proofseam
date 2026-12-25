@@ -1,14 +1,16 @@
 use alloc::vec::Vec;
 
+use super::constant::{Kind, Traits};
 use super::fail::{Fail, Res};
-use super::state::{Core, Kind, Mode, Side, Traits, Word};
+use super::state::{Core, Mode, Side};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::Node;
 use super::value::{Cell, Val};
+use super::words::Word;
 use crate::level::{LevelId, NameId};
 
-impl Core {
+impl Core<'_> {
     pub(super) fn infer(&mut self, at: Val) -> Res<Val> {
         if let Cell::Local { ty, .. } = self.heap.cell(at) {
             return Ok(ty);

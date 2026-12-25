@@ -7,6 +7,8 @@ use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::nbe::{Checker, Entry, Records, Switches, Tables};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
+use super::pool::{Fault, Pool};
+
 pub trait Store {
     fn begin(&mut self, policy: AxiomPolicy, v320: bool) -> Result<(), KernelError>;
     fn counts(&self) -> EnvCounts;
@@ -20,12 +22,14 @@ pub trait Store {
     fn push_app(&mut self, function: ExportId, arg: ExportId) -> Option<ExportId>;
     fn append_run(&mut self, most: usize, records: &mut impl Records) -> Option<usize>;
     fn export_len(&self) -> usize;
+    fn room(&self) -> usize;
     fn export_id(&self, at: usize) -> Option<ExportId>;
     fn export_is_closed(&self, id: ExportId) -> bool;
     fn resolve_type(&mut self, id: ExportId) -> Option<ExprId>;
     fn resolve_body(&mut self, id: ExportId) -> Option<ExprId>;
     fn admit(&mut self, declarations: Vec<Declaration>) -> Result<(), KernelError>;
     fn admit_entry(&mut self, entry: &Entry<'_>) -> Option<Result<(), KernelError>>;
+    fn settle(&mut self) -> Result<(), Fault>;
 }
 
 pub struct Shared {
@@ -33,15 +37,17 @@ pub struct Shared {
     switches: Switches,
     tables: Tables,
     checker: Option<Checker>,
+    pool: Pool,
 }
 
 impl Shared {
-    pub fn new(limits: Limits, max_export: u32, switches: Switches) -> Self {
+    pub fn new(limits: Limits, max_export: u32, switches: Switches, pool: Pool) -> Self {
         Self {
             limits,
             switches,
             tables: Tables::new(limits, max_export),
             checker: None,
+            pool,
         }
     }
 
@@ -110,6 +116,11 @@ impl Store for Shared {
     }
 
     #[inline]
+    fn room(&self) -> usize {
+        self.tables.room()
+    }
+
+    #[inline]
     fn export_id(&self, at: usize) -> Option<ExportId> {
         self.tables.export_id(at)
     }
@@ -130,11 +141,22 @@ impl Store for Shared {
         self.checker
             .as_mut()
             .ok_or(KernelError::InvalidExpr)?
-            .admit(&mut self.tables, &declarations)
+            .enlist(&mut self.tables, &declarations)
     }
 
     fn admit_entry(&mut self, entry: &Entry<'_>) -> Option<Result<(), KernelError>> {
         let checker = self.checker.as_mut()?;
-        Some(checker.admit_entry(&mut self.tables, entry))
+        Some(checker.enlist_entry(&mut self.tables, entry))
+    }
+
+    fn settle(&mut self) -> Result<(), Fault> {
+        let Some(checker) = &mut self.checker else {
+            return Ok(());
+        };
+        let found = self.pool.check(checker, &self.tables)?;
+        if checker.failed() {
+            return Err(Fault::Failed);
+        }
+        checker.confirm(found).map_err(|_| Fault::Broken)
     }
 }

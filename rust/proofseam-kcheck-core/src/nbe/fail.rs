@@ -107,6 +107,16 @@ const DATA_MASK: u32 = (1 << KIND_SHIFT) - 1;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Code(u32);
 
+impl Fail {
+    #[must_use]
+    pub const fn exhausted(self) -> bool {
+        matches!(
+            self,
+            Self::Steps | Self::Budget | Self::Depth | Self::Nodes | Self::NatSize
+        )
+    }
+}
+
 impl Code {
     pub const STEPS: Self = Self(0);
     pub const BUDGET: Self = Self(1 << KIND_SHIFT);

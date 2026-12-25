@@ -1,4 +1,5 @@
 mod check;
+mod constant;
 mod conv;
 mod copies;
 mod decl;
@@ -9,6 +10,8 @@ mod identity;
 mod import;
 mod inductive;
 mod infer;
+mod layer;
+mod library;
 mod machine;
 #[cfg(test)]
 mod model;
@@ -23,8 +26,9 @@ mod tables;
 pub mod tally;
 mod term;
 mod value;
+mod words;
 
-pub use import::{Checker, Entry};
+pub use import::{Checker, Entry, Inspector, Verified, Worker};
 pub use source::{Binding, Records};
 pub use state::Switches;
 pub use tables::Tables;

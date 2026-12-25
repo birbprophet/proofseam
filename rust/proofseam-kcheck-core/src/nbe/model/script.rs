@@ -13,7 +13,6 @@ use crate::inductive::check_and_insert_inductive;
 use crate::level::{Level as Known, LevelArena, LevelId, NameId, NameTable};
 use crate::limits::Limits;
 use crate::nat::Nat;
-use crate::nbe::state::Core;
 use crate::nbe::{Checker, Switches, Tables};
 use crate::policy::AxiomPolicy;
 
@@ -728,19 +727,47 @@ impl Session {
     pub fn admit(&mut self, item: &[Declaration]) -> Result<(), KernelError> {
         let own = &mut self.own;
         let item = own.declarations(item).ok_or(KernelError::InvalidExpr)?;
-        if self.resets {
-            self.checker.inside(&mut own.store, Core::reset)?;
-        }
         self.checker.admit(&mut own.store, &item)
     }
 
     pub fn run(&mut self, script: &Script) -> Result<(), KernelError> {
         script.items.iter().try_for_each(|item| self.admit(item))
     }
+
+    pub fn enlist(&mut self, script: &Script) -> Result<(), KernelError> {
+        for item in &script.items {
+            let item = self.own.declarations(item);
+            let item = item.ok_or(KernelError::InvalidExpr)?;
+            self.checker.enlist(&mut self.own.store, &item)?;
+        }
+        Ok(())
+    }
+
+    fn run_later(&mut self, script: &Script) -> Result<(), KernelError> {
+        let enlisted = self.enlist(script);
+        let size = if self.resets { 1 } else { usize::MAX };
+        let mut batches = self.checker.batches(0, size, u32::MAX).into_iter();
+        if enlisted.is_err() {
+            let mut inspector = self.checker.inspector(&self.own.store)?;
+            let found = batches.try_for_each(|batch| inspector.inspect(batch));
+            return found.map_err(|(_, err)| err).and(enlisted);
+        }
+        let mut worker = self.checker.worker(&self.own.store)?;
+        let found = batches.map(|batch| worker.verify(batch).map_err(|(_, err)| err));
+        let found = found.collect::<Result<_, _>>()?;
+        self.checker.confirm(found)
+    }
 }
 
 pub fn renewed(script: &Script, setup: Setup) -> Result<(), KernelError> {
-    Session::open(script, setup)?.run(script)
+    let later = Session::open(script, setup)?.run_later(script);
+    let at_once = Session::open(script, setup)?.run(script);
+    let verdicts = [&later, &at_once].map(Verdict::from);
+    assert!(
+        verdicts[0].agrees(verdicts[1]),
+        "{setup:?} {later:?} {at_once:?}"
+    );
+    later
 }
 
 #[derive(Clone, Debug)]

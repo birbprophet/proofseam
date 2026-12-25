@@ -1,11 +1,13 @@
 use alloc::vec::Vec;
 
+use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
-use super::state::{Core, Kind, Mode, Proof, Side, Traits, Word};
-use super::table::{index, pair};
+use super::state::{Core, Mode, Side};
+use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::Node;
 use super::value::{Cell, Val};
+use super::words::Word;
 use crate::level::NameId;
 use crate::nat::Nat;
 
@@ -52,7 +54,7 @@ fn failed_key(a: Val, b: Val) -> u64 {
     }
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
         if a == b {
             return Ok(true);
@@ -132,7 +134,8 @@ impl Core {
             if !self.conv(domain, expected)? {
                 return Ok(false);
             }
-            let used = self.heap.terms.get(body).uses(0) || self.heap.terms.get(inner).uses(0);
+            let used =
+                self.heap.terms.get(body).uses_bound() || self.heap.terms.get(inner).uses_bound();
             let local = if used {
                 level = level.max(self.heap.level(domain));
                 let local = self.heap.local(level, domain)?;
@@ -787,7 +790,7 @@ impl Core {
                 ctor.params.saturating_add(ctor.fields)
             }
             Some(Kind::Recursor(at)) => {
-                let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+                let rec = self.recursor(at).ok_or(Fail::Invalid)?;
                 if !(rec.eta || rec.k) || rec.rules.is_empty() {
                     return Ok(false);
                 }

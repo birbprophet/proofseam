@@ -4,7 +4,7 @@ mod json;
 mod ndjson;
 
 use std::fs::File;
-use std::io::{self, BufReader, Write};
+use std::io::{self, Write};
 use std::process::ExitCode;
 use std::str::FromStr;
 
@@ -12,7 +12,8 @@ use proofseam_kcheck_core::limits::{DEFAULT_MAX_EXPORT_NODES, Limits};
 use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 
 use crate::ndjson::{
-    CheckError, CheckErrorKind, READ_BUFFER, StreamSummary, check_ndjson_file, check_ndjson_stream,
+    CheckError, CheckErrorKind, Pool, StreamSummary, check_ndjson_file, check_ndjson_stream,
+    stack_for,
 };
 
 struct CliArgs {
@@ -22,6 +23,7 @@ struct CliArgs {
     allowed_axioms: Vec<String>,
     limits: Limits,
     max_export: u32,
+    jobs: usize,
     show_help: bool,
 }
 
@@ -29,14 +31,27 @@ const LIMITS: Limits = Limits {
     max_depth: 1 << 15,
     ..Limits::DEFAULT
 };
-const STACK_BASE: usize = 8 << 20;
-const STACK_PER_DEPTH: usize = 8 << 10;
+const MOST_DEFAULT_JOBS: usize = 8;
+const MOST_JOBS: usize = 256;
+
+fn default_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MOST_DEFAULT_JOBS)
+}
 
 fn parse_limit<T: FromStr + PartialOrd + From<u8>>(flag: &str, raw: &str) -> Result<T, String> {
     raw.parse()
         .ok()
         .filter(|value| *value > T::from(0))
         .ok_or_else(|| format!("{flag} requires a positive integer in range"))
+}
+
+fn parse_jobs(raw: &str) -> Result<usize, String> {
+    raw.parse()
+        .ok()
+        .filter(|jobs| (1..=MOST_JOBS).contains(jobs))
+        .ok_or_else(|| format!("--jobs requires an integer from 1 to {MOST_JOBS}"))
 }
 
 fn set_limit(
@@ -66,6 +81,7 @@ where
     let mut allowed_axioms = Vec::new();
     let mut limits = LIMITS;
     let mut max_export = DEFAULT_MAX_EXPORT_NODES;
+    let mut jobs = default_jobs();
     let mut show_help = false;
     let mut iter = args.into_iter();
     let _ = iter.next();
@@ -104,6 +120,13 @@ where
                     .ok_or_else(|| format!("{arg} requires a value"))?;
                 set_limit(&mut limits, &mut max_export, &arg, &value)?;
             }
+            "--jobs" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| format!("{arg} requires a value"))?;
+                jobs = parse_jobs(&value)?;
+            }
+            _ if let Some(value) = arg.strip_prefix("--jobs=") => jobs = parse_jobs(value)?,
             _ if let Some((flag @ ("--max-steps" | "--max-depth" | "--max-nodes"), raw)) =
                 arg.split_once('=') =>
             {
@@ -134,6 +157,7 @@ where
             allowed_axioms,
             limits,
             max_export,
+            jobs,
             show_help: true,
         });
     }
@@ -147,6 +171,7 @@ where
         allowed_axioms,
         limits,
         max_export,
+        jobs,
         show_help: false,
     })
 }
@@ -194,17 +219,14 @@ fn main() -> ExitCode {
     };
     if args.show_help {
         write_line_stdout(
-            "usage: proofseam-kcheck [--parse-only] [--strict-axioms] [--allow-axiom <name>]... [--max-steps <n>] [--max-depth <n>] [--max-nodes <n>] (<file>|-)",
+            "usage: proofseam-kcheck [--parse-only] [--strict-axioms] [--allow-axiom <name>]... [--max-steps <n>] [--max-depth <n>] [--max-nodes <n>] [--jobs <n>] (<file>|-)",
         );
         return ExitCode::SUCCESS;
     }
     let result = if args.parse_only {
         Some(check_input(&args))
     } else {
-        let stack = usize::try_from(args.limits.max_depth)
-            .unwrap_or(usize::MAX)
-            .saturating_mul(STACK_PER_DEPTH)
-            .saturating_add(STACK_BASE);
+        let stack = stack_for(args.limits);
         match std::thread::Builder::new()
             .stack_size(stack)
             .spawn(move || check_input(&args))
@@ -232,14 +254,15 @@ fn main() -> ExitCode {
 
 fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
     let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
+    let pool = Pool::new(args.jobs, stack_for(args.limits));
     if args.input == "-" {
-        let reader = BufReader::with_capacity(READ_BUFFER, io::stdin().lock());
         return check_ndjson_stream(
-            reader,
+            io::stdin(),
             policy,
             args.limits,
             args.max_export,
             args.parse_only,
+            pool,
         );
     }
     let file = File::open(&args.input).map_err(|err| CheckError {
@@ -247,7 +270,14 @@ fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
         line: 0,
         message: format!("failed to open {}: {err}", args.input),
     })?;
-    check_ndjson_file(&file, policy, args.limits, args.max_export, args.parse_only)
+    check_ndjson_file(
+        &file,
+        policy,
+        args.limits,
+        args.max_export,
+        args.parse_only,
+        pool,
+    )
 }
 
 fn report(result: Result<StreamSummary, CheckError>) -> ExitCode {

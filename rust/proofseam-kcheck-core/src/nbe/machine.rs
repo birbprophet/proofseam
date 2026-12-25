@@ -1,11 +1,15 @@
+use super::constant::{Ctor, Kind, Proof};
 use super::fail::{Fail, Res};
-use super::state::{Core, Ctor, Kind, Mode, Proof, Side, Word};
+use super::state::{Core, Mode, Side};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
+use super::words::Word;
 use crate::env::QuotKind;
 use crate::level::NameId;
+
+const MOST_PASSED: usize = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pick {
@@ -26,7 +30,7 @@ impl Next {
     }
 }
 
-impl Core {
+impl Core<'_> {
     pub(super) fn whnf(&mut self, at: Val, mode: Mode) -> Res<Val> {
         if self.is_value(at, mode) {
             return Ok(at);
@@ -55,7 +59,9 @@ impl Core {
         self.enter()?;
         let base = self.args.len();
         let vars = self.heap.vars_len();
+        let trail = self.trail.len();
         let result = f(self, base);
+        self.trail.truncate(trail);
         self.args.truncate(base);
         self.heap.vars.truncate(vars);
         self.leave();
@@ -89,8 +95,16 @@ impl Core {
     ) -> Res<Next> {
         let mut head = start;
         let mut origin: Option<(Val, usize)> = None;
+        let trail = self.trail.len();
         loop {
             self.tick()?;
+            if origin.is_none()
+                && let Some(known) = self.passed(start, head, base, mode)?
+            {
+                self.args.truncate(base);
+                self.arrived(trail, known);
+                return Ok(Next::Head(known));
+            }
             match self.heap.cell(head) {
                 Cell::App(f, a) => {
                     if origin.is_none() {
@@ -143,7 +157,44 @@ impl Core {
             self.args.truncate(len);
             head = at;
         }
-        self.wrap(head, base).map(Next::Head)
+        let value = self.wrap(head, base)?;
+        self.arrived(trail, value);
+        Ok(Next::Head(value))
+    }
+
+    fn passed(&mut self, start: Val, head: Val, base: usize, mode: Mode) -> Res<Option<Val>> {
+        if mode != Mode::Full || head == start {
+            return Ok(None);
+        }
+        let count = self.args.len().wrapping_sub(base);
+        let at = match self.heap.cell(head) {
+            Cell::App(..) if count == 0 => head,
+            Cell::Proj { .. } if (1..=MOST_PASSED).contains(&count) => {
+                let mut at = head;
+                for arg in (base..self.args.len()).rev() {
+                    let arg = *self.args.get(arg).ok_or(Fail::Invalid)?;
+                    at = self.heap.app(at, arg)?;
+                }
+                at
+            }
+            _ => return Ok(None),
+        };
+        hit(Event::Passed);
+        let known = self.caches.get(Side::Full, at).some();
+        if known.is_some() {
+            hit(Event::PassedKnown);
+        } else {
+            self.trail.push(at);
+        }
+        Ok(known)
+    }
+
+    fn arrived(&mut self, trail: usize, value: Val) {
+        while self.trail.len() > trail {
+            if let Some(at) = self.trail.pop() {
+                self.caches.set(Side::Full, at, value);
+            }
+        }
     }
 
     fn project(&mut self, at: Val, pick: Pick, value: Val, mode: Mode) -> Res<Option<Val>> {
@@ -409,7 +460,7 @@ impl Core {
 
     fn iota(&mut self, name: NameId, levels: u32, at: u32, base: usize) -> Res<Option<Val>> {
         let end = self.args.len();
-        let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+        let rec = self.recursor(at).ok_or(Fail::Invalid)?;
         let (major_at, prefix, k, eta, proof, induct, params) = (
             rec.major, rec.prefix, rec.k, rec.eta, rec.proof, rec.induct, rec.params,
         );
@@ -465,7 +516,7 @@ impl Core {
             }
             let from = self.args.len();
             for at in (start..start.saturating_add(calls)).rev() {
-                let call = *self.calls.get(at).ok_or(Fail::Invalid)?;
+                let call = self.library.call(&self.own, at).ok_or(Fail::Invalid)?;
                 let call = self.eval(call, &scope)?;
                 self.args.push(call);
             }
@@ -492,11 +543,11 @@ impl Core {
         }
     }
 
-    fn major_fields(&mut self, value: Val, at: u32) -> Res<Option<super::state::Rule>> {
+    fn major_fields(&mut self, value: Val, at: u32) -> Res<Option<super::constant::Rule>> {
         let value = self.expose_literal(value)?;
         if let Some(number) = self.nat_literal(value) {
             let pred = number.pred();
-            let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+            let rec = self.recursor(at).ok_or(Fail::Invalid)?;
             if rec.induct != self.word(Word::Nat) {
                 return Ok(None);
             }
@@ -513,7 +564,7 @@ impl Core {
         let start = self.args.len();
         self.spread(value);
         let count = self.args.len().saturating_sub(start);
-        let rec = self.recursors.get(index(at)).ok_or(Fail::Invalid)?;
+        let rec = self.recursor(at).ok_or(Fail::Invalid)?;
         if let Some(rule) = rec.rules.get(index(ctor.cidx)).copied()
             && rule.ctor == name
             && rule.fields == ctor.fields

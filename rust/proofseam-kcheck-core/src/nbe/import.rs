@@ -1,13 +1,20 @@
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::ops::Range;
 
-use super::decl::{Body, Header, admit};
+use super::decl::{Body, Header, admit, begin, kind_of};
 use super::fail::{Code, Fail, Res};
 use super::identity::Identity;
-use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_family};
+use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_family, foretell};
+use super::library::{Draft, Library, Meter, Own};
+use super::primitive::{native_word, satisfies};
+use super::source::Source;
 use super::state::{Core, Switches};
+use super::table::index;
 use super::tables::Tables;
 use super::term::TermId;
+use super::words::WORDS;
 use crate::check::KernelError;
 use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, ReducibilityHint, Safety};
 use crate::expr::{ExportId, ExprId, Proof};
@@ -24,11 +31,54 @@ pub struct Entry<'a> {
     pub hints: Option<ReducibilityHint>,
 }
 
+#[derive(Debug)]
+enum Task {
+    Done,
+    Single {
+        name: NameId,
+        params: u32,
+        ty: TermId,
+        body: Body,
+    },
+    Family(Box<Block>),
+}
+
+#[derive(Debug)]
+struct Item {
+    visible: u32,
+    terms: u32,
+    task: Task,
+}
+
 pub struct Checker {
-    core: Core,
+    library: Library,
+    items: Vec<Item>,
+    checked: usize,
+    policy: AxiomPolicy,
+    limits: Limits,
+    switches: Switches,
+    pub(super) v320: bool,
     identity: Identity,
     counts: EnvCounts,
     failed: bool,
+    #[cfg(test)]
+    pub(super) steps: u64,
+}
+
+pub struct Inspector<'a> {
+    core: Core<'a>,
+    items: &'a [Item],
+}
+
+pub struct Worker<'a> {
+    inspector: Inspector<'a>,
+    owner: u64,
+}
+
+#[derive(Debug)]
+pub struct Verified {
+    owner: u64,
+    items: Range<usize>,
 }
 
 const fn lists(decl: &Declaration) -> [usize; 3] {
@@ -80,6 +130,82 @@ fn describe(names: &NameTable, fail: Fail) -> KernelError {
     }
 }
 
+fn report(core: &Core<'_>, found: Code) -> KernelError {
+    let fail = found.fail(core.fault);
+    let mut error = describe(core.names, fail);
+    if let (Fail::Arity(name, _), KernelError::LevelParamCountMismatch { expected, .. }) =
+        (fail, &mut error)
+    {
+        *expected = core.constant(name).map_or(0, |found| found.arity);
+    }
+    error
+}
+
+impl Worker<'_> {
+    pub fn verify(&mut self, batch: Range<usize>) -> Result<Verified, (usize, KernelError)> {
+        self.inspector.inspect(batch.clone())?;
+        Ok(Verified {
+            owner: self.owner,
+            items: batch,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn spent(
+        &mut self,
+        items: impl Iterator<Item = usize>,
+    ) -> Vec<(u64, Result<(), KernelError>)> {
+        let _ = self.verify(0..0);
+        let checked = items.map(|at| {
+            let found = self.inspector.check(at);
+            (self.inspector.core.steps, found)
+        });
+        checked.collect()
+    }
+}
+
+impl Inspector<'_> {
+    pub fn inspect(&mut self, mut batch: Range<usize>) -> Result<(), (usize, KernelError)> {
+        let before = |at: usize| {
+            let item = at.checked_sub(1).and_then(|at| self.items.get(at));
+            item.map_or(0, |item| index(item.terms))
+        };
+        self.core.renew(before(batch.start)..before(batch.end));
+        batch.try_for_each(|at| self.check(at).map_err(|err| (at, err)))
+    }
+
+    fn check(&mut self, at: usize) -> Result<(), KernelError> {
+        let item = self.items.get(at).ok_or(KernelError::InvalidExpr)?;
+        self.judge(item).map_err(|code| report(&self.core, code))
+    }
+
+    fn judge(&mut self, item: &Item) -> Res<()> {
+        let core = &mut self.core;
+        match &item.task {
+            Task::Done => Ok(()),
+            &Task::Single {
+                name,
+                params,
+                ty,
+                body,
+            } => {
+                core.look_back(index(item.visible));
+                let params = core.library.params(params)?.to_vec();
+                admit(core, &Header { name, params, ty }, body)
+            }
+            Task::Family(block) => {
+                core.look_back(index(item.visible));
+                let certified = admit_family(core, block)?;
+                let foretold = core.library.holds(&core.own, core.visible);
+                if certified.is_some() || !foretold {
+                    return Err(Fail::Invalid.into());
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 impl Checker {
     pub fn new(
         tables: &mut Tables,
@@ -92,16 +218,24 @@ impl Checker {
         if !tables.claim(&identity) {
             return Err(KernelError::InvalidExpr);
         }
-        let mut core = match Core::new(&mut tables.names, policy, limits, switches) {
-            Ok(core) => core,
-            Err(code) => return Err(describe(&tables.names, code.fail(0))),
-        };
-        core.v320 = v320;
+        let mut known = Vec::new();
+        for word in WORDS {
+            let word = tables.names.intern(word);
+            known.push(word.ok_or(KernelError::ArenaExhausted)?);
+        }
         Ok(Self {
-            core,
+            library: Library::new(known),
+            items: Vec::new(),
+            checked: 0,
+            policy,
+            limits,
+            switches,
+            v320,
             identity,
             counts: EnvCounts::default(),
             failed: false,
+            #[cfg(test)]
+            steps: 0,
         })
     }
 
@@ -112,12 +246,56 @@ impl Checker {
 
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.core.constants.len()
+        self.items.len()
     }
 
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.core.constants.is_empty()
+        self.items.is_empty()
+    }
+
+    #[must_use]
+    pub fn batches(&self, from: usize, items: usize, terms: u32) -> Vec<Range<usize>> {
+        let mut found = Vec::new();
+        let (mut start, mut first) = (from, None);
+        for (at, item) in self.items.iter().enumerate().skip(from) {
+            let since = *first.get_or_insert(item.terms);
+            let ended =
+                at.saturating_sub(start) >= items || item.terms.saturating_sub(since) >= terms;
+            if ended && at > start {
+                found.push(start..at);
+                (start, first) = (at, Some(item.terms));
+            }
+        }
+        if start < self.items.len() {
+            found.push(start..self.items.len());
+        }
+        found
+    }
+
+    #[must_use]
+    pub const fn failed(&self) -> bool {
+        self.failed
+    }
+
+    pub fn worker<'a>(&'a self, tables: &'a Tables) -> Result<Worker<'a>, KernelError> {
+        if self.failed {
+            return Err(KernelError::InvalidExpr);
+        }
+        Ok(Worker {
+            inspector: self.inspector(tables)?,
+            owner: self.identity.key(),
+        })
+    }
+
+    pub fn inspector<'a>(&'a self, tables: &'a Tables) -> Result<Inspector<'a>, KernelError> {
+        if !tables.belongs_to(&self.identity) {
+            return Err(KernelError::InvalidExpr);
+        }
+        Ok(Inspector {
+            core: Core::new(tables, &self.library, self.limits, self.switches, self.v320),
+            items: &self.items,
+        })
     }
 
     pub fn admit(
@@ -125,10 +303,8 @@ impl Checker {
         tables: &mut Tables,
         declarations: &[Declaration],
     ) -> Result<(), KernelError> {
-        self.borrowing(tables, |own, names| {
-            own.afford(declarations)?;
-            own.admit_all(names, declarations)
-        })
+        self.enlist(tables, declarations)?;
+        self.check_rest(tables)
     }
 
     pub fn admit_entry(
@@ -136,11 +312,64 @@ impl Checker {
         tables: &mut Tables,
         entry: &Entry<'_>,
     ) -> Result<(), KernelError> {
-        self.borrowing(tables, |own, names| {
+        self.enlist_entry(tables, entry)?;
+        self.check_rest(tables)
+    }
+
+    #[must_use]
+    pub const fn checked(&self) -> usize {
+        self.checked
+    }
+
+    pub fn confirm(&mut self, mut found: Vec<Verified>) -> Result<(), KernelError> {
+        if self.failed {
+            return Err(KernelError::InvalidExpr);
+        }
+        found.sort_unstable_by_key(|part| part.items.start);
+        for part in found {
+            if part.owner != self.identity.key() || part.items.start > self.checked {
+                return Err(KernelError::InvalidExpr);
+            }
+            self.checked = self.checked.max(part.items.end);
+        }
+        if self.checked != self.items.len() {
+            return Err(KernelError::InvalidExpr);
+        }
+        Ok(())
+    }
+
+    fn check_rest(&mut self, tables: &mut Tables) -> Result<(), KernelError> {
+        self.guarded(tables, |own, tables| {
+            let mut worker = own.worker(tables)?;
+            let found = worker.verify(own.checked..own.items.len());
+            #[cfg(test)]
+            {
+                let steps = worker.inspector.core.steps;
+                own.steps = steps;
+            }
+            own.confirm(Vec::from([found.map_err(|(_, err)| err)?]))
+        })
+    }
+
+    pub fn enlist(
+        &mut self,
+        tables: &mut Tables,
+        declarations: &[Declaration],
+    ) -> Result<(), KernelError> {
+        self.guarded(tables, |own, tables| {
+            own.afford(declarations)?;
+            own.enlist_all(tables, declarations)
+        })
+    }
+
+    pub fn enlist_entry(
+        &mut self,
+        tables: &mut Tables,
+        entry: &Entry<'_>,
+    ) -> Result<(), KernelError> {
+        self.guarded(tables, |own, tables| {
             own.within([entry.params.len()])?;
-            own.note_copies(names)?;
-            own.admit_known(names, entry)
-                .map_err(|code| own.report(names, code))?;
+            own.enlist_known(tables, entry)?;
             let count = if entry.hints.is_some() {
                 &mut own.counts.definitions
             } else {
@@ -151,75 +380,186 @@ impl Checker {
         })
     }
 
-    fn admit_known(&mut self, names: &NameTable, entry: &Entry<'_>) -> Res<()> {
+    fn enlist_known(&mut self, tables: &Tables, entry: &Entry<'_>) -> Result<(), KernelError> {
+        let names = &tables.names;
         let known = |name: NameId| names.get(name).is_some_and(|text| !text.is_empty());
         if !known(entry.name) || !entry.params.iter().all(|&name| known(name)) {
-            return Err(Fail::Invalid.into());
+            return Err(KernelError::InvalidExpr);
         }
         let term = |id: ExportId| {
-            let found = self.core.heap.terms.resolve_export(id);
-            self.term(found.ok_or(Fail::Invalid)?)
+            let found = tables.terms.resolve_export(id);
+            found.map(|id| TermId(id.0)).ok_or(KernelError::InvalidExpr)
         };
-        let header = Header {
-            name: entry.name,
-            params: entry.params.to_vec(),
-            ty: term(entry.ty)?,
-        };
-        let value = term(entry.value)?;
+        let (ty, value) = (term(entry.ty)?, term(entry.value)?);
         let body = entry
             .hints
             .map_or(Body::Theorem(value), |hints| Body::Definition(value, hints));
-        admit(&mut self.core, &header, body)
+        self.enlist_single(tables, entry.name, entry.params, ty, body)
+    }
+
+    fn enlist_single(
+        &mut self,
+        tables: &Tables,
+        name: NameId,
+        params: &[NameId],
+        ty: TermId,
+        body: Body,
+    ) -> Result<(), KernelError> {
+        let refuse = |tables: &Tables, code: Code| describe(&tables.names, code.fail(0));
+        if self.library.place(name).is_some() {
+            return Err(describe(&tables.names, Fail::Duplicate(name)));
+        }
+        let visible = self.library.constants.len();
+        let id = self
+            .library
+            .note_params(params)
+            .map_err(|code| refuse(tables, code))?;
+        let (mut own, mut steps) = (Own::default(), 0);
+        let mut draft = self.draft(tables, &mut own, &mut steps);
+        let kind = kind_of(&mut draft, body);
+        let constant = draft
+            .made(params, ty, kind)
+            .map_err(|code| refuse(tables, code))?;
+        self.library
+            .add(name, constant)
+            .map_err(|code| refuse(tables, code))?;
+        let task = Task::Single {
+            name,
+            params: id,
+            ty,
+            body,
+        };
+        self.push(tables, visible, task)?;
+        if let Body::Definition(value, _) = body
+            && let Some((word, native)) = native_word(&self.library, name)
+        {
+            let params = params.to_vec();
+            let certified = {
+                let mut inspector = self.inspector(tables)?;
+                let core = &mut inspector.core;
+                core.look_back(self.library.constants.len());
+                begin(core);
+                satisfies(core, word, &Header { name, params, ty }, value)
+            };
+            if let Err(code) = certified
+                && code.fail(0).exhausted()
+            {
+                return Err(refuse(tables, code));
+            }
+            if certified == Ok(true) {
+                self.library.certify(word);
+                if let Some(native) = native {
+                    self.library.grant(name, native);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    const fn draft<'a>(
+        &'a self,
+        tables: &'a Tables,
+        own: &'a mut Own,
+        steps: &'a mut u64,
+    ) -> Draft<'a> {
+        Draft {
+            library: &self.library,
+            visible: self.library.constants.len(),
+            own,
+            source: &tables.terms,
+            levels: &tables.levels,
+            meter: Meter {
+                steps,
+                ceiling: self.limits.max_steps,
+            },
+        }
+    }
+
+    fn push(&mut self, tables: &Tables, visible: usize, task: Task) -> Result<(), KernelError> {
+        let small = |size: usize| u32::try_from(size).map_err(|_| KernelError::ArenaExhausted);
+        self.items.push(Item {
+            visible: small(visible)?,
+            terms: small(tables.terms.base_len())?,
+            task,
+        });
+        Ok(())
+    }
+
+    fn enlist_family(&mut self, tables: &Tables, block: Block) -> Result<(), KernelError> {
+        let refuse = |tables: &Tables, code: Code| describe(&tables.names, code.fail(0));
+        let types = block.types.iter().map(|decl| &decl.header);
+        let ctors = block.ctors.iter().map(|decl| &decl.header);
+        let recs = block.recs.iter().map(|decl| &decl.header);
+        for header in types.chain(ctors).chain(recs) {
+            self.library
+                .note_params(&header.params)
+                .map_err(|code| refuse(tables, code))?;
+        }
+        let visible = self.library.constants.len();
+        let (mut own, mut steps) = (Own::default(), 0);
+        let mut draft = self.draft(tables, &mut own, &mut steps);
+        let foretold = foretell(&mut draft, &block, self.v320);
+        draft.affordable().map_err(|code| refuse(tables, code))?;
+        let mut certified = None;
+        let task = if foretold == Ok(true) {
+            Task::Family(Box::new(block))
+        } else {
+            let mut inspector = self.inspector(tables)?;
+            let core = &mut inspector.core;
+            core.look_back(visible);
+            certified = admit_family(core, &block).map_err(|code| report(core, code))?;
+            own = core::mem::take(&mut core.own);
+            Task::Done
+        };
+        self.library
+            .absorb(own)
+            .map_err(|code| refuse(tables, code))?;
+        if let Some(word) = certified {
+            self.library.certify(word);
+        }
+        self.push(tables, visible, task)
     }
 
     #[cfg(test)]
-    pub(super) const fn core(&mut self) -> &mut Core {
-        &mut self.core
+    pub(super) fn certified(&self, word: super::words::Word) -> bool {
+        let words = self
+            .library
+            .certified_before(self.library.constants.len())
+            .words;
+        words.wrapping_shr(word.at()) & 1 != 0
     }
 
     #[cfg(test)]
     pub(super) fn inside(
         &mut self,
         tables: &mut Tables,
-        work: impl FnOnce(&mut Core),
+        work: impl FnOnce(&mut Core<'_>),
     ) -> Result<(), KernelError> {
-        self.borrowing(tables, |own, _| {
-            work(&mut own.core);
+        self.guarded(tables, |own, tables| {
+            let core = &mut own.inspector(tables)?.core;
+            core.renew(0..tables.terms.base_len());
+            core.look_back(own.library.constants.len());
+            work(core);
             Ok(())
         })
     }
 
-    fn borrowing(
+    fn guarded(
         &mut self,
         tables: &mut Tables,
-        work: impl FnOnce(&mut Self, &mut NameTable) -> Result<(), KernelError>,
+        work: impl FnOnce(&mut Self, &mut Tables) -> Result<(), KernelError>,
     ) -> Result<(), KernelError> {
         if self.failed || !tables.belongs_to(&self.identity) {
             self.failed = true;
             return Err(KernelError::InvalidExpr);
         }
-        core::mem::swap(&mut tables.levels, &mut self.core.levels);
-        core::mem::swap(&mut tables.terms, &mut self.core.heap.terms);
-        let result = work(self, &mut tables.names);
-        core::mem::swap(&mut tables.levels, &mut self.core.levels);
-        core::mem::swap(&mut tables.terms, &mut self.core.heap.terms);
+        let result = work(self, tables);
         self.failed = result.is_err();
         result
     }
 
-    fn report(&self, names: &NameTable, code: Code) -> KernelError {
-        let fail = code.fail(self.core.fault);
-        let mut error = describe(names, fail);
-        if let (Fail::Arity(name, _), KernelError::LevelParamCountMismatch { expected, .. }) =
-            (fail, &mut error)
-        {
-            *expected = self.core.constant(name).map_or(0, |found| found.arity);
-        }
-        error
-    }
-
     fn within(&self, sizes: impl IntoIterator<Item = usize>) -> Result<(), KernelError> {
-        let mut left = self.core.limits.max_steps;
+        let mut left = self.limits.max_steps;
         for size in sizes {
             left = u64::try_from(size)
                 .ok()
@@ -245,34 +585,23 @@ impl Checker {
         self.within(family.flat_map(lists))
     }
 
-    fn note_copies(&mut self, names: &NameTable) -> Result<(), KernelError> {
-        if !self.core.caches.enabled(10) {
-            return Ok(());
-        }
-        let noted = self.core.heap.terms.note_copies();
-        noted.map_err(|code| describe(names, code.fail(0)))
-    }
-
-    fn admit_all(
+    fn enlist_all(
         &mut self,
-        names: &mut NameTable,
+        tables: &mut Tables,
         declarations: &[Declaration],
     ) -> Result<(), KernelError> {
-        self.note_copies(names)?;
+        let refuse = |tables: &Tables, code: Code| describe(&tables.names, code.fail(0));
         let mut block = Block::default();
         for decl in declarations {
-            if let Some(body) = self.simple(names, decl)? {
-                let header = self
-                    .header(names, decl.header())
-                    .map_err(|code| self.report(names, code))?;
-                admit(&mut self.core, &header, body).map_err(|code| self.report(names, code))?;
+            if let Some(body) = self.simple(tables, decl)? {
+                let header = header(tables, decl.header()).map_err(|code| refuse(tables, code))?;
+                self.enlist_single(tables, header.name, &header.params, header.ty, body)?;
             } else {
-                self.family(names, decl, &mut block)
-                    .map_err(|code| self.report(names, code))?;
+                family(tables, decl, &mut block).map_err(|code| refuse(tables, code))?;
             }
         }
         if !block.types.is_empty() || !block.ctors.is_empty() || !block.recs.is_empty() {
-            admit_family(&mut self.core, names, &block).map_err(|code| self.report(names, code))?;
+            self.enlist_family(tables, block)?;
         }
         for decl in declarations {
             self.count(decl);
@@ -295,37 +624,17 @@ impl Checker {
         *slot = slot.saturating_add(1);
     }
 
-    fn term(&self, id: ExprId) -> Res<TermId> {
-        let term = TermId(id.0);
-        if self.core.heap.terms.owns(term) {
-            Ok(term)
-        } else {
-            Err(Fail::Invalid.into())
-        }
-    }
-
-    fn header(&self, names: &mut NameTable, header: &DeclarationHeader) -> Res<Header> {
-        if header.name.is_empty() || header.level_params.iter().any(String::is_empty) {
-            return Err(Fail::Invalid.into());
-        }
-        Ok(Header {
-            name: names.intern(&header.name).ok_or(Fail::Nodes)?,
-            params: intern_all(names, &header.level_params)?,
-            ty: self.term(header.ty)?,
-        })
-    }
-
-    fn simple(&self, names: &NameTable, decl: &Declaration) -> Result<Option<Body>, KernelError> {
+    fn simple(&self, tables: &Tables, decl: &Declaration) -> Result<Option<Body>, KernelError> {
         let refuse = || KernelError::UnsafeDeclaration {
             decl: String::from(decl.name()),
         };
-        let term = |id| self.term(id).map_err(|code| self.report(names, code));
+        let term = |id| term(tables, id).map_err(|code| describe(&tables.names, code.fail(0)));
         Ok(Some(match decl {
             Declaration::Axiom { is_unsafe, .. } => {
                 if *is_unsafe {
                     return Err(refuse());
                 }
-                self.core.policy.check_axiom(decl.name())?;
+                self.policy.check_axiom(decl.name())?;
                 Body::Axiom
             }
             Declaration::Definition {
@@ -342,9 +651,7 @@ impl Checker {
             Declaration::Theorem { value, .. } => {
                 let value = match *value {
                     Proof::Term(value) => value,
-                    Proof::Export(id) => self
-                        .core
-                        .heap
+                    Proof::Export(id) => tables
                         .terms
                         .resolve_export(id)
                         .ok_or(KernelError::InvalidExpr)?,
@@ -370,77 +677,103 @@ impl Checker {
             }
         }))
     }
+}
 
-    fn family(&self, names: &mut NameTable, decl: &Declaration, block: &mut Block) -> Res<()> {
-        let header = self.header(names, decl.header())?;
-        match decl {
-            Declaration::Inductive {
-                num_params,
-                num_indices,
-                num_nested,
-                all,
-                ctors,
-                is_rec,
-                is_reflexive,
-                flags,
-                ..
-            } => block.types.push(TypeDecl {
-                header,
-                params: *num_params,
-                indices: *num_indices,
-                nested: *num_nested,
-                all: intern_all(names, all)?,
-                ctors: intern_all(names, ctors)?,
-                recursive: *is_rec,
-                reflexive: *is_reflexive,
-                flags: *flags,
-            }),
-            Declaration::Constructor {
-                induct,
-                cidx,
-                num_params,
-                num_fields,
-                ..
-            } => block.ctors.push(CtorDecl {
-                header,
-                induct: names.intern(induct).ok_or(Fail::Nodes)?,
-                cidx: *cidx,
-                params: *num_params,
-                fields: *num_fields,
-            }),
-            Declaration::Recursor {
-                all,
-                num_params,
-                num_indices,
-                num_motives,
-                num_minors,
-                rules,
-                k,
-                ..
-            } => {
-                let mut found = Vec::with_capacity(rules.len());
-                for rule in rules {
-                    found.push(RuleDecl {
-                        ctor: names.intern(&rule.ctor).ok_or(Fail::Nodes)?,
-                        fields: rule.nfields,
-                        rhs: self.term(rule.rhs)?,
-                    });
-                }
-                block.recs.push(RecDecl {
-                    header,
-                    all: intern_all(names, all)?,
-                    params: *num_params,
-                    indices: *num_indices,
-                    motives: *num_motives,
-                    minors: *num_minors,
-                    rules: found,
-                    k: *k,
+fn owned(terms: &Source, id: ExprId) -> Res<TermId> {
+    let term = TermId(id.0);
+    if terms.owns(term) {
+        Ok(term)
+    } else {
+        Err(Fail::Invalid.into())
+    }
+}
+
+fn term(tables: &Tables, id: ExprId) -> Res<TermId> {
+    owned(&tables.terms, id)
+}
+
+fn header(tables: &mut Tables, header: &DeclarationHeader) -> Res<Header> {
+    if header.name.is_empty() || header.level_params.iter().any(String::is_empty) {
+        return Err(Fail::Invalid.into());
+    }
+    let names = &mut tables.names;
+    Ok(Header {
+        name: names.intern(&header.name).ok_or(Fail::Nodes)?,
+        params: intern_all(names, &header.level_params)?,
+        ty: term(tables, header.ty)?,
+    })
+}
+
+fn family(tables: &mut Tables, decl: &Declaration, block: &mut Block) -> Res<()> {
+    let header = header(tables, decl.header())?;
+    let names = &mut tables.names;
+    match decl {
+        Declaration::Inductive {
+            num_params,
+            num_indices,
+            num_nested,
+            all,
+            ctors,
+            is_rec,
+            is_reflexive,
+            flags,
+            ..
+        } => block.types.push(TypeDecl {
+            header,
+            params: *num_params,
+            indices: *num_indices,
+            nested: *num_nested,
+            all: intern_all(names, all)?,
+            ctors: intern_all(names, ctors)?,
+            recursive: *is_rec,
+            reflexive: *is_reflexive,
+            flags: *flags,
+        }),
+        Declaration::Constructor {
+            induct,
+            cidx,
+            num_params,
+            num_fields,
+            ..
+        } => block.ctors.push(CtorDecl {
+            header,
+            induct: names.intern(induct).ok_or(Fail::Nodes)?,
+            cidx: *cidx,
+            params: *num_params,
+            fields: *num_fields,
+        }),
+        Declaration::Recursor {
+            all,
+            num_params,
+            num_indices,
+            num_motives,
+            num_minors,
+            rules,
+            k,
+            ..
+        } => {
+            let mut found = Vec::with_capacity(rules.len());
+            for rule in rules {
+                found.push(RuleDecl {
+                    ctor: names.intern(&rule.ctor).ok_or(Fail::Nodes)?,
+                    fields: rule.nfields,
+                    rhs: owned(&tables.terms, rule.rhs)?,
                 });
             }
-            _ => return Err(Fail::Invalid.into()),
+            block.recs.push(RecDecl {
+                header,
+                all: intern_all(names, all)?,
+                params: *num_params,
+                indices: *num_indices,
+                motives: *num_motives,
+                minors: *num_minors,
+                rules: found,
+                k: *k,
+            });
         }
-        Ok(())
+        _ => return Err(Fail::Invalid.into()),
     }
+    Ok(())
 }
 
 fn intern_all(names: &mut NameTable, list: &[String]) -> Res<Vec<NameId>> {

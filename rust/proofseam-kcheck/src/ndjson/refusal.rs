@@ -6,7 +6,7 @@ use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::tests::{META, NODES};
 use super::{
-    CheckError, CheckErrorKind, MAX_EXPLAINED, StreamSummary, check_ndjson_file,
+    CheckError, CheckErrorKind, MAX_EXPLAINED, Pool, StreamSummary, check_ndjson_file,
     check_ndjson_stream, explain_refusal,
 };
 
@@ -48,7 +48,14 @@ fn stream(exporter: &str, axioms: usize, fault: &str) -> String {
 }
 
 fn check(text: &str, policy: AxiomPolicy) -> Result<StreamSummary, CheckError> {
-    check_ndjson_stream(text.as_bytes(), policy, Limits::DEFAULT, NODES, false)
+    check_ndjson_stream(
+        text.as_bytes(),
+        policy,
+        Limits::DEFAULT,
+        NODES,
+        false,
+        Pool::ALONE,
+    )
 }
 
 #[test]
@@ -67,9 +74,14 @@ fn a_refused_stream_is_never_accepted_and_only_its_own_faults_are_reported() {
                     assert_eq!(trusted.as_ref().err().map(|err| err.kind.clone()), kind);
                     let plain = check(&text, policy.clone());
                     let found = plain.clone().map_err(|refusal| {
-                        explain_refusal(refusal, policy, Limits::DEFAULT, NODES, || {
-                            Some(text.as_bytes())
-                        })
+                        explain_refusal(
+                            refusal,
+                            policy,
+                            Limits::DEFAULT,
+                            NODES,
+                            Pool::ALONE,
+                            || Some(text.as_bytes()),
+                        )
                     });
                     assert_eq!(found.is_ok(), plain.is_ok());
                     let refusals = axioms
@@ -93,7 +105,7 @@ fn a_refused_stream_is_never_accepted_and_only_its_own_faults_are_reported() {
 
 fn check_file(file: &File) -> Option<CheckErrorKind> {
     let policy = AxiomPolicy::strict();
-    let result = check_ndjson_file(file, policy, Limits::DEFAULT, NODES, false);
+    let result = check_ndjson_file(file, policy, Limits::DEFAULT, NODES, false, Pool::ALONE);
     result.err().map(|err| err.kind)
 }
 

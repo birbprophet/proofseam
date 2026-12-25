@@ -10,7 +10,7 @@ use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 use super::store::{Shared, Store};
 use super::tests::META;
 use super::tree::Tree;
-use super::{CheckError, StreamState, StreamSummary, read_stream};
+use super::{CheckError, Pool, StreamState, StreamSummary, read_stream};
 
 const FIXTURES: [&str; 16] = [
     include_str!("../../tests/annotations.ndjson"),
@@ -83,12 +83,18 @@ impl Verdict {
     }
 }
 
-fn verdict(stream: &str, store: impl Store, limits: Limits, max_export: u32) -> Verdict {
+fn verdict(
+    stream: &str,
+    store: impl Store,
+    limits: Limits,
+    max_export: u32,
+    pool: Pool,
+) -> Verdict {
     let names = ["A", "T", "R", "P", "l", "c", "k"];
     let axioms = STANDARD_AXIOMS.into_iter().chain(names).map(String::from);
     let policy = AxiomPolicy::custom(axioms);
     let mut state = StreamState::new(store, policy, limits, max_export, false);
-    let outcome = read_stream(&mut stream.as_bytes(), &mut state).and_then(|()| state.finish());
+    let outcome = read_stream(stream.as_bytes(), &mut state, pool).and_then(|()| state.finish());
     match outcome {
         Ok(summary) => Verdict::Accept(summary),
         Err(error)
@@ -103,12 +109,39 @@ fn verdict(stream: &str, store: impl Store, limits: Limits, max_export: u32) -> 
 }
 
 fn current(stream: &str) -> Verdict {
-    verdict(stream, Tree::new(LIMITS), LIMITS, LIMITS.max_nodes)
+    verdict(
+        stream,
+        Tree::new(LIMITS),
+        LIMITS,
+        LIMITS.max_nodes,
+        Pool::ALONE,
+    )
+}
+
+fn pooled(stream: &str, mask: u32, pool: Pool) -> Verdict {
+    let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches(mask), pool);
+    verdict(stream, store, LIMITS, LIMITS.max_nodes, pool)
 }
 
 fn masked(stream: &str, mask: u32) -> Verdict {
-    let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches(mask));
-    verdict(stream, store, LIMITS, LIMITS.max_nodes)
+    let alone = pooled(stream, mask, Pool::ALONE);
+    let shared = pooled(
+        stream,
+        mask,
+        Pool {
+            jobs: 4,
+            readers: 4,
+            block: 97,
+            ..Pool::ALONE
+        },
+    );
+    assert_eq!(alone, shared, "{mask:#x} {stream}");
+    let whole = pooled(stream, mask, Pool::new(1, 0));
+    assert!(
+        alone.agrees(&whole),
+        "{alone:?} {whole:?} {mask:#x} {stream}"
+    );
+    alone
 }
 
 fn compare(label: &str, stream: &str, masks: &[u32]) -> Result<Option<bool>> {
@@ -753,8 +786,8 @@ fn the_export_limit_and_the_session_limit_are_separate() {
             max_nodes,
             ..LIMITS
         };
-        let store = Shared::new(limits, max_export, Switches::ALL);
-        verdict(SCALING, store, limits, max_export)
+        let store = Shared::new(limits, max_export, Switches::ALL, Pool::ALONE);
+        verdict(SCALING, store, limits, max_export, Pool::ALONE)
     };
     assert!(matches!(run(5_000, LIMITS.max_nodes), Verdict::Accept(_)));
     assert_eq!(run(100, LIMITS.max_nodes), Verdict::Limit);

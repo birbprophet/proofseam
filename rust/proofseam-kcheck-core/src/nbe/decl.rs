@@ -1,12 +1,13 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
+use super::constant::Kind;
 use super::fail::{Fail, Res};
-use super::primitive::certify_native;
-use super::state::{Constant, Core, Kind, Native, Proof, Word};
-use super::table::index;
+use super::library::Draft;
+use super::state::Core;
 use super::term::{Node, TermId};
-use super::value::{Cell, Scope};
+use super::value::Scope;
+use super::words::Word;
 use crate::env::{QuotKind, ReducibilityHint};
 use crate::level::{LevelId, NameId};
 
@@ -26,11 +27,11 @@ pub(super) enum Body {
     Quot(QuotKind),
 }
 
-fn charge_params(core: &mut Core, header: &Header) -> Res<()> {
+fn charge_params(core: &mut Core<'_>, header: &Header) -> Res<()> {
     core.spend(u64::try_from(header.params.len()).unwrap_or(u64::MAX))
 }
 
-pub(super) fn check_params(core: &mut Core, header: &Header) -> Res<()> {
+pub(super) fn check_params(core: &mut Core<'_>, header: &Header) -> Res<()> {
     charge_params(core, header)?;
     let mut seen = BTreeSet::new();
     for &param in &header.params {
@@ -50,7 +51,7 @@ fn rank(hint: ReducibilityHint) -> u64 {
     }
 }
 
-pub(super) fn begin(core: &mut Core) {
+pub(super) fn begin(core: &mut Core<'_>) {
     core.steps = 0;
     core.ceiling = core.limits.max_steps;
     core.wasted = 0;
@@ -58,12 +59,12 @@ pub(super) fn begin(core: &mut Core) {
     core.retreats = 0;
     core.fresh_level = 0;
     core.levels.refuel(core.limits.max_steps);
-    if !core.persist || core.heap.size() > super::state::EPOCH {
+    if !core.persist || core.heap.size() > super::value::EPOCH {
         core.reset();
     }
 }
 
-pub(super) fn check_header(core: &mut Core, header: &Header) -> Res<LevelId> {
+pub(super) fn check_header(core: &mut Core<'_>, header: &Header) -> Res<LevelId> {
     if core.constant(header.name).is_some() {
         return Err(Fail::Duplicate(header.name).into());
     }
@@ -72,10 +73,10 @@ pub(super) fn check_header(core: &mut Core, header: &Header) -> Res<LevelId> {
     core.sort_term(header.ty)
 }
 
-pub(super) fn check_scope(core: &mut Core, header: &Header, term: TermId) -> Res<()> {
+pub(super) fn check_scope(core: &mut Core<'_>, header: &Header, term: TermId) -> Res<()> {
     charge_params(core, header)?;
-    let info = core.heap.terms.get(term);
-    if !info.closed() || info.has_local() {
+    let closed = core.heap.terms.get(term).closed();
+    if !closed || core.heap.terms.level(term) != 0 {
         return Err(Fail::Loose.into());
     }
     if !core.heap.terms.params_declared(term, &header.params) {
@@ -84,140 +85,62 @@ pub(super) fn check_scope(core: &mut Core, header: &Header, term: TermId) -> Res
     Ok(())
 }
 
-pub(super) fn add(core: &mut Core, header: &Header, kind: Kind) -> Res<()> {
-    let (skip, proof) = proof_shape(core, header.ty)?;
-    let params = core.params_id(&header.params)?;
-    core.declare(
-        header.name,
-        Constant {
-            params,
-            arity: header.params.len(),
-            ty: header.ty,
-            kind,
-            proof,
-            skip,
-        },
-    )
-}
-
-fn proof_shape(core: &mut Core, ty: TermId) -> Res<(u64, Proof)> {
-    let mut skip = 0_u64;
-    let mut bit = 1_u64;
-    let vars = core.heap.vars_len();
-    let (mut term, mut scope) = (ty, Scope::empty());
-    while let Node::Pi(domain, body) = core.node(term) {
-        let domain = core.eval(domain, &scope)?;
-        if bit != 0 && core.is_prop(domain)? {
-            skip |= bit;
-        }
-        bit = bit.wrapping_shl(1);
-        let local = core.binder_local(term, &scope, body, domain)?;
-        scope = core.heap.deepen(&scope, local)?;
-        term = body;
-    }
-    let mut at = core.eval(term, &scope)?;
-    core.heap.vars.truncate(vars);
-    while matches!(core.heap.cell(at), Cell::Pi { .. }) {
-        let domain = core.domain(at)?;
-        if bit != 0 && core.is_prop(domain)? {
-            skip |= bit;
-        }
-        bit = bit.wrapping_shl(1);
-        let local = core.open_with(&[at], domain)?;
-        at = core.codomain(at, local)?;
-    }
-    let sort = core.sort_of(at)?;
-    let proof = if core.level_zero(sort)? {
-        Proof::Always
-    } else if core.levels.is_nonzero(sort) {
-        Proof::Never
-    } else {
-        Proof::Maybe
-    };
-    Ok((skip, proof))
-}
-
-pub(super) fn admit(core: &mut Core, header: &Header, body: Body) -> Res<()> {
+pub(super) fn admit(core: &mut Core<'_>, header: &Header, body: Body) -> Res<()> {
     begin(core);
     let sort = check_header(core, header)?;
-    let kind = match body {
-        Body::Axiom => {
-            check_axiom(core, header)?;
-            Kind::Axiom
-        }
-        Body::Quot(kind) => {
-            check_quot(core, header, kind)?;
-            Kind::Quot(kind)
-        }
-        Body::Definition(value, hint) => {
-            check_value(core, header, value)?;
-            Kind::Definition {
-                value,
-                rank: rank(hint),
-                native: None,
-                method: method_arity(core, value),
-            }
-        }
+    match body {
+        Body::Axiom => check_axiom(core, header),
+        Body::Quot(kind) => check_quot(core, header, kind),
+        Body::Definition(value, _) | Body::Opaque(value) => check_value(core, header, value),
         Body::Theorem(value) => {
             if !core.level_zero(sort)? {
                 return Err(Fail::NotProp(header.name).into());
             }
-            check_value(core, header, value)?;
-            Kind::Theorem { value }
+            check_value(core, header, value)
         }
-        Body::Opaque(value) => {
-            check_value(core, header, value)?;
-            Kind::Opaque
-        }
-    };
-    add(core, header, kind)?;
-    if let Body::Definition(value, _) = body
-        && let Some((word, native)) = certify_native(core, header, value)
-    {
-        core.certify(word);
-        if let Some(native) = native {
-            set_native(core, header.name, native)?;
-        }
-        core.reset();
     }
-    Ok(())
 }
 
-fn method_arity(core: &Core, value: TermId) -> usize {
+pub(super) fn kind_of(draft: &mut Draft<'_>, body: Body) -> Kind {
+    match body {
+        Body::Axiom => Kind::Axiom,
+        Body::Quot(kind) => Kind::Quot(kind),
+        Body::Definition(value, hint) => Kind::Definition {
+            value,
+            rank: rank(hint),
+            native: None,
+            method: method_arity(draft, value),
+        },
+        Body::Theorem(value) => Kind::Theorem { value },
+        Body::Opaque(_) => Kind::Opaque,
+    }
+}
+
+fn method_arity(draft: &mut Draft<'_>, value: TermId) -> usize {
     let mut body = value;
     let mut count = 0_usize;
-    while let Node::Lam(_, inner) = core.node(body) {
+    while let Node::Lam(_, inner) = draft.node(body) {
         body = inner;
         count = count.saturating_add(1);
     }
-    match core.node(body) {
-        Node::Proj { value, .. } if core.node(value) == Node::BVar(0) => count,
+    match draft.node(body) {
+        Node::Proj { value, .. } if draft.node(value) == Node::BVar(0) => count,
         _ => 0,
     }
 }
 
-fn set_native(core: &mut Core, name: NameId, found: Native) -> Res<()> {
-    let &at = core.by_name.get(index(name.0)).ok_or(Fail::Invalid)?;
-    let at = index(at.checked_sub(1).ok_or(Fail::Invalid)?);
-    let constant = core.constants.get_mut(at).ok_or(Fail::Invalid)?;
-    if let Kind::Definition { native, .. } = &mut constant.kind {
-        *native = Some(found);
-    }
-    Ok(())
-}
-
-fn check_value(core: &mut Core, header: &Header, value: TermId) -> Res<()> {
+fn check_value(core: &mut Core<'_>, header: &Header, value: TermId) -> Res<()> {
     check_scope(core, header, value)?;
     let expected = core.open_term(header.ty)?;
     core.check_goal(value, &Scope::empty(), expected, false)?;
     Ok(())
 }
 
-fn has_quot(core: &Core, word: Word, kind: QuotKind) -> bool {
+fn has_quot(core: &Core<'_>, word: Word, kind: QuotKind) -> bool {
     matches!(core.constant(core.word(word)).map(|c| c.kind), Some(Kind::Quot(k)) if k == kind)
 }
 
-fn check_quot(core: &mut Core, header: &Header, kind: QuotKind) -> Res<()> {
+fn check_quot(core: &mut Core<'_>, header: &Header, kind: QuotKind) -> Res<()> {
     let invalid = Err(Fail::Quot(header.name).into());
     let (word, count) = match kind {
         QuotKind::Type => (Word::Quot, 1),
@@ -305,17 +228,17 @@ fn check_quot(core: &mut Core, header: &Header, kind: QuotKind) -> Res<()> {
     invalid
 }
 
-fn raised(core: &mut Core, u: LevelId) -> Res<LevelId> {
+fn raised(core: &mut Core<'_>, u: LevelId) -> Res<LevelId> {
     let one = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
     core.levels.max(one, u).ok_or_else(|| Fail::Nodes.into())
 }
 
-fn param(core: &mut Core, header: &Header, at: usize) -> Res<LevelId> {
+fn param(core: &mut Core<'_>, header: &Header, at: usize) -> Res<LevelId> {
     let name = *header.params.get(at).ok_or(Fail::Invalid)?;
     core.levels.param(name).ok_or_else(|| Fail::Nodes.into())
 }
 
-fn check_axiom(core: &mut Core, header: &Header) -> Res<()> {
+fn check_axiom(core: &mut Core<'_>, header: &Header) -> Res<()> {
     let invalid = Err(Fail::Standard(header.name).into());
     let count = header.params.len();
     let expected = if core.is(header.name, Word::Propext) {
@@ -363,7 +286,7 @@ fn check_axiom(core: &mut Core, header: &Header) -> Res<()> {
     invalid
 }
 
-fn sound_types(core: &mut Core, header: &Header) -> Res<Vec<TermId>> {
+fn sound_types(core: &mut Core<'_>, header: &Header) -> Res<Vec<TermId>> {
     let u = param(core, header, 0)?;
     let sort = core.make(Node::Sort(u))?;
     let prop = core.make(Node::Sort(core.levels.zero()))?;

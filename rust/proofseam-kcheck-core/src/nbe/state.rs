@@ -1,137 +1,25 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use core::ops::Range;
 
-use crate::env::QuotKind;
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::limits::Limits;
 use crate::nat::Nat;
-use crate::policy::AxiomPolicy;
 
+use super::constant::{Constant, Inductive, Kind, Recursor};
 use super::fail::{Code, Fail, Res};
+use super::library::{Certified, Draft, Library, Meter, Own};
 use super::quote::QuoteMap;
 use super::recall::{Found, Key, Recall};
-use super::table::{Memo, index};
+use super::table::{Memo, Paged, index, stacked};
+use super::tables::Tables;
 use super::term::{Node, TermId};
-use super::value::{Cell, Heap, Val};
+use super::value::{Cell, EPOCH, Heap, Val};
+use super::words::Word;
 
-pub(super) const EPOCH: usize = 1 << 17;
 const MEMO_LIMIT: usize = 1 << 17;
 const SIDE_CAP: usize = EPOCH << 1;
 const RECENT: usize = 16;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Proof {
-    Never,
-    Always,
-    Maybe,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Kind {
-    Pending,
-    Axiom,
-    Definition {
-        value: TermId,
-        rank: u64,
-        native: Option<Native>,
-        method: usize,
-    },
-    Theorem {
-        value: TermId,
-    },
-    Opaque,
-    Quot(QuotKind),
-    Inductive(u32),
-    Constructor(Ctor),
-    Recursor(u32),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Native {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    Beq,
-    Ble,
-    Pow,
-    ShiftLeft,
-    ShiftRight,
-    Gcd,
-    Land,
-    Lor,
-    Xor,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Ctor {
-    pub(super) induct: NameId,
-    pub(super) cidx: u32,
-    pub(super) params: usize,
-    pub(super) fields: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct Traits(pub(super) u8);
-
-impl Traits {
-    pub(super) const ETA: Self = Self(1);
-    pub(super) const K: Self = Self(2);
-    pub(super) const LARGE: Self = Self(4);
-    pub(super) const IMPREDICATIVE: Self = Self(8);
-    pub(super) const PROJECTIONS: Self = Self(16);
-    pub(super) const GUARDED: Self = Self(32);
-
-    pub(super) const fn has(self, one: Self) -> bool {
-        self.0 & one.0 != 0
-    }
-
-    pub(super) const fn with(self, one: Self, on: bool) -> Self {
-        if on { Self(self.0 | one.0) } else { self }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct Inductive {
-    pub(super) params: usize,
-    pub(super) indices: usize,
-    pub(super) ctors: Vec<NameId>,
-    pub(super) all: Vec<NameId>,
-    pub(super) traits: Traits,
-    pub(super) v320: bool,
-    pub(super) proof: Proof,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Rule {
-    pub(super) ctor: NameId,
-    pub(super) fields: usize,
-    pub(super) minor: usize,
-    pub(super) calls: (usize, usize),
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct Recursor {
-    pub(super) prefix: usize,
-    pub(super) major: usize,
-    pub(super) params: usize,
-    pub(super) rules: Vec<Rule>,
-    pub(super) k: bool,
-    pub(super) induct: NameId,
-    pub(super) eta: bool,
-    pub(super) proof: Proof,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Constant {
-    pub(super) params: u32,
-    pub(super) arity: usize,
-    pub(super) ty: TermId,
-    pub(super) kind: Kind,
-    pub(super) proof: Proof,
-    pub(super) skip: u64,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Mode {
@@ -147,7 +35,7 @@ impl Switches {
     pub const ALL: Self = Self(u32::MAX);
     pub const NONE: Self = Self(0);
 
-    const fn has(self, bit: u32) -> bool {
+    pub(super) const fn has(self, bit: u32) -> bool {
         self.0.wrapping_shr(bit) & 1 != 0
     }
 }
@@ -204,17 +92,23 @@ impl Side {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(super) struct Fixed {
-    base: Vec<u32>,
+    base: Paged,
     scratch: Vec<u32>,
-    touched: Vec<u32>,
 }
 
 impl Fixed {
+    fn new(terms: usize) -> Self {
+        Self {
+            base: Paged::new(terms),
+            scratch: Vec::new(),
+        }
+    }
+
     #[inline]
     pub(super) fn get(&self, term: TermId) -> Val {
-        if let Some(&known) = self.base.get(index(term.0)) {
+        if let Some(known) = self.base.get(index(term.0)) {
             return Val(known);
         }
         self.outside(term)
@@ -228,28 +122,20 @@ impl Fixed {
     }
 
     pub(super) fn set(&mut self, term: TermId, value: Val) {
-        let (list, at) = match term.scratch_index() {
-            None => {
-                self.touched.push(term.0);
-                (&mut self.base, index(term.0))
-            }
-            Some(at) => (&mut self.scratch, at),
+        let Some(at) = term.scratch_index() else {
+            self.base.set(index(term.0), value.0);
+            return;
         };
-        if list.len() <= at {
-            list.resize(at.saturating_add(1), 0);
+        if self.scratch.len() <= at {
+            self.scratch.resize(at.saturating_add(1), 0);
         }
-        if let Some(slot) = list.get_mut(at) {
+        if let Some(slot) = self.scratch.get_mut(at) {
             *slot = value.0;
         }
     }
 
     fn clear(&mut self) {
-        for &term in &self.touched {
-            if let Some(slot) = self.base.get_mut(index(term)) {
-                *slot = 0;
-            }
-        }
-        self.touched.clear();
+        self.base.clear();
         self.scratch.clear();
     }
 }
@@ -428,104 +314,22 @@ impl Caches {
     }
 }
 
-macro_rules! known {
-    ($($name:ident = $at:literal $text:literal),* $(,)?) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub(super) enum Word { $($name),* }
-
-        pub(super) const WORDS: &[&str] = &[$($text),*];
-
-        impl Word {
-            const fn at(self) -> u32 {
-                match self { $(Self::$name => $at),* }
-            }
-        }
-    };
-}
-
-known! {
-    Nat = 0 "Nat",
-    Zero = 1 "Nat.zero",
-    Succ = 2 "Nat.succ",
-    Bool = 3 "Bool",
-    True = 4 "Bool.true",
-    False = 5 "Bool.false",
-    Str = 6 "String",
-    OfList = 7 "String.ofList",
-    Char = 8 "Char",
-    OfNat = 9 "Char.ofNat",
-    Nil = 10 "List.nil",
-    Cons = 11 "List.cons",
-    Eq = 12 "Eq",
-    Iff = 13 "Iff",
-    Nonempty = 14 "Nonempty",
-    Quot = 15 "Quot",
-    QuotMk = 16 "Quot.mk",
-    QuotLift = 17 "Quot.lift",
-    QuotInd = 18 "Quot.ind",
-    BoolRec = 19 "Bool.rec",
-    Pred = 20 "Nat.pred",
-    Add = 21 "Nat.add",
-    Sub = 22 "Nat.sub",
-    Mul = 23 "Nat.mul",
-    Div = 24 "Nat.div",
-    Mod = 25 "Nat.mod",
-    Beq = 26 "Nat.beq",
-    Ble = 27 "Nat.ble",
-    ModCore = 28 "Nat.modCore",
-    DivGo = 29 "Nat.div.go",
-    ModGo = 30 "Nat.modCore.go",
-    LtSucc = 31 "Nat.lt_succ_self",
-    Fuel = 32 "Nat.div_rec_fuel_lemma",
-    EqRefl = 33 "Eq.refl",
-    Propext = 34 "propext",
-    Choice = 35 "Classical.choice",
-    Sound = 36 "Quot.sound",
-    Pow = 37 "Nat.pow",
-    ShiftLeft = 38 "Nat.shiftLeft",
-    ShiftRight = 39 "Nat.shiftRight",
-    OutParam = 40 "outParam",
-    SemiOutParam = 41 "semiOutParam",
-    OptParam = 42 "optParam",
-    AutoParam = 43 "autoParam",
-    NatRec = 44 "Nat.rec",
-    Gcd = 45 "Nat.gcd",
-    Land = 46 "Nat.land",
-    Lor = 47 "Nat.lor",
-    Xor = 48 "Nat.xor",
-    Bytes = 49 "ByteArray",
-    BytesMk = 50 "ByteArray.mk",
-    ArrayMk = 51 "Array.mk",
-    Byte = 52 "UInt8",
-    ByteOf = 53 "UInt8.ofNat",
-    IsTrue = 54 "Decidable.isTrue",
-    IsFalse = 55 "Decidable.isFalse",
-    DecidableRec = 56 "Decidable.rec",
-}
-
-pub(super) fn word_bytes() -> usize {
-    WORDS.iter().map(|word| word.len()).sum()
-}
-
-pub struct Core {
-    pub(super) heap: Heap,
+pub struct Core<'a> {
+    pub(super) heap: Heap<'a>,
     pub(super) levels: LevelArena,
     pub(super) caches: Caches,
     pub(super) fixed: Fixed,
-    pub(super) constants: Vec<Constant>,
-    pub(super) by_name: Vec<u32>,
-    pub(super) inductives: Vec<Inductive>,
-    pub(super) recursors: Vec<Recursor>,
-    pub(super) calls: Vec<TermId>,
-    pub(super) param_lists: BTreeMap<Vec<NameId>, u32>,
-    pub(super) param_names: Vec<Vec<NameId>>,
-    pub(super) known: Vec<NameId>,
-    pub(super) certified: u64,
+    pub(super) library: &'a Library,
+    pub(super) names: &'a NameTable,
+    pub(super) tables: &'a Tables,
+    pub(super) own: Own,
+    pub(super) visible: usize,
+    pub(super) certified: Certified,
     pub(super) args: Vec<Val>,
+    pub(super) trail: Vec<Val>,
     pub(super) spine: Vec<TermId>,
     pub(super) fault: u32,
     pub(super) var_types: BTreeMap<u32, TermId>,
-    pub(super) policy: AxiomPolicy,
     pub(super) limits: Limits,
     pub(super) v320: bool,
     pub(super) steps: u64,
@@ -534,66 +338,92 @@ pub struct Core {
     pub(super) depth: u32,
     pub(super) retreats: u32,
     pub(super) fresh_level: u32,
-    pub(super) declared: usize,
     pub(super) persist: bool,
     pub(super) list_buffer: Vec<LevelId>,
     pub(super) quote_map: QuoteMap,
     pub(super) import_cache: QuoteMap,
 }
 
-impl Core {
+impl<'a> Core<'a> {
     pub(super) fn new(
-        names: &mut NameTable,
-        policy: AxiomPolicy,
+        tables: &'a Tables,
+        library: &'a Library,
         limits: Limits,
         on: Switches,
-    ) -> Res<Self> {
-        let heap = Heap::new(limits.max_nodes, on.has(5), on.has(8));
-        let levels = LevelArena::with_limits(limits);
-        let mut known = Vec::new();
-        for text in WORDS {
-            known.push(names.intern(text).ok_or(Fail::Nodes)?);
-        }
-        Ok(Self {
-            heap,
-            levels,
+        v320: bool,
+    ) -> Self {
+        Self {
+            heap: Heap::new(&tables.terms, limits.max_nodes, on.has(5), on.has(8)),
+            levels: tables.levels.clone(),
             caches: Caches::new(on),
-            fixed: Fixed::default(),
-            constants: Vec::new(),
-            by_name: Vec::new(),
-            inductives: Vec::new(),
-            recursors: Vec::new(),
-            calls: Vec::new(),
+            fixed: Fixed::new(tables.terms.base_len()),
+            library,
+            names: &tables.names,
+            tables,
+            own: Own::default(),
+            visible: 0,
+            certified: library.certified_before(0),
             args: Vec::new(),
+            trail: Vec::new(),
             spine: Vec::new(),
             fault: 0,
             var_types: BTreeMap::new(),
-            param_lists: BTreeMap::new(),
-            param_names: Vec::new(),
-            known,
-            certified: 0,
-            policy,
             limits,
-            v320: false,
+            v320,
             steps: 0,
             ceiling: limits.max_steps,
             wasted: 0,
             depth: 0,
             retreats: 0,
             fresh_level: 0,
-            declared: usize::MAX,
             persist: on.has(9),
             list_buffer: Vec::new(),
             quote_map: QuoteMap::new(MEMO_LIMIT),
             import_cache: QuoteMap::new(MEMO_LIMIT),
-        })
+        }
+    }
+
+    pub(super) fn renew(&mut self, terms: Range<usize>) {
+        self.reset();
+        self.visible = 0;
+        self.levels.clone_from(&self.tables.levels);
+        self.heap.terms.forget();
+        if self.caches.enabled(10) {
+            self.heap.terms.note_copies(terms);
+        }
+    }
+
+    pub(super) fn look_back(&mut self, visible: usize) {
+        self.own.clear();
+        if visible < self.visible {
+            self.reset();
+        }
+        self.visible = visible;
+        if visible < self.certified.from || visible >= self.certified.until {
+            let words = self.certified.words;
+            self.certified = self.library.certified_before(visible);
+            if self.certified.words != words {
+                self.reset();
+            }
+        }
+    }
+
+    pub(super) const fn draft(&mut self) -> Draft<'_> {
+        Draft {
+            library: self.library,
+            visible: self.visible,
+            own: &mut self.own,
+            source: &self.tables.terms,
+            levels: &self.levels,
+            meter: Meter {
+                steps: &mut self.steps,
+                ceiling: self.ceiling,
+            },
+        }
     }
 
     pub(super) fn word(&self, word: Word) -> NameId {
-        self.known
-            .get(index(word.at()))
-            .copied()
-            .unwrap_or(NameId(u32::MAX))
+        self.library.word(word)
     }
 
     pub(super) fn is(&self, name: NameId, word: Word) -> bool {
@@ -601,27 +431,21 @@ impl Core {
     }
 
     pub(super) const fn certified(&self, word: Word) -> bool {
-        self.certified.wrapping_shr(word.at()) & 1 != 0
-    }
-
-    pub(super) const fn certify(&mut self, word: Word) {
-        self.certified |= 1_u64.wrapping_shl(word.at());
+        self.certified.words.wrapping_shr(word.at()) & 1 != 0
     }
 
     #[inline]
     pub(super) fn constant(&self, name: NameId) -> Option<&Constant> {
-        let &at = self.by_name.get(index(name.0))?;
-        self.constants.get(index(at.checked_sub(1)?))
+        match self.library.place(name) {
+            Some(at) if at < self.visible => self.library.constants.get(at),
+            _ => self.own.constant(name),
+        }
     }
 
     pub(super) fn require_declared(&self, word: Word) -> Res<NameId> {
         let name = self.word(word);
-        let known = self
-            .by_name
-            .get(index(name.0))
-            .and_then(|at| at.checked_sub(1))
-            .is_some_and(|at| index(at) < self.declared);
-        if known {
+        let known = self.library.place(name);
+        if known.is_some_and(|at| at < self.visible) {
             Ok(name)
         } else {
             Err(Fail::Unknown(name).into())
@@ -629,48 +453,24 @@ impl Core {
     }
 
     pub(super) fn inductive(&self, name: NameId) -> Option<&Inductive> {
-        match self.constant(name)?.kind {
-            Kind::Inductive(at) => self.inductives.get(index(at)),
-            _ => None,
-        }
+        let Kind::Inductive(at) = self.constant(name)?.kind else {
+            return None;
+        };
+        stacked(&self.library.inductives, &self.own.inductives, index(at))
     }
 
-    pub(super) fn params_id(&mut self, names: &[NameId]) -> Res<u32> {
-        if let Some(&id) = self.param_lists.get(names) {
-            return Ok(id);
-        }
-        let id = u32::try_from(self.param_names.len()).map_err(|_| Fail::Nodes)?;
-        self.param_names.push(names.to_vec());
-        self.param_lists.insert(names.to_vec(), id);
-        Ok(id)
+    #[inline]
+    pub(super) fn recursor(&self, at: u32) -> Option<&Recursor> {
+        stacked(&self.library.recursors, &self.own.recursors, index(at))
     }
 
     pub(super) fn params(&self, id: u32) -> Res<&[NameId]> {
-        let names = self.param_names.get(index(id)).ok_or(Fail::Invalid)?;
-        Ok(names)
+        self.library.params(id)
     }
 
     pub(super) fn root(&mut self, params: u32, levels: u32) -> Res<u32> {
         self.params(params)?;
         self.heap.root(params, levels)
-    }
-
-    pub(super) fn declare(&mut self, name: NameId, constant: Constant) -> Res<()> {
-        let value = match constant.kind {
-            Kind::Definition { value, .. } | Kind::Theorem { value } => value,
-            _ => constant.ty,
-        };
-        if !self.heap.terms.owns(constant.ty) || !self.heap.terms.owns(value) {
-            return Err(Fail::Invalid.into());
-        }
-        let at = index(name.0);
-        if self.by_name.len() <= at {
-            self.by_name.resize(at.saturating_add(1), 0);
-        }
-        self.constants.push(constant);
-        let id = u32::try_from(self.constants.len()).map_err(|_| Fail::Nodes)?;
-        *self.by_name.get_mut(at).ok_or(Fail::Invalid)? = id;
-        Ok(())
     }
 
     #[inline]
@@ -752,6 +552,7 @@ impl Core {
         self.import_cache.clear();
         self.heap.clear();
         self.args.clear();
+        self.trail.clear();
         self.spine.clear();
         self.var_types.clear();
         self.depth = 0;
