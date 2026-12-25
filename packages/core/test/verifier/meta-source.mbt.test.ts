@@ -104,30 +104,45 @@ it.live(
       run: (root, cache) =>
         Effect.gen(function* () {
           const { fixture, pinOf, configOf } = libraries({ root, cache });
-          const gifted = yield* accepted({
-            result: yield* audit({
-              dir: fixture(
-                "witness",
-                "theorem Main.near (n : Nat) (h : 3 < n) : 2 < n := Nat.lt_of_succ_lt h\ntheorem Main.near_nonvacuous : ∃ n : Nat, 3 < n := Dep.far"
-              ),
-              cache,
-              config: configOf("gifted", yield* pinOf("gifted"), true),
-              expectedAxioms: ["Dep.gift"],
-            }),
-            label: "witness",
+          const config = configOf("gifted", yield* pinOf("gifted"), true);
+          const verdict = yield* exhaustive({
+            axes: { expected: [true, false] },
+            prop: ({ expected }) =>
+              Effect.gen(function* () {
+                const result = yield* audit({
+                  dir: fixture(
+                    "witness",
+                    "theorem Main.near (n : Nat) (h : 3 < n) : 2 < n := Nat.lt_of_succ_lt h\ntheorem Main.near_nonvacuous : ∃ n : Nat, 3 < n := Dep.far"
+                  ),
+                  cache,
+                  config,
+                  expectedAxioms: expected ? ["Dep.gift"] : [],
+                });
+                if (!expected) {
+                  refused({
+                    result,
+                    code: "unexpected-axiom",
+                    message: /Dep\.gift/,
+                    label: "unexpected",
+                  });
+                  return;
+                }
+                const gifted = yield* accepted({ result, label: "witness" });
+                assert.deepStrictEqual(
+                  Arr.map(gifted.claims, (c) => [
+                    c.name,
+                    c.status,
+                    Str.includes("non-vacuity=unwitnessed")(c.evidence),
+                  ]),
+                  [
+                    ["Dep.gift", "assumed", false],
+                    ["Main.near", "proven", true],
+                    ["Main.near_nonvacuous", "assumed", false],
+                  ]
+                );
+              }),
           });
-          assert.deepStrictEqual(
-            Arr.map(gifted.claims, (c) => [
-              c.name,
-              c.status,
-              Str.includes("non-vacuity=unwitnessed")(c.evidence),
-            ]),
-            [
-              ["Dep.gift", "assumed", false],
-              ["Main.near", "proven", true],
-              ["Main.near_nonvacuous", "assumed", false],
-            ]
-          );
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
     }),
   TIMEOUT

@@ -75,37 +75,48 @@ it.live(
       deps: [],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const filtered = yield* settled(
-            V.inspectStatements({
-              config: {
-                projectDir: project({
-                  root,
-                  name: "filtered",
-                  files: {
-                    Main: "axiom Main.used : True\naxiom Main.unused : True\ntheorem Main.ok : True := Main.used\ntheorem Main.other : True := Main.unused\n",
-                  },
-                }),
-                workspaceDir: root,
-                driverCache: cache,
-                expectedAxioms: ["Main.used", "Main.unused"],
-              },
-              request: {
-                moduleName: "Main",
-                sourcePath: "projects/filtered/Main.lean",
-                theorems: ["Main.ok"],
-              },
-            }).pipe(Effect.provide(LeanServices.layer), Effect.result)
-          );
-          assert.isTrue(Result.isSuccess(filtered), JSON.stringify(filtered));
-          if (Result.isFailure(filtered)) return;
-          assert.deepStrictEqual(
-            Arr.map(filtered.success.expectedAxioms ?? [], (a) => a.name),
-            ["Main.used"]
-          );
-          assert.include(
-            V.formatStatementInspectReport(filtered.success),
-            "\naxiom Main.used\n"
-          );
+          const verdict = yield* exhaustive({
+            axes: { asked: ["ok", "other"] as const },
+            prop: ({ asked }) =>
+              Effect.gen(function* () {
+                const used = asked === "ok" ? "Main.used" : "Main.unused";
+                const filtered = yield* settled(
+                  V.inspectStatements({
+                    config: {
+                      projectDir: project({
+                        root,
+                        name: "filtered",
+                        files: {
+                          Main: "axiom Main.used : True\naxiom Main.unused : True\ntheorem Main.ok : True := Main.used\ntheorem Main.other : True := Main.unused\n",
+                        },
+                      }),
+                      workspaceDir: root,
+                      driverCache: cache,
+                      expectedAxioms: ["Main.used", "Main.unused"],
+                    },
+                    request: {
+                      moduleName: "Main",
+                      sourcePath: "projects/filtered/Main.lean",
+                      theorems: [`Main.${asked}`],
+                    },
+                  }).pipe(Effect.provide(LeanServices.layer), Effect.result)
+                );
+                assert.isTrue(
+                  Result.isSuccess(filtered),
+                  JSON.stringify(filtered)
+                );
+                if (Result.isFailure(filtered)) return;
+                assert.deepStrictEqual(
+                  Arr.map(filtered.success.expectedAxioms ?? [], (a) => a.name),
+                  [used]
+                );
+                assert.include(
+                  V.formatStatementInspectReport(filtered.success),
+                  `\naxiom ${used}\n`
+                );
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
     }),
   TIMEOUT

@@ -207,46 +207,56 @@ it.live(
   "reports the digest of every olean it reused",
   () =>
     withFixture({
-      deps: ["honest"],
+      deps: ["honest", "swapped"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const { dir, honest, probe } = reuse({ root, cache });
-          const pin = yield* probe(honest);
-          const audited = yield* settled(
-            Effect.flatMap(V.VerifierBackend, (backend) =>
-              backend.auditModule({
-                moduleName: "Main",
-                specHash: "unpinned",
-                sourcePath: "Main.lean",
-              })
-            ).pipe(
-              Effect.provide(
-                V.makeLean4VerifierLayer({
-                  projectDir: dir,
-                  workspaceDir: dir,
-                  driverCache: cache,
-                  leanPaths: [honest],
-                  leanDeps: [{ root: "Dep", sha256: pin }],
-                }).pipe(Layer.provide(LeanServices.layer))
-              ),
-              Effect.result
-            )
-          );
-          const report = yield* Effect.fromResult(audited);
-          assert.deepStrictEqual(
-            report.reusedOleans,
-            Arr.map(["Dep", "Dep.Base"], (moduleName) => ({
-              moduleName,
-              sha256: C.sha256Digest(
-                fs.readFileSync(
-                  path.join(honest, rel({ m: moduleName, ext: "olean" }))
-                )
-              ),
-            }))
-          );
-          assert.isTrue(
-            Result.isSuccess(V.extractAssumptionsFromAuditReport({ report }))
-          );
+          const { dir, probe } = reuse({ root, cache });
+          const verdict = yield* exhaustive({
+            axes: { library: ["honest", "swapped"] as const },
+            prop: ({ library }) =>
+              Effect.gen(function* () {
+                const from = path.join(root, "deps", library);
+                const pin = yield* probe(from);
+                const audited = yield* settled(
+                  Effect.flatMap(V.VerifierBackend, (backend) =>
+                    backend.auditModule({
+                      moduleName: "Main",
+                      specHash: "unpinned",
+                      sourcePath: "Main.lean",
+                    })
+                  ).pipe(
+                    Effect.provide(
+                      V.makeLean4VerifierLayer({
+                        projectDir: dir,
+                        workspaceDir: dir,
+                        driverCache: cache,
+                        leanPaths: [from],
+                        leanDeps: [{ root: "Dep", sha256: pin }],
+                      }).pipe(Layer.provide(LeanServices.layer))
+                    ),
+                    Effect.result
+                  )
+                );
+                const report = yield* Effect.fromResult(audited);
+                assert.deepStrictEqual(
+                  report.reusedOleans,
+                  Arr.map(["Dep", "Dep.Base"], (moduleName) => ({
+                    moduleName,
+                    sha256: C.sha256Digest(
+                      fs.readFileSync(
+                        path.join(from, rel({ m: moduleName, ext: "olean" }))
+                      )
+                    ),
+                  }))
+                );
+                assert.isTrue(
+                  Result.isSuccess(
+                    V.extractAssumptionsFromAuditReport({ report })
+                  )
+                );
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
     }),
   TIMEOUT

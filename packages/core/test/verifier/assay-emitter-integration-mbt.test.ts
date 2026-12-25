@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.ts";
 import { it } from "../split-suite.ts";
 import { withTempProject, writeLeanFile } from "./assay-harness.ts";
 import * as LeanServices from "./lean-services.ts";
@@ -159,30 +160,37 @@ it.live(
     withTempProject("assay-real-mbt-")((dir) =>
       Effect.gen(function* () {
         const config = configOf(dir);
-        writeLeanFile(dir)(
-          "WarnEmitter.lean",
-          `def warnEmit (x unusedVar : Nat) : Nat := x + 1
+        const verdict = yield* exhaustive({
+          axes: { unused: ["unusedVar", "spare"] as const },
+          prop: ({ unused }) =>
+            Effect.gen(function* () {
+              writeLeanFile(dir)(
+                "WarnEmitter.lean",
+                `def warnEmit (x ${unused} : Nat) : Nat := x + 1
 
 theorem warnEmit_spec (x y : Nat) : warnEmit x y = x + 1 := rfl
 `
-        );
-        const warnRes = yield* Effect.result(
-          V.runModuleDefinitionHoleGate({
-            config,
-            request: {
-              moduleName: "WarnEmitter",
-              specHash: "unpinned",
-              sourcePath: "WarnEmitter.lean",
-            },
-            targets: ["warnEmit"],
-            samples: 20,
-          }).pipe(Effect.provide(LeanServices.layer))
-        );
-        assert.isTrue(Result.isFailure(warnRes));
-        if (Result.isFailure(warnRes)) {
-          assert.strictEqual(warnRes.failure.code, "process-failed");
-          assert.isTrue(Str.includes("unusedVar")(warnRes.failure.message));
-        }
+              );
+              const warnRes = yield* Effect.result(
+                V.runModuleDefinitionHoleGate({
+                  config,
+                  request: {
+                    moduleName: "WarnEmitter",
+                    specHash: "unpinned",
+                    sourcePath: "WarnEmitter.lean",
+                  },
+                  targets: ["warnEmit"],
+                  samples: 20,
+                }).pipe(Effect.provide(LeanServices.layer))
+              );
+              assert.isTrue(Result.isFailure(warnRes));
+              if (Result.isFailure(warnRes)) {
+                assert.strictEqual(warnRes.failure.code, "process-failed");
+                assert.isTrue(Str.includes(unused)(warnRes.failure.message));
+              }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       })
     ),
   120_000

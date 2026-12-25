@@ -15273,8 +15273,8 @@
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
-          "find": "steps, [...before]",
-          "replace": "steps"
+          "find": "          [...before],\n",
+          "replace": ""
         },
         {
           "file": "packages/core/test/verifier/lean-services.ts",
