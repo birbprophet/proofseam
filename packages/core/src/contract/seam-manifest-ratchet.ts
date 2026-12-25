@@ -439,24 +439,42 @@ interface ScannedSource {
 }
 
 const blank = (s: string) =>
-  Arr.join(
-    Arr.map(Str.split("\n")(s), (line) => Str.repeat(line.length)(" ")),
-    "\n"
-  );
-const LINE = /[^\n]*/uy;
+  Str.replace(
+    /[^\n\r\u2028\u2029]/gu,
+    " "
+  )(Str.replace(/[\u{10000}-\u{10ffff}]/gu, "  ")(s));
+const TS_LINE = /[^\n\r\u2028\u2029]*/uy;
+const RUST_LINE = /[^\n]*/uy;
 const RUST_CHAR = /'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/uy;
 const RUST_STRING = /b?"(?:[^"\\]|\\[\s\S])*"/uy;
 const RUST_RAW = /b?r(#*)"[\s\S]*?"\1(?!#)/uy;
-const TS_STRING = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/uy;
-const TS_REGEX = /\/(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/uy;
+const TS_STRING =
+  /"(?:[^"\\\n\r]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n\r]|\\(?:\r\n|[\s\S]))*'/uy;
+const TS_REGEX =
+  /\/(?:[^/\\[\n\r\u2028\u2029]|\\.|\[(?:[^\]\\\n\r\u2028\u2029]|\\.)*\])+\/[a-z]*/uy;
+const TS_ESCAPE = /\\u(?:\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4})/uy;
 const TS_TEMPLATE_TEXT = /(?:[^`\\$]|\\[\s\S]|\$(?!\{))*/uy;
 const PART = String.raw`[\p{ID_Continue}$]`;
 const ESCAPE = String.raw`\\u\{[0-9a-fA-F]+\}`;
 const STARTS = String.raw`(?<!${PART}|\\|${ESCAPE})`;
 const ENDS = String.raw`(?!${PART}|\\)`;
 const NAME = String.raw`(?:${PART}|${ESCAPE}|\\)+`;
-const REGEX_POSITION = new RegExp(
-  String.raw`(?:^|[=(,:[!&|?{};+\-*%<>~^]|${STARTS}(?<!(?<!\.)\.\s*)(?:return|typeof|case|in|of|void|do|else))\s*$`,
+const KEYWORD_STARTS = String.raw`${STARTS}(?<!(?<!\.)\.\s*)`;
+const REGEX_AFTER_WORD = new RegExp(
+  String.raw`${KEYWORD_STARTS}(?:return|typeof|case|in|instanceof|void|do|else|throw|delete|new|extends|default)\s*!*\s*$`,
+  "u"
+);
+const REGEX_AFTER_SIGN = /(?:^|[=(,:[!&|?{;+\-*/%~^]|=>)\s*$/u;
+const DIVIDES_AFTER = new RegExp(
+  String.raw`(?:(?<!\+)\+\+|(?<!-)--|(?:${PART}|[)\]"\x60])!+)\s*$`,
+  "u"
+);
+const UNCLEAR_AFTER = new RegExp(
+  String.raw`(?:\}\s*!*|(?<!=)>|${KEYWORD_STARTS}(?:of|await|yield)\s*!*)\s*$`,
+  "u"
+);
+const CONDITION_HEAD = new RegExp(
+  String.raw`${KEYWORD_STARTS}(?:if|while|for|for await|with)\s*$`,
   "u"
 );
 const WORD_END = /[A-Za-z0-9_]$/u;
@@ -489,32 +507,36 @@ const scanSource = (path: string, raw: string): ScannedSource | undefined => {
   let tail = "";
   let at = 0;
   const templates: Array<number> = [];
+  const conditions: Array<boolean> = [];
   let depth = 0;
-  const emit = (shown: string, executable: string) => {
+  const emit = (shown: string, executable: string, before = executable) => {
     text += shown;
     code += executable;
-    tail = Str.slice(-40)(tail + Str.slice(-40)(executable));
+    if (/\S/u.test(before)) tail = Str.slice(-40)(tail + before);
+    else if (/\S$/u.test(tail)) tail += " ";
     at += shown.length;
   };
-  const literal = (token: string) => emit(token, blank(token));
+  const literal = (token: string) =>
+    emit(token, `"${blank(Str.slice(1, -1)(token))}"`, '"');
   const template = (): boolean => {
-    literal(matchAt(TS_TEMPLATE_TEXT, raw, at) ?? "");
+    const chunk = matchAt(TS_TEMPLATE_TEXT, raw, at) ?? "";
+    emit(chunk, blank(chunk));
     if (raw[at] === "`") {
-      literal("`");
+      emit("`", "`");
       return true;
     }
     if (raw[at] !== "$") return false;
-    literal("${");
+    emit("${", "  ", "(");
     templates.push(depth);
     return true;
   };
   while (at < raw.length) {
     const two = Str.slice(at, at + 2)(raw);
-    if (two === "//" || two === "/*") {
+    if (two === "//" || two === "/*" || (two === "#!" && at === 0 && !rust)) {
       const end =
-        two === "//"
-          ? at + (matchAt(LINE, raw, at) ?? "").length
-          : blockCommentEnd(raw, at, rust);
+        two === "/*"
+          ? blockCommentEnd(raw, at, rust)
+          : at + (matchAt(rust ? RUST_LINE : TS_LINE, raw, at) ?? "").length;
       if (end < 0) return undefined;
       const comment = blank(Str.slice(at, end)(raw));
       emit(comment, comment);
@@ -528,26 +550,39 @@ const scanSource = (path: string, raw: string): ScannedSource | undefined => {
       token ??= matchAt(RUST_CHAR, raw, at);
       if (token === undefined && ch === '"') return undefined;
     } else if (ch === "`") {
-      literal("`");
+      emit("`", "`");
       if (!template()) return undefined;
       continue;
     } else if (ch === "}" && templates.at(-1) === depth) {
       templates.pop();
-      literal("}");
+      emit("}", " ");
       if (!template()) return undefined;
       continue;
     } else if (ch === '"' || ch === "'") {
       token = matchAt(TS_STRING, raw, at);
       if (token === undefined) return undefined;
-    } else if (ch === "/" && REGEX_POSITION.test(tail))
-      token = matchAt(TS_REGEX, raw, at);
+    } else if (ch === "\\") {
+      const escape = matchAt(TS_ESCAPE, raw, at);
+      if (escape === undefined) return undefined;
+      emit(escape, escape, "a");
+      continue;
+    } else if (ch === "/") {
+      const regex = matchAt(TS_REGEX, raw, at);
+      if (regex !== undefined && UNCLEAR_AFTER.test(tail)) return undefined;
+      if (
+        REGEX_AFTER_WORD.test(tail) ||
+        (REGEX_AFTER_SIGN.test(tail) && !DIVIDES_AFTER.test(tail))
+      )
+        token = regex;
+    }
     if (token !== undefined) {
       literal(token);
       continue;
     }
     if (ch === "{") depth += 1;
     else if (ch === "}") depth -= 1;
-    emit(ch, ch);
+    else if (ch === "(") conditions.push(CONDITION_HEAD.test(tail));
+    emit(ch, ch, ch === ")" && conditions.pop() === true ? ";" : ch);
   }
   return templates.length === 0 ? { raw, text, code } : undefined;
 };
@@ -575,15 +610,16 @@ const declaresSymbol = (
 
 const BRACES = String.raw`\{(?:${ESCAPE}|[^}])*\}`;
 const ATTRIBUTES = String.raw`(?:\s*(?:with|assert)\s*${BRACES})?`;
-const FROM = String.raw`\s*from${ENDS}${ATTRIBUTES}`;
+const FROM = String.raw`\s*from\s*"\s*"${ATTRIBUTES}`;
+const CONTINUES = String.raw`[(\[.\x60*/%<>=&|^?,]|\+(?!\+)|-(?!-)|!=|(?:in|instanceof)${ENDS}`;
 const TS_LINKS = new RegExp(
   `${STARTS}(?:${Arr.join(
     [
       String.raw`import\s*(?:(?:type|defer|source)${ENDS}\s*)?(?:${NAME}\s*,?\s*)?(?:${BRACES}|\*\s*as\s+${NAME})?${FROM}`,
       String.raw`import\s+(?:type\s+)?${NAME}\s*=\s*(?:require\s*\([^)]*\)|${NAME}(?:\s*\.\s*${NAME})*)`,
-      String.raw`import\s+(?:with|assert)\s*${BRACES}`,
-      String.raw`export\s*(?:type\s*)?(?:${BRACES}|\*(?:\s*as${ENDS}\s*(?:(?!from${ENDS})${NAME})?)?)(?:${FROM})?`,
-      String.raw`export\s*(?:default\s+|=\s*)${NAME}(?=\s*(?:;|$)|[^\S\n]*\n)`,
+      String.raw`import\s*"\s*"\s*(?:with|assert)\s*${BRACES}`,
+      String.raw`export\s*(?:type\s*)?(?:${BRACES}|\*(?:\s*as${ENDS}\s*(?:"\s*"|${NAME}))?)(?:${FROM})?`,
+      String.raw`export\s*(?:default\s+|=\s*)${NAME}(?=\s*(?:[;}]|$)|[^\S\n]*\n\s*(?!\s|${CONTINUES}))`,
       String.raw`export\s+as\s+namespace\s+${NAME}`,
     ],
     "|"
@@ -593,7 +629,15 @@ const TS_LINKS = new RegExp(
 const RUST_LINKS = /\b(?:pub(?:\s*\([^)]*\))?\s+)?use\s[^;]*;/gu;
 
 const squeezed = (code: string) =>
-  Str.replace(/ ?\n[ \n]*/gu, "\n")(Str.replace(/[^\S\n]+/gu, " ")(code));
+  Str.replace(
+    / ?\n[ \n]*/gu,
+    "\n"
+  )(
+    Str.replace(
+      /[^\S\n]+/gu,
+      " "
+    )(Str.replace(/[\r\u2028\u2029]/gu, "\n")(code))
+  );
 
 const usesSymbol = (
   path: string,
@@ -614,7 +658,7 @@ const OUTPUT_CALL = new RegExp(
   "u"
 );
 const TYPE_ARGUMENTS =
-  /(?:::)?<(?:[\p{ID_Continue}$\s.,:[\]]|<[\p{ID_Continue}$\s.,:[\]]*>)*>$/u;
+  /(?:::)?<(?:[\p{ID_Continue}$\s.,:"[\]]|<[\p{ID_Continue}$\s.,:"[\]]*>)*>$/u;
 const CALL_NAME = new RegExp(
   String.raw`${STARTS}([\p{ID_Start}_$]${PART}*)!?$`,
   "u"
