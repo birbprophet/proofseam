@@ -236,6 +236,25 @@ const SHADOW_QUALIFIER_TOKENS = new Set([
   "tests",
 ]);
 
+const COMPACT_SUBSTRING_MARKERS: ReadonlyArray<readonly [string, string]> = [
+  ["notbuiltyet", "not-built-yet"],
+  ["notyetbuilt", "not-yet-built"],
+  ["notimplemented", "not-implemented"],
+  ["unimplemented", "unimplemented"],
+  ["placeholder", "placeholder"],
+  ["inmemoryfake", "in-memory-fake"],
+  ["testdouble", "test-double"],
+  ["testonly", "test-only"],
+  ["unbuilt", "unbuilt"],
+  ["synthetic", "synthetic"],
+  ["unreachable", "unreachable"],
+  ["dryrun", "dry-run"],
+  ["dummy", "dummy"],
+  ["mock", "mock"],
+  ["stub", "stub"],
+  ["fake", "fake"],
+];
+
 const splitIdentifierTokens = (raw: string): ReadonlyArray<string> => {
   const expanded = Str.replace(
     /([A-Z]+)([A-Z][a-z])/gu,
@@ -261,6 +280,23 @@ export const detectStubMarker = (text: string): string | undefined => {
         }
       }
       if (all) return Arr.join(phrase, "-");
+    }
+  }
+  const compact = Arr.join(tokens, "");
+  if (compact !== "") {
+    for (const [needle, label] of COMPACT_SUBSTRING_MARKERS) {
+      if (Str.includes(needle)(compact)) return label;
+    }
+    if (/shim(?!mer)/u.test(compact)) return "shim";
+    if (Str.includes("noop")(Str.replace(/snoop/gu, "")(compact)))
+      return "noop";
+    for (const token of tokens) {
+      if (
+        token !== "autodo" &&
+        !Str.includes("mastodon")(token) &&
+        (Str.startsWith("todo")(token) || Str.endsWith("todo")(token))
+      )
+        return "todo";
     }
   }
   return undefined;
@@ -292,6 +328,108 @@ const splitCallee = (
     qualifier: Str.slice(0, sepIdx)(trimmed),
     leaf: Str.slice(sepIdx + step)(trimmed),
   };
+};
+
+const CODE_EXT_RE =
+  /\.(?:rs|ts|tsx|mts|cts|js|jsx|mjs|cjs|wasm|rlib|so|dylib|dll|a|c|cc|cpp|h)$/iu;
+
+const INDEX_FILE_STEMS = new Set(["lib", "main", "mod", "index"]);
+
+const stripCodeExt = (seg: string): string => Str.replace(CODE_EXT_RE, "")(seg);
+
+const normalizeSeg = (seg: string, target: EntrypointTargetKind): string =>
+  target === "ts" ? seg : Str.replace(/-/gu, "_")(seg);
+
+const normalizeQualifierSegments = (
+  raw: string,
+  target: EntrypointTargetKind
+): ReadonlyArray<string> | undefined => {
+  const trimmed = Str.trim(raw);
+  if (trimmed === "") return [];
+  const cleaned = stripCodeExt(trimmed);
+  const parts = Str.split(/::|[/#.]/u)(cleaned);
+  if (parts.length === 0) return undefined;
+  const out: Array<string> = [];
+  for (const p of parts) {
+    if (p === "" || p === "." || p === "..") return undefined;
+    out.push(normalizeSeg(p, target));
+  }
+  return out;
+};
+
+const allowedCalleeQualifiers = (
+  contract: SeamEntrypointContract
+): ReadonlySet<string> => {
+  const allowed = new Set<string>();
+  const add = (segs: ReadonlyArray<string>) => {
+    if (segs.length > 0) allowed.add(Arr.join(segs, "::"));
+  };
+  const modNorm = normalizeQualifierSegments(
+    contract.modulePath,
+    contract.target
+  );
+  if (modNorm !== undefined) add(modNorm);
+  const artNorm = normalizeQualifierSegments(
+    contract.artifactPath,
+    contract.target
+  );
+  if (artNorm !== undefined) add(artNorm);
+
+  const rawParts = Str.split("/")(contract.modulePath);
+  const noExtParts = Arr.map(rawParts, (seg, i) =>
+    i === rawParts.length - 1 ? stripCodeExt(seg) : seg
+  );
+  const srcIdx = noExtParts.lastIndexOf("src");
+  const crateOrPkg = srcIdx > 0 ? noExtParts[srcIdx - 1] : undefined;
+  const afterSrc = srcIdx >= 0 ? noExtParts.slice(srcIdx + 1) : noExtParts;
+  const subMods: Array<string> = [...afterSrc];
+  while (
+    subMods.length > 0 &&
+    INDEX_FILE_STEMS.has(subMods[subMods.length - 1] ?? "")
+  )
+    subMods.pop();
+  const lastPart = noExtParts[noExtParts.length - 1];
+  const fileStem =
+    lastPart !== undefined && !INDEX_FILE_STEMS.has(lastPart)
+      ? lastPart
+      : undefined;
+
+  const artParts = Str.split("/")(contract.artifactPath);
+  const artLast = artParts[artParts.length - 1];
+  const artStem = artLast !== undefined ? stripCodeExt(artLast) : undefined;
+
+  if (contract.target === "rust") {
+    if (crateOrPkg !== undefined)
+      add(Arr.map([crateOrPkg, ...subMods], (s) => normalizeSeg(s, "rust")));
+    else if (subMods.length > 0)
+      add(Arr.map(subMods, (s) => normalizeSeg(s, "rust")));
+  } else if (contract.target === "wasm") {
+    if (crateOrPkg !== undefined) {
+      add(Arr.map([crateOrPkg, ...subMods], (s) => normalizeSeg(s, "wasm")));
+      add([normalizeSeg(crateOrPkg, "wasm")]);
+    } else if (subMods.length > 0) {
+      add(Arr.map(subMods, (s) => normalizeSeg(s, "wasm")));
+    }
+    if (artStem !== undefined && artStem !== "")
+      add([normalizeSeg(artStem, "wasm")]);
+  } else if (contract.target === "ffi") {
+    if (crateOrPkg !== undefined) {
+      add(Arr.map([crateOrPkg, ...subMods], (s) => normalizeSeg(s, "ffi")));
+      add([normalizeSeg(crateOrPkg, "ffi")]);
+    }
+    if (artStem !== undefined && artStem !== "") {
+      add([normalizeSeg(artStem, "ffi")]);
+      if (Str.startsWith("lib")(artStem) && artStem.length > 3)
+        add([normalizeSeg(Str.slice(3)(artStem), "ffi")]);
+    }
+  } else {
+    if (crateOrPkg !== undefined && subMods.length > 0)
+      add([crateOrPkg, ...subMods]);
+    if (subMods.length > 0) add(subMods);
+    if (fileStem !== undefined) add([fileStem]);
+  }
+
+  return allowed;
 };
 
 const hasForbiddenKeyDeep = (value: unknown, depth = 0): string | undefined => {
@@ -653,7 +791,15 @@ const checkTrace = (
         "shadowed-entrypoint",
         `Actual callee ${canonicalJson(trace.actualCallee)} does not invoke declared symbol ${canonicalJson(contract.symbol)}`
       );
-    } else if (qualifier !== "") {
+    } else if (qualifier === "") {
+      if (contract.target !== "ffi") {
+        clean = false;
+        push(
+          "module-path-mismatch",
+          `Actual callee ${canonicalJson(trace.actualCallee)} omits required ${contract.target} module/crate qualifier for ${canonicalJson(contract.modulePath)}`
+        );
+      }
+    } else {
       const qualTokens = splitIdentifierTokens(qualifier);
       const shadowTok = Arr.findFirst(qualTokens, (t) =>
         SHADOW_QUALIFIER_TOKENS.has(t)
@@ -664,6 +810,20 @@ const checkTrace = (
           "shadowed-entrypoint",
           `Actual callee ${canonicalJson(trace.actualCallee)} routes through local/helper qualifier "${shadowTok.value}"`
         );
+      } else {
+        const qualSegs = normalizeQualifierSegments(qualifier, contract.target);
+        const allowed = allowedCalleeQualifiers(contract);
+        if (
+          qualSegs === undefined ||
+          qualSegs.length === 0 ||
+          !allowed.has(Arr.join(qualSegs, "::"))
+        ) {
+          clean = false;
+          push(
+            "module-path-mismatch",
+            `Actual callee ${canonicalJson(trace.actualCallee)} qualifier ${canonicalJson(qualifier)} does not match declared module/crate for ${canonicalJson(contract.modulePath)}`
+          );
+        }
       }
     }
   }
@@ -761,7 +921,7 @@ export const evaluateRealEntrypointAudit = (
       s.modulePath,
       s.artifactPath,
       s.expectedArtifactDigest,
-      s.minVectors ?? 1,
+      s.minVectors ?? null,
     ])
   );
   for (const s of sortedSeams) {
@@ -806,6 +966,7 @@ export const evaluateRealEntrypointAudit = (
     string,
     Array<ProductionEntrypointRecord>
   >();
+  const duplicateInventoryRecords: Array<ProductionEntrypointRecord> = [];
   const sortedInventory = kit.sortBy(input.inventory, (r) =>
     canonicalJson([
       r.target,
@@ -815,6 +976,9 @@ export const evaluateRealEntrypointAudit = (
       r.artifactDigest,
       r.resolvedOriginPath ?? null,
       r.resolvedOriginSymbol ?? null,
+      r.exportChain === undefined ? null : [...r.exportChain],
+      r.implementationMarker ?? null,
+      r.isTestOnly ?? null,
     ])
   );
   for (const r of sortedInventory) {
@@ -847,6 +1011,7 @@ export const evaluateRealEntrypointAudit = (
         code: "duplicate-declaration",
         message: `Duplicate production inventory entry for (${r.target}, ${r.symbol}, ${r.artifactPath})`,
       });
+      duplicateInventoryRecords.push(r);
       continue;
     }
     inventoryByExact.set(exKey, r);
@@ -866,9 +1031,11 @@ export const evaluateRealEntrypointAudit = (
       t.artifactDigest,
       t.actualCallee,
       t.actualModulePath ?? null,
+      t.calleeChain === undefined ? null : [...t.calleeChain],
       t.status,
       t.executedVectors,
       t.errorMarker ?? null,
+      t.shadowedByLocalHelper ?? null,
     ])
   );
   for (const t of sortedTraces) {
@@ -898,6 +1065,7 @@ export const evaluateRealEntrypointAudit = (
 
   const auditedSeams: Array<string> = [];
   const exercisedSymbols: Array<string> = [];
+  const matchedInventoryKeys = new Set<string>();
   let totalExecutedVectors = 0;
 
   for (const [, contract] of seamsByKey) {
@@ -963,6 +1131,13 @@ export const evaluateRealEntrypointAudit = (
         message: `Declared production entrypoint ${contract.symbol} (${contract.target}) is absent from production inventory`,
       });
     } else {
+      matchedInventoryKeys.add(
+        inventoryKey(
+          fallbackInv.target,
+          fallbackInv.symbol,
+          fallbackInv.artifactPath
+        )
+      );
       checkInventoryStubAndAlias(contract.seam, fallbackInv, findings);
       if (fallbackInv.artifactPath !== contract.artifactPath)
         findings.push({
@@ -1036,6 +1211,44 @@ export const evaluateRealEntrypointAudit = (
     }
     if (anyClean && fallbackInv !== undefined)
       exercisedSymbols.push(`${contract.target}:${contract.symbol}`);
+  }
+
+  for (const [exKey, record] of inventoryByExact) {
+    if (matchedInventoryKeys.has(exKey)) continue;
+    checkInventoryStubAndAlias("<inventory>", record, findings);
+    if (!isValidDigest(record.artifactDigest))
+      findings.push({
+        seam: "<inventory>",
+        target: record.target,
+        symbol: record.symbol,
+        artifactPath: record.artifactPath,
+        actualCallee: record.symbol,
+        code: "missing-artifact-digest",
+        message: `Production inventory entry ${record.symbol} is missing a valid sha256 artifactDigest`,
+      });
+    findings.push({
+      seam: "<inventory>",
+      target: record.target,
+      symbol: record.symbol,
+      artifactPath: record.artifactPath,
+      actualCallee: null,
+      code: "unexercised-entrypoint",
+      message: `Declared ${record.target} production inventory entrypoint ${record.symbol} is not covered by any seam contract or execution trace`,
+    });
+  }
+
+  for (const dup of duplicateInventoryRecords) {
+    checkInventoryStubAndAlias("<inventory>", dup, findings);
+    if (!isValidDigest(dup.artifactDigest))
+      findings.push({
+        seam: "<inventory>",
+        target: dup.target,
+        symbol: dup.symbol,
+        artifactPath: dup.artifactPath,
+        actualCallee: dup.symbol,
+        code: "missing-artifact-digest",
+        message: `Duplicate production inventory entry ${dup.symbol} is missing a valid sha256 artifactDigest`,
+      });
   }
 
   return buildVerdict({

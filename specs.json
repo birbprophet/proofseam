@@ -15094,6 +15094,46 @@
           "file": "packages/core/src/contract/fault-strength-diff.ts",
           "find": "if (b.find === b.replace || Str.trim(b.find) === Str.trim(b.replace))",
           "replace": "if (b.find === b.replace)"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (!weakened && !selWeakened && !findChanged) continue;",
+          "replace": "if (!weakened && !selWeakened) continue;"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (posAtoms.has(child.baseNorm)) taut = true;",
+          "replace": "if (posAtoms.has(child.baseNorm) && child.baseNorm.length > 100) taut = true;"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "const reflexive = lhs.norm !== \"\" && lhs.norm === rhs.norm;",
+          "replace": "const reflexive = lhs.norm !== \"\" && lhs.norm === rhs.norm && cmpHit.op === \"==\";"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "const preservedConjuncts = tier <= 2 ? 0 : countConjuncts(replaceTokens);",
+          "replace": "const preservedConjuncts = countConjuncts(replaceTokens);"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "checkDuplicateTriples(baseSuites, \"base\", findings);",
+          "replace": "if (baseFaultCount < 0) checkDuplicateTriples(baseSuites, \"base\", findings);"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "pin.headFind === null ? null : (pin.headExpectCompileError ?? false),",
+          "replace": "null,"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "w.baseExpectCompileError ?? false,\n    w.headFind,",
+          "replace": "false,\n    w.headFind,"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "w.headFind === null &&\n      w.headExpectCompileError !== undefined &&\n      w.headExpectCompileError !== null",
+          "replace": "w.headFind === null && w.headExpectCompileError === null"
         }
       ]
     },
@@ -15179,6 +15219,41 @@
           "file": "packages/core/src/contract/real-entrypoint-audit.ts",
           "find": "for (const hop of trace.calleeChain ?? []) {",
           "replace": "for (const hop of (trace.calleeChain ?? []).slice(0, 1)) {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "!allowed.has(Arr.join(qualSegs, \"::\"))",
+          "replace": "qualSegs.length > 10"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (contract.target !== \"ffi\") {",
+          "replace": "if (contract.target === \"ts\") {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (matchedInventoryKeys.has(exKey)) continue;",
+          "replace": "if (matchedInventoryKeys.has(exKey) || record.target === \"rust\") continue;"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "r.isTestOnly ?? null,",
+          "replace": "null,"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "for (const dup of duplicateInventoryRecords) {",
+          "replace": "for (const dup of duplicateInventoryRecords.slice(0, 0)) {"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (Str.includes(needle)(compact)) return label;",
+          "replace": "if (compact === needle && needle.length > 20) return label;"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (/shim(?!mer)/u.test(compact)) return \"shim\";",
+          "replace": "if (/shim(?!mer)/u.test(compact) && compact.length < 3) return \"shim\";"
         }
       ]
     }

@@ -112,8 +112,10 @@ export const FaultStrengthWaiver = St({
   file: SafeText,
   baseFind: SafeText,
   baseReplace: SafeText,
+  baseExpectCompileError: Opt(B),
   headFind: Null(SafeText),
   headReplace: Null(SafeText),
+  headExpectCompileError: Opt(Null(B)),
   reason: SafeText,
   signedOffBy: SafeText,
   faultPinDigest: SafeText,
@@ -320,14 +322,436 @@ const isCoarseConstantExpr = (text: string): boolean => {
   return false;
 };
 
+const COMPLEMENT_CMP = new Map<string, string>([
+  ["===", "!=="],
+  ["!==", "==="],
+  ["==", "!="],
+  ["!=", "=="],
+  ["<", ">="],
+  [">=", "<"],
+  ["<=", ">"],
+  [">", "<="],
+]);
+
+const FLIPPED_CMP = new Map<string, string>([
+  ["===", "==="],
+  ["!==", "!=="],
+  ["==", "=="],
+  ["!=", "!="],
+  ["<", ">"],
+  [">", "<"],
+  ["<=", ">="],
+  [">=", "<="],
+]);
+
+const BINARY_BARRIERS = new Set([
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "??",
+  "?",
+  ":",
+  "=",
+  "=>",
+  ",",
+  ";",
+]);
+
+const SPAN_DELIMITERS = new Set([";", "{", "}", ",", "=>", "?", ":", "="]);
+
+const LEADING_SPAN_KEYWORDS = new Set([
+  "if",
+  "else",
+  "while",
+  "for",
+  "return",
+  "const",
+  "let",
+  "var",
+  "case",
+  "throw",
+  "yield",
+  "await",
+]);
+
+const PURE_LITERAL_RE =
+  /^(?:true|false|null|undefined|-?\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)$/u;
+
+const stripOuterParens = (
+  tokens: ReadonlyArray<string>
+): ReadonlyArray<string> => {
+  let cur = tokens;
+  while (cur.length >= 2 && cur[0] === "(" && cur[cur.length - 1] === ")") {
+    let depth = 0;
+    let wrapsAll = true;
+    for (let i = 0; i < cur.length; i += 1) {
+      const tok = cur[i];
+      if (tok === "(") depth += 1;
+      else if (tok === ")") depth -= 1;
+      if (depth === 0 && i < cur.length - 1) {
+        wrapsAll = false;
+        break;
+      }
+    }
+    if (!wrapsAll || depth !== 0) break;
+    cur = cur.slice(1, cur.length - 1);
+  }
+  return cur;
+};
+
+const splitTopLevel = (
+  tokens: ReadonlyArray<string>,
+  op: string
+): ReadonlyArray<ReadonlyArray<string>> => {
+  const parts: Array<ReadonlyArray<string>> = [];
+  let p = 0;
+  let b = 0;
+  let c = 0;
+  let start = 0;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok === "(") p += 1;
+    else if (tok === ")") p -= 1;
+    else if (tok === "[") b += 1;
+    else if (tok === "]") b -= 1;
+    else if (tok === "{") c += 1;
+    else if (tok === "}") c -= 1;
+    else if (p === 0 && b === 0 && c === 0 && tok === op) {
+      parts.push(tokens.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(tokens.slice(start));
+  return parts;
+};
+
+const findTopLevelComparison = (
+  tokens: ReadonlyArray<string>
+): { readonly idx: number; readonly op: string } | undefined => {
+  let p = 0;
+  let b = 0;
+  let c = 0;
+  let found: { readonly idx: number; readonly op: string } | undefined =
+    undefined;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i] ?? "";
+    if (tok === "(") p += 1;
+    else if (tok === ")") p -= 1;
+    else if (tok === "[") b += 1;
+    else if (tok === "]") b -= 1;
+    else if (tok === "{") c += 1;
+    else if (tok === "}") c -= 1;
+    else if (p === 0 && b === 0 && c === 0) {
+      if (COMPARISON_OPS.has(tok)) {
+        if (found !== undefined) return undefined;
+        found = { idx: i, op: tok };
+      } else if (SPAN_DELIMITERS.has(tok) || LOGICAL_OPS.has(tok)) {
+        return undefined;
+      }
+    }
+  }
+  return found;
+};
+
+const hasTopLevelBarrier = (tokens: ReadonlyArray<string>): boolean => {
+  let p = 0;
+  let b = 0;
+  let c = 0;
+  for (const tok of tokens) {
+    if (tok === "(") p += 1;
+    else if (tok === ")") p -= 1;
+    else if (tok === "[") b += 1;
+    else if (tok === "]") b -= 1;
+    else if (tok === "{") c += 1;
+    else if (tok === "}") c -= 1;
+    else if (
+      p === 0 &&
+      b === 0 &&
+      c === 0 &&
+      (BINARY_BARRIERS.has(tok) ||
+        COMPARISON_OPS.has(tok) ||
+        LOGICAL_OPS.has(tok))
+    )
+      return true;
+  }
+  return false;
+};
+
+const isPureLiteralTokens = (tokens: ReadonlyArray<string>): boolean => {
+  const t = stripOuterParens(tokens);
+  if (t.length === 1) return PURE_LITERAL_RE.test(t[0] ?? "");
+  if (t.length === 2 && t[0] === "-")
+    return /^\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?$/u.test(t[1] ?? "");
+  return false;
+};
+
+interface AnalyzedExpr {
+  readonly norm: string;
+  readonly negated: boolean;
+  readonly baseNorm: string;
+  readonly cmp?: {
+    readonly op: string;
+    readonly lhs: string;
+    readonly rhs: string;
+  };
+  readonly constant: boolean | undefined;
+  readonly taut: boolean;
+}
+
+const canonicalCmpKey = (op: string, lhs: string, rhs: string): string =>
+  lhs <= rhs
+    ? `${lhs} ${op} ${rhs}`
+    : `${rhs} ${FLIPPED_CMP.get(op) ?? op} ${lhs}`;
+
+const analyzeExpr = (
+  rawTokens: ReadonlyArray<string>,
+  depth = 0
+): AnalyzedExpr => {
+  const empty: AnalyzedExpr = {
+    norm: "",
+    negated: false,
+    baseNorm: "",
+    constant: undefined,
+    taut: false,
+  };
+  if (depth > 32) return empty;
+  const tokens = stripOuterParens(rawTokens);
+  if (tokens.length === 0) return empty;
+
+  for (const logicOp of ["||", "&&"] as const) {
+    const parts = splitTopLevel(tokens, logicOp);
+    if (parts.length >= 2) {
+      const children: Array<AnalyzedExpr> = [];
+      let taut = false;
+      const posAtoms = new Set<string>();
+      const negAtoms = new Set<string>();
+      const cmpKeys = new Set<string>();
+      for (const part of parts) {
+        if (part.length === 0) continue;
+        const child = analyzeExpr(part, depth + 1);
+        children.push(child);
+        if (child.taut || child.constant !== undefined) taut = true;
+        if (child.baseNorm !== "") {
+          if (child.negated) {
+            if (posAtoms.has(child.baseNorm)) taut = true;
+            negAtoms.add(child.baseNorm);
+          } else {
+            if (negAtoms.has(child.baseNorm)) taut = true;
+            posAtoms.add(child.baseNorm);
+          }
+        }
+        if (child.cmp !== undefined) {
+          const k = canonicalCmpKey(child.cmp.op, child.cmp.lhs, child.cmp.rhs);
+          const compOp = COMPLEMENT_CMP.get(child.cmp.op);
+          if (compOp !== undefined) {
+            const compK = canonicalCmpKey(compOp, child.cmp.lhs, child.cmp.rhs);
+            if (cmpKeys.has(compK)) taut = true;
+          }
+          cmpKeys.add(k);
+        }
+      }
+      const norm = Arr.join(
+        Arr.map(children, (ch) => ch.norm),
+        ` ${logicOp} `
+      );
+      return {
+        norm,
+        negated: false,
+        baseNorm: norm,
+        constant: undefined,
+        taut,
+      };
+    }
+  }
+
+  const cmpHit = findTopLevelComparison(tokens);
+  if (
+    cmpHit !== undefined &&
+    cmpHit.idx > 0 &&
+    cmpHit.idx < tokens.length - 1
+  ) {
+    const lhsTokens = tokens.slice(0, cmpHit.idx);
+    const rhsTokens = tokens.slice(cmpHit.idx + 1);
+    const lhs = analyzeExpr(lhsTokens, depth + 1);
+    const rhs = analyzeExpr(rhsTokens, depth + 1);
+    const reflexive = lhs.norm !== "" && lhs.norm === rhs.norm;
+    const bothLit =
+      isPureLiteralTokens(lhsTokens) && isPureLiteralTokens(rhsTokens);
+    const taut = lhs.taut || rhs.taut || reflexive || bothLit;
+    const norm = `${lhs.norm} ${cmpHit.op} ${rhs.norm}`;
+    let cmpConst: boolean | undefined = undefined;
+    if (reflexive)
+      cmpConst =
+        cmpHit.op === "===" ||
+        cmpHit.op === "==" ||
+        cmpHit.op === "<=" ||
+        cmpHit.op === ">=";
+    else if (bothLit) cmpConst = true;
+    return {
+      norm,
+      negated: false,
+      baseNorm: norm,
+      cmp: { op: cmpHit.op, lhs: lhs.norm, rhs: rhs.norm },
+      constant: cmpConst,
+      taut,
+    };
+  }
+
+  if (tokens[0] === "!") {
+    let bangCount = 0;
+    while (bangCount < tokens.length && tokens[bangCount] === "!")
+      bangCount += 1;
+    const rest = tokens.slice(bangCount);
+    if (rest.length > 0 && !hasTopLevelBarrier(rest)) {
+      const inner = analyzeExpr(rest, depth + 1);
+      const odd = bangCount % 2 === 1;
+      let constant: boolean | undefined = inner.constant;
+      if (constant !== undefined && odd) constant = !constant;
+      const negated = odd ? !inner.negated : inner.negated;
+      const norm = negated ? `!${inner.baseNorm}` : inner.baseNorm;
+      const cmp =
+        odd && inner.cmp !== undefined
+          ? {
+              op: COMPLEMENT_CMP.get(inner.cmp.op) ?? inner.cmp.op,
+              lhs: inner.cmp.lhs,
+              rhs: inner.cmp.rhs,
+            }
+          : inner.cmp;
+      return {
+        norm,
+        negated,
+        baseNorm: inner.baseNorm,
+        ...(cmp === undefined ? {} : { cmp }),
+        constant,
+        taut: inner.taut,
+      };
+    }
+  }
+
+  if (tokens.length === 1 && (tokens[0] === "true" || tokens[0] === "false")) {
+    const val = tokens[0] === "true";
+    return {
+      norm: tokens[0],
+      negated: false,
+      baseNorm: tokens[0],
+      constant: val,
+      taut: false,
+    };
+  }
+
+  let nestedTaut = false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const open = tokens[i];
+    if (open !== "(" && open !== "[") continue;
+    const close = open === "(" ? ")" : "]";
+    let d = 1;
+    let j = i + 1;
+    while (j < tokens.length && d > 0) {
+      if (tokens[j] === open) d += 1;
+      else if (tokens[j] === close) d -= 1;
+      j += 1;
+    }
+    if (d === 0 && j - 1 > i + 1) {
+      const inner = tokens.slice(i + 1, j - 1);
+      for (const arg of splitTopLevel(inner, ",")) {
+        if (analyzeExpr(arg, depth + 1).taut) nestedTaut = true;
+      }
+      i = j - 1;
+    }
+  }
+
+  const norm = Arr.join(tokens, " ");
+  return {
+    norm,
+    negated: false,
+    baseNorm: norm,
+    constant: undefined,
+    taut: nestedTaut,
+  };
+};
+
+const containsPropositionalTautologyOrContradiction = (
+  text: string
+): boolean => {
+  const tokens = tokenize(text);
+  if (tokens.length === 0) return false;
+
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    if (
+      (tokens[i] === "if" || tokens[i] === "while") &&
+      tokens[i + 1] === "("
+    ) {
+      let d = 1;
+      let j = i + 2;
+      while (j < tokens.length && d > 0) {
+        if (tokens[j] === "(") d += 1;
+        else if (tokens[j] === ")") d -= 1;
+        j += 1;
+      }
+      if (d === 0) {
+        const cond = analyzeExpr(tokens.slice(i + 2, j - 1));
+        if (cond.taut || cond.constant !== undefined) return true;
+      }
+    }
+  }
+
+  const spans: Array<ReadonlyArray<string>> = [];
+  let p = 0;
+  let b = 0;
+  let c = 0;
+  let start = 0;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i] ?? "";
+    if (tok === "(") p += 1;
+    else if (tok === ")") p -= 1;
+    else if (tok === "[") b += 1;
+    else if (tok === "]") b -= 1;
+    else if (tok === "{") {
+      if (p === 0 && b === 0 && c === 0 && i > start)
+        spans.push(tokens.slice(start, i));
+      c += 1;
+      if (p === 0 && b === 0 && c === 1) start = i + 1;
+    } else if (tok === "}") {
+      if (p === 0 && b === 0 && c === 1 && i > start)
+        spans.push(tokens.slice(start, i));
+      c -= 1;
+      if (p === 0 && b === 0 && c === 0) start = i + 1;
+    } else if (p === 0 && b === 0 && c === 0 && SPAN_DELIMITERS.has(tok)) {
+      if (i > start) spans.push(tokens.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (start < tokens.length) spans.push(tokens.slice(start));
+
+  for (const rawSpan of spans) {
+    let s = 0;
+    let e = rawSpan.length;
+    while (
+      s < e &&
+      (LEADING_SPAN_KEYWORDS.has(rawSpan[s] ?? "") ||
+        LOGICAL_OPS.has(rawSpan[s] ?? ""))
+    )
+      s += 1;
+    while (e > s && LOGICAL_OPS.has(rawSpan[e - 1] ?? "")) e -= 1;
+    if (s >= e) continue;
+    const analyzed = analyzeExpr(rawSpan.slice(s, e));
+    if (analyzed.taut) return true;
+  }
+
+  return false;
+};
+
 const introducesTautologyOrContradiction = (
   find: string,
   replace: string
-): boolean => {
-  const taut =
-    /\|\|\s*!*(?:true|false)\b|\b(?:true|false)\s*\|\||&&\s*!*(?:true|false)\b|\b(?:true|false)\s*&&|\b(?:if|while)\s*\(\s*!*(?:true|false)\s*\)/u;
-  return taut.test(replace) && !taut.test(find);
-};
+): boolean =>
+  containsPropositionalTautologyOrContradiction(replace) &&
+  !containsPropositionalTautologyOrContradiction(find);
 
 const introducesCoarseConstantInSlot = (
   findTokens: ReadonlyArray<string>,
@@ -470,7 +894,6 @@ export const classifyPlantedFaultStrength = (
     findTokens.length === 0
       ? 0
       : Math.floor((shared * 100) / findTokens.length);
-  const preservedConjuncts = countConjuncts(replaceTokens);
 
   let kind: FaultStrengthKind;
   let tier: number;
@@ -530,6 +953,7 @@ export const classifyPlantedFaultStrength = (
     }
   }
 
+  const preservedConjuncts = tier <= 2 ? 0 : countConjuncts(replaceTokens);
   const score =
     tier * 1000 +
     Math.min(selectivity, 250) +
@@ -551,16 +975,20 @@ export const computeFaultWaiverPin = (pin: {
   readonly file: string;
   readonly baseFind: string;
   readonly baseReplace: string;
+  readonly baseExpectCompileError?: boolean;
   readonly headFind: string | null;
   readonly headReplace: string | null;
+  readonly headExpectCompileError?: boolean | null;
 }): H =>
   digestOf("fault-strength-waiver-pin/1", [
     pin.suite,
     pin.file,
     pin.baseFind,
     pin.baseReplace,
+    pin.baseExpectCompileError ?? false,
     pin.headFind,
     pin.headReplace,
+    pin.headFind === null ? null : (pin.headExpectCompileError ?? false),
   ]);
 
 const findingKey = (f: FaultStrengthFinding): string =>
@@ -838,16 +1266,20 @@ const waiverIdentityKey = (w: {
   readonly file: string;
   readonly baseFind: string;
   readonly baseReplace: string;
+  readonly baseExpectCompileError?: boolean;
   readonly headFind: string | null;
   readonly headReplace: string | null;
+  readonly headExpectCompileError?: boolean | null;
 }): string =>
   canonicalJson([
     w.suite,
     w.file,
     w.baseFind,
     w.baseReplace,
+    w.baseExpectCompileError ?? false,
     w.headFind,
     w.headReplace,
+    w.headFind === null ? null : (w.headExpectCompileError ?? false),
   ]);
 
 const isAsciiCtrl = Num.between({ minimum: 0x0000, maximum: 0x001f });
@@ -883,8 +1315,10 @@ const validateWaivers = (
       w.file,
       w.baseFind,
       w.baseReplace,
+      w.baseExpectCompileError ?? false,
       w.headFind,
       w.headReplace,
+      w.headFind === null ? null : (w.headExpectCompileError ?? false),
       w.reason,
       w.signedOffBy,
       w.faultPinDigest,
@@ -918,6 +1352,24 @@ const validateWaivers = (
       fail(
         "invalid-waiver",
         "Waiver headFind and headReplace must either both be null (removal) or both be strings (modification)"
+      );
+      continue;
+    }
+    if (
+      w.headFind === null &&
+      w.headExpectCompileError !== undefined &&
+      w.headExpectCompileError !== null
+    ) {
+      fail(
+        "invalid-waiver",
+        "Removal waiver must not specify a boolean headExpectCompileError"
+      );
+      continue;
+    }
+    if (w.headFind !== null && w.headExpectCompileError === null) {
+      fail(
+        "invalid-waiver",
+        "Modification waiver must not set headExpectCompileError to null"
       );
       continue;
     }
@@ -1020,6 +1472,34 @@ const isStrengthWeakened = (
   return false;
 };
 
+const checkDuplicateTriples = (
+  suites: ReadonlyMap<string, ReadonlyArray<IndexedFault>>,
+  side: "base" | "head",
+  findings: Array<FaultStrengthFinding>
+): void => {
+  const seenTriples = new Map<string, string>();
+  for (const suite of sortedStrings(suites.keys())) {
+    const faults = suites.get(suite) ?? [];
+    for (const entry of faults) {
+      const tk = tripleKey(entry.fault);
+      const prevSuite = seenTriples.get(tk);
+      if (prevSuite !== undefined) {
+        findings.push({
+          suite,
+          file: entry.fault.file || "<file>",
+          baseFind: side === "base" ? entry.fault.find : null,
+          baseReplace: side === "base" ? entry.fault.replace : null,
+          headFind: side === "head" ? entry.fault.find : null,
+          headReplace: side === "head" ? entry.fault.replace : null,
+          strengthDelta: 0,
+          code: "duplicate-fault",
+          message: `Duplicate ${side} planted fault triple in ${suite} (already declared in ${prevSuite})`,
+        });
+      } else seenTriples.set(tk, suite);
+    }
+  }
+};
+
 export const evaluateFaultStrengthDiff = (
   raw: FaultStrengthDiffInput
 ): FaultStrengthDiffVerdict => {
@@ -1066,27 +1546,8 @@ export const evaluateFaultStrengthDiff = (
       message: "Head specs manifest declares zero planted faults",
     });
 
-  const seenHeadTriples = new Map<string, string>();
-  for (const suite of sortedStrings(headSuites.keys())) {
-    const faults = headSuites.get(suite) ?? [];
-    for (const entry of faults) {
-      const tk = tripleKey(entry.fault);
-      const prevSuite = seenHeadTriples.get(tk);
-      if (prevSuite !== undefined) {
-        findings.push({
-          suite,
-          file: entry.fault.file || "<file>",
-          baseFind: null,
-          baseReplace: null,
-          headFind: entry.fault.find,
-          headReplace: entry.fault.replace,
-          strengthDelta: 0,
-          code: "duplicate-fault",
-          message: `Duplicate planted fault triple in ${suite} (already declared in ${prevSuite})`,
-        });
-      } else seenHeadTriples.set(tk, suite);
-    }
-  }
+  checkDuplicateTriples(baseSuites, "base", findings);
+  checkDuplicateTriples(headSuites, "head", findings);
 
   let waivedFaultCount = 0;
   const tryConsumeWaiver = (pin: {
@@ -1094,8 +1555,10 @@ export const evaluateFaultStrengthDiff = (
     readonly file: string;
     readonly baseFind: string;
     readonly baseReplace: string;
+    readonly baseExpectCompileError: boolean;
     readonly headFind: string | null;
     readonly headReplace: string | null;
+    readonly headExpectCompileError: boolean | null;
   }): boolean => {
     const hit = validatedWaivers.get(waiverIdentityKey(pin));
     if (hit === undefined || hit.used) return false;
@@ -1115,8 +1578,10 @@ export const evaluateFaultStrengthDiff = (
           file: b.fault.file,
           baseFind: b.fault.find,
           baseReplace: b.fault.replace,
+          baseExpectCompileError: b.fault.expectCompileError ?? false,
           headFind: null,
           headReplace: null,
+          headExpectCompileError: null,
         });
         if (!waived) {
           unwaivedInSuite += 1;
@@ -1233,15 +1698,30 @@ export const evaluateFaultStrengthDiff = (
         const strengthDelta = h.profile.score - b.profile.score;
         const weakened = isStrengthWeakened(b, h);
         const selWeakened = isSelectivityWeakened(b, h);
-        if (!weakened && !selWeakened) continue;
-        const waived = tryConsumeWaiver({
-          suite,
-          file,
-          baseFind: b.fault.find,
-          baseReplace: b.fault.replace,
-          headFind: h.fault.find,
-          headReplace: h.fault.replace,
-        });
+        const findChanged = b.fault.find !== h.fault.find;
+        if (!weakened && !selWeakened && !findChanged) continue;
+        const waived =
+          tryConsumeWaiver({
+            suite,
+            file,
+            baseFind: b.fault.find,
+            baseReplace: b.fault.replace,
+            baseExpectCompileError: b.fault.expectCompileError ?? false,
+            headFind: h.fault.find,
+            headReplace: h.fault.replace,
+            headExpectCompileError: h.fault.expectCompileError ?? false,
+          }) ||
+          (findChanged &&
+            tryConsumeWaiver({
+              suite,
+              file,
+              baseFind: b.fault.find,
+              baseReplace: b.fault.replace,
+              baseExpectCompileError: b.fault.expectCompileError ?? false,
+              headFind: null,
+              headReplace: null,
+              headExpectCompileError: null,
+            }));
         if (waived) continue;
         if (weakened) {
           findings.push({
@@ -1258,7 +1738,7 @@ export const evaluateFaultStrengthDiff = (
             code: "fault-weakened",
             message: `Planted fault weakened from ${b.profile.kind} (tier ${String(b.profile.tier)}) to ${h.profile.kind} (tier ${String(h.profile.tier)}) without signed-off waiver`,
           });
-        } else {
+        } else if (selWeakened) {
           const selDelta = h.profile.selectivity - b.profile.selectivity;
           findings.push({
             suite,
@@ -1270,6 +1750,18 @@ export const evaluateFaultStrengthDiff = (
             strengthDelta: selDelta < 0 ? selDelta : -1,
             code: "find-selectivity-weakened",
             message: `Planted fault find selectivity weakened (${String(b.profile.selectivity)} -> ${String(h.profile.selectivity)}) without signed-off waiver`,
+          });
+        } else {
+          findings.push({
+            suite,
+            file,
+            baseFind: b.fault.find,
+            baseReplace: b.fault.replace,
+            headFind: h.fault.find,
+            headReplace: h.fault.replace,
+            strengthDelta: -b.profile.score,
+            code: "fault-removed",
+            message: `Baseline planted fault target find in ${file} was replaced with a different find expression without signed-off waiver`,
           });
         }
       }
@@ -1283,8 +1775,10 @@ export const evaluateFaultStrengthDiff = (
           file,
           baseFind: b.fault.find,
           baseReplace: b.fault.replace,
+          baseExpectCompileError: b.fault.expectCompileError ?? false,
           headFind: null,
           headReplace: null,
+          headExpectCompileError: null,
         });
         if (waived) continue;
         const collapsedInto = Arr.findFirst(

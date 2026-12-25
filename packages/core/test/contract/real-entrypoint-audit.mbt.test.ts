@@ -162,7 +162,7 @@ const SCENARIOS: ReadonlyArray<{
         ...t,
         actualCallee: `mockBuilder::${t.symbol}`,
       })),
-    expectedCodes: ["stubbed-callee"],
+    expectedCodes: ["module-path-mismatch", "stubbed-callee"],
   },
   {
     name: "stub-status-trace",
@@ -431,7 +431,11 @@ const SCENARIOS: ReadonlyArray<{
   {
     name: "empty-seams",
     mutate: (i) => ({ ...i, seams: [] }),
-    expectedCodes: ["empty-seams", "undeclared-seam-trace"],
+    expectedCodes: [
+      "empty-seams",
+      "undeclared-seam-trace",
+      "unexercised-entrypoint",
+    ],
   },
   {
     name: "empty-traces",
@@ -442,7 +446,158 @@ const SCENARIOS: ReadonlyArray<{
     name: "malformed-path-escape",
     mutate: (i) =>
       updateSeam0(i, (s) => ({ ...s, modulePath: "../outside/lib.rs" })),
-    expectedCodes: ["malformed-declaration", "undeclared-seam-trace"],
+    expectedCodes: [
+      "malformed-declaration",
+      "undeclared-seam-trace",
+      "unexercised-entrypoint",
+    ],
+  },
+  {
+    name: "wrong-crate-rust-callee",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        actualCallee: `other_crate::${t.symbol}`,
+      })),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "wrong-submodule-rust-callee",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        actualCallee: `${Str.split("::")(t.actualCallee ?? "")[0]}::other_mod::${t.symbol}`,
+      })),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "unqualified-rust-callee",
+    mutate: (i) =>
+      updateTrace0(i, (t) => ({
+        ...t,
+        actualCallee: t.symbol,
+      })),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "wrong-namespace-wasm-callee",
+    mutate: (i) => ({
+      ...i,
+      traces: Arr.map(i.traces, (t) =>
+        t.target === "wasm"
+          ? { ...t, actualCallee: `other_engine.${t.symbol}` }
+          : t
+      ),
+    }),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "wrong-module-ts-callee",
+    mutate: (i) => ({
+      ...i,
+      traces: Arr.map(i.traces, (t) =>
+        t.target === "ts" ? { ...t, actualCallee: `other_gate#${t.symbol}` } : t
+      ),
+    }),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "wrong-crate-ffi-callee",
+    mutate: (i) => ({
+      ...i,
+      traces: Arr.map(i.traces, (t) =>
+        t.target === "ffi"
+          ? { ...t, actualCallee: `other_native::${t.symbol}` }
+          : t
+      ),
+    }),
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "unexercised-extra-inventory-entry",
+    mutate: (i) => ({
+      ...i,
+      inventory: [
+        ...i.inventory,
+        {
+          target: "rust",
+          symbol: "unreferenced_prod_fn",
+          modulePath: "rust/kcheck_extra/src/lib.rs",
+          artifactPath: "rust/target/release/libkcheck_extra.rlib",
+          artifactDigest: C.sha256Digest("rust:libkcheck_extra.rlib"),
+          resolvedOriginPath: "rust/kcheck_extra/src/lib.rs",
+          resolvedOriginSymbol: "unreferenced_prod_fn",
+          exportChain: ["unreferenced_prod_fn"],
+          implementationMarker: "compiled-production",
+          isTestOnly: false,
+        },
+      ],
+    }),
+    expectedCodes: ["unexercised-entrypoint"],
+  },
+  {
+    name: "unexercised-inventory-null-digest-test-only",
+    mutate: (i) => ({
+      ...i,
+      inventory: [
+        ...i.inventory,
+        {
+          target: "rust",
+          symbol: "orphan_prod_fn",
+          modulePath: "rust/kcheck_orphan/src/lib.rs",
+          artifactPath: "rust/target/release/libkcheck_orphan.rlib",
+          artifactDigest: null,
+          resolvedOriginPath: "rust/kcheck_orphan/src/lib.rs",
+          resolvedOriginSymbol: "orphan_prod_fn",
+          exportChain: ["orphan_prod_fn"],
+          implementationMarker: "compiled-production",
+          isTestOnly: true,
+        },
+      ],
+    }),
+    expectedCodes: [
+      "missing-artifact-digest",
+      "synthetic-implementation",
+      "unexercised-entrypoint",
+    ],
+  },
+  {
+    name: "duplicate-inventory-differing-only-in-is-test-only",
+    mutate: (i) => {
+      const firstInv = Arr.getUnsafe(i.inventory, 0);
+      return {
+        ...i,
+        inventory: [...i.inventory, { ...firstInv, isTestOnly: true }],
+      };
+    },
+    expectedCodes: ["duplicate-declaration", "synthetic-implementation"],
+  },
+  {
+    name: "concatenated-lowercase-notbuiltyet-origin",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        resolvedOriginSymbol: "notbuiltyet",
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
+    name: "concatenated-lowercase-wasmshim-origin",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        resolvedOriginSymbol: "wasmshim",
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
+    name: "concatenated-lowercase-placeholder-origin",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        resolvedOriginSymbol: "placeholderkernel",
+      })),
+    expectedCodes: ["aliased-stub"],
   },
 ];
 
@@ -549,6 +704,92 @@ describe("real-entrypoint-audit MBT", () => {
               });
               assert.strictEqual(vA.verdictDigest, vB.verdictDigest);
             }
+            if (
+              scenario.name ===
+              "duplicate-inventory-differing-only-in-is-test-only"
+            ) {
+              const firstInv = Arr.getUnsafe(base.inventory, 0);
+              const tiedTestOnly: Inv = { ...firstInv, isTestOnly: true };
+              const vForward = evaluateBoth({
+                ...base,
+                inventory: [
+                  firstInv,
+                  tiedTestOnly,
+                  ...Arr.drop(base.inventory, 1),
+                ],
+              });
+              const vReversed = evaluateBoth({
+                ...base,
+                inventory: [
+                  tiedTestOnly,
+                  firstInv,
+                  ...Arr.drop(base.inventory, 1),
+                ],
+              });
+              assert.isFalse(vForward.accepted);
+              assert.isFalse(vReversed.accepted);
+              assert.deepStrictEqual(codesOf(vForward), [
+                "duplicate-declaration",
+                "synthetic-implementation",
+              ]);
+              assert.deepStrictEqual(vForward.findings, vReversed.findings);
+              assert.strictEqual(
+                vForward.verdictDigest,
+                vReversed.verdictDigest
+              );
+
+              const tiedMarker: Inv = {
+                ...firstInv,
+                implementationMarker: "NotBuiltYet",
+              };
+              const vMarkerA = evaluateBoth({
+                ...base,
+                inventory: [
+                  firstInv,
+                  tiedMarker,
+                  ...Arr.drop(base.inventory, 1),
+                ],
+              });
+              const vMarkerB = evaluateBoth({
+                ...base,
+                inventory: [
+                  tiedMarker,
+                  firstInv,
+                  ...Arr.drop(base.inventory, 1),
+                ],
+              });
+              assert.strictEqual(
+                vMarkerA.verdictDigest,
+                vMarkerB.verdictDigest
+              );
+              assert.isTrue(codesOf(vMarkerA).includes("stubbed-callee"));
+              assert.isTrue(
+                codesOf(vMarkerA).includes("duplicate-declaration")
+              );
+
+              const tiedChain: Inv = {
+                ...firstInv,
+                exportChain: [firstInv.symbol, "notbuiltyet"],
+              };
+              const vChainA = evaluateBoth({
+                ...base,
+                inventory: [
+                  firstInv,
+                  tiedChain,
+                  ...Arr.drop(base.inventory, 1),
+                ],
+              });
+              const vChainB = evaluateBoth({
+                ...base,
+                inventory: [
+                  tiedChain,
+                  firstInv,
+                  ...Arr.drop(base.inventory, 1),
+                ],
+              });
+              assert.strictEqual(vChainA.verdictDigest, vChainB.verdictDigest);
+              assert.isTrue(codesOf(vChainA).includes("aliased-stub"));
+            }
             for (const f of v.findings) {
               assert.isAbove(f.seam.length, 0);
               assert.isAbove(f.symbol.length, 0);
@@ -561,26 +802,41 @@ describe("real-entrypoint-audit MBT", () => {
   );
 
   it.effect(
-    "detects stub markers across camelCase, snake_case, kebab-case, and phrases without false positives",
+    "detects stub markers across camelCase, snake_case, kebab-case, concatenated lowercase, and phrases without false positives",
     () =>
       Effect.gen(function* () {
         const badTokens = [
           "NotBuiltYet",
           "not_built_yet",
           "not-built-yet",
+          "notbuiltyet",
+          "NOTBUILTYET",
+          "fn_notbuiltyet_v2",
+          "notyetbuilt",
+          "notimplemented",
           "createMockEngine",
+          "mockengine",
           "stub_ffi_verify",
+          "stubkernel",
           "fakeWasmRunner",
+          "fakewasm",
           "wasmShimExport",
+          "wasmshim",
+          "shimwasm",
           "placeholderVerifier",
+          "placeholderkernel",
+          "place_holder",
           "DummyBuilder",
           "noopCheck",
+          "noopcheck",
           "synthetic_harness",
           "unimplementedEntry",
           "unreachableKernel",
           "dryRunExecutor",
           "todo_kernel",
+          "todokernel",
           "in_memory_fake_store",
+          "inmemoryfake",
         ];
         const cleanTokens = [
           "check_stream",
@@ -590,10 +846,14 @@ describe("real-entrypoint-audit MBT", () => {
           "realEntrypointAudit",
           "nonEmptyProof",
           "shimmering_light",
+          "shimmer",
+          "substituteExpr",
+          "submitProof",
+          "snoopChannel",
         ];
         const verdict = yield* checkTape({
           seed: 0x0285_2003,
-          runs: 60,
+          runs: 120,
           gen: (t) => ({
             bad: t.pick(badTokens) ?? "NotBuiltYet",
             clean: t.pick(cleanTokens) ?? "check_stream",

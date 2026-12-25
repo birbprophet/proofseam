@@ -58,8 +58,10 @@ const makeWaiver = (pin: {
   readonly file: string;
   readonly baseFind: string;
   readonly baseReplace: string;
+  readonly baseExpectCompileError?: boolean;
   readonly headFind: string | null;
   readonly headReplace: string | null;
+  readonly headExpectCompileError?: boolean | null;
   readonly reason?: string;
   readonly signedOffBy?: string;
   readonly faultPinDigest?: string;
@@ -68,8 +70,14 @@ const makeWaiver = (pin: {
   file: pin.file,
   baseFind: pin.baseFind,
   baseReplace: pin.baseReplace,
+  ...(pin.baseExpectCompileError === undefined
+    ? {}
+    : { baseExpectCompileError: pin.baseExpectCompileError }),
   headFind: pin.headFind,
   headReplace: pin.headReplace,
+  ...(pin.headExpectCompileError === undefined
+    ? {}
+    : { headExpectCompileError: pin.headExpectCompileError }),
   reason:
     pin.reason ?? "Invariant moved to kernel gate with stronger proof coverage",
   signedOffBy: pin.signedOffBy ?? "@security-reviewer",
@@ -726,6 +734,275 @@ const SCENARIOS: ReadonlyArray<{
       expectedCodes: ["fault-removed", "suite-removed", "vacuous-head"],
     }),
   },
+  {
+    name: "substituted-find-same-strength",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      const baseFault: Fault = {
+        file,
+        find: "items.length < cap",
+        replace: "items.length <= cap",
+      };
+      const headFault: Fault = {
+        file,
+        find: "items.length < min",
+        replace: "items.length <= min",
+      };
+      return {
+        input: makeInput(
+          toManifest(replaceFirstInSuite(w, 0, 0, baseFault)),
+          toManifest(replaceFirstInSuite(w, 0, 0, headFault))
+        ),
+        expectedCodes: ["fault-removed"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "expanded-find-same-strength",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      const baseFault: Fault = {
+        file,
+        find: "items.length < cap",
+        replace: "items.length <= cap",
+      };
+      const headFault: Fault = {
+        file,
+        find: "if (ready && items.length < cap) return err();",
+        replace: "if (ready && items.length <= cap) return err();",
+      };
+      return {
+        input: makeInput(
+          toManifest(replaceFirstInSuite(w, 0, 0, baseFault)),
+          toManifest(replaceFirstInSuite(w, 0, 0, headFault))
+        ),
+        expectedCodes: ["fault-removed"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "tautology-self-negation-or",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a || !a",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "tautology-self-negation-rev-or",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "(!a) || (a)",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "contradiction-self-negation-and",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a && !a",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "contradiction-self-negation-rev-and",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "!a && a",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "tautology-parenthesized-subclause",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a && c",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "((a) || !(a)) && b",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "tautology-reflexive-eq",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "lhsVal === rhsVal",
+              replace: "lhsVal === otherVal",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "lhsVal === rhsVal",
+              replace: "(lhsVal) === (lhsVal)",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "contradiction-reflexive-neq",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "lhsVal === rhsVal",
+              replace: "lhsVal === otherVal",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "lhsVal === rhsVal",
+              replace: "lhsVal !== lhsVal",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "duplicate-triple-baseline-same-suite",
+    build: (w) => {
+      const s0 = Arr.getUnsafe(w.suites, 0);
+      const f0 = Arr.getUnsafe(s0.breaks, 0);
+      const dupBase = toManifest({
+        suites: Arr.map(w.suites, (s, i) =>
+          i === 0 ? { ...s, breaks: [...s.breaks, f0] } : s
+        ),
+      });
+      const removalWaiver = makeWaiver({
+        suite: s0.path,
+        file: f0.file,
+        baseFind: f0.find,
+        baseReplace: f0.replace,
+        headFind: null,
+        headReplace: null,
+      });
+      return {
+        input: makeInput(dupBase, toManifest(w), [removalWaiver]),
+        expectedCodes: ["duplicate-fault"],
+      };
+    },
+  },
+  {
+    name: "duplicate-triple-baseline-cross-suite",
+    build: (w) => {
+      const f0 = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0);
+      const dupBase = toManifest({
+        suites: Arr.map(w.suites, (s, i) =>
+          i === 1 ? { ...s, breaks: [...s.breaks, f0] } : s
+        ),
+      });
+      return {
+        input: makeInput(dupBase, dupBase),
+        expectedCodes: ["duplicate-fault"],
+      };
+    },
+  },
 ];
 
 const MALFORMED_JSON: ReadonlyArray<(valid: string) => string> = [
@@ -1037,6 +1314,246 @@ describe("fault-strength-diff MBT", () => {
                 revWaivers.verdictDigest,
                 removedSuiteWaived.verdictDigest
               );
+
+              const compileDowngradedHead = toManifest(
+                replaceFirstInSuite(w, 0, 0, {
+                  ...f0,
+                  expectCompileError: true,
+                })
+              );
+              const missingCompileFlagWaiver = makeWaiver({
+                suite: s0.path,
+                file: f0.file,
+                baseFind: f0.find,
+                baseReplace: f0.replace,
+                headFind: f0.find,
+                headReplace: f0.replace,
+              });
+              const rejectedMissingFlag = evaluateBoth(
+                makeInput(base, compileDowngradedHead, [
+                  missingCompileFlagWaiver,
+                ])
+              );
+              assert.isFalse(rejectedMissingFlag.accepted);
+              assert.deepStrictEqual(codesOf(rejectedMissingFlag), [
+                "fault-weakened",
+                "stale-waiver",
+              ]);
+
+              const forgedCompileFlagWaiver = makeWaiver({
+                suite: s0.path,
+                file: f0.file,
+                baseFind: f0.find,
+                baseReplace: f0.replace,
+                headFind: f0.find,
+                headReplace: f0.replace,
+                headExpectCompileError: true,
+                faultPinDigest: C.computeFaultWaiverPin({
+                  suite: s0.path,
+                  file: f0.file,
+                  baseFind: f0.find,
+                  baseReplace: f0.replace,
+                  headFind: f0.find,
+                  headReplace: f0.replace,
+                  headExpectCompileError: false,
+                }),
+              });
+              const rejectedForgedFlag = evaluateBoth(
+                makeInput(base, compileDowngradedHead, [
+                  forgedCompileFlagWaiver,
+                ])
+              );
+              assert.isFalse(rejectedForgedFlag.accepted);
+              assert.deepStrictEqual(codesOf(rejectedForgedFlag), [
+                "fault-weakened",
+                "forged-waiver",
+              ]);
+
+              const pinnedCompileFlagWaiver = makeWaiver({
+                suite: s0.path,
+                file: f0.file,
+                baseFind: f0.find,
+                baseReplace: f0.replace,
+                baseExpectCompileError: false,
+                headFind: f0.find,
+                headReplace: f0.replace,
+                headExpectCompileError: true,
+              });
+              const acceptedCompileFlag = evaluateBoth(
+                makeInput(base, compileDowngradedHead, [
+                  pinnedCompileFlagWaiver,
+                ])
+              );
+              assert.isTrue(
+                acceptedCompileFlag.accepted,
+                JSON.stringify(acceptedCompileFlag.findings)
+              );
+
+              const baseCompileFault: Fault = {
+                ...f0,
+                expectCompileError: true,
+              };
+              const baseWithCompile = toManifest(
+                replaceFirstInSuite(w, 0, 0, baseCompileFault)
+              );
+              const headWithoutFirst = toManifest({
+                suites: Arr.map(w.suites, (s, i) =>
+                  i === 0 ? { ...s, breaks: Arr.drop(s.breaks, 1) } : s
+                ),
+              });
+              const unpinnedBaseCompileRemoval = evaluateBoth(
+                makeInput(baseWithCompile, headWithoutFirst, [
+                  makeWaiver({
+                    suite: s0.path,
+                    file: f0.file,
+                    baseFind: f0.find,
+                    baseReplace: f0.replace,
+                    headFind: null,
+                    headReplace: null,
+                  }),
+                ])
+              );
+              assert.isFalse(unpinnedBaseCompileRemoval.accepted);
+              assert.deepStrictEqual(codesOf(unpinnedBaseCompileRemoval), [
+                "fault-removed",
+                "stale-waiver",
+              ]);
+              const pinnedBaseCompileRemoval = evaluateBoth(
+                makeInput(baseWithCompile, headWithoutFirst, [
+                  makeWaiver({
+                    suite: s0.path,
+                    file: f0.file,
+                    baseFind: f0.find,
+                    baseReplace: f0.replace,
+                    baseExpectCompileError: true,
+                    headFind: null,
+                    headReplace: null,
+                  }),
+                ])
+              );
+              assert.isTrue(
+                pinnedBaseCompileRemoval.accepted,
+                JSON.stringify(pinnedBaseCompileRemoval.findings)
+              );
+
+              const badRemovalHeadFlag = evaluateBoth(
+                makeInput(baseWithCompile, headWithoutFirst, [
+                  makeWaiver({
+                    suite: s0.path,
+                    file: f0.file,
+                    baseFind: f0.find,
+                    baseReplace: f0.replace,
+                    baseExpectCompileError: true,
+                    headFind: null,
+                    headReplace: null,
+                    headExpectCompileError: true,
+                  }),
+                ])
+              );
+              assert.isFalse(badRemovalHeadFlag.accepted);
+              assert.isTrue(
+                codesOf(badRemovalHeadFlag).includes("invalid-waiver")
+              );
+
+              const badModNullFlag = evaluateBoth(
+                makeInput(base, weakHead, [
+                  makeWaiver({
+                    suite: s0.path,
+                    file: f0.file,
+                    baseFind: f0.find,
+                    baseReplace: f0.replace,
+                    headFind: weakFault.find,
+                    headReplace: weakFault.replace,
+                    headExpectCompileError: null,
+                  }),
+                ])
+              );
+              assert.isFalse(badModNullFlag.accepted);
+              assert.isTrue(codesOf(badModNullFlag).includes("invalid-waiver"));
+
+              const subBase = toManifest(
+                replaceFirstInSuite(w, 0, 0, {
+                  file: f0.file,
+                  find: "items.length < cap",
+                  replace: "items.length <= cap",
+                })
+              );
+              const subHead = toManifest(
+                replaceFirstInSuite(w, 0, 0, {
+                  file: f0.file,
+                  find: "items.length < min",
+                  replace: "items.length <= min",
+                })
+              );
+              const subModWaived = evaluateBoth(
+                makeInput(subBase, subHead, [
+                  makeWaiver({
+                    suite: s0.path,
+                    file: f0.file,
+                    baseFind: "items.length < cap",
+                    baseReplace: "items.length <= cap",
+                    headFind: "items.length < min",
+                    headReplace: "items.length <= min",
+                  }),
+                ])
+              );
+              assert.isTrue(
+                subModWaived.accepted,
+                JSON.stringify(subModWaived.findings)
+              );
+              const subRemWaived = evaluateBoth(
+                makeInput(subBase, subHead, [
+                  makeWaiver({
+                    suite: s0.path,
+                    file: f0.file,
+                    baseFind: "items.length < cap",
+                    baseReplace: "items.length <= cap",
+                    headFind: null,
+                    headReplace: null,
+                  }),
+                ])
+              );
+              assert.isTrue(
+                subRemWaived.accepted,
+                JSON.stringify(subRemWaived.findings)
+              );
+
+              const partialSuiteRemoved = evaluateBoth(
+                makeInput(
+                  base,
+                  toManifest({ suites: Arr.drop(w.suites, 1) }),
+                  Arr.drop(fullSuiteWaivers, 1)
+                )
+              );
+              assert.isFalse(partialSuiteRemoved.accepted);
+              assert.deepStrictEqual(codesOf(partialSuiteRemoved), [
+                "fault-removed",
+                "suite-removed",
+              ]);
+
+              const narrowProf = C.classifyPlantedFaultStrength({
+                find: "a && b",
+                replace: "a",
+              });
+              const tautProf = C.classifyPlantedFaultStrength({
+                find: "a && b",
+                replace: "a || !a",
+              });
+              assert.strictEqual(tautProf.kind, "coarse-constant");
+              assert.strictEqual(tautProf.preservedConjuncts, 0);
+              assert.isBelow(tautProf.tier, narrowProf.tier);
+              assert.isBelow(tautProf.score, narrowProf.score);
+
+              const eqReflexProf = C.classifyPlantedFaultStrength({
+                find: "lhsVal === rhsVal",
+                replace: "(lhsVal) === (lhsVal)",
+              });
+              const neqReflexProf = C.classifyPlantedFaultStrength({
+                find: "lhsVal === rhsVal",
+                replace: "lhsVal !== lhsVal",
+              });
+              assert.strictEqual(eqReflexProf.kind, "coarse-constant");
+              assert.strictEqual(neqReflexProf.kind, "coarse-constant");
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
