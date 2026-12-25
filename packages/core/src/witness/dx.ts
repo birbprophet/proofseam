@@ -19,6 +19,7 @@ import {
   analyzeObligations,
   type ObligationFindingKind,
 } from "./obligation-tautology.ts";
+import { analyzeZeroMagicConstantSource } from "./zero-magic-constant.ts";
 
 const SKIP = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/;
 const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
@@ -350,10 +351,72 @@ const OBLIGATION_CODES: Readonly<
   unresolved: "PROOFSEAM_UNRESOLVED_OBLIGATION",
 };
 
-export const collectDiagnostics = (i: {
+const GATE_REFUSALS: ReadonlySet<C.ZeroMagicConstantViolationCode> = new Set([
+  "analyzer-unavailable",
+  "empty-math-scope",
+  "invalid-input",
+  "unparseable-source",
+  "unsupported-target",
+]);
+
+interface DiagnosticInput {
   readonly source: string;
   readonly filename: string;
-}): ReadonlyArray<C.DiagnosticFinding> => {
+  readonly mathPaths?: ReadonlyArray<string> | undefined;
+  readonly governedConfigModules?: ReadonlyArray<string> | undefined;
+  readonly liveStateCalls?: ReadonlyArray<string> | undefined;
+}
+
+export const collectFormulaDiagnostics = (
+  i: DiagnosticInput
+): ReadonlyArray<C.DiagnosticFinding> => {
+  const out: Array<C.DiagnosticFinding> = [];
+  const seen = new Set<string>();
+  if (
+    i.mathPaths === undefined ||
+    !A.isReadonlyArrayNonEmpty(i.mathPaths) ||
+    !C.isMathPathMatch({ mathPaths: i.mathPaths, file: i.filename })
+  )
+    return [];
+  const policy = C.resolveZeroMagicConstantPolicy({
+    mathPaths: i.mathPaths,
+    ...(i.governedConfigModules === undefined
+      ? {}
+      : { governedConfigModules: i.governedConfigModules }),
+    ...(i.liveStateCalls === undefined
+      ? {}
+      : { liveStateCalls: i.liveStateCalls }),
+  });
+  for (const finding of analyzeZeroMagicConstantSource({
+    file: i.filename,
+    source: i.source,
+    policy,
+  })) {
+    const line = finding.line ?? finding.span?.line ?? 1;
+    const exprPart =
+      finding.expression === undefined ? "" : ` (${finding.expression})`;
+    const colPart =
+      finding.column === undefined ? "" : `:${String(finding.column)}`;
+    const msg = `[${finding.code}]${exprPart}${colPart}: ${finding.message}`;
+    const key = `${String(line)}:${String(finding.column ?? 0)}:${finding.code}:${finding.expression ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      code: GATE_REFUSALS.has(finding.code)
+        ? "PROOFSEAM_ANALYZER_REFUSAL"
+        : "PROOFSEAM_MAGIC_CONSTANT",
+      severity: "error",
+      file: i.filename,
+      line,
+      message: msg,
+    });
+  }
+  return out;
+};
+
+export const collectDiagnostics = (
+  i: DiagnosticInput
+): ReadonlyArray<C.DiagnosticFinding> => {
   const out: Array<C.DiagnosticFinding> = [];
   const seen = new Set<string>();
   const record = (line: number, code: C.ProofseamDiagnosticCode) => {
@@ -361,6 +424,9 @@ export const collectDiagnostics = (i: {
     if (seen.has(key)) return;
     seen.add(key);
     out.push(makeFinding(i.filename, line, code));
+  };
+  const appendMagic = () => {
+    out.push(...collectFormulaDiagnostics(i));
   };
   if (Str.endsWith(".lean")(i.filename)) {
     const scan = scanLeanTokens(i.source);
@@ -374,7 +440,10 @@ export const collectDiagnostics = (i: {
     }
     if (!scan.closed)
       record(scan.unclosedLine ?? 1, "PROOFSEAM_FORBIDDEN_SYNTAX");
-    return out;
+    appendMagic();
+    return A.sort(
+      Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
+    )(out);
   }
   if (JS_RE.test(i.filename)) {
     const parsed = parseSourceSync({ filename: i.filename, source: i.source });
@@ -403,11 +472,15 @@ export const collectDiagnostics = (i: {
       source: i.source,
     }))
       record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
+    appendMagic();
     return A.sort(
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
     )(out);
   }
-  return out;
+  appendMagic();
+  return A.sort(
+    Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
+  )(out);
 };
 
 const fmt = (fs0: ReadonlyArray<C.DiagnosticFinding>) =>

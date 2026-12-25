@@ -2,6 +2,7 @@ import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
+import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -575,6 +576,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "contract-lock": new Set(["manifest", "baseManifest", "observed", "cwd"]),
   "coverage-drop": new Set(),
   "seam-manifest": new Set(["baseManifest", "cwd"]),
+  "zero-magic-constant": new Set(),
 };
 
 const findDisallowedGateOption = (
@@ -610,6 +612,7 @@ type GateMode =
       readonly baseManifestPath: string | undefined;
       readonly cwd: string;
     }
+  | { readonly gate: "zero-magic-constant"; readonly input: string | undefined }
   | { readonly gate: "immutability"; readonly source: ImmutabilitySource }
   | {
       readonly gate: "contract-lock";
@@ -717,6 +720,12 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
         raw: raw.success,
       });
       return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "zero-magic-constant") {
+      const formula = yield* E.promise(() =>
+        W.runZeroMagicConstantGateJson(raw.success)
+      );
+      return yield* finishGate(gateRep(name, formula.accepted, formula));
     }
     const json = Sh.decJson(raw.success);
     if (R.isFailure(json))

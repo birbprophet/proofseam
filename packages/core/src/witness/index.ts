@@ -322,6 +322,7 @@ export {
   AnalysisReport,
   AnalyzeError,
   collectDiagnostics,
+  collectFormulaDiagnostics,
   computeDagWaves,
   decodeSourceScope,
   invalidSpecRoot,
@@ -341,6 +342,14 @@ export type {
   ObligationFinding,
   ObligationFindingKind,
 } from "./obligation-tautology.ts";
+export {
+  analyzeZeroMagicConstantSource,
+  evaluateZeroMagicConstantGate,
+  evaluateZeroMagicConstantGateJson,
+  needsRustAnalyzer,
+  prepareRustAnalyzer,
+  runZeroMagicConstantGateJson,
+} from "./zero-magic-constant.ts";
 export {
   bindWitnessTranscript,
   decodeWitnessTranscriptBinding,

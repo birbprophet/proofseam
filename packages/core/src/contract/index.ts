@@ -3,6 +3,7 @@ export {
   formatSourceScope,
   isInSourceScope,
   matchesSourceGlob,
+  sourceGlobReaches,
   SourceGlobs,
   type SourceScope,
   sourceScopeRefusal,
@@ -26,7 +27,12 @@ export { WorkerRequest, computeMerkleCacheKey } from "./text.ts";
 export { AntiTheaterBinding, decodeAntiTheaterBindingJson } from "./text.ts";
 export { decodeProofseamConfig, explainDiagnostic } from "./text.ts";
 export { digestOf, formatExplain, isSettledTrustStatus } from "./text.ts";
-export { makeBaselineManifest, ratchetBaseline, rungRank } from "./text.ts";
+export {
+  isBaselinable,
+  makeBaselineManifest,
+  ratchetBaseline,
+  rungRank,
+} from "./text.ts";
 export { satisfiesRung, sha256Digest } from "./text.ts";
 export { AssumptionEntry, AssumptionKind } from "./receipt.ts";
 export { AssumptionsLedger, AssuranceArtifact } from "./receipt.ts";
@@ -505,3 +511,30 @@ export {
   SeamWitnessStep,
   standardAdversarialScenarios,
 } from "./adversarial-seam-harness.ts";
+export {
+  buildZeroMagicConstantVerdict,
+  classifyZeroMagicConstantTarget,
+  decodeZeroMagicConstantInput,
+  decodeZeroMagicConstantInputJson,
+  DEFAULT_GOVERNED_CONFIG_ROOTS,
+  DEFAULT_LIVE_STATE_CALLS,
+  DEFAULT_LIVE_STATE_MODULES,
+  DEFAULT_LIVE_STATE_ROOTS,
+  DEFAULT_TRIVIAL_IDENTITIES,
+  idleMathPaths,
+  isMathPathMatch,
+  makeZeroMagicConstantFailVerdict,
+  type ResolvedZeroMagicConstantPolicy,
+  resolveZeroMagicConstantPolicy,
+  TrivialMathIdentity,
+  ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
+  ZeroMagicConstantCategory,
+  ZeroMagicConstantFinding,
+  ZeroMagicConstantGateInput,
+  ZeroMagicConstantLanguage,
+  ZeroMagicConstantPolicy,
+  ZeroMagicConstantSource,
+  ZeroMagicConstantSpan,
+  ZeroMagicConstantVerdict,
+  ZeroMagicConstantViolationCode,
+} from "./zero-magic-constant.ts";

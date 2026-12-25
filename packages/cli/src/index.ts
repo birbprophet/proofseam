@@ -163,14 +163,14 @@ Commands:
   check [--cwd DIR] [--config PATH] [--json] [--tui] [--strict]  run every enabled tier
   profile [PATH] [--json] [--strict]         list modeled fragments and scan Rust and JS/TS
   watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]  live watch TUI (non-TTY safe)
-  analyze [--cwd DIR] [--include GLOB]... [--exclude GLOB]... [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]  scan, fix, and ratchet seam diagnostics
+  analyze [--cwd DIR] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]  scan, fix, and ratchet seam diagnostics
   formal [--gpu] [--mutate]                  delegate to @milkenjoyer/formal
   realize audit|verify|trace-* ...           delegate to proofseam-realize
   trace-diff --ref-* ... --port-* ...        lockstep trace diff (realize trace-diff)
   trace-audit --manifest PATH [RECEIPT...]   trace seam receipt gate
   witness ...                                delegate to proofseam-witness
   verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
-  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop|seam-manifest ...  validate a contract/boundary gate
+  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop|seam-manifest|zero-magic-constant ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   lock [WORKFLOW]... [--check|--update] ...  write, update, or check a contract-lock manifest
   cache key|put|get|verify ...               Merkle content-hash receipt cache
@@ -396,6 +396,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           baseline: optS("baseline"),
           include: Flag.String("include").pipe(Flag.atLeast(0)),
           exclude: Flag.String("exclude").pipe(Flag.atLeast(0)),
+          mathPath: Flag.String("math-path").pipe(Flag.atLeast(0)),
           json: boolF("json"),
         },
         (c) =>
@@ -411,6 +412,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
               baselineMode: bm,
               ...(c.include.length > 0 ? { include: c.include } : {}),
               ...(c.exclude.length > 0 ? { exclude: c.exclude } : {}),
+              ...(c.mathPath.length > 0 ? { mathPaths: c.mathPath } : {}),
             }).pipe(
               E.mapError((e) =>
                 cf(

@@ -24,6 +24,7 @@ const AnalyzeArgs = S.Struct({
   baseline: S.optionalKey(S.Literals(["init", "update"])),
   include: S.optionalKey(S.Array(S.String)),
   exclude: S.optionalKey(S.Array(S.String)),
+  mathPaths: S.optionalKey(S.Array(S.String)),
 });
 export interface McpToolDefinition {
   readonly name: string;
@@ -137,6 +138,7 @@ const handleAnalyze = (args: unknown) =>
         baselineMode: o.baseline,
         include: o.include,
         exclude: o.exclude,
+        mathPaths: o.mathPaths,
       })
     );
     if (R.isFailure(ran))

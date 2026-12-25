@@ -111,6 +111,7 @@ export interface AnalyzeOptions {
   readonly baselineMode?: "init" | "update" | undefined;
   readonly include?: ReadonlyArray<string> | undefined;
   readonly exclude?: ReadonlyArray<string> | undefined;
+  readonly mathPaths?: ReadonlyArray<string> | undefined;
 }
 
 const fail = (code: AnalyzeErrorKind, message: string) =>
@@ -163,6 +164,16 @@ const groupByCode = (fsList: ReadonlyArray<AnalyzeFinding>) => {
     };
   });
 };
+const decodeMathPaths = (
+  raw: ReadonlyArray<string> | undefined
+): E.Effect<ReadonlyArray<string> | undefined, AnalyzeCliError> =>
+  raw === undefined
+    ? E.undefined
+    : S.decodeUnknownEffect(C.SourceGlobs)(raw).pipe(
+        E.mapError((e) =>
+          fail("usage", `Invalid --math-path glob: ${e.message}`)
+        )
+      );
 const resolveScope = E.fnUntraced(function* (
   root: string,
   opts: AnalyzeOptions
@@ -170,30 +181,47 @@ const resolveScope = E.fnUntraced(function* (
   const flags = yield* W.decodeSourceScope(opts).pipe(
     E.mapError((e) => fail("usage", e.message))
   );
+  const flagMathPaths = yield* decodeMathPaths(opts.mathPaths);
   const loaded = yield* loadConfig(root, undefined).pipe(
     E.mapError((e) => fail(e.code === "io" ? "io" : "config", e.message))
   );
-  const { include, exclude } = loaded?.config.witness ?? {};
+  const { include, exclude, mathPaths, governedConfigModules, liveStateCalls } =
+    loaded?.config.witness ?? {};
   return {
-    ...(include === undefined ? {} : { include }),
-    ...(exclude === undefined ? {} : { exclude }),
-    ...flags,
+    scope: {
+      ...(include === undefined ? {} : { include }),
+      ...(exclude === undefined ? {} : { exclude }),
+      ...flags,
+    },
+    math: {
+      mathPaths: flagMathPaths ?? mathPaths,
+      governedConfigModules,
+      liveStateCalls,
+    },
   };
 });
 const collectFiles = E.fnUntraced(function* (
   root: string,
-  scope: C.SourceScope
+  scope: C.SourceScope,
+  mathPaths: ReadonlyArray<string> | undefined
 ) {
   const pre = T.endsWith(path.sep)(root) ? root : `${root}${path.sep}`;
   const files: Array<{ readonly rel: string; readonly sym: boolean }> = [];
+  const mathFiles: Array<{ readonly rel: string; readonly real: string }> = [];
   const anc = new Set([root]);
   const seen = new Map<string, number>();
   const candidates: Array<string> = [];
+  const matchesAnyMath = (rel: string) =>
+    mathPaths !== undefined &&
+    C.isMathPathMatch({ mathPaths, file: toPosix(rel) });
+  const isCandidate = (name: string, next: string) =>
+    SRC_RE.test(name) || matchesAnyMath(next);
   const add = (rel: string, abs: string, sym: boolean) => {
     candidates.push(toPosix(rel));
     if (!C.isInSourceScope({ scope, file: toPosix(rel) })) return;
     const real = fs.realpathSync.native(abs);
     const i = seen.get(real);
+    if (matchesAnyMath(rel)) mathFiles.push({ rel: toPosix(rel), real });
     if (i !== undefined) {
       if (!sym && files[i]?.sym === true)
         files[i] = { rel: toPosix(rel), sym: false };
@@ -219,30 +247,66 @@ const collectFiles = E.fnUntraced(function* (
       if (ent.isDirectory()) walk(full, next, viaSym);
       else if (ent.isSymbolicLink()) {
         const st = fs.statSync(full, { throwIfNoEntry: false });
-        if (st === undefined && SRC_RE.test(ent.name)) fs.statSync(full);
+        if (st === undefined && isCandidate(ent.name, next)) fs.statSync(full);
         else if (st?.isDirectory()) {
           const tgt = fs.realpathSync.native(full);
           if (tgt !== root && !T.startsWith(pre)(tgt))
             throw new Error(
               `Symlinked directory escapes root: ${toPosix(next)}`
             );
-          if (anc.has(tgt)) continue;
+          if (anc.has(tgt)) {
+            const directory = toPosix(next);
+            if (
+              A.some(mathPaths ?? [], (glob) =>
+                C.sourceGlobReaches({ glob, directory })
+              )
+            )
+              throw new Error(
+                `Symlink cycle inside a math path: ${toPosix(next)}`
+              );
+            continue;
+          }
           anc.add(tgt);
           walk(full, next, true);
           anc.delete(tgt);
-        } else if (st?.isFile() && SRC_RE.test(ent.name) && !SKIP_RE.test(next))
+        } else if (
+          st?.isFile() &&
+          isCandidate(ent.name, next) &&
+          !SKIP_RE.test(next)
+        )
           add(next, full, true);
-      } else if (ent.isFile() && SRC_RE.test(ent.name) && !SKIP_RE.test(next))
+      } else if (
+        ent.isFile() &&
+        isCandidate(ent.name, next) &&
+        !SKIP_RE.test(next)
+      )
         add(next, full, viaSym);
     }
   };
   yield* io(() => walk(root, "", false));
   const refusal = C.sourceScopeRefusal({ scope, files: candidates });
   if (refusal !== undefined) return yield* fail("usage", refusal);
-  return A.sort(
-    files,
-    Ord.mapInput(Ord.String, (x: { readonly rel: string }) => x.rel)
+  if (mathPaths !== undefined) {
+    const scopedRels = A.map(mathFiles, (f) => f.rel);
+    const idleMath = C.idleMathPaths({ mathPaths, files: scopedRels });
+    if (idleMath.length > 0)
+      return yield* fail(
+        "usage",
+        `Math path glob matches no file in scope: ${A.join(idleMath, ", ")}`
+      );
+  }
+  const byRel = Ord.mapInput(
+    Ord.String,
+    (x: { readonly rel: string }) => x.rel
   );
+  const retained = new Set(A.map(files, (f) => f.rel));
+  return {
+    files: A.sort(files, byRel),
+    mathAliases: A.sort(
+      A.filter(mathFiles, (f) => !retained.has(f.rel)),
+      byRel
+    ),
+  };
 });
 const writeAtomic = (file: string, data: string, keepMode = false) => {
   const tmp = `${file}.tmp.${randomBytes(6).toString("hex")}`;
@@ -353,8 +417,19 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   if (!isDir(rawCwd)) return yield* fail("io", `Not a directory: ${rawCwd}`);
   const root = yield* io(() => fs.realpathSync.native(rawCwd));
   const basePath = path.resolve(root, BASE);
-  const scope = yield* resolveScope(root, opts);
-  const files = yield* collectFiles(root, scope);
+  const { scope, math } = yield* resolveScope(root, opts);
+  const { files, mathAliases } = yield* collectFiles(
+    root,
+    scope,
+    math.mathPaths
+  );
+  if (
+    W.needsRustAnalyzer({
+      mathPaths: math.mathPaths,
+      files: A.map([...files, ...mathAliases], (f) => f.rel),
+    })
+  )
+    yield* E.promise(() => W.prepareRustAnalyzer());
   const src = new Map<string, string>();
   yield* io(() => {
     for (const f of files)
@@ -404,9 +479,24 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   const fxLines = new Set(
     A.map(rem, (e) => fxKey(e.fix.file, e.fix.line, e.fix.code))
   );
-  const raw = A.flatMap(files, (f) =>
-    W.collectDiagnostics({ source: src.get(f.rel) ?? "", filename: f.rel })
+  const aliased = yield* io(() =>
+    A.map(mathAliases, (f) => ({
+      filename: f.rel,
+      source: fs.readFileSync(f.real, "utf8"),
+    }))
   );
+  const raw = [
+    ...A.flatMap(files, (f) =>
+      W.collectDiagnostics({
+        source: src.get(f.rel) ?? "",
+        filename: f.rel,
+        ...math,
+      })
+    ),
+    ...A.flatMap(aliased, (f) =>
+      W.collectFormulaDiagnostics({ ...f, ...math })
+    ),
+  ];
   const findings = A.map(raw, (f) => enrich(f, fxLines));
   const hasBase = fs.existsSync(basePath);
   const done = (
@@ -435,7 +525,15 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     } satisfies AnalyzeReport,
     exitCode: ok ? 0 : 2,
   });
+  const refusals = A.filter(findings, (f) => !C.isBaselinable(f.code));
   if (operation === "init") {
+    if (refusals.length > 0)
+      return done(
+        false,
+        baseSum("init", hasBase, false, 0),
+        fmtSum(refusals),
+        refusals
+      );
     if (hasBase)
       return done(
         false,
@@ -494,9 +592,10 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     );
   }
   return done(
-    preview || findings.length === 0,
+    findings.length === 0 || (preview && refusals.length === 0),
     baseSum("none", hasBase, false, 0),
-    fmtSum(findings)
+    fmtSum(findings),
+    refusals
   );
 });
 
