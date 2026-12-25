@@ -1,12 +1,11 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import { vi } from "vite-plus/test";
 
 import { exhaustive } from "../exhaustive.ts";
 
@@ -209,7 +208,7 @@ it.effect(
             if (realized._tag !== "Rejected") return;
             assert.strictEqual(realized.reason, message);
             assert.deepStrictEqual(
-              Arr.map(realized.diagnostics ?? [], ({ code }) => code),
+              Arr.map(realized.diagnostics, ({ code }) => code),
               ["CRATE_TOOLCHAIN_UNAVAILABLE"]
             );
           }),

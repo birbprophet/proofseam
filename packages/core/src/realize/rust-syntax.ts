@@ -161,7 +161,12 @@ export const withRustTree = <T>(i: {
   const tree = parseRawIdents(i.src);
   const outcome = Result.try(() => i.fn(tree));
   tree.delete();
-  return Result.getOrThrow(outcome);
+  return Result.match(outcome, {
+    onFailure: (error) => {
+      throw error;
+    },
+    onSuccess: (value) => value,
+  });
 };
 
 const MASK = new Set([
