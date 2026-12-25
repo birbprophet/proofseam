@@ -819,6 +819,11 @@ it.live(
   60_000
 );
 
+const MOUNT_LOSS =
+  /^bwrap: Can't bind mount \/oldroot(?<lost>\S+) on \/newroot\k<lost>: (?:Unable to mount source on destination: No such file or directory|Unable to find "\/newroot\k<lost> \(deleted\)" in mount table)\n$/u;
+const lostSibling = (stderr: string) =>
+  MOUNT_LOSS.exec(stderr)?.groups?.["lost"];
+
 const PATH_LIMIT = 4095;
 const deepSibling = (root: string) => {
   let dir = root;
@@ -857,25 +862,33 @@ it.live(
                 "",
                 "",
               ];
-              const fds: Array<number> = [];
-              const out = yield* Effect.sync(() => {
-                for (const [n, content] of contents.entries()) {
-                  const file = path.join(root, `fd-${String(n)}`);
-                  fs.writeFileSync(file, content);
-                  fds.push(fs.openSync(file, n >= 2 ? "w" : "r"));
-                }
-                return spawnSync("/usr/bin/bwrap", [...stage.args], {
-                  cwd,
-                  encoding: "utf8",
-                  timeout: 20_000,
-                  stdio: ["ignore", "pipe", "pipe", ...fds],
-                });
-              }).pipe(
-                Effect.ensuring(
-                  Effect.sync(() => {
-                    for (const fd of fds) fs.closeSync(fd);
-                  })
-                )
+              const start = Effect.suspend(() => {
+                const fds: Array<number> = [];
+                return Effect.sync(() => {
+                  for (const [n, content] of contents.entries()) {
+                    const file = path.join(root, `fd-${String(n)}`);
+                    fs.writeFileSync(file, content);
+                    fds.push(fs.openSync(file, n >= 2 ? "w" : "r"));
+                  }
+                  return spawnSync("/usr/bin/bwrap", [...stage.args], {
+                    cwd,
+                    encoding: "utf8",
+                    timeout: 20_000,
+                    stdio: ["ignore", "pipe", "pipe", ...fds],
+                  });
+                }).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      for (const fd of fds) fs.closeSync(fd);
+                    })
+                  )
+                );
+              });
+              const out = yield* start.pipe(
+                Effect.repeat({
+                  times: 8,
+                  while: ({ stderr }) => lostSibling(stderr) !== undefined,
+                })
               );
               if (process.platform === "linux") {
                 assert.isUndefined(out.error, String(out.error));
@@ -1062,15 +1075,15 @@ const spawnedWith = <A, E>(
 ) =>
   Effect.gen(function* () {
     const real = yield* ChildProcessSpawner.ChildProcessSpawner;
-    let launches = 0;
     const printed: Array<string> = [];
+    const launched = () =>
+      Arr.filter(printed, (text) => lostSibling(text) === undefined).length;
     const out = yield* Effect.result(use).pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make((cmd) => {
-          launches += 1;
           const at = printed.push("") - 1;
-          const shim = script(launches);
+          const shim = script(launched());
           return real
             .spawn(
               shim === undefined || cmd._tag !== "StandardCommand"
@@ -1096,12 +1109,12 @@ const spawnedWith = <A, E>(
         })
       )
     );
-    return { out, launches, printed };
+    return { out, launches: launched(), printed };
   }).pipe(Effect.provide(NodeServices.layer));
 
 const FORK_ONLY = `echo '{ "child-pid": '$$' }' >&6; exit 1`;
 const rewritten = (rest: string) =>
-  `exec 7>&1; "$0" "$@" 6>&1 1>&7 | { exec 5>&-; read -r line; echo "$line" >&6; cat > /dev/null; ${rest}; } & exec 5>&-; wait`;
+  `exec 7>&1; "$0" "$@" 6>&1 1>&7 | { exec 5>&-; read -r line; echo "$line" >&6; if read -r line; then ${rest}; fi; } & exec 5>&-; wait`;
 const SHIMS = {
   "exits silently": { script: "exit 1", again: true },
   "exits after fork": { script: FORK_ONLY, again: true },
@@ -1334,18 +1347,6 @@ for (;;) {
   for (const dir of dirs) fs.rmdirSync(dir);
 }`;
 const LAUNCH_CAP = 1000;
-const lostSibling = (root: string) => {
-  const lane = `${root}/lane-`;
-  return (text: string) =>
-    Arr.some(
-      ["0", "1"],
-      (n) =>
-        text ===
-          `bwrap: Can't bind mount /oldroot${lane}${n} on /newroot${lane}${n}: Unable to mount source on destination: No such file or directory\n` ||
-        text ===
-          `bwrap: Can't bind mount /oldroot${lane}${n} on /newroot${lane}${n}: Unable to find "/newroot${lane}${n} (deleted)" in mount table\n`
-    );
-};
 
 it.live(
   "recovers when bwrap loses a sibling that another process deletes during setup",
@@ -1381,9 +1382,8 @@ it.live(
                   () => undefined
                 );
                 runs += 1;
-                lost += Arr.filter(
-                  printed.slice(0, -1),
-                  lostSibling(root)
+                lost += Arr.filter(printed.slice(0, -1), (text) =>
+                  Str.startsWith(`${root}/lane-`)(lostSibling(text) ?? "")
                 ).length;
                 assert.deepStrictEqual(
                   out,
