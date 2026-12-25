@@ -25,6 +25,7 @@ type Found = Result<Vec<Verified>, Fault>;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fault {
     Refused(usize, KernelError),
+    Failed,
     Broken,
 }
 
@@ -98,11 +99,11 @@ fn merged(a: Found, b: Found) -> Found {
                 Fault::Refused(right, second)
             })
         }
-        (Err(only), Ok(_)) | (Ok(_), Err(only)) => Err(only),
         (Ok(mut all), Ok(more)) => {
             all.extend(more);
             Ok(all)
         }
+        (Err(only), _) | (_, Err(only)) => Err(only),
     }
 }
 
@@ -116,16 +117,26 @@ struct Round<'a> {
 
 impl Round<'_> {
     fn work(&self) -> Found {
+        let (checker, tables) = (self.checker, self.tables);
+        if checker.failed() {
+            let mut inspector = checker.inspector(tables).map_err(|_| Fault::Broken)?;
+            self.each(|batch| inspector.inspect(batch).map(|()| None))
+        } else {
+            let mut worker = checker.worker(tables).map_err(|_| Fault::Broken)?;
+            self.each(|batch| worker.verify(batch).map(Some))
+        }
+    }
+
+    fn each(
+        &self,
+        mut check: impl FnMut(Range<usize>) -> Result<Option<Verified>, (usize, KernelError)>,
+    ) -> Found {
         let mut found = Vec::new();
-        let mut worker = self
-            .checker
-            .worker(self.tables)
-            .map_err(|_| Fault::Broken)?;
         while let Some(batch) = self.batches.get(self.next.fetch_add(1, Ordering::Relaxed)) {
             if batch.start > self.first.load(Ordering::Relaxed) {
                 break;
             }
-            found.push(worker.verify(batch.clone()).map_err(|(at, err)| {
+            found.extend(check(batch.clone()).map_err(|(at, err)| {
                 self.first.fetch_min(at, Ordering::Relaxed);
                 Fault::Refused(at, err)
             })?);

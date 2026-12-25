@@ -28,7 +28,7 @@ mod term;
 mod value;
 mod words;
 
-pub use import::{Checker, Entry, Verified, Worker};
+pub use import::{Checker, Entry, Inspector, Verified, Worker};
 pub use source::{Binding, Records};
 pub use state::Switches;
 pub use tables::Tables;

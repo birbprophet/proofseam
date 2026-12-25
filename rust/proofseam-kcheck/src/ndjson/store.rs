@@ -154,6 +154,9 @@ impl Store for Shared {
             return Ok(());
         };
         let found = self.pool.check(checker, &self.tables)?;
+        if checker.failed() {
+            return Err(Fault::Failed);
+        }
         checker.confirm(found).map_err(|_| Fault::Broken)
     }
 }

@@ -14,7 +14,7 @@ use super::table::index;
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
 use super::words::{WORDS, Word};
-use super::{Checker, Entry, Tables};
+use super::{Checker, Entry, Tables, Verified};
 use crate::check::KernelError;
 use crate::env::{
     Declaration, DeclarationHeader, InductiveFlags, RecursorRule, ReducibilityHint, Safety,
@@ -3071,5 +3071,136 @@ fn a_limit_met_while_certifying_is_reported_and_never_read_as_a_refutation() -> 
         }
     }
     assert!(limited > 10 && complete > 5, "{limited} {complete}");
+    Ok(())
+}
+
+fn uses(session: &mut Session, held: Vec<Verified>) -> Made<[Result<(), KernelError>; 7]> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let store = &mut session.own.store;
+    let zero = store.push_level(Known::Zero).ok_or("no level")?;
+    let one = store.push_level(Known::Succ(zero)).ok_or("no level")?;
+    let mut fresh = |text: &str| store.intern_name(text).ok_or("no name");
+    let names = [fresh("u0")?, fresh("u1")?, fresh("u2")?, fresh("u3")?];
+    let [value, ty] = [zero, one].map(|level| store.push_export(ExportNode::Sort(level)));
+    let (value, ty) = (value.ok_or("no value")?, ty.ok_or("no type")?);
+    let entries = [names[0], names[1]].map(|name| Entry {
+        name,
+        params: &[],
+        ty,
+        value,
+        hints: Some(ReducibilityHint::Abbrev),
+    });
+    let whole = entry(store, names[2], zero.0).ok_or("no item")?;
+    let later = entry(store, names[3], zero.0).ok_or("no item")?;
+    let checker = &mut session.checker;
+    let confirmed = checker.confirm(held);
+    let nothing = checker.confirm(Vec::new());
+    let worker = checker.worker(store).map(|_| ());
+    let mut inspector = checker.inspector(store).map_err(fail)?;
+    assert!(inspector.inspect(0..0).is_ok());
+    Ok([
+        confirmed,
+        nothing,
+        worker,
+        checker.enlist_entry(store, &entries[0]),
+        checker.admit_entry(store, &entries[1]),
+        checker.enlist(store, &whole),
+        checker.admit(store, &later),
+    ])
+}
+
+const REFUSED: [Result<(), KernelError>; 7] = [const { Err(KernelError::InvalidExpr) }; 7];
+
+fn holding(script: &Script) -> Made<(Session, Vec<Verified>)> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let session = enlisted(script, Setup::PLAIN).map_err(fail)?;
+    let mut worker = session.checker.worker(&session.own.store).map_err(fail)?;
+    let held = worker.verify(0..session.checker.len());
+    let held = Vec::from([held.map_err(|(_, err)| fail(err))?]);
+    Ok((session, held))
+}
+
+#[test]
+fn a_limit_met_while_certifying_leaves_nothing_to_verify_or_confirm() -> Made<()> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let script = library(STYLES[0])?;
+    let (mut stopped, mut sound) = (0, 0);
+    let budgets = (5..18).flat_map(|bits| (16..32).map(move |part| part << (bits - 4)));
+    for max_steps in budgets {
+        let limits = Limits {
+            max_steps,
+            ..LIMITS
+        };
+        let setup = Setup {
+            limits,
+            ..Setup::PLAIN
+        };
+        let mut session = Session::open(&script, setup).map_err(fail)?;
+        let mut held = Vec::new();
+        for item in &script.items {
+            let item = session.own.declarations(item).ok_or("no item")?;
+            let before = session.checker.len();
+            let store = &mut session.own.store;
+            let found = session.checker.enlist(store, &item);
+            assert_eq!(session.checker.failed(), found.is_err());
+            let len = session.checker.len();
+            if found.is_ok() {
+                if before == 0 {
+                    let mut worker = session.checker.worker(store).map_err(fail)?;
+                    held.extend(worker.verify(0..len).ok());
+                }
+                continue;
+            }
+            if found == Err(KernelError::StepLimitExceeded) && len > before {
+                let mut inspector = session.checker.inspector(store).map_err(fail)?;
+                sound += usize::from(inspector.inspect(0..len).is_ok());
+                stopped += 1;
+                assert_eq!(uses(&mut session, held)?, REFUSED, "{max_steps}");
+            }
+            break;
+        }
+    }
+    assert!(stopped > 10 && sound > 0, "{stopped} {sound}");
+    Ok(())
+}
+
+#[test]
+fn a_failed_checker_confirms_nothing_even_when_every_item_was_verified() -> Made<()> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let script = Script::parse("(axiom P () Prop) (axiom p () P) (thm q () P p)")?;
+    let empty = Script::parse("")?;
+    for script in [&script, &empty] {
+        let (mut session, held) = holding(script)?;
+        assert_eq!(uses(&mut session, held)?, [const { Ok(()) }; 7]);
+        for fault in 0..4 {
+            let (mut session, held) = holding(script)?;
+            let len = session.checker.len();
+            let mut other = Session::open(script, Setup::PLAIN).map_err(fail)?;
+            let store = &mut session.own.store;
+            let zero = store.push_level(Known::Zero).ok_or("no level")?;
+            let name = store.intern_name("twice").ok_or("no name")?;
+            let sort = store.push_export(ExportNode::Sort(zero)).ok_or("no term")?;
+            let unknown = Entry {
+                name: NameId(u32::MAX),
+                params: &[],
+                ty: sort,
+                value: sort,
+                hints: None,
+            };
+            let item = entry(store, name, zero.0).ok_or("no item")?;
+            let twice = [item.as_slice(), &item].concat();
+            let checker = &mut session.checker;
+            let found = match fault {
+                0 => checker.enlist_entry(store, &unknown),
+                1 => checker.admit_entry(store, &unknown),
+                2 => checker.enlist(&mut other.own.store, &[]),
+                _ => checker.enlist(store, &twice),
+            };
+            assert!(found.is_err() && checker.failed(), "{fault}");
+            assert!(checker.len() == len || fault == 3, "{fault}");
+            assert_eq!(uses(&mut session, held)?, REFUSED, "{fault}");
+            assert_eq!(session.checker.checked(), 0);
+        }
+    }
     Ok(())
 }

@@ -65,9 +65,13 @@ pub struct Checker {
     pub(super) steps: u64,
 }
 
-pub struct Worker<'a> {
+pub struct Inspector<'a> {
     core: Core<'a>,
     items: &'a [Item],
+}
+
+pub struct Worker<'a> {
+    inspector: Inspector<'a>,
     owner: u64,
 }
 
@@ -139,23 +143,11 @@ fn report(core: &Core<'_>, found: Code) -> KernelError {
 
 impl Worker<'_> {
     pub fn verify(&mut self, batch: Range<usize>) -> Result<Verified, (usize, KernelError)> {
-        let before = |at: usize| {
-            let item = at.checked_sub(1).and_then(|at| self.items.get(at));
-            item.map_or(0, |item| index(item.terms))
-        };
-        self.core.renew(before(batch.start)..before(batch.end));
-        for at in batch.clone() {
-            self.check(at).map_err(|err| (at, err))?;
-        }
+        self.inspector.inspect(batch.clone())?;
         Ok(Verified {
             owner: self.owner,
             items: batch,
         })
-    }
-
-    fn check(&mut self, at: usize) -> Result<(), KernelError> {
-        let item = self.items.get(at).ok_or(KernelError::InvalidExpr)?;
-        self.judge(item).map_err(|code| report(&self.core, code))
     }
 
     #[cfg(test)]
@@ -165,10 +157,26 @@ impl Worker<'_> {
     ) -> Vec<(u64, Result<(), KernelError>)> {
         let _ = self.verify(0..0);
         let checked = items.map(|at| {
-            let found = self.check(at);
-            (self.core.steps, found)
+            let found = self.inspector.check(at);
+            (self.inspector.core.steps, found)
         });
         checked.collect()
+    }
+}
+
+impl Inspector<'_> {
+    pub fn inspect(&mut self, mut batch: Range<usize>) -> Result<(), (usize, KernelError)> {
+        let before = |at: usize| {
+            let item = at.checked_sub(1).and_then(|at| self.items.get(at));
+            item.map_or(0, |item| index(item.terms))
+        };
+        self.core.renew(before(batch.start)..before(batch.end));
+        batch.try_for_each(|at| self.check(at).map_err(|err| (at, err)))
+    }
+
+    fn check(&mut self, at: usize) -> Result<(), KernelError> {
+        let item = self.items.get(at).ok_or(KernelError::InvalidExpr)?;
+        self.judge(item).map_err(|code| report(&self.core, code))
     }
 
     fn judge(&mut self, item: &Item) -> Res<()> {
@@ -265,14 +273,28 @@ impl Checker {
         found
     }
 
+    #[must_use]
+    pub const fn failed(&self) -> bool {
+        self.failed
+    }
+
     pub fn worker<'a>(&'a self, tables: &'a Tables) -> Result<Worker<'a>, KernelError> {
-        if !tables.belongs_to(&self.identity) {
+        if self.failed {
             return Err(KernelError::InvalidExpr);
         }
         Ok(Worker {
+            inspector: self.inspector(tables)?,
+            owner: self.identity.key(),
+        })
+    }
+
+    pub fn inspector<'a>(&'a self, tables: &'a Tables) -> Result<Inspector<'a>, KernelError> {
+        if !tables.belongs_to(&self.identity) {
+            return Err(KernelError::InvalidExpr);
+        }
+        Ok(Inspector {
             core: Core::new(tables, &self.library, self.limits, self.switches, self.v320),
             items: &self.items,
-            owner: self.identity.key(),
         })
     }
 
@@ -300,6 +322,9 @@ impl Checker {
     }
 
     pub fn confirm(&mut self, mut found: Vec<Verified>) -> Result<(), KernelError> {
+        if self.failed {
+            return Err(KernelError::InvalidExpr);
+        }
         found.sort_unstable_by_key(|part| part.items.start);
         for part in found {
             if part.owner != self.identity.key() || part.items.start > self.checked {
@@ -319,7 +344,7 @@ impl Checker {
             let found = worker.verify(own.checked..own.items.len());
             #[cfg(test)]
             {
-                let steps = worker.core.steps;
+                let steps = worker.inspector.core.steps;
                 own.steps = steps;
             }
             own.confirm(Vec::from([found.map_err(|(_, err)| err)?]))
@@ -410,8 +435,8 @@ impl Checker {
         {
             let params = params.to_vec();
             let certified = {
-                let mut worker = self.worker(tables)?;
-                let core = &mut worker.core;
+                let mut inspector = self.inspector(tables)?;
+                let core = &mut inspector.core;
                 core.look_back(self.library.constants.len());
                 begin(core);
                 satisfies(core, word, &Header { name, params, ty }, value)
@@ -479,8 +504,8 @@ impl Checker {
         let task = if foretold == Ok(true) {
             Task::Family(Box::new(block))
         } else {
-            let mut worker = self.worker(tables)?;
-            let core = &mut worker.core;
+            let mut inspector = self.inspector(tables)?;
+            let core = &mut inspector.core;
             core.look_back(visible);
             certified = admit_family(core, &block).map_err(|code| report(core, code))?;
             own = core::mem::take(&mut core.own);
@@ -511,10 +536,10 @@ impl Checker {
         work: impl FnOnce(&mut Core<'_>),
     ) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
-            let mut worker = own.worker(tables)?;
-            worker.core.renew(0..tables.terms.base_len());
-            worker.core.look_back(own.library.constants.len());
-            work(&mut worker.core);
+            let core = &mut own.inspector(tables)?.core;
+            core.renew(0..tables.terms.base_len());
+            core.look_back(own.library.constants.len());
+            work(core);
             Ok(())
         })
     }

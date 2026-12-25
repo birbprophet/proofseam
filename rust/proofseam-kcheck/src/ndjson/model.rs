@@ -422,8 +422,7 @@ fn read_stream(
     state: &mut StreamState<impl Store>,
 ) -> Result<(), CheckError> {
     let read = read_serially(reader, state);
-    state.settle()?;
-    read
+    state.settle(read)
 }
 
 type SharedReading = (Result<(), CheckError>, [usize; 3], u32, String);
@@ -1103,7 +1102,7 @@ fn read_raw_bytes(
     let counts = state.counts();
     let mut parted = shared(limits);
     let read = read_blocks(bytes, &mut parted, 3, size);
-    let read = parted.settle().and(read);
+    let read = parted.settle(read);
     assert_eq!((&read, parted.counts()), (&outcome, counts), "{size}");
     (outcome, counts)
 }

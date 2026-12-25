@@ -653,11 +653,10 @@ impl<S: Store> StreamState<S> {
             value,
             hints,
         };
-        Some(match self.store.admit_entry(&entry)? {
-            Ok(()) => {
-                self.admitted.push(line_no);
-                Ok(rest)
-            }
+        let admitted = self.store.admit_entry(&entry)?;
+        self.admitted.push(line_no);
+        Some(match admitted {
+            Ok(()) => Ok(rest),
             Err(err) => Err(map_kernel_err(line_no, err)),
         })
     }
@@ -1048,11 +1047,9 @@ impl<S: Store> StreamState<S> {
 
     fn insert(&mut self, line_no: usize, block: Vec<Declaration>) -> Result<(), CheckError> {
         if !self.parse_only {
-            self.store
-                .admit(block)
-                .map_err(|err| map_kernel_err(line_no, err))?;
             self.admitted.push(line_no);
-            return Ok(());
+            let admitted = self.store.admit(block);
+            return admitted.map_err(|err| map_kernel_err(line_no, err));
         }
         for decl in block {
             self.env
@@ -1269,13 +1266,16 @@ impl<S: Store> StreamState<S> {
         Ok(id)
     }
 
-    fn settle(&mut self) -> Result<(), CheckError> {
-        self.store.settle().map_err(|fault| match fault {
-            Fault::Refused(at, err) => {
-                map_kernel_err(self.admitted.get(at).copied().unwrap_or(0), err)
-            }
-            Fault::Broken => CheckError::io(0, "checker thread failed"),
-        })
+    fn settle(&mut self, read: Result<(), CheckError>) -> Result<(), CheckError> {
+        match self.store.settle() {
+            Ok(()) => read,
+            Err(Fault::Refused(at, err)) => Err(map_kernel_err(
+                self.admitted.get(at).copied().unwrap_or(0),
+                err,
+            )),
+            Err(Fault::Failed) => read.and_then(|()| Err(CheckError::io(0, "checker failed"))),
+            Err(Fault::Broken) => Err(CheckError::io(0, "checker thread failed")),
+        }
     }
 
     fn finish(self) -> Result<StreamSummary, CheckError> {
@@ -1490,8 +1490,7 @@ fn read_stream<R: Read + Send>(
     pool: Pool,
 ) -> Result<(), CheckError> {
     let read = read_blocks(reader, state, pool.readers, pool.block);
-    state.settle()?;
-    read
+    state.settle(read)
 }
 
 #[inline]

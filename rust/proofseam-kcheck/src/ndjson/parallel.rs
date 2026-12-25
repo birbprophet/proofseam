@@ -143,6 +143,39 @@ fn every_step_budget_gives_one_verdict_whatever_the_number_of_jobs() {
     assert!(limited > 40, "{limited}");
 }
 
+#[test]
+fn a_limit_met_both_in_a_check_and_while_certifying_names_the_line() {
+    let [_, _, _, scaling, ..] = FIXTURES;
+    let mut lines: Vec<_> = scaling.lines().take(58).map(String::from).collect();
+    lines.push(r#"{"ie":48,"lam":{"name":0,"type":36,"body":3,"binderInfo":"default"}}"#.into());
+    let mut value = 47;
+    for id in 49..349 {
+        lines.push(format!(r#"{{"ie":{id},"app":{{"fn":48,"arg":{value}}}}}"#));
+        value = id;
+    }
+    lines.push(format!(
+        r#"{{"def":{{"name":6,"levelParams":[],"type":36,"value":{value},"hints":"abbrev","safety":"safe","all":[6]}}}}"#
+    ));
+    let text = lines.join("\n");
+    let mut limited = 0_usize;
+    for max_steps in (200..4_000).step_by(25) {
+        let limits = Limits {
+            max_steps,
+            ..Limits::DEFAULT
+        };
+        let found = JOBS.map(|jobs| check(&text, limits, pool(jobs, 2)));
+        let [alone, ..] = &found;
+        for other in &found {
+            assert_eq!(alone, other, "{max_steps}");
+        }
+        if let Err(err) = alone {
+            assert_eq!((err.line, &err.kind), (lines.len(), &CheckErrorKind::Limit));
+            limited = limited.saturating_add(1);
+        }
+    }
+    assert!(limited > 40 && limited < 150, "{limited}");
+}
+
 struct Broken<'a> {
     text: &'a [u8],
     fails: bool,
