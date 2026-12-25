@@ -1,6 +1,6 @@
 use super::identity::Identity;
 use super::source::{Records, Source};
-use super::state::word_bytes;
+use super::words::word_bytes;
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{Level, LevelArena, LevelId, NameId, NameTable};
 use crate::limits::{Limits, payload_limit};

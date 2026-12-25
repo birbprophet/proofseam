@@ -2,11 +2,12 @@ use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
 use super::recall::Key;
-use super::state::{Core, Side, Word};
+use super::state::{Core, Side};
 use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Shape, Val};
+use super::words::Word;
 use crate::expr::is_byte_hex;
 use crate::level::LevelId;
 

@@ -4,7 +4,6 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use super::fail::{Code, Fail};
 use super::recall::Key;
 use super::source::Source;
-use super::state::EPOCH;
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::tally::{Event, hit};
 use super::term::{Term, TermId, Terms};
@@ -14,6 +13,7 @@ const ID_LIMIT: u32 = (1 << 31) - 1;
 const NEAR: u32 = 31;
 const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
+pub(super) const EPOCH: usize = 1 << 19;
 const DEEP: u32 = 128;
 const UNOPENED: u64 = 0;
 

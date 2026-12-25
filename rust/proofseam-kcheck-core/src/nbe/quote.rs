@@ -2,10 +2,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
-use super::state::{Core, Mode, Side, Word};
+use super::state::{Core, Mode, Side};
 use super::table::{hash1, index, pair};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
+use super::words::Word;
 use crate::level::{LevelId, NameId};
 
 const START: usize = 1 << 6;

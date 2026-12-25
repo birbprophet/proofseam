@@ -2,11 +2,12 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::constant::{Constant, Inductive, Kind, Native, Proof, Recursor};
 use super::fail::{Fail, Res};
 use super::source::Source;
-use super::state::{Constant, Inductive, Kind, Native, Proof, Recursor, WORDS, Word};
 use super::table::{index, stacked};
 use super::term::{Node, TermId};
+use super::words::{WORDS, Word};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
 const MOST_VISITS: u32 = 64;

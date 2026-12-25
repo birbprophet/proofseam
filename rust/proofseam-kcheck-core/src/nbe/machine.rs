@@ -1,9 +1,11 @@
+use super::constant::{Ctor, Kind, Proof};
 use super::fail::{Fail, Res};
-use super::state::{Core, Ctor, Kind, Mode, Proof, Side, Word};
+use super::state::{Core, Mode, Side};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
+use super::words::Word;
 use crate::env::QuotKind;
 use crate::level::NameId;
 
@@ -541,7 +543,7 @@ impl Core<'_> {
         }
     }
 
-    fn major_fields(&mut self, value: Val, at: u32) -> Res<Option<super::state::Rule>> {
+    fn major_fields(&mut self, value: Val, at: u32) -> Res<Option<super::constant::Rule>> {
         let value = self.expose_literal(value)?;
         if let Some(number) = self.nat_literal(value) {
             let pred = number.pred();

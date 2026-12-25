@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -14,16 +13,19 @@ use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
 use proofseam_kcheck_core::nbe::tally::{Event, hit};
 use proofseam_kcheck_core::nbe::{Binding, Entry, Records, Switches};
-use proofseam_kcheck_core::policy::{AxiomPolicy, PolicyError};
+use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use crate::json::{
     Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, binder, parse_json,
 };
 
+mod block;
+mod error;
 mod pipeline;
 mod pool;
 mod store;
 
+pub use error::{CheckError, CheckErrorKind, StreamSummary};
 pub use pool::{Pool, stack_for};
 
 use pipeline::read_blocks;
@@ -41,89 +43,6 @@ const DECL_LIMIT: &str = "declaration limit exceeded";
 const NAME_BYTES: usize = 24;
 const MAX_EXPLAINED: usize = 4;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CheckErrorKind {
-    Parse,
-    Exporter,
-    TypeCheck,
-    Limit,
-    Policy(String),
-    Duplicate,
-    Io,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CheckError {
-    pub kind: CheckErrorKind,
-    pub line: usize,
-    pub message: String,
-}
-
-impl CheckError {
-    fn parse(line: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind: CheckErrorKind::Parse,
-            line,
-            message: message.into(),
-        }
-    }
-
-    fn type_check(line: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind: CheckErrorKind::TypeCheck,
-            line,
-            message: message.into(),
-        }
-    }
-
-    fn policy(line: usize, err: PolicyError) -> Self {
-        let message = err.to_string();
-        let PolicyError::DisallowedAxiom { name } = err;
-        Self {
-            kind: CheckErrorKind::Policy(name),
-            line,
-            message,
-        }
-    }
-
-    fn duplicate(line: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind: CheckErrorKind::Duplicate,
-            line,
-            message: message.into(),
-        }
-    }
-
-    fn io(line: usize, message: impl Into<String>) -> Self {
-        Self {
-            kind: CheckErrorKind::Io,
-            line,
-            message: message.into(),
-        }
-    }
-}
-
-impl fmt::Display for CheckError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.line == 0 {
-            f.write_str(&self.message)
-        } else {
-            write!(f, "line {}: {}", self.line, self.message)
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StreamSummary {
-    pub format_version: String,
-    pub lean_version: String,
-    pub names_count: usize,
-    pub levels_count: usize,
-    pub exprs_count: usize,
-    pub total_decls: usize,
-    pub counts: EnvCounts,
-}
 
 struct Lines<'a> {
     rest: &'a [u8],

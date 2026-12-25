@@ -1,11 +1,13 @@
 use alloc::vec::Vec;
 
+use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
-use super::state::{Core, Kind, Mode, Proof, Side, Traits, Word};
+use super::state::{Core, Mode, Side};
 use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::Node;
 use super::value::{Cell, Val};
+use super::words::Word;
 use crate::level::NameId;
 use crate::nat::Nat;
 

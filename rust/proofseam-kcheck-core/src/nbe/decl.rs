@@ -1,11 +1,13 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
+use super::constant::Kind;
 use super::fail::{Fail, Res};
 use super::library::Draft;
-use super::state::{Core, Kind, Word};
+use super::state::Core;
 use super::term::{Node, TermId};
 use super::value::Scope;
+use super::words::Word;
 use crate::env::{QuotKind, ReducibilityHint};
 use crate::level::{LevelId, NameId};
 
@@ -57,7 +59,7 @@ pub(super) fn begin(core: &mut Core<'_>) {
     core.retreats = 0;
     core.fresh_level = 0;
     core.levels.refuel(core.limits.max_steps);
-    if !core.persist || core.heap.size() > super::state::EPOCH {
+    if !core.persist || core.heap.size() > super::value::EPOCH {
         core.reset();
     }
 }

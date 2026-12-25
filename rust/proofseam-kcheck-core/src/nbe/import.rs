@@ -10,10 +10,11 @@ use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_famil
 use super::library::{Draft, Library, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
-use super::state::{Core, Switches, WORDS};
+use super::state::{Core, Switches};
 use super::table::index;
 use super::tables::Tables;
 use super::term::TermId;
+use super::words::WORDS;
 use crate::check::KernelError;
 use crate::env::{Declaration, DeclarationHeader, EnvCounts, EnvError, ReducibilityHint, Safety};
 use crate::expr::{ExportId, ExprId, Proof};
@@ -432,7 +433,7 @@ impl Checker {
     }
 
     #[cfg(test)]
-    pub(super) fn certified(&self, word: super::state::Word) -> bool {
+    pub(super) fn certified(&self, word: super::words::Word) -> bool {
         let words = self
             .library
             .certified_before(self.library.constants.len())

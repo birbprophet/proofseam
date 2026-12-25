@@ -2,9 +2,10 @@ use alloc::vec::Vec;
 
 use super::fail::Res;
 use super::primitive::{nat_equal, proof_argument};
-use super::state::{Core, Word};
+use super::state::Core;
 use super::table::{Memo, pair, split};
 use super::term::{Node, TermId};
+use super::words::Word;
 
 const FUEL_MEMO_LIMIT: usize = 1 << 17;
 

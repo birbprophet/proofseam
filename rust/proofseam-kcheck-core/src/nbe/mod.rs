@@ -1,4 +1,5 @@
 mod check;
+mod constant;
 mod conv;
 mod copies;
 mod decl;
@@ -25,6 +26,7 @@ mod tables;
 pub mod tally;
 mod term;
 mod value;
+mod words;
 
 pub use import::{Checker, Entry, Worker};
 pub use source::{Binding, Records};

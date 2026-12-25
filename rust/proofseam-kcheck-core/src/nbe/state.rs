@@ -2,11 +2,11 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::env::QuotKind;
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::limits::Limits;
 use crate::nat::Nat;
 
+use super::constant::{Constant, Inductive, Kind, Recursor};
 use super::fail::{Code, Fail, Res};
 use super::library::{Certified, Draft, Library, Own};
 use super::quote::QuoteMap;
@@ -14,126 +14,12 @@ use super::recall::{Found, Key, Recall};
 use super::table::{Memo, Paged, index, stacked};
 use super::tables::Tables;
 use super::term::{Node, TermId};
-use super::value::{Cell, Heap, Val};
+use super::value::{Cell, EPOCH, Heap, Val};
+use super::words::Word;
 
-pub(super) const EPOCH: usize = 1 << 19;
 const MEMO_LIMIT: usize = 1 << 17;
 const SIDE_CAP: usize = EPOCH << 1;
 const RECENT: usize = 16;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Proof {
-    Never,
-    Always,
-    Maybe,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Kind {
-    Pending,
-    Axiom,
-    Definition {
-        value: TermId,
-        rank: u64,
-        native: Option<Native>,
-        method: usize,
-    },
-    Theorem {
-        value: TermId,
-    },
-    Opaque,
-    Quot(QuotKind),
-    Inductive(u32),
-    Constructor(Ctor),
-    Recursor(u32),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Native {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    Beq,
-    Ble,
-    Pow,
-    ShiftLeft,
-    ShiftRight,
-    Gcd,
-    Land,
-    Lor,
-    Xor,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct Ctor {
-    pub(super) induct: NameId,
-    pub(super) cidx: u32,
-    pub(super) params: usize,
-    pub(super) fields: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct Traits(pub(super) u8);
-
-impl Traits {
-    pub(super) const ETA: Self = Self(1);
-    pub(super) const K: Self = Self(2);
-    pub(super) const LARGE: Self = Self(4);
-    pub(super) const IMPREDICATIVE: Self = Self(8);
-    pub(super) const PROJECTIONS: Self = Self(16);
-    pub(super) const GUARDED: Self = Self(32);
-
-    pub(super) const fn has(self, one: Self) -> bool {
-        self.0 & one.0 != 0
-    }
-
-    pub(super) const fn with(self, one: Self, on: bool) -> Self {
-        if on { Self(self.0 | one.0) } else { self }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Inductive {
-    pub(super) params: usize,
-    pub(super) indices: usize,
-    pub(super) ctors: Vec<NameId>,
-    pub(super) all: Vec<NameId>,
-    pub(super) traits: Traits,
-    pub(super) v320: bool,
-    pub(super) proof: Proof,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Rule {
-    pub(super) ctor: NameId,
-    pub(super) fields: usize,
-    pub(super) minor: usize,
-    pub(super) calls: (usize, usize),
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct Recursor {
-    pub(super) prefix: usize,
-    pub(super) major: usize,
-    pub(super) params: usize,
-    pub(super) rules: Vec<Rule>,
-    pub(super) k: bool,
-    pub(super) induct: NameId,
-    pub(super) eta: bool,
-    pub(super) proof: Proof,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Constant {
-    pub(super) params: u32,
-    pub(super) arity: usize,
-    pub(super) ty: TermId,
-    pub(super) kind: Kind,
-    pub(super) proof: Proof,
-    pub(super) skip: u64,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Mode {
@@ -426,85 +312,6 @@ impl Caches {
         self.fits.empty();
         self.swap_spare();
     }
-}
-
-macro_rules! known {
-    ($($name:ident = $at:literal $text:literal),* $(,)?) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub(super) enum Word { $($name),* }
-
-        pub(super) const WORDS: &[&str] = &[$($text),*];
-
-        impl Word {
-            pub(super) const fn at(self) -> u32 {
-                match self { $(Self::$name => $at),* }
-            }
-        }
-    };
-}
-
-known! {
-    Nat = 0 "Nat",
-    Zero = 1 "Nat.zero",
-    Succ = 2 "Nat.succ",
-    Bool = 3 "Bool",
-    True = 4 "Bool.true",
-    False = 5 "Bool.false",
-    Str = 6 "String",
-    OfList = 7 "String.ofList",
-    Char = 8 "Char",
-    OfNat = 9 "Char.ofNat",
-    Nil = 10 "List.nil",
-    Cons = 11 "List.cons",
-    Eq = 12 "Eq",
-    Iff = 13 "Iff",
-    Nonempty = 14 "Nonempty",
-    Quot = 15 "Quot",
-    QuotMk = 16 "Quot.mk",
-    QuotLift = 17 "Quot.lift",
-    QuotInd = 18 "Quot.ind",
-    BoolRec = 19 "Bool.rec",
-    Pred = 20 "Nat.pred",
-    Add = 21 "Nat.add",
-    Sub = 22 "Nat.sub",
-    Mul = 23 "Nat.mul",
-    Div = 24 "Nat.div",
-    Mod = 25 "Nat.mod",
-    Beq = 26 "Nat.beq",
-    Ble = 27 "Nat.ble",
-    ModCore = 28 "Nat.modCore",
-    DivGo = 29 "Nat.div.go",
-    ModGo = 30 "Nat.modCore.go",
-    LtSucc = 31 "Nat.lt_succ_self",
-    Fuel = 32 "Nat.div_rec_fuel_lemma",
-    EqRefl = 33 "Eq.refl",
-    Propext = 34 "propext",
-    Choice = 35 "Classical.choice",
-    Sound = 36 "Quot.sound",
-    Pow = 37 "Nat.pow",
-    ShiftLeft = 38 "Nat.shiftLeft",
-    ShiftRight = 39 "Nat.shiftRight",
-    OutParam = 40 "outParam",
-    SemiOutParam = 41 "semiOutParam",
-    OptParam = 42 "optParam",
-    AutoParam = 43 "autoParam",
-    NatRec = 44 "Nat.rec",
-    Gcd = 45 "Nat.gcd",
-    Land = 46 "Nat.land",
-    Lor = 47 "Nat.lor",
-    Xor = 48 "Nat.xor",
-    Bytes = 49 "ByteArray",
-    BytesMk = 50 "ByteArray.mk",
-    ArrayMk = 51 "Array.mk",
-    Byte = 52 "UInt8",
-    ByteOf = 53 "UInt8.ofNat",
-    IsTrue = 54 "Decidable.isTrue",
-    IsFalse = 55 "Decidable.isFalse",
-    DecidableRec = 56 "Decidable.rec",
-}
-
-pub(super) fn word_bytes() -> usize {
-    WORDS.iter().map(|word| word.len()).sum()
 }
 
 pub struct Core<'a> {

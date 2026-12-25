@@ -9,9 +9,10 @@ extern crate std;
 mod script;
 
 use super::fail::{Code, Fail};
-use super::state::{Core, Mode, Switches, WORDS, Word};
+use super::state::{Core, Mode, Switches};
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
+use super::words::{WORDS, Word};
 use super::{Checker, Entry, Tables};
 use crate::check::KernelError;
 use crate::env::{
@@ -2105,7 +2106,7 @@ fn batched_binder_quoting_and_min_level_pruning_preserve_open_and_shadowed_binde
                     {
                         assert_eq!(core.equal(ty_term, quoted_term), Ok(true), "{switches:?}");
                     }
-                    if let super::state::Kind::Definition { value, .. } = constant.kind {
+                    if let super::constant::Kind::Definition { value, .. } = constant.kind {
                         let val_term = core.imported(value).unwrap_or(value);
                         if let Ok(val) = core.open_term(val_term) {
                             let quoted_val = core.quote(val);
@@ -2375,7 +2376,7 @@ fn assert_bit_step_ceilings(core: &mut Core<'_>, switches: Switches) -> Made<()>
         let constant = core
             .constant(core.word(word))
             .ok_or_else(|| format!("missing {word:?}"))?;
-        let super::state::Kind::Definition { value, .. } = constant.kind else {
+        let super::constant::Kind::Definition { value, .. } = constant.kind else {
             return Err(format!("not def {word:?}"));
         };
         let imported = core.imported(value).map_err(|e| format!("{e:?}"))?;

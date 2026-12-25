@@ -1,9 +1,11 @@
+use super::constant::Native;
 use super::decl::Header;
 use super::fail::{Fail, Res};
 use super::fuel::fuel_equations;
 use super::library::Library;
-use super::state::{Core, Native, Word};
+use super::state::Core;
 use super::term::{Node, TermId};
+use super::words::Word;
 use crate::level::NameId;
 
 pub(super) fn native_word(library: &Library, name: NameId) -> Option<(Word, Option<Native>)> {

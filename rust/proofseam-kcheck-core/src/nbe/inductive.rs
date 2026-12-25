@@ -3,13 +3,15 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::constant::{Ctor, Inductive, Kind, Proof, Recursor, Rule, Traits};
 use super::decl::{Header, check_params};
 use super::decl::{begin, check_header, check_scope};
 use super::fail::{Fail, Reason, Res};
 use super::library::{Draft, Library};
-use super::state::{Core, Ctor, Inductive, Kind, Proof, Recursor, Rule, Traits, Word};
+use super::state::Core;
 use super::table::index;
 use super::term::{Node, TermId};
+use super::words::Word;
 use crate::env::InductiveFlags;
 use crate::level::{LevelId, NameId};
 
