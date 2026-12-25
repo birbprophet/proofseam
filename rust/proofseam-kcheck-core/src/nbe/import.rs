@@ -362,10 +362,13 @@ impl Checker {
             let spare = own.spare.take();
             let mut worker = own.worker_over(tables, spare)?;
             let found = worker.verify(own.checked..own.items.len());
-            let core = worker.inspector.core;
             #[cfg(test)]
-            let steps = core.steps;
-            let spare = found.is_ok().then(|| core.retire()).flatten();
+            let steps = worker.inspector.core.steps;
+            let spare = if found.is_ok() {
+                worker.inspector.core.retire()
+            } else {
+                None
+            };
             #[cfg(test)]
             {
                 own.steps = steps;
@@ -463,8 +466,9 @@ impl Checker {
             core.look_back(self.library.constants.len());
             begin(&mut core);
             let certified = satisfies(&mut core, word, &Header { name, params, ty }, value);
-            let spare = certified.is_ok().then(|| core.retire()).flatten();
-            self.spare = spare;
+            if certified.is_ok() {
+                self.spare = core.retire();
+            }
             if let Err(code) = certified
                 && code.fail(0).exhausted()
             {

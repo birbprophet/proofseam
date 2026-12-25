@@ -20,6 +20,7 @@ use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
 const SIDE_CAP: usize = EPOCH << 1;
+const SIDE_LEAST: usize = 1 << 8;
 const RECENT: usize = 16;
 const MOST_SPARED: usize = 1 << 13;
 
@@ -222,10 +223,8 @@ impl Caches {
             return;
         };
         if list.len() <= at {
-            widen(
-                list,
-                at.saturating_add(1).saturating_add(at.wrapping_shr(1)),
-            );
+            let len = at.saturating_add(1).saturating_add(at.wrapping_shr(1));
+            widen(list, len.max(SIDE_LEAST));
         }
         if let Some(slot) = list.get_mut(at) {
             *slot = value.0;
