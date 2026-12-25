@@ -2,7 +2,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
@@ -10,6 +9,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import { runCli } from "../src/index.ts";
 
 const TIMEOUT = 120_000;
@@ -166,6 +166,6 @@ it.live(
         assert.strictEqual(reached.exitCode, 2);
         assert.include(reached.output, "Main.two -> Lib.step");
       })
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );

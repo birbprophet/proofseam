@@ -262,10 +262,22 @@ const ownEntries = (fields: ReadonlyMap<string, Val>): ReadonlyArray<Entry> => {
 };
 const inherits = (key: string, isArray: boolean): boolean =>
   PROTOTYPE_KEYS.has(key) || (isArray && !isIndex(key));
+const hasSameKeys = (
+  all: ReadonlyMap<string, Val>,
+  some: ReadonlyMap<string, Val>
+): boolean => {
+  if (all.size !== some.size) return false;
+  const others = some.keys();
+  for (const k of all.keys()) if (others.next().value !== k) return false;
+  return true;
+};
+const union = <T extends object>(x: T, y: T, merge: () => T): T =>
+  x === y ? x : merge();
 const inOrder = (
   all: ReadonlyMap<string, Val>,
   some: ReadonlyMap<string, Val>
 ): boolean => {
+  if (hasSameKeys(all, some)) return true;
   const at = new Map(A.map([...all.keys()], (k, i) => [k, i] as const));
   const places = A.flatMap([...some.keys()], (k) => {
     const place = at.get(k);
@@ -354,7 +366,8 @@ const evaluateProgram = (
       : "circular-alias";
 
   const touch = (v: Val, lost = false) => {
-    touched.set(v, lost || touched.get(v) === true);
+    const known = touched.get(v);
+    if (known === undefined || (lost && !known)) touched.set(v, lost);
   };
   const scoped = <T>(run: () => T): readonly [T, Effects] => {
     const [outer, wandered] = [touched, roamed];
@@ -810,7 +823,10 @@ const evaluateProgram = (
       const unsure = new Set([...x.unsure, ...y.unsure]);
       let dropped = false;
       let hides = x.hides || y.hides;
-      for (const k of new Set([...x.fields.keys(), ...y.fields.keys()])) {
+      const keys = hasSameKeys(x.fields, y.fields)
+        ? x.fields.keys()
+        : new Set([...x.fields.keys(), ...y.fields.keys()]);
+      for (const k of keys) {
         const lacking = inherits(k, isArray) ? fresh() : undef;
         const v = x.fields.get(k) ?? (x.complete ? lacking : undefined);
         const w = y.fields.get(k) ?? (y.complete ? lacking : undefined);
@@ -824,11 +840,15 @@ const evaluateProgram = (
         fields,
         complete: x.complete && y.complete,
         escaped: x.escaped || y.escaped,
-        former: new Map([...x.former, ...y.former]),
+        former: union(
+          x.former,
+          y.former,
+          () => new Map([...x.former, ...y.former])
+        ),
         wasComplete: x.wasComplete || y.wasComplete,
         roams: x.roams || y.roams || (dropped && local),
         hides,
-        traps: new Set([...x.traps, ...y.traps]),
+        traps: union(x.traps, y.traps, () => new Set([...x.traps, ...y.traps])),
         unsure,
         jumbled: x.jumbled || y.jumbled || !inOrder(fields, y.fields),
         memos: new Map(

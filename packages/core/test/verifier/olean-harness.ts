@@ -4,7 +4,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
@@ -16,6 +15,8 @@ import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
+
+import * as LeanServices from "./lean-services.ts";
 
 export const TIMEOUT = 120_000;
 const exec = promisify(execFile);
@@ -347,7 +348,7 @@ export const auditOnce = (i: {
         ...i.config,
       }).pipe(
         Layer.provide(observed(i.beforeSpawn ?? (() => {}))),
-        Layer.provide(NodeServices.layer)
+        Layer.provide(LeanServices.layer)
       )
     ),
     Effect.result

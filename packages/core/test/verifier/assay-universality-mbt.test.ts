@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
@@ -6,6 +5,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
 import { withTempProject, writeLeanFile } from "./assay-harness.ts";
+import * as LeanServices from "./lean-services.ts";
 
 const DRIVER_CACHE = V.makeLeanDriverCache();
 
@@ -176,7 +176,7 @@ ${Arr.join(blocks, "\n")}`;
             specHash: "unpinned",
             sourcePath: "UnivCheck.lean",
           },
-        }).pipe(Effect.provide(NodeServices.layer));
+        }).pipe(Effect.provide(LeanServices.layer));
         const byName = new Map(
           Arr.map(audit.elaboratedTheorems ?? [], (t) => [t.name, t] as const)
         );

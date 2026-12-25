@@ -3,7 +3,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
@@ -17,6 +16,7 @@ import {
   readAssayLibraries,
   readAssayLibrariesFor,
 } from "../../src/verifier/assay-libs.ts";
+import * as LeanServices from "./lean-services.ts";
 
 const libDir = (base: string, name: string) =>
   path.join(base, ".lake/packages", name, ".lake/build/lib/lean");
@@ -257,7 +257,7 @@ it.live(
                   sourcePath: `${Str.replaceAll(".", "/")(moduleName)}.lean`,
                 },
                 targets: ["emit"],
-              }).pipe(Effect.provide(NodeServices.layer), Effect.result);
+              }).pipe(Effect.provide(LeanServices.layer), Effect.result);
               assert.isTrue(Result.isFailure(result));
               if (Result.isFailure(result))
                 assert.strictEqual(
@@ -345,7 +345,7 @@ theorem leaky_pos (flag : Bool) : leaky flag > 0 := by
                 },
                 targets: ["leaky"],
                 samples: 20,
-              }).pipe(Effect.provide(NodeServices.layer));
+              }).pipe(Effect.provide(LeanServices.layer));
               assert.isFalse(V.assayGatePassed(report.reports));
               assert.strictEqual(report.reports[0]?.verdict, "vacuous");
             }),

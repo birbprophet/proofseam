@@ -1,6 +1,5 @@
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -8,6 +7,7 @@ import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
+import * as LeanServices from "./lean-services.ts";
 import {
   accepted,
   audit,
@@ -78,7 +78,7 @@ it.live(
                   sourcePath: "Main.lean",
                   includeImports: true,
                 },
-              }).pipe(Effect.provide(NodeServices.layer), Effect.result)
+              }).pipe(Effect.provide(LeanServices.layer), Effect.result)
             );
           const side = (dir: string, config: V.LeanPolicyConfig) =>
             Effect.gen(function* () {

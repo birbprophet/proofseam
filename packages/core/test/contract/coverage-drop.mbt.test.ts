@@ -703,6 +703,28 @@ const ownManifest = Effect.fnUntraced(function* () {
 
 describe("@proofseam/core/contract coverage-drop gate", () => {
   it.effect(
+    "refuses malformed, ambiguous, and unresolvable gate input",
+    () =>
+      checkTapeRuns({
+        seed: 0x0246_1003,
+        runs: MALFORMED.length * 2,
+        concurrency: 1,
+        gen: (t, run) => ({
+          w: genWorld(t),
+          corrupt: Arr.getUnsafe(MALFORMED, run % MALFORMED.length),
+        }),
+        prop: ({ w, corrupt }) =>
+          Effect.sync(() => {
+            const json = JSON.stringify(inputOf({ base: w, head: w }));
+            const v = C.evaluateCoverageDropJson(corrupt(json));
+            assert.isFalse(v.accepted);
+            assert.deepStrictEqual(codesOf(v), ["invalid-input"]);
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
     "reports exactly the violation codes each coverage fault causes and accepts every preserving refactor",
     () =>
       checkTapeRuns({
@@ -738,6 +760,60 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
               edited || name === "emptyHead" ? touched : []
             );
           }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "protects this repository's own specs.json against removing any one suite",
+    () =>
+      Effect.gen(function* () {
+        const manifest = yield* ownManifest();
+        const mbt = manifest.mbt ?? {};
+        const side = (file: string) => ({ digest: digest(file), exports: [] });
+        const names = Arr.dedupe([
+          ...Rec.keys(mbt),
+          ...Rec.keys(manifest.specs ?? {}),
+          ...Arr.flatMap(Rec.values(mbt), (s) => [
+            ...s.covers,
+            ...Arr.map(s.breaks, (b) => b.file),
+          ]),
+          ...Arr.flatMap(Rec.values(manifest.specs ?? {}), (s) => s.covers),
+        ]);
+        const input: Input = {
+          schemaVersion: C.COVERAGE_DROP_SCHEMA_VERSION,
+          baseManifest: manifest,
+          headManifest: manifest,
+          files: Arr.map(names, (file) => ({
+            path: file,
+            base: side(file),
+            head: side(file),
+          })),
+        };
+        const same = C.evaluateCoverageDrop(input);
+        assert.isTrue(same.accepted, JSON.stringify(same.violations));
+        assert.isAtLeast(same.checkedFiles.length, 50);
+        const verdict = yield* checkTape({
+          seed: 0x0246_1004,
+          runs: 6,
+          gen: (t) => t.pick(Rec.keys(mbt)) ?? "",
+          prop: (suite) =>
+            Effect.sync(() => {
+              const v = C.evaluateCoverageDrop({
+                ...input,
+                headManifest: { ...manifest, mbt: Rec.remove(mbt, suite) },
+              });
+              assert.isFalse(v.accepted);
+              assert.strictEqual(
+                Arr.filter(
+                  v.violations,
+                  (x) => x.code === "mutation-break-deleted"
+                ).length,
+                mbt[suite]?.breaks.length
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );
@@ -823,82 +899,6 @@ describe("@proofseam/core/contract coverage-drop gate", () => {
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.isAtLeast(Math.min(seen.accepted, seen.zero, seen.partial), 5);
-      }),
-    30_000
-  );
-
-  it.effect(
-    "refuses malformed, ambiguous, and unresolvable gate input",
-    () =>
-      checkTapeRuns({
-        seed: 0x0246_1003,
-        runs: MALFORMED.length * 2,
-        concurrency: 1,
-        gen: (t, run) => ({
-          w: genWorld(t),
-          corrupt: Arr.getUnsafe(MALFORMED, run % MALFORMED.length),
-        }),
-        prop: ({ w, corrupt }) =>
-          Effect.sync(() => {
-            const json = JSON.stringify(inputOf({ base: w, head: w }));
-            const v = C.evaluateCoverageDropJson(corrupt(json));
-            assert.isFalse(v.accepted);
-            assert.deepStrictEqual(codesOf(v), ["invalid-input"]);
-          }),
-      }),
-    30_000
-  );
-
-  it.effect(
-    "protects this repository's own specs.json against removing any one suite",
-    () =>
-      Effect.gen(function* () {
-        const manifest = yield* ownManifest();
-        const mbt = manifest.mbt ?? {};
-        const side = (file: string) => ({ digest: digest(file), exports: [] });
-        const names = Arr.dedupe([
-          ...Rec.keys(mbt),
-          ...Rec.keys(manifest.specs ?? {}),
-          ...Arr.flatMap(Rec.values(mbt), (s) => [
-            ...s.covers,
-            ...Arr.map(s.breaks, (b) => b.file),
-          ]),
-          ...Arr.flatMap(Rec.values(manifest.specs ?? {}), (s) => s.covers),
-        ]);
-        const input: Input = {
-          schemaVersion: C.COVERAGE_DROP_SCHEMA_VERSION,
-          baseManifest: manifest,
-          headManifest: manifest,
-          files: Arr.map(names, (file) => ({
-            path: file,
-            base: side(file),
-            head: side(file),
-          })),
-        };
-        const same = C.evaluateCoverageDrop(input);
-        assert.isTrue(same.accepted, JSON.stringify(same.violations));
-        assert.isAtLeast(same.checkedFiles.length, 50);
-        const verdict = yield* checkTape({
-          seed: 0x0246_1004,
-          runs: 6,
-          gen: (t) => t.pick(Rec.keys(mbt)) ?? "",
-          prop: (suite) =>
-            Effect.sync(() => {
-              const v = C.evaluateCoverageDrop({
-                ...input,
-                headManifest: { ...manifest, mbt: Rec.remove(mbt, suite) },
-              });
-              assert.isFalse(v.accepted);
-              assert.strictEqual(
-                Arr.filter(
-                  v.violations,
-                  (x) => x.code === "mutation-break-deleted"
-                ).length,
-                mbt[suite]?.breaks.length
-              );
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );

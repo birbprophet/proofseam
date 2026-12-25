@@ -1,8 +1,8 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as Effect from "effect/Effect";
 
+import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import * as Cli from "../src/index.ts";
 import { withTempWorkspace, writeFile } from "./verify-assay-harness.ts";
 
@@ -58,7 +58,7 @@ theorem emitVal_spec (x : Nat) : emitVal x = x + ${picked.step} := rfl
           "--cwd",
           dir,
           "--json",
-        ]).pipe(Effect.provide(NodeServices.layer));
+        ]).pipe(Effect.provide(LeanServices.layer));
         assert.strictEqual(passCheck.exitCode, 0, passCheck.output);
         assert.strictEqual(passCheck.check?.ok, true);
 
@@ -76,7 +76,7 @@ theorem emitVal_pos (flag : Bool) : emitVal flag > 0 := by
           "--cwd",
           dir,
           "--json",
-        ]).pipe(Effect.provide(NodeServices.layer));
+        ]).pipe(Effect.provide(LeanServices.layer));
         assert.strictEqual(failCheck.exitCode, 2, failCheck.output);
         assert.strictEqual(failCheck.check?.ok, false);
       })

@@ -1,0 +1,277 @@
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Order from "effect/Order";
+import * as Predicate from "effect/Predicate";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as CPS from "effect/process/ChildProcessSpawner";
+import * as R from "effect/Record";
+import * as Result from "effect/Result";
+import * as Str from "effect/String";
+
+const COPY = "/usr/bin/cp";
+const REUSE_MS = 6 * 60 * 60 * 1000;
+const EXPIRE_MS = 2 * REUSE_MS;
+const CLAIM_MS = 15_000;
+const POLL_MS = 50;
+
+const sha256 = (bytes: string | Uint8Array) =>
+  createHash("sha256").update(bytes).digest("hex");
+const SELF = sha256(fs.readFileSync(fileURLToPath(import.meta.url)));
+
+const isPlain = (value: unknown) =>
+  value === undefined || Predicate.isString(value);
+const identityOf = (file: string): ReadonlyArray<string> => {
+  const info = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  return info === undefined
+    ? []
+    : Arr.map([info.size, info.mtimeNs, info.ino], String);
+};
+
+export interface LeanCompile {
+  readonly key: string;
+  readonly output: string;
+}
+
+export const leanCompile = ({
+  command,
+  args,
+  cwd,
+  env,
+  extendEnv,
+}: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, unknown>> | undefined;
+  readonly extendEnv: boolean | undefined;
+}): LeanCompile | undefined => {
+  const words = [command, ...args];
+  const tool = Arr.findFirst(
+    words,
+    (word) => path.isAbsolute(word) && /\/bin\/leanc?$/u.test(word)
+  );
+  if (Option.isNone(tool)) return undefined;
+  const isLean = Str.endsWith("/lean")(tool.value);
+  const rest = Arr.drop(words, words.indexOf(tool.value) + 1);
+  const after = Arr.dropWhile(rest, (word) => word !== (isLean ? "-c" : "-o"));
+  const [, output] = after;
+  const input = Arr.findLast(rest, Str.endsWith(isLean ? ".lean" : ".c"));
+  if (
+    env === undefined ||
+    extendEnv !== false ||
+    !Arr.every(R.values(env), isPlain) ||
+    output === undefined ||
+    Option.isNone(input) ||
+    output === input.value ||
+    path.dirname(output) !== cwd ||
+    path.dirname(input.value) !== cwd
+  )
+    return undefined;
+  const start = words.length - rest.length;
+  const paths = new Set([
+    start + rest.indexOf(output),
+    start + rest.lastIndexOf(input.value),
+    ...(rest.includes("-R") ? [start + rest.indexOf("-R") + 1] : []),
+  ]);
+  const relocated = (file: string) =>
+    path.resolve(file) === file &&
+    (file === cwd || Str.startsWith(`${cwd}/`)(file))
+      ? { inside: path.relative(cwd, file) }
+      : file;
+  const real = fs.realpathSync(tool.value);
+  const shared = path.join(
+    path.dirname(path.dirname(real)),
+    "lib/lean/libleanshared.so"
+  );
+  return {
+    output,
+    key: sha256(
+      JSON.stringify([
+        SELF,
+        real,
+        Arr.map([real, shared], identityOf),
+        Arr.map(words, (word, at) => (paths.has(at) ? relocated(word) : word)),
+        Arr.map(
+          Arr.sortWith(R.toEntries(env), ([name]) => name, Order.String),
+          ([name, value]) => [
+            name,
+            name === "LEAN_PATH" && Predicate.isString(value)
+              ? Arr.map(Str.split(path.delimiter)(value), relocated)
+              : value,
+          ]
+        ),
+        sha256(fs.readFileSync(input.value)),
+      ])
+    ),
+  };
+};
+
+const ownedDir = (dir: string): boolean => {
+  fs.mkdirSync(dir, { mode: 0o700, recursive: true });
+  const info = fs.lstatSync(dir);
+  return (
+    info.isDirectory() &&
+    info.uid === process.getuid?.() &&
+    (info.mode & 0o077) === 0
+  );
+};
+
+const isOlder = (file: string, limitMs: number, now: number): boolean =>
+  now - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) > limitMs;
+
+const stored = (dir: string, key: string, now: number): string | undefined => {
+  if (!ownedDir(dir)) return undefined;
+  const found = Arr.findFirst(
+    fs.readdirSync(dir),
+    (entry) =>
+      Str.startsWith(`${key}-`)(entry) &&
+      !isOlder(path.join(dir, entry), REUSE_MS, now)
+  );
+  if (Option.isNone(found)) return undefined;
+  const file = path.join(dir, found.value);
+  return `${key}-${sha256(fs.readFileSync(file))}` === found.value
+    ? file
+    : undefined;
+};
+
+const claim = (lock: string, now: number): boolean => {
+  if (isOlder(lock, CLAIM_MS, now))
+    fs.rmSync(lock, { force: true, recursive: true });
+  return Result.isSuccess(
+    Result.try(() => {
+      fs.mkdirSync(lock);
+    })
+  );
+};
+
+const storedOrClaimed = (dir: string, key: string) =>
+  Effect.gen(function* () {
+    if (!ownedDir(dir)) return undefined;
+    const lock = path.join(dir, `${key}.lock`);
+    const claimed = yield* Effect.acquireRelease(
+      Effect.sync(() => ({ held: false })),
+      ({ held }) =>
+        Effect.sync(() => {
+          if (held) fs.rmSync(lock, { force: true, recursive: true });
+        })
+    );
+    for (let waited = 0; waited < CLAIM_MS; waited += POLL_MS) {
+      const now = yield* Clock.currentTimeMillis;
+      const hit = stored(dir, key, now);
+      if (hit !== undefined) return hit;
+      claimed.held = claim(lock, now);
+      if (claimed.held) return stored(dir, key, now);
+      yield* Effect.sleep(POLL_MS);
+    }
+    return undefined;
+  });
+
+const store = ({
+  dir,
+  compile,
+  now,
+}: {
+  readonly dir: string;
+  readonly compile: LeanCompile;
+  readonly now: number;
+}): void => {
+  if (!ownedDir(dir)) return;
+  for (const entry of fs.readdirSync(dir)) {
+    const file = path.join(dir, entry);
+    if (isOlder(file, EXPIRE_MS, now))
+      fs.rmSync(file, { force: true, recursive: true });
+  }
+  const drafts = fs.mkdtempSync(path.join(dir, "draft-"));
+  const draft = path.join(drafts, "output");
+  fs.copyFileSync(compile.output, draft);
+  const digest = sha256(fs.readFileSync(draft));
+  fs.renameSync(draft, path.join(dir, `${compile.key}-${digest}`));
+  fs.rmdirSync(drafts);
+};
+
+const storing = (dir: string, compile: LeanCompile) =>
+  Effect.map(Clock.currentTimeMillis, (now) => {
+    store({ dir, compile, now });
+  });
+
+export const reusingCompiles = (dir: string) =>
+  Layer.effect(
+    CPS.ChildProcessSpawner,
+    Effect.map(CPS.ChildProcessSpawner, (real) =>
+      CPS.make((command) =>
+        Effect.suspend(() => {
+          if (command._tag !== "StandardCommand") return real.spawn(command);
+          const { cwd } = command.options;
+          const compile =
+            cwd === undefined
+              ? undefined
+              : leanCompile({
+                  command: command.command,
+                  args: Arr.filter(command.args, Predicate.isString),
+                  cwd,
+                  env: command.options.env,
+                  extendEnv: command.options.extendEnv,
+                });
+          if (compile === undefined) return real.spawn(command);
+          return Effect.flatMap(storedOrClaimed(dir, compile.key), (hit) =>
+            hit === undefined
+              ? Effect.map(real.spawn(command), (handle) =>
+                  CPS.makeHandle({
+                    ...handle,
+                    exitStatus: Effect.tap(handle.exitStatus, (status) =>
+                      status._tag === "Exited" && Number(status.code) === 0
+                        ? storing(dir, compile)
+                        : Effect.void
+                    ),
+                  })
+                )
+              : real.spawn(
+                  ChildProcess.make(COPY, [hit, compile.output], {
+                    ...command.options,
+                  })
+                )
+          );
+        })
+      )
+    )
+  );
+
+const COMPILES = path.join(
+  os.tmpdir(),
+  `proofseam-lean-compiles-${String(process.getuid?.() ?? "")}`
+);
+
+export const reusingCompile = <A, E, R>({
+  run,
+  ...command
+}: Parameters<typeof leanCompile>[0] & {
+  readonly run: Effect.Effect<A, E, R>;
+}): Effect.Effect<void, E, R> =>
+  Effect.suspend(() => {
+    const compile = leanCompile(command);
+    if (compile === undefined) return Effect.asVoid(run);
+    return Effect.scoped(
+      Effect.flatMap(storedOrClaimed(COMPILES, compile.key), (hit) =>
+        hit === undefined
+          ? Effect.asVoid(Effect.tap(run, () => storing(COMPILES, compile)))
+          : Effect.sync(() => {
+              fs.copyFileSync(hit, compile.output);
+            })
+      )
+    );
+  });
+
+export const layer = Layer.provideMerge(
+  reusingCompiles(COMPILES),
+  NodeServices.layer
+);

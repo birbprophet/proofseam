@@ -92,14 +92,17 @@ const helper = (body: string): string =>
 const isClosed = (lean: string): boolean => reasons(lean).length === 0;
 
 it.effect(
-  "accepts a handler exactly when it rethrows, aborts, or returns the bad verdict",
+  "refuses every other way to swallow an exception and every unreadable source",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { form: Rec.keys(FORMS), entry: BODIES },
-        prop: ({ form, entry }) =>
+        axes: {
+          setting: Rec.keys(SETTINGS),
+          entry: SAMPLES,
+        },
+        prop: ({ setting, entry }) =>
           Effect.sync(() => {
-            const lean = helper(FORMS[form](entry.body));
+            const lean = SETTINGS[setting](entry.body);
             assert.strictEqual(isClosed(lean), entry.closed, lean);
           }),
       });
@@ -218,18 +221,18 @@ const SETTINGS = {
 };
 
 it.effect(
-  "refuses every other way to swallow an exception and every unreadable source",
+  "refuses a clause whose indentation a reader and Lean could count differently",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          setting: Rec.keys(SETTINGS),
-          entry: SAMPLES,
+          shift: Rec.keys(SHIFTS),
+          name: [...Rec.keys(NAMES), "\u{E000}"],
         },
-        prop: ({ setting, entry }) =>
+        prop: ({ shift, name }) =>
           Effect.sync(() => {
-            const lean = SETTINGS[setting](entry.body);
-            assert.strictEqual(isClosed(lean), entry.closed, lean);
+            const lean = `${PRELUDE}def y := {\n${SHIFTS[shift](name)}do\n           try m catch e => throw e\n}\n`;
+            assert.isFalse(isClosed(lean), JSON.stringify(lean));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -238,27 +241,18 @@ it.effect(
 );
 
 it.effect(
-  "accepts a state restore only for the state saved right before a refutation attempt",
+  "refuses comments and every blank other than a space or a line break",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: {
-          owner: ["splitAndRefute", "helper"],
-          between: ["", "  step\n"],
-          restored: ["saved", "older"],
-          after: ["", "\n  return false", "; return true"],
-        },
-        prop: ({ owner, between, restored, after }) =>
+        axes: { place: Rec.keys(PADDED), pad: Rec.keys(PADDINGS) },
+        prop: ({ place, pad }) =>
           Effect.sync(() => {
-            const lean = `partial def ${owner} := do\n  let older ← saveState\n  let saved ← saveState\n${between}  try step; return true catch _ => ${restored}.restore${after}\n`;
-            assert.strictEqual(
-              isClosed(lean),
-              owner === "splitAndRefute" &&
-                between === "" &&
-                restored === "saved" &&
-                after !== "; return true",
-              lean
-            );
+            const render = (text: string): string =>
+              `def y := {\n${Arr.join(PADDED[place](text), "\n")}\n}\n`;
+            const lean = render(PADDINGS[pad]);
+            assert.isFalse(isClosed(lean), JSON.stringify(lean));
+            assert.isTrue(isClosed(render(" ")), render(" "));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -391,27 +385,24 @@ it.effect(
 );
 
 it.effect(
-  "refuses a handler whenever any generator of a loop binds a name it relies on",
+  "never takes a template placeholder for the end of an audited command or for a bound name",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: {
-          position: POSITIONS,
-          style: Rec.keys(PRECEDING),
-          following: [[], ["y in zs"]],
-          generator: Rec.keys(GENERATORS),
-          name: Rec.keys(NAMES),
-        },
-        prop: ({ position, style, following, generator, name }) =>
+        axes: { fragment: Rec.keys(FRAGMENTS), after: Rec.keys(AFTER) },
+        prop: ({ fragment, after }) =>
           Effect.sync(() => {
-            const generators = [
-              ...Arr.take(PRECEDING[style], position - 1),
-              GENERATORS[generator](name),
-              ...following,
-            ];
-            const binders = Arr.join(generators, ", ");
-            const lean = `${PRELUDE}def helper := do\n  for ${binders} do\n    try m catch e => ${NAMES[name]}\n`;
-            assert.strictEqual(isClosed(lean), name === "other", lean);
+            const lean = `${FRAGMENTS[fragment]}${AFTER[after]}`;
+            const text = Str.replaceAll(/`/gu, "\\`")(lean);
+            const source = `const hidden = \`${text}\`;\n`;
+            const isSound =
+              after === "definition" &&
+              Arr.contains<string>(Rec.keys(COMMANDS), fragment);
+            assert.strictEqual(
+              audit(source, STAND_INS).length === 0,
+              isSound,
+              lean
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -444,19 +435,15 @@ const INNER = {
 };
 
 it.effect(
-  "refuses a protected name bound inside any interpolation hole",
+  "accepts a handler exactly when it rethrows, aborts, or returns the bad verdict",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: {
-          hole: Rec.keys(HOLES),
-          inner: Rec.keys(INNER),
-          name: Rec.keys(NAMES),
-        },
-        prop: ({ hole, inner, name }) =>
+        axes: { form: Rec.keys(FORMS), entry: BODIES },
+        prop: ({ form, entry }) =>
           Effect.sync(() => {
-            const lean = helper(`  ${HOLES[hole](INNER[inner](name))}`);
-            assert.strictEqual(isClosed(lean), name === "other", lean);
+            const lean = helper(FORMS[form](entry.body));
+            assert.strictEqual(isClosed(lean), entry.closed, lean);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -492,24 +479,26 @@ const PLACES = {
 };
 
 it.effect(
-  "refuses every tactic block, whatever it binds and wherever it stands",
+  "refuses a target that could still belong to an unfinished clause before it",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          place: Rec.keys(PLACES),
-          block: Rec.keys(BLOCKS),
-          tactic: Rec.keys(TACTICS),
-          name: Rec.keys(NAMES),
-          exact: ["f", "handler"] as const,
+          host: Rec.keys(INLINE_HOSTS),
+          clause: Rec.keys(UNFINISHED),
+          target: ["B", "B : G"],
+          name: [...Rec.keys(NAMES), "\u{E000}", "thr\u{E000}"],
         },
-        prop: ({ place, block, tactic, name, exact }) =>
+        prop: ({ host, clause, target, name }) =>
           Effect.sync(() => {
-            const body =
-              exact === "f" ? name : `(try m catch e => ${NAMES[name]})`;
-            const steps = `${TACTICS[tactic](name)}; exact ${body}`;
-            const lean = helper(`  ${PLACES[place](BLOCKS[block](steps))}`);
-            assert.isFalse(isClosed(lean), lean);
+            const last = `${target} := do\n      try m catch e => throw e`;
+            const lean = `${PRELUDE}${INLINE_HOSTS[host](UNFINISHED[clause](name), last)}\ndef x := m\n`;
+            const isEnded =
+              host === "thenComma" &&
+              (clause === "untyped" || clause === "bare");
+            if (!isEnded) assert.isFalse(isClosed(lean), lean);
+            const control = `${PRELUDE}${INLINE_HOSTS[host]("g : F := c", last)}\ndef x := m\n`;
+            assert.strictEqual(isClosed(control), host !== "first", control);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -554,46 +543,6 @@ const COMMAND_SLOTS = Arr.flatMap(Rec.keys(COMMANDS), (form) =>
 );
 
 it.effect(
-  "accepts an audited command only complete, alone, and with nothing added at any position",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          place: COMMAND_SLOTS,
-          before: [0, 1, 2, 3],
-          name: ["", ...Rec.keys(NAMES), "«throw»", "(throw)", "Other"],
-        },
-        prop: ({ place: { form, slot }, before, name }) =>
-          Effect.sync(() => {
-            const added = [
-              ...Arr.makeBy(name === "" ? 0 : before, (n) => `g${String(n)}`),
-              ...(name === "" ? [] : [name]),
-            ];
-            const command = [
-              ...Arr.take(COMMANDS[form], slot),
-              ...added,
-              ...Arr.drop(COMMANDS[form], slot),
-            ];
-            const lean = helper(`  m\n${Arr.join(command, " ")}\ndef x := m`);
-            assert.strictEqual(isClosed(lean), added.length === 0, lean);
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-const HANDLER_HOLES = [
-  "string",
-  "message",
-  "format",
-  "later",
-  "wrapped",
-  "nested",
-  "deep",
-] as const;
-
-it.effect(
   "judges a handler inside an interpolation hole exactly like one outside",
   () =>
     Effect.gen(function* () {
@@ -612,6 +561,38 @@ it.effect(
   TIMEOUT
 );
 
+const HANDLER_HOLES = [
+  "string",
+  "message",
+  "format",
+  "later",
+  "wrapped",
+  "nested",
+  "deep",
+] as const;
+
+it.effect(
+  "refuses a placeholder in every position where a protected name would be bound",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { binding: BINDINGS, name: [...PLACEHOLDERS, "other"] },
+        prop: ({ binding, name }) =>
+          Effect.sync(() => {
+            const lean = `${PRELUDE}${binding.render(name)}`;
+            const found = reasons(lean);
+            if (name === "other")
+              assert.strictEqual(found.length === 0, binding.isKnown, lean);
+            else if (binding.isKnown)
+              assert.include(found, "placeholder where a name is bound", lean);
+            else assert.isNotEmpty(found, lean);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
 const DELIMITERS = ["(", ")", "[", "]", "{", "}", "⟨", "⟩", "⦃", "⦄", "‹", "›"];
 const isBalanced = (text: string): boolean => {
   const reduced = Str.replaceAll(/\(\)|\[\]|\{\}|⟨⟩|⦃⦄|‹›/gu, "")(text);
@@ -619,24 +600,27 @@ const isBalanced = (text: string): boolean => {
 };
 
 it.effect(
-  "accepts a delimiter sequence exactly when every delimiter closes its own kind",
+  "refuses a handler whenever any generator of a loop binds a name it relies on",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          first: ["", ...DELIMITERS],
-          second: ["", ...DELIMITERS],
-          third: ["", ...DELIMITERS],
-          fourth: ["", ...DELIMITERS],
+          position: POSITIONS,
+          style: Rec.keys(PRECEDING),
+          following: [[], ["y in zs"]],
+          generator: Rec.keys(GENERATORS),
+          name: Rec.keys(NAMES),
         },
-        prop: ({ first, second, third, fourth }) =>
+        prop: ({ position, style, following, generator, name }) =>
           Effect.sync(() => {
-            const text = `${first}${second}${third}${fourth}`;
-            assert.strictEqual(
-              isClosed(`def main := ${Arr.join(text, " x ")}\n`),
-              isBalanced(text),
-              text
-            );
+            const generators = [
+              ...Arr.take(PRECEDING[style], position - 1),
+              GENERATORS[generator](name),
+              ...following,
+            ];
+            const binders = Arr.join(generators, ", ");
+            const lean = `${PRELUDE}def helper := do\n  for ${binders} do\n    try m catch e => ${NAMES[name]}\n`;
+            assert.strictEqual(isClosed(lean), name === "other", lean);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -762,26 +746,24 @@ const UNFINISHED = {
 };
 
 it.effect(
-  "refuses a target that could still belong to an unfinished clause before it",
+  "accepts a delimiter sequence exactly when every delimiter closes its own kind",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          host: Rec.keys(INLINE_HOSTS),
-          clause: Rec.keys(UNFINISHED),
-          target: ["B", "B : G"],
-          name: [...Rec.keys(NAMES), "\u{E000}", "thr\u{E000}"],
+          first: ["", ...DELIMITERS],
+          second: ["", ...DELIMITERS],
+          third: ["", ...DELIMITERS],
+          fourth: ["", ...DELIMITERS],
         },
-        prop: ({ host, clause, target, name }) =>
+        prop: ({ first, second, third, fourth }) =>
           Effect.sync(() => {
-            const last = `${target} := do\n      try m catch e => throw e`;
-            const lean = `${PRELUDE}${INLINE_HOSTS[host](UNFINISHED[clause](name), last)}\ndef x := m\n`;
-            const isEnded =
-              host === "thenComma" &&
-              (clause === "untyped" || clause === "bare");
-            if (!isEnded) assert.isFalse(isClosed(lean), lean);
-            const control = `${PRELUDE}${INLINE_HOSTS[host]("g : F := c", last)}\ndef x := m\n`;
-            assert.strictEqual(isClosed(control), host !== "first", control);
+            const text = `${first}${second}${third}${fourth}`;
+            assert.strictEqual(
+              isClosed(`def main := ${Arr.join(text, " x ")}\n`),
+              isBalanced(text),
+              text
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -790,28 +772,24 @@ it.effect(
 );
 
 it.effect(
-  "refuses a target below a comma-separated clause with parameters, whatever opens the block",
+  "refuses every tactic block, whatever it binds and wherever it stands",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          opener: Rec.keys(OPENERS),
-          layout: Rec.keys(BLOCK_LAYOUTS),
-          clause: Rec.keys(UNFINISHED),
-          name: [...Rec.keys(NAMES), "\u{E000}", "thr\u{E000}"],
+          place: Rec.keys(PLACES),
+          block: Rec.keys(BLOCKS),
+          tactic: Rec.keys(TACTICS),
+          name: Rec.keys(NAMES),
+          exact: ["f", "handler"] as const,
         },
-        prop: ({ opener, layout, clause, name }) =>
+        prop: ({ place, block, tactic, name, exact }) =>
           Effect.sync(() => {
-            const closer = opener === "trying" ? TRY_END : "";
-            const last = "B := do\n        try m catch e => throw e";
-            const render = (text: string): string =>
-              `${PRELUDE}def y := {\n  one := ${OPENERS[opener]}\n      ${BLOCK_LAYOUTS[layout](text, last)}${closer}\n}\ndef x := m\n`;
-            const lean = render(UNFINISHED[clause](name));
+            const body =
+              exact === "f" ? name : `(try m catch e => ${NAMES[name]})`;
+            const steps = `${TACTICS[tactic](name)}; exact ${body}`;
+            const lean = helper(`  ${PLACES[place](BLOCKS[block](steps))}`);
             assert.isFalse(isClosed(lean), lean);
-            const control = `${PRELUDE}def y := {\n  one := ${OPENERS[opener]}\n      a\n      ${last}${closer}\n}\ndef x := m\n`;
-            assert.isTrue(isClosed(control), control);
-            if (layout === "sameLine")
-              assert.isTrue(isClosed(render("g : F := c")), render("g"));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -841,71 +819,6 @@ const PADDED = {
   target: (pad: string) => ["  one := a", "  g := b", `${pad} B := c`],
   value: (pad: string) => ["  one := a", `  g := ${pad} b`, "  B := c"],
   hole: (pad: string) => ["  one := a", `  g := s!"{${pad} b}"`, "  B := c"],
-};
-
-it.effect(
-  "refuses comments and every blank other than a space or a line break",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: { place: Rec.keys(PADDED), pad: Rec.keys(PADDINGS) },
-        prop: ({ place, pad }) =>
-          Effect.sync(() => {
-            const render = (text: string): string =>
-              `def y := {\n${Arr.join(PADDED[place](text), "\n")}\n}\n`;
-            const lean = render(PADDINGS[pad]);
-            assert.isFalse(isClosed(lean), JSON.stringify(lean));
-            assert.isTrue(isClosed(render(" ")), render(" "));
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-const SHIFTS = {
-  astra: (name: string) =>
-    `/-\u{1F600}-/ one := a\n/-\u{1F600}\u{1F600}-/g (${name})\n       B := `,
-  tabs: (name: string) => `\tone := a\n        g (${name})\n\tB := `,
-  text: (name: string) =>
-    `      one := "\n   \u{1F600}" g (${name})\n      B := `,
-  twice: (name: string) =>
-    `       one := "\n  \u{1F600}\u{1F600}" g (${name})\n       B := `,
-  plain: (name: string) => `      one := "\n   x" g (${name})\n      B := `,
-  inserted: (name: string) => `  one := a\n\u{E000} g (${name})\n  B := `,
-  insertedDeeper: (name: string) =>
-    `  one := a\n    \u{E000} g (${name})\n  B := `,
-  insertedTerm: (name: string) =>
-    `  one := a\n    \u{E000} + g (${name})\n  B := `,
-  insertedPart: (name: string) =>
-    `  one := a\n    x\u{E000} g (${name})\n    \u{E000}\n  B := `,
-  insertedBlock: (name: string) =>
-    `  one := do\n      a\n\u{E000} g (${name})\n      B := `,
-};
-
-it.effect(
-  "refuses a clause whose indentation a reader and Lean could count differently",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          shift: Rec.keys(SHIFTS),
-          name: [...Rec.keys(NAMES), "\u{E000}"],
-        },
-        prop: ({ shift, name }) =>
-          Effect.sync(() => {
-            const lean = `${PRELUDE}def y := {\n${SHIFTS[shift](name)}do\n           try m catch e => throw e\n}\n`;
-            assert.isFalse(isClosed(lean), JSON.stringify(lean));
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-const BODIES_OF = {
-  value: " := do\n      try m catch e => throw e",
-  equation: "\n    | x => do\n      try m catch e => throw e",
 };
 
 it.effect(
@@ -945,48 +858,49 @@ it.effect(
   TIMEOUT
 );
 
-const PLACEHOLDERS = [
-  "\u{E000}",
-  "thr\u{E000}",
-  "\u{E000}ow",
-  "x.\u{E000}",
-] as const;
-const BINDINGS = [
-  ...Arr.map(Rec.keys(REBOUND), (form) => ({
-    render: (name: string) =>
-      `${REBOUND[form](name)}\n    try m catch e => throw e\n`,
-    isKnown: !Arr.contains(UNSUPPORTED_FORMS, form),
-  })),
-  ...Arr.flatMap(Rec.keys(GENERATORS), (generator) =>
-    Arr.map(POSITIONS, (position) => ({
-      render: (name: string) =>
-        `def helper := do\n  for ${Arr.join(
-          [
-            ...Arr.take(PRECEDING.mixed, position - 1),
-            GENERATORS[generator](name),
-          ],
-          ", "
-        )} do\n    try m catch e => throw e\n`,
-      isKnown: true,
-    }))
-  ),
-];
+const SHIFTS = {
+  astra: (name: string) =>
+    `/-\u{1F600}-/ one := a\n/-\u{1F600}\u{1F600}-/g (${name})\n       B := `,
+  tabs: (name: string) => `\tone := a\n        g (${name})\n\tB := `,
+  text: (name: string) =>
+    `      one := "\n   \u{1F600}" g (${name})\n      B := `,
+  twice: (name: string) =>
+    `       one := "\n  \u{1F600}\u{1F600}" g (${name})\n       B := `,
+  plain: (name: string) => `      one := "\n   x" g (${name})\n      B := `,
+  inserted: (name: string) => `  one := a\n\u{E000} g (${name})\n  B := `,
+  insertedDeeper: (name: string) =>
+    `  one := a\n    \u{E000} g (${name})\n  B := `,
+  insertedTerm: (name: string) =>
+    `  one := a\n    \u{E000} + g (${name})\n  B := `,
+  insertedPart: (name: string) =>
+    `  one := a\n    x\u{E000} g (${name})\n    \u{E000}\n  B := `,
+  insertedBlock: (name: string) =>
+    `  one := do\n      a\n\u{E000} g (${name})\n      B := `,
+};
 
 it.effect(
-  "refuses a placeholder in every position where a protected name would be bound",
+  "refuses a target below a comma-separated clause with parameters, whatever opens the block",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { binding: BINDINGS, name: [...PLACEHOLDERS, "other"] },
-        prop: ({ binding, name }) =>
+        axes: {
+          opener: Rec.keys(OPENERS),
+          layout: Rec.keys(BLOCK_LAYOUTS),
+          clause: Rec.keys(UNFINISHED),
+          name: [...Rec.keys(NAMES), "\u{E000}", "thr\u{E000}"],
+        },
+        prop: ({ opener, layout, clause, name }) =>
           Effect.sync(() => {
-            const lean = `${PRELUDE}${binding.render(name)}`;
-            const found = reasons(lean);
-            if (name === "other")
-              assert.strictEqual(found.length === 0, binding.isKnown, lean);
-            else if (binding.isKnown)
-              assert.include(found, "placeholder where a name is bound", lean);
-            else assert.isNotEmpty(found, lean);
+            const closer = opener === "trying" ? TRY_END : "";
+            const last = "B := do\n        try m catch e => throw e";
+            const render = (text: string): string =>
+              `${PRELUDE}def y := {\n  one := ${OPENERS[opener]}\n      ${BLOCK_LAYOUTS[layout](text, last)}${closer}\n}\ndef x := m\n`;
+            const lean = render(UNFINISHED[clause](name));
+            assert.isFalse(isClosed(lean), lean);
+            const control = `${PRELUDE}def y := {\n  one := ${OPENERS[opener]}\n      a\n      ${last}${closer}\n}\ndef x := m\n`;
+            assert.isTrue(isClosed(control), control);
+            if (layout === "sameLine")
+              assert.isTrue(isClosed(render("g : F := c")), render("g"));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -994,114 +908,10 @@ it.effect(
   TIMEOUT
 );
 
-const STAND_INS = {
-  DRV_SRC: "open Lean\ndef main := a\n",
-  OLEAN_INSPECTOR: "open Lean\ndef main := a\n",
+const BODIES_OF = {
+  value: " := do\n      try m catch e => throw e",
+  equation: "\n    | x => do\n      try m catch e => throw e",
 };
-const AFTER = {
-  definition: "\ndef x := 1",
-  placeholder: "${''}\ndef x := 1",
-  value: "${''} throw\ndef x := 1",
-  name: "${''} Other\ndef x := 1",
-  lines: "\n${''}\nthrow\ndef x := 1",
-  hidden: "${'throw'}\ndef x := 1",
-};
-const FRAGMENTS = {
-  ...Rec.map(COMMANDS, (words) => Arr.join(words, " ")),
-  letBinding: "def y := do\n  let ${'throw'} := f",
-  parameter: "def y (a ${'throw'} : F) := do",
-  lambda: "def y := fun ${'throw'} => a",
-  declared: "def ${'throw'} := a",
-  clause: "def y := f where\n  a := b\n  ${'throw'} (s) := s",
-  assigned: "def y := do\n  ${'throw'} := f",
-  fetched: "def y := do\n  ${'throw'} ← f",
-  quoted: "def y := do\n  «${'throw'}» := f",
-};
-
-it.effect(
-  "never takes a template placeholder for the end of an audited command or for a bound name",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: { fragment: Rec.keys(FRAGMENTS), after: Rec.keys(AFTER) },
-        prop: ({ fragment, after }) =>
-          Effect.sync(() => {
-            const lean = `${FRAGMENTS[fragment]}${AFTER[after]}`;
-            const text = Str.replaceAll(/`/gu, "\\`")(lean);
-            const source = `const hidden = \`${text}\`;\n`;
-            const isSound =
-              after === "definition" &&
-              Arr.contains<string>(Rec.keys(COMMANDS), fragment);
-            assert.strictEqual(
-              audit(source, STAND_INS).length === 0,
-              isSound,
-              lean
-            );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-const audit = (source: string, composed: Readonly<Record<string, unknown>>) =>
-  auditDriver({ source, composed });
-const HANDLER =
-  /(catch _ =>|\(fun _ =>) (?:\w+\.restore|unresolved "[^"]*"|pure \.bad)/gu;
-const WEAK = ["pure false", "return true", "pure none", "pure ()", "pure []"];
-
-it.effect(
-  "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler",
-  () =>
-    Effect.gen(function* () {
-      const manifest = yield* Schema.decodeEffect(Manifest)(
-        readFileSync(path.join(ROOT, "toolchain.manifest.json"), "utf8")
-      );
-      const script = "packages/core/scripts/driver-catch-guard.ts";
-      assert.deepInclude(manifest.guard.steps, {
-        name: "driver-catch",
-        cmd: "bun",
-        args: ["run", script],
-      });
-      const run = spawnSync("bun", ["run", script], {
-        cwd: ROOT,
-        encoding: "utf8",
-      });
-      assert.strictEqual(run.status, 0, run.stdout + run.stderr);
-      assert.include(run.stdout, "fails closed");
-      assert.deepStrictEqual(audit(SOURCE, driver), []);
-      const weakened = Arr.flatMap(
-        Arr.fromIterable(Str.matchAll(SOURCE, HANDLER)),
-        ({ 0: text, 1: head = "", index = 0 }) =>
-          Arr.map(
-            WEAK,
-            (value) =>
-              `${Str.slice(0, index)(SOURCE)}${head} ${value}${Str.slice(index + text.length)(SOURCE)}`
-          )
-      );
-      const mentions = Arr.fromIterable(
-        Str.matchAll(SOURCE, /catch _ =>|tryCatchRuntimeEx/gu)
-      );
-      assert.isAtLeast(mentions.length, 15);
-      assert.strictEqual(weakened.length, mentions.length * WEAK.length);
-      const verdict = yield* exhaustive({
-        axes: { weakened },
-        prop: (sample) =>
-          Effect.sync(() => {
-            assert.isNotEmpty(audit(sample.weakened, driver));
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  TIMEOUT
-);
-
-const PROGRAMS = {
-  DRV_SRC: driver.DRV_SRC,
-  OLEAN_INSPECTOR: driver.OLEAN_INSPECTOR,
-  EXTRA: "",
-};
-const HIDDEN = "\ndef soft := try m catch _ => pure false\n";
 
 it.effect(
   "fails closed on unreadable modules, missing programs, and handlers assembled from parts",
@@ -1152,6 +962,196 @@ it.effect(
               guardVerdict(problems).exitCode,
               isSound ? 0 : 1
             );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const PLACEHOLDERS = [
+  "\u{E000}",
+  "thr\u{E000}",
+  "\u{E000}ow",
+  "x.\u{E000}",
+] as const;
+const BINDINGS = [
+  ...Arr.map(Rec.keys(REBOUND), (form) => ({
+    render: (name: string) =>
+      `${REBOUND[form](name)}\n    try m catch e => throw e\n`,
+    isKnown: !Arr.contains(UNSUPPORTED_FORMS, form),
+  })),
+  ...Arr.flatMap(Rec.keys(GENERATORS), (generator) =>
+    Arr.map(POSITIONS, (position) => ({
+      render: (name: string) =>
+        `def helper := do\n  for ${Arr.join(
+          [
+            ...Arr.take(PRECEDING.mixed, position - 1),
+            GENERATORS[generator](name),
+          ],
+          ", "
+        )} do\n    try m catch e => throw e\n`,
+      isKnown: true,
+    }))
+  ),
+];
+
+it.effect(
+  "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler",
+  () =>
+    Effect.gen(function* () {
+      const manifest = yield* Schema.decodeEffect(Manifest)(
+        readFileSync(path.join(ROOT, "toolchain.manifest.json"), "utf8")
+      );
+      const script = "packages/core/scripts/driver-catch-guard.ts";
+      assert.deepInclude(manifest.guard.steps, {
+        name: "driver-catch",
+        cmd: "bun",
+        args: ["run", script],
+      });
+      const run = spawnSync("bun", ["run", script], {
+        cwd: ROOT,
+        encoding: "utf8",
+      });
+      assert.strictEqual(run.status, 0, run.stdout + run.stderr);
+      assert.include(run.stdout, "fails closed");
+      assert.deepStrictEqual(audit(SOURCE, driver), []);
+      const weakened = Arr.flatMap(
+        Arr.fromIterable(Str.matchAll(SOURCE, HANDLER)),
+        ({ 0: text, 1: head = "", index = 0 }) =>
+          Arr.map(
+            WEAK,
+            (value) =>
+              `${Str.slice(0, index)(SOURCE)}${head} ${value}${Str.slice(index + text.length)(SOURCE)}`
+          )
+      );
+      const mentions = Arr.fromIterable(
+        Str.matchAll(SOURCE, /catch _ =>|tryCatchRuntimeEx/gu)
+      );
+      assert.isAtLeast(mentions.length, 15);
+      assert.strictEqual(weakened.length, mentions.length * WEAK.length);
+      const verdict = yield* exhaustive({
+        axes: { weakened },
+        prop: (sample) =>
+          Effect.sync(() => {
+            assert.isNotEmpty(audit(sample.weakened, driver));
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const STAND_INS = {
+  DRV_SRC: "open Lean\ndef main := a\n",
+  OLEAN_INSPECTOR: "open Lean\ndef main := a\n",
+};
+const AFTER = {
+  definition: "\ndef x := 1",
+  placeholder: "${''}\ndef x := 1",
+  value: "${''} throw\ndef x := 1",
+  name: "${''} Other\ndef x := 1",
+  lines: "\n${''}\nthrow\ndef x := 1",
+  hidden: "${'throw'}\ndef x := 1",
+};
+const FRAGMENTS = {
+  ...Rec.map(COMMANDS, (words) => Arr.join(words, " ")),
+  letBinding: "def y := do\n  let ${'throw'} := f",
+  parameter: "def y (a ${'throw'} : F) := do",
+  lambda: "def y := fun ${'throw'} => a",
+  declared: "def ${'throw'} := a",
+  clause: "def y := f where\n  a := b\n  ${'throw'} (s) := s",
+  assigned: "def y := do\n  ${'throw'} := f",
+  fetched: "def y := do\n  ${'throw'} ← f",
+  quoted: "def y := do\n  «${'throw'}» := f",
+};
+
+it.effect(
+  "accepts a state restore only for the state saved right before a refutation attempt",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          owner: ["splitAndRefute", "helper"],
+          between: ["", "  step\n"],
+          restored: ["saved", "older"],
+          after: ["", "\n  return false", "; return true"],
+        },
+        prop: ({ owner, between, restored, after }) =>
+          Effect.sync(() => {
+            const lean = `partial def ${owner} := do\n  let older ← saveState\n  let saved ← saveState\n${between}  try step; return true catch _ => ${restored}.restore${after}\n`;
+            assert.strictEqual(
+              isClosed(lean),
+              owner === "splitAndRefute" &&
+                between === "" &&
+                restored === "saved" &&
+                after !== "; return true",
+              lean
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const audit = (source: string, composed: Readonly<Record<string, unknown>>) =>
+  auditDriver({ source, composed });
+const HANDLER =
+  /(catch _ =>|\(fun _ =>) (?:\w+\.restore|unresolved "[^"]*"|pure \.bad)/gu;
+const WEAK = ["pure false", "return true", "pure none", "pure ()", "pure []"];
+
+it.effect(
+  "refuses a protected name bound inside any interpolation hole",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          hole: Rec.keys(HOLES),
+          inner: Rec.keys(INNER),
+          name: Rec.keys(NAMES),
+        },
+        prop: ({ hole, inner, name }) =>
+          Effect.sync(() => {
+            const lean = helper(`  ${HOLES[hole](INNER[inner](name))}`);
+            assert.strictEqual(isClosed(lean), name === "other", lean);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const PROGRAMS = {
+  DRV_SRC: driver.DRV_SRC,
+  OLEAN_INSPECTOR: driver.OLEAN_INSPECTOR,
+  EXTRA: "",
+};
+const HIDDEN = "\ndef soft := try m catch _ => pure false\n";
+
+it.effect(
+  "accepts an audited command only complete, alone, and with nothing added at any position",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          place: COMMAND_SLOTS,
+          before: [0, 1, 2, 3],
+          name: ["", ...Rec.keys(NAMES), "«throw»", "(throw)", "Other"],
+        },
+        prop: ({ place: { form, slot }, before, name }) =>
+          Effect.sync(() => {
+            const added = [
+              ...Arr.makeBy(name === "" ? 0 : before, (n) => `g${String(n)}`),
+              ...(name === "" ? [] : [name]),
+            ];
+            const command = [
+              ...Arr.take(COMMANDS[form], slot),
+              ...added,
+              ...Arr.drop(COMMANDS[form], slot),
+            ];
+            const lean = helper(`  m\n${Arr.join(command, " ")}\ndef x := m`);
+            assert.strictEqual(isClosed(lean), added.length === 0, lean);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

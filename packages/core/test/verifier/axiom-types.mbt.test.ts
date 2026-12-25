@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
@@ -10,6 +9,7 @@ import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import * as LeanServices from "./lean-services.ts";
 import { project, settled, TIMEOUT, withFixture } from "./olean-harness.ts";
 
 const GIFTS = ["Main.gift", "Main.T.elim", "Dep._gift"] as const;
@@ -100,7 +100,7 @@ it.live(
                     ).pipe(
                       Effect.provide(
                         V.makeLean4VerifierLayer(config).pipe(
-                          Layer.provide(NodeServices.layer)
+                          Layer.provide(LeanServices.layer)
                         )
                       ),
                       Effect.result
@@ -114,7 +114,7 @@ it.live(
                         sourcePath: "Main.lean",
                         includeImports: true,
                       },
-                    }).pipe(Effect.provide(NodeServices.layer), Effect.result)
+                    }).pipe(Effect.provide(LeanServices.layer), Effect.result)
                   ),
                 ],
                 { concurrency: 2 }
@@ -242,7 +242,7 @@ it.live(
                 sourcePath: "projects/filtered/Main.lean",
                 theorems: ["Main.ok"],
               },
-            }).pipe(Effect.provide(NodeServices.layer), Effect.result)
+            }).pipe(Effect.provide(LeanServices.layer), Effect.result)
           );
           assert.isTrue(Result.isSuccess(filtered), JSON.stringify(filtered));
           if (Result.isFailure(filtered)) return;

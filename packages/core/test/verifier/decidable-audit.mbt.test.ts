@@ -1,6 +1,5 @@
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
@@ -9,6 +8,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import * as LeanServices from "./lean-services.ts";
 import { audit, project, TIMEOUT, withFixture } from "./olean-harness.ts";
 
 const constructors = (count: number) =>
@@ -173,7 +173,7 @@ it.live(
             );
             assert.strictEqual(single.failure.code, "olean-extension");
           }
-        }).pipe(Effect.provide(NodeServices.layer)),
+        }).pipe(Effect.provide(LeanServices.layer)),
     }),
   TIMEOUT
 );

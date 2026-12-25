@@ -2,13 +2,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
+import * as LeanServices from "../../core/test/verifier/lean-services.ts";
 import { CheckReport, runCli } from "../src/index.ts";
 
 const TIMEOUT = 120_000;
@@ -75,7 +75,7 @@ it.live(
         if (Result.isFailure(shown))
           assert.strictEqual(shown.failure.code, "usage");
       })
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );
 
@@ -109,6 +109,6 @@ it.live(
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       })
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );
