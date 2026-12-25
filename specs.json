@@ -16852,7 +16852,8 @@
       "covers": [
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/cli-commands.ts",
-        "packages/cli/src/cli-shared.ts"
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/test/consumer-harness.ts"
       ],
       "breaks": [
         {
