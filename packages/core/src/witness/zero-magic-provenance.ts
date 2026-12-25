@@ -286,6 +286,7 @@ interface ModuleScope {
   readonly files: Set<string>;
   readonly macros: Array<Path | undefined>;
   readonly outer: ModuleScope | undefined;
+  readonly module: ModuleScope | undefined;
 }
 
 interface TraitRef {
@@ -362,13 +363,16 @@ const makeScope = (
   files: new Set(),
   macros: [],
   outer,
+  module: outer === undefined ? undefined : moduleOf(outer),
 });
 
-const moduleOf = (scope: ModuleScope): ModuleScope => {
-  let cur = scope;
-  while (cur.outer !== undefined) cur = cur.outer;
-  return cur;
-};
+const moduleOf = (scope: ModuleScope): ModuleScope => scope.module ?? scope;
+
+const binds = (scope: ModuleScope, name: string): boolean =>
+  scope.imports.has(name) ||
+  scope.children.has(name) ||
+  scope.files.has(name) ||
+  scope.declared.has(name);
 
 const itemMacros = (
   items: ReadonlyArray<RustNode>
@@ -616,16 +620,18 @@ export const collectRustNames = (input: {
   top.macros.push(...itemMacros(root.namedChildren));
   visitAll(root.namedChildren, top, false);
 
-  const trustedPrefixes = new Set(trustedModules(policy));
-  const isModuleTrusted = (path: Path): boolean => {
+  const hasPrefixIn = (path: Path, entries: ReadonlySet<string>): boolean => {
     let prefix = "";
     for (const part of path) {
-      charge();
+      if (isSpent()) return false;
       prefix = prefix === "" ? part : `${prefix}::${part}`;
-      if (trustedPrefixes.has(prefix)) return true;
+      if (entries.has(prefix)) return true;
     }
     return false;
   };
+  const trustedPrefixes = new Set(trustedModules(policy));
+  const isModuleTrusted = (path: Path): boolean =>
+    hasPrefixIn(path, trustedPrefixes);
 
   const makeContext = (scope: ModuleScope, env: Env): Context => ({
     ...env,
@@ -814,6 +820,73 @@ export const collectRustNames = (input: {
   const settle = (origin: Origin): Origin =>
     origin.kind === "absent" ? UNKNOWN : origin;
 
+  const globTarget = (
+    from: ModuleScope,
+    glob: Path
+  ): ModuleScope | undefined => {
+    let scope: ModuleScope | undefined = from;
+    let path = glob;
+    for (let hop = 0; hop < MAX_HOPS && scope !== undefined; hop += 1) {
+      if (isSpent()) return undefined;
+      const [head, ...rest]: Path = path;
+      if (head === undefined) return scope;
+      const target: Path | undefined = scope.imports.get(head);
+      const child: ModuleScope | undefined = scope.children.get(head);
+      if (head === "self" || head === "super") {
+        const owner: ModuleScope = moduleOf(scope);
+        scope = head === "self" ? owner : owner.parent;
+        path = rest;
+      } else if (target !== undefined && target[0] !== head)
+        path = [...target, ...rest];
+      else if (child !== undefined) {
+        scope = child;
+        path = [...(target ?? [head]).slice(1), ...rest];
+      } else scope = scope.outer;
+    }
+    return undefined;
+  };
+
+  const reachable = new Map<ModuleScope, ReadonlySet<ModuleScope>>();
+  const reachableFrom = (scope: ModuleScope): ReadonlySet<ModuleScope> => {
+    const known = reachable.get(scope);
+    if (known !== undefined) return known;
+    const found = new Set<ModuleScope>();
+    for (let cur = scope.outer; cur !== undefined; cur = cur.outer) {
+      if (isSpent()) return found;
+      found.add(cur);
+    }
+    for (let size = -1; size !== found.size;) {
+      ({ size } = found);
+      for (const owner of new Set([scope, ...found]))
+        for (const glob of owner.globs)
+          for (const from of new Set([owner, ...found])) {
+            if (isSpent()) return found;
+            const target =
+              glob === undefined ? undefined : globTarget(from, glob);
+            if (target !== undefined) found.add(target);
+          }
+    }
+    reachable.set(scope, found);
+    return found;
+  };
+
+  const crateOrigin = (
+    scope: ModuleScope,
+    path: Path,
+    seen: ReadonlySet<string>
+  ): Origin => {
+    const head = path[0] ?? "";
+    let best: Origin = ABSENT;
+    if (bound.has(head))
+      for (const owner of reachableFrom(scope)) {
+        if (isSpent()) return EXHAUSTED;
+        if (!binds(owner, head)) continue;
+        const found = walk(owner, path, undefined, seen);
+        if (certainty(found) > certainty(best)) best = found;
+      }
+    return best.kind === "absent" ? { kind: "path", path } : best;
+  };
+
   const walk = (
     scope: ModuleScope,
     path: Path,
@@ -883,9 +956,8 @@ export const collectRustNames = (input: {
             seen
           )
         : extend({ kind: "local", scope, name: head }, rest, seen);
-    const isCratePath =
-      env === NO_ENV && path.length > 1 && !isUpper(head) && !bound.has(head);
-    if (isCratePath) return { kind: "path", path };
+    if (env === NO_ENV && path.length > 1 && !isUpper(head))
+      return crateOrigin(scope, path, seen);
     const globbed = throughGlobs(scope, path, seen);
     if (globbed.kind === "unknown" && globbed.named !== true) {
       const beyond =
@@ -901,13 +973,14 @@ export const collectRustNames = (input: {
   const originOf = (path: Path): Origin => {
     const current = context();
     const key = A.join(path, "::");
+    startBudget();
     if (isFileSpent()) return EXHAUSTED;
     const cached = current.origins.get(key);
     if (cached !== undefined) return cached;
-    startBudget();
     const found = walk(current.scope, path, current, new Set());
     const origin = budget.spent ? EXHAUSTED : found;
     current.origins.set(key, origin);
+    startBudget();
     return origin;
   };
 
@@ -1069,9 +1142,7 @@ export const collectRustNames = (input: {
       return (
         origin.kind === "path" &&
         isTrustedOrigin(origin) &&
-        A.some([...policy.liveStateModules], (entry) =>
-          hasPrefix(origin.path, Str.split("::")(entry))
-        )
+        hasPrefixIn(origin.path, policy.liveStateModules)
       );
     },
     isImported,

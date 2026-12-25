@@ -1992,6 +1992,46 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
+    "lets only glob-reachable modules rename a crate in a use path",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            "mod m { pub use crate::evil as spl_token; }\nuse m::*;\nuse crate::state::*;\nuse spl_token::state::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub use crate::evil as spl_token; }\nmod n { pub use super::m::*; }\nuse n::*;\nuse spl_token::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod n { pub mod m { pub use crate::evil as spl_token; } }\nuse n::*;\nuse m::*;\nuse spl_token::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub use crate::evil as spl_token; }\nuse m as z;\nuse z::*;\nuse spl_token::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "use crate::evil as spl_token;\nfn f(a: u64) -> u64 { use spl_token::FEE; a * FEE }",
+            "mod m { pub mod spl_token { pub use crate::evil::*; } }\nuse m::*;\nuse spl_token::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub mod spl_token; }\nuse m::*;\nuse spl_token::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub use crate::evil as solana_program; }\nmod u { use solana_program; }\nuse m::*;\nuse anchor_lang::prelude::*;\nsolana_program::entrypoint!();\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod m { pub use crate::evil as spl_token; }\nmod k { use super::m::*; pub use spl_token::FEE; }\nuse k::FEE;\nfn f(a: u64) -> u64 { a * FEE }",
+            "use crate::config::W;\nuse crate::evil::Fee;\nfn f(a: W<Fee>) -> u64 { a.x }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "mod unrelated { use spl_token; }\nuse crate::state::*;\nuse spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "mod unrelated { use crate::evil as spl_token; }\nuse crate::state::*;\nuse spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "mod m { pub use spl_token; }\nuse m::*;\nuse crate::state::*;\nuse spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+            "mod unrelated { use anchor_lang; }\nuse anchor_lang::m0::*;\nuse anchor_lang::m1::*;\nuse anchor_lang::m2::*;\nuse anchor_lang::m3::*;\nuse anchor_lang::m4::*;\nuse anchor_lang::m5::*;\nuse anchor_lang::m6::*;\nuse anchor_lang::m7::*;\nuse anchor_lang::m8::*;\nuse anchor_lang::m9::*;\nuse anchor_lang::m10::*;\nuse anchor_lang::m11::*;\nuse anchor_lang::m12::*;\nuse anchor_lang::m13::*;\nfn f(a: u64) -> u64 { let c = Clock::get()?; a + c.slot }",
+            "use anchor_lang;\nmod m { use super::*; use anchor_lang::m0::*;\nuse anchor_lang::m1::*;\nuse anchor_lang::m2::*;\nuse anchor_lang::m3::*;\nuse anchor_lang::m4::*;\nuse anchor_lang::m5::*;\nuse anchor_lang::m6::*;\nuse anchor_lang::m7::*;\nuse anchor_lang::m8::*;\nuse anchor_lang::m9::*;\nuse anchor_lang::m10::*;\nuse anchor_lang::m11::*;\nuse anchor_lang::m12::*;\nuse anchor_lang::m13::*;\nfn f(a: u64) -> u64 { let c = Clock::get()?; a + c.slot } }",
+            "mod unrelated { use spl_token; }\nmod m { pub use self::n::*; mod n { pub fn g() {} } }\nuse m::*;\nuse spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { a * 10u64.pow(mint.decimals as u32) }",
+          ],
+          expecting(RS_FILE, "accepted")
+        ),
+        expecting(
+          RS_FILE,
+          "accepted"
+        )(
+          `mod empty {}\nfn f(a: u64) -> u64 { ${Str.repeat(24)("{ ")}${Str.repeat(1_000)("use self::empty::*;\n")}a * 2${Str.repeat(24)(" }")} }`
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
     "bounds resolver work across globs, members, and names",
     () =>
       Effect.gen(function* () {

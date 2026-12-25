@@ -18250,13 +18250,13 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "    for (const part of path) {\n      charge();\n",
+          "find": "    for (const part of path) {\n      if (isSpent()) return false;\n",
           "replace": "    for (const part of path) {\n"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "!isUpper(head) && !bound.has(head);",
-          "replace": "!isUpper(head);"
+          "find": "    if (bound.has(head))\n",
+          "replace": "    if (false)\n"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
@@ -18277,6 +18277,31 @@
           "file": "packages/core/src/witness/zero-magic-constant.ts",
           "find": "      emitExternalLoad(pat, ctxName);\n      return;",
           "replace": "      return;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "scope.module ?? scope;",
+          "replace": "scope;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    let best: Origin = ABSENT;\n    if (bound.has(head))",
+          "replace": "    let best: Origin = bound.has(head) ? UNKNOWN : ABSENT;\n    if (bound.has(head))"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "for (const from of new Set([owner, ...found]))",
+          "replace": "for (const from of new Set([owner]))"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      found.add(cur);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "hasPrefixIn(origin.path, policy.liveStateModules)",
+          "replace": "true"
         }
       ]
     },
