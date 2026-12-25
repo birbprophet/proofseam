@@ -745,16 +745,25 @@ fn numeric_and_escaped_names_agree_across_direct_and_json_lanes() {
     ];
     for &num in &nums {
         for pre in [0_usize, 1, 5] {
-            let _ = writeln!(
-                stream,
-                r#"{{"in":{next_id},"num":{{"i":{num},"pre":{pre}}}}}"#
-            );
-            let want = match expected.get(pre).map_or("", String::as_str) {
-                "" => num.to_string(),
-                prefix => format!("{prefix}.{num}"),
-            };
-            expected.push(want);
-            next_id = next_id.saturating_add(1);
+            for pre_first in [false, true] {
+                if pre_first {
+                    let _ = writeln!(
+                        stream,
+                        r#"{{"in":{next_id},"num":{{"pre":{pre},"i":{num}}}}}"#
+                    );
+                } else {
+                    let _ = writeln!(
+                        stream,
+                        r#"{{"in":{next_id},"num":{{"i":{num},"pre":{pre}}}}}"#
+                    );
+                }
+                let want = match expected.get(pre).map_or("", String::as_str) {
+                    "" => num.to_string(),
+                    prefix => format!("{prefix}.{num}"),
+                };
+                expected.push(want);
+                next_id = next_id.saturating_add(1);
+            }
         }
     }
     let spaced = stream.replace('\n', "\n ");
@@ -768,4 +777,431 @@ fn numeric_and_escaped_names_agree_across_direct_and_json_lanes() {
     assert_eq!(shared_fast, shared_slow);
     assert_eq!(shared_fast.0, Ok(()));
     assert_eq!(shared_fast.1, fast.1);
+    let padded = format!("{stream}{:16}", "");
+    let direct = direct_reads(tree(Limits::DEFAULT), padded.as_bytes());
+    assert_eq!(direct, next_id.saturating_sub(2));
+}
+
+fn shuffled_object(generator: &mut Generator, mut fields: Vec<String>) -> String {
+    let len = fields.len();
+    for i in (1..len).rev() {
+        let j = generator.below(i.saturating_add(1));
+        fields.swap(i, j);
+    }
+    format!("{{{}}}", fields.join(","))
+}
+
+fn permuted_expr_pair(
+    generator: &mut Generator,
+    [id, name_id, nonzero_name]: [usize; 3],
+    [a, b, c, name, level]: [usize; 5],
+) -> (String, String) {
+    let info =
+        generator.pick("default|default|implicit|strictImplicit|instImplicit|default2|inst|");
+    let flag = generator.pick("true|false");
+    let kind = generator.below(9);
+    let ie = format!(r#""ie":{id}"#);
+    match kind {
+        0 | 1 => {
+            let inner = shuffled_object(
+                generator,
+                vec![
+                    format!(r#""name":{name}"#),
+                    format!(r#""type":{a}"#),
+                    format!(r#""body":{b}"#),
+                    format!(r#""binderInfo":"{info}""#),
+                ],
+            );
+            let tag = if kind == 0 { "forallE" } else { "lam" };
+            (ie, format!(r#""{tag}":{inner}"#))
+        }
+        2 => {
+            let bvar = if generator.below(16) == 0 {
+                String::from("4294967296")
+            } else {
+                a.to_string()
+            };
+            (ie, format!(r#""bvar":{bvar}"#))
+        }
+        3 => (ie, format!(r#""sort":{level}"#)),
+        4 => {
+            let inner = shuffled_object(
+                generator,
+                vec![format!(r#""fn":{a}"#), format!(r#""arg":{b}"#)],
+            );
+            (ie, format!(r#""app":{inner}"#))
+        }
+        5 => {
+            let us = if generator.below(2) == 0 {
+                String::new()
+            } else {
+                level.to_string()
+            };
+            let inner = shuffled_object(
+                generator,
+                vec![
+                    format!(r#""name":{nonzero_name}"#),
+                    format!(r#""us":[{us}]"#),
+                ],
+            );
+            (ie, format!(r#""const":{inner}"#))
+        }
+        6 => {
+            let inner = shuffled_object(
+                generator,
+                vec![
+                    format!(r#""name":{name}"#),
+                    format!(r#""type":{a}"#),
+                    format!(r#""value":{b}"#),
+                    format!(r#""body":{c}"#),
+                    format!(r#""nondep":{flag}"#),
+                ],
+            );
+            (ie, format!(r#""letE":{inner}"#))
+        }
+        7 => {
+            let idx = if generator.below(16) == 0 {
+                String::from("4294967296")
+            } else {
+                c.to_string()
+            };
+            let inner = shuffled_object(
+                generator,
+                vec![
+                    format!(r#""typeName":{nonzero_name}"#),
+                    format!(r#""idx":{idx}"#),
+                    format!(r#""struct":{a}"#),
+                ],
+            );
+            (ie, format!(r#""proj":{inner}"#))
+        }
+        _ => {
+            let num = match generator.below(6) {
+                0 => u64::MAX.to_string(),
+                1 => String::from("18446744073709551616"),
+                2 => String::from("0"),
+                _ => a.to_string(),
+            };
+            let inner = shuffled_object(
+                generator,
+                vec![format!(r#""pre":{name}"#), format!(r#""i":{num}"#)],
+            );
+            (format!(r#""in":{name_id}"#), format!(r#""num":{inner}"#))
+        }
+    }
+}
+
+fn permuted_record(generator: &mut Generator, [names, levels, exprs]: [usize; 3]) -> String {
+    let mut pick_id = |count: usize| {
+        if generator.below(30) == 0 {
+            count.saturating_add(generator.below(3))
+        } else {
+            generator.below(count.max(1))
+        }
+    };
+    let [a, b, c] = [pick_id(exprs), pick_id(exprs), pick_id(exprs)];
+    let [name, level] = [pick_id(names), pick_id(levels)];
+    let id = if generator.below(40) == 0 { a } else { exprs };
+    let name_id = if generator.below(40) == 0 {
+        name
+    } else {
+        names
+    };
+    let nonzero_name = if generator.below(8) == 0 {
+        0
+    } else {
+        name.max(1).min(names.saturating_sub(1))
+    };
+    let (first, second) = permuted_expr_pair(
+        generator,
+        [id, name_id, nonzero_name],
+        [a, b, c, name, level],
+    );
+    let line = if generator.below(2) == 0 {
+        format!("{{{second},{first}}}")
+    } else {
+        format!("{{{first},{second}}}")
+    };
+    adversarial_mutate(generator, line)
+}
+
+fn adversarial_mutate(generator: &mut Generator, line: String) -> String {
+    match generator.below(64) {
+        0 => line.replacen('}', r#","extra":0}"#, 1),
+        1 => format!("{line} "),
+        2 => format!("{line}x"),
+        3 => line.replacen('}', r#","ie":0}"#, 1),
+        4 => line.replacen(r#""pre":"#, r#""pre":0,"pre":"#, 1),
+        5 => line.replacen(r#""name":"#, r#""name":0,"name":"#, 1),
+        6 => line.replacen(r#""bvar":"#, r#""bvar":4294967296,"bvar":"#, 1),
+        7 => line.replacen(r#""bvar":"#, r#""bvar":01,"x":"#, 1),
+        8 => line.replacen(r#""ie":"#, r#""\u0069e":"#, 1),
+        9 => line.replacen(r#""pre":"#, r#""\u0070re":"#, 1),
+        10 => line.replacen(r#""default""#, r#""default\u0020""#, 1),
+        11 => line.replacen(r#""default""#, r#""default\\""#, 1),
+        12 => line.replacen(":0", ":00", 1),
+        13 => line.replacen(":0", ":-1", 1),
+        14 => line.replacen(":0", ":1.5", 1),
+        15 => format!("{line}\r"),
+        16 => line.replacen(r#""binderInfo":"#, r#""binderInfo":0,"x":"#, 1),
+        17 => line.replacen(r#""type":"#, r#""type":0,"type":"#, 1),
+        18 => generator.mutate(line),
+        _ => line,
+    }
+}
+
+const EXTENDED_LANES: &str = "app_noncanon|lam_struct|const_id|forall_struct|forall_id_alpha|forall_id_struct|bvar_id|sort_id|let_struct|proj_struct|num_pre";
+
+fn extended_line(generator: &mut Generator, [names, levels, exprs]: [usize; 3]) -> (usize, String) {
+    let mut near = |count: usize| {
+        let stray = usize::from(generator.below(150) == 0);
+        generator
+            .below(count.max(1))
+            .saturating_add(stray.saturating_mul(count))
+    };
+    let [a, b, c] = [near(exprs), near(exprs), near(exprs)];
+    let [name, universe, second] = [near(names), near(levels), near(levels)];
+    let id = near(1).saturating_add(exprs);
+    let label = if near(60) == 0 { name } else { names };
+    let info = generator.pick("default|implicit|strictImplicit|instImplicit");
+    let flag = generator.pick("true|false");
+    let universes = generator
+        .pick("|U|U,V|U,V,U")
+        .replace('U', &universe.to_string())
+        .replace('V', &second.to_string());
+    let alpha_binder = format!(r#"{{"binderInfo":"{info}","body":{a},"name":{name},"type":{b}}}"#);
+    let struct_binder = format!(r#"{{"name":{name},"type":{b},"body":{a},"binderInfo":"{info}"}}"#);
+    match generator.below(12) {
+        0 => match generator.below(3) {
+            0 => (0, format!(r#"{{"app":{{"fn":{b},"arg":{a}}},"ie":{id}}}"#)),
+            1 => (0, format!(r#"{{"ie":{id},"app":{{"fn":{b},"arg":{a}}}}}"#)),
+            _ => (0, format!(r#"{{"ie":{id},"app":{{"arg":{a},"fn":{b}}}}}"#)),
+        },
+        1 => (1, format!(r#"{{"ie":{id},"lam":{struct_binder}}}"#)),
+        2 => (
+            2,
+            format!(r#"{{"ie":{id},"const":{{"name":{name},"us":[{universes}]}}}}"#),
+        ),
+        3 => (3, format!(r#"{{"forallE":{struct_binder},"ie":{id}}}"#)),
+        4 => (4, format!(r#"{{"ie":{id},"forallE":{alpha_binder}}}"#)),
+        5 => (5, format!(r#"{{"ie":{id},"forallE":{struct_binder}}}"#)),
+        6 => (6, format!(r#"{{"ie":{id},"bvar":{a}}}"#)),
+        7 => (7, format!(r#"{{"ie":{id},"sort":{universe}}}"#)),
+        8 => (
+            8,
+            format!(
+                r#"{{"ie":{id},"letE":{{"name":{name},"type":{b},"value":{c},"body":{a},"nondep":{flag}}}}}"#
+            ),
+        ),
+        9 => (
+            9,
+            format!(r#"{{"ie":{id},"proj":{{"typeName":{name},"idx":{c},"struct":{a}}}}}"#),
+        ),
+        10 => (
+            10,
+            format!(r#"{{"in":{label},"num":{{"pre":{name},"i":{a}}}}}"#),
+        ),
+        _ => (11, format!(r#"{{"il":{levels},"succ":{universe}}}"#)),
+    }
+}
+
+#[test]
+fn extended_direct_lanes_agree_with_the_json_reader() {
+    let mut generator = Generator(113);
+    let lanes = EXTENDED_LANES.split('|').count();
+    let mut direct = vec![0_usize; lanes];
+    let (mut accepted, mut refused) = (0_usize, 0_usize);
+    for _ in 0..20_000_u32 {
+        let version = generator.pick("3.1.0|3.2.0");
+        let start = r#"{"ie":0,"sort":0}"#;
+        let meta = META.replace("3.1.0", version);
+        let mut stream = format!("{meta}\n{NAME}\n{start}\n");
+        let mut probe = tree(Limits::DEFAULT);
+        for line in [&meta, NAME, start] {
+            let opened = handle_bytes(&mut probe, 0, line.as_bytes(), &mut JsonBuffers::default());
+            assert_eq!(opened, Ok(()));
+        }
+        for at in 4..generator.below(30).saturating_add(4) {
+            let next = [
+                probe.name_ids.len(),
+                probe.level_ids.len(),
+                probe.store.export_len(),
+            ];
+            let (kind, line) = extended_line(&mut generator, next);
+            let line = if generator.below(60) == 0 {
+                generator.mutate(line)
+            } else {
+                line
+            };
+            stream.extend([&line, "\n"]);
+            let framed = format!("{line}\n        ");
+            if probe.read_record(framed.as_bytes()).is_some() {
+                if let Some(count) = direct.get_mut(kind) {
+                    *count = count.saturating_add(1);
+                }
+            } else if handle_bytes(&mut probe, at, line.as_bytes(), &mut JsonBuffers::default())
+                .is_err()
+            {
+                break;
+            }
+        }
+        let mut limits = Limits::DEFAULT;
+        if generator.below(4) == 0 {
+            limits.max_nodes = u32::try_from(generator.below(40)).unwrap_or(0).max(1);
+        }
+        let spaced = stream.replace('\n', "\n ");
+        let (fast, slow) = (reading(&stream, limits), reading(&spaced, limits));
+        assert_eq!(fast, slow, "{stream}");
+        let size = generator.below(600).saturating_add(1);
+        let plain = shared_reading(&spaced, limits, 1 << 18);
+        for size in [size, 1 << 18] {
+            assert_eq!(shared_reading(&stream, limits, size), plain, "{stream}");
+        }
+        if fast.0.is_ok() {
+            accepted = accepted.saturating_add(1);
+        } else {
+            refused = refused.saturating_add(1);
+        }
+    }
+    assert!(
+        direct.iter().all(|&count| count > 1_000),
+        "{EXTENDED_LANES}: {direct:?}"
+    );
+    assert!(accepted > 1_000 && refused > 1_000, "{accepted} {refused}");
+}
+
+fn read_raw_bytes(
+    bytes: &[u8],
+    limits: Limits,
+    size: usize,
+) -> (Result<(), CheckError>, [usize; 3]) {
+    let mut state = shared(limits);
+    let mut reader = BufReader::with_capacity(size, bytes);
+    let outcome = read_stream(&mut reader, &mut state);
+    let counts = [
+        state.name_ids.len(),
+        state.level_ids.len(),
+        state.store.export_len(),
+    ];
+    (outcome, counts)
+}
+
+#[test]
+fn permuted_orders_and_adversarial_records_agree_with_json_reader() {
+    let mut generator = Generator(107);
+    let (mut accepted, mut refused, mut invalid_utf8) = (0_usize, 0_usize, 0_usize);
+    for round in 0..12_000_u32 {
+        let mut stream =
+            format!("{META}\n{NAME}\n{{\"il\":1,\"succ\":0}}\n{{\"ie\":0,\"sort\":0}}\n");
+        let mut probe = tree(Limits::DEFAULT);
+        assert_eq!(read_stream(&mut stream.as_bytes(), &mut probe), Ok(()));
+        for _ in 0..generator.below(18).saturating_add(1) {
+            let counts = [
+                probe.name_ids.len(),
+                probe.level_ids.len(),
+                probe.store.export_len(),
+            ];
+            let line = permuted_record(&mut generator, counts);
+            stream.extend([&line, "\n"]);
+            if handle_bytes(&mut probe, 0, line.as_bytes(), &mut JsonBuffers::default()).is_err() {
+                break;
+            }
+        }
+        let mut limits = Limits::DEFAULT;
+        if generator.below(5) == 0 {
+            limits.max_nodes = u32::try_from(generator.below(20)).unwrap_or(0).max(1);
+        }
+        let size = generator.below(256).saturating_add(1);
+        if generator.below(25) == 0 {
+            let mut raw = stream.into_bytes();
+            let at = generator.below(raw.len().saturating_sub(META.len()).max(1));
+            let pos = META
+                .len()
+                .saturating_add(1)
+                .saturating_add(at)
+                .min(raw.len());
+            raw.insert(pos, 0xff);
+            let mut spaced_raw = Vec::with_capacity(raw.len().saturating_add(32));
+            for &b in &raw {
+                spaced_raw.push(b);
+                if b == b'\n' {
+                    spaced_raw.push(b' ');
+                }
+            }
+            let fast = read_raw_bytes(&raw, limits, size);
+            let slow = read_raw_bytes(&spaced_raw, limits, 1 << 16);
+            assert_eq!(fast, slow, "raw round {round}");
+            invalid_utf8 = invalid_utf8.saturating_add(1);
+            continue;
+        }
+        if generator.below(6) == 0 {
+            stream.pop();
+        }
+        let spaced = stream.replace('\n', "\n ");
+        let (fast, slow) = (reading(&stream, limits), reading(&spaced, limits));
+        assert_eq!(fast, slow, "round {round}:\n{stream}");
+        let shared_fast = shared_reading(&stream, limits, size);
+        let shared_slow = shared_reading(&spaced, limits, 1 << 16);
+        assert_eq!(shared_fast, shared_slow, "shared round {round}:\n{stream}");
+        if fast.0.is_ok() {
+            accepted = accepted.saturating_add(1);
+        } else {
+            refused = refused.saturating_add(1);
+        }
+    }
+    assert!(
+        accepted > 1_000 && refused > 5_000 && invalid_utf8 > 200,
+        "{accepted} {refused} {invalid_utf8}"
+    );
+}
+
+#[test]
+fn deep_non_canonical_stream_agrees_with_json_reader() {
+    let mut stream = format!(
+        "{META}\n{{\"in\":1,\"str\":{{\"pre\":0,\"str\":\"deep\"}}}}\n{{\"ie\":0,\"sort\":0}}\n{{\"ie\":1,\"bvar\":256}}\n{{\"ie\":2,\"bvar\":0}}\n"
+    );
+    let mut next = 3_usize;
+    let mut ty = 1_usize;
+    let mut value = 2_usize;
+    for idx in (0..256_usize).rev() {
+        let dom = next;
+        next = next.saturating_add(1);
+        let _ = writeln!(stream, r#"{{"ie":{dom},"bvar":{idx}}}"#);
+        let next_ty = next;
+        next = next.saturating_add(1);
+        let _ = writeln!(
+            stream,
+            r#"{{"ie":{next_ty},"forallE":{{"name":0,"type":{dom},"body":{ty},"binderInfo":"default"}}}}"#
+        );
+        ty = next_ty;
+        let next_val = next;
+        next = next.saturating_add(1);
+        let _ = writeln!(
+            stream,
+            r#"{{"ie":{next_val},"lam":{{"name":0,"type":{dom},"body":{value},"binderInfo":"default"}}}}"#
+        );
+        value = next_val;
+    }
+    let next_ty = next;
+    next = next.saturating_add(1);
+    let _ = writeln!(
+        stream,
+        r#"{{"ie":{next_ty},"forallE":{{"name":0,"type":0,"body":{ty},"binderInfo":"default"}}}}"#
+    );
+    let next_val = next;
+    let _ = writeln!(
+        stream,
+        r#"{{"ie":{next_val},"lam":{{"name":0,"type":0,"body":{value},"binderInfo":"default"}}}}"#
+    );
+    let _ = writeln!(
+        stream,
+        r#"{{"thm":{{"name":1,"levelParams":[],"type":{next_ty},"value":{next_val},"all":[1]}}}}"#
+    );
+    let spaced = stream.replace('\n', "\n ");
+    let fast = shared_reading(&stream, Limits::DEFAULT, 1 << 16);
+    let slow = shared_reading(&spaced, Limits::DEFAULT, 1 << 16);
+    assert_eq!(fast.0, Ok(()));
+    assert_eq!(fast, slow);
+    let chunked = shared_reading(&stream, Limits::DEFAULT, 64);
+    assert_eq!(chunked, slow);
 }

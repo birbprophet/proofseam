@@ -530,36 +530,61 @@ impl Scan<'_> {
 }
 
 #[inline]
+fn skip_binder_info(scan: &mut Scan<'_>) -> Option<()> {
+    scan.text(b"default")
+        .or_else(|| scan.text(b"implicit"))
+        .or_else(|| scan.text(b"instImplicit"))
+        .or_else(|| scan.text(b"strictImplicit"))
+}
+
+#[inline]
 pub fn binder(bytes: &[u8], expected: &Decimal, value: usize) -> Option<Binder> {
     let window = bytes.first_chunk::<BINDER_WINDOW>()?;
     if expected.len == 0 {
         return None;
     }
     let mut scan = Scan { window, at: 0 };
-    let is_forall = window.get(2) == Some(&b'f');
-    if is_forall {
-        scan.text(b"{\"forallE\":{\"binderInfo\":\"")?;
+    let (is_forall, id_first) = if window.get(2) == Some(&b'f') {
+        scan.text(b"{\"forallE\":{")?;
+        (true, false)
     } else {
         scan.text(b"{\"ie\":")?;
         if usize::try_from(scan.number()?).ok()? != value {
             return None;
         }
-        scan.text(b",\"lam\":{\"binderInfo\":\"")?;
-    }
-    scan.text(b"default")
-        .or_else(|| scan.text(b"implicit"))
-        .or_else(|| scan.text(b"instImplicit"))
-        .or_else(|| scan.text(b"strictImplicit"))?;
-    scan.text(b"\",\"body\":")?;
-    let body = scan.number()?;
-    scan.text(b",\"name\":")?;
-    let name = scan.number()?;
-    scan.text(b",\"type\":")?;
-    let ty = scan.number()?;
-    if is_forall {
-        scan.at = expected.ends(window, scan.at)?;
+        let is_forall = if scan.text(b",\"lam\":{").is_some() {
+            false
+        } else {
+            scan.text(b",\"forallE\":{")?;
+            true
+        };
+        (is_forall, true)
+    };
+    let (body, name, ty) = if scan.text(b"\"binderInfo\":\"").is_some() {
+        skip_binder_info(&mut scan)?;
+        scan.text(b"\",\"body\":")?;
+        let body = scan.number()?;
+        scan.text(b",\"name\":")?;
+        let name = scan.number()?;
+        scan.text(b",\"type\":")?;
+        let ty = scan.number()?;
+        (body, name, ty)
     } else {
+        scan.text(b"\"name\":")?;
+        let name = scan.number()?;
+        scan.text(b",\"type\":")?;
+        let ty = scan.number()?;
+        scan.text(b",\"body\":")?;
+        let body = scan.number()?;
+        scan.text(b",\"binderInfo\":\"")?;
+        skip_binder_info(&mut scan)?;
+        scan.text(b"\"")?;
+        (body, name, ty)
+    };
+    if id_first {
         scan.text(b"}}\n")?;
+    } else {
+        scan.at = expected.ends(window, scan.at)?;
     }
     Some(Binder {
         is_forall,
