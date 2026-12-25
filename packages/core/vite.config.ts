@@ -1,8 +1,7 @@
 import { defineConfig } from "vite-plus";
 
 const warmSuites = [
-  "test/{contract,witness}/**/!(fault-strength-diff|shell-scan|witness-staging).mbt.test.ts",
-  "test/{contract,witness}/**/*-mbt.test.ts",
+  "src/{contract,witness}/**/!(anti-theater.mbt|contract.mbt|fault-strength-diff.mbt|quorum.mbt|shell-scan.mbt|transcript.mbt|witness-staging.mbt|*.prop).test.ts",
 ];
 
 const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
@@ -24,7 +23,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "isolated",
-          include: ["test/**/*.test.ts"],
+          include: ["src/**/*.test.ts"],
           exclude: warmSuites,
         },
       },

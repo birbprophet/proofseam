@@ -39,7 +39,7 @@
         {
           "job": "select",
           "stepName": "Select affected shards",
-          "runIncludes": "node .github/scripts/select-shards.ts"
+          "runIncludes": "node --run select:shards"
         },
         {
           "job": "shards",
@@ -224,7 +224,7 @@
     {
       "id": "script:contract:lock",
       "category": "workflow",
-      "oracleDigest": "sha256:cc031f59c3e6b65863eecd4df2c9a4bb8f3dd09dfeda3a110c04863b05fe8036",
+      "oracleDigest": "sha256:19165f9323b10d0bf70b0a278e86828b788ed64a96b9c9d3169b3a908ba0484b",
       "sourcePath": "package.json",
       "minAssertions": 1,
       "description": "Package script contract:lock keeps its exact command."
@@ -232,10 +232,18 @@
     {
       "id": "script:dogfood",
       "category": "workflow",
-      "oracleDigest": "sha256:4af59409e1bfcbaef512069d021b637cae3106f5d4eef8289fa2c9f92dc3b9d0",
+      "oracleDigest": "sha256:ad0b54e3ab2c390bfd61be32c9136e1a3767787e810ca45e5bd592027f1c3cb6",
       "sourcePath": "package.json",
       "minAssertions": 1,
       "description": "Package script dogfood keeps its exact command."
+    },
+    {
+      "id": "script:select:shards",
+      "category": "workflow",
+      "oracleDigest": "sha256:7302980e1c4618c9bab17426411584aeedcd4ba9b9ee75420d80d16422664f34",
+      "sourcePath": "package.json",
+      "minAssertions": 1,
+      "description": "Package script select:shards keeps its exact command."
     },
     {
       "id": "script:semguard:check",
@@ -248,7 +256,7 @@
     {
       "id": "script:web:build",
       "category": "workflow",
-      "oracleDigest": "sha256:d4aaa53744b6b8ca717138e5f259865b480636315653e66f25aa5523258f9352",
+      "oracleDigest": "sha256:8bd032fb857f66f65c4bffa2069b1de5b4d46ae9b2aae9cb52c66be50abe3c00",
       "sourcePath": "package.json",
       "minAssertions": 1,
       "description": "Package script web:build keeps its exact command."
@@ -264,7 +272,7 @@
     {
       "id": "script:web:test",
       "category": "workflow",
-      "oracleDigest": "sha256:f80b05f06a60dacf20ce12158d25c6cdd9923096e44dec7de6e030af1b891d99",
+      "oracleDigest": "sha256:3ccafada70c8151a15916a98103d9729d9677b6aab8cee334917f3bec3ca4bea",
       "sourcePath": "package.json",
       "minAssertions": 1,
       "description": "Package script web:test keeps its exact command."
@@ -280,7 +288,7 @@
     {
       "id": "step:select/Select affected shards",
       "category": "workflow",
-      "oracleDigest": "sha256:d120d5d870ed16304914b8dd31b3db831758eea02a869566859583a81f6beff5",
+      "oracleDigest": "sha256:8408d3b5abcca56f5ab84c0898064ee6e4c279501aa300214da208cd73e97626",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Select affected shards\" of job select keeps its exact command, condition, and environment."
@@ -288,7 +296,7 @@
     {
       "id": "step:shards/Check Lean",
       "category": "workflow",
-      "oracleDigest": "sha256:78133798321e699d4b2838c656a3498214b390daca2d9658517263381c59c531",
+      "oracleDigest": "sha256:50b7d77bbe942e9681e13c610cefeed7dcd7473fe238eeaf0c91d165f6c4c377",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check Lean\" of job shards keeps its exact command, condition, and environment."
@@ -304,7 +312,7 @@
     {
       "id": "step:shards/Check formal models",
       "category": "workflow",
-      "oracleDigest": "sha256:61e8b934e81804721baefde229dd2de34cf9accb596c345c4579c335994dded2",
+      "oracleDigest": "sha256:e4c586488b6ecdcd9b38f7628564b47bb99269ee80119c8c217d6e31cb198b0b",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check formal models\" of job shards keeps its exact command, condition, and environment."
@@ -342,9 +350,17 @@
       "description": "Step \"Start lint, guard, and packages checks\" of job static keeps its exact command, condition, and environment."
     },
     {
+      "id": "task:kcheck:self-check",
+      "category": "workflow",
+      "oracleDigest": "sha256:904838d7467073f8bcc93ff501f972a2182dc650d0e57d08f2b7413b687c2fcf",
+      "sourcePath": "vite.config.ts",
+      "minAssertions": 1,
+      "description": "Task kcheck:self-check keeps its exact definition."
+    },
+    {
       "id": "task:lean:check",
       "category": "workflow",
-      "oracleDigest": "sha256:f3a2a0a6b4939141dbad05ac66c1090bdc5420dea8d676d1b3c4bc96d39ceeb6",
+      "oracleDigest": "sha256:d5cb761d48fb3cbd843df79f6070e55a84ea7b9f36dddcb0a9bb366fce3c7bbb",
       "sourcePath": "vite.config.ts",
       "minAssertions": 1,
       "description": "Task lean:check keeps its exact definition."
@@ -366,5 +382,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:f42daa122972689273fffd1d45f538f603bb49cbadbf74d7b12fe7cbecbca98e"
+  "manifestDigest": "sha256:69aec033d7eae116daae73329679f75f26a99ea6101cbc10fa40ad2ff1cd2156"
 }

@@ -10,8 +10,8 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import { attributeMint } from "../scripts/dogfood-mint.ts";
 import * as Sh from "./cli-shared.ts";
+import { attributeMint } from "./mint-binding.ts";
 
 const refuse = (message: string) => Sh.fail({ code: "config", message });
 

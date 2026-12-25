@@ -18,7 +18,7 @@
       "@milkenjoyer/ci-runtime": "0.24.0",
       "@milkenjoyer/formal": "0.20.0",
       "@milkenjoyer/lint": "0.24.2",
-      "@milkenjoyer/standard": "0.29.0",
+      "@milkenjoyer/standard": "0.35.1",
       "@milkenjoyer/toolchain": "0.84.0",
       "@types/bun": "1.5.0",
       "@types/node": "26.6.12",
@@ -41,15 +41,17 @@
   "scripts": {
     "prepare": "vp config --no-agent && effect-tsgo patch --oxlint --tsrs",
     "ready": "vp exec toolchain ready",
-    "dogfood": "bun run packages/cli/scripts/dogfood-self.ts",
-    "statements:update": "bun run packages/cli/scripts/dogfood-self.ts --update-statements",
-    "contract:lock": "bun run packages/cli/scripts/contract-lock.ts",
+    "dogfood": "bun run packages/ops/src/dogfood-self.ts",
+    "statements:update": "bun run packages/ops/src/dogfood-self.ts --update-statements",
+    "contract:lock": "bun run packages/ops/src/contract-lock.ts",
+    "select:shards": "node packages/ops/src/select-shards.ts",
     "semguard:check": "semguard check --no-server",
-    "web:build": "cd apps/web && node generate.ts && vp build",
-    "web:share-image": "node apps/web/scripts/share-image.ts",
-    "web:test": "node apps/web/verify.ts",
+    "web:build": "cd apps/web && node src/generate.ts && vp build",
+    "web:share-image": "node apps/web/src/share-image.ts",
+    "web:test": "node apps/web/src/verify.ts",
+    "web:preflight": "node apps/web/src/deploy-preflight.run.ts",
     "web:check": "tsc -p tsconfig.website.json && tsc -p apps/web",
-    "kcheck:optimize-gate": "bun run packages/core/scripts/kcheck-optimize-gate.ts"
+    "kcheck:optimize-gate": "bun run packages/ops/src/kcheck-optimize-gate.ts"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "catalog:",
@@ -68,7 +70,6 @@
     "alchemy": "catalog:",
     "effect": "catalog:",
     "knip": "6.57.0",
-    "oxc-parser": "catalog:",
     "semguard": "0.11.0",
     "typescript": "catalog:",
     "vite": "catalog:",
@@ -97,6 +98,15 @@
             "@proofseam/core"
           ]
         },
+        "ops": {
+          "dependsOn": [
+            "cli",
+            "core"
+          ],
+          "packages": [
+            "@proofseam/ops"
+          ]
+        },
         "web": {
           "packages": [
             "@proofseam/web"
@@ -110,13 +120,16 @@
         ],
         [
           "@proofseam/cli"
+        ],
+        [
+          "@proofseam/ops"
         ]
       ]
     },
     "versioning": {
       "buildStamp": {
         "files": [
-          "apps/web/generate.ts"
+          "apps/web/src/generate.ts"
         ]
       },
       "releaseManifest": "packages/cli/package.json"

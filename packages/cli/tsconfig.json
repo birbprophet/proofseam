@@ -27,5 +27,5 @@
       "@proofseam/cli/cli": ["./src/cli.ts"]
     }
   },
-  "include": ["vite.config.ts", "src", "test"]
+  "include": ["vite.config.ts", "src"]
 }

@@ -19,17 +19,17 @@
       {
         "name": "driver-catch",
         "cmd": "bun",
-        "args": ["run", "packages/core/scripts/driver-catch-guard.ts"]
+        "args": ["run", "packages/ops/src/driver-catch-guard.ts"]
       },
       {
         "name": "eager-import",
         "cmd": "bun",
-        "args": ["run", "packages/core/scripts/eager-import-guard.ts"]
+        "args": ["run", "packages/ops/src/eager-import-guard.ts"]
       },
       {
         "name": "specs-anchors",
         "cmd": "bun",
-        "args": ["run", "packages/cli/scripts/specs-anchor-guard.ts"]
+        "args": ["run", "packages/ops/src/specs-anchor-guard.ts"]
       },
       { "name": "web-check", "cmd": "vp", "args": ["run", "web:check"] },
       { "name": "web-build", "cmd": "vp", "args": ["run", "web:build"] },
@@ -44,8 +44,8 @@
       { "name": "lean-check", "cmd": "vp", "args": ["run", "lean:check"] },
       {
         "name": "kcheck-self-check",
-        "cmd": "bun",
-        "args": ["run", "packages/core/scripts/kcheck-self-check.ts"]
+        "cmd": "vp",
+        "args": ["run", "kcheck:self-check"]
       },
       { "name": "dogfood", "cmd": "vp", "args": ["run", "dogfood"] },
       {

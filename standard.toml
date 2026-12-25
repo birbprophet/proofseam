@@ -1,0 +1,2 @@
+[layout]
+public_docs = ["apps/web/public/", "examples/quickstart/"]

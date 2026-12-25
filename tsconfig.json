@@ -23,11 +23,5 @@
       "@proofseam/cli/*": ["./packages/cli/src/*.ts"]
     }
   },
-  "include": [
-    "vite.config.ts",
-    ".github/scripts/select-shards.ts",
-    "packages/*/src/**/*.ts",
-    "packages/*/test/**/*.ts",
-    "packages/*/scripts/**/*.ts"
-  ]
+  "include": ["vite.config.ts", "packages/*/src/**/*.ts"]
 }

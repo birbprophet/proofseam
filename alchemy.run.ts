@@ -4,7 +4,7 @@ import { localState } from "alchemy/State/LocalState";
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { Config, Effect, Layer, Option } from "effect";
 
-import { site as declared } from "./apps/web/deploy/site.ts";
+import { site as declared } from "./apps/web/src/deploy-site.ts";
 
 const state = Layer.unwrap(
   Effect.gen(function* () {
@@ -38,7 +38,7 @@ export default Alchemy.Stack(
       workersDev: false,
       command: "vp run web:build",
       outdir: "apps/web/dist",
-      main: "./apps/web/worker/index.ts",
+      main: "./apps/web/src/worker.ts",
       assets: {
         runWorkerFirst: [
           "/",

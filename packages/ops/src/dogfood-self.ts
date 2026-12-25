@@ -1,0 +1,723 @@
+import { spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  copyFileSync,
+  cpSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { NodeServices } from "@effect/platform-node";
+import { writeFileAtomic } from "@milkenjoyer/lint/fs-atomic";
+import { runCli } from "@proofseam/cli";
+import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
+import { mintAntiTheaterReceipt } from "@proofseam/core/verifier/anti-theater-mint";
+import * as W from "@proofseam/core/witness";
+import * as Arr from "effect/Array";
+import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Order from "effect/Order";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as Str from "effect/String";
+
+import { loadConfig } from "../../cli/src/cli-check.ts";
+import { DRIVER_CACHE, VerifyStepLimit } from "../../cli/src/cli-shared.ts";
+import { attributeMint, MINT_BINDINGS } from "../../cli/src/mint-binding.ts";
+import * as Lake from "./dogfood-lake.ts";
+import { attributeReceipt, axiomsOf } from "./dogfood-receipt.ts";
+import * as Seal from "./dogfood-seal.ts";
+import * as Statements from "./dogfood-statements.ts";
+import { baseFile, git } from "./merge-base.ts";
+import { enforceLock } from "./workflow-lock.ts";
+import { LOCK_PATH } from "./workflow-observer.ts";
+
+const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
+const PROFILE_ROOTS = [
+  "packages/core/src",
+  "packages/cli/src",
+  "rust/proofseam-core/src",
+  "rust/proofseam-kcheck/src",
+  "rust/proofseam-kcheck-core/src",
+] as const;
+const KERNEL_CLEAN = [
+  "proofseam.anchor",
+  "proofseam.antitheater",
+  "proofseam.arith",
+  "proofseam.binding",
+  "proofseam.bindingcomp",
+  "proofseam.cegis",
+  "proofseam.cligate",
+  "proofseam.compare",
+  "proofseam.controlmatrix",
+  "proofseam.ir",
+  "proofseam.kcheck.arena",
+  "proofseam.kcheck.conformance",
+  "proofseam.kcheck.defeq",
+  "proofseam.kcheck.inductive",
+  "proofseam.kcheck.jsoncodec",
+  "proofseam.kcheck.level",
+  "proofseam.kcheck.policy",
+  "proofseam.kcheck.session",
+  "proofseam.kcheck.subst",
+  "proofseam.kcheck.whnf",
+  "proofseam.kcheck.whnfconformance",
+  "proofseam.merkle",
+  "proofseam.morphism",
+  "proofseam.quorum",
+  "proofseam.quorumkcheck",
+  "proofseam.ratchet",
+  "proofseam.replay",
+  "proofseam.rustemit",
+  "proofseam.scope",
+  "proofseam.sdf",
+  "proofseam.specaudit",
+  "proofseam.strengthening",
+  "proofseam.transcript",
+  "proofseam.tsconformance",
+  "proofseam.vacuitygate",
+  "proofseam.verdictlattice",
+  "proofseam.witnesssound",
+  "proofseam.zygotepool",
+] as const;
+const KERNEL_SLOWEST: ReadonlyArray<string> = [
+  "proofseam.kcheck.session",
+  "proofseam.kcheck.whnfconformance",
+  "proofseam.kcheck.arena",
+  "proofseam.kcheck.jsoncodec",
+] satisfies ReadonlyArray<(typeof KERNEL_CLEAN)[number]>;
+const KERNEL_STEP_LIMIT_MS = 180_000;
+const KERNEL_GAPS: ReadonlyMap<string, string> = new Map();
+
+class DogfoodError extends Schema.TaggedError<
+  DogfoodError,
+  { readonly brand: unique symbol }
+>()("DogfoodError", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Unknown),
+}) {}
+
+const fail = (message: string) => Effect.fail(DogfoodError.make({ message }));
+const ensure = (ok: boolean, message: string) =>
+  ok ? Effect.void : fail(message);
+
+const tempDir = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  Effect.map(
+    fs.makeTempDirectoryScoped({ prefix: "proofseam-dogfood-" }),
+    (dir) => realpathSync(dir)
+  )
+);
+
+const leanModules = (dir: string): Array<string> =>
+  Arr.flatMap(readdirSync(dir, { withFileTypes: true }), (entry) => {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) return leanModules(full);
+    if (!entry.isFile() || !Str.endsWith(".lean")(entry.name)) return [];
+    return [
+      Str.replaceAll(
+        "/",
+        "."
+      )(Str.slice(0, -5)(relative(join(ROOT, "lean"), full))),
+    ];
+  });
+
+const closureBytes = (moduleName: string): number => {
+  const seen = new Set<string>();
+  const visit = (name: string): number => {
+    if (seen.has(name)) return 0;
+    seen.add(name);
+    const source = readFileSync(
+      join(ROOT, "lean", `${Str.replaceAll(".", "/")(name)}.lean`),
+      "utf8"
+    );
+    return Arr.reduce(
+      Arr.fromIterable(Str.matchAll(source, /^import (proofseam\.\S+)$/gmu)),
+      source.length,
+      (total, match) => total + visit(match[1] ?? "")
+    );
+  };
+  return visit(moduleName);
+};
+
+const leanBinaryDigest = () => {
+  const r = spawnSync("lean", ["--print-prefix"], {
+    cwd: join(ROOT, "lean"),
+    encoding: "utf8",
+  });
+  if (r.status !== 0) return undefined;
+  return C.sha256Digest(readFileSync(join(Str.trim(r.stdout), "bin", "lean")));
+};
+
+const ProfileScan = Schema.Struct({
+  diagnostics: Schema.Array(C.OutsideProfileDiagnostic),
+});
+const Receipts = Schema.Array(C.VerificationReceipt);
+
+const cli = (args: ReadonlyArray<string>) =>
+  runCli(args).pipe(
+    Effect.mapError((e) =>
+      DogfoodError.make({
+        message: `proofseam ${Arr.join(args, " ")}: ${e.message}`,
+        cause: e,
+      })
+    )
+  );
+
+const orFail = <A>(result: Result.Result<A, string>) =>
+  Result.isFailure(result)
+    ? fail(result.failure)
+    : Effect.succeed(result.success);
+
+const profileStage = Effect.gen(function* () {
+  const all: Array<C.OutsideProfileDiagnostic> = [];
+  for (const target of PROFILE_ROOTS) {
+    const r = yield* cli(["profile", join(ROOT, target), "--json"]);
+    yield* ensure(r.exitCode === 0, `profile ${target} exited ${r.exitCode}`);
+    const scan = yield* Schema.decodeEffect(Schema.fromJsonString(ProfileScan))(
+      r.output
+    );
+    all.push(...scan.diagnostics);
+  }
+  const unparsed = Arr.filter(all, (d) =>
+    Str.endsWith(".syntax")(d.profileRow)
+  );
+  yield* ensure(
+    unparsed.length === 0,
+    `profile parse failures: ${Arr.join(
+      Arr.map(unparsed, (d) => `${d.file}:${d.line}`),
+      ", "
+    )}`
+  );
+  return Arr.map(all, (d) => ({ ...d, file: relative(ROOT, d.file) }));
+});
+
+const runCommand = ({
+  command,
+  args,
+  cwd,
+}: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd: string;
+}) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(command, [...args], {
+        cwd,
+        extendEnv: true,
+        stdin: "ignore",
+        stderr: "inherit",
+      })
+    );
+    const [stdout, exitCode] = yield* Effect.all(
+      [child.stdout.pipe(Stream.decodeText, Stream.mkString), child.exitCode],
+      { concurrency: 2 }
+    );
+    return { stdout, exitCode: Number(exitCode) };
+  }).pipe(
+    Effect.scoped,
+    Effect.catchTag("PlatformError", (cause) =>
+      Effect.fail(DogfoodError.make({ message: cause.message, cause }))
+    )
+  );
+
+const seamScan = Effect.gen(function* () {
+  const { exitCode, stdout } = yield* runCommand({
+    command: process.execPath,
+    args: [
+      join(ROOT, "packages/cli/src/witness-cli.ts"),
+      "analyze",
+      "--cwd",
+      ROOT,
+    ],
+    cwd: ROOT,
+  });
+  const output = Str.trimEnd(stdout);
+  yield* ensure(exitCode === 0, `seam scan regressed:\n${output}`);
+  yield* ensure(output !== "", "seam scan reported nothing");
+  return output;
+});
+
+const seamStage = Effect.gen(function* () {
+  const loaded = yield* loadConfig(ROOT, undefined).pipe(
+    Effect.mapError((e) => DogfoodError.make({ message: e.message, cause: e }))
+  );
+  if (loaded === undefined) return yield* fail("proofseam.json missing");
+  const baseline = loaded.config.witness?.baseline;
+  if (baseline === undefined)
+    return yield* fail("proofseam.json declares no witness.baseline");
+  const output = yield* seamScan;
+  const manifest = yield* Schema.decodeEffect(
+    Schema.fromJsonString(C.BaselineManifest)
+  )(readFileSync(join(ROOT, baseline), "utf8"));
+  return { mode: loaded.config.mode, manifest, output };
+});
+
+const measureMints = (receipt: C.VerificationReceipt) =>
+  Effect.forEach(
+    Arr.filter(MINT_BINDINGS, (b) => b.moduleName === receipt.moduleName),
+    (binding) =>
+      Effect.gen(function* () {
+        const { moduleName } = binding;
+        const specHash = yield* Schema.decodeEffect(C.Sha256Digest)(
+          receipt.specHash
+        );
+        const [elapsed, result] = yield* mintAntiTheaterReceipt({
+          ...binding,
+          projectDir: join(ROOT, "lean"),
+          specHash,
+          artifactPath: join(ROOT, binding.artifactPath),
+          timeoutMs: 300_000,
+          driverCache: DRIVER_CACHE,
+        }).pipe(
+          Effect.mapError((e) =>
+            DogfoodError.make({
+              message: `${moduleName}: ${e.message}`,
+              cause: e,
+            })
+          ),
+          Effect.timed
+        );
+        process.stderr.write(
+          `dogfood: minted ${moduleName} in ${Duration.toSeconds(elapsed).toFixed(1)}s\n`
+        );
+        return { binding, result };
+      }),
+    { concurrency: 2 }
+  );
+type MeasuredMint = Effect.Success<ReturnType<typeof measureMints>>[number];
+
+const kernelStage = (
+  gitSha: C.GitSha,
+  gitDirty: boolean,
+  lean: C.Sha256Digest | undefined,
+  secret: string
+) =>
+  Effect.gen(function* () {
+    const found = Arr.sort(
+      leanModules(join(ROOT, "lean", "proofseam")),
+      Order.String
+    );
+    const classified = [...KERNEL_CLEAN, ...KERNEL_GAPS.keys()];
+    const drift = [
+      ...Arr.filter(found, (m) => !Arr.contains(classified, m)),
+      ...Arr.filter(classified, (m) => !Arr.contains(found, m)),
+    ];
+    yield* ensure(
+      drift.length === 0,
+      `Lean modules not matching the kernel classification: ${Arr.join(drift, ", ")}`
+    );
+    const verified = yield* Effect.forEach(
+      Arr.sort(
+        KERNEL_CLEAN,
+        Order.combine(
+          Order.mapInput(Order.flip(Order.Boolean), (name: string) =>
+            KERNEL_SLOWEST.includes(name)
+          ),
+          Order.mapInput(Order.flip(Order.Number), closureBytes)
+        )
+      ),
+      (moduleName) =>
+        Effect.gen(function* () {
+          const cliFlags = ["verify", moduleName, "--json"];
+          const [elapsed, r] = yield* cli(cliFlags).pipe(
+            Effect.provideService(VerifyStepLimit, KERNEL_STEP_LIMIT_MS),
+            Effect.timed
+          );
+          process.stderr.write(
+            `dogfood: verified ${moduleName} in ${Duration.toSeconds(elapsed).toFixed(1)}s with exit ${String(r.exitCode)}\n`
+          );
+          yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
+          const decoded = yield* Schema.decodeEffect(
+            Schema.fromJsonString(Receipts)
+          )(r.output);
+          const attributed = attributeReceipt({
+            moduleName,
+            receipts: decoded,
+          });
+          if (Result.isFailure(attributed))
+            return yield* fail(attributed.failure);
+          const receipt = attributed.success;
+          const unitDigest = yield* Schema.decodeEffect(C.Sha256Digest)(
+            receipt.specHash
+          );
+          const derived = Seal.sealDerived({
+            receipt,
+            secret,
+            patch: {
+              provenance: {
+                gitSha,
+                gitDirty,
+                cliFlags,
+                unitDigest,
+                toolBinaryDigests: lean === undefined ? {} : { lean },
+              },
+            },
+          });
+          if (Result.isFailure(derived))
+            return yield* fail(`${moduleName}: ${derived.failure}`);
+          return {
+            receipt: derived.success,
+            mints: yield* measureMints(derived.success),
+          };
+        }),
+      { concurrency: 4 }
+    );
+    const dir = yield* tempDir;
+    const receipts = yield* Seal.roundTripReceipts({
+      receipts: Arr.sortWith(
+        Arr.map(verified, ({ receipt }) => receipt),
+        (r) => r.moduleName,
+        Order.String
+      ),
+      secret,
+      dir,
+    }).pipe(
+      Effect.mapError((message) =>
+        DogfoodError.make({ message, cause: message })
+      )
+    );
+    return { receipts, measured: Arr.flatMap(verified, ({ mints }) => mints) };
+  }).pipe(Effect.scoped);
+
+const measureStatements = (modules: ReadonlyArray<string>) =>
+  Effect.forEach(
+    modules,
+    (moduleName) =>
+      Effect.gen(function* () {
+        const r = yield* cli(["verify", moduleName, "--show", "--json"]);
+        yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
+        return yield* Schema.decodeEffect(
+          Schema.fromJsonString(V.StatementInspectReport)
+        )(r.output);
+      }),
+    { concurrency: 4 }
+  );
+
+const trustedBaseline = Effect.gen(function* () {
+  const raw = yield* orFail(
+    yield* baseFile({ root: ROOT, file: Statements.STATEMENT_BASELINE_PATH })
+  );
+  return raw === undefined
+    ? undefined
+    : yield* orFail(Statements.decodeStatementBaseline(raw));
+});
+
+const statementStage = (
+  head: ReadonlyArray<C.VerificationReceipt>,
+  secret: string
+) =>
+  Effect.gen(function* () {
+    const baseline = yield* orFail(
+      Statements.decodeStatementBaseline(
+        readFileSync(join(ROOT, Statements.STATEMENT_BASELINE_PATH), "utf8")
+      )
+    );
+    const trusted = yield* trustedBaseline;
+    const toolchain = Str.trim(
+      readFileSync(join(ROOT, "lean/lean-toolchain"), "utf8")
+    );
+    const sources = { baseline, trusted, head, toolchain };
+    const measured = Statements.modulesToMeasure(sources);
+    const reports = yield* measureStatements(measured);
+    const pair = yield* orFail(
+      Statements.statementPair({ ...sources, reports, secret })
+    );
+    const dir = yield* tempDir;
+    const file = join(dir, "statements.json");
+    yield* writeFileAtomic(file, JSON.stringify(pair));
+    const gate = yield* cli(["gate", "immutability", file, "--json"]);
+    const verdict = yield* Schema.decodeUnknownEffect(
+      V.StatementImmutabilityVerdict
+    )(gate.gate?.verdict);
+    const theorems = yield* orFail(
+      Statements.judgeStatements({ verdict, head: pair.headReceipt })
+    );
+    yield* ensure(gate.exitCode === 0, "statement gate refused the Lean tree");
+    return {
+      theorems,
+      measured: measured.length,
+      based: trusted !== undefined,
+    };
+  }).pipe(Effect.scoped);
+
+const updateStatements = Effect.gen(function* () {
+  const reports = yield* measureStatements(KERNEL_CLEAN);
+  const baseline = yield* orFail(
+    Statements.nextBaseline({ reports, trusted: yield* trustedBaseline })
+  );
+  yield* writeFileAtomic(
+    join(ROOT, Statements.STATEMENT_BASELINE_PATH),
+    `${JSON.stringify(baseline, null, 2)}\n`
+  );
+});
+
+const prepareLake = (root: string) =>
+  Effect.gen(function* () {
+    yield* orFail(
+      Lake.requirePatterns(
+        readFileSync(join(ROOT, Lake.LAKE_FIXTURE, Lake.PATTERNS_FILE), "utf8")
+      )
+    );
+    for (const variant of Lake.LAKE_VARIANT_NAMES) {
+      const dir = join(root, variant);
+      cpSync(join(ROOT, Lake.LAKE_FIXTURE), dir, { recursive: true });
+      for (const part of ["app", "upstream"])
+        copyFileSync(
+          join(ROOT, "lean/lean-toolchain"),
+          join(dir, part, "lean-toolchain")
+        );
+      const edits: ReadonlyArray<Lake.LakeEdit> = Lake.LAKE_VARIANTS[variant];
+      for (const edit of edits) {
+        const file = join(dir, edit.file);
+        yield* writeFileAtomic(
+          file,
+          yield* orFail(
+            Lake.applyLakeEdit({ ...edit, source: readFileSync(file, "utf8") })
+          )
+        );
+      }
+    }
+    yield* Effect.forEach(
+      ["exact", "swapped"],
+      (variant) =>
+        Effect.flatMap(
+          runCommand({
+            command: "lake",
+            args: ["build", "--wfail"],
+            cwd: join(root, variant, "app"),
+          }),
+          ({ exitCode, stdout }) =>
+            ensure(
+              exitCode === 0,
+              `Lake fixture ${variant} did not build:\n${stdout}`
+            )
+        ),
+      { concurrency: 2, discard: true }
+    );
+  });
+
+const lakeStage = Effect.gen(function* () {
+  const root = yield* tempDir;
+  yield* prepareLake(root);
+  const verify = (
+    variant: string,
+    moduleName: string,
+    flags: ReadonlyArray<string>
+  ) =>
+    cli([
+      "verify",
+      moduleName,
+      "--cwd",
+      join(root, variant),
+      "--project",
+      "app",
+      "--json",
+      ...flags,
+    ]);
+  const external = (variant: string, dep: string) =>
+    verify(variant, "fixture", [
+      "--lean-path",
+      Lake.UPSTREAM_LIB,
+      "--lean-dep",
+      dep,
+    ]);
+  const pin = `upstream=${Lake.UPSTREAM_PIN}`;
+  const baseline = (moduleName: string) =>
+    Effect.gen(function* () {
+      const files = {
+        receipt: join(root, `${moduleName}.receipt.json`),
+        statements: join(root, `${moduleName}.statements.json`),
+      };
+      const [receipt, statements] = yield* Effect.all(
+        [
+          verify("exact", moduleName, []),
+          verify("exact", moduleName, ["--show"]),
+        ],
+        { concurrency: 2 }
+      );
+      yield* ensure(
+        receipt.exitCode === 0 && statements.exitCode === 0,
+        `Lake fixture base ${moduleName}: ${receipt.output}${statements.output}`
+      );
+      const [base] = yield* Schema.decodeEffect(
+        Schema.fromJsonString(Receipts)
+      )(receipt.output);
+      yield* writeFileAtomic(files.receipt, JSON.stringify(base));
+      yield* writeFileAtomic(files.statements, statements.output);
+      return (variant: string) =>
+        verify(variant, moduleName, [
+          "--base-receipt",
+          files.receipt,
+          "--base-statements",
+          files.statements,
+        ]);
+    });
+  const [model, patterns] = yield* Effect.all(
+    [baseline("fixture.model"), baseline("fixture.patterns")],
+    { concurrency: 2 }
+  );
+  const runs = {
+    pinned: external("exact", pin),
+    unpinned: external("exact", "upstream"),
+    swapped: external("swapped", pin),
+    drifted: model("drifted"),
+    extended: model("extended"),
+    weakened: patterns("weakened"),
+    dropped: patterns("dropped"),
+    unbounded: patterns("unbounded"),
+  } as const satisfies Record<Lake.LakeCase, unknown>;
+  yield* Effect.forEach(
+    Lake.LAKE_CASES,
+    (name) =>
+      Effect.flatMap(runs[name], (outcome) =>
+        orFail(Lake.judgeLakeCase({ ...outcome, name }))
+      ),
+    { concurrency: 4, discard: true }
+  );
+}).pipe(Effect.scoped);
+
+const attributeMints =
+  (measured: ReadonlyArray<MeasuredMint>) =>
+  (kernel: ReadonlyArray<C.VerificationReceipt>) =>
+    Effect.forEach(
+      MINT_BINDINGS,
+      (binding) =>
+        Effect.gen(function* () {
+          const { moduleName } = binding;
+          const minted = Arr.findFirst(measured, (m) => m.binding === binding);
+          if (Option.isNone(minted))
+            return yield* fail(
+              `${moduleName}: no kernel receipt to mint against`
+            );
+          const { result } = minted.value;
+          yield* ensure(
+            result.verdict.accepted,
+            `${moduleName}: anti-theater refused ${Arr.join(
+              Arr.map(
+                result.verdict.refusals,
+                (r) => `${r.check} (${r.reason})`
+              ),
+              ", "
+            )}`
+          );
+          const attributed = attributeMint({
+            binding,
+            artifactDigest: C.sha256Digest(
+              readFileSync(join(ROOT, binding.artifactPath))
+            ),
+            kernel,
+            minted: result.minted,
+          });
+          if (Result.isFailure(attributed))
+            return yield* fail(attributed.failure);
+          return {
+            minted: attributed.success,
+            ungated: Arr.filter(result.emitters, (e) => e !== binding.target),
+          };
+        }),
+      { concurrency: 1 }
+    );
+
+const program = Effect.gen(function* () {
+  const gitSha = Schema.decodeUnknownOption(C.GitSha)(
+    git({ root: ROOT, args: ["rev-parse", "HEAD"] })
+  );
+  if (Option.isNone(gitSha)) return yield* fail("git HEAD unavailable");
+  const gitDirty =
+    (git({ root: ROOT, args: ["status", "--porcelain"] }) ?? "") !== "";
+  const lock = yield* enforceLock({
+    root: ROOT,
+    base: yield* orFail(yield* baseFile({ root: ROOT, file: LOCK_PATH })),
+  });
+  const outside = yield* profileStage;
+  const lean = leanBinaryDigest();
+  const secret = Seal.newReceiptKey();
+  const [{ receipts, measured }, seam] = yield* Effect.all(
+    [kernelStage(gitSha.value, gitDirty, lean, secret), seamStage],
+    { concurrency: 2 }
+  );
+  const statements = yield* statementStage(receipts, secret);
+  const mintStage = attributeMints(measured);
+  const mints = yield* Lake.mintThenLake({
+    mint: mintStage(receipts),
+    lake: lakeStage,
+  });
+  yield* ensure(
+    mints.length === MINT_BINDINGS.length && mints.length > 0,
+    "anti-theater mint coverage is incomplete"
+  );
+  const theorems = Arr.reduce(receipts, 0, (n, r) => n + r.theoremCount);
+  const ledger = W.buildAssuranceLedger({
+    status: "assumed",
+    obligations: Arr.map(receipts, (r) => {
+      const axioms = Arr.dedupe(
+        Arr.flatMap(r.claims, (c) => axiomsOf(c.evidence))
+      );
+      return {
+        name: `${r.moduleName} (${String(r.theoremCount)} theorems, receipt ${Str.slice(7, 19)(C.receiptDigest(r))})`,
+        provenance: "kernel-certified" as const,
+        verdict: Arr.isArrayNonEmpty(axioms)
+          ? { kind: "proven-modulo" as const, assumptions: axioms }
+          : { kind: "proven-certified" as const },
+      };
+    }),
+    notApplicable: Arr.map(
+      outside,
+      (d) => `${d.construct} at ${d.file}:${String(d.line)} [${d.profileRow}]`
+    ),
+  });
+  const baselined = Arr.map(
+    seam.manifest.entries,
+    (e) => `\`${e.file}\` (${Arr.join(e.codes, ", ")})`
+  );
+  const markdown = Arr.join(
+    [
+      "### Proofseam Self-Check",
+      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
+      `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
+      `Anti-theater receipts: ${Arr.join(
+        Arr.map(
+          mints,
+          ({ minted: m, ungated }) =>
+            `\`${m.target}\` pinned by \`${m.theorem}\` and live in \`${m.entry} ${String(m.seed)}\` (${String(m.receipt.ratio.mutantsKilled)}/${String(m.receipt.ratio.mutantsTotal)} mutants killed, ${String(ungated.length)} other emitters in the module ungated)`
+        ),
+        "; "
+      )}. The remaining ${String(receipts.length - mints.length)} modules have kernel receipts only.`,
+      `Statement immutability: ${String(statements.theorems)} theorems match \`${Statements.STATEMENT_BASELINE_PATH}\` (${String(statements.measured)} modules re-elaborated). ${statements.based ? "No statement at the merge base is altered or dropped" : "The merge base has no baseline"}. Workflow lock: ${String(lock.checkedInvariants.length)} invariants hold.`,
+      `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`,
+      `Kernel gaps (unverified): ${
+        KERNEL_GAPS.size === 0
+          ? "none"
+          : Arr.join(
+              Arr.map([...KERNEL_GAPS], ([m, why]) => `\`${m}\` ${why}`),
+              "; "
+            )
+      }`,
+      W.renderAssuranceLedger(ledger),
+      "",
+    ],
+    "\n\n"
+  );
+  process.stdout.write(markdown);
+  const summary = yield* Config.option(Config.String("GITHUB_STEP_SUMMARY"));
+  if (Option.isSome(summary) && summary.value !== "")
+    appendFileSync(summary.value, markdown, "utf8");
+});
+
+await Effect.runPromise(
+  (process.argv.includes("--update-statements")
+    ? updateStatements
+    : program
+  ).pipe(Effect.provide(NodeServices.layer))
+);
