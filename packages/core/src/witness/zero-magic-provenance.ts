@@ -7,7 +7,7 @@ import type * as C from "../contract/index.ts";
 export type BindingKind = "trivial" | "magic" | "shadowed-config" | "dynamic";
 export type Provenance = "unset" | "unverified" | "input" | "verified";
 
-export type LoaderRole = "loader" | "factory" | "namespace";
+export type LoaderRole = "loader" | "factory" | "namespace" | "derived";
 
 export interface Binding {
   readonly kind: BindingKind;
@@ -75,6 +75,17 @@ export class ScopeStack {
       }
     }
     this.set(name, binding);
+  }
+
+  depth(): number {
+    return this.frames.length;
+  }
+
+  frameOf(name: string): number {
+    let found = -1;
+    for (const [i, frame] of this.frames.entries())
+      if (frame.has(name)) found = i;
+    return found;
   }
 
   get(name: string): Binding | undefined {
@@ -246,7 +257,8 @@ const isScreaming = (name: string): boolean => /^[A-Z][A-Z0-9_]*$/u.test(name);
 const isUpper = (name: string): boolean => /^[A-Z]/u.test(name);
 
 export interface RustNames {
-  readonly enter: (node: RustNode) => void;
+  readonly enter: (node: RustNode, depth: number) => void;
+  readonly blockFrame: (name: string) => number | undefined;
   readonly leave: () => void;
   readonly resolve: (
     path: ReadonlyArray<string>
@@ -291,6 +303,7 @@ interface Env {
 interface Context extends Env {
   readonly scope: ModuleScope;
   readonly origins: Map<string, Origin>;
+  readonly frames: Map<string, number | undefined>;
 }
 
 interface MemberSource {
@@ -314,17 +327,20 @@ type Origin =
       readonly path: Path;
       readonly globbed?: number | undefined;
     }
-  | { readonly kind: "unknown" }
+  | { readonly kind: "unknown"; readonly named?: boolean }
   | { readonly kind: "exhausted" }
   | { readonly kind: "absent" };
 
 const UNKNOWN: Origin = { kind: "unknown" };
+const NAMED_UNKNOWN: Origin = { kind: "unknown", named: true };
 const ABSENT: Origin = { kind: "absent" };
 const EXHAUSTED: Origin = { kind: "exhausted" };
 const NO_ENV: Env = { self: undefined, generics: new Map() };
+const MIN_CERTAINTY = 2;
 const GLOB_PROBE = "<glob>";
 const MAX_HOPS = 32;
 const MAX_STEPS = 20_000;
+const MAX_FILE_STEPS = 2_000_000;
 
 const isLocalType = (origin: Origin): boolean =>
   origin.kind === "local" || origin.kind === "generic";
@@ -603,6 +619,7 @@ export const collectRustNames = (input: {
     ...env,
     scope,
     origins: new Map(),
+    frames: new Map(),
   });
   const root0 = makeContext(top, NO_ENV);
   const contexts: Array<Context> = [root0];
@@ -612,12 +629,21 @@ export const collectRustNames = (input: {
     budget = { steps: 0, spent: false };
   };
 
+  let fileSteps = 0;
+  const isSpent = (): boolean => {
+    budget.steps += 1;
+    fileSteps += 1;
+    budget.spent ||= budget.steps > MAX_STEPS || fileSteps > MAX_FILE_STEPS;
+    return budget.spent;
+  };
+
   const traitHas = (
     traits: ReadonlyArray<TraitRef>,
     member: string,
     seen: ReadonlySet<string>
   ): boolean =>
     A.some(traits, (ref) => {
+      if (isSpent()) return true;
       if (ref.path === undefined) return false;
       const origin = walk(ref.scope, ref.path, NO_ENV, seen);
       return (
@@ -636,6 +662,7 @@ export const collectRustNames = (input: {
     if (seen.has(key)) return false;
     const next = new Set([...seen, key]);
     return A.some(members, (source) => {
+      if (isSpent()) return true;
       if (!source.names.has(member) && source.traits.length === 0) return false;
       if (source.path === undefined) return false;
       const owner = walk(source.scope, source.path, NO_ENV, next);
@@ -685,7 +712,7 @@ export const collectRustNames = (input: {
 
   const certainty = (origin: Origin): number => {
     if (origin.kind === "absent") return 0;
-    if (origin.kind === "unknown") return 2;
+    if (origin.kind === "unknown") return origin.named === true ? 2.5 : 2;
     if (origin.kind === "exhausted") return 5;
     if (origin.kind !== "path") return 3;
     if (origin.globbed !== undefined) return 1;
@@ -707,7 +734,12 @@ export const collectRustNames = (input: {
       return hasMember(origin.scope, origin.name, head, seen)
         ? { kind: "member" }
         : ABSENT;
-    if (origin.kind !== "path" || !isModuleTrusted(origin.path)) return UNKNOWN;
+    if (origin.kind === "absent") return ABSENT;
+    const isProven =
+      origin.kind === "path" &&
+      origin.globbed === undefined &&
+      isModuleTrusted(origin.path);
+    if (!isProven) return UNKNOWN;
     return path.length === 1 || isUpper(head)
       ? {
           kind: "path",
@@ -719,15 +751,17 @@ export const collectRustNames = (input: {
 
   const isOpaqueMacro = (
     scope: ModuleScope,
-    macro: Path | undefined
+    macro: Path | undefined,
+    seen: ReadonlySet<string>
   ): boolean => {
     const name = macro?.at(-1) ?? "";
     if (!INERT_ITEM_MACROS.has(name) || localMacros.has(name)) return true;
-    const isImported = macro?.length === 1 && scope.imports.has(name);
-    if (macro?.length === 1 && !isImported) return false;
-    return !isModuleTrusted(
-      (isImported ? scope.imports.get(name) : macro) ?? []
-    );
+    const path = macro ?? [];
+    const origin = walk(scope, path, NO_ENV, seen);
+    const isUnclaimed =
+      origin.kind === "absent" ||
+      (origin.kind === "path" && origin.path.length === 1);
+    return !isUnclaimed && !isTrustedOrigin(origin);
   };
 
   const throughGlobs = (
@@ -735,17 +769,24 @@ export const collectRustNames = (input: {
     path: Path,
     seen: ReadonlySet<string>
   ): Origin => {
-    let best: Origin = A.some(scope.macros, (macro) =>
-      isOpaqueMacro(scope, macro)
+    let best: Origin = A.some(
+      scope.macros,
+      (macro) => isSpent() || isOpaqueMacro(scope, macro, seen)
     )
       ? UNKNOWN
       : ABSENT;
     for (const glob of scope.globs) {
+      if (isSpent()) return EXHAUSTED;
       const found = throughGlob(scope, glob, path, seen);
       if (certainty(found) > certainty(best)) best = found;
     }
     return best;
   };
+
+  const settleNamed = (origin: Origin): Origin =>
+    origin.kind === "absent" || origin.kind === "unknown"
+      ? NAMED_UNKNOWN
+      : origin;
 
   const settle = (origin: Origin): Origin =>
     origin.kind === "absent" ? UNKNOWN : origin;
@@ -758,9 +799,8 @@ export const collectRustNames = (input: {
   ): Origin => {
     const [head, ...rest] = path;
     if (head === undefined) return { kind: "module", scope };
-    budget.steps += 1;
-    budget.spent ||= visited.size >= MAX_HOPS || budget.steps > MAX_STEPS;
-    if (budget.spent) return EXHAUSTED;
+    budget.spent ||= visited.size >= MAX_HOPS;
+    if (isSpent()) return EXHAUSTED;
     const key = `${scope.id} ${String(env === undefined)} ${A.join(path, "::")}`;
     if (visited.has(key)) return ABSENT;
     const seen = new Set([...visited, key]);
@@ -795,12 +835,15 @@ export const collectRustNames = (input: {
     const child = scope.children.get(head);
     if (scope.imports.has(head)) {
       const target = scope.imports.get(head);
-      if (target === undefined || scope.declared.has(head)) return UNKNOWN;
+      if (target === undefined || scope.declared.has(head))
+        return NAMED_UNKNOWN;
       if (target[0] !== head)
-        return settle(extend(walk(scope, target, NO_ENV, seen), rest, seen));
+        return settleNamed(
+          extend(walk(scope, target, NO_ENV, seen), rest, seen)
+        );
       if (child === undefined)
         return { kind: "path", path: [...target, ...rest] };
-      return settle(
+      return settleNamed(
         walk(child, [...target.slice(1), ...rest], undefined, seen)
       );
     }
@@ -880,12 +923,38 @@ export const collectRustNames = (input: {
   const isStandard = (origin: Origin): boolean =>
     origin.kind === "path" && RUST_STANDARD.has(origin.path[0] ?? "");
 
-  const isPrelude = (name: string): boolean =>
-    RUST_PRELUDE.has(name) &&
-    (isBare([name]) || originOf([name]).kind === "unknown");
+  const isPrelude = (name: string): boolean => {
+    if (!RUST_PRELUDE.has(name)) return false;
+    const origin = originOf([name]);
+    return (
+      isBare([name]) || (origin.kind === "unknown" && origin.named !== true)
+    );
+  };
 
-  const hasUntrustedGlob = (): boolean =>
-    originOf([GLOB_PROBE]).kind === "unknown";
+  const blockFrames = new Map<ModuleScope, number>();
+  const blockFrame = (name: string): number | undefined => {
+    const { scope: inner, frames } = context();
+    if (frames.has(name)) return frames.get(name);
+    startBudget();
+    let scope = inner;
+    let frame: number | undefined;
+    while (frame === undefined && scope.outer !== undefined) {
+      const isNamed = scope.imports.has(name) || scope.declared.has(name);
+      if (
+        isNamed ||
+        certainty(throughGlobs(scope, [name], new Set())) >= MIN_CERTAINTY
+      )
+        frame = blockFrames.get(scope);
+      scope = scope.outer;
+    }
+    frames.set(name, frame);
+    return frame;
+  };
+
+  const hasUntrustedGlob = (): boolean => {
+    const { kind } = originOf([GLOB_PROBE]);
+    return kind === "unknown" || kind === "exhausted";
+  };
 
   const isUngoverned = (path: Path): boolean => {
     const origin = originOf(path);
@@ -898,11 +967,14 @@ export const collectRustNames = (input: {
   };
 
   return {
-    enter: (node) => {
+    blockFrame,
+    enter: (node, depth) => {
       const current = context();
       const { scope } = current;
       if (node.type === "block") {
-        contexts.push(makeContext(blocks.get(node.id) ?? scope, current));
+        const block = blocks.get(node.id) ?? scope;
+        blockFrames.set(block, depth);
+        contexts.push(makeContext(block, current));
         return;
       }
       const name = nameOf(node) ?? "";

@@ -509,16 +509,16 @@ const tsPatternKey = (prop: AstNode): string | undefined =>
 
 const loaderNameRole = (name: string | undefined): LoaderRole | undefined => {
   if (name === "createRequire") return "factory";
-  return name === "require" ? "loader" : undefined;
+  return name === "require" || name === "_load" ? "loader" : undefined;
 };
 
 const loaderMemberRole = (
   owner: LoaderRole | undefined,
   key: string | undefined
 ): LoaderRole | undefined =>
-  owner === "namespace" && NODE_MODULE_SELF.has(key ?? "")
+  owner !== undefined && NODE_MODULE_SELF.has(key ?? "")
     ? "namespace"
-    : loaderNameRole(key);
+    : (loaderNameRole(key) ?? (owner === undefined ? undefined : "derived"));
 
 const loaderModuleRole = (specifier: unknown): LoaderRole | undefined => {
   const name = tsStaticString(specifier);
@@ -815,6 +815,7 @@ const analyzeTsSource = (input: {
     const method = tsPropertyName(callee);
     if (method === "getBuiltinModule") return "namespace";
     const inner = isRec(callee) ? loaderRole(callee["object"]) : undefined;
+    if (method === "bind") return inner;
     const isForwarded = method === "call" || method === "apply";
     return loaderRole(callee) === "factory" ||
       (isForwarded && inner === "factory")
@@ -1291,10 +1292,9 @@ const analyzeTsSource = (input: {
           kind: "dynamic",
           prov,
           external: true,
-          role:
-            isNodeModule && NODE_MODULE_SELF.has(imported ?? "default")
-              ? "namespace"
-              : undefined,
+          role: isNodeModule
+            ? loaderMemberRole("namespace", imported ?? "default")
+            : undefined,
           path:
             spec["type"] === "ImportNamespaceSpecifier"
               ? []
@@ -2327,10 +2327,16 @@ const analyzeRustSource = (input: {
     const emitted = new Set<string>();
     const scopes = new ScopeStack();
     const names = collectRustNames({ root, policy });
+    const valueOf = (name: string): Binding | undefined => {
+      const frame = names.blockFrame(name);
+      return frame !== undefined && frame > scopes.frameOf(name)
+        ? undefined
+        : scopes.get(name);
+    };
     const mutated = rustMutatedNames(root);
 
     const nameProvenance = (name: string): Provenance => {
-      const binding = scopes.get(name);
+      const binding = valueOf(name);
       if (binding === undefined) {
         if (names.isTrusted([name])) return "verified";
         return names.isImported(name) ||
@@ -2364,7 +2370,7 @@ const analyzeRustSource = (input: {
         return meetAll(A.map(args, provenanceOf));
       if (first === "Self") return "input";
       if (segments.length === 1) {
-        const local = scopes.get(first);
+        const local = valueOf(first);
         if (local !== undefined) return meetProvenance(["input", local.prov]);
       }
       if (names.isLocal(segments)) return "input";
@@ -2538,7 +2544,7 @@ const analyzeRustSource = (input: {
     };
 
     const isUnboundRustItem = (name: string): boolean =>
-      scopes.get(name)?.item ?? scopes.get(name) === undefined;
+      valueOf(name)?.item ?? valueOf(name) === undefined;
 
     const isExternalRustPath = (node: RustNode): boolean => {
       const segments = rustPathSegments(node);
@@ -2578,7 +2584,7 @@ const analyzeRustSource = (input: {
       const segments = rustPathSegments(node) ?? [];
       const direct = segments.length === 1 || segments[0] === "Self";
       const name = (direct ? segments.at(-1) : segments.at(-2)) ?? "";
-      const kind = scopes.kind(name);
+      const kind = valueOf(name)?.kind;
       if (
         node.parent?.type === "type_arguments" &&
         kind !== "magic" &&
@@ -2855,7 +2861,7 @@ const analyzeRustSource = (input: {
       }
       if (node.type === "identifier") {
         const name = unrawRust(node.text);
-        const b = scopes.kind(name);
+        const b = valueOf(name)?.kind;
         if (b === "trivial") return { kind: "trivial", identity: "1" };
         if (b === "shadowed-config")
           return { kind: "magic", code: "untrusted-config-source" };
@@ -2869,13 +2875,13 @@ const analyzeRustSource = (input: {
         const name = nameNode !== null ? unrawRust(nameNode.text) : "";
         const pathText = pathNode?.text ?? "";
         if (pathText === "Self" || pathText === "self") {
-          const b = scopes.kind(name);
+          const b = valueOf(name)?.kind;
           if (b === "shadowed-config")
             return { kind: "magic", code: "untrusted-config-source" };
           if (b === "magic")
             return { kind: "magic", code: "aliased-magic-constant" };
         }
-        const bPath = scopes.kind(unrawRust(pathText));
+        const bPath = valueOf(unrawRust(pathText))?.kind;
         if (bPath === "shadowed-config")
           return { kind: "magic", code: "untrusted-config-source" };
         if (bPath === "magic")
@@ -2885,7 +2891,7 @@ const analyzeRustSource = (input: {
       if (node.type === "field_expression") {
         const rootName = rustRootIdent(node.childForFieldName("value"));
         if (rootName !== undefined) {
-          const b = scopes.kind(rootName);
+          const b = valueOf(rootName)?.kind;
           if (b === "shadowed-config")
             return { kind: "magic", code: "untrusted-config-source" };
           if (b === "magic")
@@ -3019,7 +3025,7 @@ const analyzeRustSource = (input: {
         inspectRustSyntax(node, ctxName);
         return;
       }
-      names.enter(node);
+      names.enter(node, scopes.depth());
       inspectRustSyntax(node, ctxName);
       names.leave();
     };
@@ -3468,7 +3474,7 @@ const analyzeRustSource = (input: {
         const fieldNode = node.childForFieldName("field");
         const rootName = rustRootIdent(valueNode);
         if (rootName !== undefined) {
-          const b = scopes.kind(rootName);
+          const b = valueOf(rootName)?.kind;
           if (b === "shadowed-config") {
             emit(
               node,
@@ -3502,15 +3508,15 @@ const analyzeRustSource = (input: {
         inspectRustType(pathNode, ctxName, true);
         if (
           !isRustCallee(node) &&
-          scopes.kind(pathText) !== "magic" &&
-          scopes.kind(pathText) !== "shadowed-config" &&
+          valueOf(pathText)?.kind !== "magic" &&
+          valueOf(pathText)?.kind !== "shadowed-config" &&
           isExternalRustPath(node)
         ) {
           emitExternalRust(node, ctxName);
           return;
         }
         if (pathText === "Self" || pathText === "self") {
-          const b = scopes.kind(name);
+          const b = valueOf(name)?.kind;
           if (b === "shadowed-config") {
             emit(
               node,
@@ -3530,7 +3536,7 @@ const analyzeRustSource = (input: {
             return;
           }
         }
-        const bPath = scopes.kind(unrawRust(pathText));
+        const bPath = valueOf(unrawRust(pathText))?.kind;
         if (bPath === "shadowed-config") {
           emit(
             node,
@@ -3554,7 +3560,7 @@ const analyzeRustSource = (input: {
 
       if (node.type === "identifier") {
         const name = unrawRust(node.text);
-        const b = scopes.kind(name);
+        const b = valueOf(name)?.kind;
         if (b === "shadowed-config") {
           emit(
             node,
@@ -3572,7 +3578,7 @@ const analyzeRustSource = (input: {
         } else if (
           isUnverifiedRoot(name) &&
           (node.parent?.type !== "token_tree" ||
-            ((scopes.get(name) !== undefined || names.isImported(name)) &&
+            ((valueOf(name) !== undefined || names.isImported(name)) &&
               node.previousSibling?.text !== "." &&
               node.previousSibling?.text !== "::"))
         ) {

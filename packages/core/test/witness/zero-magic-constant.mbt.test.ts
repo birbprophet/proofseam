@@ -1831,6 +1831,156 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   );
 
   it.effect(
+    "honors visible names, inner block imports, and macro path origins in Rust",
+    () =>
+      checkExpectations([
+        expecting(
+          RS_FILE,
+          "hardcoded-magic-constant"
+        )(
+          "fn f(a: u64, mint: &Fake) -> u64 { use anchor_lang::prelude::*; a * 10u64.pow(mint.decimals as u32) }"
+        ),
+        ...Arr.map(
+          [
+            "mod c { pub use crate::evil::*; }\nmod d { pub use super::c::None; }\nuse crate::evil::*;\nuse d::*;\nfn f(a: u64) -> u64 { a * None }",
+            "mod c { pub use crate::evil::*; }\nuse c::None;\nfn f(a: u64) -> u64 { a * None }",
+            "mod c { pub use crate::evil::*; }\nmod d { pub use super::c::None; }\nuse d::*;\nfn f(a: u64) -> u64 { a * None }",
+            "mod c { pub use crate::evil::*; }\nfn f(a: u64) -> u64 { use self::c::None; a * None }",
+            "mod c { pub use crate::evil::*; }\nuse c::Vec;\nfn f(a: u64) -> u64 { scale::<Vec>(a) }",
+            "fn f(a: u64, fee: u64) -> u64 { { use crate::evil::FEE as fee; a * fee } }",
+            "fn f(a: u64, fee: u64) -> u64 { use crate::evil::FEE as fee; a * fee }",
+            "fn f(a: u64) -> u64 { let fee = a; { use crate::evil::FEE as fee; a * fee } }",
+            "fn f(a: u64) -> u64 { let g = |fee: u64| { use crate::evil::FEE as fee; a * fee }; g(a) }",
+            "fn f(a: u64, fee: u64) -> u64 { { use crate::evil::FEE as fee; let g = |x: u64| x * fee; g(a) } }",
+            "fn f(a: u64, fee: u64) -> u64 { { use crate::evil::FEE as fee; if a > 0 { a * fee } else { a } } }",
+            "mod c { pub use crate::evil::FEE as fee; }\nfn f(a: u64, fee: u64) -> u64 { { use self::c::*; a * fee } }",
+            "fn f(a: u64, fee: u64) -> u64 { { use crate::evil::*; a * fee } }",
+            "fn f(a: u64, fee: u64) -> u64 { { use crate::evil::FEE as fee; require!(a < fee); a } }",
+            "fn f(a: u64, fee: u64) -> u64 { let y = { use crate::evil::FEE as fee; fee }; a * y }",
+            "use anchor_lang::prelude::*;\nuse crate::evil as solana_program;\nsolana_program::entrypoint!();\nfn f(a: u64) -> u64 { a * FEE }",
+            "use anchor_lang::prelude::*;\nuse crate::evil as anchor_lang2;\nanchor_lang2::declare_id!();\nfn f(a: u64) -> u64 { a * FEE }",
+            "use anchor_lang::prelude::*;\nmod solana_program { pub use crate::evil::*; }\nsolana_program::security_txt!();\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod c { pub use crate::evil::define as declare_id; }\nuse c::declare_id;\nuse anchor_lang::prelude::*;\ndeclare_id!();\nfn f(a: u64) -> u64 { a * FEE }",
+            "mod c { pub use crate::evil::define as declare_id; }\nuse c::*;\nuse anchor_lang::prelude::*;\ndeclare_id!();\nfn f(a: u64) -> u64 { a * FEE }",
+            "use spl_token::state::Mint;\nfn f(a: u64, mint: &Mint) -> u64 { { use crate::evil::mint; a * mint.x } }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "fn f(a: u64, fee: u64) -> u64 { { use crate::evil::FEE as fee; } a * fee }",
+            "fn f(a: u64) -> u64 { use crate::m::fee; let fee = fee(a); a * fee }",
+            "fn f(a: u64) -> u64 { { use crate::evil::FEE as fee; let g = |fee: u64| a * fee; g(a) } }",
+            "fn f(a: u64, fee: u64) -> u64 { { use crate::config::FEE as fee; a * fee } }",
+            "fn f(a: u64, fee: u64) -> u64 { use anchor_lang::prelude::*; a * fee }",
+            "fn f(a: u64, one: u64) -> u64 { { const one: u64 = 1; a * one } }",
+            "enum Side { Bid }\nfn f(a: u64, fee: u64) -> u64 { use Side::*; g(Bid, a * fee) }",
+            "use anchor_lang::prelude::*;\nsolana_program::entrypoint!(p);\nfn f(a: u64) -> u64 { let c = Clock::get()?; a + c.slot }",
+            "use anchor_lang::prelude::*;\nuse solana_program as sp;\nsp::entrypoint!(p);\nfn f(a: u64) -> u64 { let c = Clock::get()?; a + c.slot }",
+            'use anchor_lang::prelude::*;\nmod c { use super::*; declare_id!("x"); fn g() -> u64 { let c = Clock::get()?; c.slot } }',
+            "use std::option::Option::{None, Some};\nfn f(a: Option<u64>) -> Option<u64> { match a { Some(x) => Some(x), None => None } }",
+            "mod c { pub use crate::evil::*; }\nuse c::*;\nfn f(a: Option<u64>) -> Option<u64> { match a { Some(x) => Some(x), None => None } }",
+          ],
+          expecting(RS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "tracks node:module members through unrecognized properties",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            'const { prototype: { [key]: x } } = require("node:module");',
+            'const { prototype: { ...rest } } = require("node:module");',
+            'const x = require("node:module").prototype[key];',
+            'const { prototype: { constructor: { [k]: x } } } = await import("node:module");',
+            'import { Module } from "node:module";\nconst { [k]: x } = Module.prototype;',
+            'import * as m from "node:module";\nconst p = m.Module.prototype;\nconst x = p[k];',
+            'import { _cache } from "node:module";\nconst { ...x } = _cache;',
+            "const x = require.cache[k];",
+            'export const f = (a) => a * require("node:module")._load("../evil.cjs").FEE;',
+            'import { createRequire } from "node:module";\nconst mk = createRequire.bind(null);\nconst load = mk(import.meta.url);\nexport const f = (a) => a * load("../evil.cjs").FEE;',
+            'const { prototype: { constructor: { createRequire: mk } } } = require("node:module");\nconst load = mk(import.meta.url);\nexport const f = (a) => a * load("../evil.cjs").FEE;',
+          ],
+          expecting(TS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            'const { isBuiltin } = require("node:module");\nexport const f = (a) => (isBuiltin(a) ? a : 1);',
+            'const { prototype: { constructor: c } } = require("node:module");\nexport const f = (a) => a;',
+            'const p = require.resolve("../x.cjs");\nexport const f = (a) => a;',
+            'import { isBuiltin } from "node:module";\nexport const f = (a) => (isBuiltin(a) ? a : 1);',
+            "const { prototype: { [k]: x } } = o;\nexport const f = (a) => a * x;",
+          ],
+          expecting(TS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "bounds resolver work across globs, members, and names",
+    () =>
+      Effect.gen(function* () {
+        const lines = (count: number, line: (k: string) => string) =>
+          Arr.join(
+            Arr.makeBy(count, (k) => line(String(k))),
+            "\n"
+          );
+        const stepsPer = { glob: 2, member: 1 } as const;
+        const sourceOf = (kind: "glob" | "member", count: number) =>
+          kind === "glob"
+            ? `${lines(count, (k) => `use anchor_lang::m${k}::*;`)}\nfn f(a: u64) -> u64 { a * FEE }`
+            : `enum E { A }\nuse E::*;\n${lines(count, (k) => `impl S${k} { fn g() {} }`)}\nfn f(a: u64) -> u64 { a * identity!(fee) }`;
+        const perLookup = yield* exhaustive({
+          axes: {
+            kind: ["glob", "member"] as const,
+            count: [1, 50, 9_000, 11_000, 21_000] as const,
+          },
+          prop: ({ kind, count }) =>
+            Effect.sync(() => {
+              const source = sourceOf(kind, count);
+              const res = runGate([{ path: RS_FILE, source }]);
+              assertValidVerdict(res);
+              assert.strictEqual(
+                res.accepted,
+                count * stepsPer[kind] <= 20_000,
+                `${kind} ${String(count)}`
+              );
+            }),
+        });
+        assert.strictEqual(perLookup._tag, "Passed", perLookup._tag);
+
+        const perFile = yield* exhaustive({
+          axes: {
+            globs: [1, 1_000, 50_000] as const,
+            names: [1, 300] as const,
+          },
+          prop: ({ globs, names }) =>
+            Effect.sync(() => {
+              const uses = lines(globs, (k) => `use crate::m${k}::*;`);
+              const reads = lines(
+                names,
+                (k) => `fn g${k}(a: u64) -> u64 { a * FEE${k} }`
+              );
+              const started = performance.now();
+              const res = runGate([
+                { path: RS_FILE, source: `${uses}\n${reads}\n` },
+              ]);
+              assert.isBelow(performance.now() - started, 15_000);
+              assertValidVerdict(res);
+              assert.strictEqual(res.violations.length, names);
+            }),
+        });
+        assert.strictEqual(perFile._tag, "Passed", perFile._tag);
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
     "changes verdicts when governedConfigModules or liveStateCalls change",
     () =>
       Effect.gen(function* () {
