@@ -47,6 +47,7 @@ import {
   stageArgs,
   type StagedExec,
   type StagedExecError,
+  type StagedIdentity,
   stageInput,
   type StagePlan,
   splitAliased,
@@ -302,6 +303,7 @@ const STAGE_LIMIT_MS = 30_000;
 const SETUP_LIMIT_MS = STAGE_LIMIT_MS / 3;
 const CROWD_LIMIT = 256;
 const HOST_ALIAS = "/.proofseam-host";
+const BOUND_DIR = "/.proofseam-bound";
 const SYSTEM_ROOTS = ["/usr", "/lib", "/lib64", "/bin", "/sbin"];
 const bindHost = (path: string) => (path === "/dev" ? "--dev-bind" : "--bind");
 
@@ -331,9 +333,14 @@ const readCommand = (
         known === undefined ? resolveStagedExec(path) : readStagedExec(known)
       );
 
+interface StagePin {
+  readonly path: string;
+  readonly identity: StagedIdentity;
+}
 interface StageRequest {
   readonly input: ProcInput;
   readonly env: NodeJS.ProcessEnv;
+  readonly pin?: StagePin | undefined;
 }
 export const stagePlan = ({
   input,
@@ -375,6 +382,8 @@ export const stagePlan = ({
       ...(inTmp ? ["--perms", "1777", "--tmpfs", "/tmp"] : []),
       ...(sealed === undefined ? [] : ["--tmpfs", sealed]),
       ...A.flatten(kept),
+      "--dir",
+      BOUND_DIR,
       ...(system ? [bindHost(top), top, top] : []),
     ],
     links,
@@ -388,9 +397,11 @@ export const stagePlan = ({
     run: [target, ...input.args],
   };
 };
-export const stageProc = ({ input, env }: StageRequest) => {
-  const path = locateCommand(input, env);
-  return R.flatMap(readCommand(input, path), ({ path: target, bytes }) =>
+export const stageProc = ({ input, env, pin }: StageRequest) => {
+  const path = pin?.path ?? locateCommand(input, env);
+  const exec =
+    pin === undefined ? readCommand(input, path) : readStagedExec(pin.identity);
+  return R.flatMap(exec, ({ path: target, sha256, bytes }) =>
     R.map(
       packStage({
         plan: stagePlan({ input, env, path, target }),
@@ -398,7 +409,11 @@ export const stageProc = ({ input, env }: StageRequest) => {
         argsFd: ARGS_FD,
         infoFd: INFO_FD,
       }),
-      (packed) => ({ ...packed, bytes })
+      (packed) => ({
+        ...packed,
+        bytes,
+        pin: { path, identity: { path: target, sha256 } },
+      })
     )
   );
 };
@@ -406,6 +421,27 @@ export const stageProc = ({ input, env }: StageRequest) => {
 const ChildInfo = S.fromJsonString(
   S.Struct({ "child-pid": S.Int.check(S.isGreaterThanOrEqualTo(1)) })
 );
+const ExitInfo = S.fromJsonString(
+  S.Struct({
+    "exit-code": S.Int.check(S.isBetween({ minimum: 0, maximum: 255 })),
+  })
+);
+type BwrapStatus =
+  | "silent"
+  | "forked"
+  | "malformed"
+  | { readonly code: number };
+export const readStatus = (text: string): BwrapStatus => {
+  if (text === "") return "silent";
+  const [child, exit, ...rest] = Str.split("\n")(text);
+  if (exit === undefined || R.isFailure(S.decodeResult(ChildInfo)(child)))
+    return "malformed";
+  if (exit === "" && rest.length === 0) return "forked";
+  const code = S.decodeResult(ExitInfo)(exit);
+  return R.isSuccess(code) && rest.length === 1 && rest[0] === ""
+    ? { code: code.success["exit-code"] }
+    : "malformed";
+};
 const fillError = (cmd: string) => (cause: unknown) =>
   ProcExecError.make({
     message: `Command failed to spawn: ${cmd}: cannot fill its staged view: ${errMsg(cause)}`,
@@ -421,18 +457,24 @@ export const fillView = (i: {
   readonly h: ChildProcessSpawner.ChildProcessHandle;
   readonly links: StagePlan["links"];
   readonly limitMs?: number;
+  readonly forked?: E.Effect<string>;
 }) =>
   E.gen(function* () {
-    const info = yield* i.h
-      .getOutputFd(INFO_FD)
-      .pipe(Stream.decodeText(), Stream.mkString);
+    const info = yield* (
+      i.forked ??
+      i.h.getOutputFd(INFO_FD).pipe(Stream.decodeText(), Stream.mkString)
+    );
     if (info === "") return yield* E.fail(LOST_VIEW.unreported);
     const { "child-pid": pid } = yield* S.decodeEffect(ChildInfo)(info);
     const view = `/proc/${String(pid)}/root/newroot`;
     const state = E.gen(function* () {
       if (
         R.getOrElse(
-          R.try(() => isFillable(view)),
+          R.try(() =>
+            i.forked === undefined
+              ? isFillable(view)
+              : lst(`${view}${BOUND_DIR}`)?.isDirectory() === true
+          ),
           () => false
         )
       )
@@ -446,6 +488,7 @@ export const fillView = (i: {
       })
     );
     if (reached !== "held") return yield* E.fail(LOST_VIEW.gone);
+    if (i.forked !== undefined) return;
     yield* E.acquireUseRelease(
       E.try(() => fs.openSync(view, OPEN_FLAGS)),
       (fd) =>
@@ -478,7 +521,10 @@ export const relaunchUnstarted = <A, R>(
     )
   );
 
-const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
+const spawnProc = (
+  i: ProcInput,
+  run: { readonly staged: Def.Deferred<void>; pin?: StagePin }
+) =>
   E.gen(function* () {
     const env = procEnv(i.envMode, i.env);
     const mapErr = E.mapError((e: PE.PlatformError) =>
@@ -489,7 +535,7 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
     );
     const call =
       process.platform === "linux"
-        ? yield* E.fromResult(stageProc({ input: i, env })).pipe(
+        ? yield* E.fromResult(stageProc({ input: i, env, pin: run.pin })).pipe(
             E.mapError((e) =>
               ProcExecError.make({
                 message: `Command failed to spawn: ${i.cmd}: ${e.message}`,
@@ -498,7 +544,8 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
             )
           )
         : undefined;
-    const ready = Def.succeed(staged, undefined);
+    if (call !== undefined) run.pin = call.pin;
+    const ready = Def.succeed(run.staged, undefined);
     if (call === undefined) yield* ready;
     const sp = yield* ChildProcessSpawner.ChildProcessSpawner;
     const stdin =
@@ -513,7 +560,6 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
     const input = call === undefined ? undefined : stageInput(call.bytes);
     const links = call?.links ?? [];
     const filled = Def.makeUnsafe<void>();
-    if (links.length === 0) yield* Def.succeed(filled, undefined);
     const cmd = ChildProcess.make(file, [...args], {
       cwd: i.cwd,
       env,
@@ -546,35 +592,60 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
     });
     const h = yield* sp.spawn(cmd).pipe(mapErr);
     const printed = Def.makeUnsafe<string>();
+    const forked = Def.makeUnsafe<string>();
+    const reported = Def.makeUnsafe<string>();
     const fill =
-      links.length === 0
+      call === undefined
         ? E.void
-        : fillView({ cmd: i.cmd, h, links }).pipe(
+        : fillView({
+            cmd: i.cmd,
+            h,
+            links,
+            ...(links.length === 0 ? { forked: Def.await(forked) } : {}),
+          }).pipe(
             E.andThen(Def.succeed(filled, undefined)),
             E.catch((e) =>
-              Def.await(printed).pipe(
-                E.timeoutOption(DIAGNOSTIC_LIMIT_MS),
-                E.flatMap((text) =>
-                  E.fail(
-                    (e.cause === LOST_VIEW.gone
-                      ? UnstartedError
-                      : ProcExecError
-                    ).make({
-                      message: `${e.message}: ${Str.trim(Option.getOrElse(text, () => ""))}`,
-                      cause: e,
-                    })
-                  )
-                )
-              )
+              E.gen(function* () {
+                const settled = (d: Def.Deferred<string>) =>
+                  Def.await(d).pipe(E.timeoutOption(DIAGNOSTIC_LIMIT_MS));
+                const text = yield* settled(printed);
+                const seen = yield* settled(reported).pipe(
+                  E.map(Option.map(readStatus))
+                );
+                const exited =
+                  e.cause === LOST_VIEW.gone ||
+                  e.cause === LOST_VIEW.unreported;
+                const unstarted =
+                  exited &&
+                  Option.isSome(seen) &&
+                  (seen.value === "silent" || seen.value === "forked");
+                return yield* (unstarted ? UnstartedError : ProcExecError).make(
+                  {
+                    message: `${e.message}: ${Str.trim(Option.getOrElse(text, () => ""))}`,
+                    cause: e,
+                  }
+                );
+              })
             )
           );
     const report =
       call === undefined
-        ? E.undefined
-        : h
-            .getOutputFd(STATUS_FD)
-            .pipe(Stream.decodeText(), Stream.mkString, mapErr);
-    const [stdout, stderr, status, reported] = yield* E.all(
+        ? E.void
+        : E.suspend(() => {
+            let text = "";
+            return h.getOutputFd(STATUS_FD).pipe(
+              Stream.decodeText(),
+              Stream.runForEach((part) => {
+                text += part;
+                const [head, rest] = Str.split("\n")(text);
+                return rest === undefined ? E.void : Def.succeed(forked, head);
+              }),
+              mapErr,
+              E.andThen(E.suspend(() => Def.succeed(forked, text))),
+              E.andThen(E.suspend(() => Def.succeed(reported, text)))
+            );
+          });
+    const [stdout, stderr, status] = yield* E.all(
       [
         readStream(h.stdout, "stdout", i.cmd),
         readStream(h.stderr, "stderr", i.cmd).pipe(
@@ -590,19 +661,18 @@ const spawnProc = (i: ProcInput, staged: Def.Deferred<void>) =>
       return yield* ProcExecError.make({
         message: `Command terminated by signal ${status.signal}: ${i.cmd}`,
       });
-    if (reported !== undefined && !Str.includes('"exit-code"')(reported))
-      return yield* UnstartedError.make({
-        message: `Command failed to spawn: ${i.cmd}: bwrap did not start it: ${Str.trim(stderr)}`,
-      });
-    return { code: Number(status.code), stdout, stderr };
+    const code = Number(status.code);
+    if (call !== undefined) {
+      const seen = yield* E.map(Def.await(reported), readStatus);
+      if (typeof seen === "string" || seen.code !== code)
+        return yield* ProcExecError.make({
+          message: `Command failed to spawn: ${i.cmd}: bwrap did not confirm its exit: ${Str.trim(stderr)}`,
+        });
+    }
+    return { code, stdout, stderr };
   }).pipe(E.scoped);
 
-export const runProcAsync = (
-  i: ProcInput
-): E.Effect<
-  { readonly code: number; readonly stdout: string; readonly stderr: string },
-  ProcExecError
-> =>
+export const launchProc = (i: ProcInput) =>
   E.suspend(() => {
     const ms = i.timeoutMs ?? 90_000;
     const staged = Def.makeUnsafe<void>();
@@ -617,11 +687,19 @@ export const runProcAsync = (
         )
       )
     );
-    return E.raceFirst(relaunchUnstarted(spawnProc(i, staged)), expired).pipe(
-      E.provideContext(SPAWN_CTX),
-      E.provideService(Clock.Clock, LIVE_CLOCK)
-    );
+    return E.raceFirst(relaunchUnstarted(spawnProc(i, { staged })), expired);
   });
+
+export const runProcAsync = (
+  i: ProcInput
+): E.Effect<
+  { readonly code: number; readonly stdout: string; readonly stderr: string },
+  ProcExecError
+> =>
+  launchProc(i).pipe(
+    E.provideContext(SPAWN_CTX),
+    E.provideService(Clock.Clock, LIVE_CLOCK)
+  );
 
 export const runProcSafe = (i: ProcInput): E.Effect<ProcResult> =>
   runProcAsync(i).pipe(
