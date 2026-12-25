@@ -7,12 +7,6 @@ use crate::json::{Decimal, application, binder};
 
 const BINDER: u32 = 1 << 31;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Pair {
-    left: u32,
-    right: u32,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Run {
     pub first: usize,
@@ -31,18 +25,18 @@ pub struct Block {
     pub seq: usize,
     pub bytes: Vec<u8>,
     pub pieces: Vec<Piece>,
-    pub nodes: Vec<Pair>,
+    pub nodes: Vec<[u32; 2]>,
     pub fault: Option<io::Error>,
 }
 
 pub struct Decoded<'a> {
-    pub nodes: std::slice::Iter<'a, Pair>,
+    pub nodes: std::slice::Iter<'a, [u32; 2]>,
 }
 
 impl Records for Decoded<'_> {
     #[inline]
     fn application(&mut self, _: usize) -> Option<(u32, u32)> {
-        let &[Pair { left, right }, ..] = self.nodes.as_slice() else {
+        let &[[left, right], ..] = self.nodes.as_slice() else {
             return None;
         };
         if left & BINDER != 0 {
@@ -54,12 +48,18 @@ impl Records for Decoded<'_> {
 
     #[inline]
     fn binding(&mut self, _: usize) -> Option<Binding> {
-        let &Pair { left, right } = self.nodes.next()?;
+        let &[left, right] = self.nodes.next()?;
         Some(Binding {
             is_forall: right & BINDER != 0,
             ty: left & !BINDER,
             body: right & !BINDER,
         })
+    }
+
+    #[inline]
+    fn ahead(&self, most: usize) -> &[[u32; 2]] {
+        let rest = self.nodes.as_slice();
+        rest.get(..most).unwrap_or(rest)
     }
 }
 
@@ -138,22 +138,24 @@ impl Block {
     }
 
     #[inline]
-    fn next_pair(&self, at: usize, expected: &Decimal, id: usize) -> Option<(Pair, usize, usize)> {
+    fn next_pair(
+        &self,
+        at: usize,
+        expected: &Decimal,
+        id: usize,
+    ) -> Option<([u32; 2], usize, usize)> {
         let rest = self.bytes.get(at..)?;
         if let Some(found) = application(rest, expected) {
             let (left, right) = (found.function, found.arg);
             let known = below(left.max(right), id) && left < BINDER;
-            return known.then_some((Pair { left, right }, 0, found.len));
+            return known.then_some(([left, right], 0, found.len));
         }
         let found = binder(rest, expected, id)?;
         if !below(found.ty.max(found.body), id) || found.ty.max(found.body) >= BINDER {
             return None;
         }
         let forall = if found.is_forall { BINDER } else { 0 };
-        let pair = Pair {
-            left: found.ty | BINDER,
-            right: found.body | forall,
-        };
+        let pair = [found.ty | BINDER, found.body | forall];
         let name = usize::try_from(found.name).ok()?.checked_add(1)?;
         Some((pair, name, found.len))
     }

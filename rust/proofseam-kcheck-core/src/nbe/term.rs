@@ -161,6 +161,15 @@ impl Base {
     }
 
     #[inline]
+    pub(super) fn gather(&self, ahead: &[[u32; 2]]) {
+        let mut seen = 0;
+        for at in ahead.as_flattened() {
+            seen |= self.get(at & !SCRATCH).map_or(0, |term| term.shape);
+        }
+        core::hint::black_box(seen);
+    }
+
+    #[inline]
     pub(super) fn refer(&mut self, at: u32) -> Option<()> {
         self.terms.get_mut(index(at))?.refer();
         Some(())

@@ -2057,6 +2057,49 @@ fn deep_lambdas_in_empty_and_nested_scopes_agree_with_the_tree_checker() -> Made
     Ok(())
 }
 
+fn deep_telescope(first: &str, depth: usize, uses: usize) -> String {
+    let var = |at: usize, under: usize| {
+        let outer = depth.saturating_sub(1).saturating_sub(at);
+        format!("(P #{})", outer.saturating_add(under))
+    };
+    let mut text = format!(
+        "(! (_ (-> {} {})) {})",
+        var(uses, 0),
+        var(uses, 1),
+        var(0, 1)
+    );
+    for at in (0..depth).rev() {
+        let domain = if at == 0 { first } else { "N" };
+        text = format!("(! (_ {domain}) {text})");
+    }
+    text
+}
+
+#[test]
+fn convertible_telescopes_agree_with_the_tree_checker_at_every_depth() -> Made<()> {
+    let all = setups();
+    for depth in [2_usize, 31, 32, 33, 127, 128, 129, 130, 161] {
+        for (own, other) in [("N", "I"), ("I", "N")] {
+            for (uses, claimed) in [(0, 0), (1, 1), (0, 1), (1, 0)] {
+                let known = deep_telescope(own, depth, uses);
+                let goal = deep_telescope(other, depth, claimed);
+                let text = format!(
+                    "(axiom N () Type) (axiom P () (-> N Prop)) (def I () Type N)
+                    (axiom t () {known}) (thm h () {goal} t)"
+                );
+                let found = agreed("deep_telescope", &Script::parse(&text)?, &all)?;
+                let expected = if uses == claimed {
+                    Verdict::Accept
+                } else {
+                    Verdict::Reject
+                };
+                assert_eq!(found, expected, "{depth} {own} {uses} {claimed}");
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn batched_binder_quoting_and_min_level_pruning_preserve_open_and_shadowed_binders() -> Made<()> {
     let mut text = String::from(FAMILIES);

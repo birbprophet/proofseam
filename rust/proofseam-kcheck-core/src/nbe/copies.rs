@@ -11,12 +11,14 @@ const VARIABLE: u32 = COPIED - 1;
 const PROJECTIONS: u32 = 1 << 30;
 const COPIED: u32 = 1 << 31;
 const DEPTH: u32 = 1 << 6;
+const UNKNOWN: (u64, u64) = (u64::MAX, u64::MAX);
 
 #[derive(Clone, Debug, Default)]
 pub struct Copies {
     enabled: bool,
     start: usize,
     near: Vec<u64>,
+    outlines: Vec<(u64, u64)>,
     far: Paged,
     slots: Vec<u64>,
 }
@@ -49,6 +51,7 @@ impl Copies {
         self.enabled = false;
         self.start = 0;
         self.near.clear();
+        self.outlines.clear();
         self.far.fit(terms);
     }
 
@@ -131,6 +134,7 @@ impl Copies {
     pub fn note(&mut self, terms: &[Term], range: Range<usize>) {
         self.enabled = true;
         self.near.clear();
+        self.outlines.clear();
         self.far.clear();
         self.slots.clear();
         self.start = range.start;
@@ -138,6 +142,7 @@ impl Copies {
         self.slots.resize(size, 0);
         let own = terms.get(range).unwrap_or_default();
         self.near.reserve(own.len());
+        self.outlines.reserve(own.len());
         let Ok(start) = u32::try_from(self.start) else {
             return;
         };
@@ -157,6 +162,16 @@ impl Copies {
                 },
             };
             self.near.push(pair(term.mask, entry));
+            self.outlines.resize(self.near.len(), UNKNOWN);
+        }
+    }
+
+    #[inline]
+    fn outline_of(&mut self, terms: &[Term], id: u32) -> Option<(u64, u64)> {
+        let at = index(id).wrapping_sub(self.start);
+        match self.outlines.get(at) {
+            Some(&outline) if outline != UNKNOWN => Some(outline),
+            _ => self.outline(terms, terms.get(index(id))?, 0),
         }
     }
 
@@ -168,11 +183,14 @@ impl Copies {
         if tag == hash
             && known != 0
             && known != id
-            && self.outline(terms, terms.get(index(known))?, 0) == Some(outline)
+            && self.outline_of(terms, known) == Some(outline)
         {
             return Some(known);
         }
         *self.slots.get_mut(slot)? = pair(hash, id);
+        if index(id).wrapping_sub(self.start) == self.outlines.len() {
+            self.outlines.push(outline);
+        }
         None
     }
 }

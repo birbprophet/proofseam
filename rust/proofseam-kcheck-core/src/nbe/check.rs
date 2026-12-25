@@ -286,7 +286,7 @@ impl Core<'_> {
                     _ => None,
                 }
             }
-            Node::Const { .. } | Node::Sort(_) | Node::Nat(_) if scope.root == 0 => {
+            Node::Const { .. } | Node::Sort(_) | Node::Nat(_) if scope.root() == 0 => {
                 let value = self.fixed.get(term).some()?;
                 let ty = self.caches.get(Side::Type, value).some()?;
                 Some((value, ty))

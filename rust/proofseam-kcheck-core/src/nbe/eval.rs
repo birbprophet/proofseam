@@ -17,7 +17,7 @@ impl Core<'_> {
             return self.heap.lookup(scope, idx);
         }
         if info.closed() {
-            if scope.root == 0 || info.params() == 0 {
+            if scope.root() == 0 || info.params() == 0 {
                 let known = self.fixed.get(term);
                 if known != Val::NONE {
                     return Ok(known);
@@ -38,14 +38,14 @@ impl Core<'_> {
     }
 
     fn eval_closed(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
-        if scope.root == 0 || self.heap.terms.get(term).params() == 0 {
+        if scope.root() == 0 || self.heap.terms.get(term).params() == 0 {
             let value = self.eval_node(term, scope)?;
             if self.caches.enabled(7) {
                 self.fixed.set(term, value);
             }
             return Ok(value);
         }
-        let key = pair(term.0, scope.root);
+        let key = pair(term.0, scope.root());
         if let Some(known) = self.caches.rooted.get(key) {
             return Ok(Val(split(known).1));
         }
@@ -76,11 +76,11 @@ impl Core<'_> {
             Node::Lam(..) => self.heap.close(Shape::Lam, term, scope)?,
             Node::Pi(..) => self.heap.close(Shape::Pi, term, scope)?,
             Node::Const { name, levels } => {
-                let levels = self.list_at(levels, scope.root)?;
+                let levels = self.list_at(levels, scope.root())?;
                 self.heap.make(Cell::Const { name, levels })?
             }
             Node::Sort(level) => {
-                let level = self.level_at(level, scope.root)?;
+                let level = self.level_at(level, scope.root())?;
                 self.sort(level)?
             }
             Node::Let(_, value, body) => {
@@ -135,7 +135,7 @@ impl Core<'_> {
         if let Node::BVar(idx) = info.node {
             return self.heap.peek(scope, idx);
         }
-        if info.closed() && (scope.root == 0 || info.params() == 0) {
+        if info.closed() && (scope.root() == 0 || info.params() == 0) {
             return self.fixed.get(term);
         }
         Val::NONE

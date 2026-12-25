@@ -9,6 +9,8 @@ use crate::level::{LevelArena, LevelId};
 use crate::limits::payload_limit;
 use crate::nat::Nat;
 
+const GATHERED: usize = 64;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Binding {
     pub is_forall: bool,
@@ -19,6 +21,11 @@ pub struct Binding {
 pub trait Records {
     fn application(&mut self, at: usize) -> Option<(u32, u32)>;
     fn binding(&mut self, at: usize) -> Option<Binding>;
+
+    #[inline]
+    fn ahead(&self, _: usize) -> &[[u32; 2]] {
+        &[]
+    }
 }
 
 pub fn hash_nat(value: &Nat) -> u32 {
@@ -229,6 +236,9 @@ impl Source {
         let mut count = 0_usize;
         let mut whole = Some(());
         while count < most {
+            if count.is_multiple_of(GATHERED) {
+                base.gather(records.ahead(GATHERED));
+            }
             let at = base.len();
             whole = if let Some((f, x)) = records.application(at) {
                 base.apply(&mut self.meta, f, x)

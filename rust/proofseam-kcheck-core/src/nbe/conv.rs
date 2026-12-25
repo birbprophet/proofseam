@@ -144,9 +144,7 @@ impl Core<'_> {
             } else {
                 Val::NONE
             };
-            scope = self.heap.bind(&scope, local)?;
-            frame.top = scope.top;
-            frame.count = scope.count;
+            self.heap.bind_pair(&mut scope, &mut frame, local)?;
             left = body;
             right = inner;
         }

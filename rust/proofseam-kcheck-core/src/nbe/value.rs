@@ -90,15 +90,15 @@ impl Shape {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Scope {
-    pub(super) top: usize,
-    pub(super) count: u32,
-    pub(super) env: u32,
-    pub(super) mask: u32,
-    pub(super) extent: u32,
-    pub(super) root: u32,
-    pub(super) context: u32,
-    pub(super) chain: u32,
-    pub(super) epoch: u64,
+    top: usize,
+    count: u32,
+    env: u32,
+    mask: u32,
+    extent: u32,
+    root: u32,
+    context: u32,
+    chain: u32,
+    epoch: u64,
 }
 
 impl Scope {
@@ -115,6 +115,12 @@ impl Scope {
             chain: 0,
             epoch: UNOPENED,
         }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn root(&self) -> u32 {
+        self.root
     }
 }
 
@@ -568,12 +574,16 @@ impl<'a> Heap<'a> {
         self.vars.len()
     }
 
+    #[inline]
+    const fn current(&self, scope: &Scope) -> bool {
+        scope.epoch == self.epoch || scope.epoch == UNOPENED && scope.root == 0 && scope.count == 0
+    }
+
+    #[inline]
     fn live(&self, scope: &Scope) -> Result<(), Code> {
-        let own = scope.epoch == self.epoch
-            || scope.epoch == UNOPENED && scope.root == 0 && scope.count == 0;
         let rooted = index(scope.root) < self.roots.len();
         let linked = scope.context == UNKNOWN || index(scope.context) < self.contexts.len();
-        if own && rooted && linked {
+        if self.current(scope) && rooted && linked {
             Ok(())
         } else {
             Err(Fail::Invalid.into())
@@ -640,6 +650,22 @@ impl<'a> Heap<'a> {
         scope.context = UNKNOWN;
         self.vars.push(value);
         scope.top = self.vars.len();
+        Ok(())
+    }
+
+    pub fn bind_pair(
+        &mut self,
+        scope: &mut Scope,
+        other: &mut Scope,
+        value: Val,
+    ) -> Result<(), Code> {
+        self.live(other)?;
+        if scope.count != other.count || scope.count != 0 && scope.top != other.top {
+            return Err(Fail::Invalid.into());
+        }
+        self.extend(scope, value)?;
+        (other.top, other.count) = (scope.top, scope.count);
+        other.context = UNKNOWN;
         Ok(())
     }
 
@@ -766,10 +792,11 @@ impl<'a> Heap<'a> {
     #[must_use]
     #[inline]
     pub fn peek(&self, scope: &Scope, idx: u32) -> Val {
-        if self.live(scope).is_err() {
-            return Val::NONE;
+        if self.current(scope) {
+            self.read(scope, idx)
+        } else {
+            Val::NONE
         }
-        self.read(scope, idx)
     }
 
     #[inline]
@@ -824,7 +851,9 @@ impl<'a> Heap<'a> {
 
     #[inline]
     pub fn lookup(&self, scope: &Scope, idx: u32) -> Result<Val, Code> {
-        self.live(scope)?;
+        if !self.current(scope) {
+            return Err(Fail::Invalid.into());
+        }
         self.read(scope, idx)
             .some()
             .ok_or_else(|| Fail::Loose.into())
@@ -1450,16 +1479,22 @@ mod tests {
     }
 
     fn check_refused(heap: &mut Heap<'_>, scope: &Scope, terms: &[TermId]) {
+        for idx in [0, 1, 30, 31, 128, u32::MAX] {
+            assert_eq!(heap.lookup(scope, idx), Err(Fail::Invalid.into()));
+            assert_eq!(heap.peek(scope, idx), Val::NONE);
+        }
+        check_unusable(heap, scope, terms);
+    }
+
+    fn check_unusable(heap: &mut Heap<'_>, scope: &Scope, terms: &[TermId]) {
         let invalid = Code::from(Fail::Invalid);
         let before = sizes(heap);
         for value in [Val::NONE, Val(1)] {
             assert_eq!(heap.bind(scope, value).err(), Some(invalid));
             assert_eq!(heap.deepen(scope, value).err(), Some(invalid));
             assert_eq!(heap.extend(&mut scope.clone(), value), Err(invalid));
-        }
-        for idx in [0, 1, 30, 31, 128, u32::MAX] {
-            assert_eq!(heap.lookup(scope, idx), Err(invalid));
-            assert_eq!(heap.peek(scope, idx), Val::NONE);
+            let (mut own, mut other) = (*scope, *scope);
+            assert_eq!(heap.bind_pair(&mut own, &mut other, value), Err(invalid));
         }
         for &term in terms {
             for shape in SHAPES {
@@ -1604,11 +1639,11 @@ mod tests {
                     for root in [roots + 1 + past, u32::MAX - past] {
                         assert_eq!(heap.scope(root).err(), Some(Fail::Invalid.into()));
                         let bare = heap.scope(0)?;
-                        check_refused(&mut heap, &Scope { root, ..bare }, &[term]);
-                        check_refused(&mut heap, &Scope { root, ..scope }, &[term]);
+                        check_unusable(&mut heap, &Scope { root, ..bare }, &[term]);
+                        check_unusable(&mut heap, &Scope { root, ..scope }, &[term]);
                     }
                     for context in [contexts + past, UNKNOWN - 1 - past] {
-                        check_refused(&mut heap, &Scope { context, ..scope }, &[term]);
+                        check_unusable(&mut heap, &Scope { context, ..scope }, &[term]);
                     }
                     let gap = usize::try_from(past).unwrap_or(0);
                     let before = sizes(&heap);
