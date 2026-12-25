@@ -708,7 +708,7 @@ impl Core<'_> {
         }
         let local = self.open_with(&[a, b], domain)?;
         let left = self.codomain(a, local)?;
-        let right = self.heap.app(b, local)?;
+        let right = self.applied(b, local)?;
         self.conv(left, right)
     }
 
@@ -779,8 +779,8 @@ impl Core<'_> {
         };
         let domain = self.domain(ty)?;
         let local = self.open_with(&[a, b], domain)?;
-        let left = self.heap.app(a, local)?;
-        let right = self.heap.app(b, local)?;
+        let left = self.applied(a, local)?;
+        let right = self.applied(b, local)?;
         self.conv(left, right)
     }
 

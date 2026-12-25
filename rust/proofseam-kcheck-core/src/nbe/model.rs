@@ -2080,9 +2080,7 @@ fn work_on_an_application_costs_a_step_for_each_argument() -> Made<()> {
                     .map(|next| assert_eq!(next.value(), at))
             };
             let extend = |core: &mut Core<'_>| {
-                let base = core.args.len();
-                core.args.push(own);
-                let longer = core.wrap(at, base)?;
+                let longer = core.applied(at, own)?;
                 assert_eq!(core.arity(longer), count.saturating_add(1));
                 Ok(())
             };

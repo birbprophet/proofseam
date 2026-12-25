@@ -209,6 +209,12 @@ impl Core<'_> {
         Ok(value)
     }
 
+    pub(super) fn applied(&mut self, function: Val, arg: Val) -> Res<Val> {
+        let base = self.args.len();
+        self.args.push(arg);
+        self.wrap(function, base)
+    }
+
     pub(super) fn body_with(&mut self, at: Val, value: Val) -> Res<Val> {
         let (Cell::Lam { term, .. } | Cell::Pi { term, .. }) = self.heap.cell(at) else {
             return Err(Fail::Invalid.into());
