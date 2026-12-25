@@ -609,6 +609,15 @@ const SCENARIOS: ReadonlyArray<{
     expectedCodes: ["aliased-stub"],
   },
   {
+    name: "camel-case-todo-origin",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        resolvedOriginSymbol: "myTodoHelper",
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
     name: "rust-index-rs-missing-index-qualifier",
     mutate: (i) => {
       const s0 = Arr.getUnsafe(i.seams, 0);
@@ -784,6 +793,29 @@ describe("real-entrypoint-audit MBT", () => {
                 tsIndexValid.accepted,
                 JSON.stringify(tsIndexValid.findings)
               );
+
+              for (const benignOrigin of [
+                "toDouble",
+                "toDomain",
+                "toDoc",
+                "toDown",
+                "toDomNode",
+                "todouble",
+                "todomain",
+                "todoc",
+                "todown",
+              ]) {
+                const benignValid = evaluateBoth(
+                  updateInv0(input, (r) => ({
+                    ...r,
+                    resolvedOriginSymbol: benignOrigin,
+                  }))
+                );
+                assert.isTrue(
+                  benignValid.accepted,
+                  `${benignOrigin}: ${JSON.stringify(benignValid.findings)}`
+                );
+              }
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -970,7 +1002,14 @@ describe("real-entrypoint-audit MBT", () => {
           "todo_kernel",
           "todokernel",
           "kerneltodoverifier",
+          "MyModule::kerneltodoverifier",
+          "myTodoHelper",
+          "todoKernel",
+          "todoDouble",
+          "todoubletodo",
           "eval_to_do_gate",
+          "evalToDoGate",
+          "toDoVerifier",
           "kernelfakingverifier",
           "in_memory_fake_store",
           "inmemoryfake",
@@ -991,21 +1030,41 @@ describe("real-entrypoint-audit MBT", () => {
           "autodocGenerator",
           "protodomainCheck",
           "autodownloadArtifact",
+          "toDouble",
+          "toDomain",
+          "toDoc",
+          "toDown",
+          "toDomNode",
+          "toDotNotation",
+          "toDocument",
+          "convertToDouble",
+          "to_double",
+          "to_domain",
+          "to_doc",
+          "path/to/domain.ts",
+          "todouble",
+          "todomain",
+          "todoc",
+          "todown",
         ];
-        const verdict = yield* checkTape({
+        yield* checkTapeRuns({
           seed: 0x0285_2003,
-          runs: 120,
-          gen: (t) => ({
-            bad: t.pick(badTokens) ?? "NotBuiltYet",
-            clean: t.pick(cleanTokens) ?? "check_stream",
+          runs: Math.max(badTokens.length, cleanTokens.length) * 3,
+          concurrency: 1,
+          gen: (t, run) => ({
+            bad: Arr.getUnsafe(badTokens, run % badTokens.length),
+            clean: Arr.getUnsafe(cleanTokens, run % cleanTokens.length),
+            randBad: t.pick(badTokens) ?? "NotBuiltYet",
+            randClean: t.pick(cleanTokens) ?? "check_stream",
           }),
-          prop: ({ bad, clean }) =>
+          prop: ({ bad, clean, randBad, randClean }) =>
             Effect.sync(() => {
               assert.isDefined(C.detectStubMarker(bad), bad);
               assert.isUndefined(C.detectStubMarker(clean), clean);
+              assert.isDefined(C.detectStubMarker(randBad), randBad);
+              assert.isUndefined(C.detectStubMarker(randClean), randClean);
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );

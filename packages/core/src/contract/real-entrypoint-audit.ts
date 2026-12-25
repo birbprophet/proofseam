@@ -196,6 +196,7 @@ const STUB_PHRASES: ReadonlyArray<ReadonlyArray<string>> = [
   ["not", "yet", "built"],
   ["not", "implemented"],
   ["no", "op"],
+  ["to", "do"],
   ["test", "only"],
   ["test", "double"],
   ["dry", "run"],
@@ -257,7 +258,7 @@ const COMPACT_SUBSTRING_MARKERS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const TODO_BENIGN_RE =
-  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download))/gu;
+  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download)|to(?:double|domain|doc|down))/gu;
 
 const splitIdentifierTokens = (raw: string): ReadonlyArray<string> => {
   const expanded = Str.replace(
@@ -294,7 +295,9 @@ export const detectStubMarker = (text: string): string | undefined => {
     if (/shim(?!mer)/u.test(compact)) return "shim";
     if (Str.includes("noop")(Str.replace(/snoop/gu, "")(compact)))
       return "noop";
-    if (Str.includes("todo")(Str.replace(TODO_BENIGN_RE, "")(compact)))
+  }
+  for (const token of tokens) {
+    if (Str.includes("todo")(Str.replace(TODO_BENIGN_RE, "")(token)))
       return "todo";
   }
   return undefined;

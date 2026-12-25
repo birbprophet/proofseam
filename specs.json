@@ -15272,8 +15272,23 @@
         },
         {
           "file": "packages/core/src/contract/real-entrypoint-audit.ts",
-          "find": "if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(compact)))\n      return \"todo\";",
-          "replace": "if (Str.startsWith(\"todo\")(compact) || Str.endsWith(\"todo\")(compact))\n      return \"todo\";"
+          "find": "    if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(token)))\n      return \"todo\";",
+          "replace": "    if (Str.startsWith(\"todo\")(token) || Str.endsWith(\"todo\")(token))\n      return \"todo\";"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  for (const token of tokens) {\n    if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(token)))\n      return \"todo\";\n  }",
+          "replace": "  if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(compact)))\n    return \"todo\";"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download)|to(?:double|domain|doc|down))/gu;",
+          "replace": "  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download))/gu;"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  [\"to\", \"do\"],\n",
+          "replace": ""
         }
       ]
     }
