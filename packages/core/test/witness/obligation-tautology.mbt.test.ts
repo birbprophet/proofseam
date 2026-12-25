@@ -4092,13 +4092,14 @@ it.effect(
         assert.isFalse(isSpent(true, high), source);
         if (found.length > 0) seen.flagged += 1;
       };
-      yield* exhaustive({
+      const reentrant = yield* exhaustive({
         axes: { body: REENTRANT },
         prop: ({ body }) =>
           Effect.sync(() => {
             agree(`${IMPORTS}${prop(body)}`);
           }),
       });
+      assert.strictEqual(reentrant._tag, "Passed", JSON.stringify(reentrant));
       const verdict = yield* checkTape({
         seed: 0x0222_0001,
         runs: 40,

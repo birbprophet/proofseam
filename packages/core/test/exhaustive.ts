@@ -1,8 +1,12 @@
-import { exhaustive as runAll } from "@milkenjoyer/formal/mbt";
+import {
+  exhaustive as runAll,
+  type VoidSuccess,
+} from "@milkenjoyer/formal/mbt";
 import * as Effect from "effect/Effect";
 
 export const exhaustive = <
   const V extends Readonly<Record<string, unknown>>,
+  A,
   E,
   R,
 >({
@@ -10,11 +14,13 @@ export const exhaustive = <
   prop,
 }: {
   readonly axes: { readonly [K in keyof V]: ReadonlyArray<V[K]> };
-  readonly prop: (combination: V) => Effect.Effect<void, E, R>;
+  readonly prop: (
+    combination: V
+  ) => Effect.Effect<A, E, R> & VoidSuccess<NoInfer<A>>;
 }) =>
   Effect.suspend(() => {
     let failed = false;
-    return runAll<V, E, R>({
+    return runAll({
       axes,
       prop: (combination) =>
         Effect.suspend(() =>

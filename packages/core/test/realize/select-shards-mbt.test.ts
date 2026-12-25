@@ -230,7 +230,7 @@ const FAIL_CLOSED_PATHS = [
   ".github/contract-lock.json",
   "packages/core/src/index.ts",
   "packages/core/src/mem.ts",
-  ".semguard/rules/layer-isolation.dl",
+  ".semguard/rules/core-domain-boundaries.dl",
   "packages/core/src/contract/receipt.ts",
   "packages/core/src/bun-runtime.ts",
   "scripts/unknown.ts",
@@ -345,7 +345,7 @@ const FULL_FORMAL_FALLBACK_FILES = [
   "tsconfig.json",
   "docs/guide*.md",
   "scripts/unknown.ts",
-  ".semguard/rules/layer-isolation.dl",
+  ".semguard/rules/core-domain-boundaries.dl",
   "packages/core/src/contract/trajectory.ts",
 ] as const;
 

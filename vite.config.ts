@@ -16,7 +16,14 @@ const ignores = [
   "lean/.lake/**",
 ];
 
-const proofseamLint: OxlintConfig = lint({ ignores });
+const sharedLint = lint({ ignores });
+const proofseamLint: OxlintConfig = {
+  ...sharedLint,
+  overrides: (sharedLint.overrides ?? []).map((override) => ({
+    ...override,
+    files: override.files.filter((glob) => glob !== "packages/ops/src/**"),
+  })),
+};
 
 const splitSuites = "packages/*/test/**/*-[0-9]{-mbt,.mbt}.test.ts";
 
