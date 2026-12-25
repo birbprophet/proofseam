@@ -6187,7 +6187,8 @@
         "packages/core/src/realize/rust-crate-exec.ts",
         "packages/core/src/contract/text.ts",
         "packages/core/test/realize/tiny-crate.ts",
-        "packages/core/test/tape-replay.ts"
+        "packages/core/test/tape-replay.ts",
+        "packages/core/src/realize/rust-guard.ts"
       ],
       "breaks": [
         {
@@ -6344,6 +6345,11 @@
           "file": "packages/core/src/realize/cli.ts",
           "find": "vectorsChecked: S.Int.check(S.isGreaterThanOrEqualTo(0)),",
           "replace": "vectorsChecked: S.Number.check(S.isGreaterThanOrEqualTo(0)),"
+        },
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "RUST_TOOLCHAIN_CHANNEL = \"",
+          "replace": "RUST_TOOLCHAIN_CHANNEL = \"0."
         }
       ]
     },
