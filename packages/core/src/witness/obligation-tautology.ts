@@ -8,13 +8,21 @@ import * as X from "./obligation-syntax.ts";
 import {
   type AstNode,
   type Binding,
+  type Cell,
   type ComparisonKind,
+  type Effects,
   type FnVal,
   isComparison,
   makeValues,
+  type Marks,
+  NO_FIELDS,
+  NO_TRAPS,
+  recall,
   type Scope,
+  type State,
   type Val,
 } from "./obligation-values.ts";
+import * as V from "./obligation-values.ts";
 
 export type ObligationFindingKind =
   | "circular-alias"
@@ -27,29 +35,6 @@ export interface ObligationFinding {
   readonly offset: number;
 }
 
-interface Cell {
-  readonly fields: Map<string, Val>;
-  complete: boolean;
-  escaped: boolean;
-  former: ReadonlyMap<string, Val>;
-  wasComplete: boolean;
-  roams: boolean;
-  hides: boolean;
-  traps: ReadonlySet<Val>;
-  readonly memos: Map<string, Val>;
-  readonly unsure: Set<string>;
-  jumbled: boolean;
-}
-interface Effects {
-  readonly cells: ReadonlyMap<Val, boolean>;
-  readonly roams: boolean;
-}
-interface State {
-  vars: Map<Binding, Val>;
-  heap: Map<Val, Cell>;
-  dead: boolean;
-  roaming: boolean;
-}
 interface Exit {
   readonly value: Val;
   readonly state: State;
@@ -71,61 +56,12 @@ interface Env {
 }
 type Args = ReadonlyArray<Val> | null;
 
-const TRIGGERS = new Set([
-  "Verify",
-  "exploreModel",
-  "checkTape",
-  "checkTapeProof",
-  "FastCheck",
-  "fast-check",
-  "fc",
-]);
-const EXPLORERS = new Set(["Verify.model", "exploreModel"]);
 const TAPES = new Set(["checkTape", "checkTapeProof"]);
 const PROPERTIES = new Set(["fc.property", "fc.asyncProperty"]);
-const OBLIGATIONS = new Set([...EXPLORERS, ...TAPES, ...PROPERTIES]);
-const NAMED_APIS = new Set([
-  "Verify",
-  "exploreModel",
-  "checkTape",
-  "checkTapeProof",
-  "assert",
-  "expect",
-]);
+const OBLIGATIONS = new Set([...X.EXPLORERS, ...TAPES, ...PROPERTIES]);
 const PURE_GLOBALS = new Set(["Boolean", "Number", "String", "BigInt"]);
-const API_ROOTS = new Set([
-  "Verify",
-  "fc",
-  "assert",
-  "Object",
-  "Math",
-  "Reflect",
-]);
-const RESHAPERS = new Set([
-  "Object.defineProperty",
-  "Object.defineProperties",
-  "Object.setPrototypeOf",
-  "Reflect.defineProperty",
-  "Reflect.setPrototypeOf",
-]);
-const MODULE_ROOTS = new Set([...API_ROOTS, "Effect"]);
-const EFFECT_FUNCTIONS = new Set([
-  "Effect.fn",
-  "Effect.fnUntraced",
-  "Effect.fnUntracedEager",
-]);
 const GUARDS = new Set(["expect", "fc.pre"]);
 const RUNNERS = new Set(["fc.assert", "fc.check"]);
-const CHECK_KEYS = [
-  "check",
-  "assert",
-  "invariant",
-  "property",
-  "prove",
-  "holds",
-  "predicate",
-] as const;
-const INIT_KEYS = ["init", "initial", "state", "vars"] as const;
 const DEFINERS = new Set(["__defineGetter__", "__defineSetter__"]);
 const PROTOTYPE_KEYS = new Set([
   ...DEFINERS,
@@ -194,14 +130,6 @@ const MAX_ELEMENTS = 4096;
 const MAX_ROUNDS = 4;
 const DEFAULT_WORK_LIMIT = 40_000_000;
 
-const NO_FIELDS: ReadonlyMap<string, Val> = new Map();
-const NO_TRAPS: ReadonlySet<Val> = new Set();
-const recall = (cell: Cell): void => {
-  if (cell.fields.size === 0 && !cell.complete) return;
-  cell.wasComplete =
-    cell.complete || (cell.wasComplete && cell.fields.size > 0);
-  cell.former = new Map([...cell.former, ...cell.fields]);
-};
 class ObligationBudgetError extends S.TaggedError<
   ObligationBudgetError,
   { readonly brand: unique symbol }
@@ -217,25 +145,11 @@ const lookup = (scope: Scope, name: string): Binding | undefined => {
   return undefined;
 };
 
-const copyState = (st: State): State => ({
-  vars: new Map(st.vars),
-  heap: new Map(
-    A.map(
-      [...st.heap],
-      ([k, c]) =>
-        [
-          k,
-          {
-            ...c,
-            fields: new Map(c.fields),
-            memos: new Map(c.memos),
-            unsure: new Set(c.unsure),
-          },
-        ] as const
-    )
-  ),
-  dead: st.dead,
-  roaming: st.roaming,
+const copyCell = (c: Cell): Cell => ({
+  ...c,
+  fields: new Map(c.fields),
+  memos: new Map(c.memos),
+  unsure: new Set(c.unsure),
 });
 const adopt = (st: State, from: State): void => {
   st.vars = from.vars;
@@ -303,13 +217,14 @@ const importedApi = (source: string, name: string): string | null => {
       ? "assert"
       : `assert.${name}`;
   if (name === "*") return "ns";
-  return NAMED_APIS.has(name) ? name : null;
+  return X.NAMED_APIS.has(name) ? name : null;
 };
 
 const evaluateProgram = (
   program: AstNode,
   source: string,
-  workLimit: number
+  workLimit: number,
+  copiesEagerly: boolean
 ): ReadonlyArray<ObligationFinding> => {
   const values = makeValues((work) => charge(work));
   const { fresh, lit } = values;
@@ -330,7 +245,7 @@ const evaluateProgram = (
   const executed = new Set<Val>();
   const specialized = new Set<Val>();
   const stack: Array<AstNode> = [];
-  let touched = new Map<Val, boolean>();
+  let touched = new V.Marks();
   let roamed = false;
   let active = 0;
   let quiet = 0;
@@ -339,6 +254,7 @@ const evaluateProgram = (
   let live = 0;
   let flagged = 0;
   let steps = 0;
+  let slots = 0;
   let site: AstNode | null = null;
 
   const charge = (work: number) => {
@@ -347,7 +263,7 @@ const evaluateProgram = (
   };
   const cloneState = (st: State): State => {
     charge(1 + st.vars.size + st.heap.size);
-    return copyState(st);
+    return V.copyState(st);
   };
   const record = (kind: ObligationFindingKind, node: AstNode) => {
     if (active === 0 || quiet > 0) return;
@@ -366,19 +282,17 @@ const evaluateProgram = (
       : "circular-alias";
 
   const touch = (v: Val, lost = false) => {
-    const known = touched.get(v);
-    if (known === undefined || (lost && !known)) touched.set(v, lost);
+    touched.add(v, lost);
   };
   const scoped = <T>(run: () => T): readonly [T, Effects] => {
     const [outer, wandered] = [touched, roamed];
-    const cells = new Map<Val, boolean>();
-    touched = cells;
+    touched = new V.Marks();
     roamed = false;
     const out = run();
-    const mine: Effects = { cells, roams: roamed };
+    const mine: Effects = { cells: touched, roams: roamed };
     touched = outer;
+    touched.addAll(mine.cells);
     roamed ||= wandered;
-    for (const [v, lost] of cells) touch(v, lost);
     return [out, mine];
   };
   const quietly = <T>(run: () => T): T => {
@@ -399,25 +313,9 @@ const evaluateProgram = (
     if (strange || (base.roams && shaped.size > 0)) return true;
     return index.hasAccessor(isComputed(key) ? null : key);
   };
-  const cellOf = (st: State, base: Val): Cell => {
-    const hit = st.heap.get(base);
-    if (hit !== undefined) return hit;
-    const made: Cell = {
-      fields: new Map(),
-      complete: false,
-      escaped: true,
-      former: NO_FIELDS,
-      wasComplete: false,
-      roams: values.isRoaming(base),
-      hides: false,
-      traps: NO_TRAPS,
-      memos: new Map(),
-      unsure: new Set(),
-      jumbled: false,
-    };
-    st.heap.set(base, made);
-    return made;
-  };
+  const cellOf = (st: State, base: Val): Cell =>
+    st.heap.own(base) ??
+    st.heap.keep(base, V.emptyCell(values.isRoaming(base)));
   const newObject = (
     st: State,
     fields: ReadonlyArray<readonly [string, Val]>,
@@ -425,7 +323,7 @@ const evaluateProgram = (
     isArray = false
   ): Val => {
     const v = values.object(isArray);
-    st.heap.set(v, {
+    st.heap.keep(v, {
       fields: new Map(fields),
       complete,
       escaped: false,
@@ -478,8 +376,8 @@ const evaluateProgram = (
     }
     if (base.tag === "api") {
       if (base.path === "ns") {
-        if (NAMED_APIS.has(key)) return values.api(key);
-      } else if (MODULE_ROOTS.has(base.path))
+        if (X.NAMED_APIS.has(key)) return values.api(key);
+      } else if (X.MODULE_ROOTS.has(base.path))
         return key === "default" ? base : values.api(`${base.path}.${key}`);
     }
     if (base.tag === "expect" && key === "not")
@@ -488,10 +386,11 @@ const evaluateProgram = (
       const known = values.lengthOf(base);
       if (known !== undefined) return known;
     }
-    const cell = cellOf(st, base);
+    let cell = st.heap.get(base) ?? cellOf(st, base);
     if (DEFINERS.has(key)) markShaped(st, base);
     const hit = cell.fields.get(key) ?? cell.memos.get(key);
     if (hit?.tag === "volatile") {
+      const cell = () => cellOf(st, base);
       access(st, base, reachable(cell, hit.bodies));
       return fresh();
     }
@@ -505,6 +404,7 @@ const evaluateProgram = (
       erased === undefined || cell.former.has(key)
         ? cell.former.get(key)
         : read(st, values.restored(erased), key);
+    cell = cellOf(st, base);
     const remade = isShaped(base, cell, key);
     const was = inherited ?? (remade ? fresh() : undefined);
     if (remade) {
@@ -513,12 +413,14 @@ const evaluateProgram = (
       disturb(st, base);
     }
     const kept = !remade && cell.traps.size === 0;
+    cell = cellOf(st, base);
     access(st, base, cell.traps);
     const made = fresh(
       was,
-      cell.roams &&
+      cellOf(st, base).roams &&
         (isIndex(key) || Str.startsWith("@")(key) || index.mayHold(key))
     );
+    cell = cellOf(st, base);
     const rivals = A.flatMap([...cell.fields], ([k, v]) =>
       mayAct(v) && v.tag !== "volatile" && (isComputed(key) || isComputed(k))
         ? [v]
@@ -532,10 +434,12 @@ const evaluateProgram = (
     return either;
   };
   const reachable = (
-    cell: Cell,
+    current: () => Cell,
     bodies: ReadonlyArray<Val>
-  ): ReadonlySet<Val> =>
-    new Set([...bodies, ...(cell.complete ? [] : cell.traps)]);
+  ): ReadonlySet<Val> => {
+    const cell = current();
+    return new Set([...bodies, ...(cell.complete ? [] : cell.traps)]);
+  };
   const disturb = (st: State, base: Val) => {
     if (values.isRoaming(base)) exposeEverything(st);
     invalidate(st, true);
@@ -552,8 +456,9 @@ const evaluateProgram = (
     if (v.tag === "choice")
       for (const o of v.options) observe(st, o, deep, seen);
     if (v.tag === "choice" || v.tag === "lit") return;
-    const cell = cellOf(st, v);
+    let cell = cellOf(st, v);
     if (isShaped(v, cell, null)) disturb(st, v);
+    cell = cellOf(st, v);
     const inner = [...cell.fields.values()];
     if (cell.hides) exposeEverything(st);
     access(st, v, cell.traps);
@@ -631,29 +536,41 @@ const evaluateProgram = (
   const expose = (cell: Cell, lost = false, roams = false) => {
     if (lost) recall(cell);
     else if (cell.fields.size > 0) cell.former = NO_FIELDS;
-    if (!cell.escaped) dropFields(cell, () => true);
-    cell.memos.clear();
-    cell.fields.clear();
+    if (cell.fields.size > 0 || cell.memos.size > 0) {
+      if (!cell.escaped) dropFields(cell, () => true);
+      cell.memos.clear();
+      cell.fields.clear();
+    }
     cell.complete = false;
     cell.escaped = true;
     cell.roams ||= roams;
   };
+  const exposeIn = (
+    st: State,
+    v: Val,
+    cell: Cell,
+    lost: boolean,
+    roams: boolean
+  ) => {
+    if (!V.isBare(cell) || (roams && !cell.roams))
+      expose(cellOf(st, v), lost, roams);
+  };
   const wander = (st: State, key: string | null) => {
     roamed = true;
-    for (const [v, cell] of st.heap) {
-      touch(v, true);
+    st.heap.markLost(touched);
+    st.heap.each((v, seen) => {
+      if (!V.holds(seen) && (seen.roams || !isLocal(v))) return;
+      const cell = cellOf(st, v);
       recall(cell);
       lose(cell, key);
       cell.roams ||= isLocal(v);
-    }
+    });
   };
   const exposeEverything = (st: State) => {
     roamed = true;
     st.roaming = true;
-    for (const [v, cell] of st.heap) {
-      touch(v, true);
-      expose(cell, true, isLocal(v));
-    }
+    st.heap.markLost(touched);
+    st.heap.each((v, cell) => exposeIn(st, v, cell, true, isLocal(v)));
   };
   const write = (st: State, base: Val, key: string | null, v: Val): void => {
     if (base.tag === "choice") {
@@ -667,10 +584,11 @@ const evaluateProgram = (
     }
     if (mayAct(v)) laden.add(base);
     if (values.isRoaming(base)) wander(st, key);
-    const cell = cellOf(st, base);
+    let cell = cellOf(st, base);
     touch(base);
     const held = key === null ? undefined : cell.fields.get(key);
     if (held?.tag === "volatile") {
+      const cell = () => cellOf(st, base);
       escape(st, v);
       access(st, base, reachable(cell, held.bodies));
       return;
@@ -679,11 +597,13 @@ const evaluateProgram = (
     if (held === undefined && !known && cell.traps.size > 0) {
       escape(st, v);
       access(st, base, cell.traps);
+      cell = cellOf(st, base);
       forget(cell, null);
       return;
     }
     if (key === "__proto__") {
       escape(st, v);
+      cell = cellOf(st, base);
       recall(cell);
       markShaped(st, base);
       cell.complete = false;
@@ -691,11 +611,16 @@ const evaluateProgram = (
     if (isShaped(base, cell, key)) {
       escape(st, v);
       disturb(st, base);
+      cell = cellOf(st, base);
     }
     if (cell.escaped) escape(st, v);
-    for (const [other, c] of st.heap)
+    cell = cellOf(st, base);
+    st.heap.each((other, seen) => {
+      if (!seen.escaped || !V.holds(seen)) return;
+      const c = cellOf(st, other);
       if (other !== base && c.escaped && (cell.escaped || c.roams))
         forget(c, key);
+    });
     if (key === "length") {
       if (base.tag === "obj" && !base.isArray) {
         dropComputed(cell);
@@ -703,8 +628,9 @@ const evaluateProgram = (
         settle(cell, key);
       } else {
         convert(st, v);
-        resize(cell, v, base.tag === "obj");
+        resize(cellOf(st, base), v, base.tag === "obj");
       }
+      cell = cellOf(st, base);
       if (isShaped(base, cell, key)) cell.fields.delete(key);
       return;
     }
@@ -712,6 +638,7 @@ const evaluateProgram = (
     const complete = cell.complete && !(grows && !cell.fields.has(key));
     if (key === null || isComputed(key)) {
       if (base.tag === "obj" && base.isArray && mayAct(v)) convert(st, v);
+      cell = cellOf(st, base);
       forget(cell, key);
     } else dropComputed(cell);
     if (key === null) return;
@@ -725,30 +652,30 @@ const evaluateProgram = (
   };
   const invalidate = (st: State, lost = false) => {
     if (st.roaming) exposeEverything(st);
-    for (const [v, c] of st.heap)
-      if (c.escaped) {
-        expose(c, lost);
-        if (lost) touch(v, true);
-      }
-    for (const b of st.vars.keys()) {
+    st.heap.each((v, c) => {
+      if (!c.escaped) return;
+      exposeIn(st, v, c, lost, false);
+      if (lost) touch(v, true);
+    });
+    st.vars.each((b, v) => {
       let nested = nestedWrites.get(b);
       if (nested === undefined) {
         nested = index.writtenInClosure(b);
         nestedWrites.set(b, nested);
       }
-      if (!nested) continue;
-      if (lost) st.vars.set(b, fresh(st.vars.get(b), index.mayAlias(b)));
+      if (!nested) return;
+      if (lost) st.vars.set(b, fresh(v, index.mayAlias(b)));
       else st.vars.delete(b);
-    }
+    });
   };
-  const applyEffects = (st: State, effects: Effects, lost = false) => {
-    for (const [v, gone] of effects.cells) {
-      touch(v, lost || gone);
-      const cell = st.heap.get(v);
-      if (cell === undefined) continue;
-      expose(cell, lost || gone, isLocal(v));
+  const applyEffects = (st: State, effects: Effects) => {
+    touched.addAll(effects.cells);
+    st.heap.eachMarked(effects.cells, (v, seen, gone) => {
+      exposeIn(st, v, seen, gone, isLocal(v));
+      if (seen.hides || !laden.has(v)) return;
+      const cell = cellOf(st, v);
       cell.hides ||= laden.has(v);
-    }
+    });
     if (effects.roams) exposeEverything(st);
   };
   const escape = (st: State, v: Val): void => {
@@ -773,9 +700,8 @@ const evaluateProgram = (
       return;
     }
     if (values.isRoaming(v)) exposeEverything(st);
-    if (v.tag === "term") return;
-    const cell = st.heap.get(v);
-    if (cell === undefined) return;
+    if (v.tag === "term" || st.heap.get(v) === undefined) return;
+    const cell = cellOf(st, v);
     touch(v);
     if (cell.hides && v.tag === "obj") {
       exposeEverything(st);
@@ -799,8 +725,8 @@ const evaluateProgram = (
     if (b.dead) return [a, va ?? undef];
     const memo = new Map<string, Val>();
     const out: State = {
-      vars: new Map(),
-      heap: new Map(),
+      vars: a.vars.fork(),
+      heap: a.heap.fork(),
       dead: false,
       roaming: a.roaming || b.roaming,
     };
@@ -863,26 +789,26 @@ const evaluateProgram = (
             ...(w.tag === "volatile" ? w.bodies : [w]),
           ])
         : phi(v, w);
-    for (const [k, v] of a.vars) {
-      const w = b.vars.get(k);
-      if (w !== undefined) out.vars.set(k, phi(v, w));
-    }
-    for (const [k, c] of a.heap) {
-      const d = b.heap.get(k);
+    a.vars.eachUnlike(b.vars, (k, v, w) => {
+      if (w === undefined) out.vars.delete(k);
+      else out.vars.set(k, phi(v, w));
+    });
+    a.heap.eachUnlike(b.heap, (k, c, d) => {
       if (d !== undefined)
-        out.heap.set(
+        out.heap.keep(
           k,
           mergeCells(c, d, k.tag === "obj" && k.isArray, isLocal(k))
         );
-      else if (k.tag === "obj") out.heap.set(k, c);
-    }
-    for (const [k, c] of b.heap)
-      if (k.tag === "obj" && !a.heap.has(k)) out.heap.set(k, c);
+      else if (k.tag !== "obj") out.heap.delete(k);
+    });
+    b.heap.eachUnlike(a.heap, (k, c, d) => {
+      if (k.tag === "obj" && d === undefined) out.heap.set(k, c);
+    });
     if (va === undefined || vb === undefined) return [out, undef];
     const [ca, cb] = [out.heap.get(va), out.heap.get(vb)];
     if (deep && va !== vb && va.tag === "obj" && vb.tag === "obj" && ca && cb) {
       const v = values.object(va.isArray && vb.isArray);
-      out.heap.set(v, mergeCells(ca, cb, va.isArray || vb.isArray));
+      out.heap.keep(v, mergeCells(ca, cb, va.isArray || vb.isArray));
       return [out, v];
     }
     return [out, phi(va, vb)];
@@ -897,7 +823,13 @@ const evaluateProgram = (
   const declare = (scope: Scope, name: string): Binding => {
     const hit = scope.names.get(name);
     if (hit !== undefined) return hit;
-    const b = { name, scopeNode: scope.node, fnNode: scope.fnNode };
+    slots += 1;
+    const b = {
+      id: slots,
+      name,
+      scopeNode: scope.node,
+      fnNode: scope.fnNode,
+    };
     scope.names.set(name, b);
     return b;
   };
@@ -918,7 +850,11 @@ const evaluateProgram = (
     if (name === "undefined") return undef;
     if (name === "NaN") return lit(Number.NaN);
     if (name === "Infinity") return lit(Number.POSITIVE_INFINITY);
-    if (NAMED_APIS.has(name) || API_ROOTS.has(name) || PURE_GLOBALS.has(name))
+    if (
+      X.NAMED_APIS.has(name) ||
+      X.API_ROOTS.has(name) ||
+      PURE_GLOBALS.has(name)
+    )
       return values.api(name);
     if (name === "FastCheck") return values.api("fc");
     const hit = globals.get(name);
@@ -1019,7 +955,7 @@ const evaluateProgram = (
   };
   const restOf = (st: State, v: Val, taken: ReadonlySet<string>): Val => {
     observe(st, v, false);
-    const cell = st.heap.get(v);
+    let cell = st.heap.get(v);
     if (v.tag !== "obj" || cell === undefined || cell.escaped || cell.hides) {
       escape(st, v);
       return fresh();
@@ -1028,9 +964,11 @@ const evaluateProgram = (
       [...cell.fields],
       ([k]) => !taken.has(k) && !(v.isArray && k === "length")
     );
+    const fields = A.map(kept, ([k]) => [k, read(st, v, k)] as const);
+    cell = cellOf(st, v);
     const rest = newObject(
       st,
-      A.map(kept, ([k]) => [k, read(st, v, k)] as const),
+      fields,
       cell.complete && !A.some([...taken], (k) => Str.startsWith("@")(k))
     );
     const made = cellOf(st, rest);
@@ -1212,8 +1150,9 @@ const evaluateProgram = (
     stack.pop();
     if (frame.created.length === 0)
       for (const e of frame.exits)
-        for (const b of e.state.vars.keys())
+        e.state.vars.each((b) => {
           if (b.fnNode === node) e.state.vars.delete(b);
+        });
     return frame.exits;
   };
   const merged = (
@@ -1233,15 +1172,17 @@ const evaluateProgram = (
       return { state, value };
     });
   };
-  const exposeDeep = (st: State, v: Val, seen = new Set<Val>()): void => {
+  const exposeDeep = (st: State, v: Val, above?: Set<Val>): void => {
+    const known = st.heap.get(v);
+    if (v.tag !== "choice" && (known === undefined || V.isBare(known))) return;
+    const seen = above ?? new Set<Val>();
     if (seen.has(v)) return;
     seen.add(v);
     if (v.tag === "choice") {
       for (const o of v.options) exposeDeep(st, o, seen);
       return;
     }
-    const cell = st.heap.get(v);
-    if (cell === undefined) return;
+    const cell = cellOf(st, v);
     const inner = [...cell.fields.values()];
     expose(cell);
     for (const x of inner) exposeDeep(st, x, seen);
@@ -1258,19 +1199,21 @@ const evaluateProgram = (
       later = index.membersWrittenLater(fnNode);
       laterMembers.set(fnNode, later);
     }
-    for (const [b, v] of out.vars) {
+    out.vars.each((b, v) => {
       if (index.writtenLater(b, fnNode)) out.vars.delete(b);
       if (index.sharedLater(b, fnNode)) exposeDeep(out, v);
-    }
-    for (const [v, cell] of out.heap) {
-      if (args?.includes(v) === true) continue;
-      if (cell.escaped) expose(cell);
-      else
+    });
+    out.heap.each((v, seen) => {
+      if (args?.includes(v) === true) return;
+      if (seen.escaped) exposeIn(out, v, seen, false, false);
+      else if (later.size > 0) {
+        const cell = cellOf(out, v);
         for (const key of later) {
           lose(cell, key);
           cell.roams = true;
         }
-    }
+      }
+    });
     return out;
   };
   const isolated = <T>(run: () => T, fn?: FnVal): T => {
@@ -1309,7 +1252,7 @@ const evaluateProgram = (
         : undefined;
     }
     const base = calleeOf(st, fn, object, locals);
-    return base?.tag === "api" && API_ROOTS.has(base.path)
+    return base?.tag === "api" && X.API_ROOTS.has(base.path)
       ? values.api(`${base.path}.${key}`)
       : undefined;
   };
@@ -1354,7 +1297,12 @@ const evaluateProgram = (
     };
     return inert(node);
   };
-  const NOTHING: Effects = { cells: new Map(), roams: false };
+  const marksOf = (st: State): Marks => {
+    const marks = new V.Marks();
+    st.heap.markLost(marks);
+    return marks;
+  };
+  const NOTHING: Effects = { cells: new V.Marks(), roams: false };
   const runDeferred = (st: State, fn: FnVal): Effects => {
     const key = `${String(fn.id)}:${String(active > 0)}:${String(quiet > 0)}`;
     const hit = ran.get(key);
@@ -1362,10 +1310,7 @@ const evaluateProgram = (
     if (stack.includes(fn.node))
       return cannotMutate(st, fn)
         ? NOTHING
-        : {
-            cells: new Map(A.map([...st.heap.keys()], (v) => [v, true])),
-            roams: true,
-          };
+        : { cells: marksOf(st), roams: true };
     const [, mine] = scoped(() =>
       isolated(() => {
         const exits = runFunction(deferredState(st, fn.node), fn, null, false);
@@ -1400,31 +1345,34 @@ const evaluateProgram = (
       invalidate(st, lost);
     });
     if (entry === undefined) return fresh();
-    for (const v of mine.cells.keys()) touch(v, true);
-    recallEntry(entry, st, {
-      cells: new Map(A.map([...mine.cells.keys()], (v) => [v, true])),
-      roams: mine.roams,
-    });
+    mine.cells.loseAll();
+    touched.addAll(mine.cells);
+    recallEntry(entry, st, mine);
     return fresh();
   };
   const recallEntry = (entry: State, after: State, mine: Effects) => {
     const erased = (now: Val | undefined, then: Val) =>
       now === undefined || (now.tag === "opaque" && now !== then);
-    for (const [b, then] of entry.vars)
-      if (index.isWritten(b) && erased(after.vars.get(b), then))
+    entry.vars.eachUnlike(after.vars, (b, then, now) => {
+      if (erased(now, then) && index.isWritten(b))
         after.vars.set(b, fresh(then, index.mayAlias(b)));
-    for (const [v, gone] of mine.cells) {
-      const [then, now] = [entry.heap.get(v), after.heap.get(v)];
-      if (!gone || then === undefined || now === undefined) continue;
-      const former = new Map(now.former);
-      for (const [k, value] of then.fields)
-        if (erased(now.fields.get(k), value)) {
-          now.fields.delete(k);
-          former.set(k, value);
-        }
-      now.former = former;
+    });
+    entry.heap.eachMarked(mine.cells, (v, then, gone) => {
+      const seen = after.heap.get(v);
+      if (!gone || seen === undefined) return;
+      const lost =
+        seen.fields === then.fields
+          ? []
+          : A.filter([...then.fields], ([k, value]) =>
+              erased(seen.fields.get(k), value)
+            );
+      if (lost.length === 0 && (seen.wasComplete || !then.complete)) return;
+      const now = cellOf(after, v);
       now.wasComplete ||= then.complete;
-    }
+      if (lost.length === 0) return;
+      for (const [k] of lost) now.fields.delete(k);
+      now.former = new Map([...now.former, ...lost]);
+    });
   };
   const inline = (
     st: State,
@@ -1474,8 +1422,7 @@ const evaluateProgram = (
       st.dead = true;
       return undef;
     }
-    const lossy =
-      mine.roams || A.some([...mine.cells.values()], (gone) => gone);
+    const lossy = mine.roams || mine.cells.hasLost();
     if (lossy) recallEntry(st, out.state, mine);
     adopt(st, out.state);
     return out.value;
@@ -1779,9 +1726,10 @@ const evaluateProgram = (
     );
   };
   const inferState = (st: State, spec: Val): Partition | undefined => {
-    const init = field(st, spec, INIT_KEYS);
+    const init = field(st, spec, X.INIT_KEYS);
     if (init === undefined) return undefined;
-    const known = new Set(st.vars.values());
+    const known = new Set<Val>();
+    st.vars.each((_, v) => known.add(v));
     const mark = values.watermark();
     const stable = (v: Val) =>
       v.tag === "lit" ||
@@ -1867,7 +1815,7 @@ const evaluateProgram = (
     };
     const checkProperty = (p: Val): void => {
       if (p.tag === "choice") for (const o of p.options) checkProperty(o);
-      else check(p.tag === "obj" ? (field(st, p, CHECK_KEYS) ?? undef) : p);
+      else check(p.tag === "obj" ? (field(st, p, X.CHECK_KEYS) ?? undef) : p);
     };
     const checkAll = (properties: Val): void => {
       if (properties.tag === "choice") {
@@ -1880,7 +1828,7 @@ const evaluateProgram = (
     };
     const properties = read(st, arg, "properties");
     if (properties !== undef) checkAll(properties);
-    for (const key of CHECK_KEYS) {
+    for (const key of X.CHECK_KEYS) {
       const v = cellFields(st, arg).get(key) ?? undef;
       const falsifiable = stated || values.truth(v) !== true;
       if (v !== undef && !(values.isBoolean(v) && falsifiable)) check(v);
@@ -1895,7 +1843,7 @@ const evaluateProgram = (
         if (!X.isNode(p) || X.typeOf(p) !== "Property") continue;
         const key = X.staticKey(p);
         if (
-          A.some(CHECK_KEYS, (k) => k === key) &&
+          A.some(X.CHECK_KEYS, (k) => k === key) &&
           checkConjuncts(p["value"], true, true, false)
         )
           hit = true;
@@ -1980,7 +1928,7 @@ const evaluateProgram = (
       if (TAPES.has(path)) return isTapeSpec(st, value);
       return (
         isCallable(value) ||
-        (EXPLORERS.has(path) &&
+        (X.EXPLORERS.has(path) &&
           A.some(values.optionsOf(value), (o) => o.tag === "obj"))
       );
     });
@@ -1990,7 +1938,7 @@ const evaluateProgram = (
     call: AstNode,
     items: ReadonlyArray<Item>
   ): void => {
-    const stated = EXPLORERS.has(path) && literalChecks(call);
+    const stated = X.EXPLORERS.has(path) && literalChecks(call);
     for (const variant of variantsOf(items)) {
       if (A.some(variant, (item) => item.open)) record("unresolved", call);
       const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];
@@ -1999,7 +1947,7 @@ const evaluateProgram = (
       for (const slot of slots) {
         const value = slot?.value ?? undef;
         if (TAPES.has(path)) runTape(st, value, call);
-        else if (EXPLORERS.has(path)) runModel(st, value, call, stated);
+        else if (X.EXPLORERS.has(path)) runModel(st, value, call, stated);
         else runPredicate(st, value, null, true, call);
       }
     }
@@ -2073,7 +2021,7 @@ const evaluateProgram = (
       else if (dependsOnErased(first)) record("unresolved", call);
       return undef;
     }
-    if (EFFECT_FUNCTIONS.has(path)) {
+    if (X.EFFECT_FUNCTIONS.has(path)) {
       const body = A.findFirst(vals, isCallable);
       unknownCall(st, vals);
       return body._tag === "Some"
@@ -2093,7 +2041,7 @@ const evaluateProgram = (
       operands.set(call, [first, second]);
       return values.sameValue(first, second);
     }
-    if (RESHAPERS.has(path)) {
+    if (X.RESHAPERS.has(path)) {
       const targets = values.optionsOf(first);
       const held = A.flatMap(targets, (o) => {
         const cell = cellOf(st, o);
@@ -2122,12 +2070,17 @@ const evaluateProgram = (
         write(st, into, String(i), lit(Str.slice(i, i + 1)(text)));
       return;
     }
-    const cell = st.heap.get(from);
-    if (from.tag !== "obj" || cell === undefined) {
+    const { heap } = st;
+    const held = heap.get(from);
+    if (from.tag !== "obj" || held === undefined) {
       write(st, into, null, fresh(undefined, mayAct(from)));
       hide(cellOf(st, into), from);
       return;
     }
+    let cell = held;
+    const refresh = () => {
+      cell = heap.get(from) ?? held;
+    };
     const entries = A.filter(
       ownEntries(cell.fields),
       ([k]) => !(from.isArray && k === "length")
@@ -2138,18 +2091,25 @@ const evaluateProgram = (
       !from.isArray &&
       !cell.complete &&
       !cell.fields.has("length");
-    const target = cellOf(st, into);
+    const target = { roams: false, hides: false };
     if (!cell.complete) {
       write(st, into, null, fresh(undefined, cell.hides));
       target.roams = true;
+      refresh();
       target.hides ||= cell.hides;
+      const current = cellOf(st, into);
+      current.roams = target.roams;
+      current.hides ||= target.hides;
     }
     const effects = () => {
+      refresh();
       if (!cell.jumbled && cell.complete) return;
       access(st, into, cellOf(st, into).traps);
       access(st, from, cell.traps);
+      refresh();
       if (into.tag === "obj" && into.isArray && cell.fields.has("length"))
         convert(st, read(st, from, "length"));
+      refresh();
     };
     effects();
     for (const [k] of entries) {
@@ -2587,33 +2547,32 @@ const evaluateProgram = (
 
   const havoc = (st: State, node: AstNode, mine: Effects): void => {
     const { names, keys } = index.mutatedWithin(node);
-    for (const b of st.vars.keys()) if (names.has(b.name)) st.vars.delete(b);
-    for (const cell of st.heap.values())
-      for (const key of keys) if (cell.escaped) forget(cell, key);
+    st.vars.each((b) => {
+      if (names.has(b.name)) st.vars.delete(b);
+    });
+    st.heap.each((v, seen) => {
+      if (!seen.escaped || !V.holds(seen)) return;
+      const cell = cellOf(st, v);
+      for (const key of keys) forget(cell, key);
+    });
     applyEffects(st, { ...mine, roams: false });
     st.roaming ||= mine.roams;
     if (X.suspends(node)) invalidate(st);
     st.dead = false;
   };
-  const covers = (st: State, all: Effects, some: Effects): boolean =>
-    (all.roams || !some.roams) &&
-    A.every(
-      [...some.cells],
-      ([v, gone]) =>
-        !st.heap.has(v) ||
-        all.cells.get(v) === true ||
-        all.cells.get(v) === gone
-    );
-  const joinEffects = (a: Effects, b: Effects): Effects => ({
-    cells: new Map([
-      ...a.cells,
-      ...A.map(
-        [...b.cells],
-        ([v, gone]) => [v, gone || a.cells.get(v) === true] as const
-      ),
-    ]),
-    roams: a.roams || b.roams,
-  });
+  const covers = (st: State, all: Effects, some: Effects): boolean => {
+    let covered = all.roams || !some.roams;
+    st.heap.eachMarked(some.cells, (v, _, gone) => {
+      const known = all.cells.get(v);
+      covered &&= known === true || known === gone;
+    });
+    return covered;
+  };
+  const joinEffects = (a: Effects, b: Effects): Effects => {
+    const cells = new V.Marks(a.cells);
+    cells.addAll(b.cells);
+    return { cells, roams: a.roams || b.roams };
+  };
   const checkpoint = () => {
     const [found, unsure] = [new Map(findings), new Map(unresolved)];
     const counts = [live, flagged] as const;
@@ -2926,8 +2885,8 @@ const evaluateProgram = (
   const frame = makeFrame(false);
   const env: Env = { scope, frame };
   const st: State = {
-    vars: new Map(),
-    heap: new Map(),
+    vars: new V.SlotMap((v) => v, copiesEagerly),
+    heap: new V.SlotMap(copyCell, copiesEagerly),
     dead: false,
     roaming: false,
   };
@@ -2949,17 +2908,24 @@ export const analyzeObligations = (input: {
   readonly parsed: ReturnType<typeof parseJsSync>;
   readonly source: string;
   readonly workLimit?: number | undefined;
+  readonly copiesEagerly?: boolean | undefined;
 }): ReadonlyArray<ObligationFinding> => {
-  const { parsed, source, workLimit = DEFAULT_WORK_LIMIT } = input;
+  const {
+    parsed,
+    source,
+    workLimit = DEFAULT_WORK_LIMIT,
+    copiesEagerly = false,
+  } = input;
   if (parsed.errors.length > 0) return [{ kind: "unresolved", offset: 0 }];
   const program: AstNode = { ...parsed.program };
-  return X.mentions({ program, names: TRIGGERS }) || X.statesTape(program)
-    ? evaluateProgram(program, source, workLimit)
+  return X.mentions({ program, names: X.TRIGGERS }) || X.statesTape(program)
+    ? evaluateProgram(program, source, workLimit, copiesEagerly)
     : [];
 };
 export const detectTautologicalObligations = (input: {
   readonly filename: string;
   readonly source: string;
   readonly workLimit?: number | undefined;
+  readonly copiesEagerly?: boolean | undefined;
 }): ReadonlyArray<ObligationFinding> =>
   analyzeObligations({ ...input, parsed: parseSourceSync(input) });

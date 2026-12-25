@@ -61,6 +61,7 @@ export type Val =
 export type FnVal = Extract<Val, { readonly tag: "fn" }>;
 
 export interface Binding {
+  readonly id: number;
   readonly name: string;
   readonly scopeNode: AstNode;
   readonly fnNode: AstNode | null;
@@ -72,6 +73,207 @@ export interface Scope {
   readonly fnNode: AstNode | null;
 }
 
+const CHUNK_BITS = 4;
+const CHUNK_SIZE = 16;
+interface Slot {
+  readonly id: number;
+}
+interface Chunk<K, V> {
+  readonly owner: object;
+  readonly keys: Array<K | undefined>;
+  readonly vals: Array<V | undefined>;
+  live: number;
+  mine: number;
+}
+const place = (k: Slot): number => k.id % CHUNK_SIZE;
+
+export class Marks {
+  private readonly bits: Map<number, number>;
+  constructor(from?: Marks) {
+    this.bits = new Map(from?.bits);
+  }
+  at(chunk: number): number {
+    return this.bits.get(chunk) ?? 0;
+  }
+  put(chunk: number, touched: number, lost: number): void {
+    const known = this.at(chunk);
+    const bits = known | touched | lost | (lost << CHUNK_SIZE);
+    if (bits !== known) this.bits.set(chunk, bits);
+  }
+  add(k: Slot, lost: boolean): void {
+    const bit = 1 << place(k);
+    this.put(k.id >> CHUNK_BITS, bit, lost ? bit : 0);
+  }
+  addAll(from: Marks): void {
+    for (const [chunk, bits] of from.bits)
+      this.put(chunk, bits & 0xffff, bits >>> CHUNK_SIZE);
+  }
+  get(k: Slot): boolean | undefined {
+    const bits = this.at(k.id >> CHUNK_BITS) >>> place(k);
+    return (bits & 1) === 0 ? undefined : ((bits >>> CHUNK_SIZE) & 1) === 1;
+  }
+  loseAll(): void {
+    for (const [chunk, bits] of this.bits)
+      this.bits.set(chunk, bits | (bits << CHUNK_SIZE));
+  }
+  hasLost(): boolean {
+    for (const bits of this.bits.values())
+      if (bits >>> CHUNK_SIZE !== 0) return true;
+    return false;
+  }
+}
+
+export class SlotMap<K extends Slot, V extends object> {
+  size = 0;
+  private owner = {};
+  private readonly chunks: Map<number, Chunk<K, V>>;
+  private readonly copy: (v: V) => V;
+  private readonly eager: boolean;
+  constructor(copy: (v: V) => V, eager: boolean, from?: SlotMap<K, V>) {
+    this.copy = copy;
+    this.eager = eager;
+    this.chunks = new Map(from?.chunks);
+    if (from === undefined) return;
+    this.size = from.size;
+    from.owner = {};
+  }
+  fork(): SlotMap<K, V> {
+    if (!this.eager) return new SlotMap(this.copy, false, this);
+    const out = new SlotMap<K, V>(this.copy, true);
+    this.each((k, v) => out.keep(k, this.copy(v)));
+    return out;
+  }
+  get(k: K): V | undefined {
+    return this.chunks.get(k.id >> CHUNK_BITS)?.vals[place(k)];
+  }
+  set(k: K, v: V): void {
+    const at = place(k);
+    const chunk = this.owned(k.id >> CHUNK_BITS);
+    if (chunk.vals[at] === undefined) this.size += 1;
+    chunk.live |= 1 << at;
+    chunk.mine &= ~(1 << at);
+    chunk.keys[at] = k;
+    chunk.vals[at] = v;
+  }
+  keep(k: K, v: V): V {
+    this.set(k, v);
+    this.owned(k.id >> CHUNK_BITS).mine |= 1 << place(k);
+    return v;
+  }
+  own(k: K): V | undefined {
+    const shared = this.get(k);
+    if (shared === undefined) return undefined;
+    const chunk = this.owned(k.id >> CHUNK_BITS);
+    return ((chunk.mine >>> place(k)) & 1) === 1
+      ? shared
+      : this.keep(k, this.copy(shared));
+  }
+  delete(k: K): void {
+    if (this.get(k) === undefined) return;
+    const at = place(k);
+    const chunk = this.owned(k.id >> CHUNK_BITS);
+    this.size -= 1;
+    chunk.live &= ~(1 << at);
+    chunk.keys[at] = undefined;
+    chunk.vals[at] = undefined;
+    if (chunk.live === 0) this.chunks.delete(k.id >> CHUNK_BITS);
+  }
+  each(visit: (k: K, v: V) => void): void {
+    for (const { keys, live, vals } of this.chunks.values())
+      visitSlots(keys, vals, live, visit);
+  }
+  eachMarked(marks: Marks, visit: (k: K, v: V, lost: boolean) => void): void {
+    for (const [index, { keys, live, vals }] of this.chunks) {
+      const bits = marks.at(index);
+      visitSlots(keys, vals, live & bits, (k, v) => {
+        visit(k, v, ((bits >>> (place(k) + CHUNK_SIZE)) & 1) === 1);
+      });
+    }
+  }
+  eachUnlike(
+    other: SlotMap<K, V>,
+    visit: (k: K, v: V, w: V | undefined) => void
+  ): void {
+    for (const [index, chunk] of this.chunks) {
+      const rival = other.chunks.get(index);
+      if (rival === chunk) continue;
+      visitSlots(chunk.keys, chunk.vals, chunk.live, (k, v) => {
+        const w = rival?.vals[place(k)];
+        if (v !== w) visit(k, v, w);
+      });
+    }
+  }
+  markLost(marks: Marks): void {
+    for (const [index, { live }] of this.chunks) marks.put(index, live, live);
+  }
+  private owned(index: number): Chunk<K, V> {
+    const held = this.chunks.get(index);
+    if (held?.owner === this.owner) return held;
+    const chunk: Chunk<K, V> = {
+      owner: this.owner,
+      keys: held?.keys.slice() ?? Arr.makeBy(CHUNK_SIZE, () => undefined),
+      vals: held?.vals.slice() ?? Arr.makeBy(CHUNK_SIZE, () => undefined),
+      live: held?.live ?? 0,
+      mine: 0,
+    };
+    this.chunks.set(index, chunk);
+    return chunk;
+  }
+}
+const visitSlots = <K, V>(
+  keys: ReadonlyArray<K | undefined>,
+  vals: ReadonlyArray<V | undefined>,
+  mask: number,
+  visit: (k: K, v: V) => void
+): void => {
+  for (let rest = mask; rest !== 0; rest &= rest - 1) {
+    const at = 31 - Math.clz32(rest & -rest);
+    const [k, v] = [keys[at], vals[at]];
+    if (k !== undefined && v !== undefined) visit(k, v);
+  }
+};
+
+export interface Cell {
+  readonly fields: Map<string, Val>;
+  complete: boolean;
+  escaped: boolean;
+  former: ReadonlyMap<string, Val>;
+  wasComplete: boolean;
+  roams: boolean;
+  hides: boolean;
+  traps: ReadonlySet<Val>;
+  readonly memos: Map<string, Val>;
+  readonly unsure: Set<string>;
+  jumbled: boolean;
+}
+export interface Effects {
+  readonly cells: Marks;
+  readonly roams: boolean;
+}
+export interface State {
+  vars: SlotMap<Binding, Val>;
+  heap: SlotMap<Val, Cell>;
+  dead: boolean;
+  roaming: boolean;
+}
+
+export const NO_FIELDS: ReadonlyMap<string, Val> = new Map();
+export const NO_TRAPS: ReadonlySet<Val> = new Set();
+export const recall = (cell: Cell): void => {
+  if (cell.fields.size === 0 && !cell.complete) return;
+  cell.wasComplete =
+    cell.complete || (cell.wasComplete && cell.fields.size > 0);
+  if (cell.fields.size === 0) return;
+  cell.former = new Map([...cell.former, ...cell.fields]);
+};
+export const holds = (c: Cell): boolean =>
+  c.complete || c.fields.size > 0 || c.memos.size > 0;
+export const isBare = (c: Cell): boolean => c.escaped && !holds(c);
+export const copyState = (st: State): State => ({
+  ...st,
+  vars: st.vars.fork(),
+  heap: st.heap.fork(),
+});
 const MAX_TEXT = 4096;
 const MAX_SHIFT = 256;
 const COMPARISONS = new Set(["===", "!==", "==", "!=", "<", "<=", ">", ">="]);
@@ -597,3 +799,16 @@ export const makeValues = (charge: (work: number) => void) => {
     watermark: () => next,
   };
 };
+export const emptyCell = (roams: boolean): Cell => ({
+  fields: new Map(),
+  complete: false,
+  escaped: true,
+  former: NO_FIELDS,
+  wasComplete: false,
+  roams,
+  hides: false,
+  traps: NO_TRAPS,
+  memos: new Map(),
+  unsure: new Set(),
+  jumbled: false,
+});

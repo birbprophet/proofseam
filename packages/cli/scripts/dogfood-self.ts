@@ -263,6 +263,40 @@ const seamStage = Effect.gen(function* () {
   return { mode: loaded.config.mode, manifest, output };
 });
 
+const measureMints = (receipt: C.VerificationReceipt) =>
+  Effect.forEach(
+    Arr.filter(MINT_BINDINGS, (b) => b.moduleName === receipt.moduleName),
+    (binding) =>
+      Effect.gen(function* () {
+        const { moduleName } = binding;
+        const specHash = yield* Schema.decodeEffect(C.Sha256Digest)(
+          receipt.specHash
+        );
+        const [elapsed, result] = yield* mintAntiTheaterReceipt({
+          ...binding,
+          projectDir: join(ROOT, "lean"),
+          specHash,
+          artifactPath: join(ROOT, binding.artifactPath),
+          timeoutMs: 300_000,
+          driverCache: DRIVER_CACHE,
+        }).pipe(
+          Effect.mapError((e) =>
+            DogfoodError.make({
+              message: `${moduleName}: ${e.message}`,
+              cause: e,
+            })
+          ),
+          Effect.timed
+        );
+        process.stderr.write(
+          `dogfood: minted ${moduleName} in ${Duration.toSeconds(elapsed).toFixed(1)}s\n`
+        );
+        return { binding, result };
+      }),
+    { concurrency: 2 }
+  );
+type MeasuredMint = Effect.Success<ReturnType<typeof measureMints>>[number];
+
 const kernelStage = (
   gitSha: C.GitSha,
   gitDirty: boolean,
@@ -332,13 +366,20 @@ const kernelStage = (
           });
           if (Result.isFailure(derived))
             return yield* fail(`${moduleName}: ${derived.failure}`);
-          return derived.success;
+          return {
+            receipt: derived.success,
+            mints: yield* measureMints(derived.success),
+          };
         }),
       { concurrency: 4 }
     );
     const dir = yield* tempDir;
-    return yield* Seal.roundTripReceipts({
-      receipts: Arr.sortWith(verified, (r) => r.moduleName, Order.String),
+    const receipts = yield* Seal.roundTripReceipts({
+      receipts: Arr.sortWith(
+        Arr.map(verified, ({ receipt }) => receipt),
+        (r) => r.moduleName,
+        Order.String
+      ),
       secret,
       dir,
     }).pipe(
@@ -346,6 +387,7 @@ const kernelStage = (
         DogfoodError.make({ message, cause: message })
       )
     );
+    return { receipts, measured: Arr.flatMap(verified, ({ mints }) => mints) };
   }).pipe(Effect.scoped);
 
 const measureStatements = (modules: ReadonlyArray<string>) =>
@@ -545,61 +587,47 @@ const lakeStage = Effect.gen(function* () {
   );
 }).pipe(Effect.scoped);
 
-const mintStage = (kernel: ReadonlyArray<C.VerificationReceipt>) =>
-  Effect.forEach(
-    MINT_BINDINGS,
-    (binding) =>
-      Effect.gen(function* () {
-        const { moduleName } = binding;
-        const receipt = Arr.findFirst(
-          kernel,
-          (r) => r.moduleName === moduleName
-        );
-        if (Option.isNone(receipt))
-          return yield* fail(
-            `${moduleName}: no kernel receipt to mint against`
+const attributeMints =
+  (measured: ReadonlyArray<MeasuredMint>) =>
+  (kernel: ReadonlyArray<C.VerificationReceipt>) =>
+    Effect.forEach(
+      MINT_BINDINGS,
+      (binding) =>
+        Effect.gen(function* () {
+          const { moduleName } = binding;
+          const minted = Arr.findFirst(measured, (m) => m.binding === binding);
+          if (Option.isNone(minted))
+            return yield* fail(
+              `${moduleName}: no kernel receipt to mint against`
+            );
+          const { result } = minted.value;
+          yield* ensure(
+            result.verdict.accepted,
+            `${moduleName}: anti-theater refused ${Arr.join(
+              Arr.map(
+                result.verdict.refusals,
+                (r) => `${r.check} (${r.reason})`
+              ),
+              ", "
+            )}`
           );
-        const specHash = yield* Schema.decodeEffect(C.Sha256Digest)(
-          receipt.value.specHash
-        );
-        const artifactPath = join(ROOT, binding.artifactPath);
-        const result = yield* mintAntiTheaterReceipt({
-          ...binding,
-          projectDir: join(ROOT, "lean"),
-          specHash,
-          artifactPath,
-          timeoutMs: 300_000,
-          driverCache: DRIVER_CACHE,
-        }).pipe(
-          Effect.mapError((e) =>
-            DogfoodError.make({
-              message: `${moduleName}: ${e.message}`,
-              cause: e,
-            })
-          )
-        );
-        yield* ensure(
-          result.verdict.accepted,
-          `${moduleName}: anti-theater refused ${Arr.join(
-            Arr.map(result.verdict.refusals, (r) => `${r.check} (${r.reason})`),
-            ", "
-          )}`
-        );
-        const attributed = attributeMint({
-          binding,
-          artifactDigest: C.sha256Digest(readFileSync(artifactPath)),
-          kernel,
-          minted: result.minted,
-        });
-        if (Result.isFailure(attributed))
-          return yield* fail(attributed.failure);
-        return {
-          minted: attributed.success,
-          ungated: Arr.filter(result.emitters, (e) => e !== binding.target),
-        };
-      }),
-    { concurrency: 2 }
-  );
+          const attributed = attributeMint({
+            binding,
+            artifactDigest: C.sha256Digest(
+              readFileSync(join(ROOT, binding.artifactPath))
+            ),
+            kernel,
+            minted: result.minted,
+          });
+          if (Result.isFailure(attributed))
+            return yield* fail(attributed.failure);
+          return {
+            minted: attributed.success,
+            ungated: Arr.filter(result.emitters, (e) => e !== binding.target),
+          };
+        }),
+      { concurrency: 1 }
+    );
 
 const program = Effect.gen(function* () {
   const gitSha = Schema.decodeUnknownOption(C.GitSha)(
@@ -615,11 +643,12 @@ const program = Effect.gen(function* () {
   const outside = yield* profileStage;
   const lean = leanBinaryDigest();
   const secret = Seal.newReceiptKey();
-  const [receipts, seam] = yield* Effect.all(
+  const [{ receipts, measured }, seam] = yield* Effect.all(
     [kernelStage(gitSha.value, gitDirty, lean, secret), seamStage],
     { concurrency: 2 }
   );
   const statements = yield* statementStage(receipts, secret);
+  const mintStage = attributeMints(measured);
   const mints = yield* Lake.mintThenLake({
     mint: mintStage(receipts),
     lake: lakeStage,

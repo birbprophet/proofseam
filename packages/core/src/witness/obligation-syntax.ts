@@ -55,6 +55,55 @@ const FAILURES = new Set([
   "dieMessage",
   "failCause",
 ]);
+export const TRIGGERS = new Set([
+  "Verify",
+  "exploreModel",
+  "checkTape",
+  "checkTapeProof",
+  "FastCheck",
+  "fast-check",
+  "fc",
+]);
+export const EXPLORERS = new Set(["Verify.model", "exploreModel"]);
+export const NAMED_APIS = new Set([
+  "Verify",
+  "exploreModel",
+  "checkTape",
+  "checkTapeProof",
+  "assert",
+  "expect",
+]);
+export const API_ROOTS = new Set([
+  "Verify",
+  "fc",
+  "assert",
+  "Object",
+  "Math",
+  "Reflect",
+]);
+export const EFFECT_FUNCTIONS = new Set([
+  "Effect.fn",
+  "Effect.fnUntraced",
+  "Effect.fnUntracedEager",
+]);
+export const CHECK_KEYS = [
+  "check",
+  "assert",
+  "invariant",
+  "property",
+  "prove",
+  "holds",
+  "predicate",
+] as const;
+export const INIT_KEYS = ["init", "initial", "state", "vars"] as const;
+export const RESHAPERS = new Set([
+  "Object.defineProperty",
+  "Object.defineProperties",
+  "Object.setPrototypeOf",
+  "Reflect.defineProperty",
+  "Reflect.setPrototypeOf",
+]);
+export const MODULE_ROOTS = new Set([...API_ROOTS, "Effect"]);
 const EQUALITIES = new Set(["eq", "Eq", "equals", "is"]);
 const CONTEXT_CALLS = new Set([
   "checkTape",
@@ -112,13 +161,26 @@ const CHILDREN = new WeakMap<AstNode, ReadonlyArray<AstNode>>();
 export const childrenOf = (n: AstNode): ReadonlyArray<AstNode> => {
   const known = CHILDREN.get(n);
   if (known !== undefined) return known;
-  const children = A.flatMap(Rec.toEntries(n), ([key, v]) => {
-    if (TYPE_KEYS.has(key)) return [];
-    if (A.isArray(v)) return A.filter(v, isNode);
-    return isNode(v) ? [v] : [];
-  });
+  const children: Array<AstNode> = [];
+  for (const key of Rec.keys(n)) {
+    if (TYPE_KEYS.has(key)) continue;
+    const v = n[key];
+    if (A.isArray(v)) {
+      for (const child of v) if (isNode(child)) children.push(child);
+    } else if (isNode(v)) children.push(v);
+  }
   CHILDREN.set(n, children);
   return children;
+};
+const perNode = <T>(ask: (n: AstNode) => T): ((n: AstNode) => T) => {
+  const known = new WeakMap<AstNode, { readonly answer: T }>();
+  return (n) => {
+    const hit = known.get(n);
+    if (hit !== undefined) return hit.answer;
+    const answer = ask(n);
+    known.set(n, { answer });
+    return answer;
+  };
 };
 export const propertyName = (name: string): string =>
   /^[@#\\]/u.test(name) ? `\\${name}` : name;
@@ -298,7 +360,7 @@ export const IMPURE = new Set([
   "ClassExpression",
   "ClassDeclaration",
 ]);
-export const localNames = (fn: AstNode): ReadonlySet<string> => {
+export const localNames = perNode((fn): ReadonlySet<string> => {
   const out = new Set<string>();
   const visit = (n: AstNode): void => {
     const type = typeOf(n);
@@ -316,7 +378,7 @@ export const localNames = (fn: AstNode): ReadonlySet<string> => {
   for (const p of nodesOf(fn, "params"))
     for (const name of patternNames(p)) out.add(name);
   return out;
-};
+});
 export const mentions = (input: {
   readonly program: AstNode;
   readonly names: ReadonlySet<string>;
@@ -501,15 +563,21 @@ const inside = (n: AstNode, site: Site): boolean =>
   site.pos >= startOf(n) && site.pos < endOf(n);
 export const indexMutations = (program: AstNode) => {
   const index = collectMutations(program);
-  const later = (
-    sites: ReadonlyMap<string, ReadonlyArray<Site>>,
-    b: Binding,
-    fnNode: AstNode
-  ): boolean =>
-    A.some(
-      sites.get(b.name) ?? [],
-      (w) => inside(b.scopeNode, w) && mayRunLater(index, w, fnNode)
-    );
+  const laterSites = (sites: ReadonlyMap<string, ReadonlyArray<Site>>) => {
+    const namesOf = perNode(() => new Map<string, ReadonlyArray<Site>>());
+    return (b: Binding, fnNode: AstNode): boolean => {
+      if (!sites.has(b.name)) return false;
+      const names = namesOf(fnNode);
+      let known = names.get(b.name);
+      if (known === undefined) {
+        known = A.filter(sites.get(b.name) ?? [], (w) =>
+          mayRunLater(index, w, fnNode)
+        );
+        names.set(b.name, known);
+      }
+      return known.length > 0 && A.some(known, (w) => inside(b.scopeNode, w));
+    };
+  };
   const keysOf = (sites: ReadonlyArray<MemberWrite>) =>
     new Set(A.map(sites, (w) => w.key));
   const holders = new Set([
@@ -542,10 +610,8 @@ export const indexMutations = (program: AstNode) => {
         index.writes.get(b.name) ?? [],
         (w) => inside(b.scopeNode, w) && w.fnNode !== b.fnNode
       ),
-    writtenLater: (b: Binding, fnNode: AstNode): boolean =>
-      later(index.writes, b, fnNode),
-    sharedLater: (b: Binding, fnNode: AstNode): boolean =>
-      later(index.bare, b, fnNode),
+    writtenLater: laterSites(index.writes),
+    sharedLater: laterSites(index.bare),
     membersWrittenLater: (fnNode: AstNode): ReadonlySet<string | null> =>
       keysOf(A.filter(index.members, (w) => mayRunLater(index, w, fnNode))),
     mutatedWithin: (n: AstNode) => ({
@@ -559,7 +625,7 @@ export const indexMutations = (program: AstNode) => {
   };
 };
 
-export const hoistedVars = (body: AstNode): ReadonlyArray<string> => {
+export const hoistedVars = perNode((body): ReadonlyArray<string> => {
   const out: Array<string> = [];
   const visit = (n: AstNode): void => {
     if (typeOf(n) === "VariableDeclaration" && n["kind"] === "var")
@@ -569,7 +635,7 @@ export const hoistedVars = (body: AstNode): ReadonlyArray<string> => {
   };
   for (const c of childrenOf(body)) visit(c);
   return out;
-};
+});
 export const declaredNames = (
   statements: ReadonlyArray<unknown>
 ): ReadonlyArray<string> =>

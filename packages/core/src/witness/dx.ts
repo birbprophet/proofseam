@@ -323,7 +323,7 @@ const walkAst = (
   }
   if (!isRec(node)) return;
   visit(node);
-  for (const [, val] of Rec.toEntries(node)) walkAst(val, visit);
+  for (const key of Rec.keys(node)) walkAst(node[key], visit);
 };
 const stripGlobal = (chain: ReadonlyArray<string>) =>
   chain[0] === "globalThis" || chain[0] === "window" || chain[0] === "self"

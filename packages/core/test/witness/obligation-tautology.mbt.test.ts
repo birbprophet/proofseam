@@ -4022,6 +4022,104 @@ it.effect(
   30_000
 );
 
+const REENTRANT = Arr.map(
+  [
+    [
+      '{ ...o0, ["__proto__"]: o2 }',
+      "o2 = new Proxy(o1, {}); o0.c = () => { o2 = [o0[0], ...o1]; return v2; }; assert.strictEqual(o2.c, o2[0]);",
+    ],
+    [
+      '{ ["__proto__"]: o0, get a() { o1.b = ext(v2); return v0; } }',
+      "o0.length = o2; o2 = { b: v0 }; if (c()) { o2[v2] = o1[1]; } else { eq(o2, o2); } assert.strictEqual(o2[1], o0.b);",
+    ],
+    [
+      "{ [v2]: [v0, o0], get a() { v2 = o2.a; return v0; } }",
+      "o2 = c() ? o1 : o0; assert.strictEqual(o0[0], o2.c); assert.deepEqual(o2, o0);",
+    ],
+    [
+      "{ set b(x) { v0 = o0.b; } }",
+      "o0.__proto__ = o1; assert.strictEqual(o2[1], o0[1]);",
+    ],
+    [
+      '{ ["__proto__"]: o0 }',
+      "o0.a = () => { assert.deepEqual(o0, o1); return v0; }; o1.b = o1; assert.strictEqual(o1.b, o1.length); assert.deepEqual(o0, o0); return v0 === o0.a;",
+    ],
+    [
+      "{ [v1]: o1[1], get a() { assert.deepEqual(o1, o2); return v0; } }",
+      "o2.length = o1; assert.strictEqual(o2.length, o1.c);",
+    ],
+    [
+      "{ [v0]: [v2, o0] }",
+      'c() && (o2.length = () => { o1 = { ["__proto__"]: o1 }; return v1; }); ext(o1[1]); assert.strictEqual(o0.c, o2[0]);',
+    ],
+    [
+      "{ a: o0.b, valueOf() { o2.c = v2; return 0; } }",
+      "o2[v1] = c() ? o1 : o0; assert.strictEqual(o1.a, o2.length);",
+    ],
+    [
+      "{ set c(x) { o1[0] = 1; }, get a() { eq(o0, o1); return v2; }, ...o0 }",
+      "o2.length = o0; v2 = `${o2}`; assert.strictEqual(o0.a, o0.b);",
+    ],
+  ] as const,
+  ([made, body]) =>
+    `let v0 = target, v1 = other, v2 = v0; let o0 = { a: v0 }, o1 = ${made}, o2 = [v1];\n${body} assert.deepEqual(o0, o1); return v0 === o1.a;`
+);
+it.effect(
+  "reaches the same findings at the same cost whether branches share state or copy it",
+  () =>
+    Effect.gen(function* () {
+      const seen = { flagged: 0 };
+      const agree = (source: string) => {
+        const analyze = (copiesEagerly: boolean, workLimit?: number) =>
+          W.detectTautologicalObligations({
+            filename: "same.ts",
+            source,
+            workLimit,
+            copiesEagerly,
+          });
+        const isSpent = (copiesEagerly: boolean, limit: number) =>
+          analyze(copiesEagerly, limit)[0]?.offset === 0;
+        const found = analyze(false);
+        assert.deepStrictEqual(found, analyze(true), source);
+        let [low, high] = [0, 1 << 20];
+        assert.isFalse(isSpent(false, high), source);
+        while (high - low > 1) {
+          const middle = (low + high) >> 1;
+          if (isSpent(false, middle)) low = middle;
+          else high = middle;
+        }
+        assert.isTrue(isSpent(true, low), source);
+        assert.isFalse(isSpent(true, high), source);
+        if (found.length > 0) seen.flagged += 1;
+      };
+      yield* exhaustive({
+        axes: { body: REENTRANT },
+        prop: ({ body }) =>
+          Effect.sync(() => {
+            agree(`${IMPORTS}${prop(body)}`);
+          }),
+      });
+      const verdict = yield* checkTape({
+        seed: 0x0222_0001,
+        runs: 40,
+        gen: (t) => {
+          const [left, right] = [genExpr(t, 1), genExpr(t, 1)];
+          const body = `${PRELUDE}\n${showBody(genBody(t, 3))}`;
+          return `${IMPORTS}${prop(
+            `${body}\nassert.strictEqual(v1, v1);\nassert.strictEqual(${showExpr(left)}, ${showExpr(right)});`
+          )}`;
+        },
+        prop: (source) =>
+          Effect.sync(() => {
+            agree(source);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(seen.flagged, 40);
+    }),
+  30_000
+);
+
 it.effect(
   "copies the characters of a string source through every setter they reach",
   () =>
