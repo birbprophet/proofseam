@@ -10,18 +10,24 @@ import * as R from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { ChildProcess } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
 import {
   fillView,
+  launchProc,
   ProcExecError,
   type ProcInput,
+  readStatus,
+  relaunchUnstarted,
   runProcAsync,
   runProcSafe,
   stagePlan,
   stageProc,
+  UnstartedError,
 } from "../../src/realize/proc.ts";
 import { resolveExecutable } from "../../src/realize/rust-guard.ts";
 import { type PackedStage, resolveStagedExec } from "../../src/staged-exec.ts";
@@ -813,6 +819,11 @@ it.live(
   60_000
 );
 
+const MOUNT_LOSS =
+  /^bwrap: Can't bind mount \/oldroot(?<lost>\S+) on \/newroot\k<lost>: (?:Unable to mount source on destination: No such file or directory|Unable to find "\/newroot\k<lost> \(deleted\)" in mount table)\n$/u;
+const lostSibling = (stderr: string) =>
+  MOUNT_LOSS.exec(stderr)?.groups?.["lost"];
+
 const PATH_LIMIT = 4095;
 const deepSibling = (root: string) => {
   let dir = root;
@@ -849,26 +860,35 @@ it.live(
                 sent === "nothing" ? "" : stage.bytes,
                 stage.data,
                 "",
+                "",
               ];
-              const fds: Array<number> = [];
-              const out = yield* Effect.sync(() => {
-                for (const [n, content] of contents.entries()) {
-                  const file = path.join(root, `fd-${String(n)}`);
-                  fs.writeFileSync(file, content);
-                  fds.push(fs.openSync(file, n === 2 ? "w" : "r"));
-                }
-                return spawnSync("/usr/bin/bwrap", [...stage.args], {
-                  cwd,
-                  encoding: "utf8",
-                  timeout: 20_000,
-                  stdio: ["ignore", "pipe", "pipe", ...fds],
-                });
-              }).pipe(
-                Effect.ensuring(
-                  Effect.sync(() => {
-                    for (const fd of fds) fs.closeSync(fd);
-                  })
-                )
+              const start = Effect.suspend(() => {
+                const fds: Array<number> = [];
+                return Effect.sync(() => {
+                  for (const [n, content] of contents.entries()) {
+                    const file = path.join(root, `fd-${String(n)}`);
+                    fs.writeFileSync(file, content);
+                    fds.push(fs.openSync(file, n >= 2 ? "w" : "r"));
+                  }
+                  return spawnSync("/usr/bin/bwrap", [...stage.args], {
+                    cwd,
+                    encoding: "utf8",
+                    timeout: 20_000,
+                    stdio: ["ignore", "pipe", "pipe", ...fds],
+                  });
+                }).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      for (const fd of fds) fs.closeSync(fd);
+                    })
+                  )
+                );
+              });
+              const out = yield* start.pipe(
+                Effect.repeat({
+                  times: 8,
+                  while: ({ stderr }) => lostSibling(stderr) !== undefined,
+                })
               );
               if (process.platform === "linux") {
                 assert.isUndefined(out.error, String(out.error));
@@ -883,4 +903,505 @@ it.live(
       assert.strictEqual(verdict.runs, 2);
     }),
   60_000
+);
+
+const UNSTARTED = {
+  absent: { script: "#!/absent/interpreter\n", code: undefined },
+  forged: {
+    script: `#!/bin/sh
+echo ran >> ran
+echo "bwrap: Can't bind mount /oldroot/tmp/x on /newroot/tmp/x: No such file or directory" >&2
+exit 1
+`,
+    code: 1,
+  },
+} as const;
+
+it.live(
+  "launches again only a command that bwrap never started",
+  () =>
+    Effect.gen(function* () {
+      const relaunched = yield* exhaustive({
+        axes: {
+          lost: [0, 1, 2, 8, 9, 20] as const,
+          last: ["succeeds", "fails"] as const,
+        },
+        prop: ({ lost, last }) =>
+          Effect.gen(function* () {
+            let launches = 0;
+            const out = yield* Effect.result(
+              relaunchUnstarted(
+                Effect.suspend(
+                  (): Effect.Effect<number, ProcExecError | UnstartedError> => {
+                    launches += 1;
+                    if (launches <= lost)
+                      return Effect.fail(
+                        UnstartedError.make({ message: "vanished" })
+                      );
+                    return last === "succeeds"
+                      ? Effect.succeed(launches)
+                      : Effect.fail(ProcExecError.make({ message: "refused" }));
+                  }
+                )
+              )
+            );
+            assert.strictEqual(launches, Math.min(lost, 8) + 1);
+            if (lost <= 8 && last === "succeeds") {
+              assert.deepStrictEqual(out, Result.succeed(lost + 1));
+              return;
+            }
+            assert.isTrue(Result.isFailure(out));
+            if (Result.isSuccess(out)) return;
+            assert.instanceOf(out.failure, ProcExecError);
+            assert.strictEqual(
+              out.failure.message,
+              lost > 8 ? "vanished" : "refused"
+            );
+          }),
+      });
+      assert.strictEqual(relaunched.runs, 12);
+      const verdict = yield* exhaustive({
+        axes: { kind: ["absent", "forged"] as const, leg: LEGS },
+        prop: ({ kind, leg }) =>
+          withRoot((root) =>
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                const { script, code } = UNSTARTED[kind];
+                const cmd = path.join(root, "bin", "tool");
+                const cwd = path.join(root, "work");
+                fs.mkdirSync(cwd);
+                write(cmd, script);
+                const out = yield* Effect.result(
+                  runProcAsync({ cmd, args: [], cwd })
+                );
+                if (code === undefined || leg === "refused") {
+                  assert.isTrue(Result.isFailure(out));
+                  if (Result.isSuccess(out)) return;
+                  assert.instanceOf(out.failure, ProcExecError);
+                  assert.match(
+                    out.failure.message,
+                    leg === "staged"
+                      ? /failed to spawn: .*bwrap did not confirm its exit: bwrap: execvp/u
+                      : /failed to spawn: /u
+                  );
+                  return;
+                }
+                assert.strictEqual(settled(out).code, code);
+                assert.strictEqual(
+                  fs.readFileSync(path.join(cwd, "ran"), "utf8"),
+                  "ran\n"
+                );
+              })
+            )
+          ),
+      });
+      assert.strictEqual(verdict.runs, 2 * LEGS.length);
+    }),
+  60_000
+);
+
+const FORKED = '{ "child-pid": 7, "mnt-namespace": 4026532183 }\n';
+const STATUSES = {
+  silent: ["", "silent"],
+  forked: [FORKED, "forked"],
+  exited: [`${FORKED}{ "exit-code": 7 }\n`, { code: 7 }],
+  zero: [`${FORKED}{ "exit-code": 0 }\n`, { code: 0 }],
+  "cut fork": ['{ "child-pid": 7 }', "malformed"],
+  "cut exit": [`${FORKED}{ "exit-code": 7 }`, "malformed"],
+  "cut key": [`${FORKED}{ "exit-code"`, "malformed"],
+  "no value": [`${FORKED}{ "exit-code": }\n`, "malformed"],
+  text: [`${FORKED}{ "exit-code": "0" }\n`, "malformed"],
+  fraction: [`${FORKED}{ "exit-code": 0.5 }\n`, "malformed"],
+  negative: [`${FORKED}{ "exit-code": -1 }\n`, "malformed"],
+  large: [`${FORKED}{ "exit-code": 256 }\n`, "malformed"],
+  orphan: ['{ "exit-code": 0 }\n', "malformed"],
+  repeated: [`${FORKED}${FORKED}`, "malformed"],
+  trailing: [`${FORKED}{ "exit-code": 0 }\n{}\n`, "malformed"],
+  blank: ["\n", "malformed"],
+  namespaces: [
+    '{ "child-pid": 7, "cgroup-namespace": 1, "ipc-namespace": 2, "mnt-namespace": 3, "net-namespace": 4, "pid-namespace": 5, "uts-namespace": 6 }\n',
+    "forked",
+  ],
+} as const;
+
+const FIELDS = {
+  child: '"child-pid": 7',
+  exit: '"exit-code": 0',
+  "other exit": '"exit-code": 1',
+  "escaped exit": '"exit\\u002dcode": 0',
+  namespace: '"mnt-namespace": 3',
+  unknown: '"started": 1',
+} as const;
+const FIELD_KEYS = [
+  "child",
+  "exit",
+  "other exit",
+  "escaped exit",
+  "namespace",
+  "unknown",
+] as const satisfies ReadonlyArray<keyof typeof FIELDS>;
+
+const LEXEMES = {
+  "0": 0,
+  "1": 1,
+  "255": 255,
+  "256": 256,
+  "9007199254740991": 9007199254740991,
+  "9007199254740992": undefined,
+  "9007199254740993": undefined,
+  "1e-400": undefined,
+  "1E-400": undefined,
+  "255.00000000000000001": undefined,
+  "0.99999999999999999": undefined,
+  "0.0": undefined,
+  "7.0": undefined,
+  "1e0": undefined,
+  "1e+0": undefined,
+  "10e-1": undefined,
+  "-0": undefined,
+  "-0.0": undefined,
+  "-1": undefined,
+  "+1": undefined,
+  "01": undefined,
+  '"1"': undefined,
+  "[1]": undefined,
+  null: undefined,
+} as const;
+
+const spawnedWith = <A, E>(
+  use: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
+  script: (launch: number) => string | undefined
+) =>
+  Effect.gen(function* () {
+    const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const printed: Array<string> = [];
+    const launched = () =>
+      Arr.filter(printed, (text) => lostSibling(text) === undefined).length;
+    const out = yield* Effect.result(use).pipe(
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((cmd) => {
+          const at = printed.push("") - 1;
+          const shim = script(launched());
+          return real
+            .spawn(
+              shim === undefined || cmd._tag !== "StandardCommand"
+                ? cmd
+                : ChildProcess.make(
+                    "/bin/sh",
+                    ["-c", shim, cmd.command, ...cmd.args],
+                    cmd.options
+                  )
+            )
+            .pipe(
+              Effect.map((h) =>
+                ChildProcessSpawner.makeHandle({
+                  ...h,
+                  stderr: Stream.tap(h.stderr, (part) =>
+                    Effect.sync(() => {
+                      printed[at] += Buffer.from(part).toString("utf8");
+                    })
+                  ),
+                })
+              )
+            );
+        })
+      )
+    );
+    return { out, launches: launched(), printed };
+  }).pipe(Effect.provide(NodeServices.layer));
+
+const FORK_ONLY = `echo '{ "child-pid": '$$' }' >&6; exit 1`;
+const rewritten = (rest: string) =>
+  `exec 7>&1; "$0" "$@" 6>&1 1>&7 | { exec 5>&-; read -r line; echo "$line" >&6; if read -r line; then ${rest}; fi; } & exec 5>&-; wait`;
+const SHIMS = {
+  "exits silently": { script: "exit 1", again: true },
+  "exits after fork": { script: FORK_ONLY, again: true },
+  "garbles its fork": {
+    script: `printf '{ "child-pid":' >&6; exit 1`,
+    again: false,
+  },
+  "stays alive unreported": {
+    script: "exec 5>&- 6>&- 2>&-; exec sleep 30",
+    again: false,
+  },
+  "forks with an exit": {
+    script: `echo '{ "child-pid": '$$', "exit-code": 0 }' >&6; exit 1`,
+    again: false,
+  },
+  "forks twice at once": {
+    script: `echo '{ "child-pid": 1, "child-pid": '$$' }' >&6; exit 1`,
+    again: false,
+  },
+  "claims an exit it never had": {
+    script: `echo '{ "exit-code": 0 }' >&6; exit 0`,
+    again: false,
+  },
+  "loses the exit": { script: rewritten(":"), again: false },
+  "truncates the exit": {
+    script: rewritten(`printf '{ "exit-code": 0' >&6`),
+    again: false,
+  },
+  "garbles the exit": {
+    script: rewritten(`echo '{ "exit-code": }' >&6`),
+    again: false,
+  },
+  "reports an underflowed exit": {
+    script: `printf '{"child-pid":7}\\n{"exit-code":1e-400}\\n' >&6; exit 0`,
+    again: false,
+  },
+  "underflows the exit": {
+    script: rewritten(`echo '{"exit-code":1e-400}' >&6`),
+    again: false,
+  },
+  "repeats the exit": {
+    script: rewritten(`echo '{ "exit-code": 1, "exit-code": 0 }' >&6`),
+    again: false,
+  },
+  "misreports the exit": {
+    script: rewritten(`echo '{ "exit-code": 5 }' >&6`),
+    again: false,
+  },
+} as const;
+const SHIM_KEYS = [
+  "exits silently",
+  "exits after fork",
+  "garbles its fork",
+  "stays alive unreported",
+  "forks with an exit",
+  "forks twice at once",
+  "claims an exit it never had",
+  "loses the exit",
+  "truncates the exit",
+  "garbles the exit",
+  "reports an underflowed exit",
+  "underflows the exit",
+  "repeats the exit",
+  "misreports the exit",
+] as const satisfies ReadonlyArray<keyof typeof SHIMS>;
+const ONCE = `#!/bin/sh\necho ran >> ran\necho ${ORIGINAL}\n`;
+const ranTimes = (cwd: string) => {
+  const file = path.join(cwd, "ran");
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+};
+const STAGED = Arr.filter(LEGS, (leg) => leg === "staged");
+
+it.live(
+  "runs a command at most once and only believes a complete bwrap report",
+  () =>
+    Effect.gen(function* () {
+      for (const [name, [text, status]] of Rec.toEntries(STATUSES))
+        assert.deepStrictEqual(readStatus(text), status, name);
+      const fields = yield* exhaustive({
+        axes: {
+          first: FIELD_KEYS,
+          second: FIELD_KEYS,
+          line: ["fork", "exit"] as const,
+        },
+        prop: ({ first, second, line }) =>
+          Effect.sync(() => {
+            const record = `{ ${FIELDS[first]}, ${FIELDS[second]} }\n`;
+            const legitimate =
+              line === "fork" &&
+              first !== second &&
+              Arr.every([first, second], (key) =>
+                Arr.contains(["child", "namespace"], key)
+              );
+            assert.strictEqual(
+              readStatus(line === "fork" ? record : `${FORKED}${record}`),
+              legitimate ? "forked" : "malformed"
+            );
+          }),
+      });
+      assert.strictEqual(fields.runs, FIELD_KEYS.length ** 2 * 2);
+      const numbers = yield* exhaustive({
+        axes: {
+          lexeme: Rec.keys(LEXEMES),
+          field: ["child-pid", "mnt-namespace", "exit-code"] as const,
+          gap: ["", " "] as const,
+        },
+        prop: ({ lexeme, field, gap }) =>
+          Effect.sync(() => {
+            const value = LEXEMES[lexeme];
+            const record = `"${field}"${gap}:${gap}${lexeme}${gap}}\n`;
+            const texts = {
+              "child-pid": `{${record}`,
+              "mnt-namespace": `{"child-pid":7,${record}`,
+              "exit-code": `{"child-pid":7}\n{${record}`,
+            };
+            const fits =
+              value !== undefined &&
+              (field !== "child-pid" || value >= 1) &&
+              (field !== "exit-code" || value <= 255);
+            const read =
+              field === "exit-code" ? { code: value ?? -1 } : "forked";
+            assert.deepStrictEqual(
+              readStatus(texts[field]),
+              fits ? read : "malformed"
+            );
+          }),
+      });
+      assert.strictEqual(numbers.runs, Rec.keys(LEXEMES).length * 6);
+      const verdict = yield* exhaustive({
+        axes: { shim: SHIM_KEYS, siblings: [2, 3500] as const },
+        prop: ({ shim, siblings }) =>
+          withRoot((root) =>
+            Effect.gen(function* () {
+              if (STAGED.length === 0) return;
+              const { script, again } = SHIMS[shim];
+              const cmd = path.join(root, "bin", "tool");
+              const cwd = path.join(root, "work");
+              fs.mkdirSync(cwd);
+              write(cmd, ONCE);
+              crowd(root, siblings);
+              const { out, launches } = yield* spawnedWith(
+                launchProc({ cmd, args: [], cwd }),
+                (launch) => (launch === 1 ? script : undefined)
+              );
+              assert.strictEqual(launches, again ? 2 : 1);
+              if (again) {
+                assert.deepStrictEqual(
+                  out,
+                  Result.succeed({
+                    code: 0,
+                    stdout: `${ORIGINAL}\n`,
+                    stderr: "",
+                  })
+                );
+                assert.strictEqual(ranTimes(cwd), "ran\n");
+                return;
+              }
+              assert.isTrue(Result.isFailure(out));
+              if (Result.isFailure(out))
+                assert.instanceOf(out.failure, ProcExecError);
+              const started = Str.endsWith("the exit")(shim);
+              assert.strictEqual(ranTimes(cwd), started ? "ran\n" : "");
+            })
+          ),
+      });
+      assert.strictEqual(verdict.runs, SHIM_KEYS.length * 2);
+    }),
+  60_000
+);
+
+it.live(
+  "holds one executable identity through every launch of an invocation",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          fault: FAULT_KEYS,
+          identity: ["default", "pinned", "fresh"] as const,
+          rebound: [false, true] as const,
+        },
+        prop: ({ fault, identity, rebound }) =>
+          withRoot((root) =>
+            Effect.gen(function* () {
+              if (STAGED.length === 0) return;
+              const cmd = path.join(root, "bin", "tool");
+              const cwd = path.join(root, "work");
+              fs.mkdirSync(cwd);
+              write(cmd, ONCE);
+              const { out, launches } = yield* spawnedWith(
+                launchProc({
+                  cmd,
+                  args: [],
+                  cwd,
+                  ...(identity === "default" ? {} : { identity }),
+                }),
+                (launch) => {
+                  if (launch > 1) return undefined;
+                  FAULTS[fault].apply(cmd);
+                  if (rebound) resolveStagedExec(cmd);
+                  return FORK_ONLY;
+                }
+              );
+              const same =
+                fault === "intact" || fault === "identical-replacement";
+              assert.strictEqual(launches, same ? 2 : 1);
+              assert.strictEqual(ranTimes(cwd), same ? "ran\n" : "");
+              assert.strictEqual(Result.isSuccess(out), same);
+              if (Result.isSuccess(out)) return;
+              assert.instanceOf(out.failure, ProcExecError);
+              if (FAULTS[fault].code === "changed")
+                assert.match(
+                  out.failure.message,
+                  fault === "symlink-to-identical"
+                    ? /cannot be read without following links/u
+                    : REFUSALS.changed
+                );
+            })
+          ),
+      });
+      assert.strictEqual(verdict.runs, FAULT_KEYS.length * 6);
+    }),
+  60_000
+);
+
+const CHURN = `const fs = require("node:fs");
+const dirs = Array.from({ length: 2 }, (_, n) => process.argv[1] + "/lane-" + n);
+for (;;) {
+  for (const dir of dirs) fs.mkdirSync(dir);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+  for (const dir of dirs) fs.rmdirSync(dir);
+}`;
+const LAUNCH_CAP = 1000;
+
+it.live(
+  "recovers when bwrap loses a sibling that another process deletes during setup",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { identity: ["default", "pinned", "fresh"] as const },
+        prop: ({ identity }) =>
+          withRoot((root) =>
+            Effect.gen(function* () {
+              if (STAGED.length === 0) return;
+              const cmd = path.join(root, "bin", "tool");
+              const cwd = path.join(root, "work");
+              fs.mkdirSync(cwd);
+              write(cmd, ONCE);
+              yield* ChildProcess.make(process.execPath, ["-e", CHURN, root], {
+                stdin: "ignore",
+                stdout: "ignore",
+                stderr: "ignore",
+                forceKillAfter: "150 millis",
+              });
+              const input: ProcInput = {
+                cmd,
+                args: [],
+                cwd,
+                ...(identity === "default" ? {} : { identity }),
+              };
+              let runs = 0;
+              let lost = 0;
+              while (lost === 0 && runs < LAUNCH_CAP) {
+                const { out, printed } = yield* spawnedWith(
+                  launchProc(input),
+                  () => undefined
+                );
+                runs += 1;
+                lost += Arr.filter(printed.slice(0, -1), (text) =>
+                  [`${root}/lane-0`, `${root}/lane-1`].includes(
+                    lostSibling(text) ?? ""
+                  )
+                ).length;
+                assert.deepStrictEqual(
+                  out,
+                  Result.succeed({
+                    code: 0,
+                    stdout: `${ORIGINAL}\n`,
+                    stderr: "",
+                  })
+                );
+              }
+              assert.strictEqual(ranTimes(cwd), Str.repeat(runs)("ran\n"));
+              assert.isAtLeast(lost, 1);
+            }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+          ),
+      });
+      assert.strictEqual(verdict.runs, 3);
+    }),
+  120_000
 );
