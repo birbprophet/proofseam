@@ -208,7 +208,13 @@ const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 };
-const compile = (root: string, dep: Dep) => {
+export const compile = ({
+  root,
+  dep,
+}: {
+  readonly root: string;
+  readonly dep: Dep;
+}) => {
   const dir = path.join(root, "deps", dep);
   fs.mkdirSync(dir, { recursive: true });
   const built = (steps: ReadonlyArray<ReadonlyArray<string>>) =>
@@ -298,7 +304,7 @@ export const withFixture = <A, E, R>({
         Effect.sync(() => V.makeLeanDriverCache()),
         (c) => Effect.sync(() => c.dispose())
       );
-      yield* Effect.forEach(deps, (dep) => compile(root, dep), {
+      yield* Effect.forEach(deps, (dep) => compile({ root, dep }), {
         concurrency: 4,
         discard: true,
       });

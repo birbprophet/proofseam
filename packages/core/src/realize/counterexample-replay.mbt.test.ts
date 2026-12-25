@@ -7,6 +7,7 @@ import * as C from "@proofseam/core/contract";
 import * as R from "@proofseam/core/realize";
 import * as W from "@proofseam/core/witness";
 import * as A from "effect/Arbitrary";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
@@ -26,10 +27,10 @@ const payload = A.all({
 
 const MODES = [
   "match",
-  "mismatch",
   "nonzero",
-  "multi-json",
   "unsafe-output",
+  "mismatch",
+  "multi-json",
   "shell-meta",
   "timeout",
 ] as const;
@@ -105,185 +106,198 @@ describe("@proofseam/core/realize counterexample-replay MBT oracle", () => {
         ({ dir, echo, nonzero, multi, unsafe, slow }) =>
           Effect.gen(function* () {
             let completed = 0;
+            let refuted: Cause.Cause<unknown> | undefined;
+            const untilRefuted = <A, E, R>(replay: Effect.Effect<A, E, R>) =>
+              Effect.suspend(() =>
+                refuted === undefined
+                  ? Effect.onError(replay, (cause) =>
+                      Effect.sync(() => {
+                        refuted ??= cause;
+                      })
+                    )
+                  : Effect.failCause(refuted)
+              );
             yield* checkTapeRuns({
               seed: 0x51a7_94c2,
               runs: MODES.length * 2,
-              concurrency: 7,
+              concurrency: 3,
               gen: (t, run) => ({
                 seed: t.next(),
                 mode: MODES[run % MODES.length] ?? "match",
               }),
               prop: ({ seed, mode }) =>
-                Effect.gen(function* () {
-                  const samples = yield* A.sampleEffect(payload, {
-                    seed,
-                    count: 1,
-                  });
-                  const sample = samples[0];
-                  assert.isDefined(sample);
-                  const value = { a: sample.a, b: sample.b, tag: sample.tag };
-                  const witness = makeWitness({
-                    seamId: `seam_${sample.tag}`,
-                    property: "roundtrip",
-                    value,
-                    expected: value,
-                    observed: {
-                      a: sample.a + sample.delta,
-                      b: sample.b,
-                      tag: sample.tag,
-                    },
-                  });
-                  const realization = {
-                    kind: "typescript" as const,
-                    entry: echo,
-                    cwd: dir,
-                    timeoutMs: 2_000,
-                  };
-                  const snippet = W.renderSurfaceBCounterexampleRepro({
-                    witness,
-                    realization,
-                  });
-                  assert.strictEqual(snippet.format, W.SurfaceBReplayFormat);
-                  assert.strictEqual(snippet.format, "surface-b-replay/1");
-                  assert.notStrictEqual(snippet.format, W.WitnessReproFormat);
-                  assert.strictEqual(
-                    W.renderSurfaceBCounterexampleRepro(witness).format,
-                    W.WitnessReproFormat
-                  );
-
-                  const missingExpected = makeWitness({
-                    seamId: `seam_${sample.tag}`,
-                    property: "missing",
-                    value,
-                  });
-                  assertReplayError(
-                    yield* R.replayCounterexample({
-                      witness: missingExpected,
-                      realization,
-                    })
-                  );
-                  assertReplayError(
-                    yield* R.replayCounterexample({
-                      witness,
-                      realization,
-                      extra: true,
-                    })
-                  );
-                  assertReplayError(
-                    yield* R.replayCounterexample({
-                      witness: { ...witness, extra: true },
-                      realization,
-                    })
-                  );
-                  assertReplayError(
-                    yield* R.replayCounterexample({
-                      witness,
-                      realization: { ...realization, extra: true },
-                    })
-                  );
-                  const unsafeInput = makeWitness({
-                    seamId: `seam_${sample.tag}`,
-                    property: "unsafe-input",
-                    value: 9_007_199_254_740_992,
-                    expected: 0,
-                  });
-                  assertReplayError(
-                    yield* R.replayCounterexample({
-                      witness: unsafeInput,
-                      realization,
-                    })
-                  );
-
-                  if (mode === "match") {
-                    const out = yield* R.replayCounterexample({
-                      witness,
-                      realization,
+                untilRefuted(
+                  Effect.gen(function* () {
+                    const samples = yield* A.sampleEffect(payload, {
+                      seed,
+                      count: 1,
                     });
-                    assert.strictEqual(out._tag, "translation_mismatch");
-                    assert.strictEqual(out.code, "TRANSLATION_MISMATCH");
-                    assert.strictEqual(
-                      out.exitCode,
-                      C.GATE_EXIT_CODES.TRANSLATION_MISMATCH
-                    );
-                    assert.strictEqual(out.exitCode, 4);
-                    assert.notStrictEqual(out.exitCode, 0);
-                    assert.notStrictEqual(out.exitCode, 2);
-                  } else if (mode === "mismatch") {
-                    const differing = makeWitness({
+                    const sample = samples[0];
+                    assert.isDefined(sample);
+                    const value = { a: sample.a, b: sample.b, tag: sample.tag };
+                    const witness = makeWitness({
                       seamId: `seam_${sample.tag}`,
                       property: "roundtrip",
                       value,
-                      expected: {
+                      expected: value,
+                      observed: {
                         a: sample.a + sample.delta,
                         b: sample.b,
                         tag: sample.tag,
                       },
                     });
-                    const out = yield* R.replayCounterexample({
-                      witness: differing,
+                    const realization = {
+                      kind: "typescript" as const,
+                      entry: echo,
+                      cwd: dir,
+                      timeoutMs: 2_000,
+                    };
+                    const snippet = W.renderSurfaceBCounterexampleRepro({
+                      witness,
                       realization,
                     });
-                    assert.strictEqual(out._tag, "confirmed_refutation");
-                    assert.strictEqual(out.code, "IMPL_VIOLATION");
+                    assert.strictEqual(snippet.format, W.SurfaceBReplayFormat);
+                    assert.strictEqual(snippet.format, "surface-b-replay/1");
+                    assert.notStrictEqual(snippet.format, W.WitnessReproFormat);
                     assert.strictEqual(
-                      out.exitCode,
-                      C.GATE_EXIT_CODES.IMPL_VIOLATION
+                      W.renderSurfaceBCounterexampleRepro(witness).format,
+                      W.WitnessReproFormat
                     );
-                    assert.strictEqual(out.exitCode, 2);
-                    assert.notStrictEqual(out.exitCode, 0);
-                  } else if (mode === "nonzero") {
-                    assertReplayError(
-                      yield* R.replayCounterexample({
-                        witness,
-                        realization: { ...realization, entry: nonzero },
-                      })
-                    );
-                  } else if (mode === "multi-json") {
-                    assertReplayError(
-                      yield* R.replayCounterexample({
-                        witness,
-                        realization: { ...realization, entry: multi },
-                      })
-                    );
-                  } else if (mode === "unsafe-output") {
-                    assertReplayError(
-                      yield* R.replayCounterexample({
-                        witness,
-                        realization: { ...realization, entry: unsafe },
-                      })
-                    );
-                  } else if (mode === "shell-meta") {
-                    const pwned = path.join(dir, "pwned");
-                    const meta = "$(touch pwned)";
-                    const metaWitness = makeWitness({
+
+                    const missingExpected = makeWitness({
                       seamId: `seam_${sample.tag}`,
-                      property: "shell-safety",
-                      value: meta,
-                      expected: meta,
+                      property: "missing",
+                      value,
                     });
-                    const out = yield* R.replayCounterexample({
-                      witness: metaWitness,
-                      realization,
-                    });
-                    assert.isFalse(fs.existsSync(pwned));
-                    assert.strictEqual(out._tag, "translation_mismatch");
-                    assert.strictEqual(out.exitCode, 4);
-                    if (out._tag !== "replay_error")
-                      assert.strictEqual(out.diagnostic.observed, meta);
-                  } else {
+                    assertReplayError(
+                      yield* R.replayCounterexample({
+                        witness: missingExpected,
+                        realization,
+                      })
+                    );
                     assertReplayError(
                       yield* R.replayCounterexample({
                         witness,
-                        realization: {
-                          ...realization,
-                          entry: slow,
-                          timeoutMs: 60,
-                        },
+                        realization,
+                        extra: true,
                       })
                     );
-                  }
-                  completed += 1;
-                }),
+                    assertReplayError(
+                      yield* R.replayCounterexample({
+                        witness: { ...witness, extra: true },
+                        realization,
+                      })
+                    );
+                    assertReplayError(
+                      yield* R.replayCounterexample({
+                        witness,
+                        realization: { ...realization, extra: true },
+                      })
+                    );
+                    const unsafeInput = makeWitness({
+                      seamId: `seam_${sample.tag}`,
+                      property: "unsafe-input",
+                      value: 9_007_199_254_740_992,
+                      expected: 0,
+                    });
+                    assertReplayError(
+                      yield* R.replayCounterexample({
+                        witness: unsafeInput,
+                        realization,
+                      })
+                    );
+
+                    if (mode === "match") {
+                      const out = yield* R.replayCounterexample({
+                        witness,
+                        realization,
+                      });
+                      assert.strictEqual(out._tag, "translation_mismatch");
+                      assert.strictEqual(out.code, "TRANSLATION_MISMATCH");
+                      assert.strictEqual(
+                        out.exitCode,
+                        C.GATE_EXIT_CODES.TRANSLATION_MISMATCH
+                      );
+                      assert.strictEqual(out.exitCode, 4);
+                      assert.notStrictEqual(out.exitCode, 0);
+                      assert.notStrictEqual(out.exitCode, 2);
+                    } else if (mode === "mismatch") {
+                      const differing = makeWitness({
+                        seamId: `seam_${sample.tag}`,
+                        property: "roundtrip",
+                        value,
+                        expected: {
+                          a: sample.a + sample.delta,
+                          b: sample.b,
+                          tag: sample.tag,
+                        },
+                      });
+                      const out = yield* R.replayCounterexample({
+                        witness: differing,
+                        realization,
+                      });
+                      assert.strictEqual(out._tag, "confirmed_refutation");
+                      assert.strictEqual(out.code, "IMPL_VIOLATION");
+                      assert.strictEqual(
+                        out.exitCode,
+                        C.GATE_EXIT_CODES.IMPL_VIOLATION
+                      );
+                      assert.strictEqual(out.exitCode, 2);
+                      assert.notStrictEqual(out.exitCode, 0);
+                    } else if (mode === "nonzero") {
+                      assertReplayError(
+                        yield* R.replayCounterexample({
+                          witness,
+                          realization: { ...realization, entry: nonzero },
+                        })
+                      );
+                    } else if (mode === "multi-json") {
+                      assertReplayError(
+                        yield* R.replayCounterexample({
+                          witness,
+                          realization: { ...realization, entry: multi },
+                        })
+                      );
+                    } else if (mode === "unsafe-output") {
+                      assertReplayError(
+                        yield* R.replayCounterexample({
+                          witness,
+                          realization: { ...realization, entry: unsafe },
+                        })
+                      );
+                    } else if (mode === "shell-meta") {
+                      const pwned = path.join(dir, "pwned");
+                      const meta = "$(touch pwned)";
+                      const metaWitness = makeWitness({
+                        seamId: `seam_${sample.tag}`,
+                        property: "shell-safety",
+                        value: meta,
+                        expected: meta,
+                      });
+                      const out = yield* R.replayCounterexample({
+                        witness: metaWitness,
+                        realization,
+                      });
+                      assert.isFalse(fs.existsSync(pwned));
+                      assert.strictEqual(out._tag, "translation_mismatch");
+                      assert.strictEqual(out.exitCode, 4);
+                      if (out._tag !== "replay_error")
+                        assert.strictEqual(out.diagnostic.observed, meta);
+                    } else {
+                      assertReplayError(
+                        yield* R.replayCounterexample({
+                          witness,
+                          realization: {
+                            ...realization,
+                            entry: slow,
+                            timeoutMs: 60,
+                          },
+                        })
+                      );
+                    }
+                    completed += 1;
+                  })
+                ),
             });
             assert.strictEqual(completed, 14);
           }),
