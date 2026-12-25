@@ -20,7 +20,7 @@
       "ignoreDependencies": ["tree-sitter-rust"]
     },
     "packages/cli": {
-      "entry": ["scripts/smoke-pack-cli.ts"],
+      "entry": ["scripts/smoke-pack-cli.ts", "scripts/specs-anchor-guard.ts"],
       "ignoreBinaries": ["lean"],
       "project": ["src/**/*.ts!", "scripts/**/*.ts"],
       "ignoreDependencies": ["smol-toml", "tree-sitter-rust", "web-tree-sitter"]
