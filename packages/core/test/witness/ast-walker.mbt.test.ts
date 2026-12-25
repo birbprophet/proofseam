@@ -8,7 +8,6 @@ import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as P from "effect/Predicate";
 import * as Str from "effect/String";
 import { Language, Parser } from "web-tree-sitter";
 
@@ -17,11 +16,11 @@ import {
   JS_GRAMMAR,
   type JsNode,
   jsKind,
+  jsPatternParts,
   type NodeRole,
   RUST_GRAMMAR,
   rustGenericRole,
   rustRole,
-  visitJsPattern,
 } from "../../src/witness/ast-walker.ts";
 
 const TIMEOUT = 60_000;
@@ -65,7 +64,7 @@ const SITES: ReadonlyArray<Site> = [
       (n: string) => `#[cfg_attr(${n}, derive(Debug))] struct A;`,
       (n: string) => `#[cfg(any(unix, ${n}))] fn f() {}`,
       (n: string) =>
-        `#[derive(Debug, a::B)] #[allow(clippy::x, ${n})] struct A;`,
+        `#[derive(Debug, a::B)] #[repr(u8)] #[allow(clippy::x, ${n})] struct A;`,
       (n: string) => `#[fee(${n})] fn f() {}`,
       (n: string) => `#![fee = ${n}]`,
       (n: string) =>
@@ -146,6 +145,8 @@ const RUST_PATHS: ReadonlyArray<(path: string) => string> = [
   (k) => `#[fee(${k})] fn f() {}`,
   (k) => `#[cfg_attr(test, cfg_attr(unix, fee(${k})))] struct A;`,
   (k) => `enum E { #[fee(${k})] A }`,
+  (k) => `use other::derive; #[derive(${k})] struct A;`,
+  (k) => `#[fee = ${k}] struct A;`,
 ];
 
 const gate = (file: string, source: string): C.ZeroMagicConstantVerdict =>
@@ -267,11 +268,13 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               auditSyntax<ModelNode>({
                 grammar: {
                   childrenOf: (node) => node.children,
+                  hiddenIn: () => [],
                   idOf: (node) => node.id,
                   roleOf: (node) => node.role,
                 },
                 root,
                 settled,
+                inspect: () => undefined,
                 unhandled: (node) => seen.push(`unhandled:${String(node.id)}`),
                 unreached: (node) => seen.push(`unreached:${String(node.id)}`),
               });
@@ -353,6 +356,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             grammar: JS_GRAMMAR,
             root,
             settled: new Set(),
+            inspect: () => undefined,
             unhandled: (node) => out.push(jsKind(node)),
             unreached: () => undefined,
           });
@@ -454,47 +458,37 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
-        const events: Array<string> = [];
-        const record = (name: string) => (node: unknown) => {
-          events.push(
-            `${name}:${P.isObject(node) ? jsKind({ ...node }) : "none"}`
-          );
-        };
         const name = {
           type: "Identifier",
           decorators: [{ type: "Decorator" }],
         };
-        visitJsPattern({
-          pattern: {
-            type: "TSParameterProperty",
-            parameter: {
-              type: "ArrayPattern",
-              elements: [
-                null,
-                { type: "AssignmentPattern", left: name, right: name },
-                { type: "RestElement", argument: { type: "MemberExpression" } },
-                {
-                  type: "ObjectPattern",
-                  properties: [
-                    { type: "Property", value: { type: "FuturePattern" } },
-                  ],
-                },
-              ],
-            },
-          },
-          visitor: {
-            decorator: record("decorator"),
-            initializer: record("initializer"),
-            key: record("key"),
-            target: record("target"),
+        const parts = jsPatternParts({
+          type: "TSParameterProperty",
+          parameter: {
+            type: "ArrayPattern",
+            elements: [
+              null,
+              { type: "AssignmentPattern", left: name, right: name },
+              { type: "RestElement", argument: { type: "MemberExpression" } },
+              {
+                type: "ObjectPattern",
+                properties: [
+                  { type: "Property", value: { type: "FuturePattern" } },
+                ],
+              },
+            ],
           },
         });
+        const events = Arr.map(
+          parts,
+          ({ node, part }) => `${part}:${jsKind(node)}`
+        );
         assert.deepStrictEqual(events, [
-          "decorator:Decorator",
+          "expression:Decorator",
           "initializer:AssignmentPattern",
-          "target:MemberExpression",
+          "expression:MemberExpression",
           "key:Property",
-          "target:FuturePattern",
+          "expression:FuturePattern",
         ]);
       }),
     TIMEOUT
@@ -524,6 +518,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                 grammar: RUST_GRAMMAR,
                 root: tree.rootNode,
                 settled: new Set(),
+                inspect: () => undefined,
                 unhandled: (node) => values.push(node.type),
                 unreached: (node) => values.push(node.text),
               });

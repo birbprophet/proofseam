@@ -1,5 +1,6 @@
 import * as A from "effect/Array";
 import * as Rec from "effect/Record";
+import * as Str from "effect/String";
 import type { Node as RustNode } from "web-tree-sitter";
 
 export type JsNode = Record<string, unknown>;
@@ -8,12 +9,14 @@ export type RustGenericRole = "constant" | "inert" | "type" | "unhandled";
 
 export interface Grammar<N> {
   readonly childrenOf: (node: N) => ReadonlyArray<N>;
+  readonly hiddenIn: (inert: N) => ReadonlyArray<N>;
   readonly idOf: (node: N) => unknown;
   readonly roleOf: (node: N) => NodeRole;
 }
 
 export interface SyntaxAudit<N> {
   readonly grammar: Grammar<N>;
+  readonly inspect: (hidden: N) => void;
   readonly root: N;
   readonly settled: ReadonlySet<unknown>;
   readonly unhandled: (node: N) => void;
@@ -21,10 +24,16 @@ export interface SyntaxAudit<N> {
 }
 
 export const auditSyntax = <N>(audit: SyntaxAudit<N>): void => {
-  const { grammar, root, settled, unhandled, unreached } = audit;
+  const { grammar, inspect, root, settled, unhandled, unreached } = audit;
   const visit = (node: N, covered: boolean): void => {
     const role = grammar.roleOf(node);
-    if (role === "inert") return;
+    if (role === "inert") {
+      for (const hidden of grammar.hiddenIn(node)) {
+        inspect(hidden);
+        visit(hidden, covered);
+      }
+      return;
+    }
     if (role === "unhandled") {
       unhandled(node);
       return;
@@ -218,7 +227,7 @@ const JS_KEYED_IN_TYPES: ReadonlySet<string> = new Set([
   "TSPropertySignature",
 ]);
 
-export const jsTypeExpressions = (node: JsNode): ReadonlyArray<JsNode> => {
+const jsTypeExpressions = (node: JsNode): ReadonlyArray<JsNode> => {
   const kind = jsKind(node);
   const keyed = JS_KEYED_IN_TYPES.has(kind) && node["computed"] === true;
   return A.flatMap(jsChildren(node), (child) =>
@@ -236,63 +245,62 @@ const jsRole = (node: JsNode): NodeRole => {
       typeof node["bigint"] === "string"
       ? "value"
       : "inert";
-  if (JS_LEAVES.has(kind)) return "inert";
-  if (JS_TYPE_ONLY.has(kind))
-    return jsTypeExpressions(node).length > 0 ? "value" : "inert";
+  if (JS_TYPE_ONLY.has(kind) || JS_LEAVES.has(kind)) return "inert";
   return JS_STRUCTURAL.has(kind) ? "structural" : "unhandled";
 };
 
 export const JS_GRAMMAR: Grammar<JsNode> = {
   childrenOf: jsChildren,
+  hiddenIn: (node) =>
+    JS_TYPE_ONLY.has(jsKind(node)) ? jsTypeExpressions(node) : [],
   idOf: (node) => node,
   roleOf: jsRole,
 };
 
-export interface JsPatternVisitor {
-  readonly decorator: (node: unknown) => void;
-  readonly initializer: (pattern: JsNode) => void;
-  readonly key: (property: JsNode) => void;
-  readonly target: (node: JsNode) => void;
+export interface JsPatternPart {
+  readonly node: JsNode;
+  readonly part: "expression" | "initializer" | "key";
 }
 
-export const visitJsPattern = (input: {
-  readonly pattern: unknown;
-  readonly visitor: JsPatternVisitor;
-}): void => {
-  const { pattern, visitor } = input;
-  if (!isJsNode(pattern)) return;
-  const each = (nodes: unknown, visit: (node: unknown) => void): void => {
-    if (A.isArray(nodes)) for (const node of nodes) visit(node);
+export const jsPatternParts = (
+  pattern: unknown
+): ReadonlyArray<JsPatternPart> => {
+  if (!isJsNode(pattern)) return [];
+  const listOf = (value: unknown): ReadonlyArray<unknown> =>
+    A.isArray(value) ? value : [];
+  const within = (): ReadonlyArray<JsPatternPart> => {
+    switch (jsKind(pattern)) {
+      case "Identifier":
+        return [];
+      case "AssignmentPattern":
+        return [
+          ...jsPatternParts(pattern["left"]),
+          { node: pattern, part: "initializer" },
+        ];
+      case "RestElement":
+        return jsPatternParts(pattern["argument"]);
+      case "TSParameterProperty":
+        return jsPatternParts(pattern["parameter"]);
+      case "ArrayPattern":
+        return A.flatMap(listOf(pattern["elements"]), jsPatternParts);
+      case "ObjectPattern":
+        return A.flatMap(listOf(pattern["properties"]), jsPatternParts);
+      case "Property":
+        return [
+          { node: pattern, part: "key" },
+          ...jsPatternParts(pattern["value"]),
+        ];
+      default:
+        return [{ node: pattern, part: "expression" }];
+    }
   };
-  const descend = (node: unknown): void =>
-    visitJsPattern({ pattern: node, visitor });
-  each(pattern["decorators"], visitor.decorator);
-  switch (jsKind(pattern)) {
-    case "Identifier":
-      return;
-    case "AssignmentPattern":
-      descend(pattern["left"]);
-      visitor.initializer(pattern);
-      return;
-    case "RestElement":
-      descend(pattern["argument"]);
-      return;
-    case "TSParameterProperty":
-      descend(pattern["parameter"]);
-      return;
-    case "ArrayPattern":
-      each(pattern["elements"], descend);
-      return;
-    case "ObjectPattern":
-      each(pattern["properties"], descend);
-      return;
-    case "Property":
-      visitor.key(pattern);
-      descend(pattern["value"]);
-      return;
-    default:
-      visitor.target(pattern);
-  }
+  return [
+    ...A.map(
+      A.filter(listOf(pattern["decorators"]), isJsNode),
+      (node): JsPatternPart => ({ node, part: "expression" })
+    ),
+    ...within(),
+  ];
 };
 
 const RUST_COMMENTS: ReadonlySet<string> = new Set([
@@ -495,11 +503,58 @@ export const rustRole = (kind: string): NodeRole => {
 
 export const RUST_GRAMMAR: Grammar<RustNode> = {
   childrenOf: rustChildren,
+  hiddenIn: () => [],
   idOf: (node) => node.id,
   roleOf: (node) =>
     isRustAttribute(node) && node.namedChildren[0]?.namedChildCount === 1
       ? "inert"
       : rustRole(node.type),
+};
+
+const RUST_INERT_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "allow",
+  "cfg",
+  "deny",
+  "derive",
+  "expect",
+  "feature",
+  "forbid",
+  "proc_macro_derive",
+  "repr",
+  "warn",
+]);
+
+const literalsIn = (node: RustNode): ReadonlyArray<RustNode> =>
+  rustRole(node.type) === "value"
+    ? [node]
+    : A.flatMap(rustChildren(node), literalsIn);
+
+export const rustAttributeValues = (input: {
+  readonly isShadowed: (name: string) => boolean;
+  readonly item: RustNode;
+}): ReadonlyArray<RustNode> => {
+  const nameOf = (path: RustNode | null | undefined): string =>
+    path?.type === "identifier" ? Str.replace(/^r#/u, "")(path.text) : "";
+  const isInert = (name: string): boolean =>
+    RUST_INERT_ATTRIBUTES.has(name) && !input.isShadowed(name);
+  const guarded = (tree: RustNode): ReadonlyArray<RustNode> => {
+    const tokens = rustChildren(tree);
+    const commas = A.filter(tree.children, (token) => token.text === ",");
+    return A.flatMap(tokens, (token) => {
+      if (token.startIndex < (commas[0]?.endIndex ?? 0))
+        return literalsIn(token);
+      const head = token.type === "token_tree" ? token.previousSibling : null;
+      const name = head?.previousSibling?.text === "::" ? "" : nameOf(head);
+      if (isInert(name)) return literalsIn(token);
+      return name === "cfg_attr" ? guarded(token) : [token];
+    });
+  };
+  return A.flatMap(rustChildren(input.item), (attribute) => {
+    const [path, ...values] = rustChildren(attribute);
+    const name = nameOf(path);
+    if (isInert(name)) return A.flatMap(values, literalsIn);
+    return name === "cfg_attr" ? A.flatMap(values, guarded) : values;
+  });
 };
 
 const RUST_GENERIC_INERT: ReadonlySet<string> = new Set([

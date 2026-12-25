@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as A from "effect/Array";
-import * as Option from "effect/Option";
 import * as R from "effect/Result";
 import * as Str from "effect/String";
 import {
@@ -22,14 +21,13 @@ import {
   jsChildren,
   isRustAttribute,
   jsKind,
-  jsTypeExpressions,
+  jsPatternParts,
   type JsNode as AstNode,
   RUST_GRAMMAR,
   RUST_NESTED_TYPES,
+  rustAttributeValues,
   rustChildren,
   rustGenericRole,
-  rustRole,
-  visitJsPattern,
 } from "./ast-walker.ts";
 import {
   type Binding,
@@ -1304,25 +1302,14 @@ const analyzeTsSource = (input: {
   };
 
   const inspectPattern = (root: unknown, ctxName: string | undefined): void => {
-    visitJsPattern({
-      pattern: root,
-      visitor: {
-        decorator: (node) => {
-          inspectExpr(node, ctxName);
-        },
-        initializer: (pat) => {
-          const names: Array<string> = [];
-          tsPatternNames(pat["left"], names);
-          inspectExpr(pat["right"], names[0] ?? ctxName);
-        },
-        key: (pat) => {
-          inspectKey(pat, ctxName);
-        },
-        target: (node) => {
-          inspectExpr(node, ctxName);
-        },
-      },
-    });
+    for (const { node: pat, part } of jsPatternParts(root))
+      if (part === "initializer") {
+        const names: Array<string> = [];
+        tsPatternNames(pat["left"], names);
+        inspectExpr(pat["right"], names[0] ?? ctxName);
+      } else if (part === "key") {
+        inspectKey(pat, ctxName);
+      } else inspectExpr(pat, ctxName);
   };
 
   const inspectKey = (owner: AstNode, ctxName: string | undefined): void => {
@@ -1981,38 +1968,30 @@ const analyzeTsSource = (input: {
   bindImports(program.body);
   scopes.push();
   inspectStatements(program.body, undefined);
-  const audit = (root: AstNode): void => {
-    auditSyntax({
-      grammar: JS_GRAMMAR,
-      root,
-      settled,
-      unhandled: (node) => {
-        emit(
-          node,
-          "unparseable-source",
-          undefined,
-          `Unhandled ${language} syntax ${jsKind(node)} in declared money/risk math path`
-        );
-      },
-      unreached: (node) => {
-        const hidden = JS_TYPE_ONLY.has(jsKind(node))
-          ? jsTypeExpressions(node)
-          : [];
-        for (const expression of hidden) {
-          inspectExpr(expression, undefined);
-          audit(expression);
-        }
-        if (hidden.length === 0)
-          emit(
-            node,
-            "unparseable-source",
-            undefined,
-            `Numeric constant ${textOf(node)} sits in syntax the analyzer does not inspect`
-          );
-      },
-    });
-  };
-  audit({ ...program });
+  auditSyntax({
+    grammar: JS_GRAMMAR,
+    root: { ...program },
+    settled,
+    inspect: (node) => {
+      inspectExpr(node, undefined);
+    },
+    unhandled: (node) => {
+      emit(
+        node,
+        "unparseable-source",
+        undefined,
+        `Unhandled ${language} syntax ${jsKind(node)} in declared money/risk math path`
+      );
+    },
+    unreached: (node) => {
+      emit(
+        node,
+        "unparseable-source",
+        undefined,
+        `Numeric constant ${textOf(node)} sits in syntax the analyzer does not inspect`
+      );
+    },
+  });
   return findings;
 };
 
@@ -2023,19 +2002,6 @@ const RUST_SKIP_TYPES = new Set([
   "extern_crate_declaration",
   "lifetime",
   "label",
-]);
-
-const RUST_INERT_ATTRIBUTES = new Set([
-  "allow",
-  "cfg",
-  "deny",
-  "derive",
-  "expect",
-  "feature",
-  "forbid",
-  "proc_macro_derive",
-  "repr",
-  "warn",
 ]);
 
 const RUST_LEXICAL_ITEMS = new Set([
@@ -2978,56 +2944,16 @@ const analyzeRustSource = (input: {
       }
     };
 
-    const isInertAttribute = (path: ReadonlyArray<string>): boolean =>
-      path.length === 1 &&
-      RUST_INERT_ATTRIBUTES.has(path[0] ?? "") &&
-      !names.isImported(path[0] ?? "");
-
-    const inspectInertTokens = (
-      node: RustNode | null,
-      ctxName: string | undefined
-    ): void => {
-      for (const child of rustChildren(node))
-        if (rustRole(child.type) === "value") inspectRustNode(child, ctxName);
-        else inspectInertTokens(child, ctxName);
-    };
-
-    const inspectCfgAttr = (
-      tree: RustNode | null,
-      ctxName: string | undefined
-    ): void => {
-      const comma = A.findFirst(tree?.children ?? [], (c) => c.text === ",");
-      const end = Option.isSome(comma) ? comma.value.endIndex : 0;
-      for (const child of rustChildren(tree)) {
-        const head = child.type === "token_tree" ? child.previousSibling : null;
-        const path =
-          head?.type === "identifier" ? rustTokenPath(head) : ([] as const);
-        if (child.startIndex < end || isInertAttribute(path)) {
-          if (rustRole(child.type) === "value") inspectRustNode(child, ctxName);
-          else inspectInertTokens(child, ctxName);
-        } else if (path.length === 1 && path[0] === "cfg_attr")
-          inspectCfgAttr(child, ctxName);
-        else inspectRustNode(child, ctxName);
-      }
-    };
-
     const inspectRustAttribute = (
       item: RustNode,
       ctxName: string | undefined
     ): void => {
       settled.add(item.id);
-      const attribute = rustChildren(item)[0];
-      const path = rustPathSegments(rustChildren(attribute)[0] ?? null) ?? [];
-      if (attribute === undefined) return;
-      if (isInertAttribute(path)) {
-        inspectInertTokens(attribute, ctxName);
-        return;
-      }
-      inspectRustNode(attribute.childForFieldName("value"), ctxName);
-      const tokens = attribute.childForFieldName("arguments");
-      if (path.length === 1 && path[0] === "cfg_attr")
-        inspectCfgAttr(tokens, ctxName);
-      else inspectRustNode(tokens, ctxName);
+      for (const value of rustAttributeValues({
+        item,
+        isShadowed: names.isImported,
+      }))
+        inspectRustNode(value, ctxName);
     };
 
     const inspectRustAttributes = (
@@ -3668,6 +3594,7 @@ const analyzeRustSource = (input: {
     for (const child of rustChildren(root)) inspectRustNode(child, undefined);
     auditSyntax({
       grammar: RUST_GRAMMAR,
+      inspect: () => undefined,
       root,
       settled,
       unhandled: (node) => {
