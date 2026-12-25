@@ -438,21 +438,31 @@ fn plain_binder(line: &str, value: usize) -> Option<Binder> {
     let (record, _) = line.split_once('\n')?;
     let parsed = parse_json(record, &mut JsonBuffers::default()).ok()?;
     let outer = parsed.as_object()?;
+    if outer.len() != 2 {
+        return None;
+    }
     let is_forall = outer.contains_key("forallE");
     let inner = outer
         .get(if is_forall { "forallE" } else { "lam" })?
         .as_object()?;
+    if inner.len() != 4 {
+        return None;
+    }
     let id = |key: &str| inner.get(key).and_then(JsonValue::as_u64);
     let (body, name, ty) = (id("body")?, id("name")?, id("type")?);
     let info = inner.get("binderInfo")?.as_str()?;
     let known = ["default", "implicit", "instImplicit", "strictImplicit"].contains(&info);
-    let fields = format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#);
-    let canonical = if is_forall {
-        format!(r#"{{"forallE":{fields},"ie":{value}}}"#)
-    } else {
-        format!(r#"{{"ie":{value},"lam":{fields}}}"#)
-    };
-    (known && record == canonical).then_some(Binder {
+    let alpha = format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#);
+    let ordered = format!(r#"{{"name":{name},"type":{ty},"body":{body},"binderInfo":"{info}"}}"#);
+    let matched = [alpha, ordered].iter().any(|fields| {
+        if is_forall {
+            record == format!(r#"{{"forallE":{fields},"ie":{value}}}"#)
+                || record == format!(r#"{{"ie":{value},"forallE":{fields}}}"#)
+        } else {
+            record == format!(r#"{{"ie":{value},"lam":{fields}}}"#)
+        }
+    });
+    (known && matched).then_some(Binder {
         is_forall,
         body: u32::try_from(body).ok()?,
         name: u32::try_from(name).ok()?,
@@ -465,7 +475,8 @@ fn plain_binder(line: &str, value: usize) -> Option<Binder> {
 fn fused_binders_agree_with_the_json_reader() {
     let mut generator = Generator(83);
     let (mut read, mut refused) = (0_usize, 0_usize);
-    for _ in 0..200_000_u32 {
+    let mut hits = [0_usize; 6];
+    for _ in 0..240_000_u32 {
         let mut id = |most: usize| {
             let digits = generator.below(most).saturating_add(1);
             (1..digits).fold(generator.below(10), |id, _| {
@@ -474,12 +485,19 @@ fn fused_binders_agree_with_the_json_reader() {
         };
         let (body, name, ty, value) = (id(10), id(8), id(10), id(9));
         let info = generator.pick("default|default|implicit|instImplicit|strictImplicit|inst");
-        let fields =
-            format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#);
-        let line = if generator.below(2) == 0 {
-            format!(r#"{{"forallE":{fields},"ie":{value}}}"#)
-        } else {
-            format!(r#"{{"ie":{value},"lam":{fields}}}"#)
+        let shape = generator.below(8);
+        let fields = match shape % 2 {
+            0 => format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#),
+            _ => format!(r#"{{"name":{name},"type":{ty},"body":{body},"binderInfo":"{info}"}}"#),
+        };
+        let line = match shape {
+            0 | 1 => format!(r#"{{"forallE":{fields},"ie":{value}}}"#),
+            2 | 3 => format!(r#"{{"ie":{value},"forallE":{fields}}}"#),
+            4 | 5 => format!(r#"{{"ie":{value},"lam":{fields}}}"#),
+            6 => format!(
+                r#"{{"ie":{value},"lam":{{"body":{body},"type":{ty},"name":{name},"binderInfo":"{info}"}}}}"#
+            ),
+            _ => format!(r#"{{"lam":{fields},"ie":{value}}}"#),
         };
         let line = match generator.below(4) {
             0 => generator.mutate(line),
@@ -495,12 +513,16 @@ fn fused_binders_agree_with_the_json_reader() {
             found == plain || wide && found.is_none(),
             "{line}: {found:?}"
         );
-        *if found.is_some() {
-            &mut read
+        if found.is_some() {
+            read = read.saturating_add(1);
+            if let Some(slot) = hits.get_mut(shape) {
+                *slot = slot.saturating_add(1);
+            }
         } else {
-            &mut refused
-        } += 1;
+            refused = refused.saturating_add(1);
+        }
     }
+    assert!(hits.iter().all(|&count| count > 5_000), "{hits:?}");
     assert!(read > 40_000 && refused > 40_000, "{read} {refused}");
 }
 

@@ -419,9 +419,21 @@ impl<S: Store> StreamState<S> {
     }
 
     #[inline]
+    fn read_app_fields(&self, at: &mut Cursor<'_>) -> Option<(ExportId, ExportId)> {
+        if at.skip(b"\"arg\":").is_some() {
+            let arg = self.expr_after(at, b"")?;
+            let function = self.expr_after(at, b",\"fn\":")?;
+            return Some((function, arg));
+        }
+        let function = self.expr_after(at, b"\"fn\":")?;
+        let arg = self.expr_after(at, b",\"arg\":")?;
+        Some((function, arg))
+    }
+
+    #[inline]
     fn read_app(&mut self, at: &mut Cursor<'_>) -> Option<ExportId> {
-        let arg = self.expr_after(at, b"{\"app\":{\"arg\":")?;
-        let function = self.expr_after(at, b",\"fn\":")?;
+        at.skip(b"{\"app\":{")?;
+        let (function, arg) = self.read_app_fields(at)?;
         self.end_after(at, b"},\"ie\":")?;
         self.store.push_app(function, arg)
     }
@@ -436,19 +448,24 @@ impl<S: Store> StreamState<S> {
 
     #[inline]
     fn read_binder(&self, at: &mut Cursor<'_>) -> Option<(ExportId, ExportId)> {
-        at.skip(b"\"binderInfo\":\"")?;
-        at.skip(b"default")
-            .or_else(|| at.skip(b"implicit"))
-            .or_else(|| at.skip(b"instImplicit"))
-            .or_else(|| at.skip(b"strictImplicit"))?;
-        let body = self.expr_after(at, b"\",\"body\":")?;
-        self.name_ids.get(at.index_after(b",\"name\":")?)?;
+        if at.skip(b"\"binderInfo\":\"").is_some() {
+            skip_binder_info(at)?;
+            let body = self.expr_after(at, b"\",\"body\":")?;
+            self.name_ids.get(at.index_after(b",\"name\":")?)?;
+            let ty = self.expr_after(at, b",\"type\":")?;
+            return Some((ty, body));
+        }
+        self.name_ids.get(at.index_after(b"\"name\":")?)?;
         let ty = self.expr_after(at, b",\"type\":")?;
+        let body = self.expr_after(at, b",\"body\":")?;
+        at.skip(b",\"binderInfo\":\"")?;
+        skip_binder_info(at)?;
+        at.skip(b"\"")?;
         Some((ty, body))
     }
 
-    fn read_const(&mut self, at: &mut Cursor<'_>) -> Option<ExportId> {
-        let name = self.name_after(at, b"{\"const\":{\"name\":")?;
+    fn read_const_fields(&mut self, at: &mut Cursor<'_>) -> Option<NameId> {
+        let name = self.name_after(at, b"\"name\":")?;
         self.level_args.clear();
         if at.skip(b",\"us\":[]").is_none() {
             let mut index = at.index_after(b",\"us\":[")?;
@@ -460,35 +477,104 @@ impl<S: Store> StreamState<S> {
                 index = at.index_after(b",")?;
             }
         }
+        Some(name)
+    }
+
+    fn read_const(&mut self, at: &mut Cursor<'_>) -> Option<ExportId> {
+        at.skip(b"{\"const\":{")?;
+        let name = self.read_const_fields(at)?;
         self.end_after(at, b"},\"ie\":")?;
         let levels = self.store.intern_levels(&self.level_args)?;
         self.store.push_export(ExportNode::Const(name, levels))
     }
 
     #[inline]
-    fn read_numbered(&mut self, at: &mut Cursor<'_>) -> Option<ExportId> {
-        self.next_id_after(at, b"{\"ie\":")?;
-        if at.skip(b",\"lam\":{").is_some() {
-            let (ty, body) = self.read_binder(at)?;
-            at.skip(b"}}\n")?;
-            return self.store.push_export(ExportNode::Lam(ty, body));
-        }
-        if at.skip(b",\"letE\":{").is_some() {
-            let body = self.expr_after(at, b"\"body\":")?;
+    fn read_let_fields(&self, at: &mut Cursor<'_>) -> Option<(ExportId, ExportId, ExportId)> {
+        if at.skip(b"\"body\":").is_some() {
+            let body = self.expr_after(at, b"")?;
             self.name_ids.get(at.index_after(b",\"name\":")?)?;
             at.skip(b",\"nondep\":false")
                 .or_else(|| at.skip(b",\"nondep\":true"))?;
             let ty = self.expr_after(at, b",\"type\":")?;
             let value = self.expr_after(at, b",\"value\":")?;
-            at.skip(b"}}\n")?;
-            return self.store.push_export(ExportNode::Let(ty, value, body));
+            return Some((ty, value, body));
         }
-        let idx = at.index_after(b",\"proj\":{\"idx\":")?;
+        self.name_ids.get(at.index_after(b"\"name\":")?)?;
+        let ty = self.expr_after(at, b",\"type\":")?;
+        let value = self.expr_after(at, b",\"value\":")?;
+        let body = self.expr_after(at, b",\"body\":")?;
+        at.skip(b",\"nondep\":false")
+            .or_else(|| at.skip(b",\"nondep\":true"))?;
+        Some((ty, value, body))
+    }
+
+    #[inline]
+    fn read_proj_fields(&self, at: &mut Cursor<'_>) -> Option<(NameId, u32, ExportId)> {
+        if at.skip(b"\"idx\":").is_some() {
+            let idx = u32::try_from(at.index_after(b"")?).ok()?;
+            let inner = self.expr_after(at, b",\"struct\":")?;
+            let type_name = self.name_after(at, b",\"typeName\":")?;
+            return Some((type_name, idx, inner));
+        }
+        let type_name = self.name_after(at, b"\"typeName\":")?;
+        let idx = u32::try_from(at.index_after(b",\"idx\":")?).ok()?;
         let inner = self.expr_after(at, b",\"struct\":")?;
-        let type_name = self.name_after(at, b",\"typeName\":")?;
-        at.skip(b"}}\n")?;
-        let node = ExportNode::Proj(type_name, u32::try_from(idx).ok()?, inner);
-        self.store.push_export(node)
+        Some((type_name, idx, inner))
+    }
+
+    #[inline]
+    fn read_numbered(&mut self, at: &mut Cursor<'_>) -> Option<ExportId> {
+        self.next_id_after(at, b"{\"ie\":")?;
+        match at.0.get(2)? {
+            b'l' if at.skip(b",\"lam\":{").is_some() => {
+                let (ty, body) = self.read_binder(at)?;
+                at.skip(b"}}\n")?;
+                self.store.push_export(ExportNode::Lam(ty, body))
+            }
+            b'l' => {
+                at.skip(b",\"letE\":{")?;
+                let (ty, value, body) = self.read_let_fields(at)?;
+                at.skip(b"}}\n")?;
+                self.store.push_export(ExportNode::Let(ty, value, body))
+            }
+            b'f' => {
+                at.skip(b",\"forallE\":{")?;
+                let (ty, body) = self.read_binder(at)?;
+                at.skip(b"}}\n")?;
+                self.store.push_export(ExportNode::Forall(ty, body))
+            }
+            b'b' => {
+                let idx = u32::try_from(at.index_after(b",\"bvar\":")?).ok()?;
+                at.skip(b"}\n")?;
+                self.store.push_export(ExportNode::BVar(idx))
+            }
+            b's' => {
+                let &level = self.level_ids.get(at.index_after(b",\"sort\":")?)?;
+                at.skip(b"}\n")?;
+                self.store.push_export(ExportNode::Sort(level))
+            }
+            b'a' => {
+                at.skip(b",\"app\":{")?;
+                let (function, arg) = self.read_app_fields(at)?;
+                at.skip(b"}}\n")?;
+                self.store.push_app(function, arg)
+            }
+            b'c' => {
+                at.skip(b",\"const\":{")?;
+                let name = self.read_const_fields(at)?;
+                at.skip(b"}}\n")?;
+                let levels = self.store.intern_levels(&self.level_args)?;
+                self.store.push_export(ExportNode::Const(name, levels))
+            }
+            b'p' => {
+                at.skip(b",\"proj\":{")?;
+                let (type_name, idx, inner) = self.read_proj_fields(at)?;
+                at.skip(b"}}\n")?;
+                self.store
+                    .push_export(ExportNode::Proj(type_name, idx, inner))
+            }
+            _ => None,
+        }
     }
 
     fn read_name(&mut self, at: &mut Cursor<'_>) -> Option<()> {
@@ -506,14 +592,23 @@ impl<S: Store> StreamState<S> {
             let prefix = self.store.name(pre_id)?;
             let full = extend_name_into(&mut self.name_buf, prefix, part)?;
             self.store.intern_name(full)?
-        } else {
-            let part = at.index_after(b",\"num\":{\"i\":")?;
-            let pre_idx = at.index_after(b",\"pre\":")?;
+        } else if at.skip(b",\"num\":{").is_some() {
+            let (pre_idx, part) = if at.skip(b"\"i\":").is_some() {
+                let part = at.index_after(b"")?;
+                let pre_idx = at.index_after(b",\"pre\":")?;
+                (pre_idx, part)
+            } else {
+                let pre_idx = at.index_after(b"\"pre\":")?;
+                let part = at.index_after(b",\"i\":")?;
+                (pre_idx, part)
+            };
             at.skip(b"}}\n")?;
             let &pre_id = self.name_ids.get(pre_idx)?;
             let prefix = self.store.name(pre_id)?;
             let full = number_name_into(&mut self.name_buf, prefix, u64::try_from(part).ok()?);
             self.store.intern_name(full)?
+        } else {
+            return None;
         };
         self.name_ids.push(interned);
         Some(())
@@ -1423,6 +1518,11 @@ fn read_stream<R: BufRead>(
     }
 }
 
+#[inline]
+const fn is_json_whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
 fn handle_bytes<'a>(
     state: &mut StreamState<impl Store>,
     line_no: usize,
@@ -1431,7 +1531,7 @@ fn handle_bytes<'a>(
 ) -> Result<(), CheckError> {
     let line = std::str::from_utf8(bytes)
         .map_err(|_| CheckError::io(line_no, "stream did not contain valid UTF-8"))?
-        .trim();
+        .trim_matches(is_json_whitespace);
     if line.is_empty() {
         return Ok(());
     }
@@ -1440,6 +1540,14 @@ fn handle_bytes<'a>(
     state.handle_line(line_no, &value)?;
     buffers.recycle(value);
     Ok(())
+}
+
+#[inline]
+fn skip_binder_info(at: &mut Cursor<'_>) -> Option<()> {
+    at.skip(b"default")
+        .or_else(|| at.skip(b"implicit"))
+        .or_else(|| at.skip(b"instImplicit"))
+        .or_else(|| at.skip(b"strictImplicit"))
 }
 
 fn check_binder_info(raw: &str, line_no: usize) -> Result<(), CheckError> {
