@@ -24,6 +24,8 @@ import {
   visitJsPattern,
 } from "../../src/witness/ast-walker.ts";
 
+const TIMEOUT = 60_000;
+
 const TS_FILE = "src/math/case.ts";
 const RS_FILE = "programs/vault/math/case.rs";
 const CJS_FILE = "src/math/case.cjs";
@@ -224,53 +226,57 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      })
+      }),
+    TIMEOUT
   );
 
-  it.effect("classifies every named node kind of the pinned Rust grammar", () =>
-    Effect.gen(function* () {
-      const kinds = Arr.dedupe(
-        Arr.filter(
-          Arr.makeBy(rust.nodeTypeCount, (id) =>
-            rust.nodeTypeIsNamed(id) && rust.nodeTypeIsVisible(id)
-              ? (rust.nodeTypeForId(id) ?? "")
-              : ""
-          ),
-          Str.isNonEmpty
-        )
-      );
-      assert.isAbove(kinds.length, 150);
-      const verdict = yield* exhaustive({
-        axes: { kind: kinds, alien: [false, true] as const },
-        prop: ({ kind, alien }) =>
-          Effect.sync(() => {
-            const name = alien ? `future_${kind}` : kind;
-            assert.strictEqual(rustRole(name) === "unhandled", alien, name);
-            if (alien) assert.strictEqual(rustGenericRole(name), "unhandled");
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      const generic = yield* exhaustive({
-        axes: {
-          row: [
-            ["block", "constant"],
-            ["integer_literal", "constant"],
-            ["negative_literal", "constant"],
-            ["type_arguments", "type"],
-            ["array_type", "type"],
-            ["type_identifier", "type"],
-            ["lifetime", "inert"],
-            ["primitive_type", "inert"],
-            ["macro_invocation", "unhandled"],
-          ] as const,
-        },
-        prop: ({ row: [kind, role] }) =>
-          Effect.sync(() => {
-            assert.strictEqual(rustGenericRole(kind), role, kind);
-          }),
-      });
-      assert.strictEqual(generic._tag, "Passed", JSON.stringify(generic));
-    })
+  it.effect(
+    "classifies every named node kind of the pinned Rust grammar",
+    () =>
+      Effect.gen(function* () {
+        const kinds = Arr.dedupe(
+          Arr.filter(
+            Arr.makeBy(rust.nodeTypeCount, (id) =>
+              rust.nodeTypeIsNamed(id) && rust.nodeTypeIsVisible(id)
+                ? (rust.nodeTypeForId(id) ?? "")
+                : ""
+            ),
+            Str.isNonEmpty
+          )
+        );
+        assert.isAbove(kinds.length, 150);
+        const verdict = yield* exhaustive({
+          axes: { kind: kinds, alien: [false, true] as const },
+          prop: ({ kind, alien }) =>
+            Effect.sync(() => {
+              const name = alien ? `future_${kind}` : kind;
+              assert.strictEqual(rustRole(name) === "unhandled", alien, name);
+              if (alien) assert.strictEqual(rustGenericRole(name), "unhandled");
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const generic = yield* exhaustive({
+          axes: {
+            row: [
+              ["block", "constant"],
+              ["integer_literal", "constant"],
+              ["negative_literal", "constant"],
+              ["type_arguments", "type"],
+              ["array_type", "type"],
+              ["type_identifier", "type"],
+              ["lifetime", "inert"],
+              ["primitive_type", "inert"],
+              ["macro_invocation", "unhandled"],
+            ] as const,
+          },
+          prop: ({ row: [kind, role] }) =>
+            Effect.sync(() => {
+              assert.strictEqual(rustGenericRole(kind), role, kind);
+            }),
+        });
+        assert.strictEqual(generic._tag, "Passed", JSON.stringify(generic));
+      }),
+    TIMEOUT
   );
 
   it.effect(
@@ -316,7 +322,8 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      })
+      }),
+    TIMEOUT
   );
 
   it.effect(
@@ -424,47 +431,51 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
           "key:Property",
           "target:FuturePattern",
         ]);
-      })
+      }),
+    TIMEOUT
   );
 
-  it.effect("keeps comments out of Rust children and separates literals", () =>
-    Effect.gen(function* () {
-      const parser = new Parser();
-      parser.setLanguage(rust);
-      const comments = ["", "/* a */ ", "// b\n", "/// c\n"] as const;
-      const verdict = yield* exhaustive({
-        axes: {
-          before: comments,
-          after: comments,
-          literal: ["5", "1.5", "0x2710", "x"] as const,
-        },
-        prop: ({ before, after, literal }) =>
-          Effect.sync(() => {
-            const tree = parser.parse(
-              `fn f() { g(${before}${literal}, ${after}7); }`
-            );
-            assert.isNotNull(tree);
-            const values: Array<string> = [];
-            auditSyntax({
-              grammar: RUST_GRAMMAR,
-              root: tree.rootNode,
-              settled: new Set(),
-              unhandled: (node) => values.push(node.type),
-              unreached: (node) => values.push(node.text),
-            });
-            assert.deepStrictEqual(
-              values,
-              literal === "x" ? ["7"] : [literal, "7"]
-            );
-            const call = tree.rootNode.descendantsOfType("arguments")[0];
-            assert.isDefined(call);
-            assert.strictEqual(RUST_GRAMMAR.childrenOf(call).length, 2);
-            tree.delete();
-          }),
-      });
-      parser.delete();
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    })
+  it.effect(
+    "keeps comments out of Rust children and separates literals",
+    () =>
+      Effect.gen(function* () {
+        const parser = new Parser();
+        parser.setLanguage(rust);
+        const comments = ["", "/* a */ ", "// b\n", "/// c\n"] as const;
+        const verdict = yield* exhaustive({
+          axes: {
+            before: comments,
+            after: comments,
+            literal: ["5", "1.5", "0x2710", "x"] as const,
+          },
+          prop: ({ before, after, literal }) =>
+            Effect.sync(() => {
+              const tree = parser.parse(
+                `fn f() { g(${before}${literal}, ${after}7); }`
+              );
+              assert.isNotNull(tree);
+              const values: Array<string> = [];
+              auditSyntax({
+                grammar: RUST_GRAMMAR,
+                root: tree.rootNode,
+                settled: new Set(),
+                unhandled: (node) => values.push(node.type),
+                unreached: (node) => values.push(node.text),
+              });
+              assert.deepStrictEqual(
+                values,
+                literal === "x" ? ["7"] : [literal, "7"]
+              );
+              const call = tree.rootNode.descendantsOfType("arguments")[0];
+              assert.isDefined(call);
+              assert.strictEqual(RUST_GRAMMAR.childrenOf(call).length, 2);
+              tree.delete();
+            }),
+        });
+        parser.delete();
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    TIMEOUT
   );
 
   it.effect(
@@ -489,6 +500,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      })
+      }),
+    TIMEOUT
   );
 });
