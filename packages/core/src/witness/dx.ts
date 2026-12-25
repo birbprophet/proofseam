@@ -351,6 +351,14 @@ const OBLIGATION_CODES: Readonly<
   unresolved: "PROOFSEAM_UNRESOLVED_OBLIGATION",
 };
 
+const GATE_REFUSALS: ReadonlySet<C.ZeroMagicConstantViolationCode> = new Set([
+  "analyzer-unavailable",
+  "empty-math-scope",
+  "invalid-input",
+  "unparseable-source",
+  "unsupported-target",
+]);
+
 export const collectDiagnostics = (i: {
   readonly source: string;
   readonly filename: string;
@@ -397,7 +405,9 @@ export const collectDiagnostics = (i: {
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({
-        code: "PROOFSEAM_MAGIC_CONSTANT",
+        code: GATE_REFUSALS.has(finding.code)
+          ? "PROOFSEAM_ANALYZER_REFUSAL"
+          : "PROOFSEAM_MAGIC_CONSTANT",
         severity: "error",
         file: i.filename,
         line,

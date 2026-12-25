@@ -597,6 +597,8 @@ const TS_VALUE_GLOBALS = new Set([
   "structuredClone",
 ]);
 
+const PROMISE_METHODS = new Set(["catch", "finally", "then"]);
+
 const TS_MUTATORS = new Set([
   "Object.assign",
   "Object.defineProperties",
@@ -747,6 +749,11 @@ const analyzeTsSource = (input: {
     return mutated.has(name) ? meetProvenance([prov, "input"]) : prov;
   };
 
+  const isRequireCallee = (callee: unknown): boolean => {
+    const name = A.join(stripJsGlobal(tsMemberChain(callee) ?? []), ".");
+    return name === "require" || name === "module.require";
+  };
+
   const callProvenance = (node: AstNode): Provenance => {
     const callee = unwrapTs(node["callee"]);
     const args = listProp(node, "arguments");
@@ -757,9 +764,11 @@ const analyzeTsSource = (input: {
         : meetProvenance(["input", provenanceOf(callee)]);
     const root = chain[0] ?? "";
     const binding = scopes.get(root);
+    if (isRequireCallee(callee))
+      return binding === undefined
+        ? moduleProvenance(tsStaticString(args[0]))
+        : "unverified";
     if (binding === undefined) {
-      if (root === "require" && chain.length === 1)
-        return moduleProvenance(tsStaticString(args[0]));
       return TS_VALUE_GLOBALS.has(stripJsGlobal(chain)[0] ?? "") &&
         !A.some(args, (arg) => tsStaticString(arg) !== undefined)
         ? meetAll(A.map(args, provenanceOf))
@@ -817,12 +826,16 @@ const analyzeTsSource = (input: {
     if (!isRec(cur)) return false;
     const t = strProp(cur, "type");
     if (t === "AwaitExpression") return isModuleLoad(cur["argument"]);
+    if (t === "ChainExpression") return isModuleLoad(cur["expression"]);
     if (t === "MemberExpression") return isModuleLoad(cur["object"]);
     return (
       t === "ImportExpression" ||
-      (t === "CallExpression" && globalCallee(cur["callee"]) === "require")
+      (t === "CallExpression" && isRequireCallee(cur["callee"]))
     );
   };
+
+  const isExternalLoad = (node: unknown): boolean =>
+    isModuleLoad(node) && provenanceOf(node) === "unverified";
 
   const patternProvenance = (
     pat: unknown,
@@ -1225,16 +1238,39 @@ const analyzeTsSource = (input: {
       inspectExpr(owner["key"], ctxName);
   };
 
+  const emitExternalLoad = (
+    node: unknown,
+    ctxName: string | undefined
+  ): void => {
+    if (isRec(node))
+      emit(
+        node,
+        "untrusted-config-source",
+        ctxName ?? textOf(node),
+        `Value ${textOf(node)} is loaded from a module without governed provenance`
+      );
+  };
+
   const inspectCallee = (
     callee: unknown,
     ctxName: string | undefined
   ): void => {
+    const inner = unwrapTs(callee);
+    const method = isRec(inner)
+      ? strProp(inner["property"], "name")
+      : undefined;
+    const settles = method !== undefined && PROMISE_METHODS.has(method);
+    if (isRequireCallee(callee)) return;
+    if (isExternalLoad(callee)) {
+      if (settles) emitExternalLoad(callee, ctxName);
+      return;
+    }
     const chain = tsMemberChain(callee) ?? [];
     const name = chain[0] ?? "";
     const callable =
       chain.length === 1
         ? isUnverifiedRoot(name)
-        : isExternalRoot(name) && !isTrustedRoot({ name, policy });
+        : !settles && isExternalRoot(name) && !isTrustedRoot({ name, policy });
     if (!callable) inspectExpr(callee, ctxName);
   };
 
@@ -1271,6 +1307,11 @@ const analyzeTsSource = (input: {
             : `Hardcoded numeric constant ${textOf(node)} in declared money/risk math path`
         );
       }
+      return;
+    }
+
+    if (isExternalLoad(node)) {
+      emitExternalLoad(node, ctxName);
       return;
     }
 
@@ -1441,7 +1482,10 @@ const analyzeTsSource = (input: {
           ctxName ?? name,
           `Aliased magic constant identifier ${name} used in declared money/risk math path`
         );
-      } else if (isUnverifiedRoot(name)) {
+      } else if (
+        isUnverifiedRoot(name) ||
+        (name === "require" && isGlobal(name))
+      ) {
         emit(
           node,
           "untrusted-config-source",
@@ -1613,7 +1657,7 @@ const analyzeTsSource = (input: {
         const init = d["init"];
         const nameHint = names[0] ?? ctxName;
         if (init !== null && init !== undefined) {
-          inspectExpr(init, nameHint);
+          if (!isExternalLoad(init)) inspectExpr(init, nameHint);
           bindPattern(d["id"], init);
         } else declarePattern(d["id"], "unset");
         inspectPattern(d["id"], nameHint);
@@ -1686,6 +1730,7 @@ const analyzeTsSource = (input: {
       return;
     }
     if (t === "ExpressionStatement") {
+      if (isModuleLoad(stmt["expression"])) return;
       inspectExpr(stmt["expression"], ctxName);
       return;
     }
@@ -2307,8 +2352,10 @@ const analyzeRustSource = (input: {
         return;
       }
       if (Str.endsWith("_pattern")(node.type)) {
+        const type = node.childForFieldName("type");
         for (const child of node.namedChildren)
-          inspectRustPattern(child, ctxName);
+          if (child.id === type?.id) inspectRustType(child, ctxName, true);
+          else inspectRustPattern(child, ctxName);
         return;
       }
       if (
@@ -2330,6 +2377,11 @@ const analyzeRustSource = (input: {
       );
     };
 
+    const isTypeOnlyGeneric = (owner: RustNode | null): boolean =>
+      owner !== null &&
+      owner.type !== "generic_function" &&
+      names.takesOnlyTypes(rustPathSegments(owner) ?? []);
+
     const inspectRustConstName = (
       node: RustNode,
       ctxName: string | undefined
@@ -2340,7 +2392,9 @@ const analyzeRustSource = (input: {
       const kind = scopes.kind(name);
       if (
         node.parent?.type === "type_arguments" &&
-        kind === undefined &&
+        kind !== "magic" &&
+        kind !== "shadowed-config" &&
+        !isTypeOnlyGeneric(node.parent.parent) &&
         names.isExternalConstArgument(segments)
       )
         emitExternalRust(node, ctxName);
@@ -3244,7 +3298,8 @@ const analyzeRustSource = (input: {
         inspectRustType(pathNode, ctxName, true);
         if (
           !isRustCallee(node) &&
-          scopes.get(rustPathSegments(node)?.[0] ?? "") === undefined &&
+          scopes.kind(pathText) !== "magic" &&
+          scopes.kind(pathText) !== "shadowed-config" &&
           names.isExternalValue(rustPathSegments(node) ?? [])
         ) {
           emitExternalRust(node, ctxName);
@@ -3323,14 +3378,15 @@ const analyzeRustSource = (input: {
             ctxName ?? name,
             `Config/state binding ${name} has no governed import or live-state call provenance`
           );
-        } else if (b === undefined && !isRustCallee(node)) {
-          const path =
-            node.parent?.type === "token_tree" ? rustTokenPath(node) : [name];
-          if (
-            path.length > 0 &&
-            scopes.get(path[0] ?? "") === undefined &&
-            names.isExternalValue(path)
-          )
+        } else if (!isRustCallee(node)) {
+          const token = node.parent?.type === "token_tree";
+          const path = token ? rustTokenPath(node) : [name];
+          const free =
+            path.length > 1 ||
+            (path.length === 1 &&
+              scopes.get(name) === undefined &&
+              (!token || isRustConstantName(name) || names.isImported(name)));
+          if (free && names.isExternalValue(path))
             emitExternalRust(node, ctxName);
         }
         return;

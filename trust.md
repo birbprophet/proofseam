@@ -229,6 +229,25 @@ Names are matched without scope analysis, so a local variable named `Date`, `Mat
 - A `proofseam.json` that does not decode fails `analyze` with exit `1`.
 - Narrowing the scope hides findings, so review a change to these lists like a change to the baseline. This repository's own seam scan ignores them.
 
+## Formula Gate Boundary
+
+`proofseam gate zero-magic-constant` and `proofseam analyze` with `--math-path` or `witness.mathPaths` look for hardcoded economic and risk constants in the TypeScript, JavaScript, and Rust files that the math globs select. `proofseam check` and `proofseam witness analyze` do not run this gate.
+
+The gate reads the syntax of one file at a time. It checks where an imported value or constant comes from, by module path. It does not open the imported module.
+
+**Refused:**
+
+- An imported value read in a math file, under any local name, unless its module is listed in `governedConfigModules` or is a built-in Solana library. This covers renamed imports, inline `require(...)` and `import(...)`, qualified Rust paths such as `crate::fees::RATE`, and imported enum variants and function references used as values. A trusted Rust glob import vouches only for names used without a module path.
+- An imported Rust name passed as a generic argument, because a single file does not show whether it is a type or a constant. Arguments of `Box`, `Option`, `Result`, `Vec`, the built-in Solana library types, and items declared in the same file without const parameters are taken as types.
+- A file that does not parse, has an unsupported type, or needs a parser that is unavailable. `analyze` reports it as `PROOFSEAM_ANALYZER_REFUSAL` and exits `2`, also with `--preview`. A baseline can neither contain nor accept this code.
+
+**Not verified:**
+
+- The body of an imported function, class, or macro. A call to an imported helper is allowed, so a constant that the helper returns or applies is not reported. Put the helper's own file under the math globs to check it.
+- Re-export chains. A governed module that re-exports a constant from elsewhere is trusted for that constant.
+- That a module listed in `governedConfigModules`, or a call listed in `liveStateCalls`, really supplies governed or live values. Both lists are trusted as written, so review a change to them like a change to the baseline.
+- Function parameters. The caller chooses their values, and only a Rust parameter with a type from a trusted module may scale a power of ten.
+
 ## Premise and Forbidden-Declaration Boundary
 
 **Premises.** Each theorem claim lists the premises that the theorem still assumes. Each entry is one binder of the statement, with its name, its type as Lean prints it, and a digest of its place in the statement, its exact type, and every binder before it. Two premises are never merged, even when they print the same. The claim evidence records `premises=N(sha256:...)`, and a receipt whose list and evidence disagree is invalid.

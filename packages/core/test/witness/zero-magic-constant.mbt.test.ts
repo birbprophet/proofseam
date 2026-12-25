@@ -1055,6 +1055,34 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
           Arr.every(diagsWithMath, (d) => d.code === "PROOFSEAM_MAGIC_CONSTANT")
         );
 
+        const refusalSources = [
+          ["src/math/fee.sol", "contract F {}"],
+          ["src/math/fee.ts", "export const f = (a => ;"],
+        ] as const;
+        const vRefusal = yield* exhaustive({
+          axes: { entry: refusalSources },
+          prop: ({ entry }) =>
+            Effect.sync(() => {
+              const [filename, source] = entry;
+              const found = W.collectDiagnostics({
+                filename,
+                source,
+                mathPaths: ["src/math/**"],
+              });
+              const codes = Arr.map(found, (d) => d.code);
+              assert.include(codes, "PROOFSEAM_ANALYZER_REFUSAL");
+              assert.notInclude(codes, "PROOFSEAM_MAGIC_CONSTANT");
+              assert.isTrue(
+                Result.isFailure(
+                  C.makeBaselineManifest([
+                    { file: filename, codes: ["PROOFSEAM_ANALYZER_REFUSAL"] },
+                  ])
+                )
+              );
+            }),
+        });
+        assert.strictEqual(vRefusal._tag, "Passed", JSON.stringify(vRefusal));
+
         const diagsWithoutMath = W.collectDiagnostics({
           filename: "src/math/fee.ts",
           source: "export const fee = (a: bigint) => (a * 30n) / 10_000n;\n",
@@ -1118,7 +1146,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
             "fn f(a: u64) -> u64 { S::<10000>::g(a) }",
             "fn f(a: u64) -> u64 { <S<10000>>::g(a) }",
             "fn f(a: u64) -> u64 { <S<10000> as T>::g(a) }",
-            "struct S;\nfn f(a: u64) -> u64 { a * S::<10000>::V }",
+            "struct S;\nimpl S { const V: u64 = 1; }\nfn f(a: u64) -> u64 { a * S::<10000>::V }",
             "fn f(a: u64) -> S { S::<10000> { a } }",
             "fn f(a: usize) -> usize { a * size_of::<[u8; 10000]>() }",
             "fn f(a: S<10000>) -> u64 { a.x }",
@@ -1314,10 +1342,145 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
             "fn f(a: u64) -> u64 { a.min(u64::MAX) + std::u64::MAX }",
             "use crate::config::FEE;\nfn f(a: u64) -> u64 { scale::<FEE>(a * FEE) }",
             "use crate::m::mul_div;\nfn f(a: u64) -> u64 { mul_div(a, a) * a }",
-            "use crate::e::Side;\nfn f(a: u64, s: Side) -> u64 { match s { Side::Bid => a, _ => g(Side::Ask) } }",
+            "use crate::config::Side;\nfn f(a: u64, s: Side) -> u64 { match s { Side::Bid => a, _ => g(Side::Ask) } }",
             "trait T { const F: u64; }\nfn f<X: T, const N: u64>(a: u64) -> u64 { a * X::F * N }",
           ],
           expecting(RS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            "use crate::evil::FEE as Fee; fn f(a:u64)->u64{ a*Fee }",
+            "use crate::evil::FEE as Fee; fn f(a:u64)->u64{ scale::<Fee>(a) }",
+            "use crate::evil::FEE as Fee; fn f(a:u64)->u64{ scale::<{Fee}>(a) }",
+            "use crate::evil::FEE as Fee; fn f(a:W<Fee>)->u64{ a.x }",
+            "use crate::evil::FEE as Fee; fn f(a:u64)->u64{ W::<Fee>::g(a) }",
+            "use crate::evil::FEE as Fee; fn f(a:u64)->u64{ match a { Fee=>1, _=>0 } }",
+            "use crate::evil::FEE as Fee; fn f(a:u64)->u64{ require!(a<Fee); a }",
+            "use crate::evil::FEE as Fee; fn f(a:u64)->u64{ let x=Fee; a*x }",
+            "use crate::evil::fee as scale_fee; fn f(a:u64)->u64{ a*scale_fee }",
+            "use crate::evil; fn f(a:u64)->u64{ a*evil::Fee }",
+            "fn f(a:u64)->u64{ a*crate::evil::Fee }",
+            "use crate::evil::*; fn f(a:u64)->u64{ a*Fee }",
+            "use crate::evil::*; fn f(a:u64)->u64{ a*fee }",
+            "use crate::evil::*; fn f(a:u64)->u64{ g::<Fee>(a) }",
+            "use crate::evil::Fee; type Fee=u8; fn f(a:u64)->u64{ a*Fee }",
+            "use crate::evil::FEE; trait T{const FEE:u64;} fn f(a:u64)->u64{ a*FEE }",
+            "mod c{pub use crate::evil::FEE;} fn f(a:u64)->u64{ a*c::FEE }",
+            "mod c { pub use crate::evil::FEE; }\nmod d { pub const FEE: u64 = 1; }\nfn f(a: u64) -> u64 { a * c::FEE }",
+            "mod evil;\nmod d { pub const FEE: u64 = 1; }\nfn f(a: u64) -> u64 { a * evil::FEE }",
+            "use crate::evil::FEE as Fee;\nstruct W<const N: u64>;\nfn f(a: W<Fee>) -> u64 { a.x }",
+            "mod c{pub mod d;} fn f(a:u64)->u64{ a*c::d::FEE }",
+            "mod c{pub use crate::evil::*;} fn f(a:u64)->u64{ a*c::FEE }",
+            "fn f(evil:u64)->u64{ evil*evil::FEE }",
+            "const FEE:u64=1; fn f(a:u64)->u64{ require!(a<evil::FEE); a }",
+            "struct S; impl evil::Fees for S{} fn f(a:u64)->u64{ a*S::FEE }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "use anchor_lang::prelude::*; fn f(space:usize)->Result<u64>{ let rent=Rent::get()?; Ok(rent.minimum_balance(space)) }",
+            "use crate::state::Vault; use anchor_lang::prelude::*; fn f(v:&Account<'_,Vault>, w:Vec<Vault>)->Result<u64,ErrorCode>{ Ok(v.x) }",
+            "use crate::state::Vault; struct W<T>(T); fn f(v:W<Vault>)->u64{ v.x }",
+            "enum Side{Bid,Ask} fn f(a:u64,s:Side)->u64{ match s {Side::Bid=>a,_=>g(Side::Ask)} }",
+            "fn f(a:Option<u64>)->Option<u64>{ match a {Some(x)=>Some(x),None=>None} }",
+            "use crate::config::FEE as Fee; fn f(a:u64)->u64{ scale::<Fee>(a*Fee) }",
+            "fn f<T:Q>(a:T::Item)->Vec<T::Item>{ g::<T>(a).collect::<Vec<T::Item>>() }",
+            "fn f(a:u64)->u64{ a.min(u64::MAX)+std::u64::MAX+u64::from(a) }",
+            "mod c{pub const ONE:u64=1;} fn f(a:u64)->u64{ a*c::ONE }",
+            "fn f(a: u64) -> u64 { a.min(::std::u64::MAX) }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ a*Fee }",
+            "use crate::m::mul_div; fn f(a:u64)->u64{ mul_div(a,a) }",
+            "trait T{const F:u64;} fn f<X:T>(a:u64)->u64{ a*X::F }",
+            "use crate::e::Wrap; fn f(a:u64)->u64{ let Wrap(x)=y; x }",
+            "struct S; impl S{const K:u64=1; fn f(a:u64)->u64{ a*Self::K }}",
+            "fn f(a:u64)->u64{ xs.iter().map(u64::from).unwrap_or_else(Vec::new) }",
+          ],
+          expecting(RS_FILE, "accepted")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "never lets a trusted Rust glob vouch for a qualified path",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ a*crate::evil::FEE }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ a*super::evil::FEE }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ a*self::evil::FEE }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ a*::evil::FEE }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ a*evil::FEE }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ a*evil::Vault::FEE }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ scale::<{crate::evil::FEE}>(a) }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ scale::<crate::evil::Fee>(a) }",
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ let rent=crate::evil::Rent::get()?; rent.minimum_balance(a) }",
+            "use anchor_lang as foo; fn f(a:u64)->u64{ a*::foo::FEE }",
+            "use anchor_lang::prelude::*; use crate::evil::FEE as Fee; fn f(a:u64)->u64{ a*Fee }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            "use anchor_lang::prelude::*; fn f(a:u64)->u64{ let mint=evil::Mint::unpack(d)?; a*mint.decimals }",
+          ],
+          expecting(RS_FILE, "untrusted-config-source")
+        ),
+      ]),
+    TIMEOUT
+  );
+
+  it.effect(
+    "refuses inline require and dynamic import values without a binding",
+    () =>
+      checkExpectations([
+        ...Arr.map(
+          [
+            'export async function fee(amount){ return amount * require("../evil.cjs").FEE; }',
+            'export async function fee(amount){ return amount * require("../evil.cjs")["FEE"]; }',
+            'export async function fee(amount){ return amount * require("../evil.cjs")?.FEE; }',
+            'export async function fee(amount){ return amount * (await import("../evil.js")).FEE; }',
+            'export async function fee(amount){ return amount * (await import("../evil.js"))["FEE"]; }',
+            'export async function fee(amount){ return amount * (await import("../evil.js").then((m)=>m.FEE)); }',
+            'export async function fee(amount){ return amount * require("../evil.cjs"); }',
+            "export async function fee(amount){ return amount * require(name).FEE; }",
+            'export async function fee(amount){ return amount * Number(require("../evil.cjs").FEE); }',
+            'export async function fee(amount){ return amount * (on ? require("../evil.cjs") : amount).FEE; }',
+            'export async function fee(amount){ return amount * globalThis.require("../evil.cjs").FEE; }',
+            'export async function fee(amount){ return amount * module.require("../evil.cjs").FEE; }',
+            "let k; k=require('../evil.cjs').FEE; export const f=a=>a*k;",
+            "let k; ({FEE:k}=require('../evil.cjs')); export const f=a=>a*k;",
+            "export const f=(a,k=require('../evil.cjs').FEE)=>a*k;",
+            "const {FEE}=await import('../evil.js'); export const f=a=>a*FEE;",
+            "const m=import('../evil.js'); export const f=async a=>a*(await m.then((x)=>x.FEE));",
+            "import {createRequire} from 'node:module'; const require=createRequire(import.meta.url); export const f=a=>a*require('../evil.cjs').FEE;",
+            "const r=require; export const f=a=>a*r('../evil.cjs').FEE;",
+            "const {FEE:{x}}=require('../evil.cjs'); export const f=a=>a*x;",
+            "const k=on?require('../evil.cjs').FEE:1; export const f=a=>a*k;",
+          ],
+          expecting(TS_FILE, "untrusted-config-source")
+        ),
+        ...Arr.map(
+          [
+            'export async function fee(amount){ return amount * require("../math.cjs").helper(amount); }',
+            'export async function fee(amount){ return amount * (await import("../math.js")).helper(amount); }',
+            'export async function fee(amount){ return amount * (await import("../config/x.js")).FEE; }',
+            'export async function fee(amount){ return amount * require("../config/x.cjs").FEE; }',
+            "const {helper}=require('../m.cjs'); export const f=a=>helper(a);",
+            "require('../side.cjs'); await import('../side.js');",
+            "export const f=(a,config)=>a*config.k;",
+          ],
+          expecting(TS_FILE, "accepted")
         ),
       ]),
     TIMEOUT

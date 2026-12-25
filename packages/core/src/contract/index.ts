@@ -26,7 +26,12 @@ export { WorkerRequest, computeMerkleCacheKey } from "./text.ts";
 export { AntiTheaterBinding, decodeAntiTheaterBindingJson } from "./text.ts";
 export { decodeProofseamConfig, explainDiagnostic } from "./text.ts";
 export { digestOf, formatExplain, isSettledTrustStatus } from "./text.ts";
-export { makeBaselineManifest, ratchetBaseline, rungRank } from "./text.ts";
+export {
+  isBaselinable,
+  makeBaselineManifest,
+  ratchetBaseline,
+  rungRank,
+} from "./text.ts";
 export { satisfiesRung, sha256Digest } from "./text.ts";
 export { AssumptionEntry, AssumptionKind } from "./receipt.ts";
 export { AssumptionsLedger, AssuranceArtifact } from "./receipt.ts";

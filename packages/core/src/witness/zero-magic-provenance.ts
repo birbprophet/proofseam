@@ -166,6 +166,7 @@ export interface RustNames {
     path: ReadonlyArray<string>
   ) => ReadonlyArray<string> | undefined;
   readonly isTrusted: (path: ReadonlyArray<string>) => boolean;
+  readonly takesOnlyTypes: (path: ReadonlyArray<string>) => boolean;
   readonly isImported: (name: string) => boolean;
   readonly isFunction: (name: string) => boolean;
   readonly isExternalValue: (path: ReadonlyArray<string>) => boolean;
@@ -183,7 +184,7 @@ export const rustPathSegments = (
   ) {
     const path = node.childForFieldName("path");
     const name = node.childForFieldName("name");
-    const head = path === null ? [] : rustPathSegments(path);
+    const head = path === null ? ["::"] : rustPathSegments(path);
     return head === undefined || name === null
       ? undefined
       : [...head, unrawRust(name.text)];
@@ -220,8 +221,41 @@ const RUST_STANDARD = new Set([
   "usize",
 ]);
 
+const RUST_PRELUDE = new Set([
+  "Box",
+  "Clone",
+  "Default",
+  "Err",
+  "From",
+  "Into",
+  "Iterator",
+  "None",
+  "Ok",
+  "Option",
+  "Result",
+  "Some",
+  "String",
+  "ToString",
+  "TryFrom",
+  "TryInto",
+  "Vec",
+  "_",
+]);
+
+const RUST_TYPE_ONLY_GENERICS = new Set(["Box", "Option", "Result", "Vec"]);
+
 const isScreaming = (name: string): boolean => /^[A-Z][A-Z0-9_]*$/u.test(name);
-const isCamel = (name: string): boolean => /^[A-Z].*[a-z]/u.test(name);
+const isUpper = (name: string): boolean => /^[A-Z]/u.test(name);
+
+const RUST_VALUES = new Set([
+  "const_item",
+  "const_parameter",
+  "enum_variant",
+  "function_item",
+  "function_signature_item",
+  "static_item",
+  "struct_item",
+]);
 
 const RUST_DECLARED = new Set([
   "struct_item",
@@ -245,6 +279,8 @@ export const collectRustNames = (input: {
   const declared = new Set<string>();
   const functions = new Set<string>();
   const fileModules = new Set<string>();
+  const values = new Set<string>();
+  const constGenerics = new Set<string>();
   const imports = new Map<string, ReadonlyArray<string> | undefined>();
   const globs: Array<ReadonlyArray<string> | undefined> = [];
 
@@ -308,6 +344,14 @@ export const collectRustNames = (input: {
     }
     const name = node.childForFieldName("name")?.text;
     if (name !== undefined) {
+      if (RUST_VALUES.has(node.type)) values.add(unrawRust(name));
+      if (
+        A.some(
+          node.childForFieldName("type_parameters")?.namedChildren ?? [],
+          (param) => param.type === "const_parameter"
+        )
+      )
+        constGenerics.add(unrawRust(name));
       if (node.type === "extern_crate_declaration") {
         const alias = node.childForFieldName("alias")?.text;
         addImport(unrawRust(alias ?? name), [unrawRust(name)]);
@@ -334,6 +378,7 @@ export const collectRustNames = (input: {
     const seen = new Set<string>();
     for (;;) {
       const head = cur[0];
+      if (head === "::") return cur.slice(1);
       if (head === undefined || declared.has(head)) return undefined;
       if (!imports.has(head) || seen.has(head)) return cur;
       seen.add(head);
@@ -356,9 +401,11 @@ export const collectRustNames = (input: {
   ): ReadonlyArray<string> | undefined => {
     const expanded = expand(path);
     if (expanded === undefined || isModuleTrusted(expanded)) return expanded;
-    const head = path[0];
-    if (head === undefined || imports.has(head)) return expanded;
-    return hasUntrustedGlob || trustedGlob === undefined
+    const head = path[0] ?? "";
+    const unqualified =
+      !imports.has(head) &&
+      (path.length === 1 || (path.length === 2 && isUpper(head)));
+    return !unqualified || hasUntrustedGlob || trustedGlob === undefined
       ? expanded
       : [...trustedGlob, ...expanded];
   };
@@ -369,44 +416,71 @@ export const collectRustNames = (input: {
   };
 
   const isLocal = (path: ReadonlyArray<string>): boolean => {
-    let head = path[0] === "self" ? path[1] : path[0];
+    const names = path[0] === "self" ? path.slice(1) : path;
+    if (
+      A.some(names.slice(1), (name) => fileModules.has(name)) ||
+      (names.length > 1 && imports.has(names.at(-1) ?? ""))
+    )
+      return false;
+    let head = names[0];
     const seen = new Set<string>();
-    while (head !== undefined && !seen.has(head)) {
-      if (fileModules.has(head)) return false;
-      if (head === "Self" || declared.has(head) || functions.has(head))
-        return true;
+    while (head !== undefined && imports.has(head) && !seen.has(head)) {
       seen.add(head);
       head = imports.get(head)?.[0];
     }
-    return false;
+    return (
+      head !== undefined &&
+      !fileModules.has(head) &&
+      (head === "Self" || declared.has(head) || functions.has(head))
+    );
   };
 
-  const isExternal = (path: ReadonlyArray<string>): boolean =>
-    !isLocal(path) &&
-    !isTrusted(path) &&
-    !RUST_STANDARD.has(expand(path)?.[0] ?? "");
+  const isExternal = (path: ReadonlyArray<string>): boolean => {
+    const head = path[0] ?? "";
+    return (
+      !isTrusted(path) &&
+      !RUST_STANDARD.has(expand(path)?.[0] ?? "") &&
+      (imports.has(head) || !RUST_PRELUDE.has(head))
+    );
+  };
 
   return {
     resolve,
     isTrusted,
     isExternalValue: (path) => {
       const name = path.at(-1) ?? "";
-      if (isCamel(name)) return false;
-      const named =
-        path.length === 1
-          ? imports.has(name)
-          : !isCamel(path.at(-2) ?? "") && path[0] !== "self";
-      return (isScreaming(name) || named) && isExternal(path);
+      const candidate =
+        path.length > 1 ||
+        isUpper(name) ||
+        imports.has(name) ||
+        hasUntrustedGlob;
+      return (
+        candidate &&
+        !(isLocal(path) && (path.length === 1 || values.has(name))) &&
+        isExternal(path)
+      );
     },
     isExternalConstArgument: (path) => {
       const name = path.at(-1) ?? "";
+      const candidate =
+        path.length > 1 ||
+        imports.has(name) ||
+        hasUntrustedGlob ||
+        (isScreaming(name) && name.length > 1);
+      return candidate && !isLocal(path) && isExternal(path);
+    },
+    takesOnlyTypes: (path) => {
+      const name = path.at(-1) ?? "";
+      if (path.length === 1 && !imports.has(name) && declared.has(name))
+        return !constGenerics.has(name);
+      if (path.length === 1 && RUST_TYPE_ONLY_GENERICS.has(name))
+        return !imports.has(name);
+      const resolved = resolve(path);
       return (
-        isScreaming(name) &&
-        (path.length > 1 ||
-          name.length > 1 ||
-          imports.has(name) ||
-          hasUntrustedGlob) &&
-        isExternal(path)
+        resolved !== undefined &&
+        A.some([...policy.liveStateModules], (entry) =>
+          hasPrefix(resolved, Str.split("::")(entry))
+        )
       );
     },
     isImported: (name) => imports.has(name),

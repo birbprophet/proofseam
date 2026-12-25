@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -29,7 +31,127 @@ const DIRTY_RS =
 const BROKEN_TS = "export const fee = (a: bigint => a * ;\n";
 const NON_MATH_TS = "export const UI_WIDTH = 1280;\n";
 
+const withoutRustGrammar = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const real = fs.existsSync;
+      fs.existsSync = (file) =>
+        !Str.endsWith("tree-sitter-rust.wasm")(String(file)) && real(file);
+      syncBuiltinESMExports();
+      return real;
+    }),
+    () => effect,
+    (real) =>
+      Effect.sync(() => {
+        fs.existsSync = real;
+        syncBuiltinESMExports();
+      })
+  );
+
 describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
+  it.effect(
+    "never lets a baseline accept a math file the analyzer could not inspect",
+    () =>
+      withConsumer((dir) =>
+        Effect.gen(function* () {
+          const sealed = C.makeBaselineManifest([
+            {
+              file: "src/math/fee.rs",
+              codes: ["PROOFSEAM_MAGIC_CONSTANT"],
+            },
+            {
+              file: "src/math/fee.sol",
+              codes: ["PROOFSEAM_MAGIC_CONSTANT"],
+            },
+            {
+              file: "src/math/fee.ts",
+              codes: [
+                "PROOFSEAM_MAGIC_CONSTANT",
+                "PROOFSEAM_UNRESOLVED_OBLIGATION",
+              ],
+            },
+          ]);
+          assert.isTrue(Result.isSuccess(sealed));
+          const baseline = JSON.stringify(
+            Result.isSuccess(sealed) ? sealed.success : null
+          );
+          const faults = {
+            "analyzer-unavailable": ["src/math/fee.rs", DIRTY_RS],
+            "unparseable-source": ["src/math/fee.ts", BROKEN_TS],
+            "unsupported-target": ["src/math/fee.sol", "contract X {}"],
+          } as const;
+          const verdict = yield* exhaustive({
+            axes: {
+              fault: [
+                "analyzer-unavailable",
+                "unparseable-source",
+                "unsupported-target",
+              ] as const,
+              flags: [
+                [],
+                ["--preview"],
+                ["--baseline", "update"],
+                ["--baseline", "init"],
+              ] as const,
+            },
+            prop: ({ fault, flags }) =>
+              Effect.gen(function* () {
+                const [file, source] = faults[fault];
+                const sub = path.join(dir, `${fault}-${Arr.join(flags, "")}`);
+                const base = path.join(sub, "proofseam-baseline.json");
+                const init = flags[1] === "init";
+                putFile(sub)(file, source);
+                if (!init) putFile(sub)("proofseam-baseline.json", baseline);
+                const ran = yield* withoutRustGrammar(
+                  runCli([
+                    "analyze",
+                    "--cwd",
+                    sub,
+                    "--json",
+                    "--math-path",
+                    "src/math/**",
+                    ...flags,
+                  ])
+                );
+                const report = yield* decodeAnalyze(ran.output);
+                assert.strictEqual(ran.exitCode, 2, ran.output);
+                assert.isFalse(report.ok);
+                assert.isTrue(
+                  Arr.some(
+                    report.regressions,
+                    (f) =>
+                      f.code === "PROOFSEAM_ANALYZER_REFUSAL" &&
+                      f.file === file &&
+                      Str.includes(`[${fault}]`)(f.message)
+                  ),
+                  ran.output
+                );
+                assert.notInclude(report.baseline.resolved, file);
+                assert.strictEqual(
+                  fs.existsSync(base) ? fs.readFileSync(base, "utf8") : null,
+                  init ? null : baseline
+                );
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+          const known = path.join(dir, "known");
+          putFile(known)("src/math/fee.rs", DIRTY_RS);
+          const args = ["--cwd", known, "--math-path", "src/math/**"];
+          const init = yield* runCli([
+            "analyze",
+            ...args,
+            "--baseline",
+            "init",
+          ]);
+          assert.strictEqual(init.exitCode, 0);
+          const accepted = yield* runCli(["analyze", ...args]);
+          assert.strictEqual(accepted.exitCode, 0);
+        })
+      ).pipe(Effect.provide(NodeServices.layer)),
+    TIMEOUT
+  );
+
   it.effect(
     "gates TS and Rust inputs fail-closed via proofseam gate zero-magic-constant",
     () =>
@@ -264,7 +386,9 @@ describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
                 const expectedDirty = state !== "clean";
                 assert.strictEqual(
                   ran.exitCode,
-                  expectedDirty && !preview ? 2 : 0,
+                  state === "unsupported" || (expectedDirty && !preview)
+                    ? 2
+                    : 0,
                   `${state}/${sourceMode}/${String(preview)}`
                 );
                 assert.strictEqual(
@@ -276,7 +400,11 @@ describe("@proofseam/cli zero-magic-constant gate & analyze MBT", () => {
                   assert.isTrue(
                     Arr.every(
                       report.findings,
-                      (f) => f.code === "PROOFSEAM_MAGIC_CONSTANT"
+                      (f) =>
+                        f.code ===
+                        (state === "unsupported"
+                          ? "PROOFSEAM_ANALYZER_REFUSAL"
+                          : "PROOFSEAM_MAGIC_CONSTANT")
                     )
                   );
                   if (state === "unsupported") {

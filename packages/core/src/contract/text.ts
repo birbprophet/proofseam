@@ -419,6 +419,7 @@ export const ProofseamDiagnosticCode = Lit([
   "PROOFSEAM_VACUOUS_OBLIGATION",
   "PROOFSEAM_UNRESOLVED_OBLIGATION",
   "PROOFSEAM_MAGIC_CONSTANT",
+  "PROOFSEAM_ANALYZER_REFUSAL",
 ]);
 export type ProofseamDiagnosticCode = typeof ProofseamDiagnosticCode.Type;
 export const RepairRecipe = St({
@@ -513,6 +514,15 @@ const RECIPES: ReadonlyArray<RepairRecipe> = [
     before: "const fee = (amount * 30n) / 10_000n;",
     after: "const fee = (amount * config.feeBps) / config.bpsScale;",
   },
+  {
+    code: "PROOFSEAM_ANALYZER_REFUSAL",
+    category: "boundary",
+    title: "Declared math file was not analyzed",
+    summary:
+      "Fix the syntax error, unsupported file type, or missing parser. A baseline cannot accept this.",
+    before: "src/math/fee.py under --math-path src/math/**",
+    after: "src/math/fee.ts under --math-path src/math/**",
+  },
 ];
 export const DIAGNOSTIC_REGISTRY: ReadonlyMap<
   ProofseamDiagnosticCode,
@@ -524,7 +534,16 @@ export const explainDiagnostic = (code: string): Option.Option<RepairRecipe> =>
     : Option.none();
 export const formatExplain = (x: RepairRecipe) =>
   `${x.code} [${x.category}] - ${x.title}\n${x.summary}\nBefore: ${x.before}\nAfter:  ${x.after}`;
-const Entry = St({ file: NE, codes: A(ProofseamDiagnosticCode) });
+export const isBaselinable = (code: ProofseamDiagnosticCode): boolean =>
+  code !== "PROOFSEAM_ANALYZER_REFUSAL";
+const Entry = St({
+  file: NE,
+  codes: A(
+    ProofseamDiagnosticCode.check(
+      F((code) => isBaselinable(code) || "an analyzer refusal has no baseline")
+    )
+  ),
+});
 type BaselineEntry = typeof Entry.Type;
 const dOf = (es: ReadonlyArray<BaselineEntry>) =>
   digestOf("baseline/1", [Arr.map(es, (e) => [e.file, e.codes])]);
@@ -579,6 +598,7 @@ export const ratchetBaseline = (i: {
     addCodes(baseMap, toSourcePath({ path: e.file, separator }), e.codes);
   const foundMap = new Map<string, Set<ProofseamDiagnosticCode>>();
   const regressions: Array<DiagnosticFinding> = [];
+  const refused = new Set<string>();
   const added = new Set<string>();
   for (const finding of i.findings) {
     const f = {
@@ -588,7 +608,8 @@ export const ratchetBaseline = (i: {
     addCodes(foundMap, f.file, [f.code]);
     const allowed = baseMap.get(f.file);
     if (!allowed) added.add(f.file);
-    if (!allowed?.has(f.code)) regressions.push(f);
+    if (!isBaselinable(f.code)) refused.add(f.file);
+    if (!isBaselinable(f.code) || !allowed?.has(f.code)) regressions.push(f);
   }
   const resolved: Array<string> = [];
   const remaining: Array<BaselineEntry> = [];
@@ -600,7 +621,7 @@ export const ratchetBaseline = (i: {
     }
     const kept = Arr.filter(
       e.codes,
-      (c) => foundMap.get(e.file)?.has(c) ?? false
+      (c) => refused.has(e.file) || (foundMap.get(e.file)?.has(c) ?? false)
     );
     if (kept.length === 0) resolved.push(e.file);
     else remaining.push({ file: e.file, codes: kept });

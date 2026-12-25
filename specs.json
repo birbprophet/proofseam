@@ -17795,8 +17795,8 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "} else if (isUnverifiedRoot(name)) {",
-          "replace": "} else if (false) {"
+          "find": "        isUnverifiedRoot(name) ||\n",
+          "replace": "        false ||\n"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
@@ -17850,8 +17850,8 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": ": isExternalRoot(name) && !isTrustedRoot({ name, policy });",
-          "replace": ": false;"
+          "find": "isExternalRoot(name) && !isTrustedRoot({ name, policy })",
+          "replace": "false"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
@@ -17865,17 +17865,77 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "            names.isExternalValue(path)\n",
-          "replace": "            false\n"
+          "find": "if (free && names.isExternalValue(path))",
+          "replace": "if (false)"
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (fileModules.has(head)) return false;",
+          "find": "      !fileModules.has(head) &&\n",
           "replace": ""
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
           "find": "!RUST_STANDARD.has(expand(path)?.[0] ?? \"\")",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      const candidate =\n        path.length > 1 ||\n        isUpper(name) ||\n        imports.has(name) ||\n        hasUntrustedGlob;",
+          "replace": "      const candidate = path.length > 1 || isScreaming(name);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      const candidate =\n        path.length > 1 ||\n        imports.has(name) ||\n        hasUntrustedGlob ||\n        (isScreaming(name) && name.length > 1);",
+          "replace": "      const candidate = isScreaming(name);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(path.length === 1 || (path.length === 2 && isUpper(head)))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(names.length > 1 && imports.has(names.at(-1) ?? \"\"))",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (head === \"::\") return cur.slice(1);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "!(isLocal(path) && (path.length === 1 || values.has(name)))",
+          "replace": "!isLocal(path)"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return !constGenerics.has(name);",
+          "replace": "return true;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    if (isExternalLoad(node)) {\n      emitExternalLoad(node, ctxName);",
+          "replace": "    if (false) {\n      emitExternalLoad(node, ctxName);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (settles) emitExternalLoad(callee, ctxName);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        ? moduleProvenance(tsStaticString(args[0]))\n        : \"unverified\";",
+          "replace": "        ? moduleProvenance(tsStaticString(args[0]))\n        : \"input\";"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "code: GATE_REFUSALS.has(finding.code)",
+          "replace": "code: false"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "isBaselinable(code) || \"an analyzer refusal has no baseline\"",
           "replace": "true"
         }
       ]
@@ -17886,7 +17946,9 @@
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
-        "packages/cli/src/mcp.ts"
+        "packages/cli/src/mcp.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/witness/dx.ts"
       ],
       "breaks": [
         {
@@ -17918,6 +17980,36 @@
           "file": "packages/cli/src/mcp.ts",
           "find": "mathPaths: o.mathPaths,",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"analyzer-unavailable\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"unparseable-source\",\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "code !== \"PROOFSEAM_ANALYZER_REFUSAL\"",
+          "replace": "code !== \"PROOFSEAM_BASELINE_REGRESSION\""
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(c) => refused.has(e.file) ||",
+          "replace": "(c) => false ||"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "(preview && refusals.length === 0)",
+          "replace": "preview"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    if (refusals.length > 0)\n",
+          "replace": "    if (false)\n"
         }
       ]
     }

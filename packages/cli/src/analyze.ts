@@ -489,7 +489,15 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     } satisfies AnalyzeReport,
     exitCode: ok ? 0 : 2,
   });
+  const refusals = A.filter(findings, (f) => !C.isBaselinable(f.code));
   if (operation === "init") {
+    if (refusals.length > 0)
+      return done(
+        false,
+        baseSum("init", hasBase, false, 0),
+        fmtSum(refusals),
+        refusals
+      );
     if (hasBase)
       return done(
         false,
@@ -548,9 +556,10 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     );
   }
   return done(
-    preview || findings.length === 0,
+    findings.length === 0 || (preview && refusals.length === 0),
     baseSum("none", hasBase, false, 0),
-    fmtSum(findings)
+    fmtSum(findings),
+    refusals
   );
 });
 
