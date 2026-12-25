@@ -15922,11 +15922,6 @@
         },
         {
           "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
-          "find": "[^;{}()=\\n]*(?:\\{[^}]*\\})?|export",
-          "replace": "[^;]*;|export"
-        },
-        {
-          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
           "find": "if (TEST_PATH.test(control.targetFile))",
           "replace": "if (false)"
         },
@@ -15959,11 +15954,6 @@
           "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
           "find": "if (twin === undefined) edits.set(edit, control.id);",
           "replace": "if (true) edits.set(edit, control.id);"
-        },
-        {
-          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
-          "find": "(?![\\\\w:./-])`,",
-          "replace": "`,"
         },
         {
           "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
@@ -16049,11 +16039,6 @@
           "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
           "find": "if (run.exitCode !== 0) {",
           "replace": "if (false) {"
-        },
-        {
-          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
-          "find": "else if (/proofseam-(?:control|parity)\\b/u.test(line))",
-          "replace": "else if (false)"
         },
         {
           "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
@@ -16269,6 +16254,141 @@
           "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
           "find": "if (!seams.has(run.seam)) {",
           "replace": "if (run.exitCode !== 0 && !seams.has(run.seam)) {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "\\*\\s*as\\s+${NAME})?${FROM}`",
+          "replace": "\\*\\s*as\\s+${NAME})?(?:${FROM})?`"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "import\\s*(?:(?:type",
+          "replace": "import[^\\S\\n]*(?:(?:type"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "export\\s*(?:type",
+          "replace": "export[^\\S\\n]*(?:type"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?!from${ENDS})${NAME}",
+          "replace": "${NAME}"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "      String.raw`import\\s+(?:type\\s+)?${NAME}\\s*=\\s*(?:require\\s*\\([^)]*\\)|${NAME}(?:\\s*\\.\\s*${NAME})*)`,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "      String.raw`import\\s+(?:with|assert)\\s*${BRACES}`,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "      String.raw`export\\s*(?:default\\s+|=\\s*)${NAME}(?=\\s*(?:;|$)|[^\\S\\n]*\\n)`,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "      String.raw`export\\s+as\\s+namespace\\s+${NAME}`,\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "String.raw`(?:\\s*(?:with|assert)\\s*${BRACES})?`",
+          "replace": "\"\""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "\\{(?:${ESCAPE}|[^}])*\\}",
+          "replace": "\\{[^}]*\\}"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "String.raw`[\\p{ID_Continue}$]`",
+          "replace": "String.raw`[A-Za-z0-9_$]`"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?<!${PART}|\\\\|${ESCAPE})",
+          "replace": "(?<!${PART}|\\\\)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?<!${PART}|\\\\|${ESCAPE})",
+          "replace": "(?<!${PART}|${ESCAPE})"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?!${PART}|\\\\)`",
+          "replace": "(?!${PART})`"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "${STARTS}([\\p{ID_Start}_$]${PART}*)!?$",
+          "replace": "(?<![\\w$])([A-Za-z_$][\\w$]*)!?$"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "([\\p{ID_Start}_$]${PART}*)",
+          "replace": "([A-Za-z_$]${PART}*)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "|${STARTS}(?<!(?<!\\.)\\.\\s*)(?:return",
+          "replace": "|\\b(?<!(?<!\\.)\\.\\s*)(?:return"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?<!(?<!\\.)\\.\\s*)(?:return",
+          "replace": "(?:return"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?<!(?<!\\.)\\.\\s*)(?:return",
+          "replace": "(?<!\\.\\s*)(?:return"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "${STARTS}(?:(?:e?println",
+          "replace": "(?:(?:e?println"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?![\\\\p{ID_Continue}:./-])",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?![\\\\p{ID_Continue}:./-])",
+          "replace": "(?![\\\\w:./-])"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "reported === 1 ? LINE_CONTROL.exec(line) : null",
+          "replace": "LINE_CONTROL.exec(line)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "reported === 1 ? LINE_PARITY.exec(line) : null",
+          "replace": "LINE_PARITY.exec(line)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (reported === 0) continue;",
+          "replace": "if (reported !== 1) continue;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "const REPORT = /proofseam-(?:control|parity)/gu",
+          "replace": "const REPORT = /proofseam-parity/gu"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "const REPORT = /proofseam-(?:control|parity)/gu",
+          "replace": "const REPORT = /proofseam-(?:control|parity)\\b/gu"
         }
       ],
       "timeoutSeconds": 60

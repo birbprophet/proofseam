@@ -877,6 +877,72 @@ const FAULTS = {
       ),
     ["malformed-report"],
   ],
+  contradictedOnOneLine: [
+    (w, id) =>
+      editRun(
+        w,
+        id,
+        swap(
+          `proofseam-parity ${id}-reserve`,
+          `proofseam-parity ${id}-reserve 9999 vectors 1 mismatches proofseam-parity ${id}-reserve`
+        )
+      ),
+    ["malformed-report", "parity-not-reported"],
+  ],
+  undeclaredOnOneLine: [
+    (w, id) =>
+      editRun(
+        w,
+        id,
+        swap(
+          `proofseam-parity ${id}-reserve`,
+          `proofseam-parity ghost 5 vectors 0 mismatches proofseam-parity ${id}-reserve`
+        )
+      ),
+    ["malformed-report", "parity-not-reported"],
+  ],
+  controlBehindReport: [
+    (w, id) =>
+      editRun(
+        w,
+        id,
+        swap(
+          `proofseam-control ${id}-oracle`,
+          `proofseam-control ghost survived\rproofseam-control ${id}-oracle`
+        )
+      ),
+    ["control-not-killed", "malformed-report"],
+  ],
+  mixedReportsOnOneLine: [
+    (w, id) =>
+      editRun(
+        w,
+        id,
+        swap(
+          "0 mismatches\nproofseam-control",
+          "0 mismatches proofseam-control"
+        )
+      ),
+    ["control-not-killed", "malformed-report", "parity-not-reported"],
+  ],
+  gluedReport: [
+    (w, id) => editRun(w, id, (out) => `${out}proofseam-parityx\n`),
+    ["malformed-report"],
+  ],
+  splitStreamName: [
+    (w, id) =>
+      editFile(
+        w,
+        `test/${id}.test.ts`,
+        swap(`"${id}-release"`, `"${id}-release\u00e9"`)
+      ),
+    ["unwired-parity"],
+  ],
+  splitOutputCall: [
+    (w, id) =>
+      editFile(w, `rust/tests/${id}.rs`, swap("println!", "\u00e9println!")),
+    ["unwired-control"],
+  ],
   repeatedStream: [
     (w, id) =>
       editRun(
@@ -982,6 +1048,54 @@ const USES: ReadonlyArray<readonly [string, string, ReadonlyArray<Code>]> = [
   ],
   ["ts", 'import p, {\n  reserve,\n} from "./p.ts"\nreserve(1)\n', []],
   ["ts", 'const p = await import("./pool.ts"); p.reserve(1);', []],
+  ...Arr.map(
+    [
+      'import\n  { reserve } from "./pool.ts";',
+      'import {\n  reserve,\n}\nfrom\n"./pool.ts";',
+      'import type\n  { reserve }\n  from "./pool.ts";',
+      'import type\n  reserve\n  from "./pool.ts";',
+      'import\n  reserve\n  from "./pool.ts";',
+      'import\n  pool,\n  { reserve } from "./pool.ts";',
+      'import\n  * as reserve\n  from "./pool.ts";',
+      'import pool,\n  * as reserve from "./pool.ts";',
+      'import defer * as reserve from "./pool.ts";',
+      'import /* a */\n  // b\n  { reserve } from "./pool.ts";',
+      'import { caf\\u{e9}, reserve } from "./pool.ts";',
+      'import { caf\u00e9 as other,\n reserve } from "./pool.ts";',
+      'import pool from "./pool.ts" with { reserve: "x" };',
+      'import "./pool.ts" with { reserve: "x" };',
+      'import reserve =\n  require("./pool.ts");',
+      "import other =\n  pool\n  .reserve;",
+      'export\n  { reserve }\n  from "./pool.ts";',
+      'export type\n  { reserve } from "./pool.ts";',
+      'export\n  *\n  as reserve\n  from "./pool.ts";',
+      'export * as "x" from "./pool.ts" with { reserve: "x" };',
+      'import { reserve } from "./pool.ts";\nexport default reserve;',
+      'import { reserve } from "./pool.ts";\nexport default\n  reserve\n',
+      'import { reserve } from "./pool.ts";\nexport = reserve;',
+      "export as namespace reserve;",
+      "const reserve\u00e9 = 1;",
+      "const \u00e9reserve = 1;",
+      "const reserve\\u0061 = 1;",
+      "const \\u{61}reserve = 1;",
+      'const \u00e9of = 4; const f = \u00e9of / "/ reserve(1) ";',
+      'const $in = 4; const f = $in / "/ reserve(1) ";',
+      'const f = o.in / "/ reserve(1) ";',
+    ],
+    (text) => ["ts", text, ["unwired-entrypoint"]] as const
+  ),
+  ...Arr.map(
+    [
+      'import\n  { reserve } from "./pool.ts"\nreserve(1)\n',
+      'import "./pool.ts"\nreserve(1)\n',
+      `import "./pool.ts"\nreserve /*${Str.repeat(20_000)(" x\n")}*/ (1)\n`,
+      'import * as pool from "./pool.ts"\npool.reserve(1)\n',
+      'import { reserve } from "./pool.ts";\nexport default reserve(1);',
+      'import { reserve } from "./pool.ts";\nexport const f = reserve;',
+      'const f = [...typeof /"/u]; reserve(1);',
+    ],
+    (text) => ["ts", text, []] as const
+  ),
   ["ts", "const reserved = 1; const $reserve = 2;", ["unwired-entrypoint"]],
   ["ts", "const s = `reserve(1)", ["unresolved-source"]],
   ["ts", "reserve(1); /* open", ["unresolved-source"]],
@@ -1010,6 +1124,9 @@ const EXPECTATIONS: ReadonlyArray<readonly [text: string, live: boolean]> = [
       `run<Array<number>>(${TEXT});`,
       `seen.delete(${TEXT});`,
       `run!(${TEXT});`,
+      `caf\u00e9Test(${TEXT});`,
+      `\u00e9Test(${TEXT});`,
+      `run<Caf\u00e9>(${TEXT});`,
     ],
     (text) => [text, true] as const
   ),
@@ -1047,6 +1164,11 @@ const EXPECTATIONS: ReadonlyArray<readonly [text: string, live: boolean]> = [
       `(${TEXT});`,
       `function unused(label = ${TEXT}) {}`,
       `function* unused(label = ${TEXT}) {}`,
+      `function caf\u00e9Test(label = ${TEXT}) {}`,
+      `function caf\\u00e9Test(label = ${TEXT}) {}`,
+      `function caf\\u{e9}Test(label = ${TEXT}) {}`,
+      `function a\u200dTest(label = ${TEXT}) {}`,
+      `function \u{20000}Test(label = ${TEXT}) {}`,
       `run((${TEXT}));`,
     ],
     (text) => [text, false] as const

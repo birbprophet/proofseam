@@ -450,8 +450,15 @@ const RUST_RAW = /b?r(#*)"[\s\S]*?"\1(?!#)/uy;
 const TS_STRING = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/uy;
 const TS_REGEX = /\/(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/uy;
 const TS_TEMPLATE_TEXT = /(?:[^`\\$]|\\[\s\S]|\$(?!\{))*/uy;
-const REGEX_POSITION =
-  /(?:^|[=(,:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|void|do|else))\s*$/u;
+const PART = String.raw`[\p{ID_Continue}$]`;
+const ESCAPE = String.raw`\\u\{[0-9a-fA-F]+\}`;
+const STARTS = String.raw`(?<!${PART}|\\|${ESCAPE})`;
+const ENDS = String.raw`(?!${PART}|\\)`;
+const NAME = String.raw`(?:${PART}|${ESCAPE}|\\)+`;
+const REGEX_POSITION = new RegExp(
+  String.raw`(?:^|[=(,:[!&|?{};+\-*%<>~^]|${STARTS}(?<!(?<!\.)\.\s*)(?:return|typeof|case|in|of|void|do|else))\s*$`,
+  "u"
+);
 const WORD_END = /[A-Za-z0-9_]$/u;
 
 const matchAt = (re: RegExp, s: string, at: number): string | undefined => {
@@ -547,7 +554,7 @@ const scanSource = (path: string, raw: string): ScannedSource | undefined => {
 
 const TEST_PATH =
   /(?:^|\/)(?:tests?|__tests__)\/|[._](?:test|spec)\.[a-z]+$|(?:^|\/)tests?\.rs$/u;
-const word = (symbol: string) => `(?<![A-Za-z0-9_$])${symbol}(?![A-Za-z0-9_$])`;
+const word = (symbol: string) => `${STARTS}${symbol}${ENDS}`;
 
 const declaresSymbol = (
   path: string,
@@ -561,14 +568,32 @@ const declaresSymbol = (
       ]
     : [
         `\\bexport\\s+(?:default\\s+)?(?:async\\s+)?(?:const|let|function\\s*\\*?|class|enum)\\s+${name}`,
-        `\\bexport\\s*\\{(?:[^}]*,)?\\s*(?:[A-Za-z0-9_$]+\\s+as\\s+)?${name}\\s*[,}]`,
+        `\\bexport\\s*\\{(?:[^}]*,)?\\s*(?:${NAME}\\s+as\\s+)?${name}\\s*[,}]`,
       ];
   return Arr.some(patterns, (p) => new RegExp(p, "u").test(source.code));
 };
 
-const TS_LINKS =
-  /\b(?:import\b(?!\s*[(.])[^;{}()=\n]*(?:\{[^}]*\})?|export\s*(?:type\s*)?(?:\{[^}]*\}|\*))[^;{}()=\n]*/gu;
+const BRACES = String.raw`\{(?:${ESCAPE}|[^}])*\}`;
+const ATTRIBUTES = String.raw`(?:\s*(?:with|assert)\s*${BRACES})?`;
+const FROM = String.raw`\s*from${ENDS}${ATTRIBUTES}`;
+const TS_LINKS = new RegExp(
+  `${STARTS}(?:${Arr.join(
+    [
+      String.raw`import\s*(?:(?:type|defer|source)${ENDS}\s*)?(?:${NAME}\s*,?\s*)?(?:${BRACES}|\*\s*as\s+${NAME})?${FROM}`,
+      String.raw`import\s+(?:type\s+)?${NAME}\s*=\s*(?:require\s*\([^)]*\)|${NAME}(?:\s*\.\s*${NAME})*)`,
+      String.raw`import\s+(?:with|assert)\s*${BRACES}`,
+      String.raw`export\s*(?:type\s*)?(?:${BRACES}|\*(?:\s*as${ENDS}\s*(?:(?!from${ENDS})${NAME})?)?)(?:${FROM})?`,
+      String.raw`export\s*(?:default\s+|=\s*)${NAME}(?=\s*(?:;|$)|[^\S\n]*\n)`,
+      String.raw`export\s+as\s+namespace\s+${NAME}`,
+    ],
+    "|"
+  )})`,
+  "gu"
+);
 const RUST_LINKS = /\b(?:pub(?:\s*\([^)]*\))?\s+)?use\s[^;]*;/gu;
+
+const squeezed = (code: string) =>
+  Str.replace(/ ?\n[ \n]*/gu, "\n")(Str.replace(/[^\S\n]+/gu, " ")(code));
 
 const usesSymbol = (
   path: string,
@@ -579,15 +604,21 @@ const usesSymbol = (
     Str.replace(
       Str.endsWith(".rs")(path) ? RUST_LINKS : TS_LINKS,
       " "
-    )(source.code)
+    )(squeezed(source.code))
   );
 
 const CONTROL_MARKER = /proofseam-control ([^\s"'`{}]+) killed/gu;
 
-const OUTPUT_CALL =
-  /(?:\b(?:e?println|e?print)!|\b(?:console|Console)\.(?:log|info|warn|error)|\bprocess\.std(?:out|err)\.write)\s*$/u;
-const TYPE_ARGUMENTS = /(?:::)?<(?:[\w$\s.,:[\]]|<[\w$\s.,:[\]]*>)*>$/u;
-const CALL_NAME = /(?<![\w$])([A-Za-z_$][\w$]*)!?$/u;
+const OUTPUT_CALL = new RegExp(
+  String.raw`${STARTS}(?:(?:e?println|e?print)!|(?:console|Console)\.(?:log|info|warn|error)|process\.std(?:out|err)\.write)\s*$`,
+  "u"
+);
+const TYPE_ARGUMENTS =
+  /(?:::)?<(?:[\p{ID_Continue}$\s.,:[\]]|<[\p{ID_Continue}$\s.,:[\]]*>)*>$/u;
+const CALL_NAME = new RegExp(
+  String.raw`${STARTS}([\p{ID_Start}_$]${PART}*)!?$`,
+  "u"
+);
 const MEMBER = /(?<!\.)\.\s*$/u;
 const DECLARES = /\b(?:function\s*\*?|fn)\s*$/u;
 const KEYWORDS: ReadonlySet<string> = new Set(
@@ -755,7 +786,7 @@ const checkWiring = (
         if (
           source !== undefined &&
           !new RegExp(
-            `(?<![\\w:./-])${Str.replaceAll(".", "\\.")(p.stream)}(?![\\w:./-])`,
+            `(?<![\\p{ID_Continue}:./-])${Str.replaceAll(".", "\\.")(p.stream)}(?![\\p{ID_Continue}:./-])`,
             "u"
           ).test(source.text)
         )
@@ -935,6 +966,7 @@ const checkGuarantees = (
     }
 };
 
+const REPORT = /proofseam-(?:control|parity)/gu;
 const LINE_CONTROL = /(?:^|\s)proofseam-control (\S+) killed\s*$/u;
 const LINE_PARITY =
   /(?:^|\s)proofseam-parity (\S+) (\d{1,15}) vectors (\d{1,15}) mismatches\s*$/u;
@@ -1028,8 +1060,10 @@ const checkExecution = (
       continue;
     }
     for (const line of Str.split(/\r?\n/u)(run.output)) {
-      const control = LINE_CONTROL.exec(line);
-      const parity = LINE_PARITY.exec(line);
+      const reported = Arr.fromIterable(Str.matchAll(REPORT)(line)).length;
+      if (reported === 0) continue;
+      const control = reported === 1 ? LINE_CONTROL.exec(line) : null;
+      const parity = reported === 1 ? LINE_PARITY.exec(line) : null;
       if (control?.[1] !== undefined)
         record(run.seam, control[1], "reported", "killed");
       else if (parity?.[1] !== undefined)
@@ -1038,7 +1072,7 @@ const checkExecution = (
           vectors: Number(parity[2]),
           mismatches: Number(parity[3]),
         });
-      else if (/proofseam-(?:control|parity)\b/u.test(line))
+      else
         push(
           "malformed-report",
           run.seam,
