@@ -1,7 +1,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::term::{Meta, Node, SCRATCH, Term, TermId, admit};
@@ -41,7 +40,6 @@ fn hash_text(value: &str) -> u32 {
 #[derive(Clone, Debug)]
 pub struct Source {
     exports: Option<Vec<TermId>>,
-    copies: Copies,
     base: Vec<Term>,
     meta: Meta<'static>,
     nats: Vec<Nat>,
@@ -57,7 +55,6 @@ impl Source {
         let most = index(max_nodes.min(SCRATCH - 1));
         Self {
             exports: None,
-            copies: Copies::default(),
             base: Vec::new(),
             meta: Meta::new(most, payload_limit(max_nodes)),
             nats: Vec::new(),
@@ -74,23 +71,8 @@ impl Source {
     }
 
     #[must_use]
-    pub fn first(&self) -> &[u32] {
-        self.copies.firsts()
-    }
-
-    #[must_use]
     pub const fn meta(&self) -> &Meta<'static> {
         &self.meta
-    }
-
-    pub fn note_copies(&mut self) -> Result<(), Code> {
-        self.copies
-            .note(&mut self.base)
-            .ok_or_else(|| Fail::Nodes.into())
-    }
-
-    pub fn settle(&mut self) {
-        self.copies.settle();
     }
 
     #[must_use]
@@ -104,6 +86,11 @@ impl Source {
             None => self.base.len(),
             Some(exports) => exports.len(),
         }
+    }
+
+    #[must_use]
+    pub const fn room(&self) -> usize {
+        self.max_nodes.saturating_sub(self.export_len())
     }
 
     #[must_use]
@@ -240,8 +227,7 @@ impl Source {
 
     #[inline]
     pub fn append_run(&mut self, most: usize, records: &mut impl Records) -> Option<usize> {
-        let room = self.max_nodes.saturating_sub(self.export_len());
-        let most = most.min(room);
+        let most = most.min(self.room());
         if self.exports.is_some() {
             return self.append_mapped(most, records);
         }

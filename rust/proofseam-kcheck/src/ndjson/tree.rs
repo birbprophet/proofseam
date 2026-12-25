@@ -90,6 +90,10 @@ impl Store for Tree {
         self.exprs.export_len()
     }
 
+    fn room(&self) -> usize {
+        0
+    }
+
     fn export_id(&self, at: usize) -> Option<ExportId> {
         self.exprs.export_id(at)
     }

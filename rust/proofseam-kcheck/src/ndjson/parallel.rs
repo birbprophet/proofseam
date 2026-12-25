@@ -1,10 +1,14 @@
+use std::io::{self, Read};
+
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nbe::Switches;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::store::Shared;
 use super::tests::META;
-use super::{CheckError, CheckErrorKind, Pool, StreamState, StreamSummary, read_stream};
+use super::{
+    CheckError, CheckErrorKind, Pool, StreamState, StreamSummary, check_ndjson_stream, read_stream,
+};
 use crate::json::model::Generator;
 
 const JOBS: [usize; 4] = [1, 2, 3, 8];
@@ -21,13 +25,14 @@ fn check(text: &str, limits: Limits, pool: Pool) -> Result<StreamSummary, CheckE
     let policy = AxiomPolicy::custom(["P", "base"].map(String::from));
     let store = Shared::new(limits, limits.max_nodes, Switches::ALL, pool);
     let mut state = StreamState::new(store, policy, limits, limits.max_nodes, false);
-    read_stream(&mut text.as_bytes(), &mut state)?;
+    read_stream(text.as_bytes(), &mut state, pool)?;
     state.finish()
 }
 
 fn pool(jobs: usize, items: usize) -> Pool {
     Pool {
         items,
+        block: 211,
         ..Pool::new(jobs, 8 << 20)
     }
 }
@@ -135,4 +140,46 @@ fn every_step_budget_gives_one_verdict_whatever_the_number_of_jobs() {
         }
     }
     assert!(limited > 40, "{limited}");
+}
+
+struct Broken<'a> {
+    text: &'a [u8],
+    fails: bool,
+}
+
+impl Read for Broken<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.text.read(buf) {
+            Ok(0) if self.fails => Err(io::Error::other("reader failed")),
+            other => other,
+        }
+    }
+}
+
+#[test]
+fn a_failed_or_truncated_read_gives_one_verdict_and_a_failed_one_never_accepts() {
+    let mut generator = Generator(41);
+    for round in 0..900 {
+        let text = FIXTURES.get(round % FIXTURES.len()).copied().unwrap_or("");
+        let end = generator.below(text.len().saturating_add(1));
+        let cut = text.as_bytes().get(..end).unwrap_or_default();
+        let block = generator.below(3_000).saturating_add(1);
+        for fails in [false, true] {
+            let found = JOBS.map(|jobs| {
+                let pool = Pool {
+                    block,
+                    ..pool(jobs, 2)
+                };
+                let reader = Broken { text: cut, fails };
+                let policy = AxiomPolicy::custom(["P", "base"].map(String::from));
+                let limits = Limits::DEFAULT;
+                check_ndjson_stream(reader, policy, limits, limits.max_nodes, false, pool)
+            });
+            let [alone, ..] = &found;
+            assert!(!fails || alone.is_err(), "{end}");
+            for other in &found {
+                assert_eq!(alone, other, "{end} {block}");
+            }
+        }
+    }
 }

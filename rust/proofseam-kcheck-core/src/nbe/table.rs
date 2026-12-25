@@ -49,6 +49,62 @@ pub fn hash2(first: u64, second: u64) -> u32 {
     split(mixed.wrapping_mul(SECOND)).0
 }
 
+const PAGE_BITS: u32 = 8;
+const PAGE: usize = 1 << PAGE_BITS;
+
+#[derive(Clone, Debug)]
+pub struct Paged {
+    places: Vec<u32>,
+    pages: Vec<u32>,
+    opened: Vec<usize>,
+}
+
+impl Paged {
+    #[must_use]
+    pub fn new(len: usize) -> Self {
+        Self {
+            places: vec![0; len.wrapping_shr(PAGE_BITS).saturating_add(1)],
+            pages: vec![0; PAGE],
+            opened: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn get(&self, at: usize) -> Option<u32> {
+        let &page = self.places.get(at.wrapping_shr(PAGE_BITS))?;
+        self.pages.get(index(page) | at & (PAGE - 1)).copied()
+    }
+
+    pub fn set(&mut self, at: usize, value: u32) {
+        let place = at.wrapping_shr(PAGE_BITS);
+        let Some(page) = self.places.get_mut(place) else {
+            return;
+        };
+        if *page == 0 {
+            let Ok(next) = u32::try_from(self.pages.len()) else {
+                return;
+            };
+            *page = next;
+            self.opened.push(place);
+            let size = self.pages.len().saturating_add(PAGE);
+            self.pages.resize(size, 0);
+        }
+        if let Some(slot) = self.pages.get_mut(index(*page) | at & (PAGE - 1)) {
+            *slot = value;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        for place in self.opened.drain(..) {
+            if let Some(page) = self.places.get_mut(place) {
+                *page = 0;
+            }
+        }
+        self.pages.truncate(PAGE);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Interner {
     slots: Vec<u64>,

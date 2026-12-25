@@ -1,7 +1,9 @@
 use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
+use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::layer::Layer;
 use super::source::{Source, hash_nat};
@@ -118,10 +120,6 @@ impl Term {
     #[must_use]
     pub const fn shared(&self) -> bool {
         self.depth & SHARED != 0
-    }
-
-    pub const fn share(&mut self) {
-        self.depth |= SHARED;
     }
 
     pub(super) const fn refer(&mut self) {
@@ -477,7 +475,7 @@ impl<'a> Meta<'a> {
 pub struct Terms<'a> {
     source: &'a Source,
     pub(super) base: &'a [Term],
-    first: &'a [u32],
+    copies: Copies,
     meta: Meta<'a>,
     scratch: Vec<Term>,
     known_scratch: Interner,
@@ -493,7 +491,7 @@ impl<'a> Terms<'a> {
         Self {
             source,
             base: source.base(),
-            first: source.first(),
+            copies: Copies::new(source.base_len()),
             meta: Meta::over(source.meta(), caches),
             scratch: Vec::new(),
             known_scratch: Interner::new(),
@@ -511,12 +509,21 @@ impl<'a> Terms<'a> {
             .saturating_add(self.fresh_payload.wrapping_shr(4))
     }
 
-    #[must_use]
     #[inline]
-    pub fn first_copy(&self, term: TermId) -> TermId {
-        self.first
-            .get(index(term.0))
-            .map_or(term, |&first| TermId(first))
+    pub fn first_copy(&mut self, term: TermId, info: &Term) -> TermId {
+        if info.closed() {
+            return term;
+        }
+        self.copies.first(self.base, term)
+    }
+
+    #[inline]
+    pub(super) fn shared(&self, term: TermId, info: &Term) -> bool {
+        info.shared() || self.copies.copied(term)
+    }
+
+    pub fn note_copies(&mut self, range: Range<usize>) {
+        self.copies.note(self.base, range);
     }
 
     pub fn clear_scratch(&mut self) {

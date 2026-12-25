@@ -1,5 +1,5 @@
 use std::fmt::Write as _;
-use std::io::BufReader;
+use std::io::{BufRead, BufReader};
 
 use proofseam_kcheck_core::expr::{BinderInfo, Expr, ExprId};
 use proofseam_kcheck_core::level::NameId;
@@ -7,12 +7,11 @@ use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nbe::Switches;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
+use super::pipeline::{read_blocks, read_serially};
 use super::store::{Shared, Store};
 use super::tests::META;
 use super::tree::Tree;
-use super::{
-    CheckError, CheckErrorKind, MAX_LINE_BYTES, Pool, StreamState, handle_bytes, read_stream,
-};
+use super::{CheckError, CheckErrorKind, MAX_LINE_BYTES, Pool, StreamState, handle_bytes};
 use crate::json::model::{Generator, model};
 use crate::json::{JsonBuffers, JsonObject, JsonValue};
 
@@ -408,16 +407,31 @@ type Reading = (
     Vec<Expr>,
 );
 
+impl<S: Store> StreamState<S> {
+    fn counts(&self) -> [usize; 3] {
+        [
+            self.name_ids.len(),
+            self.level_ids.len(),
+            self.store.export_len(),
+        ]
+    }
+}
+
+fn read_stream(
+    reader: &mut impl BufRead,
+    state: &mut StreamState<impl Store>,
+) -> Result<(), CheckError> {
+    let read = read_serially(reader, state);
+    state.settle()?;
+    read
+}
+
 type SharedReading = (Result<(), CheckError>, [usize; 3], u32, String);
 
 fn reading(stream: &str, limits: Limits) -> Reading {
     let mut state = tree(limits);
     let outcome = read_stream(&mut stream.as_bytes(), &mut state);
-    let counts = [
-        state.name_ids.len(),
-        state.level_ids.len(),
-        state.store.export_len(),
-    ];
+    let counts = state.counts();
     let texts = (0..counts[0]).map(|index| state.name_text(index).unwrap_or_default().into());
     let texts = texts.collect();
     let free_ids = state.free_ids;
@@ -430,11 +444,7 @@ fn shared_reading(stream: &str, limits: Limits, size: usize) -> SharedReading {
     let padded = format!("{stream}{:200}", "");
     let mut reader = BufReader::with_capacity(size, padded.as_bytes());
     let outcome = read_stream(&mut reader, &mut state);
-    let counts = [
-        state.name_ids.len(),
-        state.level_ids.len(),
-        state.store.export_len(),
-    ];
+    let counts = state.counts();
     let contents = if outcome.is_ok() {
         state.store.contents()
     } else {
@@ -700,6 +710,10 @@ fn line_limit_is_the_same_for_every_buffer_shape() {
         let mut buffered = BufReader::with_capacity(1 << 16, stream.as_bytes());
         assert_eq!(contiguous, read_stream(&mut buffered, &mut chunked));
         assert_eq!(whole.store.export_len(), chunked.store.export_len());
+        let mut parted = fresh();
+        let read = read_blocks(stream.as_bytes(), &mut parted, 2, 1 << 16);
+        assert_eq!(contiguous, read);
+        assert_eq!(whole.store.export_len(), parted.store.export_len());
         assert_eq!(read_stream(&mut head.as_bytes(), &mut direct), Ok(()));
         let framed = format!("{line}\n{:9}", "");
         let read = direct.read_record(framed.as_bytes()).map(<[u8]>::len);
@@ -1086,11 +1100,11 @@ fn read_raw_bytes(
     let mut state = shared(limits);
     let mut reader = BufReader::with_capacity(size, bytes);
     let outcome = read_stream(&mut reader, &mut state);
-    let counts = [
-        state.name_ids.len(),
-        state.level_ids.len(),
-        state.store.export_len(),
-    ];
+    let counts = state.counts();
+    let mut parted = shared(limits);
+    let read = read_blocks(bytes, &mut parted, 3, size);
+    let read = parted.settle().and(read);
+    assert_eq!((&read, parted.counts()), (&outcome, counts), "{size}");
     (outcome, counts)
 }
 
@@ -1104,11 +1118,7 @@ fn permuted_orders_and_adversarial_records_agree_with_json_reader() {
         let mut probe = tree(Limits::DEFAULT);
         assert_eq!(read_stream(&mut stream.as_bytes(), &mut probe), Ok(()));
         for _ in 0..generator.below(18).saturating_add(1) {
-            let counts = [
-                probe.name_ids.len(),
-                probe.level_ids.len(),
-                probe.store.export_len(),
-            ];
+            let counts = probe.counts();
             let line = permuted_record(&mut generator, counts);
             stream.extend([&line, "\n"]);
             if handle_bytes(&mut probe, 0, line.as_bytes(), &mut JsonBuffers::default()).is_err() {

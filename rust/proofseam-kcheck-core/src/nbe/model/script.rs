@@ -745,11 +745,11 @@ impl Session {
 
     fn run_later(&mut self, script: &Script) -> Result<(), KernelError> {
         let enlisted = self.enlist(script);
-        self.checker.settle(&mut self.own.store)?;
         let mut worker = self.checker.worker(&self.own.store)?;
+        worker.renew(&(0..self.checker.len()));
         for at in 0..self.checker.len() {
             if self.resets {
-                worker.renew();
+                worker.renew(&(at..at.saturating_add(1)));
             }
             worker.check(at)?;
         }

@@ -689,7 +689,7 @@ impl<'a> Heap<'a> {
 
     pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
         let info = self.usable(term, scope)?;
-        let term = self.terms.first_copy(term);
+        let term = self.terms.first_copy(term, &info);
         let (used, state) = if is_deep(&info) {
             let chain = self.chain(&info, scope)?;
             let root = if info.params() == 0 { 0 } else { scope.root };
@@ -748,8 +748,9 @@ impl<'a> Heap<'a> {
 
     #[inline]
     pub fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
-        self.usable(term, scope)?;
-        if !self.fill(term, scope, key) {
+        let info = self.usable(term, scope)?;
+        let first = self.terms.first_copy(term, &info);
+        if !self.fill(term, first, scope, key) {
             key.used = 0;
             key.cell = self.close(Shape::Thunk, term, scope)?;
         }
@@ -757,12 +758,11 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn fill(&self, term: TermId, scope: &Scope, key: &mut Key) -> bool {
+    fn fill(&self, term: TermId, first: TermId, scope: &Scope, key: &mut Key) -> bool {
         let info = self.terms.get(term);
         if info.mask & FAR != 0 {
             return false;
         }
-        let first = self.terms.first_copy(term);
         let root = if info.params() == 0 { 0 } else { scope.root };
         key.words[0] = first.0.wrapping_add(1);
         key.words[1] = root;
@@ -860,14 +860,14 @@ impl<'a> Heap<'a> {
     }
 
     #[must_use]
-    pub fn covers(&self, term: TermId, scope: &Scope, closure: Val) -> bool {
+    pub fn covers(&mut self, term: TermId, scope: &Scope, closure: Val) -> bool {
         let Some((own, env)) = self.closure(closure) else {
             return false;
         };
         let Ok(info) = self.usable(term, scope) else {
             return false;
         };
-        if own != self.terms.first_copy(term) || is_deep(&info) {
+        if own != self.terms.first_copy(term, &info) || is_deep(&info) {
             return false;
         }
         let mut at = index(env);

@@ -114,6 +114,11 @@ impl Tables {
     }
 
     #[must_use]
+    pub const fn room(&self) -> usize {
+        self.terms.room()
+    }
+
+    #[must_use]
     #[inline]
     pub fn export_id(&self, at: usize) -> Option<ExportId> {
         self.terms.export_id(at)

@@ -129,8 +129,12 @@ fn report(core: &Core<'_>, found: Code) -> KernelError {
 }
 
 impl Worker<'_> {
-    pub fn renew(&mut self) {
-        self.core.renew();
+    pub fn renew(&mut self, batch: &Range<usize>) {
+        let before = |at: usize| {
+            let item = at.checked_sub(1).and_then(|at| self.items.get(at));
+            item.map_or(0, |item| index(item.terms))
+        };
+        self.core.renew(before(batch.start)..before(batch.end));
     }
 
     pub fn check(&mut self, at: usize) -> Result<(), KernelError> {
@@ -263,8 +267,8 @@ impl Checker {
 
     fn check_from(&mut self, tables: &mut Tables, from: usize) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
-            own.note_copies(tables)?;
             let mut worker = own.worker(tables)?;
+            worker.renew(&(from..own.items.len()));
             let result = (from..own.items.len()).try_for_each(|at| worker.check(at));
             #[cfg(test)]
             {
@@ -304,13 +308,7 @@ impl Checker {
         })
     }
 
-    pub fn settle(&self, tables: &mut Tables) -> Result<(), KernelError> {
-        self.note_copies(tables)?;
-        tables.terms.settle();
-        Ok(())
-    }
-
-    fn enlist_known(&mut self, tables: &mut Tables, entry: &Entry<'_>) -> Result<(), KernelError> {
+    fn enlist_known(&mut self, tables: &Tables, entry: &Entry<'_>) -> Result<(), KernelError> {
         let names = &tables.names;
         let known = |name: NameId| names.get(name).is_some_and(|text| !text.is_empty());
         if !known(entry.name) || !entry.params.iter().all(|&name| known(name)) {
@@ -329,7 +327,7 @@ impl Checker {
 
     fn enlist_single(
         &mut self,
-        tables: &mut Tables,
+        tables: &Tables,
         name: NameId,
         params: &[NameId],
         ty: TermId,
@@ -362,7 +360,6 @@ impl Checker {
         if let Body::Definition(value, _) = body
             && let Some((word, native)) = native_word(&self.library, name)
         {
-            self.note_copies(tables)?;
             let params = params.to_vec();
             let certified = {
                 let mut worker = self.worker(tables)?;
@@ -401,7 +398,7 @@ impl Checker {
         Ok(())
     }
 
-    fn enlist_family(&mut self, tables: &mut Tables, block: Block) -> Result<(), KernelError> {
+    fn enlist_family(&mut self, tables: &Tables, block: Block) -> Result<(), KernelError> {
         let refuse = |tables: &Tables, code: Code| describe(&tables.names, code.fail(0));
         let types = block.types.iter().map(|decl| &decl.header);
         let ctors = block.ctors.iter().map(|decl| &decl.header);
@@ -418,7 +415,6 @@ impl Checker {
         let task = if foretold == Ok(true) {
             Task::Family(Box::new(block))
         } else {
-            self.note_copies(tables)?;
             let mut worker = self.worker(tables)?;
             let core = &mut worker.core;
             core.look_back(visible);
@@ -451,8 +447,8 @@ impl Checker {
         work: impl FnOnce(&mut Core<'_>),
     ) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
-            own.note_copies(tables)?;
             let mut worker = own.worker(tables)?;
+            worker.core.renew(0..tables.terms.base_len());
             worker.core.look_back(own.library.constants.len());
             work(&mut worker.core);
             Ok(())
@@ -498,14 +494,6 @@ impl Checker {
             )
         });
         self.within(family.flat_map(lists))
-    }
-
-    fn note_copies(&self, tables: &mut Tables) -> Result<(), KernelError> {
-        if !self.switches.has(10) {
-            return Ok(());
-        }
-        let noted = tables.terms.note_copies();
-        noted.map_err(|code| describe(&tables.names, code.fail(0)))
     }
 
     fn enlist_all(

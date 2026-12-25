@@ -22,6 +22,7 @@ pub trait Store {
     fn push_app(&mut self, function: ExportId, arg: ExportId) -> Option<ExportId>;
     fn append_run(&mut self, most: usize, records: &mut impl Records) -> Option<usize>;
     fn export_len(&self) -> usize;
+    fn room(&self) -> usize;
     fn export_id(&self, at: usize) -> Option<ExportId>;
     fn export_is_closed(&self, id: ExportId) -> bool;
     fn resolve_type(&mut self, id: ExportId) -> Option<ExprId>;
@@ -117,6 +118,11 @@ impl Store for Shared {
     }
 
     #[inline]
+    fn room(&self) -> usize {
+        self.tables.room()
+    }
+
+    #[inline]
     fn export_id(&self, at: usize) -> Option<ExportId> {
         self.tables.export_id(at)
     }
@@ -154,9 +160,6 @@ impl Store for Shared {
         if from == self.settled {
             return Ok(());
         }
-        checker
-            .settle(&mut self.tables)
-            .map_err(|err| Fault::Refused(from, err))?;
         self.pool.check(checker, &self.tables, from)
     }
 }

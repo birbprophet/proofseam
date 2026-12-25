@@ -1,6 +1,6 @@
 use alloc::collections::BTreeMap;
-use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::env::QuotKind;
 use crate::level::{LevelArena, LevelId, NameId, NameTable};
@@ -11,12 +11,12 @@ use super::fail::{Code, Fail, Res};
 use super::library::{Certified, Draft, Library, Own};
 use super::quote::QuoteMap;
 use super::recall::{Found, Key, Recall};
-use super::table::{Memo, index, stacked};
+use super::table::{Memo, Paged, index, stacked};
 use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Val};
 
-pub(super) const EPOCH: usize = 1 << 17;
+pub(super) const EPOCH: usize = 1 << 18;
 const MEMO_LIMIT: usize = 1 << 17;
 const SIDE_CAP: usize = EPOCH << 1;
 const RECENT: usize = 16;
@@ -206,33 +206,23 @@ impl Side {
     }
 }
 
-const PAGE_BITS: u32 = 8;
-const PAGE: usize = 1 << PAGE_BITS;
-
 #[derive(Clone, Debug)]
 pub(super) struct Fixed {
-    places: Vec<u32>,
-    pages: Vec<u32>,
-    opened: Vec<usize>,
+    base: Paged,
     scratch: Vec<u32>,
 }
 
 impl Fixed {
     fn new(terms: usize) -> Self {
         Self {
-            places: vec![0; terms.wrapping_shr(PAGE_BITS).saturating_add(1)],
-            pages: vec![0; PAGE],
-            opened: Vec::new(),
+            base: Paged::new(terms),
             scratch: Vec::new(),
         }
     }
 
     #[inline]
     pub(super) fn get(&self, term: TermId) -> Val {
-        let at = index(term.0);
-        if let Some(&page) = self.places.get(at.wrapping_shr(PAGE_BITS))
-            && let Some(&known) = self.pages.get(index(page) | at & (PAGE - 1))
-        {
+        if let Some(known) = self.base.get(index(term.0)) {
             return Val(known);
         }
         self.outside(term)
@@ -246,40 +236,20 @@ impl Fixed {
     }
 
     pub(super) fn set(&mut self, term: TermId, value: Val) {
-        if let Some(at) = term.scratch_index() {
-            if self.scratch.len() <= at {
-                self.scratch.resize(at.saturating_add(1), 0);
-            }
-            if let Some(slot) = self.scratch.get_mut(at) {
-                *slot = value.0;
-            }
-            return;
-        }
-        let at = index(term.0);
-        let place = at.wrapping_shr(PAGE_BITS);
-        let Some(page) = self.places.get_mut(place) else {
+        let Some(at) = term.scratch_index() else {
+            self.base.set(index(term.0), value.0);
             return;
         };
-        if *page == 0 {
-            let Ok(next) = u32::try_from(self.pages.len()) else {
-                return;
-            };
-            *page = next;
-            self.opened.push(place);
-            self.pages.resize(self.pages.len().saturating_add(PAGE), 0);
+        if self.scratch.len() <= at {
+            self.scratch.resize(at.saturating_add(1), 0);
         }
-        if let Some(slot) = self.pages.get_mut(index(*page) | at & (PAGE - 1)) {
+        if let Some(slot) = self.scratch.get_mut(at) {
             *slot = value.0;
         }
     }
 
     fn clear(&mut self) {
-        for place in self.opened.drain(..) {
-            if let Some(page) = self.places.get_mut(place) {
-                *page = 0;
-            }
-        }
-        self.pages.truncate(PAGE);
+        self.base.clear();
         self.scratch.clear();
     }
 }
@@ -604,10 +574,13 @@ impl<'a> Core<'a> {
         }
     }
 
-    pub(super) fn renew(&mut self) {
+    pub(super) fn renew(&mut self, terms: Range<usize>) {
         self.reset();
         self.levels.rewind(self.tables.levels.len());
         self.heap.terms.forget();
+        if self.caches.enabled(10) {
+            self.heap.terms.note_copies(terms);
+        }
     }
 
     pub(super) fn look_back(&mut self, visible: usize) {

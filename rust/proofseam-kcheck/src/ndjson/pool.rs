@@ -6,6 +6,8 @@ use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nbe::{Checker, Tables};
 
+use super::pipeline::BLOCK;
+
 const STACK_BASE: usize = 8 << 20;
 const STACK_PER_DEPTH: usize = 8 << 10;
 
@@ -15,6 +17,7 @@ pub struct Pool {
     pub stack: usize,
     pub items: usize,
     pub terms: u32,
+    pub block: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,8 +46,9 @@ impl Pool {
         Self {
             jobs,
             stack,
-            items: 1 << 10,
-            terms: 1 << 17,
+            items: 1 << 11,
+            terms: 1 << 18,
+            block: BLOCK,
         }
     }
 
@@ -111,7 +115,7 @@ impl Round<'_> {
             if batch.start > self.first.load(Ordering::Relaxed) {
                 break;
             }
-            worker.renew();
+            worker.renew(batch);
             for at in batch.clone() {
                 if let Err(err) = worker.check(at) {
                     self.first.fetch_min(at, Ordering::Relaxed);

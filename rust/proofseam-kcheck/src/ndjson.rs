@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::fmt;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 
 use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{
@@ -12,7 +12,7 @@ use proofseam_kcheck_core::expr::{ExportId, ExportNode, ExprId, Literal, Proof, 
 use proofseam_kcheck_core::level::{Level, LevelId, NameId};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
-use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
+use proofseam_kcheck_core::nbe::tally::{Event, hit};
 use proofseam_kcheck_core::nbe::{Binding, Entry, Records, Switches};
 use proofseam_kcheck_core::policy::{AxiomPolicy, PolicyError};
 
@@ -20,11 +20,13 @@ use crate::json::{
     Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, binder, parse_json,
 };
 
+mod pipeline;
 mod pool;
 mod store;
 
 pub use pool::{Pool, stack_for};
 
+use pipeline::read_blocks;
 use pool::Fault;
 use store::{Shared, Store};
 
@@ -36,7 +38,6 @@ const EXPR_LIMIT: &str = "expression limit exceeded";
 const LEVEL_LIMIT: &str = "universe level limit exceeded";
 const ID_LIMIT: &str = "external id limit exceeded";
 const DECL_LIMIT: &str = "declaration limit exceeded";
-pub const READ_BUFFER: usize = 1 << 18;
 const NAME_BYTES: usize = 24;
 const MAX_EXPLAINED: usize = 4;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
@@ -639,22 +640,32 @@ impl<S: Store> StreamState<S> {
             return Ok((bytes, 0));
         }
         let free = usize::try_from(self.free_ids).unwrap_or(0);
-        let start = self.store.export_len();
         let mut records = Lines {
             rest: bytes,
             next: self.next_expr,
             names: self.name_ids.len(),
         };
-        let count = self.store.append_run(free, &mut records).ok_or_else(|| {
+        let count = self.append(&mut records, free, line_no)?;
+        self.next_expr = records.next;
+        Ok((records.rest, count))
+    }
+
+    fn append(
+        &mut self,
+        records: &mut impl Records,
+        most: usize,
+        line_no: usize,
+    ) -> Result<usize, CheckError> {
+        let start = self.store.export_len();
+        let count = self.store.append_run(most, records).ok_or_else(|| {
             let kept = self.store.export_len().saturating_sub(start);
             CheckError::parse(line_no.saturating_add(kept), EXPR_LIMIT)
         })?;
-        self.next_expr = records.next;
         self.free_ids = u32::try_from(count)
             .ok()
             .and_then(|count| self.free_ids.checked_sub(count))
             .ok_or_else(|| CheckError::parse(line_no, ID_LIMIT))?;
-        Ok((records.rest, count))
+        Ok(count)
     }
 
     #[inline]
@@ -1471,8 +1482,8 @@ fn map_env_err(line_no: usize, err: EnvError) -> CheckError {
     }
 }
 
-pub fn check_ndjson_stream<R: BufRead>(
-    mut reader: R,
+pub fn check_ndjson_stream<R: Read + Send>(
+    reader: R,
     policy: AxiomPolicy,
     limits: Limits,
     max_export: u32,
@@ -1481,7 +1492,7 @@ pub fn check_ndjson_stream<R: BufRead>(
 ) -> Result<StreamSummary, CheckError> {
     let store = Shared::new(limits, max_export, Switches::ALL, pool);
     let mut state = StreamState::new(store, policy, limits, max_export, parse_only);
-    read_stream(&mut reader, &mut state)?;
+    read_stream(reader, &mut state, pool)?;
     state.finish()
 }
 
@@ -1496,8 +1507,7 @@ pub fn check_ndjson_file(
     let replayable = !parse_only
         && file.metadata().is_ok_and(|found| found.is_file())
         && file.stream_position().is_ok_and(|at| at == 0);
-    let read = || BufReader::with_capacity(READ_BUFFER, file);
-    let result = check_ndjson_stream(read(), policy.clone(), limits, max_export, parse_only, pool);
+    let result = check_ndjson_stream(file, policy.clone(), limits, max_export, parse_only, pool);
     match result {
         Err(refusal) if replayable => Err(explain_refusal(
             refusal,
@@ -1508,14 +1518,14 @@ pub fn check_ndjson_file(
             || {
                 let mut source = file;
                 source.seek(SeekFrom::Start(0)).ok()?;
-                Some(read())
+                Some(file)
             },
         )),
         other => other,
     }
 }
 
-fn explain_refusal<R: BufRead>(
+fn explain_refusal<R: Read + Send>(
     refusal: CheckError,
     policy: AxiomPolicy,
     limits: Limits,
@@ -1533,13 +1543,13 @@ fn explain_refusal<R: BufRead>(
             CheckErrorKind::TypeCheck | CheckErrorKind::Duplicate => return found,
             _ => return refusal,
         }
-        let Some(mut reader) = replay() else {
+        let Some(reader) = replay() else {
             return refusal;
         };
         let store = Shared::new(limits, max_export, Switches::ALL, pool);
         let mut state = StreamState::new(store, policy.clone(), limits, max_export, false);
         state.any_exporter = any_exporter;
-        let Err(next) = read_stream(&mut reader, &mut state) else {
+        let Err(next) = read_stream(reader, &mut state, pool) else {
             return refusal;
         };
         found = next;
@@ -1547,82 +1557,14 @@ fn explain_refusal<R: BufRead>(
     refusal
 }
 
-fn read_stream<R: BufRead>(
-    reader: &mut R,
+fn read_stream<R: Read + Send>(
+    reader: R,
     state: &mut StreamState<impl Store>,
+    pool: Pool,
 ) -> Result<(), CheckError> {
-    let read = read_lines(reader, state);
+    let read = read_blocks(reader, state, pool.jobs, pool.block);
     state.settle()?;
     read
-}
-
-fn read_lines<R: BufRead>(
-    reader: &mut R,
-    state: &mut StreamState<impl Store>,
-) -> Result<(), CheckError> {
-    let mut spill = Vec::with_capacity(256);
-    let mut line_no = 1_usize;
-    loop {
-        let buf = match reader.fill_buf() {
-            Ok(buf) => buf,
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(CheckError::io(line_no, err.to_string())),
-        };
-        if buf.is_empty() {
-            if !spill.is_empty() {
-                handle_bytes(state, line_no, &spill, &mut JsonBuffers::default())?;
-            }
-            return Ok(());
-        }
-        let len = buf.len();
-        let mut buffers = JsonBuffers::default();
-        let mut rest = buf;
-        loop {
-            if spill.is_empty() {
-                let count;
-                (rest, count) = state.read_run(rest, line_no)?;
-                line_no = line_no.saturating_add(count);
-                hit_many(Event::ReadRun, count);
-            }
-            if spill.is_empty()
-                && let Some(next) = state.read_record(rest)
-            {
-                hit(Event::ReadDirect);
-                rest = next;
-                line_no = line_no.saturating_add(1);
-                continue;
-            }
-            if spill.is_empty()
-                && let Some(next) = state.read_entry(rest, line_no)
-            {
-                hit(Event::ReadDirect);
-                rest = next?;
-                line_no = line_no.saturating_add(1);
-                continue;
-            }
-            let line = rest;
-            let taken = rest.skip_until(b'\n').unwrap_or(0);
-            let line = line.get(..taken).unwrap_or(line);
-            let ended = line.strip_suffix(b"\n");
-            let line = ended.unwrap_or(line);
-            if spill.len().saturating_add(line.len()) > MAX_LINE_BYTES {
-                return Err(CheckError::parse(line_no, "line length limit exceeded"));
-            }
-            if ended.is_none() {
-                spill.extend_from_slice(line);
-                break;
-            }
-            if spill.is_empty() {
-                handle_bytes(state, line_no, line, &mut buffers)?;
-            } else {
-                spill.extend_from_slice(line);
-                handle_bytes(state, line_no, &spill, &mut JsonBuffers::default())?;
-                spill.clear();
-            }
-            line_no = line_no.saturating_add(1);
-        }
-        reader.consume(len);
-    }
 }
 
 #[inline]
@@ -1854,8 +1796,6 @@ mod tree;
 
 #[cfg(test)]
 mod tests {
-    use std::io::BufReader;
-
     use super::{AxiomPolicy, CheckError, CheckErrorKind, Limits, Pool, check_ndjson_stream};
 
     pub const NODES: u32 = Limits::DEFAULT.max_nodes;
@@ -1873,14 +1813,17 @@ mod tests {
         ]
         .join("\r\n");
         for size in 1..=records.len() {
-            let reader = BufReader::with_capacity(size, records.as_bytes());
             let summary = check_ndjson_stream(
-                reader,
+                records.as_bytes(),
                 AxiomPolicy::strict(),
                 Limits::DEFAULT,
                 NODES,
                 false,
-                Pool::ALONE,
+                Pool {
+                    jobs: 2,
+                    block: size,
+                    ..Pool::ALONE
+                },
             )?;
             assert_eq!(summary.names_count, 1);
             assert_eq!(summary.exprs_count, 3);

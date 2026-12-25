@@ -4,7 +4,7 @@ mod json;
 mod ndjson;
 
 use std::fs::File;
-use std::io::{self, BufReader, Write};
+use std::io::{self, Write};
 use std::process::ExitCode;
 use std::str::FromStr;
 
@@ -12,8 +12,8 @@ use proofseam_kcheck_core::limits::{DEFAULT_MAX_EXPORT_NODES, Limits};
 use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 
 use crate::ndjson::{
-    CheckError, CheckErrorKind, Pool, READ_BUFFER, StreamSummary, check_ndjson_file,
-    check_ndjson_stream, stack_for,
+    CheckError, CheckErrorKind, Pool, StreamSummary, check_ndjson_file, check_ndjson_stream,
+    stack_for,
 };
 
 struct CliArgs {
@@ -252,9 +252,8 @@ fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
     let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
     let pool = Pool::new(args.jobs, stack_for(args.limits));
     if args.input == "-" {
-        let reader = BufReader::with_capacity(READ_BUFFER, io::stdin().lock());
         return check_ndjson_stream(
-            reader,
+            io::stdin(),
             policy,
             args.limits,
             args.max_export,

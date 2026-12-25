@@ -68,7 +68,7 @@ impl Core<'_> {
         });
         let value = match info.node {
             Node::App(f, x) => {
-                if info.size() > LARGE && info.shared() && !info.closed() {
+                if info.size() > LARGE && !info.closed() && self.heap.terms.shared(term, info) {
                     return self.eval_shared(term, f, x, scope);
                 }
                 return self.eval_app(f, x, scope);
