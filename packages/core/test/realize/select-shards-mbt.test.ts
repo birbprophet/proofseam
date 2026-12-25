@@ -49,6 +49,11 @@ const SPLIT_SUITES = {
     suites: 2,
     breaks: 51,
   },
+  "packages/cli/test/dogfood-mint-mbt.test.ts": { suites: 2, breaks: 10 },
+  "packages/cli/test/dogfood-statements-mbt.test.ts": {
+    suites: 2,
+    breaks: 32,
+  },
   "packages/core/test/verifier/anti-theater-mint-mbt.test.ts": {
     suites: 2,
     breaks: 5,
@@ -72,6 +77,10 @@ const SPLIT_SUITES = {
   "packages/core/test/verifier/generated-entry.mbt.test.ts": {
     suites: 5,
     breaks: 46,
+  },
+  "packages/core/test/verifier/independent-kernel-receipt.mbt.test.ts": {
+    suites: 2,
+    breaks: 4,
   },
   "packages/core/test/verifier/kcheck-realize-mbt.test.ts": {
     suites: 8,

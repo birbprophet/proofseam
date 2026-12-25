@@ -750,12 +750,21 @@ export const createIndependentKernelVerifierLayer =
                       ","
                     )}); families=${Arr.join(Arr.dedupe(Arr.map(reqSpecs, (k) => k.kernelFamily)), ",")}; export=${art.expectedDigest}; compare=${cmpTag}; tcbLoc=${String(measuredLoc)}/${String(vc.budget)}; checkerNominalLoc=${checkerLocTag}${pfTag}`;
                     const secret = cfg.receiptHmacKey;
+                    const { policy } = stage.report.receipt;
                     const derived = C.deriveReceipt({
                       parent: stage.report.receipt,
                       patch: {
                         backend: BACKEND,
                         tcbLoc: measuredLoc,
                         deBruijnBudgetLoc: vc.budget,
+                        ...(policy === undefined
+                          ? {}
+                          : {
+                              policy: C.makeVerificationPolicy({
+                                ...policy,
+                                maxTcbLoc: vc.budget,
+                              }),
+                            }),
                         claims: Arr.map(stage.report.receipt.claims, (c) => ({
                           ...c,
                           evidence: `${c.evidence}${suffix}`,

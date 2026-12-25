@@ -25,6 +25,7 @@ proofseam cache put (--key PATH | --dag PATH) --receipt PATH [--cache-dir DIR] [
 proofseam cache get (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-dir DIR] [--json]
 proofseam cache verify (--key PATH | --dag PATH | --cache-key DIGEST) [--cache-dir DIR] [--json]
 Default --cache-dir is ${DEFAULT_MERKLE_CACHE_DIR}.
+The key input takes the policyDigest of the receipt it will store. put, get, and verify refuse a receipt with another policy.
 When ${RECEIPT_HMAC_KEY_ENV} is set, put, get, and verify require a valid receipt HMAC tag; a blank key is an error. watch shows a hit only for an entry that get accepts.
 Exit 0 on hit/ok, 1 on usage, IO, schema, or DAG error, 2 on cache miss or tampered entry.`;
 
@@ -44,6 +45,7 @@ export const MerkleCacheKeyInput = S.Struct({
   nodes: S.Array(C.DepNode),
   targetId: C.DepNodeId,
   pin: C.ToolchainPin,
+  policyDigest: S.optionalKey(C.Sha256Digest),
 });
 export type MerkleCacheKeyInput = typeof MerkleCacheKeyInput.Type;
 export const computeMerkleCacheEntryHash: {
@@ -51,6 +53,7 @@ export const computeMerkleCacheEntryHash: {
   (key: C.MerkleCacheKey, receipt: C.VerificationReceipt): C.Sha256Digest;
 } = dual(2, (k: C.MerkleCacheKey, r: C.VerificationReceipt) => {
   const { schemaVersion, targetId, targetKind, closureHash, pin, cacheKey } = k;
+  const { policyDigest } = k;
   const { toolchain, backend, kernelVersion } = pin;
   return C.sha256Digest(
     encJson([
@@ -61,6 +64,7 @@ export const computeMerkleCacheEntryHash: {
         targetKind,
         closureHash,
         pin: { toolchain, backend, kernelVersion },
+        ...(policyDigest === undefined ? {} : { policyDigest }),
         cacheKey,
       },
       C.receiptDigest(r),
@@ -77,6 +81,8 @@ const checkBind = (k: C.MerkleCacheKey, r: C.VerificationReceipt) => {
     return `Receipt toolchain ${r.toolchain} does not match key pin ${k.pin.toolchain}`;
   if (r.specHash !== k.closureHash)
     return `Receipt specHash ${r.specHash} does not match key closureHash ${k.closureHash}`;
+  if (r.policy?.policyDigest !== k.policyDigest)
+    return `Receipt policyDigest ${r.policy?.policyDigest ?? "none"} does not match key policyDigest ${k.policyDigest ?? "none"}`;
   if (k.targetKind === "module")
     return r.moduleName === k.targetId
       ? undefined
@@ -326,6 +332,7 @@ const keyDiff = (a: C.MerkleCacheKey, b: C.MerkleCacheKey) => {
     ["toolchain", a.pin.toolchain, b.pin.toolchain],
     ["backend", a.pin.backend, b.pin.backend],
     ["kernelVersion", a.pin.kernelVersion, b.pin.kernelVersion],
+    ["policyDigest", a.policyDigest ?? "none", b.policyDigest ?? "none"],
   ] as const)
     if (x !== y) return `${f} mismatch: ${x} != ${y}`;
   return undefined;

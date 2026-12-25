@@ -199,3 +199,40 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );
+
+const POLICY_BUDGETS = [10, 1_500, 2_200] as const;
+
+it.effect(
+  "rebinds the parent policy to the budget the quorum enforced",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { budget: POLICY_BUDGETS, sandbox: ["strict", "auto"] as const },
+        prop: ({ budget, sandbox }) =>
+          Effect.gen(function* () {
+            const policy = C.makeVerificationPolicy({
+              ...C.DEFAULT_VERIFICATION_POLICY,
+              sandboxMode: sandbox,
+            });
+            const receipt = yield* Effect.flatMap(TestBackend, (backend) =>
+              backend.verify({ moduleName: "Mod" })
+            ).pipe(
+              Effect.provide(
+                layerFor({ ...base, policy })({
+                  checkers: [checker("a"), checker("b")],
+                  leanExportCommand: process.execPath,
+                  deBruijnBudgetLoc: budget,
+                })
+              )
+            );
+            assert.strictEqual(receipt.deBruijnBudgetLoc, budget);
+            assert.deepStrictEqual(
+              receipt.policy,
+              C.makeVerificationPolicy({ ...policy, maxTcbLoc: budget })
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);

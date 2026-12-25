@@ -106,6 +106,7 @@ const sideOf = (input: {
     toolchain: TOOLCHAIN,
     tcbLoc: 2,
     deBruijnBudgetLoc: 2_200,
+    policy: C.DEFAULT_VERIFICATION_POLICY,
     theoremCount: 2,
     claims: Arr.map(theorems, (thm) => ({
       name: thm.name,

@@ -103,6 +103,7 @@ export {
   TierOutcome,
   TIERS,
   VERIFY_USAGE,
+  VerifyAntiTheaterReport,
   VerifyAssayReport,
   VerifyImmutabilityRefusal,
   VerifyRefusal,
@@ -169,7 +170,7 @@ Commands:
   trace-audit --manifest PATH [RECEIPT...]   trace seam receipt gate
   witness ...                                delegate to proofseam-witness
   verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
-  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock ...  validate a contract/boundary gate
+  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   lock [WORKFLOW]... [--check|--update] ...  write, update, or check a contract-lock manifest
   cache key|put|get|verify ...               Merkle content-hash receipt cache
@@ -319,6 +320,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           baseStatements: optS("base-statements"),
           closureDigest: optS("closure-digest"),
           patchDigest: optS("patch-digest"),
+          antiTheater: optS("anti-theater"),
           show: boolF("show"),
           allowEmpty: boolF("allow-empty"),
           theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),

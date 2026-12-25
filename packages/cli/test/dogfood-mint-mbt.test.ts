@@ -20,11 +20,19 @@ const fixture = (pick: number, salt: number) => {
   const specHash = C.sha256Digest(`spec-${String(salt)}`);
   const artifactDigest = C.sha256Digest(`artifact-${String(salt)}`);
   const { artifactPath, ...named } = binding;
+  const policy = C.makeVerificationPolicy({
+    maxTcbLoc: 2200,
+    leanDeps: [],
+    sandboxMode: "strict",
+    allowAxioms: [],
+    vacuityMode: "refute-vacuous",
+  });
   assert.match(artifactPath, /\.jsonl$/u);
   const minted: MintedAntiTheaterReceipt = {
     schemaVersion: "anti-theater-mint/1",
     ...named,
     specHash,
+    policyDigest: policy.policyDigest,
     nodes: ["a", "b", "c", "d"],
     assay: {
       moduleName: binding.moduleName,
@@ -83,6 +91,7 @@ const fixture = (pick: number, salt: number) => {
     deBruijnBudgetLoc: 2200,
     theoremCount: 1,
     claims: [{ name: "t", status: "proven", evidence: "kernel" }],
+    policy,
   };
   const input: MintAttribution = { binding, artifactDigest, kernel: [kernel] };
   return { input, minted, kernel };
@@ -137,6 +146,10 @@ it.effect(
             assert.match(
               reason({ kernel: [{ ...kernel, specHash: drift }] }),
               /spec hash differs/u
+            );
+            assert.match(
+              reason({}, { policyDigest: drift }),
+              /policy differs/u
             );
             assert.match(
               reason({ artifactDigest: drift }),

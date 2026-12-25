@@ -466,6 +466,7 @@ it.effect(
               entry: "entry",
               seed: 3,
               specHash: evidence.assay.specHash,
+              policyDigest: evidence.assay.specHash,
               nodes,
               assay: evidence.assay,
               receipt,

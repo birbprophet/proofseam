@@ -81,6 +81,10 @@ const receiptOf = (
     toolchain: TOOLCHAIN,
     tcbLoc: 10,
     deBruijnBudgetLoc: side.budget,
+    policy: C.makeVerificationPolicy({
+      ...C.DEFAULT_VERIFICATION_POLICY,
+      maxTcbLoc: side.budget,
+    }),
     theoremCount: 2,
     claims: [
       claim(`${moduleName}.own`, side.reuse),
@@ -589,6 +593,7 @@ it.effect(
               toolchain: TOOLCHAIN,
               tcbLoc: 1,
               deBruijnBudgetLoc: 2_200,
+              policy: C.DEFAULT_VERIFICATION_POLICY,
               theoremCount: 1,
               claims: [
                 {

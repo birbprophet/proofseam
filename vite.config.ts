@@ -93,6 +93,7 @@ export default defineConfig({
             "packages/cli/test/verify-assay{,-check}-integration-mbt.test.ts",
             "packages/cli/test/{base-statements,empty-check,empty-run,step-limit}.mbt.test.ts",
             "packages/cli/test/verify-refusal.mbt.test.ts",
+            "packages/cli/test/policy-{check,diff,mint}-integration-mbt.test.ts",
           ],
           exclude: [
             "packages/core/test/verifier/kcheck-*-mutants.test.ts",
@@ -112,6 +113,7 @@ export default defineConfig({
             "packages/cli/test/verify-assay{,-check}-integration-mbt.test.ts",
             "packages/cli/test/{base-statements,empty-check,empty-run,step-limit}.mbt.test.ts",
             "packages/cli/test/verify-refusal.mbt.test.ts",
+            "packages/cli/test/policy-{check,diff,mint}-integration-mbt.test.ts",
             splitSuites,
           ],
           testTimeout: 30_000,

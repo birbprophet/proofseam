@@ -11,6 +11,11 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import * as Str from "effect/String";
 
 import {
+  makeVerificationPolicy,
+  NonVacuityMode,
+  VerificationPolicy,
+} from "./policy.ts";
+import {
   AssuranceRung,
   Sha256Digest as H,
   WellFormedString as NE,
@@ -33,6 +38,13 @@ const { Struct: St, Array: A, makeFilter: F, Union: U } = S;
 const { Literals: Lit, optionalKey: Opt, Literal: L, Boolean: B } = S;
 const { keysSorted, sortBy, uniqueBy } = kit;
 export const DEFAULT_DE_BRUIJN_BUDGET_LOC = 2_200;
+export const DEFAULT_VERIFICATION_POLICY = makeVerificationPolicy({
+  maxTcbLoc: DEFAULT_DE_BRUIJN_BUDGET_LOC,
+  leanDeps: [],
+  sandboxMode: "strict",
+  allowAxioms: [],
+  vacuityMode: "refute-vacuous",
+});
 export const MAX_CEGIS_ROUNDS = 3;
 export const ProbeId = NE.pipe(S.brand("ProbeId"));
 export type ProbeId = typeof ProbeId.Type;
@@ -48,8 +60,6 @@ export const VacuityStatus = Lit([
   "vacuous",
 ]);
 export type VacuityStatus = typeof VacuityStatus.Type;
-export const NonVacuityMode = Lit(["refute-vacuous", "require-witness"]);
-export type NonVacuityMode = typeof NonVacuityMode.Type;
 export const TheoremVacuityOutcome = St({
   name: NE,
   hypothesisCount: Nat,
@@ -183,6 +193,7 @@ const ReceiptFields = St({
   vacuity: Opt(A(TheoremVacuityOutcome)),
   forbiddenDecls: Opt(A(NE)),
   reusedOleans: Opt(ReusedOleans),
+  policy: Opt(VerificationPolicy),
   provenance: Opt(ReceiptProvenance),
   hmacSha256: Opt(HmacSha256Tag),
 });
@@ -209,6 +220,8 @@ export const VerificationReceipt = ReceiptFields.check(
       return "claim premises do not match the claim evidence";
     if (!forbiddenDeclsOk(r.forbiddenDecls))
       return "forbidden declarations must be non-empty, sorted, and unique";
+    if (r.policy !== undefined && r.policy.maxTcbLoc !== r.deBruijnBudgetLoc)
+      return "policy maxTcbLoc does not match the receipt budget";
     return (
       r.rung === undefined ||
       receiptDischargesAll(r) ||
@@ -657,6 +670,7 @@ export const receiptDigest = (r: VerificationReceipt) =>
             Arr.map(r.reusedOleans.metaRoots, (m) => [m.root, m.sha256]),
           ],
         ]),
+    ...(r.policy === undefined ? [] : [["policy", r.policy.policyDigest]]),
     ...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]),
   ]);
 export type ReceiptHmacError =

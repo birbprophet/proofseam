@@ -38,6 +38,9 @@ export const kernelCacheKey = (
     receipt.toolchain,
     receipt.backend,
     receipt.toolchain,
+    ...(receipt.policy === undefined
+      ? []
+      : [`policy=${receipt.policy.policyDigest}`]),
   ];
   return Result.mapError(
     Schema.decodeResult(C.MerkleCacheKey)({
@@ -50,6 +53,9 @@ export const kernelCacheKey = (
         backend: receipt.backend,
         kernelVersion: receipt.toolchain,
       },
+      ...(receipt.policy === undefined
+        ? {}
+        : { policyDigest: receipt.policy.policyDigest }),
       cacheKey: C.sha256Digest(
         Arr.join(
           Arr.map(parts, (p) => `${String(p.length)}:${p},`),

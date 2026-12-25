@@ -83,7 +83,8 @@ const hashKey = (
   id: DepNodeId,
   kind: DepNodeKind,
   ch: Sha256Digest,
-  p: ToolchainPin
+  p: ToolchainPin,
+  policyDigest: Sha256Digest | undefined
 ) =>
   hashParts([
     "proofseam:merkle-cache/1",
@@ -93,6 +94,7 @@ const hashKey = (
     p.toolchain,
     p.backend,
     p.kernelVersion,
+    ...(policyDigest === undefined ? [] : [`policy=${policyDigest}`]),
   ]);
 export const MerkleCacheKey = St({
   schemaVersion: L("merkle-cache/1"),
@@ -100,12 +102,19 @@ export const MerkleCacheKey = St({
   targetKind: DepNodeKind,
   closureHash: Sha256Digest,
   pin: ToolchainPin,
+  policyDigest: Opt(Sha256Digest),
   cacheKey: Sha256Digest,
 }).check(
   F(
     (e) =>
-      e.cacheKey === hashKey(e.targetId, e.targetKind, e.closureHash, e.pin) ||
-      "mismatch"
+      e.cacheKey ===
+        hashKey(
+          e.targetId,
+          e.targetKind,
+          e.closureHash,
+          e.pin,
+          e.policyDigest
+        ) || "mismatch"
   )
 );
 export type MerkleCacheKey = typeof MerkleCacheKey.Type;
@@ -123,9 +132,10 @@ const depsOf = (n: DepNode) => Arr.dedupe(Arr.sort(n.deps, Order.String));
 type DagInput = {
   readonly nodes: ReadonlyArray<DepNode>;
   readonly pin: ToolchainPin;
+  readonly policyDigest?: Sha256Digest | undefined;
 };
 const resolveTargets = (
-  { nodes, pin }: DagInput,
+  { nodes, pin, policyDigest }: DagInput,
   targets: ReadonlyArray<DepNodeId>
 ) => {
   if (!wf(pin.toolchain) || !wf(pin.kernelVersion)) return ill("pin");
@@ -186,7 +196,8 @@ const resolveTargets = (
       targetKind: root.kind,
       closureHash: ch,
       pin,
-      cacheKey: hashKey(root.id, root.kind, ch, pin),
+      ...(policyDigest === undefined ? {} : { policyDigest }),
+      cacheKey: hashKey(root.id, root.kind, ch, pin, policyDigest),
     });
   }
   return Result.succeed(out);
@@ -314,6 +325,17 @@ const Realize = St({
 const AssayTargetName = NE.check(
   F((s: string) => Str.trim(s) === s || "whitespace in Assay target")
 );
+export const AntiTheaterBinding = St({
+  moduleName: AssayTargetName,
+  target: AssayTargetName,
+  theorem: AssayTargetName,
+  entry: AssayTargetName,
+  seed: S.Int,
+  artifactPath: RepoPath,
+});
+export type AntiTheaterBinding = typeof AntiTheaterBinding.Type;
+export const decodeAntiTheaterBindingJson = (raw: string) =>
+  S.decodeResult(S.fromJsonString(AntiTheaterBinding))(raw, strict);
 export const ProofseamConfig = St({
   version: L(1),
   mode: ProofseamMode.pipe(
@@ -337,6 +359,15 @@ export const ProofseamConfig = St({
       assayTargets: Opt(S.NonEmptyArray(AssayTargetName)),
       assaySamples: Opt(
         S.Int.check(S.isBetween({ minimum: 1, maximum: 100_000 }))
+      ),
+      antiTheater: Opt(
+        S.NonEmptyArray(AntiTheaterBinding).check(
+          F(
+            (bs) =>
+              isUnique(Arr.map(bs, (b) => `${b.moduleName} ${b.target}`)) ||
+              "duplicate anti-theater binding"
+          )
+        )
       ),
     })
   ),

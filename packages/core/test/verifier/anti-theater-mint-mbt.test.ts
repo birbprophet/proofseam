@@ -135,6 +135,10 @@ it.live(
           ]);
           const { minted } = good;
           assert.isDefined(minted);
+          assert.strictEqual(
+            minted.policyDigest,
+            audit.receipt.policy?.policyDigest
+          );
           const wire = yield* S.decodeEffect(S.fromJsonString(S.Json))(
             JSON.stringify(minted)
           );
@@ -148,6 +152,7 @@ it.live(
             { entry: "row" },
             { seed: 3 },
             { specHash },
+            { policyDigest: specHash },
             { nodes: [...minted.nodes, "extra"] },
             { assay: { ...minted.assay, specHash } },
             { receipt: { ...minted.receipt, replayDigest: specHash } },

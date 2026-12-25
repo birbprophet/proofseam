@@ -127,6 +127,7 @@ A contract lock stops a pull request from disabling CI gates. `proofseam lock` w
 ```
 
 - `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails, and so does one with a library name or root that is not a plain dotted module name such as `My.Module`.
+- `verifier.antiTheater` lists bindings to mint and validate on every run. Each needs `moduleName`, `target`, `theorem`, `entry`, `seed`, and `artifactPath`, a committed file that `entry seed` must reproduce exactly. `verify MODULE --anti-theater BINDING.json` mints one such binding.
 - `realize.check` defaults to `audit`. `verify` runs the audit and then `realize verify` for each crate. `request` is required, and its `crateManifest.crateRoot`, taken relative to `workspace` (default `.`), must be `path`.
 - From an npm install, the first Assay run builds pinned libraries. It needs `git`, network access, and the pinned Lean toolchain.
 
@@ -142,7 +143,7 @@ proofseam verify MODULE --base-receipt receipt.json --base-statements statements
 
 - Without `--base-statements`, any source change is refused. If the base receipt claims no theorem, any changed spec hash is refused even with `--base-statements`, and a person must approve a new base receipt. `--show` refuses a module when neither it nor its imports have a public theorem. The statements must come from the same module, because they also cover the theorems it imports.
 - `statement-altered` or `closure-altered` on an axiom means its type, or a definition behind it, changed or was never recorded. If the base statements have no `expectedAxioms`, regenerate them from the base revision, never from the head.
-- `budget-raised`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them. Never regenerate the base files to clear them.
+- `budget-raised`, `policy-weakened`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them. Never regenerate the base files to clear them.
 - `--show` accepts `--lean-dep` and `--lean-meta-dep` roots only with a digest.
 - `--lean-dep` refuses a prebuilt library that defines tactics or notation, ships `.ir` or other companion files, or imports `Lean` or a `--lean-meta-dep` root, even through another library. `--lean-meta-dep ROOT=sha256:HEX` admits one, but it raises trust: the library's code runs while the project is elaborated, although never in the audit, and the kernel still checks every proof. Never switch to it just to clear a refusal; ask the owner first. Report the `meta-deps=` entry in the claim evidence, or `reusedOleans.metaRoots` when the receipt claims no theorem, and read statements from `--show`, because library notation can change what the source means.
 - `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also forbids the structure. A name that is not in the closure is refused, so fix the name instead of dropping the flag.

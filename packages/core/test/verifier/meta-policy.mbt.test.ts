@@ -625,6 +625,7 @@ const receiptOf = (
   toolchain: V.KERNEL_PIN.toolchain,
   tcbLoc: 10,
   deBruijnBudgetLoc: 2_200,
+  policy: C.DEFAULT_VERIFICATION_POLICY,
   theoremCount: 1,
   claims: [
     {

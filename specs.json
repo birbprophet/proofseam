@@ -4712,7 +4712,10 @@
       ]
     },
     "packages/cli/test/dogfood-mint-mbt.test.ts": {
-      "covers": ["packages/cli/scripts/dogfood-mint.ts"],
+      "covers": [
+        "packages/cli/scripts/dogfood-mint.ts",
+        "packages/cli/test/dogfood-mint-2-mbt.test.ts"
+      ],
       "breaks": [
         {
           "file": "packages/cli/scripts/dogfood-mint.ts",
@@ -5154,7 +5157,10 @@
       ]
     },
     "packages/cli/test/dogfood-statements-mbt.test.ts": {
-      "covers": ["packages/cli/scripts/dogfood-statements.ts"],
+      "covers": [
+        "packages/cli/scripts/dogfood-statements.ts",
+        "packages/cli/test/dogfood-statements-2-mbt.test.ts"
+      ],
       "breaks": [
         {
           "file": "packages/cli/scripts/dogfood-statements.ts",
@@ -6602,7 +6608,8 @@
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",
         "packages/core/src/contract/receipt.ts",
-        "packages/core/test/contract/receipt-reference.ts"
+        "packages/core/test/contract/receipt-reference.ts",
+        "packages/core/test/verifier/independent-kernel-receipt-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -13864,6 +13871,300 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)(?:\\.|(?=\\[))/u;",
           "replace": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)\\.?/u;"
+        }
+      ]
+    },
+    "packages/core/test/contract/policy.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/policy.ts",
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/verifier/statement-immutability.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "    p.maxTcbLoc,\n    Arr.map",
+          "replace": "    Arr.map"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "[d.root, d.sha256, d.meta]",
+          "replace": "[d.root, d.sha256]"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "[d.root, d.sha256, d.meta]",
+          "replace": "[d.root, d.meta]"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "    p.sandboxMode,\n    [...p.allowAxioms],",
+          "replace": "    [...p.allowAxioms],"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "    [...p.allowAxioms],\n    p.vacuityMode,",
+          "replace": "    p.vacuityMode,"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "    [...p.allowAxioms],\n    p.vacuityMode,",
+          "replace": "    [...p.allowAxioms],"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "p.policyDigest === digestParams(p) ||",
+          "replace": "p.policyDigest !== \"\" ||"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (!strictlySortedStrings(Arr.map(p.leanDeps, (d) => d.root)))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (!strictlySortedStrings(p.allowAxioms))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (base === undefined || head === undefined)\n    return [",
+          "replace": "if (base === undefined && head === undefined) return [];\n  if (base === undefined || head === undefined)\n    return ["
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "...(base === undefined ? [\"Base receipt records no policy\"] : []),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "...(head === undefined ? [\"Head receipt records no policy\"] : []),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (SANDBOX_RANK[head.sandboxMode] < SANDBOX_RANK[base.sandboxMode])",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "  auto: 1,\n",
+          "replace": "  auto: 2,\n"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (VACUITY_RANK[head.vacuityMode] < VACUITY_RANK[base.vacuityMode])",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (!base.allowAxioms.includes(axiom))",
+          "replace": "if (base.allowAxioms.length === 0)"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "d.sha256 === dep.sha256 &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "&& d.meta === dep.meta",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "r.policy !== undefined && r.policy.maxTcbLoc !== r.deBruijnBudgetLoc",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.policy === undefined ? [] : [[\"policy\", r.policy.policyDigest]]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "...(policyDigest === undefined ? [] : [`policy=${policyDigest}`]),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      for (const message of C.policyWeakenings({\n        base: base.policy,\n        head: head.policy,\n      })) {",
+          "replace": "      for (const message of C.policyWeakenings({\n        base: base.policy,\n        head: base.policy,\n      })) {"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "Arr.every(weakenings, (found) => found.length > 0)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(base) => head.deBruijnBudgetLoc <= base.deBruijnBudgetLoc",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      const weakenings = Arr.map(\n        affording.length === 0 ? baseReceipts : affording,\n        (base) => C.policyWeakenings({ base: base.policy, head: head.policy })\n      );",
+          "replace": "      const found = Arr.map(\n        affording.length === 0 ? baseReceipts : affording,\n        (base) => C.policyWeakenings({ base: base.policy, head: head.policy })\n      );\n      const weakenings = [Arr.filter(found[0] ?? [], (m) => Arr.every(found, (xs) => xs.includes(m)))];"
+        }
+      ]
+    },
+    "packages/cli/test/cli-modes.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cache.ts",
+        "packages/cli/src/anti-theater.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "return conflict === undefined",
+          "replace": "return conflict !== \"never\""
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "[\"--sandbox\", O.isSome(cfg.sandbox)],",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "[\"--max-tcb-loc\", O.isSome(deps.maxTcbLoc)],",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "[\"--base-receipt\", O.isSome(cfg.baseReceipt)],",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (inFlag !== undefined && inPos !== undefined)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "const v = C.evaluateCoverageDropJson(raw.success);",
+          "replace": "const v = C.evaluateCoverageDrop(JSON.parse(raw.success));"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "return yield* finishGate(gateRep(name, v.accepted, v));",
+          "replace": "return yield* finishGate(gateRep(name, true, v));"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (r.policy?.policyDigest !== k.policyDigest)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (r.policy?.policyDigest !== k.policyDigest)",
+          "replace": "if (k.policyDigest !== undefined && r.policy?.policyDigest !== k.policyDigest)"
+        },
+        {
+          "file": "packages/cli/src/anti-theater.ts",
+          "find": "decoded.success.moduleName === i.moduleName",
+          "replace": "decoded.success.moduleName !== \"\""
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "  artifactPath: RepoPath,\n});",
+          "replace": "  artifactPath: NE,\n});"
+        }
+      ]
+    },
+    "packages/cli/test/policy-diff-integration-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "        sandboxMode: cfg.sandboxMode ?? \"strict\",\n        allowAxioms",
+          "replace": "        sandboxMode: \"strict\",\n        allowAxioms"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/test/policy-mint-integration-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/anti-theater.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/cli/test/anti-theater-harness.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/anti-theater.ts",
+          "find": "        specHash: i.specHash,\n        sourcePath",
+          "replace": "        specHash: undefined,\n        sourcePath"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/test/policy-check-integration-mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/anti-theater.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/cli/test/anti-theater-harness.ts",
+        "packages/cli/test/consumer-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "...verified,\n                ok: false,",
+          "replace": "...verified,"
+        },
+        {
+          "file": "packages/cli/src/anti-theater.ts",
+          "find": "if (!verdict.accepted)",
+          "replace": "if (false)"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/test/dogfood-mint-2-mbt.test.ts": {
+      "covers": [
+        "packages/cli/scripts/dogfood-mint.ts",
+        "packages/cli/test/dogfood-mint-mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/dogfood-mint.ts",
+          "find": "if (receipts[0].policy?.policyDigest !== minted.policyDigest)",
+          "replace": "if (false)"
+        }
+      ]
+    },
+    "packages/cli/test/dogfood-statements-2-mbt.test.ts": {
+      "covers": [
+        "packages/cli/scripts/dogfood-statements.ts",
+        "packages/cli/test/dogfood-statements-mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/dogfood-statements.ts",
+          "find": "        policy: C.DEFAULT_VERIFICATION_POLICY,\n",
+          "replace": ""
+        }
+      ]
+    },
+    "packages/core/test/verifier/independent-kernel-receipt-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/independent-kernel.ts",
+        "packages/core/test/verifier/independent-kernel-receipt.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "                                maxTcbLoc: vc.budget,\n",
+          "replace": ""
         }
       ]
     }
