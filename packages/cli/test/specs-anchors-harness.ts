@@ -12,6 +12,7 @@ import * as Str from "effect/String";
 
 for (const name of [
   "BASE",
+  "GITHUB_EVENT_NAME",
   "GITHUB_EVENT_PATH",
   "GIT_DIR",
   "GIT_WORK_TREE",

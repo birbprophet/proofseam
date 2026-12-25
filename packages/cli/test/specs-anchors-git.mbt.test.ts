@@ -421,24 +421,31 @@ const RUNS = {
   },
   "dropped before a later push": {
     base: "",
-    event: '{"before":"HEAD"}',
+    event: { name: "push", before: "base" },
     specs: { one: FIRST },
     status: 1,
     text: "mbt two: the suite at ",
   },
-  "unreadable event": {
+  "push without a commit": {
     base: "",
-    event: "{",
+    event: { name: "push", before: "HEAD" },
     specs: BEFORE,
     status: 1,
-    text: "cannot read GITHUB_EVENT_PATH: ",
+    text: 'cannot read the GitHub event "push": ',
+  },
+  "event without a name": {
+    base: "",
+    event: { name: "", before: "base" },
+    specs: BEFORE,
+    status: 1,
+    text: 'cannot read the GitHub event "": ',
   },
 } satisfies Readonly<
   Record<
     string,
     {
       readonly base: string;
-      readonly event?: string;
+      readonly event?: { readonly name: string; readonly before: string };
       readonly specs: Suites;
       readonly status: number;
       readonly text: string;
@@ -479,13 +486,23 @@ it.effect(
                 text,
               }: {
                 readonly base: string;
-                readonly event?: string;
+                readonly event?: {
+                  readonly name: string;
+                  readonly before: string;
+                };
                 readonly specs: Suites;
                 readonly status: number;
                 readonly text: string;
               } = RUNS[run];
               const eventPath = path.join(root, "event.json");
-              if (event !== undefined) fs.writeFileSync(eventPath, event);
+              if (event !== undefined)
+                fs.writeFileSync(
+                  eventPath,
+                  JSON.stringify({
+                    before:
+                      event.before === "base" ? sha("base") : event.before,
+                  })
+                );
               writeSpecs({ root, suites: specs });
               const child = spawnSync("bun", ["run", SCRIPT, root], {
                 cwd: ROOT,
@@ -493,6 +510,7 @@ it.effect(
                 env: {
                   ...process.env,
                   BASE: base,
+                  GITHUB_EVENT_NAME: event?.name ?? "",
                   GITHUB_EVENT_PATH: event === undefined ? "" : eventPath,
                 },
               });

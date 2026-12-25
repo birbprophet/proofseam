@@ -21,18 +21,12 @@ const LOCAL_GIT_ENV =
   /^GIT_(?:CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)|DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|GRAFT_FILE|SHALLOW_FILE|NAMESPACE)$/u;
 
 const RepoFile = MutationBreak.fields.file;
-const Break = S.Struct({
-  file: S.String,
-  find: S.String,
-  replace: S.String,
-  expectCompileError: S.optionalKey(S.Boolean),
-});
-type Break = typeof Break.Type;
-type Suites = Readonly<Record<string, ReadonlyArray<Break>>>;
+const strict = { onExcessProperty: "error" } as const;
+type Suites = Readonly<Record<string, ReadonlyArray<MutationBreak>>>;
 const Positive = S.Int.check(S.isGreaterThanOrEqualTo(1));
 const Suite = S.Struct({
   covers: S.NonEmptyArray(RepoFile),
-  breaks: S.NonEmptyArray(Break),
+  breaks: S.NonEmptyArray(S.Unknown),
   tests: S.optionalKey(S.NonEmptyArray(S.NonEmptyString)),
   generated: S.optionalKey(S.NonEmptyArray(S.NonEmptyString)),
   config: S.optionalKey(RepoFile),
@@ -48,8 +42,9 @@ const decodeManifest = S.decodeUnknownResult(
     proofs: S.optionalKey(Section),
     security: S.optionalKey(Section),
   }),
-  { onExcessProperty: "error" }
+  strict
 );
+const decodeBreak = S.decodeUnknownResult(MutationBreak, strict);
 
 const decodeText = (bytes: Buffer): Result.Result<string, string> =>
   Result.try({
@@ -58,27 +53,49 @@ const decodeText = (bytes: Buffer): Result.Result<string, string> =>
     catch: () => "the text is not valid UTF-8",
   });
 
+const parseJson = (bytes: Buffer): Result.Result<S.Json, string> =>
+  Result.flatMap(decodeText(bytes), (text) =>
+    Result.mapError(parseStrictJson(text), ({ message }) => message)
+  );
+
+const place = (suite: string, index: number): string =>
+  `${suite} breaks[${index}]`;
+
 const parseSuites = (input: {
   readonly bytes: Buffer;
   readonly origin: string;
 }): Result.Result<Suites, string> =>
-  decodeText(input.bytes).pipe(
-    Result.flatMap((text) =>
-      parseStrictJson(text).pipe(
-        Result.flatMap(decodeManifest),
-        Result.mapError(({ message }) => message)
-      )
-    ),
-    Result.map(({ mbt, proofs = {}, security = {} }) =>
-      R.fromEntries(
-        Arr.flatMap(R.toEntries({ mbt, proofs, security }), ([name, section]) =>
-          Arr.map(
-            R.toEntries(section),
-            ([suite, { breaks }]) => [`${name} ${suite}`, breaks] as const
+  Result.gen(function* () {
+    const {
+      mbt,
+      proofs = {},
+      security = {},
+    } = yield* Result.mapError(
+      decodeManifest(yield* parseJson(input.bytes)),
+      ({ message }) => message
+    );
+    const suites = Arr.flatMap(
+      R.toEntries({ mbt, proofs, security }),
+      ([name, section]) =>
+        Arr.map(
+          R.toEntries(section),
+          ([suite, { breaks }]) => [`${name} ${suite}`, breaks] as const
+        )
+    );
+    return yield* Result.all(
+      R.map(R.fromEntries(suites), (breaks, suite) =>
+        Result.all(
+          Arr.map(breaks, (edit, index) =>
+            Result.mapError(
+              decodeBreak(edit),
+              ({ message }) =>
+                `${place(suite, index)}: ${message}: ${JSON.stringify(edit)}`
+            )
           )
         )
       )
-    ),
+    );
+  }).pipe(
     Result.mapError(
       (problem) => `cannot read ${SPECS_PATH} ${input.origin}: ${problem}`
     )
@@ -90,10 +107,6 @@ const readTarget = (input: {
 }): Result.Result<Buffer, string> => {
   const { root, file } = input;
   const segments: ReadonlyArray<string> = Str.split("/")(file);
-  if (
-    Arr.some(segments, (part) => part === "" || part === "." || part === "..")
-  )
-    return Result.fail("the path is not a normalized path inside the root");
   const paths: ReadonlyArray<string> = Arr.map(segments, (_, i) =>
     join(root, ...Arr.take(segments, i + 1))
   );
@@ -113,12 +126,10 @@ const lineAt = (source: Buffer, offset: number): number =>
   Str.split("\n")(source.toString("latin1", 0, offset)).length;
 
 const anchorProblem = (input: {
-  readonly edit: Break;
+  readonly edit: MutationBreak;
   readonly source: Result.Result<Buffer, string>;
 }): string | undefined => {
   const { edit, source } = input;
-  if (edit.find === "") return "find is empty";
-  if (edit.find === edit.replace) return "find and replace are the same";
   if (Result.isFailure(source)) return source.failure;
   const bytes = source.success;
   const needle = Buffer.from(edit.find, "utf8");
@@ -129,9 +140,6 @@ const anchorProblem = (input: {
     ? undefined
     : `find matches more than once, at lines ${lineAt(bytes, first)} and ${lineAt(bytes, second)}`;
 };
-
-const place = (suite: string, index: number): string =>
-  `${suite} breaks[${index}]`;
 
 const auditAnchors = (input: {
   readonly root: string;
@@ -160,7 +168,7 @@ const auditAnchors = (input: {
   );
 };
 
-const sameBreak = (a: Break, b: Break | undefined): boolean =>
+const sameBreak = (a: MutationBreak, b: MutationBreak | undefined): boolean =>
   a.file === b?.file &&
   a.find === b.find &&
   a.replace === b.replace &&
@@ -260,36 +268,61 @@ const specsAt = (
         : git(root, ["cat-file", "blob", `${commit}:${SPECS_PATH}`])
   );
 
-const Event = S.fromJsonString(
-  S.Struct({
-    pull_request: S.optionalKey(
-      S.Struct({ base: S.Struct({ sha: S.NonEmptyString }) })
-    ),
-    before: S.optionalKey(S.String),
-  })
-);
-const decodeEvent = S.decodeUnknownResult(Event);
+const Commit = S.String.check(S.isPattern(/^[0-9a-f]{40}$/u));
+const NO_COMMIT = Str.repeat(40)("0");
+const PushEvent = S.Struct({ before: Commit });
+const PullRequestEvent = S.Struct({
+  pull_request: S.Struct({ base: S.Struct({ sha: Commit }) }),
+});
+const decodePush = S.decodeUnknownResult(PushEvent);
+const decodePullRequest = S.decodeUnknownResult(PullRequestEvent);
+const decodeOther = S.decodeUnknownResult(S.Record(S.String, S.Json));
+
+const eventBase = (input: {
+  readonly name: string;
+  readonly payload: S.Json;
+}): Result.Result<string, string> => {
+  const { name, payload } = input;
+  const base = (() => {
+    switch (name) {
+      case "push":
+        return Result.map(decodePush(payload), ({ before }) =>
+          before === NO_COMMIT ? "" : before
+        );
+      case "pull_request":
+      case "pull_request_target":
+        return Result.map(
+          decodePullRequest(payload),
+          ({ pull_request }) => pull_request.base.sha
+        );
+      case "workflow_dispatch":
+      case "schedule":
+        return Result.map(decodeOther(payload), () => "");
+      default:
+        return Result.fail({ message: "the event has no known base" });
+    }
+  })();
+  return Result.mapError(base, ({ message }) => message);
+};
 
 export const configuredRefs = (input: {
   readonly base: string | undefined;
+  readonly eventName: string | undefined;
   readonly eventPath: string | undefined;
 }): Result.Result<ReadonlyArray<string>, string> => {
-  const { base = "", eventPath = "" } = input;
-  if (eventPath === "")
+  const { base = "", eventName = "", eventPath = "" } = input;
+  if (eventName === "" && eventPath === "")
     return Result.succeed(Arr.filter([base], Str.isNonEmpty));
   return Result.try({
-    try: () => readFileSync(eventPath, "utf8"),
-    catch: () => "the file is missing or unreadable",
+    try: () => readFileSync(eventPath),
+    catch: () => "the payload is missing or unreadable",
   }).pipe(
-    Result.flatMap((text) =>
-      Result.mapError(decodeEvent(text), ({ message }) => message)
-    ),
+    Result.flatMap(parseJson),
+    Result.flatMap((payload) => eventBase({ name: eventName, payload })),
     Result.mapBoth({
-      onSuccess: ({ pull_request, before = "" }) =>
-        Arr.dedupe(
-          Arr.filter([base, pull_request?.base.sha ?? before], Str.isNonEmpty)
-        ),
-      onFailure: (problem) => `cannot read GITHUB_EVENT_PATH: ${problem}`,
+      onSuccess: (sha) => Arr.dedupe(Arr.filter([base, sha], Str.isNonEmpty)),
+      onFailure: (problem) =>
+        `cannot read the GitHub event "${eventName}": ${problem}`,
     })
   );
 };

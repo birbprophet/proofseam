@@ -18464,6 +18464,342 @@
           "replace": "if (token === \"**\") next.clear();"
         }
       ]
+    },
+    "packages/cli/test/specs-anchors.mbt.test.ts": {
+      "covers": [
+        "packages/cli/scripts/specs-anchors.ts",
+        ".github/workflows/ready.yml",
+        "packages/cli/test/specs-anchors-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (Result.isFailure(source)) return source.failure;",
+          "replace": "if (Result.isFailure(source)) return undefined;"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (first < 0) return \"find has no match\";",
+          "replace": "if (first < 0) return undefined;"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "bytes.indexOf(needle, first + 1)",
+          "replace": "bytes.indexOf(needle, first + needle.length)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "bytes.indexOf(needle, first + 1);\n  return second < 0",
+          "replace": "bytes.indexOf(needle, first + 1);\n  return true"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (Arr.some(paths, (path) => lstatSync(path).isSymbolicLink()))",
+          "replace": "if (lstatSync(join(root, file)).isSymbolicLink())"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (Arr.some(paths, (path) => lstatSync(path).isSymbolicLink()))",
+          "replace": "if (Arr.some(Arr.dropRight(paths, 1), (path) => lstatSync(path).isSymbolicLink()))"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (earlier === undefined) seen.set(triple, here);",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "const earlier = seen.get(triple);",
+          "replace": "const earlier = Str.startsWith(`${suite} `)(seen.get(triple) ?? \"\") ? seen.get(triple) : undefined;"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "onExcessProperty: \"error\"",
+          "replace": "onExcessProperty: \"ignore\""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "const problems = [...auditAnchors({ root, suites })];",
+          "replace": "const problems = [...Arr.take(auditAnchors({ root, suites }), 0)];"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "problems.length === 0 ? Result.succeed(summary) : Result.fail(problems)",
+          "replace": "Result.succeed(problems.length === 0 ? summary : summary)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "covers: S.NonEmptyArray(RepoFile)",
+          "replace": "covers: S.optionalKey(S.Unknown)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "covers: S.NonEmptyArray(RepoFile)",
+          "replace": "covers: S.Array(RepoFile)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "covers: S.NonEmptyArray(RepoFile)",
+          "replace": "covers: S.NonEmptyArray(S.String)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "const Section = S.Record(RepoFile, Suite);",
+          "replace": "const Section = S.Record(S.String, Suite);"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "    ...CoverageManifest.fields,\n",
+          "replace": "    ...CoverageManifest.fields,\n    specs: S.optionalKey(S.Unknown),\n"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "    ...CoverageManifest.fields,\n",
+          "replace": "    ...CoverageManifest.fields,\n    includes: S.optionalKey(S.Unknown),\n"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "fatal: true",
+          "replace": "fatal: false"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "R.toEntries({ mbt, proofs, security })",
+          "replace": "R.toEntries({ mbt, proofs })"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "R.toEntries({ mbt, proofs, security })",
+          "replace": "R.toEntries({ mbt, security })"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "parseStrictJson(text), ({ message }) => message",
+          "replace": "Result.try(() => JSON.parse(text)), () => \"invalid\""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "breaks: S.NonEmptyArray(S.Unknown)",
+          "replace": "breaks: S.Array(S.Unknown)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "S.decodeUnknownResult(MutationBreak, strict)",
+          "replace": "S.decodeUnknownResult(S.Struct(MutationBreak.fields), strict)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "S.decodeUnknownResult(MutationBreak, strict)",
+          "replace": "S.decodeUnknownResult(MutationBreak)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "S.decodeUnknownResult(MutationBreak, strict)",
+          "replace": "S.decodeUnknownResult(S.Struct({ ...MutationBreak.fields, file: S.String }), strict)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "S.decodeUnknownResult(MutationBreak, strict)",
+          "replace": "S.decodeUnknownResult(S.Struct({ ...MutationBreak.fields, find: S.String }), strict)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "/^[0-9a-f]{40}$/u",
+          "replace": "/^[0-9a-f]{40}/u"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "/^[0-9a-f]{40}$/u",
+          "replace": "/[0-9a-f]{40}$/u"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "/^[0-9a-f]{40}$/u",
+          "replace": "/^[0-9a-f]{39,40}$/u"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "const PushEvent = S.Struct({ before: Commit });",
+          "replace": "const PushEvent = S.Struct({ before: S.String });"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "base: S.Struct({ sha: Commit })",
+          "replace": "base: S.Struct({ sha: S.String })"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "before === NO_COMMIT ? \"\" : before",
+          "replace": "before"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "before === NO_COMMIT ? \"\" : before",
+          "replace": "\"\""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "      case \"pull_request_target\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "      case \"schedule\":\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "return Result.fail({ message: \"the event has no known base\" });",
+          "replace": "return Result.succeed(\"\");"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (eventName === \"\" && eventPath === \"\")",
+          "replace": "if (eventName === \"\" || eventPath === \"\")"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "Arr.filter([base, sha], Str.isNonEmpty)",
+          "replace": "Arr.filter([base], Str.isNonEmpty)"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "Arr.filter([base, sha], Str.isNonEmpty)",
+          "replace": "Arr.filter([sha], Str.isNonEmpty)"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/test/specs-anchors-git.mbt.test.ts": {
+      "covers": [
+        "packages/cli/scripts/specs-anchors.ts",
+        "packages/cli/scripts/specs-anchor-guard.ts",
+        "toolchain.manifest.json",
+        "packages/cli/test/specs-anchors-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "a.file === b?.file &&",
+          "replace": "b !== undefined &&"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "  a.find === b.find &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "  a.replace === b.replace &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": " &&\n  a.expectCompileError === b.expectCompileError;",
+          "replace": ";"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (kept === undefined)\n      return [`${suite}: the suite at ${input.commit} is gone`];",
+          "replace": "if (kept === undefined) return [];"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "!sameBreak(edit, kept[i])",
+          "replace": "!Arr.some(kept, (now) => sameBreak(edit, now))"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "!sameBreak(edit, kept[i])",
+          "replace": "kept[i] !== undefined && !sameBreak(edit, kept[i])"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "[\"--no-replace-objects\", \"--git-dir\",",
+          "replace": "[\"--git-dir\","
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (dotGit === undefined) return Result.succeed(configured);",
+          "replace": "if (dotGit === undefined) return Result.succeed([]);"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (status === REF_MISSING) return",
+          "replace": "if (status !== 0) return"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (status === REF_MISSING) return Result.succeed(configured);",
+          "replace": "if (status === REF_MISSING) return Result.succeed([]);"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "? Result.succeed([...configured, MAIN_REF])",
+          "replace": "? Result.succeed([MAIN_REF])"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "\"--end-of-options\", ref, \"HEAD\"",
+          "replace": "ref, \"HEAD\""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (Arr.some(merged, (commit) => commit !== head))\n      return Arr.dedupe(merged);",
+          "replace": "return Arr.dedupe(merged);"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "[head] : [head, parent]",
+          "replace": "[head] : [parent]"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "gitLine(root, [\"ls-tree\", \"--name-only\", commit, \"--\", SPECS_PATH]),",
+          "replace": "Result.succeed(\"\"),"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "if (baseBytes === undefined || baseBytes.equals(bytes)) continue;",
+          "replace": "if (baseBytes === undefined || !baseBytes.equals(bytes)) continue;"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchor-guard.ts",
+          "find": "Result.isSuccess(verdict) ? 0 : 1",
+          "replace": "0"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchor-guard.ts",
+          "find": "setting(\"BASE\")",
+          "replace": "Effect.undefined"
+        },
+        {
+          "file": "toolchain.manifest.json",
+          "find": "\"packages/cli/scripts/specs-anchor-guard.ts\"",
+          "replace": "\"packages/cli/scripts/specs-anchor-guard.ts\", \".\""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "!LOCAL_GIT_ENV.test(name)",
+          "replace": "name !== \"\""
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchors.ts",
+          "find": "CONFIG_(?:COUNT|PARAMETERS|",
+          "replace": "CONFIG_(?:"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchor-guard.ts",
+          "find": "setting(\"GITHUB_EVENT_NAME\")",
+          "replace": "Effect.undefined"
+        },
+        {
+          "file": "packages/cli/scripts/specs-anchor-guard.ts",
+          "find": "setting(\"GITHUB_EVENT_PATH\")",
+          "replace": "Effect.undefined"
+        }
+      ],
+      "timeoutSeconds": 120
     }
   }
 }

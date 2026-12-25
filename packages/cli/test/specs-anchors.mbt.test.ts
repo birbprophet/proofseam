@@ -43,7 +43,8 @@ const SOURCES = {
     problem: "find matches more than once, at lines 2 and 2",
   },
 } as const;
-const UNNORMALIZED = "the path is not a normalized path inside the root";
+const UNNORMALIZED = "path must be a normalized repo file";
+const EMPTY = "length of at least 1";
 const MISSING = "the file is missing or unreadable";
 const SYMLINK = "the path goes through a symbolic link";
 const PATHS = {
@@ -58,15 +59,17 @@ const PATHS = {
   absolute: ["/src/a.ts", UNNORMALIZED],
   dotted: ["src/./a.ts", UNNORMALIZED],
   doubled: ["src//a.ts", UNNORMALIZED],
-  empty: ["", UNNORMALIZED],
+  empty: ["", EMPTY],
+  fragment: ["src/a#.ts", UNNORMALIZED],
+  glob: ["src/*.ts", UNNORMALIZED],
 } as const;
 const EDITS = {
   plain: { find: "abab", replace: "x", problem: undefined },
-  empty: { find: "", replace: "x", problem: "find is empty" },
+  empty: { find: "", replace: "x", problem: EMPTY },
   noop: {
     find: "abab",
     replace: "abab",
-    problem: "find and replace are the same",
+    problem: "mutation break changes nothing",
   },
 } as const;
 
@@ -113,7 +116,10 @@ it.effect(
                   second: [near, ...(copy === "other suite" ? [subject] : [])],
                 }),
               });
-              const problem = editProblem ?? pathProblem ?? matchProblem;
+              const invalid = Arr.contains([UNNORMALIZED, EMPTY], pathProblem)
+                ? pathProblem
+                : editProblem;
+              const problem = pathProblem ?? matchProblem;
               const triple = JSON.stringify(subject);
               const own = (place: string) =>
                 problem === undefined
@@ -134,11 +140,25 @@ it.effect(
                     ]),
               ];
               const checked = checkSpecs({ root, configured: [] });
-              assert.deepStrictEqual(problemsOf(checked), expected);
-              assert.strictEqual(
-                Result.isSuccess(checked),
-                expected.length === 0
+              if (invalid === undefined) {
+                assert.deepStrictEqual(problemsOf(checked), expected);
+                assert.strictEqual(
+                  Result.isSuccess(checked),
+                  expected.length === 0
+                );
+                return;
+              }
+              const [first, ...others] = problemsOf(checked);
+              const refusal = String(first);
+              assert.deepStrictEqual(others, []);
+              assert.isTrue(
+                Str.startsWith(
+                  "cannot read specs.json in the working tree: mbt first breaks[1]: "
+                )(refusal),
+                refusal
               );
+              assert.include(refusal, invalid);
+              assert.isTrue(Str.endsWith(triple)(refusal), refusal);
             }),
         });
       });
@@ -165,6 +185,17 @@ const MALFORMED = {
   "false covers": Str.replace('["src/a.ts"]', "false")(GOOD_TEXT),
   "empty covers": Str.replace('["src/a.ts"]', "[]")(GOOD_TEXT),
   "unnormalized cover": Str.replace("src/a.ts", "src/../a.ts")(GOOD_TEXT),
+  "fragment cover": Str.replace('["src/a.ts"]', '["src/a#.ts"]')(GOOD_TEXT),
+  "fragment break": Str.replace(
+    '"file":"src/a.ts"',
+    '"file":"src/a#.ts"'
+  )(GOOD_TEXT),
+  "glob break": Str.replace(
+    '"file":"src/a.ts"',
+    '"file":"src/*.ts"'
+  )(GOOD_TEXT),
+  "empty find": Str.replace('"a0"', '""')(GOOD_TEXT),
+  "idle break": Str.replace('"x"', '"a0"')(GOOD_TEXT),
   "unnormalized suite": Str.replace('"one"', '"../one"')(GOOD_TEXT),
   "unknown suite key": Str.replace(
     '"covers"',
@@ -188,6 +219,9 @@ const BASE_DEFECTS = [
   "repeated suite",
   "unknown break key",
   "false covers",
+  "fragment break",
+  "empty find",
+  "idle break",
   "empty breaks",
   "unknown suite key",
   "unknown manifest key",
@@ -349,6 +383,61 @@ const Workflow = S.Struct({
   }),
 });
 
+const SHA = Str.repeat(20)("a1");
+const ZERO = Str.repeat(40)("0");
+const pushOf = (before: string): string =>
+  JSON.stringify({ before, after: SHA });
+const pullOf = (sha: string): string =>
+  JSON.stringify({ before: "HEAD", pull_request: { base: { sha } } });
+const PAYLOADS = {
+  missing: undefined,
+  empty: "",
+  truncated: "{",
+  list: "[]",
+  "no fields": "{}",
+  push: pushOf(SHA),
+  "first push": pushOf(ZERO),
+  "push from HEAD": pushOf("HEAD"),
+  "push from nothing": pushOf(""),
+  "push from a short commit": pushOf(Str.slice(0, 39)(SHA)),
+  "push from a long commit": pushOf(`${SHA}0`),
+  "push from capitals": pushOf(Str.toUpperCase(SHA)),
+  "push from a number": '{"before":1}',
+  "push with a repeated key": `{"before":"HEAD","before":"${SHA}"}`,
+  "push with an invalid byte": `{"before":"${SHA}","ref":"${INVALID_BYTE}"}`,
+  pull: pullOf(SHA),
+  "pull from HEAD": pullOf("HEAD"),
+  "pull from nothing": pullOf(""),
+  "pull without a base": '{"pull_request":{}}',
+  "pull with a repeated key": `{"pull_request":{"base":{"sha":"HEAD","sha":"${SHA}"}}}`,
+  "pull with an invalid byte": `{"pull_request":{"base":{"sha":"${SHA}","ref":"${INVALID_BYTE}"}}}`,
+} as const;
+const pulls = { pull: SHA };
+const others = {
+  "no fields": "",
+  push: "",
+  "first push": "",
+  "push from HEAD": "",
+  "push from nothing": "",
+  "push from a short commit": "",
+  "push from a long commit": "",
+  "push from capitals": "",
+  "push from a number": "",
+  pull: "",
+  "pull from HEAD": "",
+  "pull from nothing": "",
+  "pull without a base": "",
+};
+const EVENTS = {
+  push: { push: SHA, "first push": "" },
+  pull_request: pulls,
+  pull_request_target: pulls,
+  workflow_dispatch: others,
+  schedule: others,
+  release: {},
+  "": {},
+} as const;
+
 it.effect(
   "compares every commit of a push and a pull request with the base the workflow names",
   () =>
@@ -416,6 +505,7 @@ it.effect(
               );
               const configured = configuredRefs({
                 base: base === "" ? base : sha(base),
+                eventName: event,
                 eventPath,
               });
               assert.isTrue(Result.isSuccess(configured));
@@ -449,20 +539,31 @@ it.effect(
       const refused = yield* inTempRoot((root) =>
         exhaustive({
           axes: {
-            event: [
-              undefined,
-              "{",
-              '{"before":1}',
-              '{"pull_request":{"base":{}}}',
-            ],
+            name: R.keys(EVENTS),
+            payload: R.keys(PAYLOADS),
+            base: ["", "main"] as const,
           },
-          prop: ({ event }) =>
+          prop: ({ name, payload, base }) =>
             Effect.sync(() => {
               const eventPath = path.join(root, "event.json");
               fs.rmSync(eventPath, { force: true });
-              if (event !== undefined) fs.writeFileSync(eventPath, event);
-              const refs = configuredRefs({ base: undefined, eventPath });
-              assert.isTrue(Result.isFailure(refs), event);
+              const text = PAYLOADS[payload];
+              if (text !== undefined) write({ root, file: "event.json", text });
+              const refs = configuredRefs({ base, eventName: name, eventPath });
+              const accepted: Readonly<Record<string, string>> = EVENTS[name];
+              const label = JSON.stringify({ name, payload, refs });
+              const sha = accepted[payload];
+              assert.strictEqual(
+                Result.isSuccess(refs),
+                sha !== undefined,
+                label
+              );
+              if (Result.isSuccess(refs))
+                assert.deepStrictEqual(
+                  refs.success,
+                  Arr.filter([base, String(sha)], Str.isNonEmpty),
+                  label
+                );
             }),
         })
       );

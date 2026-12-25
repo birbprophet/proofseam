@@ -19,6 +19,7 @@ const verdict = configuredRefs(
     Effect.all(
       {
         base: setting("BASE"),
+        eventName: setting("GITHUB_EVENT_NAME"),
         eventPath: setting("GITHUB_EVENT_PATH"),
       },
       { concurrency: 1 }
