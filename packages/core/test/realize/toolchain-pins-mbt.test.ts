@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
+import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import { sha256Digest } from "@proofseam/core/contract";
 import {
   matchesFullCommitPin,
@@ -16,6 +16,7 @@ import {
   resolveExpectedPins,
   runCli,
 } from "@proofseam/core/realize/cli";
+import { parseToml } from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
@@ -23,6 +24,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { RUST_TOOLCHAIN_CHANNEL } from "../../src/realize/rust-guard.ts";
 import type { Tape } from "../tape-replay.ts";
 import { tinyWorkspace } from "./tiny-crate.ts";
 
@@ -515,4 +517,37 @@ it.effect(
       assert.sameMembers([...seen], [...OUTCOME_KINDS]);
     }),
   30_000
+);
+
+const RustToolchainFile = Schema.Struct({
+  toolchain: Schema.Struct({
+    channel: Schema.String,
+    targets: Schema.Array(Schema.String),
+  }),
+});
+
+it.effect(
+  "realize runs cargo on the repository Rust channel and that channel installs the wasm32 target",
+  () =>
+    Effect.gen(function* () {
+      const file = path.join(
+        import.meta.dirname,
+        "../../../../rust-toolchain.toml"
+      );
+      const parsed = yield* Effect.fromResult(
+        parseToml(fs.readFileSync(file, "utf8"))
+      );
+      const { toolchain } =
+        yield* Schema.decodeUnknownEffect(RustToolchainFile)(parsed);
+      const verdict = yield* exhaustive({
+        axes: { pin: ["channel", "target"] },
+        prop: ({ pin }) =>
+          Effect.sync(() =>
+            pin === "channel"
+              ? assert.strictEqual(RUST_TOOLCHAIN_CHANNEL, toolchain.channel)
+              : assert.include(toolchain.targets, "wasm32-unknown-unknown")
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
 );
