@@ -7,6 +7,8 @@ use super::value::{Cell, Scope, Val};
 use crate::env::QuotKind;
 use crate::level::NameId;
 
+const MOST_PASSED: usize = 4;
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pick {
     name: NameId,
@@ -55,7 +57,9 @@ impl Core<'_> {
         self.enter()?;
         let base = self.args.len();
         let vars = self.heap.vars_len();
+        let trail = self.trail.len();
         let result = f(self, base);
+        self.trail.truncate(trail);
         self.args.truncate(base);
         self.heap.vars.truncate(vars);
         self.leave();
@@ -89,8 +93,16 @@ impl Core<'_> {
     ) -> Res<Next> {
         let mut head = start;
         let mut origin: Option<(Val, usize)> = None;
+        let trail = self.trail.len();
         loop {
             self.tick()?;
+            if origin.is_none()
+                && let Some(known) = self.passed(start, head, base, mode)?
+            {
+                self.args.truncate(base);
+                self.arrived(trail, known);
+                return Ok(Next::Head(known));
+            }
             match self.heap.cell(head) {
                 Cell::App(f, a) => {
                     if origin.is_none() {
@@ -143,7 +155,44 @@ impl Core<'_> {
             self.args.truncate(len);
             head = at;
         }
-        self.wrap(head, base).map(Next::Head)
+        let value = self.wrap(head, base)?;
+        self.arrived(trail, value);
+        Ok(Next::Head(value))
+    }
+
+    fn passed(&mut self, start: Val, head: Val, base: usize, mode: Mode) -> Res<Option<Val>> {
+        if mode != Mode::Full || head == start {
+            return Ok(None);
+        }
+        let count = self.args.len().wrapping_sub(base);
+        let at = match self.heap.cell(head) {
+            Cell::App(..) if count == 0 => head,
+            Cell::Proj { .. } if (1..=MOST_PASSED).contains(&count) => {
+                let mut at = head;
+                for arg in (base..self.args.len()).rev() {
+                    let arg = *self.args.get(arg).ok_or(Fail::Invalid)?;
+                    at = self.heap.app(at, arg)?;
+                }
+                at
+            }
+            _ => return Ok(None),
+        };
+        hit(Event::Passed);
+        let known = self.caches.get(Side::Full, at).some();
+        if known.is_some() {
+            hit(Event::PassedKnown);
+        } else {
+            self.trail.push(at);
+        }
+        Ok(known)
+    }
+
+    fn arrived(&mut self, trail: usize, value: Val) {
+        while self.trail.len() > trail {
+            if let Some(at) = self.trail.pop() {
+                self.caches.set(Side::Full, at, value);
+            }
+        }
     }
 
     fn project(&mut self, at: Val, pick: Pick, value: Val, mode: Mode) -> Res<Option<Val>> {

@@ -55,6 +55,8 @@ events! {
     CheckKnown = "check known",
     Infer = "infer step",
     WhnfMiss = "whnf miss",
+    Passed = "state noted",
+    PassedKnown = "state known",
     ReadDirect = "read direct",
     ReadGeneric = "read generic",
     ReadRun = "read in a run",
