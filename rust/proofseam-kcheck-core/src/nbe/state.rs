@@ -354,7 +354,7 @@ impl<'a> Core<'a> {
     ) -> Self {
         Self {
             heap: Heap::new(&tables.terms, limits.max_nodes, on.has(5), on.has(8)),
-            levels: tables.levels.fork(),
+            levels: tables.levels.clone(),
             caches: Caches::new(on),
             fixed: Fixed::new(tables.terms.base_len()),
             library,
@@ -385,7 +385,7 @@ impl<'a> Core<'a> {
 
     pub(super) fn renew(&mut self, terms: Range<usize>) {
         self.reset();
-        self.levels.rewind(self.tables.levels.len());
+        self.levels.clone_from(&self.tables.levels);
         self.heap.terms.forget();
         if self.caches.enabled(10) {
             self.heap.terms.note_copies(terms);

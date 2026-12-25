@@ -12,18 +12,6 @@ pub struct NameId(pub u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct LevelId(pub u32);
 
-impl From<NameId> for u32 {
-    fn from(id: NameId) -> Self {
-        id.0
-    }
-}
-
-impl From<LevelId> for u32 {
-    fn from(id: LevelId) -> Self {
-        id.0
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct NameTable {
     data: String,
@@ -262,27 +250,6 @@ impl LevelArena {
             }
         }
         Some(())
-    }
-
-    #[must_use]
-    pub fn fork(&self) -> Self {
-        let mut forked = self.clone();
-        forked.normal_log.clear();
-        forked
-    }
-
-    pub fn rewind(&mut self, len: usize) {
-        let _ = self
-            .intern
-            .rollback(&mut self.nodes, len, |&node| hash_level(node));
-        self.meta.truncate(len);
-        self.normal.truncate(len);
-        for id in self.normal_log.drain(..) {
-            let slot = usize::try_from(id.0).ok();
-            if let Some(slot) = slot.and_then(|idx| self.normal.get_mut(idx)) {
-                *slot = UNKNOWN;
-            }
-        }
     }
 
     fn get_meta(&self, id: LevelId) -> Option<LevelMeta> {

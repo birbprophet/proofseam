@@ -2,6 +2,23 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::table::{Interner, hash1, index, pair, stacked};
+use crate::level::{LevelId, NameId};
+
+pub trait Id: Copy + Eq + 'static {
+    fn number(self) -> u32;
+}
+
+impl Id for NameId {
+    fn number(self) -> u32 {
+        self.0
+    }
+}
+
+impl Id for LevelId {
+    fn number(self) -> u32 {
+        self.0
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Layer<'a, T: 'static> {
@@ -11,18 +28,12 @@ pub struct Layer<'a, T: 'static> {
     known: Interner,
 }
 
-fn hash_list<T: Copy>(list: &[T]) -> u32
-where
-    u32: From<T>,
-{
+fn hash_list<T: Id>(list: &[T]) -> u32 {
     list.iter()
-        .fold(0, |state, &id| hash1(pair(state, u32::from(id))))
+        .fold(0, |state, &id| hash1(pair(state, id.number())))
 }
 
-impl<'a, T: Copy + Eq + 'static> Layer<'a, T>
-where
-    u32: From<T>,
-{
+impl<'a, T: Id> Layer<'a, T> {
     #[must_use]
     pub fn new() -> Self {
         let mut known = Interner::new();
