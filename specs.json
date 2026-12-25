@@ -15811,6 +15811,708 @@
           "replace": "Str.slice(0, offset)(raw)"
         }
       ]
+    },
+    "packages/core/test/contract/seam-manifest-ratchet.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/seam-manifest-ratchet.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "!e.exercisedBy.includes(e.file)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "kit.uniqueBy(s.guarantees, guaranteeKey) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(kit.uniqueBy(m.seams, (s) => s.id) &&",
+          "replace": "("
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "Arr.flatMap(m.seams, (s) => s.controls),\n          (c) => c.id",
+          "replace": "Arr.flatMap(m.seams, (s) => s.controls),\n          (c) => canonicalJson({ ...c })"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "Arr.flatMap(m.seams, (s) => s.parity),\n          (p) => p.stream",
+          "replace": "Arr.flatMap(m.seams, (s) => s.parity),\n          (p) => canonicalJson({ ...p })"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "/^(?!\\.{1,2}$)[A-Za-z0-9_@.+-]+$/u",
+          "replace": "/^[A-Za-z0-9_@.+-]*$/u"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "S.makeFilter((r: string) => Str.trim(r) !== \"\" || \"reason must not be blank\")",
+          "replace": "S.makeFilter(() => true)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "S.decodeUnknownResult(SeamRatchetRequest)(parsed.success, strict)",
+          "replace": "S.decodeUnknownResult(SeamRatchetRequest)(parsed.success)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (two === \"/*\" && (nested || depth === 0)) {",
+          "replace": "if (two === \"/*\" && depth === 0) {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "emit(comment, comment);",
+          "replace": "emit(Str.slice(at, end)(raw), comment);"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "emit(token, blank(token));",
+          "replace": "emit(token, token);"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "token = matchAt(RUST_RAW, raw, at) ?? matchAt(RUST_STRING, raw, at);",
+          "replace": "token = matchAt(RUST_STRING, raw, at);"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "token ??= matchAt(RUST_CHAR, raw, at);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (token === undefined && ch === '\"') return undefined;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "templates.push(depth);\n    return true;",
+          "replace": "return true;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "token = matchAt(TS_REGEX, raw, at);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "return templates.length === 0 ? { raw, text, code } : undefined;",
+          "replace": "return { raw, text, code };"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (end < 0) return undefined;",
+          "replace": "if (end < 0) break;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "return Arr.some(patterns, (p) => new RegExp(p, \"u\").test(source.code));",
+          "replace": "return true;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "Str.endsWith(\".rs\")(path) ? RUST_LINKS : TS_LINKS",
+          "replace": "RUST_LINKS"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "Str.endsWith(\".rs\")(path) ? RUST_LINKS : TS_LINKS",
+          "replace": "TS_LINKS"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "[^;{}()=\\n]*(?:\\{[^}]*\\})?|export",
+          "replace": "[^;]*;|export"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (TEST_PATH.test(control.targetFile))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (Str.includes(control.find, first + 1)(target.raw))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (mutated !== undefined && visible(mutated.text) === visible(target.text))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (!TEST_PATH.test(control.testFile))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "return Str.includes(control.expectedFailure)(test.text)",
+          "replace": "return Str.includes(control.expectedFailure)(test.raw)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (TEST_PATH.test(entry.file))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (Arr.every(entry.exercisedBy, (path) => TEST_PATH.test(path)))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (user !== undefined && !usesSymbol(path, user, entry.symbol))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "!Str.includes(`proofseam-control ${control.id} killed`)(test.text)",
+          "replace": "!Str.includes(`proofseam-control ${control.id} killed`)(test.raw)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (twin === undefined) edits.set(edit, control.id);",
+          "replace": "if (true) edits.set(edit, control.id);"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "(?![\\\\w:./-])`,",
+          "replace": "`,"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "languages.size === 2 &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (!registered.has(id))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (now === undefined) {\n      push(",
+          "replace": "if (now === undefined) {\n      if (false) push("
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "`${entrypointKey(e)}<-${path}`",
+          "replace": "entrypointKey(e)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "  `${control.id}@${digestOf(\"seam-control/1\", [canonicalJson({ ...control })])}`;",
+          "replace": "  control.id;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "            r.item === item &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "            has.has(r.to) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "            !had.has(r.to) &&\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "!spent.has(canonicalJson([was.id, item, r.to]))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (kept === undefined || kept.minVectors < p.minVectors)",
+          "replace": "if (kept === undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (kept === undefined || kept.minVectors < p.minVectors)",
+          "replace": "if (kept !== undefined && kept.minVectors < p.minVectors)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (!declared.has(key))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "else if (seen.has(key))",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (outcome !== \"proved\")",
+          "replace": "if (outcome === undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (controls.get(key) !== kind)",
+          "replace": "if (!controls.has(key))"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "else if (outcomes.has(key))",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (declared === undefined)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "else if (reports.has(key))",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (run.exitCode !== 0) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "else if (/proofseam-(?:control|parity)\\b/u.test(line))",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (!kit.uniqueBy(cases, (c) => c.caseId))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "encodeSeamValue(c.rust) !== encodeSeamValue(c.ts)",
+          "replace": "String(c.rust) !== String(c.ts)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "c.rust === undefined ||\n        c.ts === undefined ||",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (outcome === \"killed\") killed += 1;",
+          "replace": "if (outcome !== undefined) killed += 1;"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (got === undefined) {",
+          "replace": "if (got === undefined) continue;\n      if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (got.mismatches > 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (got.vectors < minVectors)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (!kit.uniqueBy(input.sources, (s) => s.path))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "scanned = content === null ? undefined : scanSource(path, content);",
+          "replace": "scanned = scanSource(path, content ?? \"export const reserve = reserve;\");"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (was !== now)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "if (!replaced.includes(r))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "[\"sources\", evidence.sourcesDigest, sourcesDigest],\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
+          "find": "accepted: violations.length === 0,\n    ...body,",
+          "replace": "accepted: true,\n    ...body,"
+        }
+      ],
+      "timeoutSeconds": 60
+    },
+    "packages/cli/test/seam-manifest-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (R.isFailure(request)) return C.refuseSeamRatchet(request.failure);",
+          "replace": "if (R.isFailure(request)) return C.refuseSeamRatchet(\"\");"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "content: R.getOrElse(readConfinedFile({ cwd, file }), () => null),",
+          "replace": "content: R.getOrElse(readRegularFile(path.join(cwd, file)), () => \"\"),"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"seam-manifest\": new Set([\"baseManifest\", \"cwd\"]),",
+          "replace": "\"seam-manifest\": new Set([\"baseManifest\", \"cwd\", \"manifest\"]),"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"seam-manifest\": new Set([\"baseManifest\", \"cwd\"]),",
+          "replace": "\"seam-manifest\": new Set([\"cwd\"]),"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "baseManifestPath: g(cfg.baseManifest),\n        cwd: path.resolve(g(cfg.cwd) ?? \".\"),",
+          "replace": "baseManifestPath: g(cfg.baseManifest),\n        cwd: path.resolve(\".\"),"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "baseManifestPath: g(cfg.baseManifest),\n        cwd:",
+          "replace": "baseManifestPath: undefined,\n        cwd:"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "anchor._tag !== \"baseManifest\" ||\n      C.computeSeamManifestDigest(anchor.manifest) !==\n        C.computeSeamManifestDigest(base.success)",
+          "replace": "anchor._tag !== \"baseManifest\""
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "        cwd: mode.cwd,\n        baseManifestPath: mode.baseManifestPath,\n        raw: raw.success,\n      });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));",
+          "replace": "        cwd: mode.cwd,\n        baseManifestPath: mode.baseManifestPath,\n        raw: raw.success,\n      });\n      return yield* finishGate(gateRep(name, true, verdict));"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate seam-manifest [INPUT] [--input PATH] [--base-manifest PATH] [--cwd DIR] [--json]",
+          "replace": "proofseam gate seam-manifest"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/test/contract/adversarial-seam-harness.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/adversarial-seam-harness.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "nowMs >= r.issuedAtMs &&",
+          "replace": "true &&"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "nowMs < r.issuedAtMs + ttlMs",
+          "replace": "nowMs <= r.issuedAtMs + ttlMs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "return request.epoch > state.governance.epoch;",
+          "replace": "return false;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "spent.value.spent + request.amount <= cap.value.cap &&",
+          "replace": "false &&"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "!Arr.some(state.grants, (g) => identity(g) === identity(request))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request.nonce > newest - scenario.nonceWindow &&",
+          "replace": "request.nonce > newest &&"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "(s) => s.subject !== request.subject || s.version < request.version",
+          "replace": "() => true"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (attempt.mustAccept)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (attempt.barred)\n    out.push(",
+          "replace": "if (false)\n    out.push("
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "!inWindow(request, attempt.nowMs, scenario.ttlMs)",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request.epoch <= attempt.epochFloor)",
+          "replace": "request.epoch < attempt.epochFloor)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "unique(now.grants, identity, \"double-spend\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "unique(now.events, slot, \"event-replayed\");\n  unique(now.events, (e) => e.eventId, \"event-replayed\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (Arr.some(sources, (c) => mayHaveApplied(c.attempt))) continue;",
+          "replace": "if (sources.length > 0) continue;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (Arr.some(sources, (c) => c.attempt.lostReply === \"barred\"))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "BigInt(spent.value.spent) !== granted)",
+          "replace": "false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (granted > BigInt(cap))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (granted > BigInt(cap))",
+          "replace": "if (granted >= BigInt(cap))"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (r._tag === \"spend\" && !Arr.some(now.grants, (g) => sameGrant(g, r)))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "add(\"lost-write\", identity(g), \"settled grant kept\", \"gone\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "got < want\n",
+          "replace": "false\n"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "a.epoch === b.epoch && a.proposalId !== b.proposalId",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (epoch < floor)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "canonicalJson(kit.sortBy(poolNames, (p) => p)) !==",
+          "replace": "canonicalJson(kit.sortBy(poolNames, (p) => p)) !== \"\" ||\n    canonicalJson(kit.sortBy(poolNames, (p) => p)) !=="
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "onSuccess: freeze,",
+          "replace": "onSuccess: (value) => value,"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "const scenario = freeze(structuredClone(decoded.success));",
+          "replace": "const scenario = structuredClone(decoded.success);"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "return encodeSeamValue(first.success) === encodeSeamValue(second.success)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "else if (changedKeys(chain[i - 1] ?? durable, partial.durable) > 1)",
+          "replace": "else if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "return observationKey(after.success) === observationKey(seen.success)",
+          "replace": "return true"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (rivals) exercised.concurrency += 1;",
+          "replace": "exercised.concurrency += 1;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (rivals) exercised.concurrency += 1;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "exercised.duplicate += 1;",
+          "replace": "exercised.duplicate += 0;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "exercised.replay += 1;",
+          "replace": "exercised.replay += 0;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "exercised.reorder += 1;",
+          "replace": "exercised.reorder += 0;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "exercised[\"id-collision\"] += 1;",
+          "replace": "exercised[\"id-collision\"] += 0;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "exercised[\"stale-epoch\"] += 1;",
+          "replace": "exercised[\"stale-epoch\"] += 0;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "exercised[\"clock-skew\"] += 1;",
+          "replace": "exercised[\"clock-skew\"] += 0;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "exercised.crash += 1;",
+          "replace": "exercised.crash += 0;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "crashes: node.crashes + 1,",
+          "replace": "crashes: scenario.maxCrashes,"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "a.barred && a.lostReply !== \"allowed\" ? \"barred\" : \"allowed\"",
+          "replace": "\"barred\""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "mustAccept: false,\n              barred",
+          "replace": "mustAccept: a.mustAccept,\n              barred"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "barred: a.barred && !mayResume(request)",
+          "replace": "barred: a.barred"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r.mode === \"active\" && r.epoch > current.epoch",
+          "replace": "r.epoch > current.epoch"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r.mode === \"active\" && r.epoch > current.epoch",
+          "replace": "r.mode === \"active\""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "!resuming &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request.nonce <= attempt.nonceFloor - scenario.nonceWindow",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request.nonce <= attempt.nonceFloor - scenario.nonceWindow",
+          "replace": "request.nonce < attempt.nonceFloor - scenario.nonceWindow"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "deliver(10_000, 1, \"invoice\", 1),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "current.mode !== \"active\",",
+          "replace": "false,"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "else if (changedKeys(node.durable, step.durable) > 1) {",
+          "replace": "else if (false) {"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (spinning || steps > scenario.maxStepsPerAttempt) {",
+          "replace": "if (steps > scenario.maxStepsPerAttempt) {"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (spinning || steps > scenario.maxStepsPerAttempt) {",
+          "replace": "if (spinning) {"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (node.crashes < scenario.maxCrashes && allowed(lost))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (step?._tag === \"wait\") return false;",
+          "replace": "if (step?._tag === \"wait\") return true;"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (states < queue.length)\n",
+          "replace": "if (false)\n"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (exercised[fault] === 0)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (!acceptedKinds.has(request._tag))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r._tag !== \"spend\" || Arr.some(s.pools, (p) => p.pool === r.pool)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "kit.uniqueBy(s.faults, (f) => f) &&",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "deliver(10_000, 2, \"invoice\", 1),",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "accepted: input.violations.length === 0,",
+          "replace": "accepted: true,"
+        }
+      ],
+      "timeoutSeconds": 120
     }
   }
 }

@@ -653,3 +653,43 @@ export const executeContractLockGate = ({
       verdict
     );
   });
+
+export const evaluateSeamManifestOnDisk = ({
+  cwd,
+  raw,
+  baseManifestPath,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+  readonly baseManifestPath: string | undefined;
+}): C.SeamRatchetVerdict => {
+  const request = C.decodeSeamRatchetRequestJson(raw);
+  if (R.isFailure(request)) return C.refuseSeamRatchet(request.failure);
+  if (baseManifestPath !== undefined) {
+    const base = R.flatMap(
+      readRegularFile(baseManifestPath),
+      C.decodeSeamManifestJson
+    );
+    if (R.isFailure(base))
+      return C.refuseSeamRatchet(`Base manifest: ${base.failure}`);
+    const { anchor } = request.success;
+    if (
+      anchor._tag !== "baseManifest" ||
+      C.computeSeamManifestDigest(anchor.manifest) !==
+        C.computeSeamManifestDigest(base.success)
+    )
+      return C.refuseSeamRatchet(
+        "The input anchor is not the manifest given by --base-manifest"
+      );
+  }
+  return C.evaluateSeamRatchet({
+    request: request.success,
+    sources: Arr.map(
+      C.seamSourcePaths(request.success.manifest),
+      (file): C.SeamSource => ({
+        path: file,
+        content: R.getOrElse(readConfinedFile({ cwd, file }), () => null),
+      })
+    ),
+  });
+};

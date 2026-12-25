@@ -1,0 +1,1028 @@
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
+import * as Result from "effect/Result";
+import * as S from "effect/Schema";
+import * as Str from "effect/String";
+
+import { canonicalJson } from "./receipt.ts";
+import { encodeSeamValue } from "./seam-value.ts";
+import { parseStrictJson } from "./strict-json.ts";
+import {
+  digestOf,
+  Sha256Digest as H,
+  kit,
+  sha256Digest,
+  WellFormedString as NE,
+  strict,
+} from "./text.ts";
+
+export const SEAM_MANIFEST_RATCHET_SCHEMA_VERSION =
+  "seam-manifest-ratchet/1" as const;
+
+const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
+
+const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
+const SourceFile = NE.check(
+  S.makeFilter(
+    (p: string) =>
+      (Arr.every(Str.split("/")(p), (part) => PATH_PART.test(part)) &&
+        /\.(?:rs|[cm]?tsx?)$/u.test(p)) ||
+      "path must be a normalized Rust or TypeScript repo file"
+  )
+);
+const Label = NE.check(S.isPattern(/^[A-Za-z0-9][A-Za-z0-9_:./-]*$/u));
+const Identifier = NE.check(S.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u));
+const Reason = NE.check(
+  S.makeFilter((r: string) => Str.trim(r) !== "" || "reason must not be blank")
+);
+const Count = S.Int.check(S.isGreaterThanOrEqualTo(0));
+
+export const SeamGuarantee = St({
+  kind: Lit(["invariant", "step-property", "property", "theorem"]),
+  name: NE,
+});
+export type SeamGuarantee = typeof SeamGuarantee.Type;
+
+export const SeamEntrypoint = St({
+  file: SourceFile,
+  symbol: Identifier,
+  exercisedBy: S.NonEmptyArray(SourceFile),
+}).check(
+  S.makeFilter(
+    (e) =>
+      (kit.uniqueBy(e.exercisedBy, (f) => f) &&
+        !e.exercisedBy.includes(e.file)) ||
+      "exercisers must be unique files other than the entrypoint"
+  )
+);
+export type SeamEntrypoint = typeof SeamEntrypoint.Type;
+
+export const SeamControl = S.TaggedUnion({
+  mutation: {
+    id: Label,
+    targetFile: SourceFile,
+    find: S.NonEmptyString,
+    replace: S.String,
+    testFile: SourceFile,
+    expectedFailure: Reason,
+  },
+  reported: { id: Label, testFile: SourceFile },
+});
+export type SeamControl = typeof SeamControl.Type;
+
+export const SeamParityStream = St({
+  stream: Label,
+  minVectors: S.Int.check(S.isGreaterThanOrEqualTo(1)),
+  rustFile: SourceFile.check(S.isPattern(/\.rs$/u)),
+  tsFile: SourceFile.check(S.isPattern(/\.[cm]?tsx?$/u)),
+});
+export type SeamParityStream = typeof SeamParityStream.Type;
+
+const entrypointKey = (e: SeamEntrypoint) => `${e.file}#${e.symbol}`;
+const guaranteeKey = (g: SeamGuarantee) => `${g.kind}:${g.name}`;
+
+export const SeamManifestEntry = St({
+  id: Label,
+  guarantees: S.NonEmptyArray(SeamGuarantee),
+  entrypoints: S.NonEmptyArray(SeamEntrypoint),
+  controls: S.NonEmptyArray(SeamControl),
+  parity: A(SeamParityStream),
+  openObligations: A(St({ id: Label, reason: Reason })),
+}).check(
+  S.makeFilter(
+    (s) =>
+      (kit.uniqueBy(s.guarantees, guaranteeKey) &&
+        kit.uniqueBy(s.entrypoints, entrypointKey) &&
+        kit.uniqueBy(s.openObligations, (o) => o.id)) ||
+      "guarantees, entrypoints, and open obligations must be unique"
+  )
+);
+export type SeamManifestEntry = typeof SeamManifestEntry.Type;
+
+export const SeamManifest = St({
+  schemaVersion: L(SEAM_MANIFEST_RATCHET_SCHEMA_VERSION),
+  seams: S.NonEmptyArray(SeamManifestEntry),
+}).check(
+  S.makeFilter(
+    (m) =>
+      (kit.uniqueBy(m.seams, (s) => s.id) &&
+        kit.uniqueBy(
+          Arr.flatMap(m.seams, (s) => s.controls),
+          (c) => c.id
+        ) &&
+        kit.uniqueBy(
+          Arr.flatMap(m.seams, (s) => s.parity),
+          (p) => p.stream
+        )) ||
+      "seam, control, and parity stream ids must be unique in the manifest"
+  )
+);
+export type SeamManifest = typeof SeamManifest.Type;
+
+export const SeamRatchetItem = Lit([
+  "guarantee",
+  "entrypoint",
+  "exerciser",
+  "control",
+]);
+export type SeamRatchetItem = typeof SeamRatchetItem.Type;
+
+export const SeamReplacement = St({
+  seam: Label,
+  item: SeamRatchetItem,
+  from: NE,
+  to: NE,
+  reason: Reason,
+});
+export type SeamReplacement = typeof SeamReplacement.Type;
+
+export const SeamEvidence = St({
+  manifestDigest: H,
+  sourcesDigest: H,
+  guarantees: A(
+    St({
+      seam: Label,
+      ...SeamGuarantee.fields,
+      outcome: Lit(["proved", "refuted", "inconclusive"]),
+    })
+  ),
+  mutations: A(
+    St({
+      seam: Label,
+      id: Label,
+      outcome: Lit(["killed", "survived", "inconclusive"]),
+    })
+  ),
+  runs: A(St({ seam: Label, exitCode: S.Int, output: S.String })),
+  paired: A(
+    St({
+      seam: Label,
+      stream: Label,
+      cases: A(St({ caseId: NE, rust: Opt(S.Json), ts: Opt(S.Json) })),
+    })
+  ),
+});
+export type SeamEvidence = typeof SeamEvidence.Type;
+
+export const SeamRatchetAnchor = S.TaggedUnion({
+  baseManifest: { manifest: SeamManifest },
+  bootstrap: { reason: Reason },
+});
+export type SeamRatchetAnchor = typeof SeamRatchetAnchor.Type;
+
+export const SeamRatchetRequest = St({
+  schemaVersion: L(SEAM_MANIFEST_RATCHET_SCHEMA_VERSION),
+  manifest: SeamManifest,
+  anchor: SeamRatchetAnchor,
+  evidence: SeamEvidence,
+  replacements: Opt(A(SeamReplacement)),
+});
+export type SeamRatchetRequest = typeof SeamRatchetRequest.Type;
+
+export const SeamRatchetViolationCode = Lit([
+  "invalid-input",
+  "unresolved-source",
+  "stale-evidence",
+  "seam-dropped",
+  "item-dropped",
+  "parity-floor-weakened",
+  "stale-replacement",
+  "unwired-entrypoint",
+  "unwired-control",
+  "unwired-parity",
+  "unregistered-control",
+  "duplicate-control",
+  "missing-parity",
+  "guarantee-unproved",
+  "control-not-killed",
+  "parity-not-reported",
+  "parity-mismatch",
+  "parity-below-floor",
+  "failed-run",
+  "malformed-report",
+  "duplicate-evidence",
+  "undeclared-evidence",
+]);
+export type SeamRatchetViolationCode = typeof SeamRatchetViolationCode.Type;
+
+export const SeamRatchetFinding = St({
+  code: SeamRatchetViolationCode,
+  seam: NE,
+  target: NE,
+  message: NE,
+});
+export type SeamRatchetFinding = typeof SeamRatchetFinding.Type;
+
+export const SeamParityReport = St({
+  seam: NE,
+  stream: NE,
+  basis: Lit(["reported", "paired"]),
+  vectors: Count,
+  mismatches: Count,
+  minVectors: Count,
+  firstMismatch: Opt(NE),
+});
+export type SeamParityReport = typeof SeamParityReport.Type;
+
+const Totals = St({
+  seams: Count,
+  guarantees: Count,
+  entrypoints: Count,
+  controlsKilled: Count,
+  parityVectors: Count,
+});
+
+export const SeamRatchetVerdict = St({
+  schemaVersion: L(SEAM_MANIFEST_RATCHET_SCHEMA_VERSION),
+  accepted: S.Boolean,
+  anchor: Lit(["none", "bootstrap", "base-manifest"]),
+  manifestDigest: S.NullOr(H),
+  sourcesDigest: S.NullOr(H),
+  totals: Totals,
+  parity: A(SeamParityReport),
+  replaced: A(SeamReplacement),
+  violations: A(SeamRatchetFinding),
+  verdictDigest: H,
+}).check(
+  S.makeFilter((v) =>
+    v.accepted === (v.violations.length === 0)
+      ? undefined
+      : "accepted iff zero violations"
+  )
+);
+export type SeamRatchetVerdict = typeof SeamRatchetVerdict.Type;
+
+export interface SeamSource {
+  readonly path: string;
+  readonly content: string | null;
+}
+
+const manifestJson = S.encodeSync(SeamManifest);
+export const computeSeamManifestDigest = (manifest: SeamManifest): H =>
+  digestOf("seam-manifest/1", [canonicalJson(manifestJson(manifest))]);
+
+export const computeSeamSourcesDigest = (
+  sources: ReadonlyArray<SeamSource>
+): H =>
+  digestOf(
+    "seam-sources/1",
+    Arr.map(
+      kit.sortBy(sources, (s) => s.path),
+      (s) => [s.path, s.content === null ? null : sha256Digest(s.content)]
+    )
+  );
+
+export const seamControlKey = (control: SeamControl): string =>
+  `${control.id}@${digestOf("seam-control/1", [canonicalJson({ ...control })])}`;
+
+export const seamSourcePaths = (
+  manifest: SeamManifest
+): ReadonlyArray<string> =>
+  Arr.sort(
+    Arr.dedupe(
+      Arr.flatMap(manifest.seams, (s) => [
+        ...Arr.flatMap(s.entrypoints, (e) => [e.file, ...e.exercisedBy]),
+        ...Arr.flatMap(s.controls, (c) =>
+          c._tag === "mutation" ? [c.targetFile, c.testFile] : [c.testFile]
+        ),
+        ...Arr.flatMap(s.parity, (p) => [p.rustFile, p.tsFile]),
+      ])
+    ),
+    Order.String
+  );
+
+const EMPTY_TOTALS: typeof Totals.Type = {
+  seams: 0,
+  guarantees: 0,
+  entrypoints: 0,
+  controlsKilled: 0,
+  parityVectors: 0,
+};
+
+const buildVerdict = (
+  body: Omit<SeamRatchetVerdict, "schemaVersion" | "accepted" | "verdictDigest">
+): SeamRatchetVerdict => {
+  const violations = kit.sortBy(body.violations, (f) =>
+    canonicalJson([f.code, f.seam, f.target, f.message])
+  );
+  const sealed = {
+    schemaVersion: SEAM_MANIFEST_RATCHET_SCHEMA_VERSION,
+    accepted: violations.length === 0,
+    ...body,
+    violations,
+  };
+  return {
+    ...sealed,
+    verdictDigest: digestOf("seam-ratchet-verdict/1", [
+      canonicalJson({
+        ...sealed,
+        totals: { ...sealed.totals },
+        parity: Arr.map(sealed.parity, (p) => ({ ...p })),
+        replaced: Arr.map(sealed.replaced, (r) => ({ ...r })),
+        violations: Arr.map(violations, (f) => ({ ...f })),
+      }),
+    ]),
+  };
+};
+
+export const refuseSeamRatchet = (message: string): SeamRatchetVerdict =>
+  buildVerdict({
+    anchor: "none",
+    manifestDigest: null,
+    sourcesDigest: null,
+    totals: EMPTY_TOTALS,
+    parity: [],
+    replaced: [],
+    violations: [
+      { code: "invalid-input", seam: "<input>", target: "<input>", message },
+    ],
+  });
+
+export const decodeSeamManifestJson = (
+  raw: string
+): Result.Result<SeamManifest, string> => {
+  const parsed = parseStrictJson(raw);
+  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
+  return Result.mapError(
+    S.decodeUnknownResult(SeamManifest)(parsed.success, strict),
+    (e) => `Invalid seam manifest: ${e.message}`
+  );
+};
+
+export const decodeSeamRatchetRequestJson = (
+  raw: string
+): Result.Result<SeamRatchetRequest, string> => {
+  const parsed = parseStrictJson(raw);
+  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
+  return Result.mapError(
+    S.decodeUnknownResult(SeamRatchetRequest)(parsed.success, strict),
+    (e) => `Invalid seam-manifest gate input: ${e.message}`
+  );
+};
+
+interface ScannedSource {
+  readonly raw: string;
+  readonly text: string;
+  readonly code: string;
+}
+
+const blank = (s: string) => Str.replace(/[^\n]/gu, " ")(s);
+const LINE = /[^\n]*/uy;
+const RUST_CHAR = /'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/uy;
+const RUST_STRING = /b?"(?:[^"\\]|\\[\s\S])*"/uy;
+const RUST_RAW = /b?r(#*)"[\s\S]*?"\1(?!#)/uy;
+const TS_STRING = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/uy;
+const TS_REGEX = /\/(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/uy;
+const TS_TEMPLATE_TEXT = /(?:[^`\\$]|\\[\s\S]|\$(?!\{))*/uy;
+const REGEX_POSITION =
+  /(?:^|[=(,:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|void|do|else))\s*$/u;
+const WORD_END = /[A-Za-z0-9_]$/u;
+
+const matchAt = (re: RegExp, s: string, at: number): string | undefined => {
+  re.lastIndex = at;
+  return re.exec(s)?.[0];
+};
+
+const blockCommentEnd = (raw: string, at: number, nested: boolean): number => {
+  let depth = 0;
+  for (let i = at; i < raw.length; i += 1) {
+    const two = Str.slice(i, i + 2)(raw);
+    if (two === "/*" && (nested || depth === 0)) {
+      depth += 1;
+      i += 1;
+    } else if (two === "*/") {
+      depth -= 1;
+      i += 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+};
+
+const scanSource = (path: string, raw: string): ScannedSource | undefined => {
+  const rust = Str.endsWith(".rs")(path);
+  let text = "";
+  let code = "";
+  let tail = "";
+  let at = 0;
+  const templates: Array<number> = [];
+  let depth = 0;
+  const emit = (shown: string, executable: string) => {
+    text += shown;
+    code += executable;
+    tail = Str.slice(-40)(tail + Str.slice(-40)(executable));
+    at += shown.length;
+  };
+  const literal = (token: string) => emit(token, blank(token));
+  const template = (): boolean => {
+    literal(matchAt(TS_TEMPLATE_TEXT, raw, at) ?? "");
+    if (raw[at] === "`") {
+      literal("`");
+      return true;
+    }
+    if (raw[at] !== "$") return false;
+    literal("${");
+    templates.push(depth);
+    return true;
+  };
+  while (at < raw.length) {
+    const two = Str.slice(at, at + 2)(raw);
+    if (two === "//" || two === "/*") {
+      const end =
+        two === "//"
+          ? at + (matchAt(LINE, raw, at) ?? "").length
+          : blockCommentEnd(raw, at, rust);
+      if (end < 0) return undefined;
+      const comment = blank(Str.slice(at, end)(raw));
+      emit(comment, comment);
+      continue;
+    }
+    const ch = raw[at] ?? "";
+    let token: string | undefined;
+    if (rust) {
+      if (!WORD_END.test(tail))
+        token = matchAt(RUST_RAW, raw, at) ?? matchAt(RUST_STRING, raw, at);
+      token ??= matchAt(RUST_CHAR, raw, at);
+      if (token === undefined && ch === '"') return undefined;
+    } else if (ch === "`") {
+      literal("`");
+      if (!template()) return undefined;
+      continue;
+    } else if (ch === "}" && templates.at(-1) === depth) {
+      templates.pop();
+      literal("}");
+      if (!template()) return undefined;
+      continue;
+    } else if (ch === '"' || ch === "'") {
+      token = matchAt(TS_STRING, raw, at);
+      if (token === undefined) return undefined;
+    } else if (ch === "/" && REGEX_POSITION.test(tail))
+      token = matchAt(TS_REGEX, raw, at);
+    if (token !== undefined) {
+      literal(token);
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    emit(ch, ch);
+  }
+  return templates.length === 0 ? { raw, text, code } : undefined;
+};
+
+const TEST_PATH =
+  /(?:^|\/)(?:tests?|__tests__)\/|[._](?:test|spec)\.[a-z]+$|(?:^|\/)tests?\.rs$/u;
+const word = (symbol: string) => `(?<![A-Za-z0-9_$])${symbol}(?![A-Za-z0-9_$])`;
+
+const declaresSymbol = (
+  path: string,
+  source: ScannedSource,
+  symbol: string
+): boolean => {
+  const name = word(symbol);
+  const patterns = Str.endsWith(".rs")(path)
+    ? [
+        `\\bpub(?:\\s*\\([^)]*\\))?\\s+(?:(?:const|async|unsafe|extern)\\s+)*(?:fn|struct|enum|const|static|trait|type)\\s+${name}`,
+      ]
+    : [
+        `\\bexport\\s+(?:default\\s+)?(?:async\\s+)?(?:const|let|function\\s*\\*?|class|enum)\\s+${name}`,
+        `\\bexport\\s*\\{(?:[^}]*,)?\\s*(?:[A-Za-z0-9_$]+\\s+as\\s+)?${name}\\s*[,}]`,
+      ];
+  return Arr.some(patterns, (p) => new RegExp(p, "u").test(source.code));
+};
+
+const TS_LINKS =
+  /\b(?:import\b(?!\s*[(.])[^;{}()=\n]*(?:\{[^}]*\})?|export\s*(?:type\s*)?(?:\{[^}]*\}|\*))[^;{}()=\n]*/gu;
+const RUST_LINKS = /\b(?:pub(?:\s*\([^)]*\))?\s+)?use\s[^;]*;/gu;
+
+const usesSymbol = (
+  path: string,
+  source: ScannedSource,
+  symbol: string
+): boolean =>
+  new RegExp(word(symbol), "u").test(
+    Str.replace(
+      Str.endsWith(".rs")(path) ? RUST_LINKS : TS_LINKS,
+      " "
+    )(source.code)
+  );
+
+const CONTROL_MARKER = /proofseam-control ([^\s"'`{}]+) killed/gu;
+
+const mutationProblem = (
+  control: Extract<SeamControl, { readonly _tag: "mutation" }>,
+  target: ScannedSource,
+  test: ScannedSource
+): string | undefined => {
+  if (TEST_PATH.test(control.targetFile))
+    return `mutates ${control.targetFile}, which is not production code`;
+  const found = Str.indexOf(control.find)(target.raw);
+  if (found._tag === "None")
+    return `find text does not occur in ${control.targetFile}`;
+  const first = found.value;
+  if (Str.includes(control.find, first + 1)(target.raw))
+    return `find text is not unique in ${control.targetFile}`;
+  const mutated = scanSource(
+    control.targetFile,
+    Str.slice(0, first)(target.raw) +
+      control.replace +
+      Str.slice(first + control.find.length)(target.raw)
+  );
+  const visible = (s: string) => Str.replace(/\s+/gu, " ")(s);
+  if (mutated !== undefined && visible(mutated.text) === visible(target.text))
+    return `changes no code in ${control.targetFile}`;
+  if (!TEST_PATH.test(control.testFile))
+    return `test ${control.testFile} is not a test file`;
+  return Str.includes(control.expectedFailure)(test.text)
+    ? undefined
+    : `${control.testFile} does not contain the expected failure`;
+};
+
+type Push = (
+  code: SeamRatchetViolationCode,
+  seam: string,
+  target: string,
+  message: string
+) => void;
+
+const checkWiring = (
+  manifest: SeamManifest,
+  sources: ReadonlyMap<string, ScannedSource>,
+  push: Push
+): void => {
+  const registered = new Set<string>();
+  const edits = new Map<string, string>();
+  for (const seam of manifest.seams) {
+    for (const entry of seam.entrypoints) {
+      const key = entrypointKey(entry);
+      const unwired = (message: string) =>
+        push("unwired-entrypoint", seam.id, key, message);
+      const source = sources.get(entry.file);
+      if (TEST_PATH.test(entry.file))
+        unwired(`${entry.file} is not production code`);
+      else if (
+        source !== undefined &&
+        !declaresSymbol(entry.file, source, entry.symbol)
+      )
+        unwired(`${entry.file} does not export ${entry.symbol}`);
+      if (Arr.every(entry.exercisedBy, (path) => TEST_PATH.test(path)))
+        unwired("No production file exercises this entrypoint");
+      for (const path of entry.exercisedBy) {
+        const user = sources.get(path);
+        if (user !== undefined && !usesSymbol(path, user, entry.symbol))
+          unwired(`${path} does not use ${entry.symbol}`);
+      }
+    }
+    for (const control of seam.controls) {
+      const test = sources.get(control.testFile);
+      if (control._tag === "reported") {
+        registered.add(control.id);
+        if (
+          test !== undefined &&
+          !Str.includes(`proofseam-control ${control.id} killed`)(test.text)
+        )
+          push(
+            "unwired-control",
+            seam.id,
+            control.id,
+            `${control.testFile} never reports this control`
+          );
+        continue;
+      }
+      const target = sources.get(control.targetFile);
+      if (test !== undefined && target !== undefined) {
+        const problem = mutationProblem(control, target, test);
+        if (problem !== undefined)
+          push("unwired-control", seam.id, control.id, problem);
+      }
+      const edit = canonicalJson([
+        control.targetFile,
+        control.find,
+        control.replace,
+      ]);
+      const twin = edits.get(edit);
+      if (twin === undefined) edits.set(edit, control.id);
+      else
+        push(
+          "duplicate-control",
+          seam.id,
+          control.id,
+          `Control repeats the mutation of ${twin}`
+        );
+    }
+    for (const p of seam.parity)
+      for (const path of [p.rustFile, p.tsFile]) {
+        const source = sources.get(path);
+        if (
+          source !== undefined &&
+          !new RegExp(
+            `(?<![\\w:./-])${Str.replaceAll(".", "\\.")(p.stream)}(?![\\w:./-])`,
+            "u"
+          ).test(source.text)
+        )
+          push(
+            "unwired-parity",
+            seam.id,
+            p.stream,
+            `${path} never names this stream`
+          );
+      }
+    const languages = new Set(
+      Arr.map(seam.entrypoints, (e) => Str.endsWith(".rs")(e.file))
+    );
+    if (
+      languages.size === 2 &&
+      seam.parity.length === 0 &&
+      seam.openObligations.length === 0
+    )
+      push(
+        "missing-parity",
+        seam.id,
+        seam.id,
+        "Seam has Rust and TypeScript entrypoints but no parity stream or open obligation"
+      );
+  }
+  for (const [path, source] of sources)
+    for (const [, id = ""] of Str.matchAll(CONTROL_MARKER)(source.text))
+      if (!registered.has(id))
+        push(
+          "unregistered-control",
+          path,
+          id,
+          "Source reports a control that the manifest does not register"
+        );
+};
+
+const itemsOf = (
+  seam: SeamManifestEntry
+): Readonly<Record<SeamRatchetItem, ReadonlyArray<string>>> => ({
+  guarantee: Arr.map(seam.guarantees, guaranteeKey),
+  entrypoint: Arr.map(seam.entrypoints, entrypointKey),
+  exerciser: Arr.flatMap(seam.entrypoints, (e) =>
+    Arr.map(e.exercisedBy, (path) => `${entrypointKey(e)}<-${path}`)
+  ),
+  control: Arr.map(seam.controls, seamControlKey),
+});
+
+const checkRatchet = (
+  base: SeamManifest,
+  head: SeamManifest,
+  replacements: ReadonlyArray<SeamReplacement>,
+  push: Push
+): ReadonlyArray<SeamReplacement> => {
+  const heads = new Map(Arr.map(head.seams, (s) => [s.id, s] as const));
+  const streams = new Map(
+    Arr.flatMap(head.seams, (s) =>
+      Arr.map(s.parity, (p) => [`${s.id} ${p.stream}`, p] as const)
+    )
+  );
+  const used = new Set<SeamReplacement>();
+  const spent = new Set<string>();
+  for (const was of base.seams) {
+    const now = heads.get(was.id);
+    if (now === undefined) {
+      push(
+        "seam-dropped",
+        was.id,
+        was.id,
+        "Seam of the base manifest is missing"
+      );
+      continue;
+    }
+    const [before, after] = [itemsOf(was), itemsOf(now)];
+    for (const item of SeamRatchetItem.literals) {
+      const had = new Set(before[item]);
+      const has = new Set(after[item]);
+      for (const key of had) {
+        if (has.has(key)) continue;
+        const swap = Arr.findFirst(
+          replacements,
+          (r) =>
+            r.seam === was.id &&
+            r.item === item &&
+            r.from === key &&
+            has.has(r.to) &&
+            !had.has(r.to) &&
+            !spent.has(canonicalJson([was.id, item, r.to]))
+        );
+        if (swap._tag === "Some") {
+          used.add(swap.value);
+          spent.add(canonicalJson([was.id, item, swap.value.to]));
+        } else
+          push(
+            "item-dropped",
+            was.id,
+            key,
+            `Base ${item} was removed or changed without a one-to-one replacement`
+          );
+      }
+    }
+    for (const p of was.parity) {
+      const kept = streams.get(`${was.id} ${p.stream}`);
+      if (kept === undefined || kept.minVectors < p.minVectors)
+        push(
+          "parity-floor-weakened",
+          was.id,
+          p.stream,
+          kept === undefined
+            ? "Parity stream of the base manifest is missing"
+            : `Vector floor fell from ${String(p.minVectors)} to ${String(kept.minVectors)}`
+        );
+    }
+  }
+  return Arr.filter(replacements, (r) => used.has(r));
+};
+
+const checkGuarantees = (
+  { manifest, evidence }: SeamRatchetRequest,
+  push: Push
+): void => {
+  const declared = new Set(
+    Arr.flatMap(manifest.seams, (s) =>
+      Arr.map(s.guarantees, (g) => canonicalJson([s.id, guaranteeKey(g)]))
+    )
+  );
+  const seen = new Map<string, string>();
+  for (const g of evidence.guarantees) {
+    const key = canonicalJson([g.seam, guaranteeKey(g)]);
+    if (!declared.has(key))
+      push(
+        "undeclared-evidence",
+        g.seam,
+        guaranteeKey(g),
+        "Evidence names a guarantee that the manifest does not declare"
+      );
+    else if (seen.has(key))
+      push(
+        "duplicate-evidence",
+        g.seam,
+        guaranteeKey(g),
+        "Guarantee has more than one outcome"
+      );
+    seen.set(key, g.outcome);
+  }
+  for (const seam of manifest.seams)
+    for (const g of seam.guarantees) {
+      const outcome = seen.get(canonicalJson([seam.id, guaranteeKey(g)]));
+      if (outcome !== "proved")
+        push(
+          "guarantee-unproved",
+          seam.id,
+          guaranteeKey(g),
+          `Guarantee outcome is ${outcome ?? "missing"}`
+        );
+    }
+};
+
+const LINE_CONTROL = /(?:^|\s)proofseam-control (\S+) killed\s*$/u;
+const LINE_PARITY =
+  /(?:^|\s)proofseam-parity (\S+) (\d{1,15}) vectors (\d{1,15}) mismatches\s*$/u;
+
+const checkExecution = (
+  { manifest, evidence }: SeamRatchetRequest,
+  push: Push
+): {
+  readonly killed: number;
+  readonly parity: ReadonlyArray<SeamParityReport>;
+} => {
+  const controls = new Map<string, SeamControl["_tag"]>();
+  const streams = new Map<string, SeamParityStream>();
+  for (const s of manifest.seams) {
+    for (const c of s.controls) controls.set(`${s.id} ${c.id}`, c._tag);
+    for (const p of s.parity) streams.set(`${s.id} ${p.stream}`, p);
+  }
+  const outcomes = new Map<string, string>();
+  const record = (
+    seam: string,
+    id: string,
+    kind: SeamControl["_tag"],
+    outcome: string
+  ) => {
+    const key = `${seam} ${id}`;
+    if (controls.get(key) !== kind)
+      push(
+        "undeclared-evidence",
+        seam,
+        id,
+        `Seam declares no ${kind} control with this id`
+      );
+    else if (outcomes.has(key))
+      push("duplicate-evidence", seam, id, "Control has more than one outcome");
+    else outcomes.set(key, outcome);
+  };
+  const reports = new Map<string, SeamParityReport>();
+  const report = (
+    seam: string,
+    stream: string,
+    body: Pick<
+      SeamParityReport,
+      "basis" | "vectors" | "mismatches" | "firstMismatch"
+    >
+  ) => {
+    const key = `${seam} ${stream}`;
+    const declared = streams.get(key);
+    if (declared === undefined)
+      push(
+        "undeclared-evidence",
+        seam,
+        stream,
+        "Seam declares no parity stream with this name"
+      );
+    else if (reports.has(key))
+      push(
+        "duplicate-evidence",
+        seam,
+        stream,
+        "Parity stream was reported more than once"
+      );
+    else
+      reports.set(key, {
+        seam,
+        stream,
+        minVectors: declared.minVectors,
+        ...body,
+      });
+  };
+
+  for (const m of evidence.mutations)
+    record(m.seam, m.id, "mutation", m.outcome);
+  for (const [index, run] of evidence.runs.entries()) {
+    if (run.exitCode !== 0) {
+      push(
+        "failed-run",
+        run.seam,
+        `runs[${String(index)}]`,
+        `Test run exited ${String(run.exitCode)}, so its reports do not count`
+      );
+      continue;
+    }
+    for (const line of Str.split(/\r?\n/u)(run.output)) {
+      const control = LINE_CONTROL.exec(line);
+      const parity = LINE_PARITY.exec(line);
+      if (control?.[1] !== undefined)
+        record(run.seam, control[1], "reported", "killed");
+      else if (parity?.[1] !== undefined)
+        report(run.seam, parity[1], {
+          basis: "reported",
+          vectors: Number(parity[2]),
+          mismatches: Number(parity[3]),
+        });
+      else if (/proofseam-(?:control|parity)\b/u.test(line))
+        push(
+          "malformed-report",
+          run.seam,
+          `runs[${String(index)}]`,
+          `Unreadable report line: ${canonicalJson(line)}`
+        );
+    }
+  }
+  for (const { seam, stream, cases } of evidence.paired) {
+    if (!kit.uniqueBy(cases, (c) => c.caseId))
+      push(
+        "duplicate-evidence",
+        seam,
+        stream,
+        "Parity case ids must be unique in a stream"
+      );
+    const wrong = Arr.filter(
+      cases,
+      (c) =>
+        c.rust === undefined ||
+        c.ts === undefined ||
+        encodeSeamValue(c.rust) !== encodeSeamValue(c.ts)
+    );
+    report(seam, stream, {
+      basis: "paired",
+      vectors: cases.length,
+      mismatches: wrong.length,
+      ...(wrong[0] === undefined ? {} : { firstMismatch: wrong[0].caseId }),
+    });
+  }
+
+  let killed = 0;
+  for (const seam of manifest.seams) {
+    for (const { id } of seam.controls) {
+      const outcome = outcomes.get(`${seam.id} ${id}`);
+      if (outcome === "killed") killed += 1;
+      else
+        push(
+          "control-not-killed",
+          seam.id,
+          id,
+          `Control outcome is ${outcome ?? "missing"}`
+        );
+    }
+    for (const { stream, minVectors } of seam.parity) {
+      const got = reports.get(`${seam.id} ${stream}`);
+      if (got === undefined) {
+        push(
+          "parity-not-reported",
+          seam.id,
+          stream,
+          "No run or paired vectors cover this stream"
+        );
+        continue;
+      }
+      if (got.mismatches > 0)
+        push(
+          "parity-mismatch",
+          seam.id,
+          stream,
+          `${String(got.mismatches)} of ${String(got.vectors)} vectors differ${got.firstMismatch === undefined ? "" : `, first ${got.firstMismatch}`}`
+        );
+      if (got.vectors < minVectors)
+        push(
+          "parity-below-floor",
+          seam.id,
+          stream,
+          `${String(got.vectors)} vectors are below the floor of ${String(minVectors)}`
+        );
+    }
+  }
+  return {
+    killed,
+    parity: kit.sortBy([...reports.values()], (r) => `${r.seam} ${r.stream}`),
+  };
+};
+
+export const evaluateSeamRatchet = (input: {
+  readonly request: SeamRatchetRequest;
+  readonly sources: ReadonlyArray<SeamSource>;
+}): SeamRatchetVerdict => {
+  const decoded = S.decodeResult(SeamRatchetRequest)(input.request, strict);
+  if (Result.isFailure(decoded))
+    return refuseSeamRatchet(decoded.failure.message);
+  const request = decoded.success;
+  const { manifest, anchor, evidence } = request;
+  if (!kit.uniqueBy(input.sources, (s) => s.path))
+    return refuseSeamRatchet("Source paths must be unique");
+
+  const violations: Array<SeamRatchetFinding> = [];
+  const push: Push = (code, seam, target, message) => {
+    violations.push({ code, seam, target, message });
+  };
+  const contents = new Map(Arr.map(input.sources, (s) => [s.path, s.content]));
+  const paths = seamSourcePaths(manifest);
+  const sources = new Map<string, ScannedSource>();
+  for (const path of paths) {
+    const content = contents.get(path) ?? null;
+    const scanned = content === null ? undefined : scanSource(path, content);
+    if (scanned === undefined)
+      push(
+        "unresolved-source",
+        path,
+        path,
+        content === null ? "Source is missing" : "Source could not be read"
+      );
+    else sources.set(path, scanned);
+  }
+  checkWiring(manifest, sources, push);
+
+  const manifestDigest = computeSeamManifestDigest(manifest);
+  const sourcesDigest = computeSeamSourcesDigest(
+    Arr.map(paths, (path) => ({ path, content: contents.get(path) ?? null }))
+  );
+  for (const [target, was, now] of [
+    ["manifest", evidence.manifestDigest, manifestDigest],
+    ["sources", evidence.sourcesDigest, sourcesDigest],
+  ] as const)
+    if (was !== now)
+      push(
+        "stale-evidence",
+        "<evidence>",
+        target,
+        `Evidence was recorded for ${target} ${was}, not ${now}`
+      );
+
+  const replacements = request.replacements ?? [];
+  const replaced =
+    anchor._tag === "baseManifest"
+      ? checkRatchet(anchor.manifest, manifest, replacements, push)
+      : [];
+  for (const r of replacements)
+    if (!replaced.includes(r))
+      push(
+        "stale-replacement",
+        r.seam,
+        r.from,
+        "Replacement matches no dropped base item with an unused new counterpart"
+      );
+  checkGuarantees(request, push);
+  const { killed, parity } = checkExecution(request, push);
+  const sum = (count: (s: SeamManifestEntry) => number) =>
+    Arr.reduce(manifest.seams, 0, (n, s) => n + count(s));
+  return buildVerdict({
+    anchor: anchor._tag === "baseManifest" ? "base-manifest" : "bootstrap",
+    manifestDigest,
+    sourcesDigest,
+    totals: {
+      seams: manifest.seams.length,
+      guarantees: sum((s) => s.guarantees.length),
+      entrypoints: sum((s) => s.entrypoints.length),
+      controlsKilled: killed,
+      parityVectors: Arr.reduce(parity, 0, (n, p) => n + p.vectors),
+    },
+    parity,
+    replaced,
+    violations,
+  });
+};

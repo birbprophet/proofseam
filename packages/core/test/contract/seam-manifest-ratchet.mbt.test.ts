@@ -1,0 +1,920 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as C from "@proofseam/core/contract";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Order from "effect/Order";
+import * as Rec from "effect/Record";
+import * as Result from "effect/Result";
+import * as S from "effect/Schema";
+import * as Str from "effect/String";
+
+import { checkTapeRuns, type Tape } from "../tape-replay.ts";
+
+type Code = C.SeamRatchetViolationCode;
+type Seam = C.SeamManifestEntry;
+type Evidence = Omit<C.SeamEvidence, "manifestDigest" | "sourcesDigest">;
+interface World {
+  readonly seams: ReadonlyArray<Seam>;
+  readonly base: ReadonlyArray<Seam>;
+  readonly files: Readonly<Record<string, string>>;
+  readonly evidence: Evidence;
+  readonly replacements: ReadonlyArray<C.SeamReplacement>;
+}
+
+const nonEmpty = <T>(xs: ReadonlyArray<T>) => {
+  if (!Arr.isReadonlyArrayNonEmpty(xs)) throw new TypeError("empty group");
+  return xs;
+};
+const manifestOf = (seams: ReadonlyArray<Seam>): C.SeamManifest => ({
+  schemaVersion: C.SEAM_MANIFEST_RATCHET_SCHEMA_VERSION,
+  seams: nonEmpty(seams),
+});
+
+const makeSeam = (id: string, minVectors: number): Seam => ({
+  id,
+  guarantees: [
+    { kind: "theorem", name: `${id}.capped` },
+    { kind: "invariant", name: `${id}.solvent` },
+  ],
+  entrypoints: [
+    {
+      file: `src/${id}.ts`,
+      symbol: "reserve",
+      exercisedBy: [`src/${id}-app.ts`, `test/${id}.test.ts`],
+    },
+    {
+      file: `rust/src/${id}.rs`,
+      symbol: "reserve",
+      exercisedBy: [`rust/src/${id}_app.rs`],
+    },
+  ],
+  controls: [
+    {
+      _tag: "mutation",
+      id: `${id}-uncapped`,
+      targetFile: `src/${id}.ts`,
+      find: "Math.min(n, 10)",
+      replace: "n",
+      testFile: `test/${id}.test.ts`,
+      expectedFailure: "caps every reservation",
+    },
+    {
+      _tag: "reported",
+      id: `${id}-oracle`,
+      testFile: `rust/tests/${id}.rs`,
+    },
+  ],
+  parity: [
+    {
+      stream: `${id}-reserve`,
+      minVectors,
+      rustFile: `rust/tests/${id}.rs`,
+      tsFile: `test/${id}.test.ts`,
+    },
+    {
+      stream: `${id}-release`,
+      minVectors: 1,
+      rustFile: `rust/tests/${id}.rs`,
+      tsFile: `test/${id}.test.ts`,
+    },
+  ],
+  openObligations: [],
+});
+const filesOf = (id: string): Readonly<Record<string, string>> => ({
+  [`src/${id}.ts`]: "export const reserve = (n: number) => Math.min(n, 10);\n",
+  [`src/${id}-app.ts`]: `import { reserve } from "./${id}.ts";\nexport const run = () => reserve(3);\n`,
+  [`test/${id}.test.ts`]: `import { reserve } from "../src/${id}.ts";\nit("caps every reservation", () => reserve(11));\nconst streams = ["${id}-reserve", "${id}-release"];\n`,
+  [`rust/src/${id}.rs`]: "pub fn reserve(n: u64) -> u64 { n.min(10) }\n",
+  [`rust/src/${id}_app.rs`]: `use crate::${id}::reserve;\npub fn run() -> u64 { reserve(3) }\n`,
+  [`rust/tests/${id}.rs`]: `fn main() { println!("proofseam-parity ${id}-reserve {} vectors {} mismatches", 1, 0); let s = "${id}-release"; println!("proofseam-control ${id}-oracle killed"); }\n`,
+});
+const evidenceFor = (
+  seams: ReadonlyArray<Seam>,
+  vectors: number
+): Evidence => ({
+  guarantees: Arr.flatMap(seams, (s) =>
+    Arr.map(s.guarantees, (g) => ({
+      seam: s.id,
+      ...g,
+      outcome: "proved" as const,
+    }))
+  ),
+  mutations: Arr.map(seams, (s) => ({
+    seam: s.id,
+    id: `${s.id}-uncapped`,
+    outcome: "killed" as const,
+  })),
+  runs: Arr.map(seams, (s) => ({
+    seam: s.id,
+    exitCode: 0,
+    output: `running 1 test\ntest parity ... proofseam-parity ${s.id}-reserve ${String(vectors)} vectors 0 mismatches\nproofseam-control ${s.id}-oracle killed\ntest result: ok\n`,
+  })),
+  paired: Arr.map(seams, (s) => ({
+    seam: s.id,
+    stream: `${s.id}-release`,
+    cases: [
+      { caseId: "zero", rust: { out: 0 }, ts: { out: 0 } },
+      { caseId: "one", rust: { out: 1, ok: true }, ts: { ok: true, out: 1 } },
+    ],
+  })),
+});
+const genWorld = (t: Tape): World => {
+  const floor = t.int(1, 900);
+  const seams = Arr.makeBy(t.int(2, 3), (i) =>
+    makeSeam(`pool${String(i)}`, floor)
+  );
+  return {
+    seams,
+    base: seams,
+    files: Rec.fromEntries(
+      Arr.flatMap(seams, (s) => Rec.toEntries(filesOf(s.id)))
+    ),
+    evidence: evidenceFor(seams, floor + t.int(0, 50)),
+    replacements: [],
+  };
+};
+const sourcesOf = (w: World): ReadonlyArray<C.SeamSource> =>
+  Arr.map(C.seamSourcePaths(manifestOf(w.seams)), (path) => ({
+    path,
+    content: w.files[path] ?? null,
+  }));
+const requestOf = (w: World): C.SeamRatchetRequest => ({
+  schemaVersion: C.SEAM_MANIFEST_RATCHET_SCHEMA_VERSION,
+  manifest: manifestOf(w.seams),
+  anchor: { _tag: "baseManifest", manifest: manifestOf(w.base) },
+  evidence: {
+    ...w.evidence,
+    manifestDigest: C.computeSeamManifestDigest(manifestOf(w.seams)),
+    sourcesDigest: C.computeSeamSourcesDigest(sourcesOf(w)),
+  },
+  replacements: w.replacements,
+});
+const judge = (
+  request: C.SeamRatchetRequest,
+  sources: ReadonlyArray<C.SeamSource>
+) => {
+  const v = C.evaluateSeamRatchet({ request, sources });
+  assert.isTrue(S.is(C.SeamRatchetVerdict)(v));
+  assert.strictEqual(v.accepted, v.violations.length === 0);
+  return v;
+};
+const codesOf = (v: C.SeamRatchetVerdict) =>
+  Arr.sort(Arr.dedupe(Arr.map(v.violations, (x) => x.code)), Order.String);
+
+const editSeam = (w: World, id: string, edit: (s: Seam) => Seam): World => ({
+  ...w,
+  seams: Arr.map(w.seams, (s) => (s.id === id ? edit(s) : s)),
+});
+const editFile = (
+  w: World,
+  path: string,
+  edit: (text: string) => string
+): World => ({
+  ...w,
+  files: { ...w.files, [path]: edit(w.files[path] ?? "") },
+});
+const editEvidence = (w: World, edit: Partial<Evidence>): World => ({
+  ...w,
+  evidence: { ...w.evidence, ...edit },
+});
+const editMutation = (
+  w: World,
+  id: string,
+  edit: Partial<Extract<C.SeamControl, { readonly _tag: "mutation" }>>
+): World => {
+  const change = (s: Seam): Seam => ({
+    ...s,
+    controls: Arr.map(s.controls, (c) =>
+      c._tag === "mutation" ? { ...c, ...edit } : c
+    ),
+  });
+  const next = editSeam(w, id, change);
+  return { ...next, base: next.seams };
+};
+const editRun = (w: World, id: string, edit: (out: string) => string): World =>
+  editEvidence(w, {
+    runs: Arr.map(w.evidence.runs, (r) =>
+      r.seam === id ? { ...r, output: edit(r.output) } : r
+    ),
+  });
+const swap = (from: string, to: string) => Str.replaceAll(from, to);
+const renamed = (w: World, id: string): World =>
+  editEvidence(
+    editSeam(w, id, (s) => ({
+      ...s,
+      guarantees: [
+        { kind: "theorem", name: `${id}.bounded` },
+        { kind: "invariant", name: `${id}.solvent` },
+      ],
+    })),
+    {
+      guarantees: Arr.map(w.evidence.guarantees, (g) =>
+        g.name === `${id}.capped` ? { ...g, name: `${id}.bounded` } : g
+      ),
+    }
+  );
+const replacing = (id: string): C.SeamReplacement => ({
+  seam: id,
+  item: "guarantee",
+  from: `theorem:${id}.capped`,
+  to: `theorem:${id}.bounded`,
+  reason: "renamed",
+});
+
+type Fault = (w: World, id: string) => World;
+const FAULTS = {
+  intact: [(w) => w, []],
+  raisedFloor: [
+    (w, id) => ({
+      ...w,
+      base: Arr.map(w.base, (s) =>
+        s.id === id
+          ? {
+              ...s,
+              parity: Arr.map(s.parity, (p) => ({ ...p, minVectors: 1 })),
+            }
+          : s
+      ),
+    }),
+    [],
+  ],
+  newSeam: [
+    (w, id) => ({ ...w, base: Arr.filter(w.base, (s) => s.id !== id) }),
+    [],
+  ],
+  droppedSeam: [
+    (w, id) => {
+      const seams = Arr.filter(w.seams, (s) => s.id !== id);
+      return { ...w, seams, evidence: evidenceFor(seams, 1_000) };
+    },
+    ["seam-dropped"],
+  ],
+  droppedGuarantee: [
+    (w, id) =>
+      editEvidence(
+        editSeam(w, id, (s) => ({
+          ...s,
+          guarantees: nonEmpty(s.guarantees.slice(1)),
+        })),
+        {
+          guarantees: Arr.filter(
+            w.evidence.guarantees,
+            (g) => g.name !== `${id}.capped`
+          ),
+        }
+      ),
+    ["item-dropped"],
+  ],
+  renamedGuarantee: [renamed, ["item-dropped"]],
+  replacedGuarantee: [
+    (w, id) => ({ ...renamed(w, id), replacements: [replacing(id)] }),
+    [],
+  ],
+  replacementReused: [
+    (w, id) => {
+      const next = renamed(w, id);
+      const extra = { kind: "property" as const, name: `${id}.live` };
+      return {
+        ...next,
+        base: Arr.map(w.base, (s) =>
+          s.id === id ? { ...s, guarantees: [...s.guarantees, extra] } : s
+        ),
+        replacements: [
+          replacing(id),
+          { ...replacing(id), from: `property:${id}.live` },
+        ],
+      };
+    },
+    ["item-dropped", "stale-replacement"],
+  ],
+  replacementToExisting: [
+    (w, id) => ({
+      ...renamed(w, id),
+      replacements: [{ ...replacing(id), to: `invariant:${id}.solvent` }],
+    }),
+    ["item-dropped", "stale-replacement"],
+  ],
+  replacementToMissing: [
+    (w, id) => ({
+      ...renamed(w, id),
+      replacements: [{ ...replacing(id), to: `theorem:${id}.absent` }],
+    }),
+    ["item-dropped", "stale-replacement"],
+  ],
+  replacementOfOtherItem: [
+    (w, id) => ({
+      ...renamed(w, id),
+      replacements: [{ ...replacing(id), item: "control" }],
+    }),
+    ["item-dropped", "stale-replacement"],
+  ],
+  idleReplacement: [
+    (w, id) => ({ ...w, replacements: [replacing(id)] }),
+    ["stale-replacement"],
+  ],
+  droppedExerciser: [
+    (w, id) =>
+      editSeam(w, id, (s) => ({
+        ...s,
+        entrypoints: nonEmpty(
+          Arr.map(s.entrypoints, (e) => ({
+            ...e,
+            exercisedBy: nonEmpty(e.exercisedBy.slice(0, 1)),
+          }))
+        ),
+      })),
+    ["item-dropped"],
+  ],
+  droppedEntrypoint: [
+    (w, id) =>
+      editSeam(w, id, (s) => ({
+        ...s,
+        entrypoints: nonEmpty(s.entrypoints.slice(0, 1)),
+      })),
+    ["item-dropped"],
+  ],
+  softenedControl: [
+    (w, id) => ({
+      ...editMutation(w, id, { replace: "0" }),
+      base: w.base,
+    }),
+    ["item-dropped"],
+  ],
+  droppedControl: [
+    (w, id) =>
+      editEvidence(
+        editSeam(w, id, (s) => ({
+          ...s,
+          controls: nonEmpty(s.controls.slice(1)),
+        })),
+        {
+          mutations: Arr.filter(w.evidence.mutations, (m) => m.seam !== id),
+        }
+      ),
+    ["item-dropped"],
+  ],
+  loweredFloor: [
+    (w, id) => ({
+      ...w,
+      base: Arr.map(w.base, (s) =>
+        s.id === id
+          ? {
+              ...s,
+              parity: Arr.map(s.parity, (p) => ({
+                ...p,
+                minVectors: p.minVectors + 1,
+              })),
+            }
+          : s
+      ),
+    }),
+    ["parity-floor-weakened"],
+  ],
+  parityTradedForObligation: [
+    (w, id) =>
+      editEvidence(
+        editRun(
+          editSeam(w, id, (s) => ({
+            ...s,
+            parity: [],
+            openObligations: [{ id: "later", reason: "todo" }],
+          })),
+          id,
+          swap("proofseam-parity", "parity")
+        ),
+        { paired: Arr.filter(w.evidence.paired, (p) => p.seam !== id) }
+      ),
+    ["parity-floor-weakened"],
+  ],
+  missingParity: [
+    (w, id) => {
+      const next = editEvidence(
+        editRun(
+          editSeam(w, id, (s) => ({ ...s, parity: [] })),
+          id,
+          swap("proofseam-parity", "parity")
+        ),
+        { paired: Arr.filter(w.evidence.paired, (p) => p.seam !== id) }
+      );
+      return { ...next, base: next.seams };
+    },
+    ["missing-parity"],
+  ],
+  missingSource: [
+    (w, id) => ({ ...w, files: Rec.remove(w.files, `src/${id}-app.ts`) }),
+    ["unresolved-source"],
+  ],
+  unexported: [
+    (w, id) => editFile(w, `src/${id}.ts`, swap("export const", "const")),
+    ["unwired-entrypoint"],
+  ],
+  privateRust: [
+    (w, id) => editFile(w, `rust/src/${id}.rs`, swap("pub fn", "fn")),
+    ["unwired-entrypoint"],
+  ],
+  testOnlyCaller: [
+    (w, id) => {
+      const next = editSeam(w, id, (seam) => ({
+        ...seam,
+        entrypoints: nonEmpty(
+          Arr.map(seam.entrypoints, (e) =>
+            Str.endsWith(".rs")(e.file)
+              ? e
+              : { ...e, exercisedBy: nonEmpty([`test/${id}.test.ts`]) }
+          )
+        ),
+      }));
+      return { ...next, base: next.seams };
+    },
+    ["unwired-entrypoint"],
+  ],
+  unusedEntrypoint: [
+    (w, id) => editFile(w, `src/${id}-app.ts`, swap("reserve(3)", "3")),
+    ["unwired-entrypoint"],
+  ],
+  testOnlyEntrypoint: [
+    (w, id) => {
+      const next = editSeam(w, id, (s) => ({
+        ...s,
+        entrypoints: nonEmpty(
+          Arr.map(s.entrypoints, (e) =>
+            Str.endsWith(".rs")(e.file)
+              ? e
+              : { ...e, file: `test/${id}/pool.ts` }
+          )
+        ),
+      }));
+      return {
+        ...editFile(
+          next,
+          `test/${id}/pool.ts`,
+          () => w.files[`src/${id}.ts`] ?? ""
+        ),
+        base: next.seams,
+      };
+    },
+    ["unwired-entrypoint"],
+  ],
+  findMissing: [
+    (w, id) => editMutation(w, id, { find: "Math.max(n, 10)" }),
+    ["unwired-control"],
+  ],
+  findRepeated: [
+    (w, id) =>
+      editFile(
+        w,
+        `src/${id}.ts`,
+        (s) => `${s}const again = (n: number) => Math.min(n, 10);\n`
+      ),
+    ["unwired-control"],
+  ],
+  commentOnlyMutation: [
+    (w, id) =>
+      editFile(
+        editMutation(w, id, { find: "at most ten", replace: "anything" }),
+        `src/${id}.ts`,
+        (s) => `${s}// at most ten\n`
+      ),
+    ["unwired-control"],
+  ],
+  noOpMutation: [
+    (w, id) => editMutation(w, id, { replace: "Math.min(n, 10)" }),
+    ["unwired-control"],
+  ],
+  mutatesTest: [
+    (w, id) =>
+      editMutation(w, id, {
+        targetFile: `test/${id}.test.ts`,
+        find: "reserve(11)",
+      }),
+    ["unwired-control"],
+  ],
+  untestedMutation: [
+    (w, id) =>
+      editFile(
+        editMutation(w, id, { testFile: `src/${id}-app.ts` }),
+        `src/${id}-app.ts`,
+        (text) => `${text}export const label = "caps every reservation";\n`
+      ),
+    ["unwired-control"],
+  ],
+  commentedFailure: [
+    (w, id) =>
+      editFile(
+        w,
+        `test/${id}.test.ts`,
+        (s) =>
+          `${swap("caps every reservation", "works")(s)}// caps every reservation\n`
+      ),
+    ["unwired-control"],
+  ],
+  silentControl: [
+    (w, id) =>
+      editFile(
+        w,
+        `rust/tests/${id}.rs`,
+        (s) =>
+          `${swap(`proofseam-control ${id}-oracle killed`, "done")(s)}// proofseam-control ${id}-oracle killed\n`
+      ),
+    ["unwired-control"],
+  ],
+  unregisteredControl: [
+    (w, id) =>
+      editFile(
+        w,
+        `rust/tests/${id}.rs`,
+        (s) => `${s}fn x() { println!("proofseam-control ghost killed"); }\n`
+      ),
+    ["unregistered-control"],
+  ],
+  duplicateControl: [
+    (w, id) => {
+      const next = editSeam(w, id, (s) => ({
+        ...s,
+        controls: [
+          ...s.controls,
+          ...Arr.flatMap(s.controls, (c) =>
+            c._tag === "mutation" ? [{ ...c, id: `${id}-twin` }] : []
+          ),
+        ],
+      }));
+      return editEvidence(next, {
+        mutations: [
+          ...w.evidence.mutations,
+          { seam: id, id: `${id}-twin`, outcome: "killed" },
+        ],
+      });
+    },
+    ["duplicate-control"],
+  ],
+  unnamedStream: [
+    (w, id) =>
+      editFile(
+        w,
+        `test/${id}.test.ts`,
+        swap(`"${id}-release"`, `"${id}-release-2"`)
+      ),
+    ["unwired-parity"],
+  ],
+  unprovedGuarantee: [
+    (w, id) =>
+      editEvidence(w, {
+        guarantees: Arr.map(w.evidence.guarantees, (g) =>
+          g.name === `${id}.capped`
+            ? { ...g, outcome: "inconclusive" as const }
+            : g
+        ),
+      }),
+    ["guarantee-unproved"],
+  ],
+  missingGuarantee: [
+    (w, id) =>
+      editEvidence(w, {
+        guarantees: Arr.filter(w.evidence.guarantees, (g) => g.seam !== id),
+      }),
+    ["guarantee-unproved"],
+  ],
+  repeatedGuarantee: [
+    (w, id) =>
+      editEvidence(w, {
+        guarantees: [
+          {
+            seam: id,
+            kind: "theorem",
+            name: `${id}.capped`,
+            outcome: "refuted",
+          },
+          ...w.evidence.guarantees,
+        ],
+      }),
+    ["duplicate-evidence"],
+  ],
+  foreignGuarantee: [
+    (w, id) =>
+      editEvidence(w, {
+        guarantees: [
+          ...w.evidence.guarantees,
+          { seam: id, kind: "theorem", name: "Ghost", outcome: "proved" },
+        ],
+      }),
+    ["undeclared-evidence"],
+  ],
+  survivedControl: [
+    (w, id) =>
+      editEvidence(w, {
+        mutations: Arr.map(w.evidence.mutations, (m) =>
+          m.seam === id ? { ...m, outcome: "survived" as const } : m
+        ),
+      }),
+    ["control-not-killed"],
+  ],
+  repeatedMutation: [
+    (w, id) =>
+      editEvidence(w, {
+        mutations: [
+          ...w.evidence.mutations,
+          { seam: id, id: `${id}-uncapped`, outcome: "survived" },
+        ],
+      }),
+    ["duplicate-evidence"],
+  ],
+  mutationClaimedByLog: [
+    (w, id) =>
+      editRun(
+        editEvidence(w, {
+          mutations: Arr.filter(w.evidence.mutations, (m) => m.seam !== id),
+        }),
+        id,
+        (out) => `${out}proofseam-control ${id}-uncapped killed\n`
+      ),
+    ["control-not-killed", "undeclared-evidence"],
+  ],
+  failedRun: [
+    (w, id) =>
+      editEvidence(w, {
+        runs: Arr.map(w.evidence.runs, (r) =>
+          r.seam === id ? { ...r, exitCode: 101 } : r
+        ),
+      }),
+    ["control-not-killed", "failed-run", "parity-not-reported"],
+  ],
+  malformedLine: [
+    (w, id) =>
+      editRun(
+        w,
+        id,
+        (out) => `${out}proofseam-parity ${id}-reserve many vectors\n`
+      ),
+    ["malformed-report"],
+  ],
+  repeatedStream: [
+    (w, id) =>
+      editRun(
+        w,
+        id,
+        (out) =>
+          `proofseam-parity ${id}-reserve 9999 vectors 3 mismatches\n${out}`
+      ),
+    ["duplicate-evidence", "parity-mismatch"],
+  ],
+  foreignStream: [
+    (w, id) =>
+      editRun(
+        w,
+        id,
+        (out) => `${out}proofseam-parity ghost 5 vectors 0 mismatches\n`
+      ),
+    ["undeclared-evidence"],
+  ],
+  reportedMismatch: [
+    (w, id) => editRun(w, id, swap("0 mismatches", "2 mismatches")),
+    ["parity-mismatch"],
+  ],
+  fewVectors: [
+    (w, id) => ({
+      ...editSeam(w, id, (s) => ({
+        ...s,
+        parity: Arr.map(s.parity, (p) => ({ ...p, minVectors: 1_000 })),
+      })),
+    }),
+    ["parity-below-floor"],
+  ],
+  pairedMismatch: [
+    (w, id) =>
+      editEvidence(w, {
+        paired: Arr.map(w.evidence.paired, (p) =>
+          p.seam === id
+            ? {
+                ...p,
+                cases: [...p.cases, { caseId: "bad", rust: 1, ts: "1" }],
+              }
+            : p
+        ),
+      }),
+    ["parity-mismatch"],
+  ],
+  oneSidedCase: [
+    (w, id) =>
+      editEvidence(w, {
+        paired: Arr.map(w.evidence.paired, (p) =>
+          p.seam === id
+            ? { ...p, cases: [...p.cases, { caseId: "gone", rust: 1 }] }
+            : p
+        ),
+      }),
+    ["parity-mismatch"],
+  ],
+  emptyCase: [
+    (w, id) =>
+      editEvidence(w, {
+        paired: Arr.map(w.evidence.paired, (p) =>
+          p.seam === id
+            ? { ...p, cases: [...p.cases, { caseId: "neither" }] }
+            : p
+        ),
+      }),
+    ["parity-mismatch"],
+  ],
+  repeatedCase: [
+    (w, id) =>
+      editEvidence(w, {
+        paired: Arr.map(w.evidence.paired, (p) =>
+          p.seam === id
+            ? { ...p, cases: Arr.flatMap(p.cases, (c) => [c, c]) }
+            : p
+        ),
+      }),
+    ["duplicate-evidence"],
+  ],
+} satisfies Readonly<Record<string, readonly [Fault, ReadonlyArray<Code>]>>;
+const NAMES = Rec.keys(FAULTS);
+
+const USES: ReadonlyArray<readonly [string, string, ReadonlyArray<Code>]> = [
+  ["ts", "const f = () => reserve(1);", []],
+  ["ts", "const f = `total ${reserve(1)}`;", []],
+  ["ts", "const f = `a ${`b ${reserve(1)}`} c`;", []],
+  ["ts", "const q = /[\"'`]/u; const f = reserve;", []],
+  ["ts", "const h = 4 / 2; const f = reserve; const g = 1 / 2;", []],
+  ["ts", "const o = { a: { b: 1 } }; const s = `${o.a.b}`; reserve(1);", []],
+  ["ts", "// reserve(1)", ["unwired-entrypoint"]],
+  ["ts", "/* reserve(1) */", ["unwired-entrypoint"]],
+  ["ts", 'const s = "reserve(1)";', ["unwired-entrypoint"]],
+  ["ts", "const s = 'it\\'s reserve(1)';", ["unwired-entrypoint"]],
+  ["ts", "const s = `reserve(1)`;", ["unwired-entrypoint"]],
+  ["ts", "const s = `${1} reserve(1)`;", ["unwired-entrypoint"]],
+  ["ts", "const r = /reserve/u;", ["unwired-entrypoint"]],
+  ["ts", 'import { reserve } from "./pool.ts";', ["unwired-entrypoint"]],
+  ["ts", 'export { reserve } from "./pool.ts";', ["unwired-entrypoint"]],
+  [
+    "ts",
+    'import type { reserve } from "./pool.ts"\nconst f = () => 1\n',
+    ["unwired-entrypoint"],
+  ],
+  ["ts", 'import p, {\n  reserve,\n} from "./p.ts"\nreserve(1)\n', []],
+  ["ts", 'const p = await import("./pool.ts"); p.reserve(1);', []],
+  ["ts", "const reserved = 1; const $reserve = 2;", ["unwired-entrypoint"]],
+  ["ts", "const s = `reserve(1)", ["unresolved-source"]],
+  ["ts", "reserve(1); /* open", ["unresolved-source"]],
+  ["ts", "reserve(1); const s = `${1", ["unresolved-source"]],
+  ["ts", 'reserve(1); const s = "open', ["unresolved-source"]],
+  ["rs", "fn f() { reserve(1); }", []],
+  ["rs", "fn f<'a>(x: &'a str) { reserve(1); }", []],
+  ["rs", "fn f() { let q = '\"'; reserve(1); }", []],
+  ["rs", "/* a /* b */ c */ fn f() { reserve(1); }", []],
+  ["rs", "/* a /* b */ reserve(1); */", ["unwired-entrypoint"]],
+  ["rs", 'fn f() { let s = "reserve(1)"; }', ["unwired-entrypoint"]],
+  ["rs", 'fn f() { let s = r#"a " reserve(1)"#; }', ["unwired-entrypoint"]],
+  ["rs", "pub use crate::pool::reserve;", ["unwired-entrypoint"]],
+  ["rs", 'fn f() { reserve(1); let s = "open; }', ["unresolved-source"]],
+];
+
+const CORRUPT: ReadonlyArray<(json: string) => string> = [
+  () => "",
+  () => "[]",
+  (s) => `{"schemaVersion":"x",${Str.slice(1)(s)}`,
+  (s) => `${Str.slice(0, -1)(s)},"waive":true}`,
+  swap('"anchor":', '"anker":'),
+  swap("seam-manifest-ratchet/1", "seam-manifest-ratchet/2"),
+  swap("src/pool0.ts", "../pool0.ts"),
+  swap("src/pool0-app.ts", "src/pool0.ts"),
+  swap("src/pool0.ts", "src//pool0.ts"),
+  swap("src/pool0.ts", "/src/pool0.ts"),
+  swap('"id":"pool1"', '"id":"pool0"'),
+  swap("pool1-reserve", "pool0-reserve"),
+  swap("pool1-uncapped", "pool0-uncapped"),
+  swap(
+    '"kind":"invariant","name":"pool0.solvent"',
+    '"kind":"theorem","name":"pool0.capped"'
+  ),
+  swap('"reason":"r"', '"reason":" "'),
+];
+
+describe("seam manifest ratchet", () => {
+  it.effect(
+    "reports exactly the violation codes each weakened seam causes",
+    () =>
+      checkTapeRuns({
+        seed: 0x0287_2001,
+        runs: NAMES.length * 3,
+        concurrency: 1,
+        gen: (t, run) => {
+          const w = genWorld(t);
+          return {
+            name: Arr.getUnsafe(NAMES, run % NAMES.length),
+            w,
+            id: t.pick(Arr.map(w.seams, (s) => s.id)) ?? "pool0",
+          };
+        },
+        prop: ({ name, w, id }) =>
+          Effect.sync(() => {
+            const [inject, codes]: readonly [Fault, ReadonlyArray<Code>] =
+              FAULTS[name];
+            const next = inject(w, id);
+            const v = judge(requestOf(next), sourcesOf(next));
+            assert.deepStrictEqual(
+              codesOf(v),
+              [...codes],
+              `${name}: ${JSON.stringify(v.violations)}`
+            );
+            assert.strictEqual(v.anchor, "base-manifest");
+            assert.strictEqual(
+              v.replaced.length,
+              name === "replacedGuarantee" || name === "replacementReused"
+                ? 1
+                : 0
+            );
+            if (name !== "intact") return;
+            const floor = w.seams[0]?.parity[0]?.minVectors ?? 0;
+            assert.strictEqual(v.totals.controlsKilled, w.seams.length * 2);
+            assert.strictEqual(v.totals.guarantees, w.seams.length * 2);
+            assert.isAtLeast(v.totals.parityVectors, w.seams.length * floor);
+            assert.strictEqual(v.parity.length, w.seams.length * 2);
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "counts a use only when the entrypoint appears in executable code",
+    () =>
+      checkTapeRuns({
+        seed: 0x0287_2002,
+        runs: USES.length,
+        concurrency: 1,
+        gen: (t, run) => ({
+          w: genWorld(t),
+          use: Arr.getUnsafe(USES, run),
+        }),
+        prop: ({ w, use: [kind, text, codes] }) =>
+          Effect.sync(() => {
+            const next = editFile(
+              w,
+              kind === "ts" ? "src/pool0-app.ts" : "rust/src/pool0_app.rs",
+              () => text
+            );
+            const v = judge(requestOf(next), sourcesOf(next));
+            assert.deepStrictEqual(codesOf(v), [...codes], text);
+          }),
+      }),
+    30_000
+  );
+
+  it.effect(
+    "refuses stale evidence, repeated sources, and malformed envelopes",
+    () =>
+      checkTapeRuns({
+        seed: 0x0287_2003,
+        runs: CORRUPT.length,
+        concurrency: 1,
+        gen: (t, run) => ({
+          w: genWorld(t),
+          corrupt: Arr.getUnsafe(CORRUPT, run),
+        }),
+        prop: ({ w, corrupt }) =>
+          Effect.sync(() => {
+            const request: C.SeamRatchetRequest = {
+              ...requestOf(w),
+              anchor: { _tag: "bootstrap", reason: "r" },
+            };
+            const sources = sourcesOf(w);
+            const first = judge(request, sources);
+            assert.isTrue(first.accepted, JSON.stringify(first.violations));
+            assert.strictEqual(first.anchor, "bootstrap");
+
+            const json = JSON.stringify(request);
+            const plain = C.decodeSeamRatchetRequestJson(json);
+            assert.isTrue(Result.isSuccess(plain));
+            const broken = C.decodeSeamRatchetRequestJson(corrupt(json));
+            assert.isTrue(
+              Result.isFailure(broken),
+              Str.slice(0, 200)(corrupt(json))
+            );
+
+            const drifted = Arr.map(sources, (s, i) =>
+              i === 0 ? { ...s, content: `${s.content ?? ""}\n` } : s
+            );
+            assert.deepStrictEqual(codesOf(judge(request, drifted)), [
+              "stale-evidence",
+            ]);
+            const foreign = {
+              ...request,
+              evidence: {
+                ...request.evidence,
+                manifestDigest: C.sha256Digest("other"),
+              },
+            };
+            assert.deepStrictEqual(codesOf(judge(foreign, sources)), [
+              "stale-evidence",
+            ]);
+            assert.deepStrictEqual(
+              codesOf(judge(request, [...sources, ...sources])),
+              ["invalid-input"]
+            );
+            assert.deepStrictEqual(codesOf(C.refuseSeamRatchet("unreadable")), [
+              "invalid-input",
+            ]);
+          }),
+      }),
+    30_000
+  );
+});
