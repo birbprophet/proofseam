@@ -22,11 +22,13 @@ import {
   jsChildren,
   isRustAttribute,
   jsKind,
+  jsTypeExpressions,
   type JsNode as AstNode,
   RUST_GRAMMAR,
   RUST_NESTED_TYPES,
   rustChildren,
   rustGenericRole,
+  rustRole,
   visitJsPattern,
 } from "./ast-walker.ts";
 import {
@@ -1979,27 +1981,38 @@ const analyzeTsSource = (input: {
   bindImports(program.body);
   scopes.push();
   inspectStatements(program.body, undefined);
-  auditSyntax({
-    grammar: JS_GRAMMAR,
-    root: { ...program },
-    settled,
-    unhandled: (node) => {
-      emit(
-        node,
-        "unparseable-source",
-        undefined,
-        `Unhandled ${language} syntax ${jsKind(node)} in declared money/risk math path`
-      );
-    },
-    unreached: (node) => {
-      emit(
-        node,
-        "unparseable-source",
-        undefined,
-        `Numeric constant ${textOf(node)} sits in syntax the analyzer does not inspect`
-      );
-    },
-  });
+  const audit = (root: AstNode): void => {
+    auditSyntax({
+      grammar: JS_GRAMMAR,
+      root,
+      settled,
+      unhandled: (node) => {
+        emit(
+          node,
+          "unparseable-source",
+          undefined,
+          `Unhandled ${language} syntax ${jsKind(node)} in declared money/risk math path`
+        );
+      },
+      unreached: (node) => {
+        const hidden = JS_TYPE_ONLY.has(jsKind(node))
+          ? jsTypeExpressions(node)
+          : [];
+        for (const expression of hidden) {
+          inspectExpr(expression, undefined);
+          audit(expression);
+        }
+        if (hidden.length === 0)
+          emit(
+            node,
+            "unparseable-source",
+            undefined,
+            `Numeric constant ${textOf(node)} sits in syntax the analyzer does not inspect`
+          );
+      },
+    });
+  };
+  audit({ ...program });
   return findings;
 };
 
@@ -2970,6 +2983,15 @@ const analyzeRustSource = (input: {
       RUST_INERT_ATTRIBUTES.has(path[0] ?? "") &&
       !names.isImported(path[0] ?? "");
 
+    const inspectInertTokens = (
+      node: RustNode | null,
+      ctxName: string | undefined
+    ): void => {
+      for (const child of rustChildren(node))
+        if (rustRole(child.type) === "value") inspectRustNode(child, ctxName);
+        else inspectInertTokens(child, ctxName);
+    };
+
     const inspectCfgAttr = (
       tree: RustNode | null,
       ctxName: string | undefined
@@ -2977,12 +2999,13 @@ const analyzeRustSource = (input: {
       const comma = A.findFirst(tree?.children ?? [], (c) => c.text === ",");
       const end = Option.isSome(comma) ? comma.value.endIndex : 0;
       for (const child of rustChildren(tree)) {
-        if (child.startIndex < end) continue;
         const head = child.type === "token_tree" ? child.previousSibling : null;
         const path =
           head?.type === "identifier" ? rustTokenPath(head) : ([] as const);
-        if (isInertAttribute(path)) continue;
-        if (path.length === 1 && path[0] === "cfg_attr")
+        if (child.startIndex < end || isInertAttribute(path)) {
+          if (rustRole(child.type) === "value") inspectRustNode(child, ctxName);
+          else inspectInertTokens(child, ctxName);
+        } else if (path.length === 1 && path[0] === "cfg_attr")
           inspectCfgAttr(child, ctxName);
         else inspectRustNode(child, ctxName);
       }
@@ -2995,7 +3018,11 @@ const analyzeRustSource = (input: {
       settled.add(item.id);
       const attribute = rustChildren(item)[0];
       const path = rustPathSegments(rustChildren(attribute)[0] ?? null) ?? [];
-      if (attribute === undefined || isInertAttribute(path)) return;
+      if (attribute === undefined) return;
+      if (isInertAttribute(path)) {
+        inspectInertTokens(attribute, ctxName);
+        return;
+      }
       inspectRustNode(attribute.childForFieldName("value"), ctxName);
       const tokens = attribute.childForFieldName("arguments");
       if (path.length === 1 && path[0] === "cfg_attr")

@@ -1,4 +1,5 @@
 import * as A from "effect/Array";
+import * as Rec from "effect/Record";
 import type { Node as RustNode } from "web-tree-sitter";
 
 export type JsNode = Record<string, unknown>;
@@ -46,7 +47,7 @@ export const jsKind = (node: JsNode): string =>
 
 export const jsChildren = (node: JsNode): ReadonlyArray<JsNode> => {
   const out: Array<JsNode> = [];
-  for (const key in node) {
+  for (const key of Rec.keys(node)) {
     if (key === "loc" || key === "extra") continue;
     const value = node[key];
     if (A.isArray(value)) {
@@ -211,10 +212,22 @@ const JS_STRUCTURAL: ReadonlySet<string> = new Set([
   "YieldExpression",
 ]);
 
-const hidesBinding = (node: JsNode): boolean =>
-  jsKind(node) === "AssignmentPattern" ||
-  (jsKind(node) === "Property" && node["computed"] === true) ||
-  A.some(jsChildren(node), hidesBinding);
+const JS_KEYED_IN_TYPES: ReadonlySet<string> = new Set([
+  "Property",
+  "TSMethodSignature",
+  "TSPropertySignature",
+]);
+
+export const jsTypeExpressions = (node: JsNode): ReadonlyArray<JsNode> => {
+  const kind = jsKind(node);
+  const keyed = JS_KEYED_IN_TYPES.has(kind) && node["computed"] === true;
+  return A.flatMap(jsChildren(node), (child) =>
+    (keyed && child === node["key"]) ||
+    (kind === "AssignmentPattern" && child === node["right"])
+      ? [child]
+      : jsTypeExpressions(child)
+  );
+};
 
 const jsRole = (node: JsNode): NodeRole => {
   const kind = jsKind(node);
@@ -224,7 +237,8 @@ const jsRole = (node: JsNode): NodeRole => {
       ? "value"
       : "inert";
   if (JS_LEAVES.has(kind)) return "inert";
-  if (JS_TYPE_ONLY.has(kind)) return hidesBinding(node) ? "unhandled" : "inert";
+  if (JS_TYPE_ONLY.has(kind))
+    return jsTypeExpressions(node).length > 0 ? "value" : "inert";
   return JS_STRUCTURAL.has(kind) ? "structural" : "unhandled";
 };
 
@@ -480,7 +494,7 @@ export const rustRole = (kind: string): NodeRole => {
 };
 
 export const RUST_GRAMMAR: Grammar<RustNode> = {
-  childrenOf: (node) => node.namedChildren,
+  childrenOf: rustChildren,
   idOf: (node) => node.id,
   roleOf: (node) =>
     isRustAttribute(node) && node.namedChildren[0]?.namedChildCount === 1

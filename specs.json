@@ -19354,8 +19354,23 @@
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "return hidesBinding(node) ? \"unhandled\" : \"inert\";",
+          "find": "return jsTypeExpressions(node).length > 0 ? \"value\" : \"inert\";",
           "replace": "return \"inert\";"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"TSMethodSignature\",\n  \"TSPropertySignature\",\n]);\n\nexport",
+          "replace": "  \"TSPropertySignature\",\n]);\n\nexport"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "kind === \"AssignmentPattern\" && child === node[\"right\"]",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const key of Rec.keys(node)) {",
+          "replace": "for (const key in node) {"
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
@@ -19389,13 +19404,28 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        if (isInertAttribute(path)) continue;\n",
+          "find": "child.startIndex < end || isInertAttribute(path)",
+          "replace": "child.startIndex < end"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectInertTokens(attribute, ctxName);\n",
           "replace": ""
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        if (child.startIndex < end) continue;\n",
+          "find": "          else inspectInertTokens(child, ctxName);\n",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          audit(expression);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "child.startIndex < end || isInertAttribute(path)",
+          "replace": "isInertAttribute(path)"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",

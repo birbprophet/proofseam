@@ -19,7 +19,6 @@ import {
   jsKind,
   type NodeRole,
   RUST_GRAMMAR,
-  rustChildren,
   rustGenericRole,
   rustRole,
   visitJsPattern,
@@ -30,6 +29,7 @@ const TIMEOUT = 60_000;
 const TS_FILE = "src/math/case.ts";
 const RS_FILE = "programs/vault/math/case.rs";
 const CJS_FILE = "src/math/case.cjs";
+const CTS_FILE = "src/math/case.cts";
 const TSX_FILE = "src/math/case.tsx";
 
 interface Site {
@@ -59,6 +59,13 @@ const SITES: ReadonlyArray<Site> = [
       (n: string) => `struct A(pub(crate) u64, #[x] u8); const B: u8 = ${n};`,
       (n: string) => `${RUST_CONFIG} { 10u64.pow(config.decimals) * ${n} }`,
       (n: string) => `${RUST_CONFIG} { u64::pow(10, config.decimals) * ${n} }`,
+      (n: string) => `#[repr(C, align(${n}))] struct A;`,
+      (n: string) => `#[cfg_attr(test, repr(align(${n})))] struct A;`,
+      (n: string) => `#[cfg_attr(any(${n}), derive(Debug))] struct A;`,
+      (n: string) => `#[cfg_attr(${n}, derive(Debug))] struct A;`,
+      (n: string) => `#[cfg(any(unix, ${n}))] fn f() {}`,
+      (n: string) =>
+        `#[derive(Debug, a::B)] #[allow(clippy::x, ${n})] struct A;`,
       (n: string) => `#[fee(${n})] fn f() {}`,
       (n: string) => `#![fee = ${n}]`,
       (n: string) =>
@@ -103,7 +110,15 @@ const SITES: ReadonlyArray<Site> = [
     (n) =>
       `import { b } from "./rates"; declare function f(b: B, { [${n}]: a }: B): void;`
   ),
-  site(TS_FILE, true)((n) => `type F = ({ [${n}]: a }: B) => void;`),
+  site(TS_FILE)((n) => `type F = ({ [${n}]: a }: B) => void;`),
+  site(TS_FILE)((n) => `type F = ({ a: [b = ${n}] }: B) => void;`),
+  site(
+    CTS_FILE,
+    true
+  )((n) => `interface A { [function () { with (a) { b(${n}); } }]: B; }`),
+  site(TS_FILE)(
+    (n) => `interface A { [Symbol.iterator](): B; [${n}]: B; 7: B; }`
+  ),
 ];
 
 const TS_BINDINGS: ReadonlyArray<(name: string) => string> = [
@@ -114,6 +129,12 @@ const TS_BINDINGS: ReadonlyArray<(name: string) => string> = [
   (k) => `declare class A { f({ [${k}]: x }: any): void; }`,
   (k) => `declare function f({ [${k}]: x }: any): void;`,
   (k) => `export declare function f(...[{ [${k}]: x }]: any): void;`,
+  (k) => `interface A { [${k}](): void; }`,
+  (k) => `interface A { readonly [${k}]?: number; }`,
+  (k) => `type A = { a: { get [${k}](): number } }[];`,
+  (k) => `type F = new ({ [${k}]: x }: any) => void;`,
+  (k) =>
+    `function f(a: { [${k}]: B }): C<{ [${k}]: D }> { return a as { [${k}]: E }; }`,
   (k) => `declare namespace N { function f({ [${k}]: x }: any): void; }`,
 ];
 
@@ -352,6 +373,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               const program = parseJs(source);
               const root: JsNode = {
                 type: "Program",
+                __proto__: { inherited: { type: "DoExpression" } },
                 body: [
                   program,
                   { type: "ExpressionStatement", expression: alien },
@@ -511,7 +533,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               );
               const call = tree.rootNode.descendantsOfType("arguments")[0];
               assert.isDefined(call);
-              assert.strictEqual(rustChildren(call).length, 2);
+              assert.strictEqual(RUST_GRAMMAR.childrenOf(call).length, 2);
               tree.delete();
             }),
         });
