@@ -503,36 +503,39 @@ fn only_a_bounded_number_of_jobs_is_taken() -> Result<(), String> {
     Ok(())
 }
 
-const SCALING: &str = include_str!("scaling.ndjson");
-const SHIFT_RIGHT: &str = include_str!("shift-right.ndjson");
-const FAMILIES: &str = include_str!("families.ndjson");
-const FLAGS_320: &str = include_str!("flags320.ndjson");
-const NESTED_320: &str = include_str!("nested320.ndjson");
-const IMPREDICATIVE_320: &str = include_str!("impredicative320.ndjson");
-const FORGED_IMPREDICATIVE_320: &str = include_str!("forged-impredicative320.ndjson");
-const CHOICES_320: &str = include_str!("choices320.ndjson");
-const FORGED_CHOICES_320: &str = include_str!("forged-choices320.ndjson");
-const PROP_ETA_320: &str = include_str!("prop-eta320.ndjson");
-const FORGED_NESTED_320: &str = include_str!("forged-nested320.ndjson");
-const PARAMETER_ONLY_320: &str = include_str!("parameter-only320.ndjson");
-const FORGED_NESTED_IMPREDICATIVE_320: &str = include_str!("forged-nested-impredicative320.ndjson");
-const NESTED_ELIM_320: &str = include_str!("nested-elim320.ndjson");
-const FORGED_NESTED_ELIM_320: &str = include_str!("forged-nested-elim320.ndjson");
-const FORGED_ERASED_NESTED_320: &str = include_str!("forged-erased-nested320.ndjson");
-const ANNOTATIONS: &str = include_str!("annotations.ndjson");
-const FORGED: &str = include_str!("forged.ndjson");
-const LEVELS: &str = include_str!("levels.ndjson");
-const LEVEL_TYPES: &str = include_str!("level-types.ndjson");
-const LEVEL_PROJECTIONS: &str = include_str!("level-projections.ndjson");
-const LEVEL_RECURSORS: &str = include_str!("level-recursors.ndjson");
-const FORGED_LEVELS: &str = include_str!("forged-levels.ndjson");
-const FORGED_LEVEL_NAMES: &str = include_str!("forged-level-names.ndjson");
-const FORGED_LEVEL_TYPES: &str = include_str!("forged-level-types.ndjson");
-const FORGED_LEVEL_PROJECTIONS: &str = include_str!("forged-level-projections.ndjson");
-const BYTES_320: &str = include_str!("bytes320.ndjson");
-const FORGED_BYTES_EXTRA_FIELD_320: &str = include_str!("forged-bytes-extra-field320.ndjson");
-const FORGED_BYTES_LATE_320: &str = include_str!("forged-bytes-late320.ndjson");
-const FORGED_BYTES_COLLAPSED_320: &str = include_str!("forged-bytes-collapsed320.ndjson");
+const SCALING: &str = include_str!("../vectors/scaling.ndjson");
+const SHIFT_RIGHT: &str = include_str!("../vectors/shift-right.ndjson");
+const FAMILIES: &str = include_str!("../vectors/families.ndjson");
+const FLAGS_320: &str = include_str!("../vectors/flags320.ndjson");
+const NESTED_320: &str = include_str!("../vectors/nested320.ndjson");
+const IMPREDICATIVE_320: &str = include_str!("../vectors/impredicative320.ndjson");
+const FORGED_IMPREDICATIVE_320: &str = include_str!("../vectors/forged-impredicative320.ndjson");
+const CHOICES_320: &str = include_str!("../vectors/choices320.ndjson");
+const FORGED_CHOICES_320: &str = include_str!("../vectors/forged-choices320.ndjson");
+const PROP_ETA_320: &str = include_str!("../vectors/prop-eta320.ndjson");
+const FORGED_NESTED_320: &str = include_str!("../vectors/forged-nested320.ndjson");
+const PARAMETER_ONLY_320: &str = include_str!("../vectors/parameter-only320.ndjson");
+const FORGED_NESTED_IMPREDICATIVE_320: &str =
+    include_str!("../vectors/forged-nested-impredicative320.ndjson");
+const NESTED_ELIM_320: &str = include_str!("../vectors/nested-elim320.ndjson");
+const FORGED_NESTED_ELIM_320: &str = include_str!("../vectors/forged-nested-elim320.ndjson");
+const FORGED_ERASED_NESTED_320: &str = include_str!("../vectors/forged-erased-nested320.ndjson");
+const ANNOTATIONS: &str = include_str!("../vectors/annotations.ndjson");
+const FORGED: &str = include_str!("../vectors/forged.ndjson");
+const LEVELS: &str = include_str!("../vectors/levels.ndjson");
+const LEVEL_TYPES: &str = include_str!("../vectors/level-types.ndjson");
+const LEVEL_PROJECTIONS: &str = include_str!("../vectors/level-projections.ndjson");
+const LEVEL_RECURSORS: &str = include_str!("../vectors/level-recursors.ndjson");
+const FORGED_LEVELS: &str = include_str!("../vectors/forged-levels.ndjson");
+const FORGED_LEVEL_NAMES: &str = include_str!("../vectors/forged-level-names.ndjson");
+const FORGED_LEVEL_TYPES: &str = include_str!("../vectors/forged-level-types.ndjson");
+const FORGED_LEVEL_PROJECTIONS: &str = include_str!("../vectors/forged-level-projections.ndjson");
+const BYTES_320: &str = include_str!("../vectors/bytes320.ndjson");
+const FORGED_BYTES_EXTRA_FIELD_320: &str =
+    include_str!("../vectors/forged-bytes-extra-field320.ndjson");
+const FORGED_BYTES_LATE_320: &str = include_str!("../vectors/forged-bytes-late320.ndjson");
+const FORGED_BYTES_COLLAPSED_320: &str =
+    include_str!("../vectors/forged-bytes-collapsed320.ndjson");
 const STANDARD_AXIOMS: [&str; 7] = [
     "--strict-axioms",
     "--allow-axiom",

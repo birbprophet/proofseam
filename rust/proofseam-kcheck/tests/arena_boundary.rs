@@ -19,7 +19,7 @@ use xorshift::{Xorshift64, assert_never_stalls};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const BOUNDARY_VECTORS: &str = include_str!("arena-boundary.jsonl");
+const BOUNDARY_VECTORS: &str = include_str!("../vectors/arena-boundary.ndjson");
 const META_310: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"version":"4.36.0","githash":"0000000000000000000000000000000000000000"}}}"#;
 const META_320: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"version":"4.36.0","githash":"0000000000000000000000000000000000000000"}}}"#;
 const SEED_COUNT: u32 = 64;
@@ -906,7 +906,7 @@ fn lean_arena_boundary_oracle_sync() -> Result<()> {
     if let Some(live) = live_arena_oracle()? {
         assert_eq!(
             live, BOUNDARY_VECTORS,
-            "arena-boundary.jsonl drifted from live Lean oracle"
+            "arena-boundary.ndjson drifted from live Lean oracle"
         );
     }
     Ok(())

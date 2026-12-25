@@ -457,7 +457,7 @@ The merge base is the newest commit shared with `origin/main`. On `main` itself 
 
 **Checked, failing closed:**
 
-- `lean:check` regenerates the rows from Lean and requires them to equal `rust/proofseam-kcheck/tests/whnf-boundary.jsonl` exactly.
+- `lean:check` regenerates the rows from Lean and requires them to equal `rust/proofseam-kcheck/vectors/whnf-boundary.ndjson` exactly.
 - `whnf_boundary.rs` replays every committed row against the `proofseam-kcheck-core` reducer and definitional equality check. Rows cover beta, nested head redexes, zeta, delta, `mdata`, and stuck terms. `kcheck-whnf-mutants.test.ts` confirms that selected reducer faults make the replay fail.
 
 **Not established:**

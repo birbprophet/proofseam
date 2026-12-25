@@ -38,7 +38,7 @@
   "positiveFixtures": [
     {
       "id": "annotations",
-      "path": "rust/proofseam-kcheck/tests/annotations.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/annotations.ndjson",
       "policy": "standard",
       "format": "3.1.0",
       "minDecls": 44,
@@ -46,7 +46,7 @@
     },
     {
       "id": "families",
-      "path": "rust/proofseam-kcheck/tests/families.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/families.ndjson",
       "policy": "strict",
       "format": "3.1.0",
       "minDecls": 73,
@@ -54,7 +54,7 @@
     },
     {
       "id": "flags320",
-      "path": "rust/proofseam-kcheck/tests/flags320.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/flags320.ndjson",
       "policy": "strict",
       "format": "3.2.0",
       "minDecls": 10,
@@ -62,7 +62,7 @@
     },
     {
       "id": "nested320",
-      "path": "rust/proofseam-kcheck/tests/nested320.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/nested320.ndjson",
       "policy": "strict",
       "format": "3.2.0",
       "minDecls": 10,
@@ -73,21 +73,21 @@
     {
       "id": "annotations-strict-reject",
       "pairOf": "annotations",
-      "path": "rust/proofseam-kcheck/tests/annotations.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/annotations.ndjson",
       "policy": "strict",
       "expectedExit": 3
     },
     {
       "id": "forged-axiom-type",
       "pairOf": "annotations",
-      "path": "rust/proofseam-kcheck/tests/forged.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/forged.ndjson",
       "policy": "standard",
       "expectedExit": 1
     },
     {
       "id": "families-forged-large-elim",
       "pairOf": "families",
-      "path": "rust/proofseam-kcheck/tests/families.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/families.ndjson",
       "policy": "strict",
       "expectedExit": 1,
       "replace": {
@@ -98,7 +98,7 @@
     {
       "id": "flags320-forged-unsafe",
       "pairOf": "flags320",
-      "path": "rust/proofseam-kcheck/tests/flags320.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/flags320.ndjson",
       "policy": "strict",
       "expectedExit": 1,
       "replace": { "from": "\"isUnsafe\":false", "to": "\"isUnsafe\":true" }
@@ -106,14 +106,14 @@
     {
       "id": "forged-nested320",
       "pairOf": "nested320",
-      "path": "rust/proofseam-kcheck/tests/forged-nested320.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/forged-nested320.ndjson",
       "policy": "strict",
       "expectedExit": 1
     },
     {
       "id": "forged-erased-nested320",
       "pairOf": "nested320",
-      "path": "rust/proofseam-kcheck/tests/forged-erased-nested320.ndjson",
+      "path": "rust/proofseam-kcheck/vectors/forged-erased-nested320.ndjson",
       "policy": "strict",
       "expectedExit": 1
     }

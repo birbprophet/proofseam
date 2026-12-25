@@ -2405,7 +2405,7 @@
         "rust/proofseam-kcheck-core/src/literal.rs",
         "packages/core/test/verifier/kcheck-mutant-harness.ts",
         "rust/proofseam-kcheck/tests/whnf_boundary.rs",
-        "rust/proofseam-kcheck/tests/whnf-boundary.jsonl",
+        "rust/proofseam-kcheck/vectors/whnf-boundary.ndjson",
         "rust/proofseam-kcheck/tests/support/xorshift.rs"
       ],
       "breaks": [

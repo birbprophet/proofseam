@@ -30,7 +30,7 @@ export const MINT_BINDINGS: ReadonlyArray<MintBinding> = [
     theorem: "Proofseam.KCheck.Conformance.permits_iff",
     entry: "Proofseam.KCheck.Conformance.vectors",
     seed: 61,
-    artifactPath: "rust/proofseam-kcheck/tests/conformance.jsonl",
+    artifactPath: "rust/proofseam-kcheck/vectors/conformance.ndjson",
   },
 ];
 
