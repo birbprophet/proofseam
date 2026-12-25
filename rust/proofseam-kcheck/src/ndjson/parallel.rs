@@ -6,20 +6,13 @@ use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::store::Shared;
 use super::tests::META;
+use super::vectors::CONCURRENT;
 use super::{
     CheckError, CheckErrorKind, Pool, StreamState, StreamSummary, check_ndjson_stream, read_stream,
 };
 use crate::json::model::Generator;
 
 const JOBS: [usize; 4] = [1, 2, 3, 8];
-const FIXTURES: [&str; 6] = [
-    include_str!("../../tests/families.ndjson"),
-    include_str!("../../tests/flags320.ndjson"),
-    include_str!("../../tests/nested320.ndjson"),
-    include_str!("../../tests/scaling.ndjson"),
-    include_str!("../../tests/forged-choices320.ndjson"),
-    include_str!("../../tests/forged-levels.ndjson"),
-];
 
 fn check(text: &str, limits: Limits, pool: Pool) -> Result<StreamSummary, CheckError> {
     let policy = AxiomPolicy::custom(["P", "base"].map(String::from));
@@ -122,7 +115,7 @@ fn the_first_fault_decides_and_no_claim_sees_itself_or_a_later_one() {
 fn every_step_budget_gives_one_verdict_whatever_the_number_of_jobs() {
     let mut generator = Generator(28);
     let mut limited = 0_usize;
-    for text in FIXTURES {
+    for text in CONCURRENT {
         for _ in 0..40 {
             let budget = 1_usize << generator.below(14);
             let budget = generator.below(budget).saturating_add(1);
@@ -145,7 +138,7 @@ fn every_step_budget_gives_one_verdict_whatever_the_number_of_jobs() {
 
 #[test]
 fn a_limit_met_both_in_a_check_and_while_certifying_names_the_line() {
-    let [_, _, _, scaling, ..] = FIXTURES;
+    let [_, _, _, scaling, ..] = CONCURRENT;
     let mut lines: Vec<_> = scaling.lines().take(58).map(String::from).collect();
     lines.push(r#"{"ie":48,"lam":{"name":0,"type":36,"body":3,"binderInfo":"default"}}"#.into());
     let mut value = 47;
@@ -194,7 +187,10 @@ impl Read for Broken<'_> {
 fn a_failed_or_truncated_read_gives_one_verdict_and_a_failed_one_never_accepts() {
     let mut generator = Generator(41);
     for round in 0..900 {
-        let text = FIXTURES.get(round % FIXTURES.len()).copied().unwrap_or("");
+        let text = CONCURRENT
+            .get(round % CONCURRENT.len())
+            .copied()
+            .unwrap_or("");
         let end = generator.below(text.len().saturating_add(1));
         let cut = text.as_bytes().get(..end).unwrap_or_default();
         let block = generator.below(3_000).saturating_add(1);

@@ -685,12 +685,12 @@ const runCheckers = async (): Promise<void> => {
 
 const kcheckOracles = [
   {
-    golden: "conformance.jsonl",
+    golden: "conformance.ndjson",
     moduleName: "proofseam.kcheck.conformance",
     vectors: "Proofseam.KCheck.Conformance.vectors 61",
   },
   {
-    golden: "whnf-boundary.jsonl",
+    golden: "whnf-boundary.ndjson",
     moduleName: "proofseam.kcheck.whnfconformance",
     vectors: "Proofseam.KCheck.WhnfConformance.boundaryVectors 174",
   },
@@ -701,7 +701,7 @@ const checkKCheckOracle = async ({
   moduleName,
   vectors,
 }: (typeof kcheckOracles)[number]): Promise<void> => {
-  const path = `rust/proofseam-kcheck/tests/${golden}`;
+  const path = `rust/proofseam-kcheck/vectors/${golden}`;
   const expected = readFileSync(join(root, path), "utf8");
   const actual = await capture(
     "lake",

@@ -29,7 +29,7 @@ use xorshift::{Xorshift32, assert_never_stalls};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const GOLDEN_VECTORS: &str = include_str!("conformance.jsonl");
+const GOLDEN_VECTORS: &str = include_str!("../vectors/conformance.ndjson");
 const DEFAULT_SEEDS: u32 = 8;
 const MAX_SEED_COUNT: u32 = 1024;
 
@@ -661,7 +661,7 @@ fn lean_conformance_oracle_sync() -> Result<()> {
     if let Some(live) = live_oracle()? {
         assert_eq!(
             live, GOLDEN_VECTORS,
-            "conformance.jsonl drifted from live Lean oracle"
+            "conformance.ndjson drifted from live Lean oracle"
         );
     }
     Ok(())

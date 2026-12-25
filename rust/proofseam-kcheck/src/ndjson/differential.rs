@@ -10,41 +10,9 @@ use proofseam_kcheck_core::policy::{AxiomPolicy, STANDARD_AXIOMS};
 use super::store::{Shared, Store};
 use super::tests::META;
 use super::tree::Tree;
+use super::vectors::{self, BYTES, FIXTURES, FORGED, SCALING};
 use super::{CheckError, Pool, StreamState, StreamSummary, read_stream};
 
-const FIXTURES: [&str; 16] = [
-    include_str!("../../tests/annotations.ndjson"),
-    include_str!("../../tests/families.ndjson"),
-    include_str!("../../tests/levels.ndjson"),
-    include_str!("../../tests/level-types.ndjson"),
-    include_str!("../../tests/level-projections.ndjson"),
-    include_str!("../../tests/level-recursors.ndjson"),
-    include_str!("../../tests/shift-right.ndjson"),
-    include_str!("../../tests/flags320.ndjson"),
-    include_str!("../../tests/nested320.ndjson"),
-    include_str!("../../tests/nested-elim320.ndjson"),
-    include_str!("../../tests/choices320.ndjson"),
-    include_str!("../../tests/impredicative320.ndjson"),
-    include_str!("../../tests/parameter-only320.ndjson"),
-    include_str!("../../tests/prop-eta320.ndjson"),
-    include_str!("../../tests/nested-eta320.ndjson"),
-    SCALING,
-];
-const FORGED: [&str; 12] = [
-    include_str!("../../tests/forged.ndjson"),
-    include_str!("../../tests/forged-levels.ndjson"),
-    include_str!("../../tests/forged-level-names.ndjson"),
-    include_str!("../../tests/forged-level-types.ndjson"),
-    include_str!("../../tests/forged-level-projections.ndjson"),
-    include_str!("../../tests/forged-nested320.ndjson"),
-    include_str!("../../tests/forged-erased-nested320.ndjson"),
-    include_str!("../../tests/forged-nested-elim320.ndjson"),
-    include_str!("../../tests/forged-nested-impredicative320.ndjson"),
-    include_str!("../../tests/forged-impredicative320.ndjson"),
-    include_str!("../../tests/forged-choices320.ndjson"),
-    include_str!("../../tests/forged-nested-eta320.ndjson"),
-];
-const SCALING: &str = include_str!("../../tests/scaling.ndjson");
 const ALL: u32 = u32::MAX;
 const SWITCHES: u32 = 11;
 const SHARED_LOCALS: u32 = 1 << 8;
@@ -699,14 +667,8 @@ fn literals_read_after_the_same_value_was_computed_still_agree() -> Result<()> {
 #[test]
 fn byte_literals_need_uniformly_typed_list_constructors() -> Result<()> {
     let masks = [0, ALL & !KEPT_ARENAS];
-    let streams = [
-        include_str!("../../tests/bytes320.ndjson"),
-        include_str!("../../tests/forged-bytes-extra-field320.ndjson"),
-        include_str!("../../tests/forged-bytes-late320.ndjson"),
-        include_str!("../../tests/forged-bytes-collapsed320.ndjson"),
-    ];
     let found = sweep(4, |id| {
-        let stream = usize::try_from(id).ok().and_then(|id| streams.get(id));
+        let stream = usize::try_from(id).ok().and_then(|id| BYTES.get(id));
         let verdict = compare(&format!("bytes {id}"), stream.ok_or("missing")?, &masks)?;
         if verdict != Some(id == 0) {
             return Err(format!("bytes {id}: {verdict:?}"));
@@ -844,7 +806,7 @@ struct Prelude {
 }
 
 const BITWISE: Prelude = Prelude {
-    text: include_str!("../../tests/bitwise320.ndjson"),
+    text: vectors::BITWISE,
     exprs: 11_468,
     names: 2208,
     nat: 7,
@@ -852,7 +814,7 @@ const BITWISE: Prelude = Prelude {
     one: "4",
 };
 const DIVISION: Prelude = Prelude {
-    text: include_str!("../../tests/division310.ndjson"),
+    text: vectors::DIVISION,
     exprs: 11_726,
     names: 2258,
     nat: 18,

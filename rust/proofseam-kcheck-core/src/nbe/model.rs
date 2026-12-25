@@ -8,6 +8,7 @@ use core::fmt::Write as _;
 extern crate std;
 
 mod script;
+mod tapes;
 
 use super::conv::ALIGN_BUDGET;
 use super::fail::{Code, Fail};
@@ -30,15 +31,8 @@ use script::{
     LIMITS, Level, Made, Random, Script, Session, Setup, Shape, Verdict, current, expand, header,
     renewed, roots,
 };
+use tapes::{ARITHMETIC, BITS, BITWISE, CHOICES, DIVISION, FAMILIES, LAWS, TEXT};
 
-const FAMILIES: &str = include_str!("model/families.txt");
-const ARITHMETIC: &str = include_str!("model/arithmetic.txt");
-const CHOICES: &str = include_str!("model/choices.txt");
-const DIVISION: &str = include_str!("model/division.txt");
-const BITWISE: &str = include_str!("model/bitwise.txt");
-const BITS: &str = include_str!("model/bits.txt");
-const TEXT: &str = include_str!("model/text.txt");
-const LAWS: &str = include_str!("model/laws.txt");
 const STYLES: [&str; 3] = [
     "((@ Bool.rec 1) (\\ (t Bool) (-> ((@ Eq 1) Bool (Nat.ble a b) t) Nat)) (\\ (_ ((@ Eq 1) Bool (Nat.ble a b) Bool.false)) n) y (Nat.ble a b) ((@ Eq.refl 1) Bool (Nat.ble a b)))",
     "((@ Decidable.rec 1) (le a b) (\\ (_ (Decidable (le a b))) Nat) (\\ (_ (-> (le a b) False)) n) y (decide a b))",

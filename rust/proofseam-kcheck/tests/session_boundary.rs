@@ -25,7 +25,7 @@ use snapshot::Snapshot;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const GOLDEN_VECTORS: &str = include_str!("session-boundary.jsonl");
+const GOLDEN_VECTORS: &str = include_str!("../vectors/session-boundary.ndjson");
 const ORACLE_SEED: u32 = 175;
 const SEED_COUNT: u32 = 64;
 const MAX_SEED_COUNT: u32 = 1024;
@@ -1838,7 +1838,7 @@ fn lean_session_oracle_conformance() -> Result<()> {
     if let Some(live) = live_oracle(ORACLE_SEED)? {
         assert_eq!(
             live, GOLDEN_VECTORS,
-            "session-boundary.jsonl drifted from live Lean session oracle"
+            "session-boundary.ndjson drifted from live Lean session oracle"
         );
     }
 

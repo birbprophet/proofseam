@@ -11,6 +11,7 @@ use super::pipeline::{read_blocks, read_serially};
 use super::store::{Shared, Store};
 use super::tests::META;
 use super::tree::Tree;
+use super::vectors::STREAMS;
 use super::{CheckError, CheckErrorKind, MAX_LINE_BYTES, Pool, StreamState, handle_bytes};
 use crate::json::model::{Generator, model};
 use crate::json::{JsonBuffers, JsonObject, JsonValue};
@@ -518,13 +519,6 @@ fn direct_lanes_agree_with_the_json_reader() {
     );
     assert!(accepted > 1_000 && refused > 1_000, "{accepted} {refused}");
 }
-
-const STREAMS: [&str; 4] = [
-    include_str!("../../tests/annotations.ndjson"),
-    include_str!("../../tests/nested-eta320.ndjson"),
-    include_str!("../../tests/families.ndjson"),
-    include_str!("../../tests/prop-eta320.ndjson"),
-];
 
 fn verdict(stream: &str) -> (Result<(), CheckError>, usize, usize) {
     let mut state = shared(Limits::DEFAULT);

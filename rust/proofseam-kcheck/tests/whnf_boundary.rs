@@ -23,7 +23,7 @@ use xorshift::{Xorshift32, assert_never_stalls};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const GOLDEN_VECTORS: &str = include_str!("whnf-boundary.jsonl");
+const GOLDEN_VECTORS: &str = include_str!("../vectors/whnf-boundary.ndjson");
 const SEED_COUNT: u32 = 64;
 const MAX_SEED_COUNT: u32 = 1024;
 const HINT_TRAP_LEN: u32 = 24;
@@ -1081,7 +1081,7 @@ fn lean_whnf_boundary_oracle_sync() -> Result<()> {
     if let Some(live) = live_oracle()? {
         assert_eq!(
             live, GOLDEN_VECTORS,
-            "whnf-boundary.jsonl drifted from live Lean oracle"
+            "whnf-boundary.ndjson drifted from live Lean oracle"
         );
     }
     Ok(())
