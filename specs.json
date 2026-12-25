@@ -15134,6 +15134,11 @@
           "file": "packages/core/src/contract/fault-strength-diff.ts",
           "find": "w.headFind === null &&\n      w.headExpectCompileError !== undefined &&\n      w.headExpectCompileError !== null",
           "replace": "w.headFind === null && w.headExpectCompileError === null"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "if (child.flatOp === logicOp && child.flatItems !== undefined) {",
+          "replace": "if (child.flatOp === undefined && child.flatItems !== undefined) {"
         }
       ]
     },
@@ -15254,6 +15259,21 @@
           "file": "packages/core/src/contract/real-entrypoint-audit.ts",
           "find": "if (/shim(?!mer)/u.test(compact)) return \"shim\";",
           "replace": "if (/shim(?!mer)/u.test(compact) && compact.length < 3) return \"shim\";"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "const RUST_COLLAPSE_STEMS = new Set([\"lib\", \"main\", \"mod\"]);",
+          "replace": "const RUST_COLLAPSE_STEMS = new Set([\"lib\", \"main\", \"mod\", \"index\"]);"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (contract.target !== \"rust\") {\n    const artNorm = normalizeQualifierSegments(",
+          "replace": "if (contract.artifactPath !== \"\") {\n    const artNorm = normalizeQualifierSegments("
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(compact)))\n      return \"todo\";",
+          "replace": "if (Str.startsWith(\"todo\")(compact) || Str.endsWith(\"todo\")(compact))\n      return \"todo\";"
         }
       ]
     }

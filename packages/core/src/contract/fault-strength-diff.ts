@@ -494,6 +494,8 @@ interface AnalyzedExpr {
   readonly norm: string;
   readonly negated: boolean;
   readonly baseNorm: string;
+  readonly flatOp?: "||" | "&&";
+  readonly flatItems?: ReadonlyArray<AnalyzedExpr>;
   readonly cmp?: {
     readonly op: string;
     readonly lhs: string;
@@ -507,6 +509,63 @@ const canonicalCmpKey = (op: string, lhs: string, rhs: string): string =>
   lhs <= rhs
     ? `${lhs} ${op} ${rhs}`
     : `${rhs} ${FLIPPED_CMP.get(op) ?? op} ${lhs}`;
+
+const hasTopLevelSpanDelimiter = (tokens: ReadonlyArray<string>): boolean => {
+  let p = 0;
+  let b = 0;
+  let c = 0;
+  for (const tok of tokens) {
+    if (tok === "(") p += 1;
+    else if (tok === ")") p -= 1;
+    else if (tok === "[") b += 1;
+    else if (tok === "]") b -= 1;
+    else if (tok === "{") c += 1;
+    else if (tok === "}") c -= 1;
+    else if (p === 0 && b === 0 && c === 0 && SPAN_DELIMITERS.has(tok))
+      return true;
+  }
+  return false;
+};
+
+const withoutFlat = (e: AnalyzedExpr): AnalyzedExpr => ({
+  norm: e.norm,
+  negated: e.negated,
+  baseNorm: e.baseNorm,
+  ...(e.cmp === undefined ? {} : { cmp: e.cmp }),
+  constant: e.constant,
+  taut: e.taut,
+});
+
+const negateAnalyzed = (inner: AnalyzedExpr): AnalyzedExpr => {
+  const constant = inner.constant === undefined ? undefined : !inner.constant;
+  const negated = !inner.negated;
+  const norm = negated ? `!${inner.baseNorm}` : inner.baseNorm;
+  const cmp =
+    inner.cmp !== undefined
+      ? {
+          op: COMPLEMENT_CMP.get(inner.cmp.op) ?? inner.cmp.op,
+          lhs: inner.cmp.lhs,
+          rhs: inner.cmp.rhs,
+        }
+      : undefined;
+  let flatOp: "||" | "&&" | undefined = undefined;
+  if (inner.flatOp === "||") flatOp = "&&";
+  else if (inner.flatOp === "&&") flatOp = "||";
+  const flatItems =
+    inner.flatItems === undefined
+      ? undefined
+      : Arr.map(inner.flatItems, negateAnalyzed);
+  return {
+    norm,
+    negated,
+    baseNorm: inner.baseNorm,
+    ...(flatOp === undefined ? {} : { flatOp }),
+    ...(flatItems === undefined ? {} : { flatItems }),
+    ...(cmp === undefined ? {} : { cmp }),
+    constant,
+    taut: inner.taut,
+  };
+};
 
 const analyzeExpr = (
   rawTokens: ReadonlyArray<string>,
@@ -523,18 +582,53 @@ const analyzeExpr = (
   const tokens = stripOuterParens(rawTokens);
   if (tokens.length === 0) return empty;
 
+  if (hasTopLevelSpanDelimiter(tokens)) {
+    let nestedTaut = false;
+    let p = 0;
+    let b = 0;
+    let c = 0;
+    let start = 0;
+    for (let i = 0; i <= tokens.length; i += 1) {
+      const tok = tokens[i] ?? "";
+      if (i < tokens.length) {
+        if (tok === "(") p += 1;
+        else if (tok === ")") p -= 1;
+        else if (tok === "[") b += 1;
+        else if (tok === "]") b -= 1;
+        else if (tok === "{") c += 1;
+        else if (tok === "}") c -= 1;
+      }
+      if (
+        i === tokens.length ||
+        (p === 0 && b === 0 && c === 0 && SPAN_DELIMITERS.has(tok))
+      ) {
+        if (i > start) {
+          const sub = analyzeExpr(tokens.slice(start, i), depth + 1);
+          if (sub.taut) nestedTaut = true;
+        }
+        start = i + 1;
+      }
+    }
+    const norm = Arr.join(tokens, " ");
+    return {
+      norm,
+      negated: false,
+      baseNorm: norm,
+      constant: undefined,
+      taut: nestedTaut,
+    };
+  }
+
   for (const logicOp of ["||", "&&"] as const) {
     const parts = splitTopLevel(tokens, logicOp);
     if (parts.length >= 2) {
       const children: Array<AnalyzedExpr> = [];
+      const flatItems: Array<AnalyzedExpr> = [];
       let taut = false;
       const posAtoms = new Set<string>();
       const negAtoms = new Set<string>();
       const cmpKeys = new Set<string>();
-      for (const part of parts) {
-        if (part.length === 0) continue;
-        const child = analyzeExpr(part, depth + 1);
-        children.push(child);
+      const recordItem = (child: AnalyzedExpr): void => {
         if (child.taut || child.constant !== undefined) taut = true;
         if (child.baseNorm !== "") {
           if (child.negated) {
@@ -554,6 +648,21 @@ const analyzeExpr = (
           }
           cmpKeys.add(k);
         }
+      };
+      for (const part of parts) {
+        if (part.length === 0) continue;
+        const child = analyzeExpr(part, depth + 1);
+        children.push(child);
+        recordItem(child);
+        if (child.flatOp === logicOp && child.flatItems !== undefined) {
+          flatItems.push(withoutFlat(child));
+          for (const nested of child.flatItems) {
+            flatItems.push(nested);
+            recordItem(nested);
+          }
+        } else {
+          flatItems.push(child);
+        }
       }
       const norm = Arr.join(
         Arr.map(children, (ch) => ch.norm),
@@ -563,6 +672,8 @@ const analyzeExpr = (
         norm,
         negated: false,
         baseNorm: norm,
+        flatOp: logicOp,
+        flatItems,
         constant: undefined,
         taut,
       };
@@ -610,26 +721,7 @@ const analyzeExpr = (
     if (rest.length > 0 && !hasTopLevelBarrier(rest)) {
       const inner = analyzeExpr(rest, depth + 1);
       const odd = bangCount % 2 === 1;
-      let constant: boolean | undefined = inner.constant;
-      if (constant !== undefined && odd) constant = !constant;
-      const negated = odd ? !inner.negated : inner.negated;
-      const norm = negated ? `!${inner.baseNorm}` : inner.baseNorm;
-      const cmp =
-        odd && inner.cmp !== undefined
-          ? {
-              op: COMPLEMENT_CMP.get(inner.cmp.op) ?? inner.cmp.op,
-              lhs: inner.cmp.lhs,
-              rhs: inner.cmp.rhs,
-            }
-          : inner.cmp;
-      return {
-        norm,
-        negated,
-        baseNorm: inner.baseNorm,
-        ...(cmp === undefined ? {} : { cmp }),
-        constant,
-        taut: inner.taut,
-      };
+      return odd ? negateAnalyzed(inner) : inner;
     }
   }
 

@@ -253,7 +253,11 @@ const COMPACT_SUBSTRING_MARKERS: ReadonlyArray<readonly [string, string]> = [
   ["mock", "mock"],
   ["stub", "stub"],
   ["fake", "fake"],
+  ["faking", "fake"],
 ];
+
+const TODO_BENIGN_RE =
+  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download))/gu;
 
 const splitIdentifierTokens = (raw: string): ReadonlyArray<string> => {
   const expanded = Str.replace(
@@ -290,14 +294,8 @@ export const detectStubMarker = (text: string): string | undefined => {
     if (/shim(?!mer)/u.test(compact)) return "shim";
     if (Str.includes("noop")(Str.replace(/snoop/gu, "")(compact)))
       return "noop";
-    for (const token of tokens) {
-      if (
-        token !== "autodo" &&
-        !Str.includes("mastodon")(token) &&
-        (Str.startsWith("todo")(token) || Str.endsWith("todo")(token))
-      )
-        return "todo";
-    }
+    if (Str.includes("todo")(Str.replace(TODO_BENIGN_RE, "")(compact)))
+      return "todo";
   }
   return undefined;
 };
@@ -333,7 +331,13 @@ const splitCallee = (
 const CODE_EXT_RE =
   /\.(?:rs|ts|tsx|mts|cts|js|jsx|mjs|cjs|wasm|rlib|so|dylib|dll|a|c|cc|cpp|h)$/iu;
 
-const INDEX_FILE_STEMS = new Set(["lib", "main", "mod", "index"]);
+const RUST_COLLAPSE_STEMS = new Set(["lib", "main", "mod"]);
+
+const JS_TS_COLLAPSE_STEMS = new Set(["index"]);
+
+const RUST_FILE_EXT_RE = /\.rs$/iu;
+
+const JS_TS_FILE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/iu;
 
 const stripCodeExt = (seg: string): string => Str.replace(CODE_EXT_RE, "")(seg);
 
@@ -369,13 +373,24 @@ const allowedCalleeQualifiers = (
     contract.target
   );
   if (modNorm !== undefined) add(modNorm);
-  const artNorm = normalizeQualifierSegments(
-    contract.artifactPath,
-    contract.target
-  );
-  if (artNorm !== undefined) add(artNorm);
+  if (contract.target !== "rust") {
+    const artNorm = normalizeQualifierSegments(
+      contract.artifactPath,
+      contract.target
+    );
+    if (artNorm !== undefined) add(artNorm);
+  }
 
   const rawParts = Str.split("/")(contract.modulePath);
+  const lastRawPart = rawParts[rawParts.length - 1] ?? "";
+  const isRustModule =
+    contract.target === "rust" || RUST_FILE_EXT_RE.test(lastRawPart);
+  const isJsTsModule =
+    !isRustModule &&
+    (contract.target === "ts" || JS_TS_FILE_EXT_RE.test(lastRawPart));
+  let collapseStems: ReadonlySet<string> | undefined = undefined;
+  if (isRustModule) collapseStems = RUST_COLLAPSE_STEMS;
+  else if (isJsTsModule) collapseStems = JS_TS_COLLAPSE_STEMS;
   const noExtParts = Arr.map(rawParts, (seg, i) =>
     i === rawParts.length - 1 ? stripCodeExt(seg) : seg
   );
@@ -383,14 +398,16 @@ const allowedCalleeQualifiers = (
   const crateOrPkg = srcIdx > 0 ? noExtParts[srcIdx - 1] : undefined;
   const afterSrc = srcIdx >= 0 ? noExtParts.slice(srcIdx + 1) : noExtParts;
   const subMods: Array<string> = [...afterSrc];
-  while (
+  if (
+    collapseStems !== undefined &&
     subMods.length > 0 &&
-    INDEX_FILE_STEMS.has(subMods[subMods.length - 1] ?? "")
+    collapseStems.has(subMods[subMods.length - 1] ?? "")
   )
     subMods.pop();
   const lastPart = noExtParts[noExtParts.length - 1];
   const fileStem =
-    lastPart !== undefined && !INDEX_FILE_STEMS.has(lastPart)
+    lastPart !== undefined &&
+    (collapseStems === undefined || !collapseStems.has(lastPart))
       ? lastPart
       : undefined;
 

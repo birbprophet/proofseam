@@ -599,6 +599,72 @@ const SCENARIOS: ReadonlyArray<{
       })),
     expectedCodes: ["aliased-stub"],
   },
+  {
+    name: "concatenated-lowercase-todo-origin",
+    mutate: (i) =>
+      updateInv0(i, (r) => ({
+        ...r,
+        resolvedOriginSymbol: "kerneltodoverifier",
+      })),
+    expectedCodes: ["aliased-stub"],
+  },
+  {
+    name: "rust-index-rs-missing-index-qualifier",
+    mutate: (i) => {
+      const s0 = Arr.getUnsafe(i.seams, 0);
+      const indexMod = Str.replace(
+        "/src/lib.rs",
+        "/src/index.rs"
+      )(s0.modulePath);
+      return updateTrace0(
+        updateInv0(
+          updateSeam0(i, (s) => ({ ...s, modulePath: indexMod })),
+          (r) => ({
+            ...r,
+            modulePath: indexMod,
+            resolvedOriginPath: indexMod,
+          })
+        ),
+        (t) => ({ ...t, actualModulePath: indexMod })
+      );
+    },
+    expectedCodes: ["module-path-mismatch"],
+  },
+  {
+    name: "rust-artifact-derived-qualifier-override",
+    mutate: (i) => {
+      const s0 = Arr.getUnsafe(i.seams, 0);
+      const subMod = Str.replace(
+        "/src/lib.rs",
+        "/src/verifier.rs"
+      )(s0.modulePath);
+      const crateName = Str.split("::")(
+        Arr.getUnsafe(i.traces, 0).actualCallee ?? ""
+      )[0];
+      const shortArtifact = `${crateName}.rlib`;
+      return updateTrace0(
+        updateInv0(
+          updateSeam0(i, (s) => ({
+            ...s,
+            modulePath: subMod,
+            artifactPath: shortArtifact,
+          })),
+          (r) => ({
+            ...r,
+            modulePath: subMod,
+            resolvedOriginPath: subMod,
+            artifactPath: shortArtifact,
+          })
+        ),
+        (t) => ({
+          ...t,
+          actualModulePath: subMod,
+          artifactPath: shortArtifact,
+        })
+      );
+    },
+    expectedCodes: ["module-path-mismatch"],
+  },
 ];
 
 const MALFORMED_JSON: ReadonlyArray<(valid: string) => string> = [
@@ -650,6 +716,74 @@ describe("real-entrypoint-audit MBT", () => {
               assert.strictEqual(vRev.verdictDigest, v.verdictDigest);
               assert.deepStrictEqual(vRev.auditedSeams, v.auditedSeams);
               assert.deepStrictEqual(vRev.exercisedSymbols, v.exercisedSymbols);
+
+              const s0 = Arr.getUnsafe(input.seams, 0);
+              const t0 = Arr.getUnsafe(input.traces, 0);
+              const rustIndexMod = Str.replace(
+                "/src/lib.rs",
+                "/src/index.rs"
+              )(s0.modulePath);
+              const rustCrate = Str.split("::")(t0.actualCallee ?? "")[0];
+              const rustIndexCallee = `${rustCrate}::index::${s0.symbol}`;
+              const rustIndexValid = evaluateBoth(
+                updateTrace0(
+                  updateInv0(
+                    updateSeam0(input, (s) => ({
+                      ...s,
+                      modulePath: rustIndexMod,
+                    })),
+                    (r) => ({
+                      ...r,
+                      modulePath: rustIndexMod,
+                      resolvedOriginPath: rustIndexMod,
+                    })
+                  ),
+                  (tr) => ({
+                    ...tr,
+                    actualModulePath: rustIndexMod,
+                    actualCallee: rustIndexCallee,
+                    calleeChain: [rustIndexCallee],
+                  })
+                )
+              );
+              assert.isTrue(
+                rustIndexValid.accepted,
+                JSON.stringify(rustIndexValid.findings)
+              );
+
+              const tsIdx = input.seams.length - 1;
+              const tsSeam = Arr.getUnsafe(input.seams, tsIdx);
+              const tsIndexMod = "packages/core/src/contract/index.ts";
+              const tsIndexCallee = `contract#${tsSeam.symbol}`;
+              const tsIndexValid = evaluateBoth({
+                ...input,
+                seams: Arr.map(input.seams, (s, idx) =>
+                  idx === tsIdx ? { ...s, modulePath: tsIndexMod } : s
+                ),
+                inventory: Arr.map(input.inventory, (r, idx) =>
+                  idx === tsIdx
+                    ? {
+                        ...r,
+                        modulePath: tsIndexMod,
+                        resolvedOriginPath: tsIndexMod,
+                      }
+                    : r
+                ),
+                traces: Arr.map(input.traces, (tr, idx) =>
+                  idx === tsIdx
+                    ? {
+                        ...tr,
+                        actualModulePath: tsIndexMod,
+                        actualCallee: tsIndexCallee,
+                        calleeChain: [tsIndexCallee],
+                      }
+                    : tr
+                ),
+              });
+              assert.isTrue(
+                tsIndexValid.accepted,
+                JSON.stringify(tsIndexValid.findings)
+              );
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -835,6 +969,9 @@ describe("real-entrypoint-audit MBT", () => {
           "dryRunExecutor",
           "todo_kernel",
           "todokernel",
+          "kerneltodoverifier",
+          "eval_to_do_gate",
+          "kernelfakingverifier",
           "in_memory_fake_store",
           "inmemoryfake",
         ];
@@ -850,6 +987,10 @@ describe("real-entrypoint-audit MBT", () => {
           "substituteExpr",
           "submitProof",
           "snoopChannel",
+          "mastodonClient",
+          "autodocGenerator",
+          "protodomainCheck",
+          "autodownloadArtifact",
         ];
         const verdict = yield* checkTape({
           seed: 0x0285_2003,

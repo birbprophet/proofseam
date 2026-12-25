@@ -965,6 +965,136 @@ const SCENARIOS: ReadonlyArray<{
     },
   },
   {
+    name: "tautology-nested-associative-or",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a || (b || !a)",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "contradiction-nested-associative-and",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a && (b && !a)",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "tautology-deeply-nested-associative-or",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "(a || c) || (b || !a)",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "contradiction-deeply-nested-associative-and",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "(a && c) && (b && !a)",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
+    name: "tautology-demorgan-nested-or",
+    build: (w) => {
+      const file = Arr.getUnsafe(Arr.getUnsafe(w.suites, 0).breaks, 0).file;
+      return {
+        input: makeInput(
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a",
+            })
+          ),
+          toManifest(
+            replaceFirstInSuite(w, 0, 0, {
+              file,
+              find: "a && b",
+              replace: "a || !(b && a)",
+            })
+          )
+        ),
+        expectedCodes: ["fault-weakened"],
+        expectNegativeDelta: true,
+      };
+    },
+  },
+  {
     name: "duplicate-triple-baseline-same-suite",
     build: (w) => {
       const s0 = Arr.getUnsafe(w.suites, 0);
@@ -1554,6 +1684,38 @@ describe("fault-strength-diff MBT", () => {
               });
               assert.strictEqual(eqReflexProf.kind, "coarse-constant");
               assert.strictEqual(neqReflexProf.kind, "coarse-constant");
+
+              for (const nestedExpr of [
+                "a || (b || !a)",
+                "a && (b && !a)",
+                "(a || c) || (b || !a)",
+                "a && (b && (c && !a))",
+                "a || !(b && a)",
+              ]) {
+                const prof = C.classifyPlantedFaultStrength({
+                  find: "a && b",
+                  replace: nestedExpr,
+                });
+                assert.strictEqual(prof.kind, "coarse-constant", nestedExpr);
+                assert.strictEqual(prof.preservedConjuncts, 0, nestedExpr);
+                assert.isBelow(prof.tier, narrowProf.tier, nestedExpr);
+                assert.isBelow(prof.score, narrowProf.score, nestedExpr);
+              }
+              for (const nonTautExpr of [
+                "a || (b && !a)",
+                "a && (b || !a)",
+                "a || (cond ? b || !a : c)",
+              ]) {
+                const prof = C.classifyPlantedFaultStrength({
+                  find: "a && b",
+                  replace: nonTautExpr,
+                });
+                assert.notStrictEqual(
+                  prof.kind,
+                  "coarse-constant",
+                  nonTautExpr
+                );
+              }
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
