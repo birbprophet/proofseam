@@ -19595,6 +19595,165 @@
           "replace": "true"
         }
       ]
+    },
+    "packages/core/test/realize/wasm-abi.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/wasm-abi.ts",
+        "packages/core/src/contract/wasm-abi.ts",
+        "packages/core/src/realize/rust-crate-exec.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "code: \"duplicate-import\" as const,",
+          "replace": "code: \"undeclared-import\" as const,"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "i.abi?.imports ?? []",
+          "replace": "imports"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "...(i.abi === undefined",
+          "replace": "...(i.abi !== undefined"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (expected !== actual)",
+          "replace": "if (wanted !== undefined && expected !== actual)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "wanted === undefined ? \"absent\" : renderType(wanted)",
+          "replace": "wanted === undefined ? \"absent\" : renderType(type)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (!observed.has(symbol))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "accepted: findings.length === 0,",
+          "replace": "accepted: true,"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "func(${Arr.join(type.params, \",\")})->(",
+          "replace": "func()->("
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "->(${Arr.join(type.results, \",\")})",
+          "replace": "->()"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "type.mutable ? \"mut \" : \"\"",
+          "replace": "\"\""
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (value > MAX_U32) fail(\"LEB128 integer exceeds 32 bits\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (i === last && sign !== 0 && sign !== 0x7f >> signBit)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (count > end - pos) fail(\"truncated input\");",
+          "replace": "if (false) fail(\"truncated input\");"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (size > bytes.length - pos) {",
+          "replace": "if (false) {"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (pos !== end) fail(\"section size mismatch\");",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (next <= rank)",
+          "replace": "if (next < 0)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (bodies !== definedFuncs)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (exports.has(symbol))",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (minimum > maximum)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (flag > 1)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (mutability > 1)",
+          "replace": "if (false)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (stack.length !== 1 || stack[0] !== expected)",
+          "replace": "if (stack.length !== 1)"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "source?.mutable === false ? source.value",
+          "replace": "source !== undefined ? source.value"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "fatal: true, ignoreBOM: true",
+          "replace": "fatal: true, ignoreBOM: false"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "fatal: true, ignoreBOM: true",
+          "replace": "fatal: false, ignoreBOM: true"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (start?.params.length !== 0 || start.results.length !== 0)",
+          "replace": "if (start === undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/wasm-abi.ts",
+          "find": "isUnique(Arr.map(xs, wasmImportSymbol))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/wasm-abi.ts",
+          "find": "isUnique(Arr.map(xs, (x) => x.name))",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/contract/wasm-abi.ts",
+          "find": "v.accepted === (v.findings.length === 0)",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-exec.ts",
+          "find": ": C.decodeWasmAbiSpec(i.wasmAbi);",
+          "replace": ": R.succeed(undefined);"
+        }
+      ]
     }
   }
 }

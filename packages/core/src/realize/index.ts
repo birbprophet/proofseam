@@ -207,3 +207,9 @@ export {
   prepareRustSyntax,
   RustSyntaxUnavailable,
 } from "./rust-syntax.ts";
+export {
+  checkWasmAbi,
+  formatWasmAbiFindings,
+  inspectWasmInterface,
+  type WasmInterface,
+} from "./wasm-abi.ts";
