@@ -272,7 +272,8 @@ interface ModuleScope {
   readonly globs: Array<Path | undefined>;
   readonly children: Map<string, ModuleScope>;
   readonly files: Set<string>;
-  hasMacroItems: boolean;
+  readonly macros: Array<Path | undefined>;
+  readonly outer: ModuleScope | undefined;
 }
 
 interface TraitRef {
@@ -314,10 +315,12 @@ type Origin =
       readonly globbed?: number | undefined;
     }
   | { readonly kind: "unknown" }
+  | { readonly kind: "exhausted" }
   | { readonly kind: "absent" };
 
 const UNKNOWN: Origin = { kind: "unknown" };
 const ABSENT: Origin = { kind: "absent" };
+const EXHAUSTED: Origin = { kind: "exhausted" };
 const NO_ENV: Env = { self: undefined, generics: new Map() };
 const GLOB_PROBE = "<glob>";
 const MAX_HOPS = 32;
@@ -326,7 +329,11 @@ const MAX_STEPS = 20_000;
 const isLocalType = (origin: Origin): boolean =>
   origin.kind === "local" || origin.kind === "generic";
 
-const makeScope = (id: string, parent?: ModuleScope): ModuleScope => ({
+const makeScope = (
+  id: string,
+  parent?: ModuleScope,
+  outer?: ModuleScope
+): ModuleScope => ({
   id,
   parent,
   declared: new Map(),
@@ -334,8 +341,28 @@ const makeScope = (id: string, parent?: ModuleScope): ModuleScope => ({
   globs: [],
   children: new Map(),
   files: new Set(),
-  hasMacroItems: false,
+  macros: [],
+  outer,
 });
+
+const moduleOf = (scope: ModuleScope): ModuleScope => {
+  let cur = scope;
+  while (cur.outer !== undefined) cur = cur.outer;
+  return cur;
+};
+
+const itemMacros = (
+  items: ReadonlyArray<RustNode>
+): ReadonlyArray<Path | undefined> =>
+  A.flatMap(items, (item) => {
+    const call =
+      item.type === "expression_statement" ? item.namedChildren[0] : item;
+    return call?.type === "macro_invocation"
+      ? [rustPathSegments(call.childForFieldName("macro"))]
+      : [];
+  });
+
+const INERT_ITEM_MACROS = new Set(["declare_id", "entrypoint", "security_txt"]);
 
 const nameOf = (node: RustNode): string | undefined => {
   const name = node.childForFieldName("name")?.text;
@@ -406,6 +433,8 @@ export const collectRustNames = (input: {
   const top = makeScope("");
   const members: Array<MemberSource> = [];
   const constGenerics = new Set<string>();
+  const blocks = new Map<number, ModuleScope>();
+  const localMacros = new Set<string>();
 
   const addImport = (
     scope: ModuleScope,
@@ -483,6 +512,20 @@ export const collectRustNames = (input: {
       ]);
       return;
     }
+    if (node.type === "macro_definition") {
+      localMacros.add(name ?? "");
+      return;
+    }
+    if (node.type === "block") {
+      const inner = makeScope(
+        `${scope.id}::{${String(node.id)}}`,
+        undefined,
+        scope
+      );
+      blocks.set(node.id, inner);
+      visitAll(node.namedChildren, inner, false);
+      return;
+    }
     if (node.type === "foreign_mod_item") {
       for (const item of memberNames(node))
         addImport(scope, item, ["::", "extern", item]);
@@ -494,14 +537,10 @@ export const collectRustNames = (input: {
         return;
       }
       const child =
-        scope.children.get(name) ?? makeScope(`${scope.id}::${name}`, scope);
+        scope.children.get(name) ??
+        makeScope(`${scope.id}::${name}`, moduleOf(scope));
       scope.children.set(name, child);
-      child.hasMacroItems ||= A.some(
-        body.namedChildren,
-        (item) =>
-          item.type === "macro_invocation" ||
-          item.namedChildren[0]?.type === "macro_invocation"
-      );
+      child.macros.push(...itemMacros(body.namedChildren));
       visitAll(body.namedChildren, child, false);
       return;
     }
@@ -552,6 +591,7 @@ export const collectRustNames = (input: {
       });
     visitAll(node.namedChildren, scope, false);
   };
+  top.macros.push(...itemMacros(root.namedChildren));
   visitAll(root.namedChildren, top, false);
 
   const isModuleTrusted = (path: Path): boolean =>
@@ -567,7 +607,10 @@ export const collectRustNames = (input: {
   const root0 = makeContext(top, NO_ENV);
   const contexts: Array<Context> = [root0];
   const context = (): Context => contexts.at(-1) ?? root0;
-  let steps = 0;
+  let budget = { steps: 0, spent: false };
+  const startBudget = (): void => {
+    budget = { steps: 0, spent: false };
+  };
 
   const traitHas = (
     traits: ReadonlyArray<TraitRef>,
@@ -632,6 +675,7 @@ export const collectRustNames = (input: {
               ? undefined
               : origin.globbed + rest.length,
         };
+      case "exhausted":
       case "absent":
       case "member":
       case "unknown":
@@ -642,6 +686,7 @@ export const collectRustNames = (input: {
   const certainty = (origin: Origin): number => {
     if (origin.kind === "absent") return 0;
     if (origin.kind === "unknown") return 2;
+    if (origin.kind === "exhausted") return 5;
     if (origin.kind !== "path") return 3;
     if (origin.globbed !== undefined) return 1;
     return isModuleTrusted(origin.path) ? 3 : 4;
@@ -672,12 +717,29 @@ export const collectRustNames = (input: {
       : ABSENT;
   };
 
+  const isOpaqueMacro = (
+    scope: ModuleScope,
+    macro: Path | undefined
+  ): boolean => {
+    const name = macro?.at(-1) ?? "";
+    if (!INERT_ITEM_MACROS.has(name) || localMacros.has(name)) return true;
+    const isImported = macro?.length === 1 && scope.imports.has(name);
+    if (macro?.length === 1 && !isImported) return false;
+    return !isModuleTrusted(
+      (isImported ? scope.imports.get(name) : macro) ?? []
+    );
+  };
+
   const throughGlobs = (
     scope: ModuleScope,
     path: Path,
     seen: ReadonlySet<string>
   ): Origin => {
-    let best: Origin = ABSENT;
+    let best: Origin = A.some(scope.macros, (macro) =>
+      isOpaqueMacro(scope, macro)
+    )
+      ? UNKNOWN
+      : ABSENT;
     for (const glob of scope.globs) {
       const found = throughGlob(scope, glob, path, seen);
       if (certainty(found) > certainty(best)) best = found;
@@ -696,18 +758,22 @@ export const collectRustNames = (input: {
   ): Origin => {
     const [head, ...rest] = path;
     if (head === undefined) return { kind: "module", scope };
-    steps += 1;
-    if (visited.size >= MAX_HOPS || steps > MAX_STEPS) return UNKNOWN;
+    budget.steps += 1;
+    budget.spent ||= visited.size >= MAX_HOPS || budget.steps > MAX_STEPS;
+    if (budget.spent) return EXHAUSTED;
     const key = `${scope.id} ${String(env === undefined)} ${A.join(path, "::")}`;
     if (visited.has(key)) return ABSENT;
     const seen = new Set([...visited, key]);
     if (head === "::") return { kind: "path", path: rest };
     if (head === "crate") return { kind: "path", path };
-    if (head === "self") return settle(walk(scope, rest, undefined, seen));
-    if (head === "super")
-      return scope.parent === undefined
+    if (head === "self")
+      return settle(walk(moduleOf(scope), rest, undefined, seen));
+    if (head === "super") {
+      const { parent } = moduleOf(scope);
+      return parent === undefined
         ? { kind: "path", path }
-        : settle(walk(scope.parent, rest, undefined, seen));
+        : settle(walk(parent, rest, undefined, seen));
+    }
     if (head === "Self") {
       const self = env?.self;
       return self === undefined || self[0] === "Self"
@@ -755,8 +821,9 @@ export const collectRustNames = (input: {
       return { kind: "path", path };
     const globbed = throughGlobs(scope, path, seen);
     if (globbed.kind !== "absent") return globbed;
+    if (scope.outer !== undefined) return walk(scope.outer, path, env, seen);
     if (env !== undefined) return { kind: "path", path };
-    return scope.hasMacroItems ? UNKNOWN : ABSENT;
+    return ABSENT;
   };
 
   const originOf = (path: Path): Origin => {
@@ -764,11 +831,17 @@ export const collectRustNames = (input: {
     const key = A.join(path, "::");
     const cached = current.origins.get(key);
     if (cached !== undefined) return cached;
-    steps = 0;
+    startBudget();
     const found = walk(current.scope, path, current, new Set());
-    const origin = steps > MAX_STEPS ? UNKNOWN : found;
+    const origin = budget.spent ? EXHAUSTED : found;
     current.origins.set(key, origin);
     return origin;
+  };
+
+  const isImported = (name: string): boolean => {
+    let scope: ModuleScope | undefined = context().scope;
+    while (scope !== undefined && !scope.imports.has(name)) scope = scope.outer;
+    return scope !== undefined;
   };
 
   const isBare = (path: Path): boolean => {
@@ -779,13 +852,14 @@ export const collectRustNames = (input: {
       origin.globbed === undefined &&
       origin.path.length === 1 &&
       origin.path[0] === path[0] &&
-      !context().scope.imports.has(path[0] ?? "")
+      !isImported(path[0] ?? "")
     );
   };
 
   const isKnown = (origin: Origin): boolean =>
     origin.kind !== "path" &&
     origin.kind !== "unknown" &&
+    origin.kind !== "exhausted" &&
     origin.kind !== "absent";
 
   const isTrustedOrigin = (origin: Origin): boolean =>
@@ -806,14 +880,9 @@ export const collectRustNames = (input: {
   const isStandard = (origin: Origin): boolean =>
     origin.kind === "path" && RUST_STANDARD.has(origin.path[0] ?? "");
 
-  const isPrelude = (name: string): boolean => {
-    const { scope } = context();
-    return (
-      RUST_PRELUDE.has(name) &&
-      !scope.imports.has(name) &&
-      !scope.declared.has(name)
-    );
-  };
+  const isPrelude = (name: string): boolean =>
+    RUST_PRELUDE.has(name) &&
+    (isBare([name]) || originOf([name]).kind === "unknown");
 
   const hasUntrustedGlob = (): boolean =>
     originOf([GLOB_PROBE]).kind === "unknown";
@@ -832,6 +901,10 @@ export const collectRustNames = (input: {
     enter: (node) => {
       const current = context();
       const { scope } = current;
+      if (node.type === "block") {
+        contexts.push(makeContext(blocks.get(node.id) ?? scope, current));
+        return;
+      }
       const name = nameOf(node) ?? "";
       if (node.type === "mod_item") {
         contexts.push(makeContext(scope.children.get(name) ?? scope, NO_ENV));
@@ -895,8 +968,11 @@ export const collectRustNames = (input: {
         )
       );
     },
-    isImported: (name) => context().scope.imports.has(name),
-    isReexported: (name) => !isBare([name]) && originOf([name]).kind === "path",
+    isImported,
+    isReexported: (name) =>
+      !isBare([name]) &&
+      (originOf([name]).kind === "path" ||
+        originOf([name]).kind === "exhausted"),
     hasUntrustedGlob,
   };
 };

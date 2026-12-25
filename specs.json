@@ -17985,8 +17985,8 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "return patternRoles(prop[\"value\"], loaderMemberRole(role, key));",
-          "replace": "return patternRoles(prop[\"value\"], undefined);"
+          "find": "        loaderMemberRole(role, tsPatternKey(prop))\n",
+          "replace": "        undefined\n"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
@@ -18040,7 +18040,7 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "visited.size >= MAX_HOPS || steps > MAX_STEPS",
+          "find": "visited.size >= MAX_HOPS || budget.steps > MAX_STEPS",
           "replace": "false"
         },
         {
@@ -18050,8 +18050,8 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return scope.hasMacroItems ? UNKNOWN : ABSENT;",
-          "replace": "return ABSENT;"
+          "find": "      child.macros.push(...itemMacros(body.namedChildren));\n",
+          "replace": ""
         },
         {
           "file": "packages/core/src/witness/zero-magic-provenance.ts",
@@ -18070,17 +18070,12 @@
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "if (key === undefined) return \"factory\";",
-          "replace": "if (key === undefined) return undefined;"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
           "find": "return name === undefined || NODE_MODULE.has(name) ? \"namespace\" : undefined;",
           "replace": "return undefined;"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        loaderRole(cur[\"object\"]) === \"namespace\" &&\n",
+          "find": "        loaderRole(cur[\"object\"]) !== undefined &&\n",
           "replace": "        false &&\n"
         },
         {
@@ -18092,6 +18087,66 @@
           "file": "packages/core/src/witness/zero-magic-constant.ts",
           "find": "if (method === \"getBuiltinModule\") return \"namespace\";",
           "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(isBare([name]) || originOf([name]).kind === \"unknown\")",
+          "replace": "true"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      blocks.set(node.id, inner);\n      visitAll(node.namedChildren, inner, false);",
+          "replace": "      blocks.set(node.id, inner);\n      visitAll(node.namedChildren, scope, false);"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "makeContext(blocks.get(node.id) ?? scope, current)",
+          "replace": "makeContext(scope, current)"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (scope.outer !== undefined) return walk(scope.outer, path, env, seen);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "const origin = budget.spent ? EXHAUSTED : found;",
+          "replace": "const origin = found;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "originOf([name]).kind === \"exhausted\"",
+          "replace": "false"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "  top.macros.push(...itemMacros(root.namedChildren));\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (!INERT_ITEM_MACROS.has(name) || localMacros.has(name)) return true;",
+          "replace": "if (!INERT_ITEM_MACROS.has(name)) return true;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (macro?.length === 1 && !isImported) return false;",
+          "replace": "return false;"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (key === undefined) emitExternalLoad(prop, ctxName);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "refuseOpaqueKeys(prop[\"value\"], loaderMemberRole(role, key), ctxName);",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "(parent.type === \"generic_function\" && isRustCallee(parent))",
+          "replace": "parent.type === \"generic_function\""
         }
       ]
     },

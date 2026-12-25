@@ -239,8 +239,9 @@ The gate reads the syntax of one file at a time. It checks where an imported val
 
 - An imported value read in a math file, under any local name, unless its module is listed in `governedConfigModules` or is a built-in Solana library. This covers renamed imports, inline `require(...)` and `import(...)`, qualified Rust paths such as `crate::fees::RATE`, and imported enum variants and function references used as values. Renames, inline-module re-exports under any casing, and `createRequire` loaders in the same file are followed.
 - A Rust value that only a glob import could supply, unless every glob that could supply it is trusted. A trusted glob vouches for unqualified names. For a path such as `Rent::get` it vouches only when that path is called and `liveStateCalls` lists it with its type. Reading the same path as a value is refused.
-- A Rust name that is still unresolved after 32 hops or 20,000 lookup steps, such as a cycle of re-exports.
-- A computed property that is not a constant string, read from `node:module`, or from a module whose name is not a constant string.
+- A Rust name whose lookup passes 32 hops or 20,000 steps, such as a long alias chain or a cycle of re-exports. The lookup stops there, and no other candidate can answer for the name.
+- A name that only a trusted glob supplies in a module that also has item macros other than `declare_id!`, `entrypoint!`, and `security_txt!`, because such a macro could define it.
+- A computed property that is not a constant string, read or destructured at any depth from `node:module`, from a loader obtained from it, or from a module whose name is not a constant string. A rest element over these is refused too.
 - A symlink cycle under a directory that a math glob can reach, whatever file type the glob names. `analyze` exits `1`.
 - An imported Rust name passed as a generic argument, because a single file does not show whether it is a type or a constant. Arguments of `Box`, `Option`, `Result`, `Vec`, the built-in Solana library types, and items declared in the same file without const parameters are taken as types.
 - A file that does not parse, has an unsupported type, or needs a parser that is unavailable. `analyze` reports it as `PROOFSEAM_ANALYZER_REFUSAL` and exits `2`, also with `--preview`. A baseline can neither contain nor accept this code.
@@ -250,6 +251,7 @@ The gate reads the syntax of one file at a time. It checks where an imported val
 - The body of an imported function, class, or macro. A call to an imported helper is allowed, so a constant that the helper returns or applies is not reported. Put the helper's own file under the math globs to check it.
 - Re-export chains. A governed module that re-exports a constant from elsewhere is trusted for that constant.
 - That a module listed in `governedConfigModules`, or a call listed in `liveStateCalls`, really supplies governed or live values. Both lists are trusted as written, so review a change to them like a change to the baseline.
+- Prelude names such as `None` and `Some` in a Rust file with an untrusted glob import. They are taken as the prelude's own unless the file visibly re-exports or imports another item under that name.
 - Rust macros that declare or import names. A capitalized or qualified name that the file does not visibly declare is refused, but a lowercase one is taken as a local value.
 - Function parameters. The caller chooses their values, and only a Rust parameter with a type from a trusted module may scale a power of ten.
 

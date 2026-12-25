@@ -503,6 +503,10 @@ const LOADER_HOSTS = new Set([
   "window",
 ]);
 
+const tsPatternKey = (prop: AstNode): string | undefined =>
+  tsStaticString(prop["key"]) ??
+  (prop["computed"] === true ? undefined : strProp(prop["key"], "name"));
+
 const loaderNameRole = (name: string | undefined): LoaderRole | undefined => {
   if (name === "createRequire") return "factory";
   return name === "require" ? "loader" : undefined;
@@ -511,11 +515,10 @@ const loaderNameRole = (name: string | undefined): LoaderRole | undefined => {
 const loaderMemberRole = (
   owner: LoaderRole | undefined,
   key: string | undefined
-): LoaderRole | undefined => {
-  if (owner !== "namespace") return loaderNameRole(key);
-  if (key === undefined) return "factory";
-  return NODE_MODULE_SELF.has(key) ? "namespace" : loaderNameRole(key);
-};
+): LoaderRole | undefined =>
+  owner === "namespace" && NODE_MODULE_SELF.has(key ?? "")
+    ? "namespace"
+    : loaderNameRole(key);
 
 const loaderModuleRole = (specifier: unknown): LoaderRole | undefined => {
   const name = tsStaticString(specifier);
@@ -952,11 +955,10 @@ const analyzeTsSource = (input: {
     return A.flatMap(listProp(pat, "properties"), (prop) => {
       if (!isRec(prop)) return [];
       if (prop["type"] === "RestElement") return patternRoles(prop, role);
-      const key =
-        prop["computed"] === true
-          ? tsStaticString(prop["key"])
-          : (tsStaticString(prop["key"]) ?? strProp(prop["key"], "name"));
-      return patternRoles(prop["value"], loaderMemberRole(role, key));
+      return patternRoles(
+        prop["value"],
+        loaderMemberRole(role, tsPatternKey(prop))
+      );
     });
   };
 
@@ -1360,6 +1362,22 @@ const analyzeTsSource = (input: {
       );
   };
 
+  const refuseOpaqueKeys = (
+    pat: unknown,
+    role: LoaderRole | undefined,
+    ctxName: string | undefined
+  ): void => {
+    if (!isRec(pat) || role === undefined) return;
+    if (pat["type"] === "AssignmentPattern")
+      refuseOpaqueKeys(pat["left"], role, ctxName);
+    for (const prop of listProp(pat, "properties")) {
+      if (!isRec(prop)) continue;
+      const key = tsPatternKey(prop);
+      if (key === undefined) emitExternalLoad(prop, ctxName);
+      refuseOpaqueKeys(prop["value"], loaderMemberRole(role, key), ctxName);
+    }
+  };
+
   const inspectLoad = (node: unknown, ctxName: string | undefined): void => {
     const cur = unwrapTs(node);
     if (!isRec(cur)) return;
@@ -1371,7 +1389,7 @@ const analyzeTsSource = (input: {
       inspectLoad(cur["object"], ctxName);
       if (cur["computed"] === true) inspectExpr(cur["property"], ctxName);
       if (
-        loaderRole(cur["object"]) === "namespace" &&
+        loaderRole(cur["object"]) !== undefined &&
         tsPropertyName(cur) === undefined
       )
         emitExternalLoad(cur, ctxName);
@@ -1799,6 +1817,7 @@ const analyzeTsSource = (input: {
           bindPattern(d["id"], init);
         } else declarePattern(d["id"], "unset");
         inspectPattern(d["id"], nameHint);
+        refuseOpaqueKeys(d["id"], loaderRole(init), nameHint);
       }
       return;
     }
@@ -2048,6 +2067,7 @@ const RUST_CONST_LITERALS = new Set([
 ]);
 
 const RUST_LEXICAL_ITEMS = new Set([
+  "block",
   "enum_item",
   "function_item",
   "function_signature_item",
@@ -2204,11 +2224,11 @@ const rustPlaceRoot = (node: RustNode | null): string | undefined => {
 };
 
 const isRustCallee = (node: RustNode): boolean => {
-  const parent = node.parent;
+  const { parent } = node;
+  if (parent?.childForFieldName("function")?.id !== node.id) return false;
   return (
-    parent !== null &&
-    (parent.type === "call_expression" || parent.type === "generic_function") &&
-    parent.childForFieldName("function")?.id === node.id
+    parent.type === "call_expression" ||
+    (parent.type === "generic_function" && isRustCallee(parent))
   );
 };
 
