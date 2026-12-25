@@ -1,0 +1,65 @@
+% Enforces Axiomatic Design package and module layer isolation across transitive imports.
+%
+% Generated from package.json standard.architecture via `vp exec standard sync-semguard`.
+% Do not edit by hand; update standard.architecture and re-run `vp exec standard sync-semguard`.
+
+source_file(File) :-
+  ts:file(File),
+  notMatchesRegex(File, "(^|/)(?:tests?|__tests__|fixtures|__fixtures__)/|[.](?:test|spec|proof|fake)[.][cm]?[jt]sx?$|(^|/)(?:vite|vitest|tsdown|knip)[.]config[.][cm]?[jt]sx?$").
+
+edge(From, To) :-
+  source_file(From),
+  ts:resolved(From, _, To),
+  source_file(To).
+
+reaches(From, To) :-
+  edge(From, To).
+
+reaches(From, To) :-
+  edge(From, Mid),
+  reaches(Mid, To).
+
+edge_line(From, To, Line) :-
+  ts:import(From, _, To, _, Line).
+
+has_import_line(From, To) :-
+  ts:import(From, _, To, _, _).
+
+edge_line(From, To, 1) :-
+  edge(From, To),
+  !has_import_line(From, To).
+
+reaches_via(From, To, To, Line) :-
+  edge(From, To),
+  edge_line(From, To, Line).
+
+reaches_via(From, Hop, To, Line) :-
+  edge(From, Hop),
+  reaches(Hop, To),
+  edge_line(From, Hop, Line).
+
+forbidden_layer("@proofseam/cli", "@proofseam/web").
+forbidden_layer("@proofseam/core", "@proofseam/cli").
+forbidden_layer("@proofseam/core", "@proofseam/web").
+forbidden_layer("@proofseam/web", "@proofseam/cli").
+forbidden_layer("@proofseam/web", "@proofseam/core").
+
+file_layer(File, "@proofseam/cli") :-
+  source_file(File),
+  startsWith(File, "packages/cli/").
+
+file_layer(File, "@proofseam/core") :-
+  source_file(File),
+  startsWith(File, "packages/core/").
+
+file_layer(File, "@proofseam/web") :-
+  source_file(File),
+  startsWith(File, "apps/web/").
+
+violation(File, Line, Via, Target, FromLayer, ToLayer) :-
+  reaches_via(File, Via, Target, Line),
+  file_layer(File, FromLayer),
+  file_layer(Target, ToLayer),
+  forbidden_layer(FromLayer, ToLayer).
+
+violation(File, Line, Via, Target, FromLayer, ToLayer)

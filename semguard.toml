@@ -4,6 +4,7 @@ exclude = []
 [rules]
 packs = []
 dir = ".semguard/rules"
+inline_ignore = "never"
 warn = []
 deny = []
 off = []
