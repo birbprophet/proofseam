@@ -204,7 +204,56 @@ const makeTwoRun = (
   };
 };
 
+const withOutputs = (t: Tape, left: PublicOut, right: PublicOut): Input => {
+  const { policy: _policy, ...base } = makeTwoRun(t);
+  return {
+    ...base,
+    runs: [
+      { ...Arr.getUnsafe(base.runs, 0), publicOutput: left },
+      { ...Arr.getUnsafe(base.runs, 1), publicOutput: right },
+    ],
+  };
+};
+
+const presenceCases = (
+  field: string,
+  code: Code,
+  absent: PublicOut,
+  empty: PublicOut
+): ReadonlyArray<AdversarialCase> => [
+  {
+    name: `${field}-empty-object-introduced`,
+    expectedCodes: ["missing-public-field", code],
+    build: (t) => withOutputs(t, absent, empty),
+  },
+  {
+    name: `${field}-empty-object-removed`,
+    expectedCodes: ["missing-public-field", code],
+    build: (t) => withOutputs(t, empty, absent),
+  },
+];
+
+const BARE_OUTPUT: PublicOut = {
+  onChainState: { strikeE6: 1 },
+  amounts: { cut: "10", fee: "5" },
+  events: [],
+};
+
+const NUMERIC_SLOT = '"<numeric-slot>"';
+const NUMERIC_OUTPUT: PublicOut = {
+  ...BARE_OUTPUT,
+  onChainState: { reserve: "<numeric-slot>" },
+};
+
 const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
+  ...presenceCases("additional", "amount-divergence", BARE_OUTPUT, {
+    ...BARE_OUTPUT,
+    amounts: { ...BARE_OUTPUT.amounts, additional: {} },
+  }),
+  ...presenceCases("channels", "channel-divergence", BARE_OUTPUT, {
+    ...BARE_OUTPUT,
+    channels: {},
+  }),
   {
     name: "insufficient-runs-single-run",
     expectedCodes: ["insufficient-runs"],
@@ -1078,6 +1127,92 @@ describe("non-interference-seam contract (equity_non_interference MBT)", () => {
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    30_000
+  );
+
+  it.effect(
+    "refuses JSON number lexemes that collide after conversion and keeps exact lexemes",
+    () =>
+      checkTapeRuns({
+        seed: 0x0288_2006,
+        runs: 40,
+        concurrency: 1,
+        gen: (t) => {
+          const unsafe = 2n ** 53n + BigInt(t.int(0, 1_000_000));
+          const tenths = t.int(1, 9);
+          return {
+            json: JSON.stringify(
+              withOutputs(t, NUMERIC_OUTPUT, NUMERIC_OUTPUT)
+            ),
+            inexact: [
+              `${unsafe}`,
+              `-${unsafe}`,
+              `${unsafe}.0`,
+              `${unsafe}e0`,
+              "9.007199254740993e15",
+              `0.${tenths}0000000000000000001`,
+              `${t.int(1, 1_000)}.00000000000000000000001`,
+              `${tenths}e-400`,
+              `-${tenths}e-400`,
+            ],
+            exact: [
+              ["9007199254740991", "9007199254740991.0"],
+              ["-9007199254740991", "-90071992547409910e-1"],
+              [`0.${tenths}`, `${tenths}.0E-1`],
+              [`${tenths}e3`, `${tenths}000`],
+              ["0", "0.000e+5"],
+              [`"${unsafe}"`, `"${unsafe}"`],
+              ['"\\\\\\"9007199254740993"', '"\\\\\\"9007199254740993"'],
+            ],
+          };
+        },
+        prop: ({ json, inexact, exact }) =>
+          Effect.sync(() => {
+            const render = (left: string, right: string): string =>
+              Str.replace(
+                NUMERIC_SLOT,
+                right
+              )(Str.replace(NUMERIC_SLOT, left)(json));
+            for (const lexeme of inexact) {
+              for (const text of [
+                render(lexeme, "1"),
+                render("1", lexeme),
+                Str.replace(
+                  '"strikeE6":200000000',
+                  `"strikeE6":${lexeme}`
+                )(render("1", "1")),
+                Str.replace(
+                  '"atmVol":0.25',
+                  `"atmVol":${lexeme}`
+                )(render("1", "1")),
+              ]) {
+                const v = C.evaluateNonInterferenceSeamJson(text);
+                assert.isFalse(v.accepted, lexeme);
+                assert.deepStrictEqual(codesOf(v), ["invalid-input"], lexeme);
+                assert.strictEqual(v.witnesses[0]?.perturbedValue, lexeme);
+              }
+            }
+            for (const [left = "", right = ""] of exact) {
+              const same = C.evaluateNonInterferenceSeamJson(
+                render(left, right)
+              );
+              assert.isTrue(same.accepted, JSON.stringify(same.witnesses));
+              const diverged = C.evaluateNonInterferenceSeamJson(
+                render(left, "7777")
+              );
+              assert.deepStrictEqual(codesOf(diverged), [
+                "public-state-divergence",
+              ]);
+            }
+            const signedZero = C.evaluateNonInterferenceSeamJson(
+              render("0", "-0")
+            );
+            assert.deepStrictEqual(codesOf(signedZero), [
+              "non-canonical-public-value",
+              "public-state-divergence",
+            ]);
+          }),
       }),
     30_000
   );

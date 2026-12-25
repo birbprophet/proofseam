@@ -51,6 +51,8 @@ const { Boolean: B } = S;
 const MAX_U128 = (1n << 128n) - 1n;
 const UINT_RE = /^(?:0|[1-9]\d*)$/u;
 const NAN_TEXT_RE = /^[+-]?nan$/iu;
+const JSON_STRING_OR_NUMBER_RE =
+  /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/gu;
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
 const StrictNat = Nat.check(
@@ -289,6 +291,34 @@ const refuseInput = (
 const isCanonicalUint128String = (raw: string): boolean => {
   if (!UINT_RE.test(raw) || raw.length > 39) return false;
   return BigInt(raw) <= MAX_U128;
+};
+
+const canonicalDecimal = (lexeme: string): string => {
+  const negative = Str.startsWith("-")(lexeme);
+  const unsigned = negative ? Str.slice(1)(lexeme) : lexeme;
+  const [mantissa, exponent = "0"] = Str.split(Str.toLowerCase(unsigned), "e");
+  const [whole, fraction = ""] = Str.split(mantissa, ".");
+  const digits = `${whole}${fraction}`;
+  let start = 0;
+  while (start < digits.length && digits[start] === "0") start += 1;
+  if (start === digits.length) return "0";
+  let end = digits.length;
+  while (digits[end - 1] === "0") end -= 1;
+  const scale = Number(exponent) - fraction.length + (digits.length - end);
+  return `${negative ? "-" : ""}${Str.slice(start, end)(digits)}e${String(scale)}`;
+};
+
+const isExactJsonNumber = (lexeme: string): boolean => {
+  const value = Number(lexeme);
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) return false;
+  return canonicalDecimal(lexeme) === canonicalDecimal(String(value));
+};
+
+const findInexactJsonNumber = (raw: string): string | undefined => {
+  for (const [token] of Str.matchAll(JSON_STRING_OR_NUMBER_RE)(raw)) {
+    if (!Str.startsWith('"')(token) && !isExactJsonNumber(token)) return token;
+  }
+  return undefined;
 };
 
 const isNanValue = (v: unknown): boolean => {
@@ -1304,6 +1334,36 @@ const compareRunsBitIdentical = (args: {
       message: `Public fee amount diverged across private input perturbation (${baseOut.amounts.fee} vs ${pertOut.amounts.fee})`,
     });
 
+  const checkPresence = (
+    left: Record<string, unknown> | undefined,
+    right: Record<string, unknown> | undefined,
+    channel: string,
+    fieldPath: string,
+    divergence: NonInterferenceViolationCode
+  ): void => {
+    if ((left === undefined) === (right === undefined)) return;
+    for (const code of ["missing-public-field", divergence] as const)
+      push({
+        code,
+        channel,
+        baselineRunId: baseline.runId,
+        perturbedRunId: perturbed.runId,
+        fieldPath,
+        baselineValue: left === undefined ? "<missing>" : encodeSeamValue(left),
+        perturbedValue:
+          right === undefined ? "<missing>" : encodeSeamValue(right),
+        privateDeltaFields,
+        message: `Optional public field ${fieldPath} presence diverged across private input perturbation`,
+      });
+  };
+
+  checkPresence(
+    baseOut.amounts.additional,
+    pertOut.amounts.additional,
+    "amounts",
+    "amounts.additional",
+    "amount-divergence"
+  );
   const baseExtra = baseOut.amounts.additional ?? {};
   const pertExtra = pertOut.amounts.additional ?? {};
   const extraKeys = Arr.sort(
@@ -1516,6 +1576,13 @@ const compareRunsBitIdentical = (args: {
     }
   }
 
+  checkPresence(
+    baseOut.channels,
+    pertOut.channels,
+    "channels",
+    "channels",
+    "channel-divergence"
+  );
   const baseChannels = baseOut.channels ?? {};
   const pertChannels = pertOut.channels ?? {};
   const chKeys = Arr.sort(
@@ -1790,6 +1857,22 @@ export const evaluateNonInterferenceSeamJson = (
         perturbedValue: parsed.failure.message,
         privateDeltaFields: [],
         message: parsed.failure.message,
+      },
+    ]);
+  const inexactNumber = findInexactJsonNumber(raw);
+  if (inexactNumber !== undefined)
+    return refuseInput("<input>", "<input>", [
+      {
+        code: "invalid-input",
+        channel: "<json>",
+        baselineRunId: "<none>",
+        perturbedRunId: "<none>",
+        fieldPath: "<json>",
+        baselineValue:
+          "JSON number exactly representable as a safe integer or shortest round-trip decimal",
+        perturbedValue: inexactNumber,
+        privateDeltaFields: [],
+        message: `JSON number ${inexactNumber} loses precision; encode it as a string or IEEE-754 bits`,
       },
     ]);
   return evaluateUnknownNonInterference(parsed.success);

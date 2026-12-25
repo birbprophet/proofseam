@@ -15384,6 +15384,46 @@
           "file": "packages/core/src/contract/revert-persistence-seam.ts",
           "find": "if (step.actionExecuted && isGuarded)\n          push({\n            ...ctx,\n            field: \"actionExecuted\",\n            expected: \"false\",\n            actual: \"true\",\n            code: \"action-executed-on-breach\",",
           "replace": "if (false)\n          push({\n            ...ctx,\n            field: \"actionExecuted\",\n            expected: \"false\",\n            actual: \"true\",\n            code: \"action-executed-on-breach\","
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!declaredGuardedActions.has(action))",
+          "replace": "if (false && !declaredGuardedActions.has(action))"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "    ...MANDATORY_GUARDED_ACTIONS,\n    ...declaredGuardedActions,",
+          "replace": "    ...declaredGuardedActions,"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "    ...MANDATORY_GUARDED_ACTIONS,\n    ...declaredGuardedActions,\n",
+          "replace": "    ...MANDATORY_GUARDED_ACTIONS,\n"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (evidenceRequired && step.evaluatedEquity === undefined)",
+          "replace": "if (false && step.evaluatedEquity === undefined)"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "\"evaluatedMetrics\",\n      evidenceRequired,",
+          "replace": "\"evaluatedMetrics\",\n      false,"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "step.kind !== \"tripBreaker\" &&\n      !(pre.halted",
+          "replace": "policy.guardedActions.has(step.kind) &&\n      !(pre.halted"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "!(pre.halted && step.txOutcome === \"reverted\")",
+          "replace": "!pre.halted"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "isAuthorizedPeakRebase || post.peakEquity > pre.peakEquity",
+          "replace": "post.peakEquity > pre.peakEquity"
         }
       ]
     },
@@ -15479,6 +15519,31 @@
           "file": "packages/core/src/contract/non-interference-seam.ts",
           "find": "publicOutput: cloneSeamValue(res.success),",
           "replace": "publicOutput: res.success,"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "checkPresence(\n    baseOut.amounts.additional,\n    pertOut.amounts.additional,",
+          "replace": "checkPresence(\n    baseOut.amounts.additional,\n    baseOut.amounts.additional,"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "checkPresence(\n    baseOut.channels,\n    pertOut.channels,",
+          "replace": "checkPresence(\n    baseOut.channels,\n    baseOut.channels,"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (Number.isInteger(value) && !Number.isSafeInteger(value)) return false;",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "return canonicalDecimal(lexeme) === canonicalDecimal(String(value));",
+          "replace": "return true;"
+        },
+        {
+          "file": "packages/core/src/contract/non-interference-seam.ts",
+          "find": "if (inexactNumber !== undefined)",
+          "replace": "if (false && inexactNumber !== undefined)"
         }
       ]
     }

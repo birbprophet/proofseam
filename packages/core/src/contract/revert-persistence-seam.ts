@@ -52,7 +52,7 @@ export const RevertPersistenceActionKind = Lit([
 export type RevertPersistenceActionKind =
   typeof RevertPersistenceActionKind.Type;
 
-export const DEFAULT_GUARDED_ACTIONS: ReadonlyArray<RevertPersistenceActionKind> =
+export const MANDATORY_GUARDED_ACTIONS: ReadonlyArray<RevertPersistenceActionKind> =
   ["fillOrder", "openPosition", "withdraw"];
 
 export const RevertPersistenceTxOutcome = Lit([
@@ -144,6 +144,7 @@ export const RevertPersistenceViolationCode = Lit([
   "missing-trip-metadata",
   "spurious-trip-metadata",
   "missing-required-metric",
+  "missing-evaluation-evidence",
   "non-monotonic-slot",
   "non-monotonic-timestamp",
   "state-continuity-violation",
@@ -532,8 +533,8 @@ const parsePolicy = (
   push: (f: RevertPersistenceFinding) => void
 ): ParsedPolicy => {
   const breachComparison: ThresholdComparison = raw.breachComparison ?? "gte";
-  const guardedList = raw.guardedActions ?? DEFAULT_GUARDED_ACTIONS;
-  const guardedActions = new Set<RevertPersistenceActionKind>();
+  const guardedList = raw.guardedActions ?? MANDATORY_GUARDED_ACTIONS;
+  const declaredGuardedActions = new Set<RevertPersistenceActionKind>();
   for (const action of guardedList) {
     if (action === "tripBreaker" || action === "resetBreaker") {
       push({
@@ -546,7 +547,7 @@ const parsePolicy = (
       });
       continue;
     }
-    if (guardedActions.has(action)) {
+    if (declaredGuardedActions.has(action)) {
       push({
         ...INPUT_CTX,
         field: "policy.guardedActions",
@@ -557,8 +558,23 @@ const parsePolicy = (
       });
       continue;
     }
-    guardedActions.add(action);
+    declaredGuardedActions.add(action);
   }
+  for (const action of MANDATORY_GUARDED_ACTIONS) {
+    if (!declaredGuardedActions.has(action))
+      push({
+        ...INPUT_CTX,
+        field: "policy.guardedActions",
+        expected: `mandatory guarded action ${action}`,
+        actual: "<missing>",
+        code: "invalid-policy",
+        message: `Mandatory guarded action ${action} cannot be dropped by policy.guardedActions`,
+      });
+  }
+  const guardedActions = new Set<RevertPersistenceActionKind>([
+    ...MANDATORY_GUARDED_ACTIONS,
+    ...declaredGuardedActions,
+  ]);
   const additionalThresholds: Array<ParsedThresholdRule> = [];
   const seenMetrics = new Set<string>();
   for (const rule of raw.additionalThresholds ?? []) {
@@ -986,6 +1002,19 @@ const evaluateDecoded = (
         message: `Step ${String(stepIndex)} preState does not match prior persisted state`,
       });
 
+    const evidenceRequired =
+      step.kind !== "tripBreaker" &&
+      !(pre.halted && step.txOutcome === "reverted");
+    if (evidenceRequired && step.evaluatedEquity === undefined)
+      push({
+        ...ctx,
+        field: "evaluatedEquity",
+        expected: "evaluated equity evidence",
+        actual: "<missing>",
+        code: "missing-evaluation-evidence",
+        message: `Risk-evaluating ${step.kind} step omitted evaluatedEquity, so its breach outcome cannot be checked`,
+      });
+
     const preMetricsBreached = checkThresholdMetrics(
       pre.metrics,
       policy,
@@ -1007,12 +1036,21 @@ const evaluateDecoded = (
       policy,
       ctx,
       "evaluatedMetrics",
-      false,
+      evidenceRequired,
       push
     );
 
+    const isAuthorizedPeakRebase =
+      step.kind === "resetBreaker" &&
+      step.txOutcome === "committed" &&
+      policy.allowAuthorizedReset &&
+      policy.resetAuthorities.has(step.actor) &&
+      policy.allowPeakRebaseOnReset &&
+      step.rebasePeakEquity === true;
     const effectivePeak =
-      post.peakEquity > pre.peakEquity ? post.peakEquity : pre.peakEquity;
+      isAuthorizedPeakRebase || post.peakEquity > pre.peakEquity
+        ? post.peakEquity
+        : pre.peakEquity;
     const preDrawdownBreached = isDrawdownBreached(
       pre.peakEquity,
       pre.currentEquity,
@@ -1047,17 +1085,9 @@ const evaluateDecoded = (
 
     const isGuarded = policy.guardedActions.has(step.kind);
     const wasLatchedBeforeStep = latchedBreach;
-    const isAuthorizedResetAttempt =
-      step.kind === "resetBreaker" && step.txOutcome === "committed";
 
     if (post.peakEquity < pre.peakEquity) {
-      const rebaseAllowed =
-        isAuthorizedResetAttempt &&
-        policy.allowAuthorizedReset &&
-        policy.resetAuthorities.has(step.actor) &&
-        policy.allowPeakRebaseOnReset &&
-        step.rebasePeakEquity === true;
-      if (!rebaseAllowed)
+      if (!isAuthorizedPeakRebase)
         push({
           ...ctx,
           field: "postState.peakEquity",

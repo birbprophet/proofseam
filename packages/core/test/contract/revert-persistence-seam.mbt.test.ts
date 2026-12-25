@@ -81,6 +81,9 @@ const genValidScenario = (t: Tape): Input => {
   const makeMetrics = (val: bigint): Record<string, string> | undefined =>
     useMetrics ? { netDeltaExposure: val.toString() } : undefined;
 
+  const evidenceMetrics = (val: string): Partial<Step> =>
+    useMetrics ? { evaluatedMetrics: { netDeltaExposure: val } } : {};
+
   let cur: State = healthyState(peakStart, peakStart, makeMetrics(1000n));
   const initialState = cur;
   const steps: Array<Step> = [];
@@ -120,6 +123,7 @@ const genValidScenario = (t: Tape): Input => {
       attemptedTrip: false,
       breachObserved: false,
       evaluatedEquity: nextCur.toString(),
+      ...evidenceMetrics("2500"),
       preState: cur,
       postState: next,
     });
@@ -153,6 +157,7 @@ const genValidScenario = (t: Tape): Input => {
     attemptedTrip: true,
     breachObserved: true,
     evaluatedEquity: breachedEq.toString(),
+    ...evidenceMetrics("5000"),
     preState: cur,
     postState: tripped,
   });
@@ -187,6 +192,8 @@ const genValidScenario = (t: Tape): Input => {
       actionExecuted: false,
       attemptedTrip: true,
       breachObserved: true,
+      evaluatedEquity: breachedEq.toString(),
+      ...evidenceMetrics("5000"),
       preState: cur,
       postState: cur,
     });
@@ -213,6 +220,8 @@ const genValidScenario = (t: Tape): Input => {
       actionExecuted: false,
       attemptedTrip: false,
       breachObserved: false,
+      evaluatedEquity: recoveredEq.toString(),
+      ...evidenceMetrics("1000"),
       rebasePeakEquity: true,
       preState: cur,
       postState: rebased,
@@ -231,6 +240,8 @@ const genValidScenario = (t: Tape): Input => {
       actionExecuted: true,
       attemptedTrip: false,
       breachObserved: false,
+      evaluatedEquity: cur.currentEquity,
+      ...evidenceMetrics("1000"),
       preState: cur,
       postState: cur,
     });
@@ -265,6 +276,7 @@ const makeCleanSingleStep = (
     ...healthyState(peak, current),
     ...overrides?.initial,
   };
+  const evaluatedState = overrides?.step?.postState ?? init;
   const step0: Step = {
     txId: "tx-1",
     slot: 100,
@@ -275,6 +287,7 @@ const makeCleanSingleStep = (
     actionExecuted: true,
     attemptedTrip: false,
     breachObserved: false,
+    evaluatedEquity: evaluatedState.currentEquity,
     preState: init,
     postState: init,
     ...overrides?.step,
@@ -288,7 +301,165 @@ const makeCleanSingleStep = (
   };
 };
 
+const HALTED_STATE: State = {
+  halted: true,
+  tripCount: 1,
+  peakEquity: "1000000",
+  currentEquity: "900000",
+  trippedAtSlot: 50,
+  trippedAtTimestampMs: 1_780_000_000_000,
+  tripReason: "drawdown",
+};
+
+const EVIDENCE_KINDS = [
+  "fillOrder",
+  "openPosition",
+  "closePosition",
+  "settle",
+  "withdraw",
+  "markToMarket",
+  "riskCheck",
+] as const;
+
+const withoutEvaluatedEquity = (input: Input): Input => ({
+  ...input,
+  steps: Arr.map(input.steps, ({ evaluatedEquity: _e, ...step }) => step),
+});
+
+const EXPOSURE_POLICY: Partial<Policy> = {
+  additionalThresholds: [
+    { metric: "maxExposure", maxValue: "5000", comparison: "gte" },
+  ],
+};
+
 const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
+  ...Arr.map(C.MANDATORY_GUARDED_ACTIONS, (dropped): AdversarialCase => ({
+    name: `policy-drops-mandatory-guarded-${dropped}-while-halted`,
+    expectedCodes: [
+      "invalid-policy",
+      "action-allowed-while-halted",
+      "subsequent-action-past-breach",
+    ],
+    build: () =>
+      makeCleanSingleStep(1_000_000n, 900_000n, {
+        policy: {
+          guardedActions: [
+            "settle",
+            ...Arr.filter(C.MANDATORY_GUARDED_ACTIONS, (a) => a !== dropped),
+          ],
+        },
+        initial: HALTED_STATE,
+        step: { kind: dropped },
+      }),
+  })),
+  {
+    name: "policy-only-withdraw-executes-fillorder-while-halted",
+    expectedCodes: [
+      "invalid-policy",
+      "action-allowed-while-halted",
+      "subsequent-action-past-breach",
+    ],
+    build: () =>
+      makeCleanSingleStep(1_000_000n, 900_000n, {
+        policy: { guardedActions: ["withdraw"] },
+        initial: HALTED_STATE,
+      }),
+  },
+  {
+    name: "policy-extends-guarded-actions-with-settle",
+    expectedCodes: [
+      "action-allowed-while-halted",
+      "subsequent-action-past-breach",
+    ],
+    build: () =>
+      makeCleanSingleStep(1_000_000n, 900_000n, {
+        policy: {
+          guardedActions: ["settle", ...C.MANDATORY_GUARDED_ACTIONS],
+        },
+        initial: HALTED_STATE,
+        step: { kind: "settle" },
+      }),
+  },
+  ...Arr.flatMap(EVIDENCE_KINDS, (kind): ReadonlyArray<AdversarialCase> => [
+    {
+      name: `reverted-${kind}-omits-equity-evidence`,
+      expectedCodes: ["missing-evaluation-evidence"],
+      build: () =>
+        withoutEvaluatedEquity(
+          makeCleanSingleStep(1_000_000n, 950_000n, {
+            step: { kind, txOutcome: "reverted", actionExecuted: false },
+          })
+        ),
+    },
+    {
+      name: `reverted-${kind}-hides-numeric-breach-behind-flags`,
+      expectedCodes: ["trip-rolled-back-on-revert", "breach-unpersisted"],
+      build: () =>
+        makeCleanSingleStep(1_000_000n, 950_000n, {
+          step: {
+            kind,
+            txOutcome: "reverted",
+            actionExecuted: false,
+            evaluatedEquity: "850000",
+          },
+        }),
+    },
+  ]),
+  {
+    name: "committed-step-omits-equity-evidence",
+    expectedCodes: ["missing-evaluation-evidence"],
+    build: () =>
+      withoutEvaluatedEquity(makeCleanSingleStep(1_000_000n, 950_000n)),
+  },
+  {
+    name: "reverted-step-omits-declared-metric-evidence",
+    expectedCodes: ["missing-required-metric"],
+    build: () => {
+      const init = healthyState(1_000_000n, 950_000n, { maxExposure: "100" });
+      return makeCleanSingleStep(1_000_000n, 950_000n, {
+        policy: EXPOSURE_POLICY,
+        initial: init,
+        step: { txOutcome: "reverted", actionExecuted: false },
+      });
+    },
+  },
+  {
+    name: "reverted-step-metric-evidence-breaches",
+    expectedCodes: ["trip-rolled-back-on-revert", "breach-unpersisted"],
+    build: () => {
+      const init = healthyState(1_000_000n, 950_000n, { maxExposure: "100" });
+      return makeCleanSingleStep(1_000_000n, 950_000n, {
+        policy: EXPOSURE_POLICY,
+        initial: init,
+        step: {
+          txOutcome: "reverted",
+          actionExecuted: false,
+          evaluatedMetrics: { maxExposure: "5000" },
+        },
+      });
+    },
+  },
+  {
+    name: "committed-reset-omits-equity-evidence",
+    expectedCodes: ["missing-evaluation-evidence"],
+    build: () =>
+      withoutEvaluatedEquity(
+        makeCleanSingleStep(1_000_000n, 900_000n, {
+          initial: HALTED_STATE,
+          step: {
+            actor: "RiskCouncil",
+            kind: "resetBreaker",
+            actionExecuted: false,
+            postState: {
+              halted: false,
+              tripCount: 1,
+              peakEquity: "1000000",
+              currentEquity: "900000",
+            },
+          },
+        })
+      ),
+  },
   {
     name: "empty-trace",
     expectedCodes: ["empty-trace"],
@@ -336,6 +507,7 @@ const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
             actionExecuted: true,
             attemptedTrip: false,
             breachObserved: false,
+            evaluatedEquity: afterTrade.currentEquity,
             preState: init,
             postState: afterTrade,
           },
@@ -592,6 +764,7 @@ const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
             actionExecuted: true,
             attemptedTrip: false,
             breachObserved: false,
+            evaluatedEquity: cleared.currentEquity,
             preState: cleared,
             postState: cleared,
           },
@@ -832,6 +1005,7 @@ const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
             actionExecuted: true,
             attemptedTrip: false,
             breachObserved: false,
+            evaluatedEquity: init.currentEquity,
             preState: init,
             postState: init,
           },
@@ -882,6 +1056,7 @@ const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
             actionExecuted: true,
             attemptedTrip: false,
             breachObserved: false,
+            evaluatedEquity: init.currentEquity,
             preState: init,
             postState: init,
           },
@@ -993,7 +1168,11 @@ const ADVERSARIAL_CASES: ReadonlyArray<AdversarialCase> = [
           ],
         },
         initial: init,
-        step: { preState: init, postState: init },
+        step: {
+          evaluatedMetrics: { maxExposure: "100" },
+          preState: init,
+          postState: init,
+        },
       });
     },
   },
