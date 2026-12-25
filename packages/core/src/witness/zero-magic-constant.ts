@@ -22,6 +22,7 @@ import {
   isRustAttribute,
   jsKind,
   jsPatternParts,
+  jsTypeKeysWithin,
   type JsNode as AstNode,
   RUST_GRAMMAR,
   RUST_NESTED_TYPES,
@@ -757,6 +758,7 @@ const analyzeTsSource = (input: {
   const findings: Array<C.ZeroMagicConstantFinding> = [];
   const emitted = new Set<string>();
   const settled = new Set<unknown>();
+  const walked = new Set<unknown>();
   const scopes = new ScopeStack();
   const program = attempt.parsed.program;
   const mutated = tsMutatedNames(program);
@@ -1752,6 +1754,18 @@ const analyzeTsSource = (input: {
     for (const child of jsChildren(node)) inspectExpr(child, ctxName);
   };
 
+  const inspectTypeKeys = (root: AstNode): void => {
+    for (const key of jsTypeKeysWithin({ root, walked })) {
+      inspectExpr(key, undefined);
+      inspectTypeKeys(key);
+    }
+  };
+
+  const leaveScope = (owner: AstNode): void => {
+    inspectTypeKeys(owner);
+    scopes.pop();
+  };
+
   const inspectFunction = (fn: AstNode, fnName: string | undefined): void => {
     scopes.push();
     const selfName = strProp(fn["id"], "name");
@@ -1767,7 +1781,7 @@ const analyzeTsSource = (input: {
     } else {
       inspectExpr(body, fnName);
     }
-    scopes.pop();
+    leaveScope(fn);
   };
 
   const inspectStatement = (
@@ -1850,7 +1864,7 @@ const analyzeTsSource = (input: {
         } else if (item["type"] === "StaticBlock") {
           scopes.push();
           inspectStatements(listProp(item, "body"), clsName);
-          scopes.pop();
+          leaveScope(item);
         }
       }
       return;
@@ -1858,7 +1872,7 @@ const analyzeTsSource = (input: {
     if (t === "BlockStatement") {
       scopes.push();
       inspectStatements(listProp(stmt, "body"), ctxName);
-      scopes.pop();
+      leaveScope(stmt);
       return;
     }
     if (t === "ReturnStatement") {
@@ -1885,7 +1899,7 @@ const analyzeTsSource = (input: {
       inspectExpr(stmt["test"], ctxName);
       inspectExpr(stmt["update"], ctxName);
       inspectStatement(stmt["body"], ctxName);
-      scopes.pop();
+      leaveScope(stmt);
       return;
     }
     if (t === "ForOfStatement" || t === "ForInStatement") {
@@ -1903,7 +1917,7 @@ const analyzeTsSource = (input: {
           scopes.assign(name, { kind: "dynamic", prov });
       }
       inspectStatement(stmt["body"], ctxName);
-      scopes.pop();
+      leaveScope(stmt);
       return;
     }
     if (t === "WhileStatement" || t === "DoWhileStatement") {
@@ -1920,7 +1934,7 @@ const analyzeTsSource = (input: {
         inspectExpr(c["test"], ctxName);
         for (const s of listProp(c, "consequent")) inspectStatement(s, ctxName);
       }
-      scopes.pop();
+      leaveScope(stmt);
       return;
     }
     if (t === "TryStatement") {
@@ -1930,7 +1944,7 @@ const analyzeTsSource = (input: {
         declarePattern(stmt["handler"]["param"], "input");
         inspectPattern(stmt["handler"]["param"], ctxName);
         inspectStatement(stmt["handler"]["body"], ctxName);
-        scopes.pop();
+        leaveScope(stmt["handler"]);
       }
       inspectStatement(stmt["finalizer"], ctxName);
       return;
@@ -1948,8 +1962,9 @@ const analyzeTsSource = (input: {
       const body = stmt["body"];
       if (isRec(body) && body["type"] === "TSModuleBlock") {
         scopes.push();
+        bindImports(listProp(body, "body"));
         inspectStatements(listProp(body, "body"), ctxName);
-        scopes.pop();
+        leaveScope(body);
       } else inspectStatement(body, ctxName);
       return;
     }
@@ -1968,13 +1983,12 @@ const analyzeTsSource = (input: {
   bindImports(program.body);
   scopes.push();
   inspectStatements(program.body, undefined);
+  const root = { ...program };
+  inspectTypeKeys(root);
   auditSyntax({
     grammar: JS_GRAMMAR,
-    root: { ...program },
+    root,
     settled,
-    inspect: (node) => {
-      inspectExpr(node, undefined);
-    },
     unhandled: (node) => {
       emit(
         node,
@@ -3594,7 +3608,6 @@ const analyzeRustSource = (input: {
     for (const child of rustChildren(root)) inspectRustNode(child, undefined);
     auditSyntax({
       grammar: RUST_GRAMMAR,
-      inspect: () => undefined,
       root,
       settled,
       unhandled: (node) => {

@@ -19354,12 +19354,22 @@
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "JS_TYPE_ONLY.has(jsKind(node)) ? jsTypeExpressions(node) : []",
-          "replace": "[]"
+          "find": "return jsTypeExpressions(node).length > 0 ? \"structural\" : \"inert\";",
+          "replace": "return \"inert\";"
         },
         {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "        inspect(hidden);\n",
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    inspectTypeKeys(owner);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "  inspectTypeKeys(root);\n",
+          "replace": ""
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectTypeKeys(key);\n",
           "replace": ""
         },
         {
@@ -19423,8 +19433,8 @@
           "replace": "    : [];"
         },
         {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "        visit(hidden, covered);\n",
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        bindImports(listProp(body, \"body\"));\n",
           "replace": ""
         },
         {

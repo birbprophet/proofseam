@@ -9,14 +9,12 @@ export type RustGenericRole = "constant" | "inert" | "type" | "unhandled";
 
 export interface Grammar<N> {
   readonly childrenOf: (node: N) => ReadonlyArray<N>;
-  readonly hiddenIn: (inert: N) => ReadonlyArray<N>;
   readonly idOf: (node: N) => unknown;
   readonly roleOf: (node: N) => NodeRole;
 }
 
 export interface SyntaxAudit<N> {
   readonly grammar: Grammar<N>;
-  readonly inspect: (hidden: N) => void;
   readonly root: N;
   readonly settled: ReadonlySet<unknown>;
   readonly unhandled: (node: N) => void;
@@ -24,16 +22,10 @@ export interface SyntaxAudit<N> {
 }
 
 export const auditSyntax = <N>(audit: SyntaxAudit<N>): void => {
-  const { grammar, inspect, root, settled, unhandled, unreached } = audit;
+  const { grammar, root, settled, unhandled, unreached } = audit;
   const visit = (node: N, covered: boolean): void => {
     const role = grammar.roleOf(node);
-    if (role === "inert") {
-      for (const hidden of grammar.hiddenIn(node)) {
-        inspect(hidden);
-        visit(hidden, covered);
-      }
-      return;
-    }
+    if (role === "inert") return;
     if (role === "unhandled") {
       unhandled(node);
       return;
@@ -238,6 +230,22 @@ const jsTypeExpressions = (node: JsNode): ReadonlyArray<JsNode> => {
   );
 };
 
+const jsAuditChildren = (node: JsNode): ReadonlyArray<JsNode> =>
+  JS_TYPE_ONLY.has(jsKind(node)) ? jsTypeExpressions(node) : jsChildren(node);
+
+export const jsTypeKeysWithin = (input: {
+  readonly root: JsNode;
+  readonly walked: Set<unknown>;
+}): ReadonlyArray<JsNode> => {
+  const { root, walked } = input;
+  if (walked.has(root)) return [];
+  walked.add(root);
+  const children = jsAuditChildren(root);
+  return JS_TYPE_ONLY.has(jsKind(root))
+    ? children
+    : A.flatMap(children, (child) => jsTypeKeysWithin({ root: child, walked }));
+};
+
 const jsRole = (node: JsNode): NodeRole => {
   const kind = jsKind(node);
   if (kind === "Literal")
@@ -245,14 +253,14 @@ const jsRole = (node: JsNode): NodeRole => {
       typeof node["bigint"] === "string"
       ? "value"
       : "inert";
-  if (JS_TYPE_ONLY.has(kind) || JS_LEAVES.has(kind)) return "inert";
+  if (JS_LEAVES.has(kind)) return "inert";
+  if (JS_TYPE_ONLY.has(kind))
+    return jsTypeExpressions(node).length > 0 ? "structural" : "inert";
   return JS_STRUCTURAL.has(kind) ? "structural" : "unhandled";
 };
 
 export const JS_GRAMMAR: Grammar<JsNode> = {
-  childrenOf: jsChildren,
-  hiddenIn: (node) =>
-    JS_TYPE_ONLY.has(jsKind(node)) ? jsTypeExpressions(node) : [],
+  childrenOf: jsAuditChildren,
   idOf: (node) => node,
   roleOf: jsRole,
 };
@@ -503,7 +511,6 @@ export const rustRole = (kind: string): NodeRole => {
 
 export const RUST_GRAMMAR: Grammar<RustNode> = {
   childrenOf: rustChildren,
-  hiddenIn: () => [],
   idOf: (node) => node.id,
   roleOf: (node) =>
     isRustAttribute(node) && node.namedChildren[0]?.namedChildCount === 1

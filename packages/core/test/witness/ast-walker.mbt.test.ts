@@ -120,6 +120,45 @@ const SITES: ReadonlyArray<Site> = [
   ),
 ];
 
+const TS_IMPORTS: ReadonlyArray<(name: string, module: string) => string> = [
+  (k, m) => `import { ${k} } from "${m}";`,
+  (k, m) => `import ${k} = require("${m}");`,
+];
+
+const TS_NESTS: ReadonlyArray<(imported: string, use: string) => string> = [
+  (i, u) => `${i} ${u}`,
+  (i, u) => `declare module "m" { ${i} ${u} }`,
+  (i, u) => `declare module "m" { ${i} namespace N { ${u} } }`,
+  (i, u) => `declare module "m" { ${i} } declare module "n" { ${i} ${u} }`,
+];
+
+const TS_TYPE_KEYS: ReadonlyArray<(name: string) => string> = [
+  (k) => `interface A { [${k}]: number; }`,
+  (k) => `interface A { [${k}](): void; }`,
+  (k) => `type A = { a: { [${k}]: B }[] };`,
+  (k) => `function f(a: { [${k}]: B }): void;`,
+  (k) => `class A { a: { [${k}]: B }; }`,
+];
+
+const TS_LOCALS: ReadonlyArray<(name: string, module: string) => string> = [
+  (k, m) =>
+    `interface A { [() => { const ${k} = require("${m}"); type C = { [${k}]: B }; }]: B }`,
+  (k, m) =>
+    `import { ${k} } from "${m}"; interface A { [a as { [${k}]: B }]: B }`,
+  (k, m) =>
+    `function f() { const ${k} = require("${m}"); let a: { [${k}]: B }; }`,
+  (k, m) =>
+    `const f = () => { { const ${k} = require("${m}"); type A = { [${k}]: B }; } };`,
+  (k, m) =>
+    `class A { static { const ${k} = require("${m}"); interface C { [${k}]: B } } }`,
+  (k, m) =>
+    `switch (a) { case b: const ${k} = require("${m}"); type A = { [${k}]: B }; }`,
+  (k, m) =>
+    `for (const ${k} = require("${m}"); ; ) { type A = { [${k}]: B }; }`,
+  (k, m) =>
+    `try {} catch { const ${k} = require("${m}"); type A = { [${k}]: B }; }`,
+];
+
 const TS_BINDINGS: ReadonlyArray<(name: string) => string> = [
   (k) => `function f({ [${k}]: x }: any): void {}`,
   (k) => `abstract class A { abstract f({ [${k}]: x }: any): void; }`,
@@ -268,13 +307,11 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               auditSyntax<ModelNode>({
                 grammar: {
                   childrenOf: (node) => node.children,
-                  hiddenIn: () => [],
                   idOf: (node) => node.id,
                   roleOf: (node) => node.role,
                 },
                 root,
                 settled,
-                inspect: () => undefined,
                 unhandled: (node) => seen.push(`unhandled:${String(node.id)}`),
                 unreached: (node) => seen.push(`unreached:${String(node.id)}`),
               });
@@ -356,7 +393,6 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             grammar: JS_GRAMMAR,
             root,
             settled: new Set(),
-            inspect: () => undefined,
             unhandled: (node) => out.push(jsKind(node)),
             unreached: () => undefined,
           });
@@ -518,7 +554,6 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                 grammar: RUST_GRAMMAR,
                 root: tree.rootNode,
                 settled: new Set(),
-                inspect: () => undefined,
                 unhandled: (node) => values.push(node.type),
                 unreached: (node) => values.push(node.text),
               });
@@ -586,6 +621,42 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             }),
         });
         assert.strictEqual(ts._tag, "Passed", JSON.stringify(ts));
+        const scoped = yield* exhaustive({
+          axes: {
+            nest: TS_NESTS,
+            bind: TS_IMPORTS,
+            use: TS_TYPE_KEYS,
+            module: ["@acme/governed", "./rates"] as const,
+          },
+          prop: ({ nest, bind, use, module }) =>
+            Effect.sync(() => {
+              const source = nest(bind("RATE", module), use("RATE"));
+              const { accepted, violations } = gate(TS_FILE, source);
+              assert.strictEqual(
+                accepted,
+                module === "@acme/governed",
+                `${source}: ${JSON.stringify(violations)}`
+              );
+            }),
+        });
+        assert.strictEqual(scoped._tag, "Passed", JSON.stringify(scoped));
+        const local = yield* exhaustive({
+          axes: {
+            render: TS_LOCALS,
+            module: ["@acme/governed", "./rates"] as const,
+          },
+          prop: ({ render, module }) =>
+            Effect.sync(() => {
+              const source = render("RATE", module);
+              const { accepted, violations } = gate(TS_FILE, source);
+              assert.strictEqual(
+                accepted,
+                module === "@acme/governed",
+                `${source}: ${JSON.stringify(violations)}`
+              );
+            }),
+        });
+        assert.strictEqual(local._tag, "Passed", JSON.stringify(local));
         const rs = yield* exhaustive({
           axes: {
             render: RUST_PATHS,
