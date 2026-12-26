@@ -417,22 +417,6 @@ const buildWasm = (
   E.gen(function* () {
     const target = "wasm32-unknown-unknown";
     const env = cargoEnv(stage, ch, "target-wasm");
-    const cargo = (args: ReadonlyArray<string>, manifest: string) =>
-      runProcSafe({
-        cmd: t.cargo,
-        args: [
-          ...args,
-          "--lib",
-          "--target",
-          target,
-          "--manifest-path",
-          manifest,
-        ],
-        cwd: stage,
-        env,
-      });
-    const checked = yield* cargo(["check"], join(crateDir, "Cargo.toml"));
-    if (checked.code !== 0) return R.fail(checked.stderr);
     const dir = join(stage, "wasm_harness");
     const manifest = join(dir, "Cargo.toml");
     const toml = vecHarnessCargoToml({
@@ -463,7 +447,20 @@ const buildWasm = (
       concurrency: 2,
     });
     if (!staged) return R.fail("Failed to stage wasm32 harness");
-    const built = yield* cargo(["build", "--release"], manifest);
+    const built = yield* runProcSafe({
+      cmd: t.cargo,
+      args: [
+        "build",
+        "--release",
+        "--lib",
+        "--target",
+        target,
+        "--manifest-path",
+        manifest,
+      ],
+      cwd: stage,
+      env,
+    });
     if (built.code !== 0) return R.fail(built.stderr);
     return R.mapError(
       R.try(() =>
