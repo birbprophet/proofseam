@@ -154,9 +154,13 @@ pub fn op_smooth_union_approx(a: i64, b: i64, k: i64) -> Option<i64> {
     if h == 0 {
         return Some(base);
     }
-    let num = u128::from(h).checked_mul(u128::from(h))?;
-    let den = u128::from(ku).checked_mul(4)?;
-    let blend = i64::try_from(num.checked_div(den)?).ok()?;
+    let blend = if let (Some(num), Some(den)) = (h.checked_mul(h), ku.checked_mul(4)) {
+        i64::try_from(num.checked_div(den)?).ok()?
+    } else {
+        let num = u128::from(h).checked_mul(u128::from(h))?;
+        let den = u128::from(ku).checked_mul(4)?;
+        i64::try_from(num.checked_div(den)?).ok()?
+    };
     base.checked_sub(blend)
 }
 

@@ -20,43 +20,79 @@ fn nv<'a>(it: &mut impl Iterator<Item = &'a str>) -> Option<Vec3> {
     Some(Vec3::new(ni(it)?, ni(it)?, ni(it)?))
 }
 
-fn opt<T: std::fmt::Display>(v: Option<T>) -> String {
-    v.map_or_else(|| String::from("none"), |n| format!("some {n}"))
+fn write_opt<T: std::fmt::Display>(out: &mut impl Write, v: Option<T>) -> io::Result<()> {
+    match v {
+        Some(n) => writeln!(out, "some {n}"),
+        None => out.write_all(b"none\n"),
+    }
 }
 
-fn opt_v(v: Option<Vec3>) -> String {
-    v.map_or_else(
-        || String::from("none"),
-        |p| format!("some {} {} {}", p.x, p.y, p.z),
-    )
+fn write_opt_v(out: &mut impl Write, v: Option<Vec3>) -> io::Result<()> {
+    match v {
+        Some(p) => writeln!(out, "some {} {} {}", p.x, p.y, p.z),
+        None => out.write_all(b"none\n"),
+    }
 }
 
-fn eval(line: &str) -> Option<String> {
+enum Out {
+    OptI(Option<i64>),
+    OptU(Option<u64>),
+    OptV(Option<Vec3>),
+    I(i64),
+    U(u64),
+}
+
+fn eval_into(line: &str, out: &mut impl Write) -> io::Result<bool> {
     let mut it = line.split_whitespace();
-    let out = match it.next()? {
-        "abs" => opt(abs_i64(ni(&mut it)?)),
-        "neg" => opt_v(nv(&mut it)?.checked_neg()),
-        "tr" => opt_v(translate(nv(&mut it)?, nv(&mut it)?)),
-        "isqrt" => isqrt_u64(nu(&mut it)?).to_string(),
-        "nsq" => opt(norm_sq_u64(nv(&mut it)?)),
-        "sphsq" => opt(sd_sphere_sq(nv(&mut it)?, nu(&mut it)?)),
-        "sph" => opt(sd_sphere(nv(&mut it)?, nu(&mut it)?)),
-        "box" => opt(sd_box(nv(&mut it)?, nv(&mut it)?)),
-        "plane" => opt(sd_plane(nv(&mut it)?, nv(&mut it)?, ni(&mut it)?)),
-        "un" => op_union(ni(&mut it)?, ni(&mut it)?).to_string(),
-        "in" => op_intersect(ni(&mut it)?, ni(&mut it)?).to_string(),
-        "sub" => opt(op_subtract(ni(&mut it)?, ni(&mut it)?)),
-        "sun" => opt(op_smooth_union_approx(
-            ni(&mut it)?,
-            ni(&mut it)?,
-            ni(&mut it)?,
-        )),
-        _ => return None,
+    let Some(op) = it.next() else {
+        return Ok(false);
+    };
+    let Some(val) = (match op {
+        "abs" => ni(&mut it).map(|a| Out::OptI(abs_i64(a))),
+        "neg" => nv(&mut it).map(|p| Out::OptV(p.checked_neg())),
+        "tr" => nv(&mut it).and_then(|p| nv(&mut it).map(|o| Out::OptV(translate(p, o)))),
+        "isqrt" => nu(&mut it).map(|n| Out::U(isqrt_u64(n))),
+        "nsq" => nv(&mut it).map(|p| Out::OptU(norm_sq_u64(p))),
+        "sphsq" => nv(&mut it).and_then(|p| nu(&mut it).map(|r| Out::OptI(sd_sphere_sq(p, r)))),
+        "sph" => nv(&mut it).and_then(|p| nu(&mut it).map(|r| Out::OptI(sd_sphere(p, r)))),
+        "box" => nv(&mut it).and_then(|p| nv(&mut it).map(|b| Out::OptI(sd_box(p, b)))),
+        "plane" => nv(&mut it).and_then(|p| {
+            nv(&mut it).and_then(|n| ni(&mut it).map(|d| Out::OptI(sd_plane(p, n, d))))
+        }),
+        "un" => ni(&mut it).and_then(|a| ni(&mut it).map(|b| Out::I(op_union(a, b)))),
+        "in" => ni(&mut it).and_then(|a| ni(&mut it).map(|b| Out::I(op_intersect(a, b)))),
+        "sub" => ni(&mut it).and_then(|a| ni(&mut it).map(|b| Out::OptI(op_subtract(a, b)))),
+        "sun" => ni(&mut it).and_then(|a| {
+            ni(&mut it)
+                .and_then(|b| ni(&mut it).map(|k| Out::OptI(op_smooth_union_approx(a, b, k))))
+        }),
+        _ => None,
+    }) else {
+        return Ok(false);
     };
     if it.next().is_some() {
-        return None;
+        return Ok(false);
     }
-    Some(out)
+    match val {
+        Out::OptI(v) => write_opt(out, v)?,
+        Out::OptU(v) => write_opt(out, v)?,
+        Out::OptV(v) => write_opt_v(out, v)?,
+        Out::I(v) => writeln!(out, "{v}")?,
+        Out::U(v) => writeln!(out, "{v}")?,
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+fn eval(line: &str) -> Option<String> {
+    let mut buf = Vec::new();
+    match eval_into(line, &mut buf) {
+        Ok(true) => {
+            let s = String::from_utf8(buf).ok()?;
+            Some(s.trim_end_matches('\n').to_owned())
+        }
+        Ok(false) | Err(_) => None,
+    }
 }
 
 #[cfg(test)]
@@ -74,20 +110,27 @@ mod tests {
 }
 
 fn main() -> ExitCode {
+    let mut stdin = io::stdin().lock();
     let mut out = io::BufWriter::new(io::stdout().lock());
-    for line in io::stdin().lock().lines() {
-        let Ok(line) = line else {
-            return ExitCode::FAILURE;
-        };
-        let s = line.trim();
-        if s.is_empty() {
-            continue;
-        }
-        let Some(res) = eval(s) else {
-            return ExitCode::FAILURE;
-        };
-        if writeln!(out, "{res}").is_err() {
-            return ExitCode::FAILURE;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match stdin.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                let s = line.trim();
+                if s.is_empty() {
+                    continue;
+                }
+                if !matches!(eval_into(s, &mut out), Ok(true)) {
+                    let _ = out.flush();
+                    return ExitCode::FAILURE;
+                }
+            }
+            Err(_) => {
+                let _ = out.flush();
+                return ExitCode::FAILURE;
+            }
         }
     }
     if out.flush().is_err() {
