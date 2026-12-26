@@ -2,7 +2,6 @@ import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Num from "effect/Number";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
@@ -228,20 +227,35 @@ const cacheKeyOf = (v: S.Json): string => {
   if (typeof v === "string") return jsonString(v);
   if (typeof v === "number") return Object.is(v, -0) ? "-0" : String(v);
   if (typeof v === "boolean") return v ? "true" : "false";
-  if (isJsonArray(v))
-    return `[${Arr.join(
-      Arr.map(v, (x) => cacheKeyOf(x)),
-      ","
-    )}]`;
-  return `{${Arr.join(
-    Arr.map(Rec.toEntries(v), ([k, x]) => `${jsonString(k)}:${cacheKeyOf(x)}`),
-    ","
-  )}}`;
+  if (isJsonArray(v)) {
+    let out = "[";
+    for (let i = 0; i < v.length; i += 1) {
+      if (i > 0) out += ",";
+      const item = v[i];
+      out += item === undefined ? "null" : cacheKeyOf(item);
+    }
+    return `${out}]`;
+  }
+  let out = "{";
+  let first = true;
+  for (const [k, item] of Rec.toEntries(v)) {
+    if (!first) out += ",";
+    first = false;
+    out += `${jsonString(k)}:${cacheKeyOf(item)}`;
+  }
+  return `${out}}`;
 };
 const recordKey = (r: ReconciliationRecord) =>
   `[${jsonString(r.key)},${jsonString(r.state)}]`;
-const recordsJson = (records: Records) =>
-  `[${Arr.join(Arr.map(records, recordKey), ",")}]`;
+const recordsJson = (records: Records): string => {
+  let out = "[";
+  for (let i = 0; i < records.length; i += 1) {
+    if (i > 0) out += ",";
+    const r = records[i];
+    if (r !== undefined) out += recordKey(r);
+  }
+  return `${out}]`;
+};
 const worldOf = (external: Records, cache: S.Json): World => ({
   external,
   cache,
@@ -272,22 +286,41 @@ const isModeledAckLost = (
     cause.reasons,
     (reason) => Cause.isFailReason(reason) && reason.error === expected
   );
-const statesAt = (records: Records, key: string) =>
-  `[${Arr.join(
-    Arr.flatMap(records, (r) => (r.key === key ? [jsonString(r.state)] : [])),
-    ","
-  )}]`;
+const statesAt = (records: Records, key: string): string => {
+  let out = "[";
+  let first = true;
+  for (let i = 0; i < records.length; i += 1) {
+    const r = records[i];
+    if (r !== undefined && r.key === key) {
+      if (!first) out += ",";
+      first = false;
+      out += jsonString(r.state);
+    }
+  }
+  return `${out}]`;
+};
+
+const sortRecords = (records: ReadonlyArray<ReconciliationRecord>): Records => {
+  if (records.length <= 1) return records;
+  const keyed = Arr.map(records, (r) => ({ r, k: recordKey(r) }));
+  keyed.sort((a, b) => {
+    if (a.k < b.k) return -1;
+    if (a.k > b.k) return 1;
+    return 0;
+  });
+  return Arr.map(keyed, (x) => x.r);
+};
 
 const applyWrite = (external: Records, write: ReconciliationWrite): Records => {
   const { key, state } = write;
-  const kept =
-    write._tag === "create"
-      ? external
-      : Arr.filter(external, (r) => r.key !== key);
-  return kit.sortBy(
-    state === null ? kept : [...kept, { key, state }],
-    recordKey
-  );
+  const out: Array<ReconciliationRecord> = [];
+  for (let i = 0; i < external.length; i += 1) {
+    const r = external[i];
+    if (r !== undefined && (write._tag === "create" || r.key !== key))
+      out.push(r);
+  }
+  if (state !== null) out.push({ key, state });
+  return sortRecords(out);
 };
 
 const setJsonField = (
@@ -310,6 +343,12 @@ const isPlainObject = (v: unknown): v is Readonly<Record<string, unknown>> => {
   return proto === Object.prototype || proto === null;
 };
 const cloneJsonTree = (value: unknown): Result.Result<S.Json, string> => {
+  if (value === null || typeof value === "boolean" || typeof value === "string")
+    return Result.succeed(value);
+  if (typeof value === "number")
+    return Number.isFinite(value)
+      ? Result.succeed(value)
+      : Result.fail("non-finite number");
   const active = new Set<object>();
   let nodes = 0;
   const walk = (v: unknown): Result.Result<S.Json, string> => {
@@ -341,8 +380,9 @@ const cloneJsonTree = (value: unknown): Result.Result<S.Json, string> => {
     if (!isPlainObject(v)) return Result.fail("non-plain object");
     active.add(v);
     const out: Record<string, S.Json> = {};
-    for (const [k, raw] of Rec.toEntries(v)) {
-      const child = walk(raw);
+    for (const k in v) {
+      if (!Rec.has(v, k)) continue;
+      const child = walk(v[k]);
       if (Result.isFailure(child)) {
         active.delete(v);
         return child;
@@ -359,9 +399,17 @@ const cloneJsonTree = (value: unknown): Result.Result<S.Json, string> => {
 };
 const copyJsonTree = (v: S.Json): S.Json => {
   if (v === null || typeof v !== "object") return v;
-  if (isJsonArray(v)) return Arr.map(v, copyJsonTree);
+  if (isJsonArray(v)) {
+    const out: Array<S.Json> = [];
+    for (let i = 0; i < v.length; i += 1) {
+      const item = v[i];
+      if (item !== undefined) out.push(copyJsonTree(item));
+    }
+    return out;
+  }
   const out: Record<string, S.Json> = {};
-  for (const [k, x] of Rec.toEntries(v)) setJsonField(out, k, copyJsonTree(x));
+  for (const [k, item] of Rec.toEntries(v))
+    setJsonField(out, k, copyJsonTree(item));
   return out;
 };
 
@@ -425,11 +473,16 @@ const runTick = Effect.fnUntraced(function* <E, R>(input: {
     Effect.suspend(() =>
       seam.tick({
         cache: copyJsonTree(cache),
-        ...structuredClone({
-          truth: items,
-          external,
-          nowMs,
-        }),
+        truth: Arr.map(items, (entry) => ({
+          key: entry.key,
+          atMs: entry.atMs,
+          state: entry.state,
+        })),
+        external: Arr.map(external, (record) => ({
+          key: record.key,
+          state: record.state,
+        })),
+        nowMs,
         write: port(
           "write",
           decodeWrite,
@@ -493,28 +546,26 @@ const truthOf = (
 };
 
 const nodeKey = (n: Node) =>
-  Arr.join(
-    [
-      n.truthKey,
-      n.world.externalKey,
-      n.world.cacheKey,
-      canonicalJson([n.nowMs, n.flips, n.faults, n.ticks]),
-      n.calm === null ? "" : n.calm.externalKey,
-      n.calm === null ? "" : n.calm.cacheKey,
-    ],
-    "\n"
-  );
+  `${n.truthKey}\n${n.world.externalKey}\n${n.world.cacheKey}\n${canonicalJson([n.nowMs, n.flips, n.faults, n.ticks])}\n${n.calm === null ? "" : n.calm.externalKey}\n${n.calm === null ? "" : n.calm.cacheKey}`;
 
 const desiredOf = (
   scenario: ReconciliationScenario,
   items: Node["items"]
-): Records =>
-  Arr.flatMap(items, ({ key, state }) => {
-    const goal = Arr.findFirst(scenario.states, (s) => s.state === state);
-    return goal._tag === "Some" && goal.value.external !== null
-      ? [{ key, state: goal.value.external }]
-      : [];
-  });
+): Records => {
+  const out: Array<ReconciliationRecord> = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item === undefined) continue;
+    for (let j = 0; j < scenario.states.length; j += 1) {
+      const s = scenario.states[j];
+      if (s !== undefined && s.state === item.state) {
+        if (s.external !== null) out.push({ key: item.key, state: s.external });
+        break;
+      }
+    }
+  }
+  return out;
+};
 
 const judge = (input: {
   readonly desired: Records;
@@ -523,17 +574,24 @@ const judge = (input: {
   readonly calm: Records | null;
 }): ReadonlyArray<Breach> => {
   const { desired, external, returned, calm } = input;
-  const keys = Arr.dedupe(Arr.map([...desired, ...external], (r) => r.key));
-  return Arr.flatMap(keys, (key) => {
-    const [expected, actual] = [
-      statesAt(desired, key),
-      statesAt(external, key),
-    ];
-    if (expected === actual) return [];
+  const keys = new Set<string>();
+  for (let i = 0; i < desired.length; i += 1) {
+    const r = desired[i];
+    if (r !== undefined) keys.add(r.key);
+  }
+  for (let i = 0; i < external.length; i += 1) {
+    const r = external[i];
+    if (r !== undefined) keys.add(r.key);
+  }
+  const breaches: Array<Breach> = [];
+  for (const key of keys) {
+    const expected = statesAt(desired, key);
+    const actual = statesAt(external, key);
+    if (expected === actual) continue;
     const unfaulted = returned.includes(key)
       ? "missed-flip"
       : "desired-divergence";
-    return [
+    breaches.push(
       breach(
         calm !== null && statesAt(calm, key) === expected
           ? "lost-ack-divergence"
@@ -541,52 +599,63 @@ const judge = (input: {
         key,
         expected,
         actual
-      ),
-    ];
-  });
+      )
+    );
+  }
+  return breaches;
 };
 
-const faultsOf = (ops: number): ReadonlyArray<ReconciliationFault> =>
-  ops === 0
-    ? []
-    : Arr.flatMap(Arr.makeBy(ops, Num.increment), (op) =>
-        Arr.map(ReconciliationFault.fields.kind.literals, (kind) => ({
-          op,
-          kind,
-        }))
-      );
+const FAULTS_CACHE = new Map<number, ReadonlyArray<ReconciliationFault>>();
+const faultsOf = (ops: number): ReadonlyArray<ReconciliationFault> => {
+  if (ops === 0) return [];
+  const cached = FAULTS_CACHE.get(ops);
+  if (cached !== undefined) return cached;
+  const out: Array<ReconciliationFault> = [];
+  for (let op = 1; op <= ops; op += 1) {
+    for (const kind of ReconciliationFault.fields.kind.literals)
+      out.push({ op, kind });
+  }
+  FAULTS_CACHE.set(ops, out);
+  return out;
+};
 
 const flipsOf = (
   scenario: ReconciliationScenario,
   node: Node
-): ReadonlyArray<Node> =>
-  node.flips >= scenario.maxFlips
-    ? []
-    : Arr.flatMap(node.items, ({ key, state }, at) =>
-        Arr.flatMap(scenario.states, ({ state: next }) => {
-          if (next === state) return [];
-          const seen = node.held[at] ?? [];
-          return [
-            {
-              ...node,
-              ...truthOf({
-                items: Arr.map(node.items, (item, i) =>
-                  i === at ? { ...item, state: next } : item
-                ),
-                held: Arr.map(node.held, (states, i) =>
-                  i === at ? Arr.dedupe([...states, next]) : states
-                ),
-                returned: seen.includes(next)
-                  ? Arr.dedupe([...node.returned, key])
-                  : node.returned,
-              }),
-              flips: node.flips + 1,
-              parent: node,
-              via: { _tag: "flip" as const, key, state: next },
-            },
-          ];
-        })
-      );
+): ReadonlyArray<Node> => {
+  if (node.flips >= scenario.maxFlips) return [];
+  const out: Array<Node> = [];
+  for (let at = 0; at < node.items.length; at += 1) {
+    const current = node.items[at];
+    if (current === undefined) continue;
+    const { key, state } = current;
+    const seen = node.held[at] ?? [];
+    for (let s = 0; s < scenario.states.length; s += 1) {
+      const nextState = scenario.states[s];
+      if (nextState === undefined || nextState.state === state) continue;
+      const next = nextState.state;
+      const items = node.items.slice();
+      items[at] = { ...current, state: next };
+      const held = node.held.slice();
+      held[at] = seen.includes(next) ? seen : [...seen, next];
+      let returned = node.returned;
+      if (seen.includes(next) && !node.returned.includes(key))
+        returned = [...node.returned, key];
+      out.push({
+        ...node,
+        ...truthOf({
+          items,
+          held,
+          returned: seen.includes(next) ? returned : node.returned,
+        }),
+        flips: node.flips + 1,
+        parent: node,
+        via: { _tag: "flip" as const, key, state: next },
+      });
+    }
+  }
+  return out;
+};
 
 const probeAges = ({
   horizonMs,
@@ -666,30 +735,39 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
   }
   const scenario = decoded.success;
   const emptyKey = cacheKeyOf(empty.success);
+  const desiredCache = new Map<
+    string,
+    { readonly desired: Records; readonly desiredKey: string }
+  >();
 
   const explore = Effect.fnUntraced(function* (
     probeAgeMs: number,
     initialState: string
   ): Effect.fn.Return<void, never, R> {
     const known = new Map<string, Result.Result<Ran, Breach>>();
-    const attempt = Effect.fnUntraced(function* (
-      { items, itemsKey, nowMs }: Node,
+    const attemptKey = (
+      itemsKey: string,
+      nowMs: number,
       world: World,
-      fault: ReconciliationFault | null,
-      cleanTrace: ReadonlyArray<string> | null = null
-    ): Effect.fn.Return<Result.Result<Ran, Breach>, never, R> {
-      const key = Arr.join(
+      fault: ReconciliationFault | null
+    ) =>
+      Arr.join(
         [
           itemsKey,
           String(nowMs),
           world.externalKey,
           world.cacheKey,
-          fault === null ? "" : `${String(fault.op)} ${fault.kind}`,
+          fault === null ? "" : `${fault.op} ${fault.kind}`,
         ],
         "\n"
       );
-      const hit = known.get(key);
-      if (hit !== undefined) return hit;
+    const attemptMiss = Effect.fnUntraced(function* (
+      key: string,
+      { items, nowMs }: Node,
+      world: World,
+      fault: ReconciliationFault | null,
+      cleanTrace: ReadonlyArray<string> | null = null
+    ): Effect.fn.Return<Result.Result<Ran, Breach>, never, R> {
       const first = yield* runTick({
         seam,
         scenario,
@@ -776,8 +854,13 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
           witness: [...pathTo(node), via],
         });
       };
-      const desired = kit.sortBy(desiredOf(scenario, node.items), recordKey);
-      const desiredKey = recordsJson(desired);
+      let cachedDesired = desiredCache.get(node.itemsKey);
+      if (cachedDesired === undefined) {
+        const d = sortRecords(desiredOf(scenario, node.items));
+        cachedDesired = { desired: d, desiredKey: recordsJson(d) };
+        desiredCache.set(node.itemsKey, cachedDesired);
+      }
+      const { desired, desiredKey } = cachedDesired;
       const { cacheKey } = node.world;
       const sources = [
         { cache: "saved" as const, world: node.world },
@@ -801,7 +884,9 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
           world,
         }): Effect.fn.Return<ReadonlyArray<Clean>, never, R> {
           const via = { _tag: "tick" as const, cache, fault: null };
-          const ran = yield* attempt(node, world, null);
+          const aKey = attemptKey(node.itemsKey, node.nowMs, world, null);
+          const ran =
+            known.get(aKey) ?? (yield* attemptMiss(aKey, node, world, null));
           if (Result.isFailure(ran)) {
             report(ran.failure, via);
             return [];
@@ -809,20 +894,26 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
           const { external, externalKey } = ran.success.world;
           const isSound = externalKey === desiredKey;
           if (!isSound) {
-            const twin =
-              node.calm === null
-                ? null
-                : yield* attempt(
-                    node,
-                    cache === "saved"
-                      ? node.calm
-                      : {
-                          ...node.calm,
-                          cache: empty.success,
-                          cacheKey: emptyKey,
-                        },
-                    null
-                  );
+            let twin: Result.Result<Ran, Breach> | null = null;
+            if (node.calm !== null) {
+              const calmWorld =
+                cache === "saved"
+                  ? node.calm
+                  : {
+                      ...node.calm,
+                      cache: empty.success,
+                      cacheKey: emptyKey,
+                    };
+              const tKey = attemptKey(
+                node.itemsKey,
+                node.nowMs,
+                calmWorld,
+                null
+              );
+              twin =
+                known.get(tKey) ??
+                (yield* attemptMiss(tKey, node, calmWorld, null));
+            }
             const calm =
               twin !== null && Result.isSuccess(twin)
                 ? twin.success.world.external
@@ -877,10 +968,35 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
             advance(ran.world, null);
             const faults =
               node.faults >= scenario.maxFaults ? [] : faultsOf(ran.ops);
+            const misses: Array<{
+              readonly fault: ReconciliationFault;
+              readonly fKey: string;
+            }> = [];
+            for (const fault of faults) {
+              const fKey = attemptKey(node.itemsKey, node.nowMs, world, fault);
+              const hit = known.get(fKey);
+              if (hit === undefined || Result.isFailure(hit))
+                misses.push({ fault, fKey });
+              else {
+                counts.faultsInjected += 1;
+                advance(hit.success.world, fault);
+              }
+            }
+            const runMiss = (item: {
+              readonly fault: ReconciliationFault;
+              readonly fKey: string;
+            }) => {
+              const hit = known.get(item.fKey);
+              return hit !== undefined
+                ? Effect.succeed(hit)
+                : attemptMiss(item.fKey, node, world, item.fault, ran.trace);
+            };
+            if (misses.length === 0) return Effect.void;
             return Effect.forEach(
-              faults,
-              (fault) =>
-                Effect.map(attempt(node, world, fault, ran.trace), (broken) => {
+              misses,
+              (item) =>
+                Effect.map(runMiss(item), (broken) => {
+                  const { fault } = item;
                   if (Result.isSuccess(broken)) {
                     counts.faultsInjected += 1;
                     advance(broken.success.world, fault);

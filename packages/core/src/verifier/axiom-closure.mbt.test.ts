@@ -256,10 +256,7 @@ it.live(
             audit(dir, cache, AXIOMS),
             audit(dir, cache, Arr.drop(AXIOMS, 1)),
           ],
-          {
-            concurrency:
-              process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3,
-          }
+          { concurrency: 3 }
         );
         const report = yield* Effect.fromResult(full);
         const judge = (node: Node, i: number) => {

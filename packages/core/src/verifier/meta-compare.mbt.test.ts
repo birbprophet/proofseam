@@ -84,10 +84,7 @@ it.live(
             Effect.gen(function* () {
               const [audited, shown] = yield* Effect.all(
                 [audit({ dir, cache, config }), inspect(dir, config)],
-                {
-                  concurrency:
-                    process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 2,
-                }
+                { concurrency: 2 }
               );
               const receipt = yield* accepted({ result: audited, label: dir });
               const statements = yield* Effect.fromResult(shown);
@@ -130,7 +127,7 @@ it.live(
             ],
             {
               concurrency:
-                process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
+                process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 3 : 4,
             }
           );
           assert.notStrictEqual(
