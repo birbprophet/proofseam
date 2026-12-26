@@ -1,6 +1,7 @@
+use super::caches::Side;
 use super::constant::{Ctor, Kind, Proof};
 use super::fail::{Fail, Res};
-use super::state::{Core, Mode, Side};
+use super::state::{Core, Mode};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
@@ -257,6 +258,7 @@ impl Core<'_> {
         pick: Option<Pick>,
     ) -> Res<Next> {
         let (mut term, mut frame, mut passed) = (term, frame, 0_usize);
+        let mut spine = false;
         loop {
             if !matches!(self.node(term), Node::Lam(..)) {
                 passed = passed.wrapping_add(1);
@@ -264,6 +266,11 @@ impl Core<'_> {
             }
             match self.node(term) {
                 Node::App(f, x) => {
+                    if !spine && let Some(minor) = self.selected(term, &frame)? {
+                        term = minor;
+                        continue;
+                    }
+                    spine = true;
                     if let Some(pick) = pick
                         && self.args.len() == base
                         && let Some(field) = self.picked(term, pick)?
@@ -278,15 +285,128 @@ impl Core<'_> {
                     let arg = self.args.pop().ok_or(Fail::Invalid)?;
                     self.heap.grow(&mut frame, arg)?;
                     term = body;
+                    spine = false;
                 }
                 Node::Let(_, value, body) => {
                     let value = self.eval(value, frame.scope())?;
                     self.heap.grow(&mut frame, value)?;
                     term = body;
+                    spine = false;
                 }
                 _ => return self.eval(term, frame.scope()).map(Next::Head),
             }
         }
+    }
+
+    fn quot_step(&mut self, major: usize, base: usize) -> Res<Option<Val>> {
+        let end = self.args.len();
+        let (Some(subject), Some(function)) = (self.arg(base, end, major), self.arg(base, end, 3))
+        else {
+            return Ok(None);
+        };
+        let subject = self.whnf(subject, Mode::Full)?;
+        let made = self.head_const(subject).is_some_and(|(name, _)| {
+            matches!(
+                self.constant(name).map(|c| c.kind),
+                Some(Kind::Quot(QuotKind::Ctor))
+            )
+        });
+        let &[element, _, _] = self.heap.args(subject) else {
+            return Ok(None);
+        };
+        if !made {
+            return Ok(None);
+        }
+        self.args
+            .truncate(end.saturating_sub(major).saturating_sub(1));
+        self.args.push(element);
+        Ok(Some(function))
+    }
+
+    pub(super) fn selected(&mut self, term: TermId, frame: &Frame) -> Res<Option<TermId>> {
+        let (mut head, mut count) = (term, 0_usize);
+        while let Node::App(f, _) = self.node(head) {
+            count = count.saturating_add(1);
+            self.stride(count)?;
+            head = f;
+        }
+        let Node::Const { name, .. } = self.node(head) else {
+            return Ok(None);
+        };
+        let Some(Kind::Recursor(at)) = self.constant(name).map(|c| c.kind) else {
+            return Ok(None);
+        };
+        let rec = self.recursor(at).ok_or(Fail::Invalid)?;
+        let major = rec.major;
+        if rec.k || rec.eta && rec.proof != Proof::Never || count <= major {
+            return Ok(None);
+        }
+        let past = count.saturating_sub(major).saturating_sub(1);
+        let subject = self.spine_arg(term, past)?;
+        let subject = self.eval(subject, frame.scope())?;
+        let subject = self.whnf(subject, Mode::Full)?;
+        let start = self.args.len();
+        let Some(rule) = self.major_fields(subject, at)? else {
+            return Ok(None);
+        };
+        let calls = rule.calls.1;
+        let minor = count
+            .checked_sub(rule.minor)
+            .and_then(|at| at.checked_sub(1));
+        let minor = self.spine_arg(term, minor.ok_or(Fail::Invalid)?)?;
+        if calls != 0 && !self.drops(minor, rule.fields, calls)? {
+            self.args.truncate(start);
+            return Ok(None);
+        }
+        let fields = self.args.len();
+        self.walk(past)?;
+        let mut outer = term;
+        for _ in 0..past {
+            let Node::App(f, x) = self.node(outer) else {
+                return Err(Fail::Invalid.into());
+            };
+            let arg = self.eval(x, frame.scope())?;
+            self.args.push(arg);
+            outer = f;
+        }
+        for _ in 0..calls {
+            self.args.push(Val::NONE);
+        }
+        self.args
+            .get_mut(start..)
+            .ok_or(Fail::Invalid)?
+            .rotate_left(fields.saturating_sub(start));
+        Ok(Some(minor))
+    }
+
+    fn spine_arg(&mut self, term: TermId, past: usize) -> Res<TermId> {
+        self.walk(past)?;
+        let mut term = term;
+        for _ in 0..past {
+            let Node::App(f, _) = self.node(term) else {
+                return Err(Fail::Invalid.into());
+            };
+            term = f;
+        }
+        match self.node(term) {
+            Node::App(_, x) => Ok(x),
+            _ => Err(Fail::Invalid.into()),
+        }
+    }
+
+    pub(super) fn drops(&mut self, minor: TermId, fields: usize, calls: usize) -> Res<bool> {
+        self.walk(fields.saturating_add(calls))?;
+        let mut body = minor;
+        for at in 0..fields.saturating_add(calls) {
+            let Node::Lam(_, inner) = self.node(body) else {
+                return Ok(false);
+            };
+            if at >= fields && self.heap.terms.get(inner).uses_bound() {
+                return Ok(false);
+            }
+            body = inner;
+        }
+        Ok(true)
     }
 
     fn step_const(
@@ -414,31 +534,6 @@ impl Core<'_> {
             Kind::Constructor(ctor) => Some(ctor),
             _ => None,
         }
-    }
-
-    fn quot_step(&mut self, major: usize, base: usize) -> Res<Option<Val>> {
-        let end = self.args.len();
-        let (Some(subject), Some(function)) = (self.arg(base, end, major), self.arg(base, end, 3))
-        else {
-            return Ok(None);
-        };
-        let subject = self.whnf(subject, Mode::Full)?;
-        let made = self.head_const(subject).is_some_and(|(name, _)| {
-            matches!(
-                self.constant(name).map(|c| c.kind),
-                Some(Kind::Quot(QuotKind::Ctor))
-            )
-        });
-        let &[element, _, _] = self.heap.args(subject) else {
-            return Ok(None);
-        };
-        if !made {
-            return Ok(None);
-        }
-        self.args
-            .truncate(end.saturating_sub(major).saturating_sub(1));
-        self.args.push(element);
-        Ok(Some(function))
     }
 
     pub(super) fn arity(&self, at: Val) -> usize {

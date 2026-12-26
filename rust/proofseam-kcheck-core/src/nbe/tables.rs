@@ -27,6 +27,19 @@ impl Tables {
         }
     }
 
+    pub const fn settle(&mut self) {
+        self.terms.settle();
+    }
+
+    pub(super) fn snapshot(&self) -> Self {
+        Self {
+            owner: self.owner,
+            names: NameTable::with_max_bytes(0),
+            levels: self.levels.clone(),
+            terms: self.terms.snapshot(),
+        }
+    }
+
     pub(super) const fn claim(&mut self, owner: &Identity) -> bool {
         let free = self.owner.is_none();
         if free {

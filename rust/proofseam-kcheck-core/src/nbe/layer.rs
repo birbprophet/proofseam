@@ -1,8 +1,10 @@
-use alloc::vec;
 use alloc::vec::Vec;
 
-use super::table::{Interner, hash1, index, pair, stacked};
+use super::stack::Stack;
+use super::table::{Interner, hash1, index, pair};
 use crate::level::{LevelId, NameId};
+
+const LISTS: usize = 1 << 8;
 
 pub trait Id: Copy + Eq + 'static {
     fn number(self) -> u32;
@@ -24,7 +26,7 @@ impl Id for LevelId {
 pub struct Layer<'a, T: 'static> {
     below: Option<&'a Layer<'static, T>>,
     start: usize,
-    own: Vec<Vec<T>>,
+    own: Stack<Vec<T>, LISTS>,
     known: Interner,
 }
 
@@ -38,10 +40,12 @@ impl<'a, T: Id> Layer<'a, T> {
     pub fn new() -> Self {
         let mut known = Interner::new();
         known.add(hash_list::<T>(&[]), 0);
+        let mut own = Stack::new();
+        own.push(Vec::new());
         Self {
             below: None,
             start: 0,
-            own: vec![Vec::new()],
+            own,
             known,
         }
     }
@@ -51,9 +55,13 @@ impl<'a, T: Id> Layer<'a, T> {
         Self {
             below: Some(below),
             start: below.len(),
-            own: Vec::new(),
+            own: Stack::new(),
             known: Interner::new(),
         }
+    }
+
+    pub const fn share(&mut self) {
+        self.own.share();
     }
 
     #[must_use]
@@ -69,8 +77,10 @@ impl<'a, T: Id> Layer<'a, T> {
     #[must_use]
     #[inline]
     pub fn get(&self, id: u32) -> Option<&[T]> {
-        let below = self.below.map_or(&[][..], |below| &below.own);
-        stacked(below, &self.own, index(id)).map(Vec::as_slice)
+        let at = index(id);
+        let below = self.below.and_then(|below| below.own.get(at));
+        let own = below.or_else(|| self.own.get(at.checked_sub(self.start)?));
+        own.map(Vec::as_slice)
     }
 
     #[must_use]

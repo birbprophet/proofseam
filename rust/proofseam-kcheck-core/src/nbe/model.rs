@@ -9,15 +9,17 @@ extern crate std;
 
 mod script;
 mod tapes;
+mod walks;
 
+use super::caches::Switches;
 use super::conv::ALIGN_BUDGET;
 use super::fail::{Code, Fail};
-use super::state::{Core, Mode, STRIDE_BITS, Switches};
+use super::state::{Core, Mode, STRIDE_BITS};
 use super::table::index;
 use super::term::Node;
 use super::value::{Cell, Scope, Val};
 use super::words::{WORDS, Word};
-use super::{Checker, Entry, Tables, Verified};
+use super::{Buffers, Checker, Entry, Tables, Verified};
 use crate::check::KernelError;
 use crate::env::{
     Declaration, DeclarationHeader, InductiveFlags, RecursorRule, ReducibilityHint, Safety,
@@ -32,6 +34,7 @@ use script::{
     renewed, roots,
 };
 use tapes::{ARITHMETIC, BITS, BITWISE, CHOICES, DIVISION, FAMILIES, LAWS, TEXT};
+use walks::{WALKS, Walk, Walked, chosen, spine, walked};
 
 const STYLES: [&str; 3] = [
     "((@ Bool.rec 1) (\\ (t Bool) (-> ((@ Eq 1) Bool (Nat.ble a b) t) Nat)) (\\ (_ ((@ Eq 1) Bool (Nat.ble a b) Bool.false)) n) y (Nat.ble a b) ((@ Eq.refl 1) Bool (Nat.ble a b)))",
@@ -2090,41 +2093,6 @@ fn work_on_an_application_costs_a_step_for_each_argument() -> Made<()> {
     result.map_err(|err| format!("{err:?}"))
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Walk {
-    Evaluate,
-    Extend,
-    Infer,
-    Check,
-    Fit,
-    SharedPrefix,
-    SkippedPrefix,
-    Unfold,
-    StructEta,
-    RecursorEta,
-    Descend,
-    Pick,
-    Search,
-    Family,
-}
-
-const WALKS: [Walk; 14] = [
-    Walk::Evaluate,
-    Walk::Extend,
-    Walk::Infer,
-    Walk::Check,
-    Walk::Fit,
-    Walk::SharedPrefix,
-    Walk::SkippedPrefix,
-    Walk::Unfold,
-    Walk::StructEta,
-    Walk::RecursorEta,
-    Walk::Descend,
-    Walk::Pick,
-    Walk::Search,
-    Walk::Family,
-];
-
 fn wide(count: usize) -> Made<Script> {
     let many = |text: &str| format!("{text} ").repeat(count);
     let numbered = |make: &dyn Fn(usize) -> String| (0..count).map(make).collect::<String>();
@@ -2147,200 +2115,57 @@ fn wide(count: usize) -> Made<Script> {
     ))
 }
 
-struct Spine {
-    ty: Val,
-    head: Val,
-    locals: [Val; 3],
-    args: Vec<Val>,
-    whole: Val,
-    function: super::term::TermId,
-    arg: super::term::TermId,
-}
-
-fn named(core: &Core<'_>, text: &str) -> Result<NameId, Code> {
-    core.names
-        .lookup(text)
-        .ok_or_else(|| Code::from(Fail::Invalid))
-}
-
-fn constant(core: &mut Core<'_>, text: &str) -> Result<Val, Code> {
-    let name = named(core, text)?;
-    core.heap.make(Cell::Const { name, levels: 0 })
-}
-
-fn spine(core: &mut Core<'_>, count: usize) -> Result<Spine, Code> {
-    let ty = constant(core, "N")?;
-    let domain = core.quote(ty)?;
-    let mut arrows = domain;
-    for _ in 0..=count {
-        arrows = core.make(Node::Pi(domain, arrows))?;
-    }
-    let arrows = core.open_term(arrows)?;
-    let head = core.heap.local(0, arrows)?;
-    let [first, second, third] = [1, 2, 3].map(|level| core.heap.local(level, ty));
-    let locals = [first?, second?, third?];
-    let args = vec![locals[0]; count];
-    Ok(Spine {
-        ty,
-        head,
-        locals,
-        whole: core.heap.apply(head, &args)?,
-        args,
-        function: core.make(Node::BVar(1))?,
-        arg: core.make(Node::BVar(0))?,
-    })
-}
-
-fn typed(core: &mut Core<'_>, left: Val, right: Val) -> Result<(Val, Val), Code> {
-    core.infer(left)?;
-    core.infer(right)?;
-    Ok((left, right))
-}
-
-fn fitting(core: &mut Core<'_>, own: &Spine) -> Result<(Val, Val), Code> {
-    let (family, last) = (constant(core, "P")?, constant(core, "o")?);
-    let subject = core.heap.app(own.whole, last)?;
-    let claim = core.heap.app(family, subject)?;
-    let proof = core.heap.local(4, claim)?;
-    let (family, last, result) = (core.quote(family)?, core.quote(last)?, core.quote(own.ty)?);
-    let subject = core.heap.terms.app(own.arg, last)?;
-    let claim = core.heap.terms.app(family, subject)?;
-    let arrow = core.make(Node::Pi(claim, result))?;
-    let scope = core.heap.bind(&Scope::empty(), own.whole)?;
-    let arrow = core.eval(arrow, &scope)?;
-    Ok((core.heap.local(5, arrow)?, proof))
-}
-
-fn expanded(core: &mut Core<'_>, own: &Spine, recursor: bool) -> Result<(Val, Val), Code> {
-    let ty = constant(core, "T")?;
-    let subject = core.heap.local(8, ty)?;
-    if recursor {
-        let one = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
-        let levels = core.heap.terms.level_list(&[one])?;
-        let name = named(core, "T.rec")?;
-        let head = core.heap.make(Cell::Const { name, levels })?;
-        let args = [subject, own.head, own.locals[1]];
-        return Ok((core.heap.apply(head, &args)?, subject));
-    }
-    let (name, maker) = (named(core, "T")?, constant(core, "T.mk")?);
-    let mut fields = Vec::new();
-    for idx in (0..own.args.len()).rev() {
-        let idx = u32::try_from(idx).map_err(|_| Fail::Nodes)?;
-        fields.push(core.projection(name, idx, subject)?);
-    }
-    let built = core.heap.apply(maker, &fields)?;
-    typed(core, built, subject)
-}
-
-fn goal(core: &mut Core<'_>, walk: Walk, own: &Spine) -> Result<(Val, Val), Code> {
-    let [first, second, third] = own.locals;
-    Ok(match walk {
-        Walk::Evaluate | Walk::Extend | Walk::Check => (own.head, first),
-        Walk::Infer => {
-            let head = constant(core, "c")?;
-            core.infer(head)?;
-            (core.heap.apply(head, &own.args)?, first)
+#[test]
+fn an_unused_hypothesis_is_found_by_a_walk_that_is_paid_for() -> Made<()> {
+    let mut session = opened(&wide(1)?)?;
+    let work = |core: &mut Core<'_>| {
+        for (fields, calls) in [(8_usize, 8_usize), (64, 16), (7, 90)] {
+            for used in 0..fields + calls {
+                let whole = fields + calls;
+                let body = u32::try_from(whole - used - 1).unwrap_or(0);
+                let domain = core.make(Node::Sort(core.levels.zero()));
+                let minor = domain.and_then(|domain| {
+                    let mut minor = core.make(Node::BVar(body))?;
+                    for _ in 0..whole {
+                        minor = core.make(Node::Lam(domain, minor))?;
+                    }
+                    Ok(minor)
+                });
+                core.steps = 0;
+                let found = minor.and_then(|minor| core.drops(minor, fields, calls));
+                let exact = whole <= 31 || used >= fields;
+                let sound = found == Ok(used < fields) || !exact && found == Ok(false);
+                assert!(sound, "{fields} {calls} {used} {found:?}");
+                let least = u64::try_from(whole.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
+                assert!(core.steps >= least, "{fields} {calls} {}", core.steps);
+            }
         }
-        Walk::Fit => fitting(core, own)?,
-        Walk::SharedPrefix => {
-            let left = core.heap.app(own.whole, second)?;
-            let right = core.heap.app(own.whole, third)?;
-            let key = super::table::pair(second.0, third.0);
-            core.caches.conv.set(key, 1);
-            typed(core, left, right)?
-        }
-        Walk::SkippedPrefix => {
-            let (head, claim) = (constant(core, "q")?, constant(core, "Q")?);
-            let proofs = [core.heap.local(6, claim)?, core.heap.local(7, claim)?];
-            let [left, right] = proofs.map(|proof| vec![proof; own.args.len()]);
-            let left = core.heap.apply(head, &left)?;
-            let right = core.heap.apply(head, &right)?;
-            typed(core, left, right)?
-        }
-        Walk::Unfold => {
-            let (defined, head) = (constant(core, "d")?, constant(core, "c")?);
-            let left = core.heap.apply(defined, &own.args)?;
-            let right = core.heap.apply(head, &own.args)?;
-            typed(core, left, right)?
-        }
-        Walk::StructEta | Walk::RecursorEta => {
-            expanded(core, own, matches!(walk, Walk::RecursorEta))?
-        }
-        Walk::Descend => {
-            let head = constant(core, "w")?;
-            (core.heap.app(head, first)?, first)
-        }
-        Walk::Search => {
-            let head = constant(core, "d")?;
-            (core.heap.apply(head, &own.args)?, third)
-        }
-        Walk::Family => {
-            let (head, last) = (constant(core, "K")?, constant(core, "o")?);
-            let whole = [&[last], own.args.as_slice()].concat();
-            let claim = core.heap.apply(head, &whole)?;
-            (core.heap.local(4, claim)?, first)
-        }
-        Walk::Pick => {
-            let head = constant(core, "e")?;
-            let subject = core.heap.app(head, first)?;
-            let name = named(core, "T")?;
-            (core.projection(name, 0, subject)?, first)
-        }
-    })
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Walked {
-    found: Result<(), Code>,
-    steps: u64,
-    built: usize,
-}
-
-fn walked(
-    core: &mut Core<'_>,
-    walk: Walk,
-    count: usize,
-    budget: Option<u64>,
-) -> Result<Walked, Code> {
-    core.steps = 0;
-    core.ceiling = core.limits.max_steps;
-    core.reset();
-    let own = spine(core, count)?;
-    let (left, right) = goal(core, walk, &own)?;
-    let times = if matches!(walk, Walk::Fit) { 1 } else { count };
-    let mut term = own.function;
-    for _ in 0..times {
-        term = core.heap.terms.app(term, own.arg)?;
-    }
-    let scope = core.heap.bind(&Scope::empty(), left)?;
-    let scope = core.heap.bind(&scope, right)?;
-    let names = [named(core, "K")?, named(core, "K.mk")?];
-    let look = core.look(left)?;
-    let size = core.heap.size();
-    core.steps = 0;
-    core.ceiling = budget.unwrap_or(core.limits.max_steps);
-    let found = match walk {
-        Walk::Evaluate => core.eval(term, &scope).map(|found| found == own.whole),
-        Walk::Extend => {
-            let longer = core.applied(own.whole, right);
-            longer.map(|found| core.arity(found) == count.saturating_add(1))
-        }
-        Walk::Infer => core.infer(left).map(|found| found == own.ty),
-        Walk::Check | Walk::Fit => core.check(term, &scope, false).map(|_| true),
-        Walk::RecursorEta | Walk::Descend => {
-            let found = core.whnf(left, Mode::Full);
-            found.map(|found| core.arity(found) == count)
-        }
-        Walk::Pick => core.whnf(left, Mode::Full).map(|found| found == right),
-        Walk::Search => core.returns(left, &look, right).map(|found| !found),
-        Walk::Family => core.k_applies(left, names[0], names[1], count),
-        _ => core.conv(left, right),
     };
-    Ok(Walked {
-        found: found.map(|right| assert!(right, "{walk:?} {count}")),
-        steps: core.steps,
-        built: core.heap.size().saturating_sub(size),
-    })
+    let own = &mut session.own.store;
+    let result = session.checker.inside(own, work);
+    result.map_err(|err| format!("{err:?}"))
+}
+
+#[test]
+fn choosing_a_case_pays_for_every_pass_over_the_arguments() -> Made<()> {
+    let mut session = opened(&wide(16)?)?;
+    let work = |core: &mut Core<'_>| {
+        let own = spine(core, 16).ok();
+        let steps = |core: &mut Core<'_>, past| {
+            let own = own.as_ref().ok_or(Fail::Invalid)?;
+            chosen(core, own, past)
+        };
+        let [_, least] = [0, 0].map(|past| steps(core, past).map_or(0, |(_, steps)| steps));
+        for past in [8_usize, 64, 800] {
+            let (found, whole) = steps(core, past).unwrap_or((false, 0));
+            let pass = u64::try_from(past.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
+            assert!(found, "{past}");
+            assert!(whole >= least + 4 * pass, "{past} {least} {whole}");
+        }
+    };
+    let own = &mut session.own.store;
+    let result = session.checker.inside(own, work);
+    result.map_err(|err| format!("{err:?}"))
 }
 
 #[test]
@@ -2462,14 +2287,9 @@ fn batched_binder_quoting_and_min_level_pruning_preserve_open_and_shadowed_binde
         session
             .checker
             .inside(own, |core| {
-                let defs: Vec<_> = core
-                    .library
-                    .constants
-                    .iter()
-                    .rev()
-                    .take(3)
-                    .copied()
-                    .collect();
+                let known = &core.library.constants;
+                let last = (0..known.len()).rev().take(3);
+                let defs: Vec<_> = last.filter_map(|at| known.get(at).copied()).collect();
                 for constant in defs {
                     let imported_a = core.imported(constant.ty);
                     let imported_b = core.imported(constant.ty);
@@ -3147,7 +2967,7 @@ fn a_worker_spends_the_same_steps_whatever_it_checked_before() -> Made<()> {
             ..Setup::PLAIN
         };
         let session = enlisted(&script, plain).map_err(fail)?;
-        let batches = session.checker.batches(0, 5, u32::MAX);
+        let batches = session.checker.batches(0..usize::MAX, 5, u32::MAX);
         let store = &session.own.store;
         let mut costs = Vec::new();
         for batch in &batches {
@@ -3188,6 +3008,82 @@ fn a_worker_spends_the_same_steps_whatever_it_checked_before() -> Made<()> {
     let thread = std::thread::Builder::new().stack_size(1 << 29).spawn(work);
     let found = thread.map_err(|err| format!("{err}"))?.join();
     found.map_err(|_| "the checker panicked")?
+}
+
+#[test]
+fn a_snapshot_spends_the_same_steps_as_the_checker_it_was_taken_from() -> Made<()> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let mut random = Random::new(302);
+    let (mut good, mut bad, mut spent, mut apart) = (0, 0, 0, 0);
+    for round in 0..60 {
+        let mut script = library("")?;
+        sharing(&mut script);
+        if round % 3 != 0 {
+            for _ in 0..3 {
+                let item = random.below(script.items.len());
+                mutate_term(&mut script, &mut random, item)?;
+            }
+        }
+        let mut session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
+        if random.below(2) == 0 {
+            session.checker.share(&mut session.own.store);
+        }
+        let mut ahead = Vec::new();
+        let mut from = 0;
+        for item in &script.items {
+            let Some(item) = session.own.declarations(item) else {
+                break;
+            };
+            if session
+                .checker
+                .enlist(&mut session.own.store, &item)
+                .is_err()
+            {
+                break;
+            }
+            if random.below(12) == 0 {
+                session.own.store.settle();
+                let to = session.checker.len();
+                ahead.extend(
+                    session
+                        .checker
+                        .snapshot(&session.own.store)
+                        .zip(Some(from..to)),
+                );
+                from = to;
+            }
+        }
+        if session.checker.failed() {
+            continue;
+        }
+        let mut buffers = Buffers::default();
+        for (ahead, items) in ahead {
+            let mut worker = ahead.worker(buffers);
+            let mut whole = session.checker.worker(&session.own.store).map_err(fail)?;
+            let cells = [0, 1 << 6, 1 << 10, 1 << 19];
+            let kept = random.pick(&cells)?;
+            worker.keep(kept);
+            whole.keep(kept);
+            let found = worker.spent(items.clone());
+            let wanted = whole.spent(items.clone());
+            let mut other = session.checker.worker(&session.own.store).map_err(fail)?;
+            other.keep(if kept == 0 { 1 << 19 } else { 0 });
+            apart += usize::from(other.spent(items) != wanted);
+            assert_eq!(found.len(), wanted.len());
+            for ((steps, found), (cost, wanted)) in found.iter().zip(&wanted) {
+                assert_eq!((steps, found.is_ok()), (cost, wanted.is_ok()), "{round}");
+                *if found.is_ok() { &mut good } else { &mut bad } += 1;
+                spent += steps;
+            }
+            buffers = worker.retire();
+        }
+    }
+    assert!(
+        good > 1_000 && bad > 10 && spent > 10_000,
+        "{good} {bad} {spent}"
+    );
+    assert!(apart > 20, "{apart}");
+    Ok(())
 }
 
 #[test]
@@ -3267,7 +3163,13 @@ fn only_a_whole_prefix_verified_by_the_same_checker_is_confirmed() -> Made<()> {
         for _ in 0..random.below(9) {
             let start = random.below(len);
             let end = start + random.below(len - start) + 1;
-            found.push(worker.verify(start..end).map_err(|(_, err)| fail(err))?);
+            let ahead = session.checker.snapshot(&session.own.store);
+            let ahead = ahead.filter(|_| random.below(2) == 0);
+            let checked = ahead.as_ref().map_or_else(
+                || worker.verify(start..end),
+                |ahead| ahead.worker(Buffers::default()).verify(start..end),
+            );
+            found.push(checked.map_err(|(_, err)| fail(err))?);
             covered
                 .iter_mut()
                 .take(end)
@@ -3276,7 +3178,14 @@ fn only_a_whole_prefix_verified_by_the_same_checker_is_confirmed() -> Made<()> {
         }
         let foreign = random.below(4) == 0;
         if foreign {
-            found.push(stranger.verify(0..len).map_err(|(_, err)| fail(err))?);
+            let ahead = other.checker.snapshot(&other.own.store);
+            let checked = match &ahead {
+                Some(ahead) if random.below(2) == 0 => {
+                    ahead.worker(Buffers::default()).verify(0..len)
+                }
+                _ => stranger.verify(0..len),
+            };
+            found.push(checked.map_err(|(_, err)| fail(err))?);
         }
         let complete = covered.iter().all(|&at| at);
         let prefix = covered.iter().take_while(|&&at| at).count();

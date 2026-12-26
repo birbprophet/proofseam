@@ -6,7 +6,8 @@ use super::recall::Key;
 use super::source::Source;
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::tally::{Event, hit};
-use super::term::{self, Term, TermId, Terms};
+use super::term::{Term, TermId};
+use super::terms::{self, Terms};
 use crate::level::{LevelId, NameId};
 
 const ID_LIMIT: u32 = (1 << 31) - 1;
@@ -144,7 +145,7 @@ struct Context {
 
 #[derive(Debug, Default)]
 pub struct Spare {
-    terms: term::Spare,
+    terms: terms::Spare,
     slots: Vec<Slot>,
     known: Interner,
     pool: Vec<u32>,
@@ -194,10 +195,6 @@ fn hash_cell(cell: Cell) -> u32 {
         }
     };
     hash2(pair(a, b), pair(c, tag))
-}
-
-const fn is_deep(range: u32) -> bool {
-    range > DEEP
 }
 
 #[inline]
@@ -414,9 +411,10 @@ impl<'a> Heap<'a> {
         let Cell::App { start, count } = self.cell(at) else {
             return &[];
         };
-        let start = index(start);
-        let end = start.wrapping_add(index(count));
-        self.args.get(start..end).unwrap_or_default()
+        let (start, count) = (index(start), index(count));
+        self.args
+            .get(start..start.wrapping_add(count))
+            .unwrap_or_default()
     }
 
     #[inline]
@@ -634,8 +632,7 @@ impl<'a> Heap<'a> {
     }
 
     pub fn root_frame(&self, root: u32) -> Result<Frame, Code> {
-        let scope = self.scope(root)?;
-        let top = self.vars.len();
+        let (top, scope) = (self.vars.len(), self.scope(root)?);
         Ok(Frame(Scope { top, ..scope }))
     }
 
@@ -770,7 +767,7 @@ impl<'a> Heap<'a> {
         let (term, env) = self.closure(closure).ok_or(Fail::Invalid)?;
         let info = self.terms.get(term);
         let range = self.terms.range(term, info);
-        let deep = is_deep(range);
+        let deep = range > DEEP;
         let first = index(env).wrapping_add(1);
         Ok(Scope {
             top: self.vars.len(),
@@ -916,7 +913,7 @@ impl<'a> Heap<'a> {
         let range = self.terms.range(term, &info);
         let mut level = self.terms.level(term);
         let term = self.terms.first_copy(term, &info);
-        let (used, state) = if is_deep(range) {
+        let (used, state) = if range > DEEP {
             let chain = self.chain(range, scope)?;
             let root = if info.params() == 0 { 0 } else { scope.root };
             self.note(0, Val(root));
@@ -959,7 +956,7 @@ impl<'a> Heap<'a> {
             self.pool.extend_from_slice(wanted);
             env
         };
-        if is_deep(range) {
+        if range > DEEP {
             level = level.max(wanted.get(1).map_or(u32::MAX, |&at| self.context_level(at)));
         } else {
             for &value in wanted.iter().skip(1) {
@@ -1062,7 +1059,7 @@ impl<'a> Heap<'a> {
         let info = self.usable(term, scope)?;
         let mut level = self.terms.level(term);
         let range = self.terms.range(term, &info);
-        if is_deep(range) && scope.env == 0 && scope.context != UNKNOWN {
+        if range > DEEP && scope.env == 0 && scope.context != UNKNOWN {
             return Ok(level.max(self.context_level(scope.context)));
         }
         let mut mask = info.mask & !FAR;
@@ -1093,7 +1090,7 @@ impl<'a> Heap<'a> {
             return false;
         };
         let range = self.terms.range(term, &info);
-        if own != self.terms.first_copy(term, &info) || is_deep(range) {
+        if own != self.terms.first_copy(term, &info) || range > DEEP {
             return false;
         }
         let mut at = index(env);

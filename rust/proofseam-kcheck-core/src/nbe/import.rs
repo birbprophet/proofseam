@@ -3,6 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use super::caches::Switches;
 use super::decl::{Body, Header, admit, begin, kind_of};
 use super::fail::{Code, Fail, Res};
 use super::identity::Identity;
@@ -10,7 +11,8 @@ use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_famil
 use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
-use super::state::{Core, Spare, Switches};
+use super::stack::Stack;
+use super::state::{Core, Spare};
 use super::table::index;
 use super::tables::Tables;
 use super::term::TermId;
@@ -22,6 +24,8 @@ use crate::level::{NameId, NameTable};
 use crate::limits::Limits;
 use crate::policy::AxiomPolicy;
 
+const ITEMS: usize = 1 << 10;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Entry<'a> {
     pub name: NameId,
@@ -31,7 +35,7 @@ pub struct Entry<'a> {
     pub hints: Option<ReducibilityHint>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Task {
     Done,
     Single {
@@ -43,7 +47,7 @@ enum Task {
     Family(Box<Block>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Item {
     visible: u32,
     terms: u32,
@@ -52,7 +56,7 @@ struct Item {
 
 pub struct Checker {
     library: Library,
-    items: Vec<Item>,
+    items: Stack<Item, ITEMS>,
     checked: usize,
     policy: AxiomPolicy,
     limits: Limits,
@@ -68,7 +72,21 @@ pub struct Checker {
 
 pub struct Inspector<'a> {
     core: Core<'a>,
-    items: &'a [Item],
+    names: &'a NameTable,
+    items: &'a Stack<Item, ITEMS>,
+}
+
+#[derive(Default)]
+pub struct Buffers(Option<Box<Spare>>);
+
+pub struct Snapshot {
+    tables: Tables,
+    library: Library,
+    items: Stack<Item, ITEMS>,
+    limits: Limits,
+    switches: Switches,
+    v320: bool,
+    owner: u64,
 }
 
 pub struct Worker<'a> {
@@ -131,9 +149,9 @@ fn describe(names: &NameTable, fail: Fail) -> KernelError {
     }
 }
 
-fn report(core: &Core<'_>, found: Code) -> KernelError {
+fn report(names: &NameTable, core: &Core<'_>, found: Code) -> KernelError {
     let fail = found.fail(core.fault);
-    let mut error = describe(core.names, fail);
+    let mut error = describe(names, fail);
     if let (Fail::Arity(name, _), KernelError::LevelParamCountMismatch { expected, .. }) =
         (fail, &mut error)
     {
@@ -142,13 +160,46 @@ fn report(core: &Core<'_>, found: Code) -> KernelError {
     error
 }
 
+impl Verified {
+    #[must_use]
+    pub fn items(&self) -> Range<usize> {
+        self.items.clone()
+    }
+}
+
+impl Snapshot {
+    #[must_use]
+    pub fn worker(&self, buffers: Buffers) -> Worker<'_> {
+        let (tables, limits, on) = (&self.tables, self.limits, self.switches);
+        let core = Core::new(tables, &self.library, limits, on, self.v320, buffers.0);
+        Worker {
+            inspector: Inspector {
+                core,
+                names: &tables.names,
+                items: &self.items,
+            },
+            owner: self.owner,
+        }
+    }
+}
+
 impl Worker<'_> {
+    #[must_use]
+    pub fn retire(self) -> Buffers {
+        Buffers(self.inspector.core.retire_whole())
+    }
+
     pub fn verify(&mut self, batch: Range<usize>) -> Result<Verified, (usize, KernelError)> {
         self.inspector.inspect(batch.clone())?;
         Ok(Verified {
             owner: self.owner,
             items: batch,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) const fn keep(&mut self, cells: usize) {
+        self.inspector.core.kept = cells;
     }
 
     #[cfg(test)]
@@ -177,7 +228,9 @@ impl Inspector<'_> {
 
     fn check(&mut self, at: usize) -> Result<(), KernelError> {
         let item = self.items.get(at).ok_or(KernelError::InvalidExpr)?;
-        self.judge(item).map_err(|code| report(&self.core, code))
+        let names = self.names;
+        self.judge(item)
+            .map_err(|code| report(names, &self.core, code))
     }
 
     fn judge(&mut self, item: &Item) -> Res<()> {
@@ -226,7 +279,7 @@ impl Checker {
         }
         Ok(Self {
             library: Library::new(known),
-            items: Vec::new(),
+            items: Stack::new(),
             checked: 0,
             policy,
             limits,
@@ -253,14 +306,15 @@ impl Checker {
 
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.len() == 0
     }
 
     #[must_use]
-    pub fn batches(&self, from: usize, items: usize, terms: u32) -> Vec<Range<usize>> {
+    pub fn batches(&self, range: Range<usize>, items: usize, terms: u32) -> Vec<Range<usize>> {
         let mut found = Vec::new();
-        let (mut start, mut first) = (from, None);
-        for (at, item) in self.items.iter().enumerate().skip(from) {
+        let (mut start, mut first) = (range.start, None);
+        let end = range.end.min(self.items.len());
+        for (at, item) in (start..end).filter_map(|at| Some((at, self.items.get(at)?))) {
             let since = *first.get_or_insert(item.terms);
             let ended =
                 at.saturating_sub(start) >= items || item.terms.saturating_sub(since) >= terms;
@@ -269,8 +323,8 @@ impl Checker {
                 (start, first) = (at, Some(item.terms));
             }
         }
-        if start < self.items.len() {
-            found.push(start..self.items.len());
+        if start < end {
+            found.push(start..end);
         }
         found
     }
@@ -298,6 +352,26 @@ impl Checker {
         })
     }
 
+    pub const fn share(&mut self, tables: &mut Tables) {
+        tables.terms.share();
+        self.library.share();
+        self.items.share();
+    }
+
+    #[must_use]
+    pub fn snapshot(&self, tables: &Tables) -> Option<Snapshot> {
+        let ready = !self.failed && tables.belongs_to(&self.identity);
+        ready.then(|| Snapshot {
+            tables: tables.snapshot(),
+            library: self.library.clone(),
+            items: self.items.clone(),
+            limits: self.limits,
+            switches: self.switches,
+            v320: self.v320,
+            owner: self.identity.key(),
+        })
+    }
+
     pub fn inspector<'a>(&'a self, tables: &'a Tables) -> Result<Inspector<'a>, KernelError> {
         self.inspector_over(tables, None)
     }
@@ -313,6 +387,7 @@ impl Checker {
         let (library, limits, on) = (&self.library, self.limits, self.switches);
         Ok(Inspector {
             core: Core::new(tables, library, limits, on, self.v320, spare),
+            names: &tables.names,
             items: &self.items,
         })
     }
@@ -514,6 +589,8 @@ impl Checker {
     }
 
     fn enlist_family(&mut self, tables: &Tables, block: Block) -> Result<(), KernelError> {
+        let mut block = block;
+        block.name_recs(&tables.names);
         let refuse = |tables: &Tables, code: Code| describe(&tables.names, code.fail(0));
         let types = block.types.iter().map(|decl| &decl.header);
         let ctors = block.ctors.iter().map(|decl| &decl.header);
@@ -535,7 +612,8 @@ impl Checker {
             let spare = self.spare.take();
             let mut core = self.inspector_over(tables, spare)?.core;
             core.look_back(visible);
-            certified = admit_family(&mut core, &block).map_err(|code| report(&core, code))?;
+            certified = admit_family(&mut core, &block)
+                .map_err(|code| report(&tables.names, &core, code))?;
             own = core::mem::take(&mut core.own);
             self.spare = core.retire();
             Task::Done

@@ -1,3 +1,4 @@
+mod caches;
 mod check;
 mod constant;
 mod conv;
@@ -20,15 +21,17 @@ mod primitive;
 mod quote;
 mod recall;
 mod source;
+mod stack;
 mod state;
 mod table;
 mod tables;
 pub mod tally;
 mod term;
+mod terms;
 mod value;
 mod words;
 
-pub use import::{Checker, Entry, Inspector, Verified, Worker};
+pub use caches::Switches;
+pub use import::{Buffers, Checker, Entry, Inspector, Snapshot, Verified, Worker};
 pub use source::{Binding, Records};
-pub use state::Switches;
 pub use tables::Tables;

@@ -1,12 +1,16 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread::{Builder, scope};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::{Builder, JoinHandle, scope};
 
 use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::limits::Limits;
-use proofseam_kcheck_core::nbe::{Checker, Tables, Verified};
+use proofseam_kcheck_core::nbe::{Buffers, Checker, Snapshot, Tables, Verified};
 
 const BLOCK: usize = 1 << 19;
+const MOST_READERS: usize = 16;
+const READERS_WHILE_CHECKING: usize = 2;
 const STACK_BASE: usize = 8 << 20;
 const STACK_PER_DEPTH: usize = 8 << 10;
 
@@ -18,6 +22,7 @@ pub struct Pool {
     pub items: usize,
     pub terms: u32,
     pub block: usize,
+    pub span: usize,
 }
 
 type Found = Result<Vec<Verified>, Fault>;
@@ -53,11 +58,30 @@ impl Pool {
             items: 1 << 12,
             terms: 1 << 19,
             block: BLOCK,
+            span: 1 << 22,
         }
     }
 
-    pub fn check(self, checker: &Checker, tables: &Tables) -> Found {
-        let batches = checker.batches(checker.checked(), self.items, self.terms);
+    #[must_use]
+    pub fn readers_for(self, parse_only: bool) -> usize {
+        self.jobs.min(if parse_only {
+            MOST_READERS
+        } else {
+            READERS_WHILE_CHECKING
+        })
+    }
+
+    pub fn check(
+        self,
+        checker: &Checker,
+        tables: &Tables,
+        cuts: &[usize],
+        known: &[Verified],
+    ) -> Found {
+        let mut batches = Vec::new();
+        for gap in gaps(checker, cuts, known) {
+            batches.extend(checker.batches(gap, self.items, self.terms));
+        }
         let round = Round {
             checker,
             tables,
@@ -86,6 +110,111 @@ impl Pool {
         } else {
             round.work()
         }
+    }
+}
+
+fn gaps(checker: &Checker, cuts: &[usize], known: &[Verified]) -> Vec<Range<usize>> {
+    let mut known: Vec<_> = known.iter().map(Verified::items).collect();
+    known.extend(cuts.iter().map(|&cut| cut..cut));
+    known.sort_unstable_by_key(|items| items.start);
+    let mut found = Vec::new();
+    let mut from = checker.checked();
+    for items in known {
+        if items.start > from {
+            found.push(from..items.start);
+        }
+        from = from.max(items.end);
+    }
+    found.push(from..checker.len());
+    found
+}
+
+struct Job {
+    snapshot: Arc<Snapshot>,
+    batch: Range<usize>,
+}
+
+type Jobs = Mutex<Receiver<Job>>;
+
+pub struct Crew {
+    pool: Pool,
+    give: Sender<Job>,
+    jobs: Arc<Jobs>,
+    threads: Vec<JoinHandle<Vec<Verified>>>,
+}
+
+fn next_job(jobs: &Jobs) -> Option<Job> {
+    jobs.lock().ok()?.recv().ok()
+}
+
+fn work_ahead(jobs: &Jobs) -> Vec<Verified> {
+    let mut found = Vec::new();
+    let mut buffers = Buffers::default();
+    let mut next = next_job(jobs);
+    while let Some(Job { snapshot, batch }) = next {
+        let mut worker = snapshot.worker(buffers);
+        buffers = Buffers::default();
+        let mut batch = batch;
+        next = loop {
+            let checked = worker.verify(batch);
+            if checked.is_err() {
+                break next_job(jobs);
+            }
+            found.extend(checked);
+            match next_job(jobs) {
+                Some(job) if Arc::ptr_eq(&job.snapshot, &snapshot) => batch = job.batch,
+                other => {
+                    buffers = worker.retire();
+                    break other;
+                }
+            }
+        };
+    }
+    found
+}
+
+impl Crew {
+    pub fn new(pool: Pool) -> Self {
+        let (give, jobs) = channel();
+        let mut crew = Self {
+            pool,
+            give,
+            jobs: Arc::new(Mutex::new(jobs)),
+            threads: Vec::new(),
+        };
+        crew.grow(pool.jobs.saturating_sub(pool.readers));
+        crew
+    }
+
+    fn grow(&mut self, size: usize) {
+        while self.threads.len() < size {
+            let jobs = Arc::clone(&self.jobs);
+            let thread = Builder::new().stack_size(self.pool.stack);
+            let Ok(thread) = thread.spawn(move || work_ahead(&jobs)) else {
+                return;
+            };
+            self.threads.push(thread);
+        }
+    }
+
+    pub fn give(&self, checker: &Checker, tables: &Tables, items: Range<usize>) {
+        let Some(snapshot) = checker.snapshot(tables).map(Arc::new) else {
+            return;
+        };
+        for batch in checker.batches(items, self.pool.items, self.pool.terms) {
+            let snapshot = Arc::clone(&snapshot);
+            let _ = self.give.send(Job { snapshot, batch });
+        }
+    }
+
+    pub fn finish(mut self) -> Found {
+        self.grow(self.pool.jobs.saturating_sub(1));
+        drop(self.give);
+        let mut found = work_ahead(&self.jobs);
+        for thread in self.threads {
+            found.extend(thread.join().map_err(|_| Fault::Broken)?);
+        }
+        Ok(found)
     }
 }
 

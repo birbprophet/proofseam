@@ -1,9 +1,10 @@
 use alloc::vec::Vec;
 
+use super::caches::Side;
 use super::constant::{Kind, Native};
 use super::conv::NATIVE_BUDGET;
 use super::fail::{Fail, Res};
-use super::state::{Core, Mode, Side};
+use super::state::{Core, Mode};
 use super::term::{Node, TermId};
 use super::value::{Cell, Val};
 use super::words::Word;
