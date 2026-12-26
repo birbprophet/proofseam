@@ -552,3 +552,23 @@ export {
   WasmReferenceType,
   WasmValueType,
 } from "./wasm-abi.ts";
+export {
+  decodeReconciliationScenario,
+  decodeReconciliationScenarioJson,
+  RECONCILIATION_CONVERGENCE_SCHEMA_VERSION,
+  ReconciliationAckLost,
+  ReconciliationFault,
+  ReconciliationFinding,
+  ReconciliationItem,
+  ReconciliationRecord,
+  ReconciliationScenario,
+  type ReconciliationSeam,
+  ReconciliationState,
+  type ReconciliationTickInput,
+  ReconciliationVerdict,
+  ReconciliationViolationCode,
+  ReconciliationWitnessStep,
+  ReconciliationWrite,
+  runReconciliationConvergence,
+  type RunReconciliationConvergenceInput,
+} from "./reconciliation-convergence-seam.ts";
