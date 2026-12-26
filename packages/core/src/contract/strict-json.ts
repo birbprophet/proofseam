@@ -1,5 +1,4 @@
 import * as Num from "effect/Number";
-import * as Opt from "effect/Option";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
@@ -49,8 +48,14 @@ const isHexDigit = (code: number): boolean =>
 const isWs = (code: number): boolean =>
   code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
 
-const codeAt = (raw: string, index: number): number =>
-  Opt.getOrElse(Str.charCodeAt(index)(raw), () => -1);
+const ASCII_CODES: ReadonlyMap<string, number> = new Map(
+  Array.from({ length: 128 }, (_, i) => [String.fromCharCode(i), i] as const)
+);
+const codeAt = (raw: string, index: number): number => {
+  if (index < 0 || index >= raw.length) return -1;
+  const ch = raw[index];
+  return ch === undefined ? -1 : (ASCII_CODES.get(ch) ?? 0x80);
+};
 
 const decimalKey = (lexeme: string): string => {
   const [mantissa, exponent = "0"] = Str.split(lexeme, /[eE]/u);
@@ -99,9 +104,11 @@ const parseStrictJsonInternal = (
       return fail("invalid-json", "Expected string opening quote");
     pos += 1;
     let out = "";
+    let chunkStart = pos;
     while (pos < len) {
       const code = codeAt(raw, pos);
       if (code === 0x22) {
+        if (pos > chunkStart) out += Str.slice(chunkStart, pos)(raw);
         pos += 1;
         if (!out.isWellFormed())
           return fail(
@@ -113,6 +120,7 @@ const parseStrictJsonInternal = (
       if (code < 0x20)
         return fail("invalid-json", "Unescaped control character in string");
       if (code === 0x5c) {
+        if (pos > chunkStart) out += Str.slice(chunkStart, pos)(raw);
         pos += 1;
         if (pos >= len) return fail("invalid-json", "Unterminated escape");
         const esc = codeAt(raw, pos);
@@ -136,9 +144,9 @@ const parseStrictJsonInternal = (
           pos += 4;
           out += String.fromCharCode(Number.parseInt(hex, 16));
         } else return fail("invalid-json", "Invalid escape character");
+        chunkStart = pos;
         continue;
       }
-      out += raw[pos] ?? "";
       pos += 1;
     }
     return fail("invalid-json", "Unterminated string literal");

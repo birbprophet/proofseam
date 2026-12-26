@@ -31,8 +31,14 @@ const inlineCssPlugin = (): Plugin => ({
   },
 });
 
+const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
+
 export default defineConfig({
   plugins: [tailwindcss(), inlineCssPlugin()],
+  test: {
+    pool: "threads",
+    isolate: !underFormal,
+  },
   build: {
     assetsInlineLimit: 0,
     rolldownOptions: { input: ["index.html", "brand.html"] },

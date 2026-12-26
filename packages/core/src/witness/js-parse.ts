@@ -76,20 +76,26 @@ const walkAst = (
   visit: (v: Record<string, unknown>) => void
 ): void => {
   if (A.isArray(node)) {
-    for (const c of node) walkAst(c, visit);
+    for (let i = 0; i < node.length; i += 1) walkAst(node[i], visit);
     return;
   }
   if (!isRec(node)) return;
   visit(node);
-  for (const [k, v] of Rec.toEntries(node)) {
-    if (k !== "loc") walkAst(v, visit);
+  for (const k of Rec.keys(node)) {
+    if (k !== "loc") walkAst(node[k], visit);
   }
 };
 
-const buildModule = (body: ReadonlyArray<unknown>): JsModuleRecord => {
+const buildModule = (
+  body: ReadonlyArray<unknown>,
+  source: string
+): JsModuleRecord => {
   const staticImports: Array<JsStaticImport> = [];
   const staticExports: Array<JsStaticExport> = [];
   const dynamicImports: Array<JsDynamicImport> = [];
+  const hasImport = Str.includes("import")(source);
+  const hasExport = Str.includes("export")(source);
+  if (!hasImport && !hasExport) return EMPTY_MODULE;
   for (const stmt of body) {
     const type = strProp(stmt, "type");
     if (type === "ImportDeclaration") {
@@ -123,36 +129,45 @@ const buildModule = (body: ReadonlyArray<unknown>): JsModuleRecord => {
       });
     }
   }
-  walkAst(body, (node) => {
-    const type = strProp(node, "type");
-    if (type === "ImportExpression") {
-      dynamicImports.push({ start: startProp(node) });
-    } else if (
-      type === "CallExpression" &&
-      strProp(node["callee"], "type") === "Import"
-    ) {
-      dynamicImports.push({ start: startProp(node) });
-    }
-  });
+  if (hasImport) {
+    walkAst(body, (node) => {
+      const type = strProp(node, "type");
+      if (type === "ImportExpression") {
+        dynamicImports.push({ start: startProp(node) });
+      } else if (
+        type === "CallExpression" &&
+        strProp(node["callee"], "type") === "Import"
+      ) {
+        dynamicImports.push({ start: startProp(node) });
+      }
+    });
+  }
   return { dynamicImports, staticImports, staticExports };
 };
 
+const OPTIONS_CACHE = new Map<number, ParserOptions>();
 const optionsFor = (filename: string): ParserOptions => {
   const lower = Str.toLowerCase(filename);
   const isTs = /\.[cm]?tsx?$/u.test(lower);
   const isJsx = Str.endsWith(".jsx")(lower) || Str.endsWith(".tsx")(lower);
   const isDts = /\.d\.[cm]?ts$/u.test(lower);
   const isCjs = Str.endsWith(".cjs")(lower) || Str.endsWith(".cts")(lower);
+  const mask =
+    (isTs ? 1 : 0) | (isJsx ? 2 : 0) | (isDts ? 4 : 0) | (isCjs ? 8 : 0);
+  const cached = OPTIONS_CACHE.get(mask);
+  if (cached !== undefined) return cached;
   const plugins: Array<ParserPlugin> = ["estree", "decorators-legacy"];
   if (isJsx) plugins.push("jsx");
   if (isTs) plugins.push(isDts ? ["typescript", { dts: true }] : "typescript");
-  return {
+  const built: ParserOptions = {
     sourceType: isCjs ? "commonjs" : "module",
     errorRecovery: true,
     createParenthesizedExpressions: true,
     attachComment: false,
     plugins,
   };
+  OPTIONS_CACHE.set(mask, built);
+  return built;
 };
 
 export const parseJsSync = (input: {
@@ -164,7 +179,7 @@ export const parseJsSync = (input: {
     const program: JsProgram = { type: "Program", body: parsed.program.body };
     return {
       errors: A.map(parsed.errors, (e) => ({ message: e.message })),
-      module: buildModule(program.body),
+      module: buildModule(program.body, input.source),
       program,
     };
   } catch (e) {

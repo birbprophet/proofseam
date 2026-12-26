@@ -545,29 +545,51 @@ it.live(
             Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
         );
         const name = (i: number) => `t${String(i)}`;
-        fs.writeFileSync(
-          path.join(dir, "Sample.lean"),
-          `${Arr.join(
-            Arr.map(cases, (c, i) => SHAPES[c.key].render(name(i), c.value)),
-            "\n\n"
-          )}\n`
+        const buckets = Arr.makeBy(3, (b) =>
+          Arr.filter(
+            Arr.map(cases, (c, i) => [c, i] as const),
+            ([, i]) => i % 3 === b
+          )
+        );
+        const sampleModules = Arr.map(buckets, (bucket, b) => {
+          const mod = `Sample${String(b)}`;
+          fs.writeFileSync(
+            path.join(dir, `${mod}.lean`),
+            `${Arr.join(
+              Arr.map(bucket, ([c, i]) =>
+                SHAPES[c.key].render(name(i), c.value)
+              ),
+              "\n\n"
+            )}\n`
+          );
+          return mod;
+        });
+        const driverCache = yield* Effect.acquireRelease(
+          Effect.sync(() => V.makeLeanDriverCache()),
+          (c) => Effect.sync(() => c.dispose())
         );
         const services = yield* Layer.build(
           V.makeLean4VerifierLayer({
             projectDir: dir,
             workspaceDir: dir,
             sandboxMode: "auto",
+            driverCache,
           }).pipe(Layer.provide(LeanServices.layer))
         );
         const backend = Context.get(services, V.VerifierBackend);
         fs.writeFileSync(path.join(dir, "Exhausted.lean"), EXHAUSTED);
-        const [report, exhausted] = yield* Effect.all(
+        const [sampleReports, exhausted] = yield* Effect.all(
           [
-            backend.auditModule({
-              moduleName: "Sample",
-              specHash: "unpinned",
-              sourcePath: "Sample.lean",
-            }),
+            Effect.forEach(
+              sampleModules,
+              (mod) =>
+                backend.auditModule({
+                  moduleName: mod,
+                  specHash: "unpinned",
+                  sourcePath: `${mod}.lean`,
+                }),
+              { concurrency: 3 }
+            ),
             Effect.result(
               backend.auditModule({
                 moduleName: "Exhausted",
@@ -583,10 +605,18 @@ it.live(
           "maximum recursion depth"
         );
         const got = new Map(
-          Arr.map(report.vacuity, (v) => [v.name, v] as const)
+          Arr.flatMap(sampleReports, (report) =>
+            Arr.map(report.vacuity, (v) => [v.name, v] as const)
+          )
         );
         const status = new Map(
-          Arr.map(report.receipt.claims, (c) => [c.name, c.status] as const)
+          Arr.flatMap(sampleReports, (report) =>
+            Arr.map(report.receipt.claims, (c) => [c.name, c.status] as const)
+          )
+        );
+        const vacuousTheorems = Arr.flatMap(
+          sampleReports,
+          (report) => report.vacuousTheorems
         );
         const judge = (c: Case, i: number) => {
           const { expected, hypotheses } = SHAPES[c.key];
@@ -603,7 +633,7 @@ it.live(
             label
           );
           assert.strictEqual(
-            Arr.contains(report.vacuousTheorems, name(i)),
+            Arr.contains(vacuousTheorems, name(i)),
             expected === "vacuous",
             label
           );
@@ -615,7 +645,7 @@ it.live(
         });
         for (const [i, c] of fixed.entries()) judge(c, i);
         assert.sameMembers(
-          [...report.vacuousTheorems],
+          [...vacuousTheorems],
           Arr.flatMap(cases, (c, i) => {
             const shape: Shape = SHAPES[c.key];
             return [

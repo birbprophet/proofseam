@@ -1187,10 +1187,10 @@ interface IndexedFault {
 }
 
 const exactKey = (b: PlantedFault): string =>
-  canonicalJson([b.file, b.find, b.replace, b.expectCompileError ?? false]);
+  `${b.file}\0${b.find}\0${b.replace}\0${b.expectCompileError === true ? "1" : "0"}`;
 
 const tripleKey = (b: PlantedFault): string =>
-  canonicalJson([b.file, b.find, b.replace]);
+  `${b.file}\0${b.find}\0${b.replace}`;
 
 const validateFaultEntry = (
   suite: string,
@@ -1750,6 +1750,8 @@ const evaluateDecodedFaultStrengthDiff = (
         }
       }
 
+      if (baseMatched.size === baseList.length) continue;
+
       interface PairCandidate {
         readonly bi: number;
         readonly hi: number;
@@ -1934,13 +1936,20 @@ const evaluateDecodedFaultStrengthDiff = (
   });
 };
 
+const decodeDiffInput = S.decodeResult(FaultStrengthDiffInput);
+const decodeUnknownDiffInput = S.decodeUnknownResult(FaultStrengthDiffInput);
+const decodeUnknownSpecsManifest = S.decodeUnknownResult(
+  FaultStrengthSpecsManifest
+);
+const decodeWaivers = S.decodeResult(S.Array(FaultStrengthWaiver));
+
 export const evaluateFaultStrengthDiff = (
   raw: FaultStrengthDiffInput
 ): FaultStrengthDiffVerdict => {
   const forbidden = hasForbiddenKeyDeep(raw);
   if (forbidden !== undefined)
     return refuse(`Disallowed prototype key in input: ${forbidden}`);
-  const decoded = S.decodeResult(FaultStrengthDiffInput)(raw, strict);
+  const decoded = decodeDiffInput(raw, strict);
   if (Result.isFailure(decoded)) return refuse(decoded.failure.message);
   return evaluateDecodedFaultStrengthDiff(decoded.success);
 };
@@ -1953,10 +1962,7 @@ export const decodeFaultStrengthSpecsJson = (
   const forbidden = hasForbiddenKeyDeep(parsed.success);
   if (forbidden !== undefined)
     return Result.fail(`Disallowed prototype key in specs JSON: ${forbidden}`);
-  const decoded = S.decodeUnknownResult(FaultStrengthSpecsManifest)(
-    parsed.success,
-    strict
-  );
+  const decoded = decodeUnknownSpecsManifest(parsed.success, strict);
   return Result.isFailure(decoded)
     ? Result.fail(`Invalid specs manifest JSON: ${decoded.failure.message}`)
     : Result.succeed(decoded.success);
@@ -1970,10 +1976,7 @@ export const evaluateFaultStrengthDiffJson = (
   const forbidden = hasForbiddenKeyDeep(parsed.success);
   if (forbidden !== undefined)
     return refuse(`Disallowed prototype key in input JSON: ${forbidden}`);
-  const decoded = S.decodeUnknownResult(FaultStrengthDiffInput)(
-    parsed.success,
-    strict
-  );
+  const decoded = decodeUnknownDiffInput(parsed.success, strict);
   return Result.isFailure(decoded)
     ? refuse(`Invalid fault-strength-diff input: ${decoded.failure.message}`)
     : evaluateDecodedFaultStrengthDiff(decoded.success);
@@ -1992,10 +1995,7 @@ export const evaluateFaultStrengthDiffSpecsJson = (input: {
     const forbidden = hasForbiddenKeyDeep(input.waivers);
     if (forbidden !== undefined)
       return refuse(`Disallowed prototype key in input: ${forbidden}`);
-    const decodedWaivers = S.decodeResult(S.Array(FaultStrengthWaiver))(
-      input.waivers,
-      strict
-    );
+    const decodedWaivers = decodeWaivers(input.waivers, strict);
     if (Result.isFailure(decodedWaivers))
       return refuse(decodedWaivers.failure.message);
     return evaluateDecodedFaultStrengthDiff({

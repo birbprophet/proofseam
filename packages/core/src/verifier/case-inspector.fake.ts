@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Num from "effect/Number";
 import * as R from "effect/Record";
 import * as Str from "effect/String";
 
@@ -20,6 +21,8 @@ const LEAN = path.join(
   KERNEL_PIN.elanBinDir,
   "lean"
 );
+
+const CONCURRENCY = 3;
 
 export const inspectCases = ({
   builder,
@@ -51,8 +54,6 @@ export const inspectCases = ({
       };
       for (const [name, text] of R.toEntries(files))
         write(path.join(cases, name), text);
-      write(path.join(cases, "cases.txt"), `${Arr.join(names, "\n")}\n`);
-      write(path.join(cases, "Builder.lean"), builder);
       write(
         path.join(inspector, "Inspector.lean"),
         Str.replace(
@@ -61,6 +62,48 @@ export const inspectCases = ({
         )(OLEAN_INSPECTOR)
       );
       write(path.join(inspector, "Runner.lean"), runner);
+      const workers = Num.clamp({ minimum: 1, maximum: CONCURRENCY })(
+        names.length
+      );
+      const chunkSize = Math.ceil(names.length / workers);
+      const chunks = Arr.filter(
+        Arr.makeBy(workers, (i) =>
+          names.slice(i * chunkSize, (i + 1) * chunkSize)
+        ),
+        (chunk) => chunk.length > 0
+      );
+      const buildJobs =
+        chunks.length <= 1
+          ? [
+              Effect.suspend(() => {
+                write(
+                  path.join(cases, "cases.txt"),
+                  `${Arr.join(names, "\n")}\n`
+                );
+                write(path.join(cases, "Builder.lean"), builder);
+                return buildFixture({
+                  lean: LEAN,
+                  cwd: cases,
+                  steps: [["Builder.lean"]],
+                });
+              }),
+            ]
+          : Arr.map(chunks, (chunk, idx) =>
+              Effect.suspend(() => {
+                const listName = `cases-${String(idx)}.txt`;
+                const builderName = `Builder${String(idx)}.lean`;
+                write(path.join(cases, listName), `${Arr.join(chunk, "\n")}\n`);
+                write(
+                  path.join(cases, builderName),
+                  Str.replaceAll('"cases.txt"', `"${listName}"`)(builder)
+                );
+                return buildFixture({
+                  lean: LEAN,
+                  cwd: cases,
+                  steps: [[builderName]],
+                });
+              })
+            );
       yield* Effect.all(
         [
           buildFixture({
@@ -68,23 +111,34 @@ export const inspectCases = ({
             cwd: inspector,
             steps: [["-o", "Inspector.olean", "Inspector.lean"]],
           }),
-          buildFixture({ lean: LEAN, cwd: cases, steps: [["Builder.lean"]] }),
+          ...buildJobs,
         ],
-        { concurrency: 2 }
+        { concurrency: CONCURRENCY + 1 }
       );
-      const { stdout } = yield* Effect.tryPromise(() =>
-        exec(
-          LEAN,
-          ["-j1", "--run", path.join(inspector, "Runner.lean"), ...names],
-          {
-            cwd: cases,
-            env: {
-              PATH: path.dirname(LEAN),
-              LEAN_PATH: `${cases}:${inspector}`,
-            },
-          }
-        )
+      const outputs = yield* Effect.forEach(
+        chunks,
+        (chunk) =>
+          Effect.tryPromise(() =>
+            exec(
+              LEAN,
+              ["-j1", "--run", path.join(inspector, "Runner.lean"), ...chunk],
+              {
+                cwd: cases,
+                env: {
+                  PATH: path.dirname(LEAN),
+                  LEAN_PATH: `${cases}:${inspector}`,
+                },
+              }
+            )
+          ),
+        { concurrency: CONCURRENCY }
       );
-      return Str.trim(stdout);
+      return Arr.join(
+        Arr.filter(
+          Arr.map(outputs, ({ stdout }) => Str.trim(stdout)),
+          (s) => s !== ""
+        ),
+        "\n"
+      );
     })
   );

@@ -546,8 +546,14 @@ const BWRAP_CAP = 9000;
 const upTo = <A>(n: number, make: (at: number) => A) =>
   Arr.take(Arr.makeBy(n, make), n);
 const crowd = (root: string, siblings: number) => {
-  for (const n of Arr.range(1, siblings))
-    fs.writeFileSync(path.join(root, `cold-${String(n)}`), `${String(n)}\n`);
+  if (siblings <= 0) return;
+  const seed = path.join(root, "cold-1");
+  fs.writeFileSync(seed, "1\n");
+  for (let n = 2; n <= siblings; n += 1) {
+    const target = path.join(root, `cold-${String(n)}`);
+    if (n === 2718) fs.writeFileSync(target, "2718\n");
+    else fs.linkSync(seed, target);
+  }
 };
 
 it.live(
@@ -1406,35 +1412,57 @@ it.live(
           }),
       });
       assert.strictEqual(numbers.runs, Rec.keys(LEXEMES).length * 6);
-      const shimPairs = Arr.flatMap(SHIM_KEYS, (shim) =>
-        Arr.map([2, 3500] as const, (siblings) => [shim, siblings] as const)
-      );
-      const shimRuns = new Map(
-        yield* Effect.forEach(
-          shimPairs,
-          ([shim, siblings]) =>
-            withRoot((root) =>
-              Effect.gen(function* () {
-                if (STAGED.length === 0)
-                  return [`${shim}:${String(siblings)}`, undefined] as const;
-                const { script } = SHIMS[shim];
-                const cmd = path.join(root, "bin", "tool");
-                const cwd = path.join(root, "work");
-                fs.mkdirSync(cwd);
-                write(cmd, ONCE);
-                crowd(root, siblings);
-                const { out, launches } = yield* spawnedWith(
-                  launchProc({ cmd, args: [], cwd }),
-                  (launch) => (launch === 1 ? script : undefined)
-                );
-                return [
-                  `${shim}:${String(siblings)}`,
-                  { out, launches, ran: ranTimes(cwd) },
-                ] as const;
-              })
-            ),
-          { concurrency: 4 }
-        )
+      const shimRuns = new Map<
+        string,
+        | {
+            readonly out: Result.Result<
+              {
+                readonly code: number;
+                readonly stdout: string;
+                readonly stderr: string;
+              },
+              ProcExecError
+            >;
+            readonly launches: number;
+            readonly ran: string;
+          }
+        | undefined
+      >();
+      yield* Effect.forEach(
+        [2, 3500] as const,
+        (siblings) =>
+          withRoot((root) =>
+            Effect.gen(function* () {
+              if (STAGED.length === 0) {
+                for (const shim of SHIM_KEYS)
+                  shimRuns.set(`${shim}:${String(siblings)}`, undefined);
+                return;
+              }
+              crowd(root, siblings);
+              const results = yield* Effect.forEach(
+                SHIM_KEYS,
+                (shim, idx) =>
+                  Effect.gen(function* () {
+                    const { script } = SHIMS[shim];
+                    const cmd = path.join(root, `bin-${String(idx)}`, "tool");
+                    const cwd = path.join(root, `work-${String(idx)}`);
+                    fs.mkdirSync(cwd);
+                    write(cmd, ONCE);
+                    const { out, launches } = yield* spawnedWith(
+                      launchProc({ cmd, args: [], cwd }),
+                      (launch) => (launch === 1 ? script : undefined)
+                    );
+                    return [
+                      `${shim}:${String(siblings)}`,
+                      { out, launches, ran: ranTimes(cwd) },
+                    ] as const;
+                  }),
+                { concurrency: 4 }
+              );
+              for (const [k, v] of results) shimRuns.set(k, v);
+            })
+          ),
+        { concurrency: 2, discard: true }
       );
       const verdict = yield* exhaustive({
         axes: { shim: SHIM_KEYS, siblings: [2, 3500] as const },

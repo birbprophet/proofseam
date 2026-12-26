@@ -105,19 +105,31 @@ it.live(
         Effect.gen(function* () {
           const { fixture, pinOf, configOf } = libraries({ root, cache });
           const config = configOf("gifted", yield* pinOf("gifted"), true);
+          const outcomes = new Map(
+            yield* Effect.forEach(
+              [true, false] as const,
+              (expected) =>
+                Effect.map(
+                  audit({
+                    dir: fixture(
+                      `witness-${String(expected)}`,
+                      "theorem Main.near (n : Nat) (h : 3 < n) : 2 < n := Nat.lt_of_succ_lt h\ntheorem Main.near_nonvacuous : ∃ n : Nat, 3 < n := Dep.far"
+                    ),
+                    cache,
+                    config,
+                    expectedAxioms: expected ? ["Dep.gift"] : [],
+                  }),
+                  (result) => [expected, result] as const
+                ),
+              { concurrency: 2 }
+            )
+          );
           const verdict = yield* exhaustive({
             axes: { expected: [true, false] },
             prop: ({ expected }) =>
               Effect.gen(function* () {
-                const result = yield* audit({
-                  dir: fixture(
-                    "witness",
-                    "theorem Main.near (n : Nat) (h : 3 < n) : 2 < n := Nat.lt_of_succ_lt h\ntheorem Main.near_nonvacuous : ∃ n : Nat, 3 < n := Dep.far"
-                  ),
-                  cache,
-                  config,
-                  expectedAxioms: expected ? ["Dep.gift"] : [],
-                });
+                const result = outcomes.get(expected);
+                assert.isDefined(result, String(expected));
                 if (!expected) {
                   refused({
                     result,

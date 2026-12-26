@@ -49,6 +49,7 @@ import {
   DRIVER_CACHES,
   execP,
   getProcessBinCache,
+  getSpawnerProbeCache,
   mkSbEnv,
   pickEnv,
   readable,
@@ -815,22 +816,41 @@ export const inspectStatements = ({
       yield* FS.FileSystem,
     ];
     const [env, eh] = pickEnv(process.env);
-    const sb = yield* resolveSb({
-      s: spawner,
-      c: { ...c, sandboxMode: "strict" },
-      ep: env.PATH,
-    });
+    const sharedDrvForProbes =
+      c.driverCache !== undefined
+        ? DRIVER_CACHES.get(c.driverCache)
+        : undefined;
+    const probeCache =
+      sharedDrvForProbes !== undefined && c.sandboxCommand === undefined
+        ? getSpawnerProbeCache({ cache: sharedDrvForProbes, spawner })
+        : undefined;
+    const sbKey = `strict|${env.PATH ?? ""}`;
+    const sbHit = probeCache?.sb.get(sbKey);
+    const sb =
+      sbHit ??
+      (yield* resolveSb({
+        s: spawner,
+        c: { ...c, sandboxMode: "strict" },
+        ep: env.PATH,
+      }));
+    if (sb[0]) probeCache?.sb.set(sbKey, sb);
     if (!sb[0])
       return yield* mkErr({
         m: mod,
         msg: "OS sandbox unavailable for strict statement inspection",
         code: "sandbox-unavailable",
       });
-    const g0 = yield* probeMemGuard({
-      run: spawnOk(spawner),
-      host: nodeProbeHost(process.env),
-      maxMiB: mm,
-    });
+    const host = nodeProbeHost(process.env);
+    const memKey = `${host.platform}|${host.probeBin}|${host.env.XDG_RUNTIME_DIR ?? ""}|${host.env.DBUS_SESSION_BUS_ADDRESS ?? ""}`;
+    const memHit = probeCache?.mem.get(memKey);
+    const g0 =
+      memHit ??
+      (yield* probeMemGuard({
+        run: spawnOk(spawner),
+        host,
+        maxMiB: mm,
+      }));
+    probeCache?.mem.set(memKey, g0);
     const mg: MemGuard = { ...g0, maxMiB: mm };
     const [lean, checker] = yield* sync(() =>
       resolveBins({ c, eh, ep: env.PATH })

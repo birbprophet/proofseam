@@ -21,6 +21,7 @@ import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -464,7 +465,7 @@ const updateStatements = Effect.gen(function* () {
   );
 });
 
-const prepareLake = (root: string) =>
+const prepareLakeFiles = (root: string) =>
   Effect.gen(function* () {
     yield* orFail(
       Lake.requirePatterns(
@@ -490,28 +491,30 @@ const prepareLake = (root: string) =>
         );
       }
     }
-    yield* Effect.forEach(
-      ["exact", "swapped"],
-      (variant) =>
-        Effect.flatMap(
-          runCommand({
-            command: "lake",
-            args: ["build", "--wfail"],
-            cwd: join(root, variant, "app"),
-          }),
-          ({ exitCode, stdout }) =>
-            ensure(
-              exitCode === 0,
-              `Lake fixture ${variant} did not build:\n${stdout}`
-            )
-        ),
-      { concurrency: 2, discard: true }
-    );
   });
+
+const buildLakeVariants = (root: string) =>
+  Effect.forEach(
+    ["exact", "swapped"],
+    (variant) =>
+      Effect.flatMap(
+        runCommand({
+          command: "lake",
+          args: ["build", "--wfail"],
+          cwd: join(root, variant, "app"),
+        }),
+        ({ exitCode, stdout }) =>
+          ensure(
+            exitCode === 0,
+            `Lake fixture ${variant} did not build:\n${stdout}`
+          )
+      ),
+    { concurrency: 2, discard: true }
+  );
 
 const lakeStage = Effect.gen(function* () {
   const root = yield* tempDir;
-  yield* prepareLake(root);
+  yield* prepareLakeFiles(root);
   const verify = (
     variant: string,
     moduleName: string,
@@ -572,13 +575,16 @@ const lakeStage = Effect.gen(function* () {
     Effect.flatMap(run, (outcome) =>
       orFail(Lake.judgeLakeCase({ ...outcome, name }))
     );
-  const externalCases = Effect.all(
-    [
-      judge("pinned", external("exact", pin)),
-      judge("unpinned", external("exact", "upstream")),
-      judge("swapped", external("swapped", pin)),
-    ],
-    { concurrency: 3, discard: true }
+  const externalCases = Effect.andThen(
+    buildLakeVariants(root),
+    Effect.all(
+      [
+        judge("pinned", external("exact", pin)),
+        judge("unpinned", external("exact", "upstream")),
+        judge("swapped", external("swapped", pin)),
+      ],
+      { concurrency: 3, discard: true }
+    )
   );
   const modelCases = Effect.flatMap(baseline("fixture.model"), (model) =>
     Effect.all(
@@ -670,12 +676,15 @@ const program = Effect.gen(function* () {
     ],
     { concurrency: 3 }
   );
-  const statements = yield* statementStage(receipts, secret);
+  const statementsFiber = yield* Effect.forkChild(
+    statementStage(receipts, secret)
+  );
   const mintStage = attributeMints(measured);
   const mints = yield* Lake.mintThenLake({
     mint: mintStage(receipts),
     lake: lakeStage,
   });
+  const statements = yield* Fiber.join(statementsFiber);
   yield* ensure(
     mints.length === MINT_BINDINGS.length && mints.length > 0,
     "anti-theater mint coverage is incomplete"

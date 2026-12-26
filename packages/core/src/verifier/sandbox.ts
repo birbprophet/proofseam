@@ -77,9 +77,14 @@ import {
   type VerifierError,
 } from "./types.ts";
 
+export interface SpawnerProbeCache {
+  readonly mem: Map<string, MemGuard>;
+  readonly sb: Map<string, ActiveSandbox>;
+}
 export interface InternalDriverCache {
   readonly entries: Map<string, Pair>;
   readonly sem: Semaphore.Semaphore;
+  probes: WeakMap<Spawner, SpawnerProbeCache>;
   dir: string;
   scope: Scope.Closeable | undefined;
 }
@@ -113,15 +118,34 @@ const dropCacheDir = (d: string) => {
 const makeInternalDriverCache = (): InternalDriverCache => ({
   entries: new Map<string, Pair>(),
   sem: Semaphore.makeUnsafe(1),
+  probes: new WeakMap<Spawner, SpawnerProbeCache>(),
   dir: "",
   scope: undefined,
 });
+export const getSpawnerProbeCache = ({
+  cache,
+  spawner,
+}: {
+  readonly cache: InternalDriverCache;
+  readonly spawner: Spawner;
+}): SpawnerProbeCache => {
+  let entry = cache.probes.get(spawner);
+  if (entry === undefined) {
+    entry = {
+      mem: new Map<string, MemGuard>(),
+      sb: new Map<string, ActiveSandbox>(),
+    };
+    cache.probes.set(spawner, entry);
+  }
+  return entry;
+};
 export const makeLeanDriverCache = (): LeanDriverCache => {
   const internal = makeInternalDriverCache();
   const token: LeanDriverCache = {
     [DRIVER_CACHE_BRAND]: true,
     dispose: () => {
       internal.entries.clear();
+      internal.probes = new WeakMap<Spawner, SpawnerProbeCache>();
       dropCacheDir(internal.dir);
       internal.dir = "";
       internal.scope = undefined;

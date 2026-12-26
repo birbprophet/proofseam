@@ -13,6 +13,7 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
 import { DRV_SRC, OLEAN_INSPECTOR } from "./lean-driver.ts";
+import { reusingCompile } from "./lean-services.fake.ts";
 import { KERNEL_PIN } from "./types.ts";
 
 const TIMEOUT = 120_000;
@@ -142,6 +143,21 @@ it.live(
             fs.mkdirSync(path.join(root, `${kind}-${part}`));
         const lean = (...args: ReadonlyArray<string>) =>
           run({ command: LEAN, cwd: root, args: ["-j1", ...args] });
+        const rootEnv = {
+          PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+          LEAN_PATH: `${root}:${root}`,
+          LEAN_SYSROOT: path.dirname(path.dirname(LEAN)),
+        };
+        const compile = (command: string, args: ReadonlyArray<string>) =>
+          reusingCompile({
+            command,
+            args,
+            cwd: root,
+            env: rootEnv,
+            extendEnv: false,
+            run: run({ command, cwd: root, args }),
+          });
+        const inRoot = (name: string) => path.join(root, name);
         yield* Effect.all(
           [
             Effect.andThen(
@@ -150,12 +166,19 @@ it.live(
             ),
             ...Arr.map(ENTRIES, (name) =>
               Effect.andThen(
-                lean("-c", `${name}.c`, `${name}.lean`),
-                run({
-                  command: LEANC,
-                  cwd: root,
-                  args: ["-O0", "-rdynamic", "-o", name, `${name}.c`],
-                })
+                compile(LEAN, [
+                  "-j1",
+                  "-c",
+                  inRoot(`${name}.c`),
+                  inRoot(`${name}.lean`),
+                ]),
+                compile(LEANC, [
+                  "-O0",
+                  "-rdynamic",
+                  "-o",
+                  inRoot(name),
+                  inRoot(`${name}.c`),
+                ])
               )
             ),
           ],
