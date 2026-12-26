@@ -65,7 +65,7 @@ const SPLIT_SUITES = {
   "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 3, breaks: 7 },
   "packages/core/src/realize/audit-allowlist.mbt.test.ts": {
     suites: 2,
-    breaks: 42,
+    breaks: 43,
   },
   "packages/core/src/realize/proc-staging.mbt.test.ts": {
     suites: 2,

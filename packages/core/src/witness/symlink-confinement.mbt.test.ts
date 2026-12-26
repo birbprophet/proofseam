@@ -1,0 +1,128 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Str from "effect/String";
+
+import { exhaustive } from "../exhaustive.fake.ts";
+import { scanDir } from "./core.ts";
+import { runAnalyze } from "./dx.ts";
+
+const write = (file: string, text: string) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, "utf8");
+};
+
+const withTemp = <A, E, R>(use: (dir: string) => Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() =>
+      fs.realpathSync.native(
+        fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-sym-"))
+      )
+    ),
+    use,
+    (dir) => Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
+  );
+
+it.live(
+  "refuses any symlinked source file whose resolved target leaves the root",
+  () =>
+    withTemp((dir) =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            walker: ["analyze", "scanDir"] as const,
+            target: [
+              "inside",
+              "above",
+              "sibling",
+              "chained",
+              "device",
+            ] as const,
+            ext: ["ts", "lean"] as const,
+            excluded: [false, true] as const,
+          },
+          prop: ({ walker, target, ext, excluded }) =>
+            Effect.gen(function* () {
+              if (walker === "scanDir" && (ext !== "lean" || excluded)) return;
+              const cwd = fs.mkdtempSync(path.join(dir, "case-"));
+              const targets = {
+                inside: path.join(cwd, `shared/mod.${ext}`),
+                above: path.join(dir, `above.${ext}`),
+                sibling: path.join(`${cwd}-other`, `mod.${ext}`),
+                chained: path.join(dir, `above.${ext}`),
+                device: "/dev/null",
+              };
+              const source =
+                ext === "lean"
+                  ? "theorem ok : True := trivial\n"
+                  : "export const now = () => Date.now();\n";
+              const real = targets[target];
+              if (target !== "device") write(real, source);
+              const via = path.join(cwd, "shared/hop");
+              fs.mkdirSync(path.join(cwd, "shared"), { recursive: true });
+              if (target === "chained") fs.symlinkSync(real, via);
+              const rel = `src/mod.${ext}`;
+              fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+              if (walker === "analyze")
+                write(path.join(cwd, "src/keep.ts"), "export const ok = 1;\n");
+              fs.symlinkSync(
+                target === "chained" ? via : real,
+                path.join(cwd, rel)
+              );
+              const escapes = target !== "inside";
+              const refusedMsg = (text: string) =>
+                Str.includes(`Symlinked file escapes root: ${rel}`)(text) ||
+                (target === "chained" &&
+                  Str.includes("Symlinked file escapes root: shared/hop")(
+                    text
+                  ));
+              if (walker === "scanDir") {
+                const outcome = yield* Effect.exit(
+                  Effect.try(() => scanDir(cwd))
+                );
+                if (escapes) {
+                  assert.isTrue(Exit.isFailure(outcome));
+                  if (Exit.isFailure(outcome)) {
+                    const text = String(outcome.cause);
+                    assert.isTrue(refusedMsg(text), text);
+                  }
+                } else {
+                  assert.isTrue(Exit.isSuccess(outcome));
+                  if (Exit.isSuccess(outcome))
+                    assert.isTrue(outcome.value.has("src.mod"));
+                }
+                return;
+              }
+              const outcome = yield* Effect.exit(
+                runAnalyze({
+                  cwd,
+                  operation: "check",
+                  ...(excluded ? { exclude: [rel, `shared/mod.${ext}`] } : {}),
+                })
+              );
+              if (escapes) {
+                assert.isTrue(Exit.isFailure(outcome));
+                if (Exit.isFailure(outcome)) {
+                  const text = String(outcome.cause);
+                  assert.isTrue(refusedMsg(text), text);
+                }
+                return;
+              }
+              assert.isTrue(Exit.isSuccess(outcome));
+              if (Exit.isSuccess(outcome)) {
+                if (excluded) assert.strictEqual(outcome.value.exitCode, 0);
+                else if (ext === "ts")
+                  assert.strictEqual(outcome.value.exitCode, 2);
+                else assert.strictEqual(outcome.value.exitCode, 0);
+              }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ),
+  60_000
+);

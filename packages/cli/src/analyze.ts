@@ -279,6 +279,8 @@ const collectFiles = E.fnUntraced(function* (
           !SKIP_RE.test(next)
         )
           add(next, full, true);
+        else if (st !== undefined && escapes(fs.realpathSync.native(full)))
+          throw new Error(`Symlinked file escapes root: ${toPosix(next)}`);
       } else if (
         ent.isFile() &&
         isCandidate(ent.name, next) &&
@@ -312,8 +314,6 @@ const collectFiles = E.fnUntraced(function* (
     ),
   };
 });
-export const confineSources = (root: string) =>
-  E.asVoid(collectFiles(root, {}, undefined));
 const writeAtomic = (file: string, data: string, keepMode = false) => {
   const tmp = `${file}.tmp.${randomBytes(6).toString("hex")}`;
   return E.gen(function* () {

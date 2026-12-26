@@ -1030,6 +1030,12 @@
           "find": "sp[\"default-features\"] !== \"false\" &&",
           "replace": "raw[\"default-features\"] !== \"false\" &&",
           "killedBy": "keeps malformed, undeclared, and unsupported manifest shapes refused under a full allowlist"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "const dec = C.decodeProofseamConfig(raw);",
+          "replace": "const dec = S.decodeResult(C.ProofseamConfigJson)(raw, C.strict);",
+          "killedBy": "refuses duplicate config keys in decodeProofseamConfig and realize audit and verify"
         }
       ]
     },
@@ -23180,6 +23186,7 @@
         "packages/cli/src/cli-check.ts",
         "packages/cli/src/analyze.ts",
         "packages/cli/src/config.ts",
+        "packages/core/src/contract/text.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
       "breaks": [
@@ -23226,16 +23233,49 @@
           "killedBy": "no source file link leads check or analyze outside the root"
         },
         {
-          "file": "packages/cli/src/cli-check.ts",
-          "find": "confineSources(cwd),",
-          "replace": "E.void,",
-          "killedBy": "no source file link leads check or analyze outside the root"
+          "file": "packages/core/src/contract/text.ts",
+          "find": "Result.flatMap(parseStrictJson(raw), (json) =>",
+          "replace": "Result.flatMap(parseJson(raw), (json) =>",
+          "killedBy": "a repeated config key never switches the math gate off"
         },
         {
-          "file": "packages/cli/src/config.ts",
-          "find": "if (R.isFailure(unique))",
-          "replace": "if (false)",
-          "killedBy": "a repeated config key never switches the math gate off"
+          "file": "packages/cli/src/analyze.ts",
+          "find": "else if (st !== undefined && escapes(fs.realpathSync.native(full)))",
+          "replace": "else if (false)",
+          "killedBy": "no source file link leads check or analyze outside the root"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/witness/symlink-confinement.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/core.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "        if (!inRoot(targetReal))\n          throw new Error(\n            `Symlinked ${st.isDirectory() ? \"directory\" : \"file\"} escapes root: ${toDisp(nextRel)}`\n          );",
+          "replace": "        if (false)",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootPre)(x);",
+          "replace": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootReal)(x);",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "        if (!inRoot(targetReal))\n          throw new Error(\n            `Symlinked ${st.isDirectory() ? \"directory\" : \"file\"} escapes root: ${disp}`\n          );",
+          "replace": "        if (false)",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootPre)(x);",
+          "replace": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootReal)(x);",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
         }
       ],
       "timeoutSeconds": 120

@@ -664,12 +664,12 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
           if (SRC_RE.test(name)) fs.statSync(full);
           continue;
         }
+        const targetReal = fs.realpathSync.native(full);
+        if (!inRoot(targetReal))
+          throw new Error(
+            `Symlinked ${st.isDirectory() ? "directory" : "file"} escapes root: ${toDisp(nextRel)}`
+          );
         if (st.isDirectory()) {
-          const targetReal = fs.realpathSync.native(full);
-          if (!inRoot(targetReal))
-            throw new Error(
-              `Symlinked directory escapes root: ${toDisp(nextRel)}`
-            );
           if (ancestors.has(targetReal)) continue;
           ancestors.add(targetReal);
           walk(full, nextRel, targetReal);

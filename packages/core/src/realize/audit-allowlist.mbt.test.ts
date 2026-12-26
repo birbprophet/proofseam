@@ -539,6 +539,93 @@ it.effect(
   60_000
 );
 
+const DUP_CONFIGS = {
+  unique: '{"version":1,"realize":{"crates":[{"path":"a"}]}}',
+  realizeLast:
+    '{"version":1,"realize":{"crates":[{"path":"a"}]},"realize":{"crates":[]}}',
+  realizeFirst:
+    '{"version":1,"realize":{"crates":[]},"realize":{"crates":[{"path":"a"}]}}',
+  realizeEscaped:
+    '{"version":1,"realize":{"crates":[{"path":"a"}]},"real\\u0069ze":{"crates":[]}}',
+  cratesLast: '{"version":1,"realize":{"crates":[{"path":"a"}],"crates":[]}}',
+  cratesFirst: '{"version":1,"realize":{"crates":[],"crates":[{"path":"a"}]}}',
+} as const;
+
+it.effect(
+  "refuses duplicate config keys in decodeProofseamConfig and realize audit and verify",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          command: ["decode", "audit", "verify"] as const,
+          name: [
+            "unique",
+            "realizeLast",
+            "realizeFirst",
+            "realizeEscaped",
+            "cratesLast",
+            "cratesFirst",
+          ] as const,
+        },
+        prop: ({ command, name }) => {
+          const raw = DUP_CONFIGS[name];
+          if (command === "decode")
+            return Effect.sync(() => {
+              const dec = decodeProofseamConfig(raw);
+              if (name === "unique") assert.isTrue(Result.isSuccess(dec), name);
+              else {
+                assert.isTrue(Result.isFailure(dec), name);
+                if (Result.isFailure(dec)) {
+                  assert.match(dec.failure.message, /duplicate/iu);
+                  assert.include(
+                    dec.failure.message,
+                    Str.startsWith("realize")(name) ? "realize" : "crates"
+                  );
+                }
+              }
+            });
+          return withFixture({
+            files: {
+              ...files(SHAPE),
+              "proofseam.json": raw,
+              "req.json": "{}",
+            },
+            use: (cwd) =>
+              Effect.gen(function* () {
+                const args =
+                  command === "audit"
+                    ? ["audit", "--cwd", cwd]
+                    : ["verify", cwd, "--request", "req.json", "--cwd", cwd];
+                if (name === "unique") {
+                  if (command === "audit") {
+                    const ok = yield* runCli(args);
+                    assert.strictEqual(ok.exitCode, 0, ok.output);
+                    assert.strictEqual(
+                      ok.audit?.crates[0]?.verdict,
+                      "rejected"
+                    );
+                  } else {
+                    const ran = yield* runCli(args);
+                    assert.strictEqual(ran.verify?.outcome._tag, "Rejected");
+                  }
+                  return;
+                }
+                const error = yield* Effect.flip(runCli(args));
+                assert.strictEqual(error.code, "config", error.message);
+                assert.match(error.message, /duplicate/iu);
+                assert.include(
+                  error.message,
+                  Str.startsWith("realize")(name) ? "realize" : "crates"
+                );
+              }),
+          });
+        },
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  60_000
+);
+
 const pins = Arbitrary.array(
   Arbitrary.schema(
     Schema.Struct({
