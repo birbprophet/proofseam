@@ -39,6 +39,8 @@ const ARITHMETIC = new Map<number, C.WasmValueType>([
   [0x7e, "i64"],
 ]);
 
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 export const inspectWasmInterface = (
   bytes: Uint8Array
 ): Result.Result<WasmInterface, string> => {
@@ -110,11 +112,7 @@ export const inspectWasmInterface = (
     const start = pos;
     skip(length);
     if (problem !== undefined) return "";
-    const decoded = Result.try(() =>
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-        bytes.subarray(start, pos)
-      )
-    );
+    const decoded = Result.try(() => UTF8.decode(bytes.subarray(start, pos)));
     if (Result.isSuccess(decoded)) return decoded.success;
     fail("name is not UTF-8");
     return "";
@@ -289,7 +287,12 @@ export const inspectWasmInterface = (
       () =>
         vector(() => {
           const symbol = name();
-          const space = [funcs, tables, memories, globals][byte()];
+          const kind = byte();
+          let space: ReadonlyArray<C.WasmExternType> | undefined;
+          if (kind === 0) space = funcs;
+          else if (kind === 1) space = tables;
+          else if (kind === 2) space = memories;
+          else if (kind === 3) space = globals;
           const type = require(space?.[u32()], "export index out of bounds");
           if (exports.has(symbol)) fail("duplicate export name");
           if (type !== undefined) exports.set(symbol, type);
@@ -352,6 +355,28 @@ const renderType = (type: C.WasmExternType): string => {
   return "memory";
 };
 
+const sameValueTypes = (
+  a: ReadonlyArray<C.WasmValueType>,
+  b: ReadonlyArray<C.WasmValueType>
+): boolean => {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+};
+
+const sameExternType = (a: C.WasmExternType, b: C.WasmExternType): boolean => {
+  if (a === b) return true;
+  if (a._tag !== b._tag) return false;
+  if (a._tag === "func" && b._tag === "func")
+    return (
+      sameValueTypes(a.params, b.params) && sameValueTypes(a.results, b.results)
+    );
+  if (a._tag === "table" && b._tag === "table") return a.element === b.element;
+  if (a._tag === "global" && b._tag === "global")
+    return a.value === b.value && a.mutable === b.mutable;
+  return true;
+};
+
 const closeSymbols = (i: {
   readonly side: "import" | "export";
   readonly declared: ReadonlyArray<readonly [string, C.WasmExternType]>;
@@ -362,6 +387,7 @@ const closeSymbols = (i: {
   const findings: Array<C.WasmAbiFinding> = [];
   for (const [symbol, type] of observed) {
     const wanted = declared.get(symbol);
+    if (wanted !== undefined && sameExternType(wanted, type)) continue;
     const expected = wanted === undefined ? "absent" : renderType(wanted);
     const actual = renderType(type);
     if (expected !== actual)
@@ -410,21 +436,27 @@ export const checkWasmAbi = (i: {
       },
     ]);
   const { imports, exports } = inspected.success;
-  const symbols = Arr.map(imports, C.wasmImportSymbol);
-  return verdict([
-    ...Arr.map(
-      Arr.filter(symbols, (symbol, at) => symbols.indexOf(symbol) !== at),
-      (symbol) => ({
+  const seenImports = new Set<string>();
+  const duplicateImports: Array<C.WasmAbiFinding> = [];
+  const observedImports: Array<readonly [string, C.WasmExternType]> = [];
+  for (const imp of imports) {
+    const symbol = C.wasmImportSymbol(imp);
+    if (seenImports.has(symbol))
+      duplicateImports.push({
         code: "duplicate-import" as const,
         symbol,
         expected: "one import",
         actual: "repeated import",
-      })
-    ),
+      });
+    else seenImports.add(symbol);
+    observedImports.push([symbol, imp.type]);
+  }
+  return verdict([
+    ...duplicateImports,
     ...closeSymbols({
       side: "import",
       declared: Arr.map(i.abi?.imports ?? [], importEntry),
-      observed: Arr.map(imports, importEntry),
+      observed: observedImports,
     }),
     ...(i.abi === undefined
       ? []

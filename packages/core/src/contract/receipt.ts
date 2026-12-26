@@ -944,24 +944,41 @@ export const GATE_EXIT_CODES = {
   TRANSLATION_MISMATCH: 4,
 } as const;
 const isJsonArray = (v: S.Json): v is S.JsonArray => Arr.isArray(v);
-const byKey = by((e: readonly [string, S.Json]) => e[0]);
 const encodeScalar = S.encodeResult(S.fromJsonString(S.Json));
-const scalarText = (v: S.Json) =>
+const encodeFallback = (v: S.Json): string =>
   Result.getOrElse(encodeScalar(v), () => "!non-json");
+const SAFE_JSON_STRING_RE = /^[ !#-[\]-~]*$/u;
+const quoteJsonString = (s: string): string =>
+  SAFE_JSON_STRING_RE.test(s) ? `"${s}"` : encodeFallback(s);
+const scalarText = (v: S.Json): string => {
+  if (typeof v === "string") return quoteJsonString(v);
+  if (typeof v === "number")
+    return Number.isFinite(v) ? String(v) : "!non-json";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (v === null) return "null";
+  return "!non-json";
+};
 export const canonicalJson = (v: S.Json): string => {
-  if (isJsonArray(v))
-    return `[${Arr.join(
-      Arr.map(v, (x) => canonicalJson(x)),
-      ","
-    )}]`;
+  if (isJsonArray(v)) {
+    let out = "[";
+    for (let i = 0; i < v.length; i += 1) {
+      if (i > 0) out += ",";
+      const item = v[i];
+      out += item === undefined ? "!non-json" : canonicalJson(item);
+    }
+    return `${out}]`;
+  }
   if (v === null || typeof v !== "object") return scalarText(v);
-  return `{${Arr.join(
-    Arr.map(
-      Arr.sort(Rec.toEntries(v), byKey),
-      ([k, x]) => `${scalarText(k)}:${canonicalJson(x)}`
-    ),
-    ","
-  )}}`;
+  const keys = Rec.keys<string, S.Json | undefined>(v);
+  if (keys.length > 1) keys.sort();
+  let out = "{";
+  for (let i = 0; i < keys.length; i += 1) {
+    if (i > 0) out += ",";
+    const k = keys[i] ?? "";
+    const x = v[k];
+    out += `${quoteJsonString(k)}:${x === undefined ? "!non-json" : canonicalJson(x)}`;
+  }
+  return `${out}}`;
 };
 const optionalJson = (v: S.Json | undefined) =>
   v === undefined ? [] : [canonicalJson(v)];
