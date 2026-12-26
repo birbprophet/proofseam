@@ -18,6 +18,7 @@ import {
   type SourceScope,
   toSourcePath,
 } from "./source-glob.ts";
+import { parseStrictJson } from "./strict-json.ts";
 
 declare global {
   interface String {
@@ -385,7 +386,9 @@ export const ProofseamConfig = St({
 export type ProofseamConfig = typeof ProofseamConfig.Type;
 export const ProofseamConfigJson = S.fromJsonString(ProofseamConfig);
 export const decodeProofseamConfig = (raw: string) =>
-  S.decodeResult(ProofseamConfigJson)(raw, strict);
+  Result.flatMap(parseStrictJson(raw), (json) =>
+    S.decodeUnknownResult(ProofseamConfig)(json, strict)
+  );
 export const AuditSurfaceMetrics = St({
   customDefCount: Nat,
   atomicAssumptionCount: Nat,

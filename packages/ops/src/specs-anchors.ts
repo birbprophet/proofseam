@@ -266,6 +266,13 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:05167a5dc6ae60b8df55704ce9fd56c3bfdf0a378f0505e787ea7071546eab4f",
   },
+  {
+    suite: "mbt packages/cli/src/check-math-paths.mbt.test.ts",
+    from: 7,
+    to: 9,
+    digest:
+      "sha256:bfcacd175be11c5b5989b74b26200d4fae87e181063aa180e5adec8f66c5e95f",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>

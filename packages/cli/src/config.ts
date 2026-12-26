@@ -37,12 +37,6 @@ export const readConfig = E.fnUntraced(function* (
     try: () => fs.readFileSync(file, "utf8"),
     catch: () => cf("io", `Config unreadable: ${file}`),
   });
-  const unique = C.parseStrictJson(raw);
-  if (R.isFailure(unique))
-    return yield* cf(
-      "config",
-      `Invalid config ${file}: ${unique.failure.message}`
-    );
   const dec = C.decodeProofseamConfig(raw);
   if (R.isFailure(dec))
     return yield* cf(

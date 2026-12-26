@@ -13,11 +13,7 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import {
-  confineSources,
-  renderAnalyzeReport,
-  runAnalyzeReport,
-} from "./analyze.ts";
+import { renderAnalyzeReport, runAnalyzeReport } from "./analyze.ts";
 import { describeMint, mintEvidence } from "./anti-theater.ts";
 import * as Sh from "./cli-shared.ts";
 import { readConfig } from "./config.ts";
@@ -128,10 +124,7 @@ const runWitness = (cwd: string, file: string, cfg: C.ProofseamConfig) => {
     1,
     E.all(
       [
-        E.andThen(
-          confineSources(cwd),
-          W.runCli(["analyze", "--cwd", cwd, ...scope])
-        ),
+        W.runCli(["analyze", "--cwd", cwd, ...scope]),
         cfg.witness?.mathPaths === undefined
           ? E.undefined
           : runAnalyzeReport({ cwd, config: file }),

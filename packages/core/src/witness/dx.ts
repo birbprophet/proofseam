@@ -676,8 +676,12 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
           ancestors.delete(targetReal);
           continue;
         }
-        if (st.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
+        if (st.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel)) {
+          const targetReal = fs.realpathSync.native(full);
+          if (!inRoot(targetReal))
+            throw new Error(`Symlinked file escapes root: ${toDisp(nextRel)}`);
           files.push(toDisp(nextRel));
+        }
         continue;
       }
       if (ent.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))

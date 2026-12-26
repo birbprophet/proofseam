@@ -312,8 +312,6 @@ const collectFiles = E.fnUntraced(function* (
     ),
   };
 });
-export const confineSources = (root: string) =>
-  E.asVoid(collectFiles(root, {}, undefined));
 const writeAtomic = (file: string, data: string, keepMode = false) => {
   const tmp = `${file}.tmp.${randomBytes(6).toString("hex")}`;
   return E.gen(function* () {

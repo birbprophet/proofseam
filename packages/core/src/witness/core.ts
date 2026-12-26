@@ -501,7 +501,11 @@ export const scanDir = (d0: string): SMap => {
         }
         if (!st.isFile() || !Str.endsWith(".lean")(name)) continue;
         const disp = toDisp(raw);
-        if (!sk.test(disp)) cands.push({ raw, disp });
+        if (!sk.test(disp)) {
+          if (!inRoot(pK(full)))
+            throw new Error(`Symlinked file escapes root: ${disp}`);
+          cands.push({ raw, disp });
+        }
         continue;
       }
       if (!ent.isFile() || !Str.endsWith(".lean")(name)) continue;
