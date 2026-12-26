@@ -66,24 +66,49 @@ const collectFragments = (
   return Result.succeed(fragments);
 };
 
+const CACHE_CAP = 32;
+const parsedCache = new Map<
+  string,
+  Result.Result<ReadonlyArray<Fragment>, string>
+>();
+const scannedCache = new Map<string, ReturnType<typeof scanLean>>();
+
+const cacheGetOr = <V>(
+  cache: Map<string, V>,
+  key: string,
+  compute: () => V
+): V => {
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const value = compute();
+  if (cache.size >= CACHE_CAP) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+  return value;
+};
+
 const parseFragments = (
   source: string
 ): Result.Result<ReadonlyArray<Fragment>, string> =>
-  Result.flatMap(
-    Result.try({
-      try: () =>
-        parse(source, { sourceType: "module", plugins: ["typescript"] })
-          .program,
-      catch: (error) => `cannot parse the driver module: ${String(error)}`,
-    }),
-    collectFragments
+  cacheGetOr(parsedCache, source, () =>
+    Result.flatMap(
+      Result.try({
+        try: () =>
+          parse(source, { sourceType: "module", plugins: ["typescript"] })
+            .program,
+        catch: (error) => `cannot parse the driver module: ${String(error)}`,
+      }),
+      collectFragments
+    )
   );
 
 const scanFragment = (
   label: string,
   { line, text }: Fragment
 ): ReadonlyArray<string> => {
-  const scanned = scanLean(text);
+  const scanned = cacheGetOr(scannedCache, text, () => scanLean(text));
   if (Result.isFailure(scanned))
     return [`${label} from line ${String(line)}: ${scanned.failure}`];
   return Arr.map(

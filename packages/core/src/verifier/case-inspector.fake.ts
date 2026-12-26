@@ -11,7 +11,7 @@ import * as R from "effect/Record";
 import * as Str from "effect/String";
 
 import { OLEAN_INSPECTOR } from "./lean-driver.ts";
-import { buildFixture } from "./lean-services.fake.ts";
+import { buildFixture, reusingCompile } from "./lean-services.fake.ts";
 import { KERNEL_PIN } from "./types.ts";
 
 const exec = promisify(execFile);
@@ -76,14 +76,55 @@ export const inspectCases = ({
         fs.writeFileSync(file, text);
       };
       fs.mkdirSync(cases, { recursive: true });
-      write(
-        path.join(inspector, "Inspector.lean"),
-        Str.replace(
-          "def main : IO Unit",
-          "def inspectorMain : IO Unit"
-        )(OLEAN_INSPECTOR)
+      const runnerBody = Str.startsWith("import Inspector\n")(runner)
+        ? Str.slice("import Inspector\n".length)(runner)
+        : runner;
+      const combined = `${Str.replace(
+        "def main : IO Unit",
+        "def inspectorMain : IO Unit"
+      )(OLEAN_INSPECTOR)}\n${runnerBody}`;
+      write(path.join(inspector, "Runner.lean"), combined);
+      const sysroot = path.dirname(path.dirname(LEAN));
+      const leanc = path.join(path.dirname(LEAN), "leanc");
+      const compileEnv = {
+        PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+        LEAN_PATH: inspector,
+        LEAN_SYSROOT: sysroot,
+      };
+      const runCompile = (command: string, args: ReadonlyArray<string>) =>
+        reusingCompile({
+          command,
+          args,
+          cwd: inspector,
+          env: compileEnv,
+          extendEnv: false,
+          run: Effect.tryPromise(() =>
+            exec(command, [...args], {
+              cwd: inspector,
+              env: compileEnv,
+              maxBuffer: 1 << 26,
+            })
+          ),
+        });
+      const runnerC = path.join(inspector, "runner.c");
+      const runnerBin = path.join(inspector, "runner");
+      const compileRunner = Effect.andThen(
+        runCompile(LEAN, [
+          "-j1",
+          "-Dlinter.all=false",
+          "-c",
+          runnerC,
+          path.join(inspector, "Runner.lean"),
+        ]),
+        runCompile(leanc, [
+          "-O0",
+          runnerC,
+          "-o",
+          runnerBin,
+          "-lleanshared",
+          `-Wl,-rpath,${path.join(sysroot, "lib/lean")}`,
+        ])
       );
-      write(path.join(inspector, "Runner.lean"), runner);
       const entries = R.toEntries(files);
       const workers = Num.clamp({ minimum: 1, maximum: CONCURRENCY })(
         names.length
@@ -142,31 +183,19 @@ export const inspectCases = ({
               });
             }),
           ];
-      yield* Effect.all(
-        [
-          buildFixture({
-            lean: LEAN,
-            cwd: inspector,
-            steps: [
-              ["-Dlinter.all=false", "-o", "Inspector.olean", "Inspector.lean"],
-            ],
-          }),
-          ...buildJobs,
-        ],
-        { concurrency: CONCURRENCY + 1 }
-      );
+      yield* Effect.all([compileRunner, ...buildJobs], {
+        concurrency: CONCURRENCY + 1,
+      });
       const { stdout } = yield* Effect.tryPromise(() =>
-        exec(
-          LEAN,
-          ["-j1", "--run", path.join(inspector, "Runner.lean"), ...names],
-          {
-            cwd: cases,
-            env: {
-              PATH: path.dirname(LEAN),
-              LEAN_PATH: `${cases}:${inspector}`,
-            },
-          }
-        )
+        exec(runnerBin, [...names], {
+          cwd: cases,
+          env: {
+            PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+            LEAN_PATH: cases,
+            LEAN_SYSROOT: sysroot,
+          },
+          maxBuffer: 1 << 26,
+        })
       );
       return Str.trim(stdout);
     })

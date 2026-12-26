@@ -91,8 +91,8 @@ const KERNEL_CLEAN = [
   "proofseam.zygotepool",
 ] as const;
 const KERNEL_SLOWEST: ReadonlyArray<string> = [
-  "proofseam.kcheck.conformance",
   "proofseam.tsconformance",
+  "proofseam.kcheck.conformance",
   "proofseam.kcheck.session",
   "proofseam.kcheck.whnfconformance",
   "proofseam.kcheck.arena",
@@ -181,15 +181,23 @@ const orFail = <A>(result: Result.Result<A, string>) =>
     : Effect.succeed(result.success);
 
 const profileStage = Effect.gen(function* () {
-  const all: Array<C.OutsideProfileDiagnostic> = [];
-  for (const target of PROFILE_ROOTS) {
-    const r = yield* cli(["profile", join(ROOT, target), "--json"]);
-    yield* ensure(r.exitCode === 0, `profile ${target} exited ${r.exitCode}`);
-    const scan = yield* Schema.decodeEffect(Schema.fromJsonString(ProfileScan))(
-      r.output
-    );
-    all.push(...scan.diagnostics);
-  }
+  const scans = yield* Effect.forEach(
+    PROFILE_ROOTS,
+    (target) =>
+      Effect.gen(function* () {
+        const r = yield* cli(["profile", join(ROOT, target), "--json"]);
+        yield* ensure(
+          r.exitCode === 0,
+          `profile ${target} exited ${r.exitCode}`
+        );
+        const scan = yield* Schema.decodeEffect(
+          Schema.fromJsonString(ProfileScan)
+        )(r.output);
+        return scan.diagnostics;
+      }),
+    { concurrency: 4 }
+  );
+  const all = Arr.flatten(scans);
   const unparsed = Arr.filter(all, (d) =>
     Str.endsWith(".syntax")(d.profileRow)
   );
@@ -324,10 +332,9 @@ const kernelStage = (
       Arr.sort(
         KERNEL_CLEAN,
         Order.combine(
-          Order.mapInput(Order.Number, (name: string) => {
-            const idx = KERNEL_SLOWEST.indexOf(name);
-            return idx === -1 ? KERNEL_SLOWEST.length : idx;
-          }),
+          Order.mapInput(Order.flip(Order.Boolean), (name: string) =>
+            KERNEL_SLOWEST.includes(name)
+          ),
           Order.mapInput(Order.flip(Order.Number), closureBytes)
         )
       ),

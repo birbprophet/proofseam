@@ -229,11 +229,17 @@ it.live(
                       attempt(dep, { sha256, meta: true }),
                       attempt(dep, { sha256 }),
                     ],
-                    { concurrency: 2 }
+                    {
+                      concurrency:
+                        process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 2,
+                    }
                   );
                   return [dep, { sha256, meta, plain }] as const;
                 }),
-              { concurrency: 3 }
+              {
+                concurrency:
+                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3,
+              }
             )
           );
           const verdict = yield* exhaustive({

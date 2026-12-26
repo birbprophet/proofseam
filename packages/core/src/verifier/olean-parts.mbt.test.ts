@@ -13,7 +13,7 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
 import { DRV_SRC, OLEAN_INSPECTOR } from "./lean-driver.ts";
-import { reusingCompile } from "./lean-services.fake.ts";
+import { buildFixture, reusingCompile } from "./lean-services.fake.ts";
 import { KERNEL_PIN } from "./types.ts";
 
 const TIMEOUT = 120_000;
@@ -132,19 +132,19 @@ it.live(
                   )
                 : String(e),
           });
+        const fixture = path.join(root, "fixture");
+        fs.mkdirSync(fixture);
         const files = {
-          "input.lean": SOURCE,
-          "Forger.lean": FORGER,
           "Inspector.lean": OLEAN_INSPECTOR,
           "Driver.lean": DRV_SRC,
         };
         for (const [name, text] of Rec.toEntries(files))
           fs.writeFileSync(path.join(root, name), text);
+        fs.writeFileSync(path.join(fixture, "input.lean"), SOURCE);
+        fs.writeFileSync(path.join(fixture, "Forger.lean"), FORGER);
         for (const kind of KINDS)
           for (const part of PARTS)
-            fs.mkdirSync(path.join(root, `${kind}-${part}`));
-        const lean = (...args: ReadonlyArray<string>) =>
-          run({ command: LEAN, cwd: root, args: ["-j1", ...args] });
+            fs.mkdirSync(path.join(fixture, `${kind}-${part}`));
         const sysroot = path.dirname(path.dirname(LEAN));
         const rootEnv = {
           PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
@@ -163,14 +163,19 @@ it.live(
         const inRoot = (name: string) => path.join(root, name);
         yield* Effect.all(
           [
-            Effect.andThen(
-              lean("-o", "input.olean", "input.lean"),
-              lean("--run", "Forger.lean")
-            ),
+            buildFixture({
+              lean: LEAN,
+              cwd: fixture,
+              steps: [
+                ["-o", "input.olean", "input.lean"],
+                ["--run", "Forger.lean"],
+              ],
+            }),
             ...Arr.map(ENTRIES, (name) =>
               Effect.andThen(
                 compile(LEAN, [
                   "-j1",
+                  "-Dlinter.all=false",
                   "-c",
                   inRoot(`${name}.c`),
                   inRoot(`${name}.lean`),
@@ -199,7 +204,7 @@ it.live(
             Effect.result(
               run({
                 command: path.join(root, entry),
-                cwd: path.join(root, `${kind}-${part}`),
+                cwd: path.join(fixture, `${kind}-${part}`),
                 args: entry === "Driver" ? ["audit", "n", "input"] : [],
               })
             ),

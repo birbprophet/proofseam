@@ -370,7 +370,18 @@ const babelSpecifiers = (file: string, source: string): Array<string> => {
       typeof request.value === "string"
     )
       found.add(request.value);
-    for (const child of R.values({ ...node })) visit(child);
+    for (const [key, child] of Object.entries(node)) {
+      if (
+        key === "loc" ||
+        key === "start" ||
+        key === "end" ||
+        key === "extra" ||
+        key === "tokens" ||
+        key === "comments"
+      )
+        continue;
+      visit(child);
+    }
   };
   visit(
     parse(source, {

@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Num from "effect/Number";
 import * as Result from "effect/Result";
 
 interface Token {
@@ -25,6 +26,7 @@ interface Place {
   readonly index: number;
   readonly line: number;
   readonly lineStart: number;
+  readonly lineAscii: boolean;
 }
 
 interface Finding {
@@ -35,14 +37,16 @@ interface Finding {
 
 const WORD =
   /^(?:«[^«»\n]+»|[\p{L}_][\p{L}\p{N}_'!?₀-₉]*)(?:\.(?:«[^«»\n]+»|[\p{L}_][\p{L}\p{N}_'!?₀-₉]*))*/u;
+const WORD_Y =
+  /(?:«[^«»\n]+»|[\p{L}_][\p{L}\p{N}_'!?₀-₉]*)(?:\.(?:«[^«»\n]+»|[\p{L}_][\p{L}\p{N}_'!?₀-₉]*))*/uy;
 export const isLeanWord = (text: string): boolean =>
   WORD.exec(text)?.[0] === text;
-const CHAR = /^'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|[\\'"nrt])|[^\\'\n])'/u;
-const RAW_STRING = /^r(#*)"/u;
+const CHAR_Y = /'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|[\\'"nrt])|[^\\'\n])'/uy;
+const RAW_STRING_Y = /r(#*)"/uy;
 const REFUSED = /^(?:--|\/-|\s)/u;
-const NUMBER = /^\d[\p{L}\p{N}_]*/u;
+const NUMBER_Y = /\d[\p{L}\p{N}_]*/uy;
 const DECIMAL = /^\d[\d_]*$/u;
-const SYMBOL = /^(?:<\|>|<\|\||<\|(?!\|)|\|>|=>|:=|::|←|->)/u;
+const SYMBOL_Y = /(?:<\|>|<\|\||<\|(?!\|)|\|>|=>|:=|::|←|->)/uy;
 const CATCHING = /catch/iu;
 const SWALLOWERS: ReadonlySet<string> = new Set([
   "observing",
@@ -275,27 +279,39 @@ const readString = (source: string, start: number): Lexeme => {
     : { ...read, end: -1 };
 };
 
+const matchAt = (re: RegExp, source: string, index: number) => {
+  re.lastIndex = index;
+  return re.exec(source);
+};
+
 const tokenAt = (source: string, index: number): Lexeme => {
-  const rest = source.slice(index);
+  const rest = source.slice(index, index + 2);
   if (REFUSED.test(rest)) return { kind: "symbol", end: -1 };
-  const raw = RAW_STRING.exec(rest);
-  if (raw !== null) {
-    const close = `"${raw[1] ?? ""}`;
-    const end = source.indexOf(close, index + raw[0].length);
-    return { kind: "string", end: end < 0 ? -1 : end + close.length };
+  const ch = source.charCodeAt(index);
+  if (ch === 34) return readString(source, index);
+  if (ch === 114) {
+    const raw = matchAt(RAW_STRING_Y, source, index);
+    if (raw !== null) {
+      const close = `"${raw[1] ?? ""}`;
+      const end = source.indexOf(close, index + raw[0].length);
+      return { kind: "string", end: end < 0 ? -1 : end + close.length };
+    }
   }
-  if (rest.startsWith('"')) return readString(source, index);
-  const char = CHAR.exec(rest);
-  if (char !== null) return { kind: "char", end: index + char[0].length };
-  const number = NUMBER.exec(rest)?.[0];
-  if (number !== undefined)
-    return {
-      kind: "word",
-      end: DECIMAL.test(number) ? index + number.length : -1,
-    };
-  const word = WORD.exec(rest);
+  if (ch === 39) {
+    const char = matchAt(CHAR_Y, source, index);
+    if (char !== null) return { kind: "char", end: index + char[0].length };
+  }
+  if (Num.between({ minimum: 48, maximum: 57 })(ch)) {
+    const number = matchAt(NUMBER_Y, source, index)?.[0];
+    if (number !== undefined)
+      return {
+        kind: "word",
+        end: DECIMAL.test(number) ? index + number.length : -1,
+      };
+  }
+  const word = matchAt(WORD_Y, source, index);
   if (word !== null) return { kind: "word", end: index + word[0].length };
-  const symbol = SYMBOL.exec(rest);
+  const symbol = matchAt(SYMBOL_Y, source, index);
   if (symbol !== null) return { kind: "symbol", end: index + symbol[0].length };
   const point = String.fromCodePoint(source.codePointAt(index) ?? 0);
   return {
@@ -308,13 +324,18 @@ const tokenAt = (source: string, index: number): Lexeme => {
 };
 
 const moveTo = (source: string, from: Place, index: number): Place => {
-  let { line, lineStart } = from;
-  for (let at = from.index; at < index; at += 1)
-    if (source[at] === "\n") {
+  let { line, lineStart, lineAscii } = from;
+  for (let at = from.index; at < index; at += 1) {
+    const code = source.charCodeAt(at);
+    if (code === 10) {
       line += 1;
       lineStart = at + 1;
+      lineAscii = true;
+    } else if (code >= 0x80) {
+      lineAscii = false;
     }
-  return { index, line, lineStart };
+  }
+  return { index, line, lineStart, lineAscii };
 };
 
 const outsideHoles = (
@@ -322,22 +343,24 @@ const outsideHoles = (
   span: Span,
   holes: ReadonlyArray<Span>
 ): string =>
-  Arr.join(
-    Arr.map([...holes, { start: span.end, end: 0 }], ({ start }, nth) =>
-      source.slice(holes[nth - 1]?.end ?? span.start, start)
-    ),
-    " "
-  );
+  holes.length === 0
+    ? source.slice(span.start, span.end)
+    : Arr.join(
+        Arr.map([...holes, { start: span.end, end: 0 }], ({ start }, nth) =>
+          source.slice(holes[nth - 1]?.end ?? span.start, start)
+        ),
+        " "
+      );
 
 const lexLean = (
   source: string,
-  from: Place = { index: 0, line: 1, lineStart: 0 },
+  from: Place = { index: 0, line: 1, lineStart: 0, lineAscii: true },
   stop: number = source.length
 ): Result.Result<ReadonlyArray<Token>, string> => {
   const tokens: Array<Token> = [];
   let place = from;
   while (place.index < stop) {
-    const { index, line, lineStart } = place;
+    const { index, line, lineStart, lineAscii } = place;
     if (isBlank(source[index])) place = moveTo(source, place, index + 1);
     else {
       const { kind, end, holes = [] } = tokenAt(source, index);
@@ -352,13 +375,19 @@ const lexLean = (
         if (Result.isFailure(lexed)) return lexed;
         inner.push(lexed.success);
       }
+      const text = source.slice(index, end);
       tokens.push({
-        text: source.slice(index, end),
-        literal: outsideHoles(source, { start: index, end }, holes),
+        text,
+        literal:
+          holes.length === 0
+            ? text
+            : outsideHoles(source, { start: index, end }, holes),
         holes: inner,
         kind,
         line,
-        column: Array.from(source.slice(lineStart, index)).length,
+        column: lineAscii
+          ? index - lineStart
+          : Array.from(source.slice(lineStart, index)).length,
       });
       place = moveTo(source, place, end);
     }
