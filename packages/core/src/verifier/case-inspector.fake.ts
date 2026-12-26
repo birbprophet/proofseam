@@ -148,14 +148,7 @@ export const inspectCases = ({
             lean: LEAN,
             cwd: inspector,
             steps: [
-              [
-                "-Dcompiler.small=0",
-                "-Dcompiler.extract_closed=false",
-                "-Dlinter.all=false",
-                "-o",
-                "Inspector.olean",
-                "Inspector.lean",
-              ],
+              ["-Dlinter.all=false", "-o", "Inspector.olean", "Inspector.lean"],
             ],
           }),
           ...buildJobs,

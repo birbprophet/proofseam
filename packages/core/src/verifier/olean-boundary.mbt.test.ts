@@ -43,8 +43,10 @@ const DEPS = [
   "metaprogram",
   "simpDefinition",
 ] as const satisfies ReadonlyArray<Dep>;
-const CONCURRENT_BUILDS = 3;
-const CONCURRENT_AUDITS = 3;
+const CONCURRENT_BUILDS =
+  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3;
+const CONCURRENT_AUDITS =
+  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3;
 
 it.live(
   "pinned dependencies may carry simp lemmas and specifications but never code the build would run",

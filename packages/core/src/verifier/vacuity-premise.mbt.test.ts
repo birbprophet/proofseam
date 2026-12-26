@@ -545,10 +545,11 @@ it.live(
             Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
         );
         const name = (i: number) => `t${String(i)}`;
-        const buckets = Arr.makeBy(3, (b) =>
+        const bucketCount = 1;
+        const buckets = Arr.makeBy(bucketCount, (b) =>
           Arr.filter(
             Arr.map(cases, (c, i) => [c, i] as const),
-            ([, i]) => i % 3 === b
+            ([, i]) => i % bucketCount === b
           )
         );
         const sampleModules = Arr.map(buckets, (bucket, b) => {
@@ -588,7 +589,7 @@ it.live(
                   specHash: "unpinned",
                   sourcePath: `${mod}.lean`,
                 }),
-              { concurrency: 3 }
+              { concurrency: bucketCount }
             ),
             Effect.result(
               backend.auditModule({

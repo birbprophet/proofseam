@@ -795,8 +795,6 @@ export const compileCachedLeanBin = ({
         const o = { cwd: d, env };
         const a1 = [
           ...leanJ,
-          "-Dcompiler.small=0",
-          "-Dcompiler.extract_closed=false",
           "-Dlinter.all=false",
           ...extraArgs,
           "-R",
@@ -910,8 +908,6 @@ export const makeGetDrv = ({
               const o = { cwd: d, env };
               const a1 = [
                 ...leanJ,
-                "-Dcompiler.small=0",
-                "-Dcompiler.extract_closed=false",
                 "-Dlinter.all=false",
                 "-R",
                 d,

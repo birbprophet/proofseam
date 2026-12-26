@@ -7,6 +7,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
@@ -92,7 +94,14 @@ const withHostServices = <A, E>(
 ): Effect.Effect<A, E> =>
   Effect.scoped(
     Effect.gen(function* () {
-      const host = yield* Layer.build(NodeServices.layer);
+      const spawner = yield* Effect.serviceOption(CPS.ChildProcessSpawner);
+      const layer = Option.isSome(spawner)
+        ? Layer.merge(
+            NodeServices.layer,
+            Layer.succeed(CPS.ChildProcessSpawner, spawner.value)
+          )
+        : NodeServices.layer;
+      const host = yield* Layer.build(layer);
       return yield* Effect.provideContext(effect, host);
     })
   );

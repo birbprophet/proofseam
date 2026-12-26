@@ -84,7 +84,10 @@ it.live(
             Effect.gen(function* () {
               const [audited, shown] = yield* Effect.all(
                 [audit({ dir, cache, config }), inspect(dir, config)],
-                { concurrency: 2 }
+                {
+                  concurrency:
+                    process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 2,
+                }
               );
               const receipt = yield* accepted({ result: audited, label: dir });
               const statements = yield* Effect.fromResult(shown);
@@ -125,7 +128,10 @@ it.live(
               side(shared, configOf("honest", honest, false)),
               side(shared, configOf("honest", honest, true)),
             ],
-            { concurrency: 4 }
+            {
+              concurrency:
+                process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
+            }
           );
           assert.notStrictEqual(
             named.receipt.specHash,
