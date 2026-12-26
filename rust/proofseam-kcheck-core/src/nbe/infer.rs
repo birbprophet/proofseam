@@ -111,24 +111,37 @@ impl Core<'_> {
             let result = (|| {
                 let mut frame = self.heap.frame(at)?;
                 let mut body = term;
-                let mut max_level = self.heap.level(at);
+                let outer_level = self.heap.level(at);
+                let mut pushed = Vec::new();
                 while let Node::Pi(ty, inner) = self.node(body) {
                     let domain = self.eval(ty, frame.scope())?;
                     domains.push(self.sort_of(domain)?);
+                    let info = self.heap.terms.get(body);
+                    let range = self.heap.terms.range(body, info);
+                    let base = if pushed.is_empty() {
+                        outer_level
+                    } else if range > DEEP {
+                        let need = index(range);
+                        let tail = pushed.len().saturating_sub(need);
+                        let mut level = self.heap.terms.level(body);
+                        if need > pushed.len() {
+                            level = level.max(outer_level);
+                        }
+                        for &lvl in pushed.get(tail..).unwrap_or_default() {
+                            level = level.max(lvl);
+                        }
+                        level
+                    } else {
+                        self.heap.reach(body, frame.scope())?
+                    };
+                    let fresh = base.max(self.heap.level(domain));
+                    let next_level = fresh.checked_add(1).ok_or(Fail::Nodes)?;
                     let local = if self.heap.terms.get(inner).uses_bound() {
-                        let base = if self.heap.terms.range(body, self.heap.terms.get(body)) > DEEP
-                        {
-                            max_level
-                        } else {
-                            self.heap.reach(body, frame.scope())?
-                        };
-                        let fresh = base.max(self.heap.level(domain));
-                        let local = self.heap.local(fresh, domain)?;
-                        max_level = max_level.max(fresh.checked_add(1).ok_or(Fail::Nodes)?);
-                        local
+                        self.heap.local(fresh, domain)?
                     } else {
                         Val::NONE
                     };
+                    pushed.push(next_level);
                     self.heap.grow(&mut frame, local)?;
                     body = inner;
                     if matches!(self.node(body), Node::Pi(..)) {

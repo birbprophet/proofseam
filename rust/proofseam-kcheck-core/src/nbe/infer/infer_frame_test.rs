@@ -644,6 +644,62 @@ fn check_proj_cases(unlimited: u64) -> Made<()> {
     check_proj_parity(&non_struct, "A", &[0], unlimited, Expect::Proj)
 }
 
+fn check_deep_pi_cases(pi_script: &Script, no_share: Setup, unlimited: u64) -> Made<()> {
+    for (max_steps, expect_steps) in [(256_u64, true), (unlimited, false)] {
+        let case = PiCase {
+            count: 150,
+            seed: 419,
+            bad_at: None,
+            max_steps,
+            pi_of: false,
+            setup: Setup::PLAIN,
+            exact_steps: true,
+        };
+        check_pi_parity(pi_script, case)?;
+        if expect_steps {
+            let mut fast =
+                Session::open(pi_script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+            fast.run(pi_script).map_err(|err| format!("{err:?}"))?;
+            let mut got = Ok(Val::NONE);
+            fast.checker
+                .inside(&mut fast.own.store, |core| {
+                    core.reset();
+                    core.limits.max_steps = max_steps;
+                    core.ceiling = max_steps;
+                    core.steps = 0;
+                    if let Ok(term) = build_pi_chain(core, 150, 419, None) {
+                        core.steps = 0;
+                        got = core.infer_pi(term);
+                    }
+                })
+                .map_err(|err| format!("{err:?}"))?;
+            assert_eq!(got, Err(Code::STEPS), "count=150 seed=419 max_steps=256");
+        }
+    }
+    for count in [130_usize, 150, 180] {
+        for seed in 0..16_u64 {
+            let base = PiCase {
+                count,
+                seed,
+                bad_at: None,
+                max_steps: unlimited,
+                pi_of: false,
+                setup: Setup::PLAIN,
+                exact_steps: true,
+            };
+            check_pi_parity(pi_script, base)?;
+            check_pi_parity(
+                pi_script,
+                PiCase {
+                    setup: no_share,
+                    ..base
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn infer_frame_stepping_matches_closure_stepping_and_steps() -> Made<()> {
     let unlimited = LIMITS.max_steps;
@@ -741,5 +797,5 @@ fn infer_frame_stepping_matches_closure_stepping_and_steps() -> Made<()> {
             },
         )?;
     }
-    Ok(())
+    check_deep_pi_cases(&pi_script, no_share, unlimited)
 }
