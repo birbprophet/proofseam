@@ -8,6 +8,18 @@ const SMALL: usize = 1 << 10;
 const MULTIPLIER: u64 = 0x9e37_79b9_7f4a_7c15;
 const SECOND: u64 = 0xd6e8_feb8_6659_fd93;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Val(pub(super) u32);
+
+impl Val {
+    pub const NONE: Self = Self(0);
+
+    #[must_use]
+    pub const fn some(self) -> Option<Self> {
+        if self.0 == 0 { None } else { Some(self) }
+    }
+}
+
 #[must_use]
 pub fn index(value: u32) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)

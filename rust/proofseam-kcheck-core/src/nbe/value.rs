@@ -19,17 +19,7 @@ const UNOPENED: u64 = 0;
 
 static EPOCHS: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct Val(pub(super) u32);
-
-impl Val {
-    pub const NONE: Self = Self(0);
-
-    #[must_use]
-    pub const fn some(self) -> Option<Self> {
-        if self.0 == 0 { None } else { Some(self) }
-    }
-}
+pub use super::table::Val;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cell {
