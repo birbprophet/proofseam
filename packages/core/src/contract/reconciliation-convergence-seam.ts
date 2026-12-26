@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
@@ -217,16 +218,10 @@ interface Clean {
 const isJsonArray = (v: S.Json): v is S.JsonArray => Arr.isArray(v);
 const encodeJsonString = S.encodeSync(S.fromJsonString(S.String));
 const SAFE_JSON_STRING = /^[ !#-[\]-\u{10ffff}]*$/u;
-const jsonString = (value: string): string => {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x22 || code === 0x5c || code >= 0xd800)
-      return value.isWellFormed() && SAFE_JSON_STRING.test(value)
-        ? `"${value}"`
-        : encodeJsonString(value);
-  }
-  return `"${value}"`;
-};
+const jsonString = (value: string): string =>
+  value.isWellFormed() && SAFE_JSON_STRING.test(value)
+    ? `"${value}"`
+    : encodeJsonString(value);
 const cacheKeyOf = (v: S.Json): string => {
   if (v === null) return "null";
   if (typeof v === "string") return jsonString(v);
@@ -243,10 +238,7 @@ const cacheKeyOf = (v: S.Json): string => {
   }
   let out = "{";
   let first = true;
-  for (const k in v) {
-    if (!Object.hasOwn(v, k)) continue;
-    const item = v[k];
-    if (item === undefined) continue;
+  for (const [k, item] of Rec.toEntries(v)) {
     if (!first) out += ",";
     first = false;
     out += `${jsonString(k)}:${cacheKeyOf(item)}`;
@@ -310,9 +302,13 @@ const statesAt = (records: Records, key: string): string => {
 
 const sortRecords = (records: ReadonlyArray<ReconciliationRecord>): Records => {
   if (records.length <= 1) return records;
-  const keyed = records.map((r) => ({ r, k: recordKey(r) }));
-  keyed.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
-  return keyed.map((x) => x.r);
+  const keyed = Arr.map(records, (r) => ({ r, k: recordKey(r) }));
+  keyed.sort((a, b) => {
+    if (a.k < b.k) return -1;
+    if (a.k > b.k) return 1;
+    return 0;
+  });
+  return Arr.map(keyed, (x) => x.r);
 };
 
 const applyWrite = (external: Records, write: ReconciliationWrite): Records => {
@@ -385,7 +381,7 @@ const cloneJsonTree = (value: unknown): Result.Result<S.Json, string> => {
     active.add(v);
     const out: Record<string, S.Json> = {};
     for (const k in v) {
-      if (!Object.hasOwn(v, k)) continue;
+      if (!Rec.has(v, k)) continue;
       const child = walk(v[k]);
       if (Result.isFailure(child)) {
         active.delete(v);
@@ -412,11 +408,8 @@ const copyJsonTree = (v: S.Json): S.Json => {
     return out;
   }
   const out: Record<string, S.Json> = {};
-  for (const k in v) {
-    if (!Object.hasOwn(v, k)) continue;
-    const item = v[k];
-    if (item !== undefined) setJsonField(out, k, copyJsonTree(item));
-  }
+  for (const [k, item] of Rec.toEntries(v))
+    setJsonField(out, k, copyJsonTree(item));
   return out;
 };
 
@@ -645,11 +638,9 @@ const flipsOf = (
       items[at] = { ...current, state: next };
       const held = node.held.slice();
       held[at] = seen.includes(next) ? seen : [...seen, next];
-      const returned = seen.includes(next)
-        ? node.returned.includes(key)
-          ? node.returned
-          : [...node.returned, key]
-        : node.returned;
+      let returned = node.returned;
+      if (seen.includes(next) && !node.returned.includes(key))
+        returned = [...node.returned, key];
       out.push({
         ...node,
         ...truthOf({
@@ -886,48 +877,60 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
               },
             ]),
       ];
-      const clean: Array<Clean> = [];
-      for (const { cache, world } of sources) {
-        const via = { _tag: "tick" as const, cache, fault: null };
-        const aKey = attemptKey(node.itemsKey, node.nowMs, world, null);
-        const ran =
-          known.get(aKey) ?? (yield* attemptMiss(aKey, node, world, null));
-        if (Result.isFailure(ran)) {
-          report(ran.failure, via);
-          continue;
-        }
-        const { external, externalKey } = ran.success.world;
-        const isSound = externalKey === desiredKey;
-        if (!isSound) {
-          let twin: Result.Result<Ran, Breach> | null = null;
-          if (node.calm !== null) {
-            const calmWorld =
-              cache === "saved"
-                ? node.calm
-                : {
-                    ...node.calm,
-                    cache: empty.success,
-                    cacheKey: emptyKey,
-                  };
-            const tKey = attemptKey(node.itemsKey, node.nowMs, calmWorld, null);
-            twin =
-              known.get(tKey) ??
-              (yield* attemptMiss(tKey, node, calmWorld, null));
+      const results = yield* Effect.forEach(
+        sources,
+        Effect.fnUntraced(function* ({
+          cache,
+          world,
+        }): Effect.fn.Return<ReadonlyArray<Clean>, never, R> {
+          const via = { _tag: "tick" as const, cache, fault: null };
+          const aKey = attemptKey(node.itemsKey, node.nowMs, world, null);
+          const ran =
+            known.get(aKey) ?? (yield* attemptMiss(aKey, node, world, null));
+          if (Result.isFailure(ran)) {
+            report(ran.failure, via);
+            return [];
           }
-          const calm =
-            twin !== null && Result.isSuccess(twin)
-              ? twin.success.world.external
-              : null;
-          for (const found of judge({
-            desired,
-            external,
-            returned: node.returned,
-            calm,
-          }))
-            report(found, via);
-        }
-        clean.push({ world, cache, ran: ran.success, isSound });
-      }
+          const { external, externalKey } = ran.success.world;
+          const isSound = externalKey === desiredKey;
+          if (!isSound) {
+            let twin: Result.Result<Ran, Breach> | null = null;
+            if (node.calm !== null) {
+              const calmWorld =
+                cache === "saved"
+                  ? node.calm
+                  : {
+                      ...node.calm,
+                      cache: empty.success,
+                      cacheKey: emptyKey,
+                    };
+              const tKey = attemptKey(
+                node.itemsKey,
+                node.nowMs,
+                calmWorld,
+                null
+              );
+              twin =
+                known.get(tKey) ??
+                (yield* attemptMiss(tKey, node, calmWorld, null));
+            }
+            const calm =
+              twin !== null && Result.isSuccess(twin)
+                ? twin.success.world.external
+                : null;
+            for (const found of judge({
+              desired,
+              external,
+              returned: node.returned,
+              calm,
+            }))
+              report(found, via);
+          }
+          return [{ world, cache, ran: ran.success, isSound }];
+        }),
+        { concurrency: 1 }
+      );
+      const clean = Arr.flatten(results);
       const [warm, cold] = clean;
       if (warm !== undefined && cold !== undefined) {
         const [expected, actual] = [
@@ -940,7 +943,7 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
             { _tag: "tick", cache: "saved", fault: null }
           );
       }
-      if (clean.length < sources.length || !clean.every((c) => c.isSound))
+      if (clean.length < sources.length || !Arr.every(clean, (c) => c.isSound))
         return;
       if (node.returned.length > 0) counts.flipsReturned += 1;
       const ticks = node.ticks + 1;
@@ -972,16 +975,22 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
             for (const fault of faults) {
               const fKey = attemptKey(node.itemsKey, node.nowMs, world, fault);
               const hit = known.get(fKey);
-              if (hit === undefined) misses.push({ fault, fKey });
-              else if (Result.isSuccess(hit)) {
+              if (hit === undefined || Result.isFailure(hit))
+                misses.push({ fault, fKey });
+              else {
                 counts.faultsInjected += 1;
                 advance(hit.success.world, fault);
-              } else report(hit.failure, { _tag: "tick", cache, fault });
+              }
             }
             const runMiss = (item: {
               readonly fault: ReconciliationFault;
               readonly fKey: string;
-            }) => attemptMiss(item.fKey, node, world, item.fault, ran.trace);
+            }) => {
+              const hit = known.get(item.fKey);
+              return hit !== undefined
+                ? Effect.succeed(hit)
+                : attemptMiss(item.fKey, node, world, item.fault, ran.trace);
+            };
             if (misses.length === 0) return Effect.void;
             return Effect.forEach(
               misses,
@@ -1009,12 +1018,16 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
     });
 
     let at = 0;
-    while (at < queue.length && counts.states < scenario.maxStates) {
-      const node = queue[at];
-      at += 1;
-      counts.states += 1;
-      if (node !== undefined) yield* expand(node);
-    }
+    yield* Effect.whileLoop({
+      while: () => at < queue.length && counts.states < scenario.maxStates,
+      body: () => {
+        const node = queue[at];
+        at += 1;
+        counts.states += 1;
+        return node === undefined ? Effect.void : expand(node);
+      },
+      step: () => undefined,
+    });
     if (at < queue.length)
       fail(
         breach(
