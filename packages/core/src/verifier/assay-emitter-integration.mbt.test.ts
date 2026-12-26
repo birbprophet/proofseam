@@ -264,7 +264,7 @@ it.live(
         );
         writeLeanFile(dir)(
           "SoundEmitter.lean",
-          `import Base
+          `import /- dependency -/ Base
 
 def emitScore (b : Bool) (x : Nat) : Nat :=
   if b then baseStep x else x + ${picked.alt}

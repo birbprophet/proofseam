@@ -33,32 +33,60 @@ it.live(
       deps: ["layered"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const verdict = yield* exhaustive({
-            axes: {
-              imported: ["Plain", "Upper"] as const,
-              plain: [false, true],
-            },
-            prop: ({ imported, plain }) =>
-              Effect.gen(function* () {
+          const importedList = ["Plain", "Upper"] as const;
+          const plainList = [false, true] as const;
+          const dirs = new Map(
+            Arr.map(importedList, (imported) => [
+              imported,
+              project({
+                root,
+                name: imported,
+                files: {
+                  Main: `import ${imported}\ntheorem Main.ok : 1 = 1 := rfl\n`,
+                },
+              }),
+            ])
+          );
+          const pairs = Arr.flatMap(importedList, (imported) =>
+            Arr.map(plainList, (plain) => ({ imported, plain }))
+          );
+          const outcomes = new Map(
+            yield* Effect.forEach(
+              pairs,
+              ({ imported, plain }) => {
                 const label = `${imported} ${String(plain)}`;
-                const result = yield* audit({
-                  dir: project({
-                    root,
-                    name: imported,
-                    files: {
-                      Main: `import ${imported}\ntheorem Main.ok : 1 = 1 := rfl\n`,
+                return Effect.map(
+                  audit({
+                    dir: dirs.get(imported) ?? root,
+                    cache,
+                    config: {
+                      leanPaths: [path.join(root, "deps", "layered")],
+                      leanDeps: [
+                        { root: "Dep", meta: true },
+                        { root: "Plain", meta: !plain },
+                        { root: "Upper", meta: !plain },
+                      ],
                     },
                   }),
-                  cache,
-                  config: {
-                    leanPaths: [path.join(root, "deps", "layered")],
-                    leanDeps: [
-                      { root: "Dep", meta: true },
-                      { root: "Plain", meta: !plain },
-                      { root: "Upper", meta: !plain },
-                    ],
-                  },
-                });
+                  (result) => [label, result] as const
+                );
+              },
+              {
+                concurrency:
+                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
+              }
+            )
+          );
+          const verdict = yield* exhaustive({
+            axes: {
+              imported: importedList,
+              plain: plainList,
+            },
+            prop: ({ imported, plain }) =>
+              Effect.sync(() => {
+                const label = `${imported} ${String(plain)}`;
+                const result = outcomes.get(label);
+                assert.isDefined(result, label);
                 refused({
                   result,
                   code: "unaudited-import",

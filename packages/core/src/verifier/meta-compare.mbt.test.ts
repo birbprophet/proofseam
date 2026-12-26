@@ -84,7 +84,10 @@ it.live(
             Effect.gen(function* () {
               const [audited, shown] = yield* Effect.all(
                 [audit({ dir, cache, config }), inspect(dir, config)],
-                { concurrency: 2 }
+                {
+                  concurrency:
+                    process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 2,
+                }
               );
               const receipt = yield* accepted({ result: audited, label: dir });
               const statements = yield* Effect.fromResult(shown);
@@ -113,9 +116,22 @@ it.live(
             `${statement} := by simp\n${opaque}`
           );
           const shared = fixture("shared", `${statement} := Dep.twice_eq n`);
-          const [named, simplified] = yield* Effect.all(
-            [side(byName, tactics), side(bySimp, tactics)],
-            { concurrency: 2 }
+          const [named, simplified, forbidden, plain, meta] = yield* Effect.all(
+            [
+              side(byName, tactics),
+              side(bySimp, tactics),
+              audit({
+                dir: byName,
+                cache,
+                config: { ...tactics, forbiddenDecls: ["Dep.twice_eq"] },
+              }),
+              side(shared, configOf("honest", honest, false)),
+              side(shared, configOf("honest", honest, true)),
+            ],
+            {
+              concurrency:
+                process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
+            }
           );
           assert.notStrictEqual(
             named.receipt.specHash,
@@ -126,23 +142,11 @@ it.live(
           assert.isTrue(reproved.accepted, JSON.stringify(reproved));
 
           refused({
-            result: yield* audit({
-              dir: byName,
-              cache,
-              config: { ...tactics, forbiddenDecls: ["Dep.twice_eq"] },
-            }),
+            result: forbidden,
             code: "forbidden-dependency",
             message: /Dep\.twice_eq/,
             label: "forbidden",
           });
-
-          const [plain, meta] = yield* Effect.all(
-            [
-              side(shared, configOf("honest", honest, false)),
-              side(shared, configOf("honest", honest, true)),
-            ],
-            { concurrency: 2 }
-          );
           const own = (receipt: C.VerificationReceipt) =>
             Arr.flatMap(receipt.claims, (c) =>
               c.name === "Main.ok" ? [[c.status, c.premises]] : []

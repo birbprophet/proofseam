@@ -59,34 +59,56 @@ const auditSource = (source: string) =>
     })
   );
 
+const KINDS = ["instance", "branch", "refutation"] as const;
+
 it.live(
   "refuses a theorem whose premise check runs out of resources instead of calling it unwitnessed",
   () =>
     Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          kind: ["instance", "branch", "refutation"] as const,
-          doublings: DOUBLINGS,
-        },
-        prop: ({ kind, doublings }) =>
-          Effect.gen(function* () {
-            const { premise, message } = CASES[kind];
+      const pairs = Arr.flatMap(KINDS, (kind) =>
+        Arr.map(DOUBLINGS, (doublings) => ({ kind, doublings }))
+      );
+      const outcomes = new Map<
+        string,
+        Effect.Success<ReturnType<typeof auditSource>>
+      >(
+        yield* Effect.forEach(
+          pairs,
+          ({ kind, doublings }) => {
+            const { premise } = CASES[kind];
             const towers = Arr.makeBy(
               doublings,
               (k) =>
                 `abbrev d${String(k + 1)} (x : Nat) : Nat := d${String(k)} (d${String(k)} x)`
             );
-            const result = yield* auditSource(
-              Arr.join(
-                [
-                  "abbrev d0 (x : Nat) : Nat := x + 0",
-                  ...towers,
-                  `theorem t (x : Nat) ${premise(String(doublings))} (h : x < 5) : x < 6 := Nat.lt_succ_of_lt h`,
-                ],
-                "\n"
-              )
+            return Effect.map(
+              auditSource(
+                Arr.join(
+                  [
+                    "abbrev d0 (x : Nat) : Nat := x + 0",
+                    ...towers,
+                    `theorem t (x : Nat) ${premise(String(doublings))} (h : x < 5) : x < 6 := Nat.lt_succ_of_lt h`,
+                  ],
+                  "\n"
+                )
+              ),
+              (result) => [`${kind} ${String(doublings)}`, result] as const
             );
+          },
+          { concurrency: 3 }
+        )
+      );
+      const verdict = yield* exhaustive({
+        axes: {
+          kind: KINDS,
+          doublings: DOUBLINGS,
+        },
+        prop: ({ kind, doublings }) =>
+          Effect.sync(() => {
+            const { message } = CASES[kind];
             const label = `${kind} ${String(doublings)}`;
+            const result = outcomes.get(label);
+            assert.isDefined(result, label);
             const refusal = Result.isSuccess(result)
               ? ""
               : result.failure.message;

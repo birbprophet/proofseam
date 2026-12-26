@@ -22,6 +22,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -91,6 +92,8 @@ const KERNEL_CLEAN = [
   "proofseam.zygotepool",
 ] as const;
 const KERNEL_SLOWEST: ReadonlyArray<string> = [
+  "proofseam.tsconformance",
+  "proofseam.kcheck.conformance",
   "proofseam.kcheck.session",
   "proofseam.kcheck.whnfconformance",
   "proofseam.kcheck.arena",
@@ -230,15 +233,23 @@ const orFail = <A>(result: Result.Result<A, string>) =>
     : Effect.succeed(result.success);
 
 const profileStage = Effect.gen(function* () {
-  const all: Array<C.OutsideProfileDiagnostic> = [];
-  for (const target of PROFILE_ROOTS) {
-    const r = yield* cli(["profile", join(ROOT, target), "--json"]);
-    yield* ensure(r.exitCode === 0, `profile ${target} exited ${r.exitCode}`);
-    const scan = yield* Schema.decodeEffect(Schema.fromJsonString(ProfileScan))(
-      r.output
-    );
-    all.push(...scan.diagnostics);
-  }
+  const scans = yield* Effect.forEach(
+    PROFILE_ROOTS,
+    (target) =>
+      Effect.gen(function* () {
+        const r = yield* cli(["profile", join(ROOT, target), "--json"]);
+        yield* ensure(
+          r.exitCode === 0,
+          `profile ${target} exited ${r.exitCode}`
+        );
+        const scan = yield* Schema.decodeEffect(
+          Schema.fromJsonString(ProfileScan)
+        )(r.output);
+        return scan.diagnostics;
+      }),
+    { concurrency: 4 }
+  );
+  const all = Arr.flatten(scans);
   const unparsed = Arr.filter(all, (d) =>
     Str.endsWith(".syntax")(d.profileRow)
   );
@@ -605,7 +616,7 @@ const updateStatements = Effect.gen(function* () {
   );
 });
 
-const prepareLake = (root: string) =>
+const prepareLakeFiles = (root: string) =>
   Effect.gen(function* () {
     yield* orFail(
       Lake.requirePatterns(
@@ -631,30 +642,32 @@ const prepareLake = (root: string) =>
         );
       }
     }
-    yield* Effect.forEach(
-      ["exact", "swapped"],
-      (variant) =>
-        Effect.flatMap(
-          runCommand({
-            command: "lake",
-            args: ["build", "--wfail"],
-            cwd: join(root, variant, "app"),
-          }),
-          ({ exitCode, stdout }) =>
-            ensure(
-              exitCode === 0,
-              `Lake fixture ${variant} did not build:\n${stdout}`
-            )
-        ),
-      { concurrency: 2, discard: true }
-    );
   });
+
+const buildLakeVariants = (root: string) =>
+  Effect.forEach(
+    ["exact", "swapped"],
+    (variant) =>
+      Effect.flatMap(
+        runCommand({
+          command: "lake",
+          args: ["build", "--wfail"],
+          cwd: join(root, variant, "app"),
+        }),
+        ({ exitCode, stdout }) =>
+          ensure(
+            exitCode === 0,
+            `Lake fixture ${variant} did not build:\n${stdout}`
+          )
+      ),
+    { concurrency: 2, discard: true }
+  );
 
 const lakeStage = Effect.gen(function* () {
   const opts = yield* DogfoodOptions;
   if (opts.skipExtras) return;
   const root = yield* tempDir;
-  yield* prepareLake(root);
+  yield* prepareLakeFiles(root);
   const verify = (
     variant: string,
     moduleName: string,
@@ -708,28 +721,49 @@ const lakeStage = Effect.gen(function* () {
           files.statements,
         ]);
     });
-  const [model, patterns] = yield* Effect.all(
-    [baseline("fixture.model"), baseline("fixture.patterns")],
-    { concurrency: 2 }
+  const judge = <R>(
+    name: Lake.LakeCase,
+    run: Effect.Effect<Lake.LakeOutcome, DogfoodError, R>
+  ) =>
+    Effect.flatMap(run, (outcome) =>
+      orFail(Lake.judgeLakeCase({ ...outcome, name }))
+    );
+  const externalCases = Effect.andThen(
+    buildLakeVariants(root),
+    Effect.all(
+      [
+        judge("pinned", external("exact", pin)),
+        judge("unpinned", external("exact", "upstream")),
+        judge("swapped", external("swapped", pin)),
+      ],
+      { concurrency: 3, discard: true }
+    )
   );
-  const runs = {
-    pinned: external("exact", pin),
-    unpinned: external("exact", "upstream"),
-    swapped: external("swapped", pin),
-    drifted: model("drifted"),
-    extended: model("extended"),
-    weakened: patterns("weakened"),
-    dropped: patterns("dropped"),
-    unbounded: patterns("unbounded"),
-  } as const satisfies Record<Lake.LakeCase, unknown>;
-  yield* Effect.forEach(
-    Lake.LAKE_CASES,
-    (name) =>
-      Effect.flatMap(runs[name], (outcome) =>
-        orFail(Lake.judgeLakeCase({ ...outcome, name }))
-      ),
-    { concurrency: 4, discard: true }
+  const modelCases = Effect.flatMap(baseline("fixture.model"), (model) =>
+    Effect.all(
+      [
+        judge("drifted", model("drifted")),
+        judge("extended", model("extended")),
+      ],
+      { concurrency: 2, discard: true }
+    )
   );
+  const patternCases = Effect.flatMap(
+    baseline("fixture.patterns"),
+    (patterns) =>
+      Effect.all(
+        [
+          judge("weakened", patterns("weakened")),
+          judge("dropped", patterns("dropped")),
+          judge("unbounded", patterns("unbounded")),
+        ],
+        { concurrency: 3, discard: true }
+      )
+  );
+  yield* Effect.all([externalCases, modelCases, patternCases], {
+    concurrency: 3,
+    discard: true,
+  });
 }).pipe(Effect.scoped);
 
 const attributeMints =
@@ -795,11 +829,11 @@ const program = Effect.gen(function* () {
     root: ROOT,
     base: yield* orFail(yield* baseFile({ root: ROOT, file: LOCK_PATH })),
   });
-  const outside = opts.skipExtras ? [] : yield* profileStage;
   const lean = leanBinaryDigest();
   const secret = Seal.newReceiptKey();
-  const [{ receipts, measured }, seam] = yield* Effect.all(
+  const [outside, { receipts, measured }, seam] = yield* Effect.all(
     [
+      opts.skipExtras ? Effect.succeed([]) : profileStage,
       kernelStage(gitSha.value, gitDirty, lean, secret),
       opts.skipExtras
         ? Effect.succeed({
@@ -809,14 +843,17 @@ const program = Effect.gen(function* () {
           })
         : seamStage,
     ],
-    { concurrency: 2 }
+    { concurrency: 3 }
   );
-  const statements = yield* statementStage(receipts, secret);
+  const statementsFiber = yield* Effect.forkChild(
+    statementStage(receipts, secret)
+  );
   const mintStage = attributeMints(measured);
   const mints = yield* Lake.mintThenLake({
     mint: mintStage(receipts),
     lake: lakeStage,
   });
+  const statements = yield* Fiber.join(statementsFiber);
   const expectedMints =
     opts.modules === undefined
       ? MINT_BINDINGS.length

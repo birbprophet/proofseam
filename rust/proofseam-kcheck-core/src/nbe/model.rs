@@ -82,25 +82,11 @@ fn library(style: &str) -> Made<Script> {
 }
 
 fn raw(text: &str) -> String {
-    let functions = [
-        "Nat.add",
-        "Nat.sub",
-        "Nat.mul",
-        "Nat.pow",
-        "Nat.beq",
-        "Nat.ble",
-        "Nat.div",
-        "Nat.mod",
-        "Nat.gcd",
-        "Nat.land",
-        "Nat.lor",
-        "Nat.xor",
-        "Nat.shift",
-        "Nat.pred",
-    ];
-    functions.iter().fold(String::from(text), |text, name| {
-        text.replace(name, &name.replace("Nat.", "Raw."))
-    })
+    "add sub mul pow beq ble div mod gcd land lor xor shift pred"
+        .split_whitespace()
+        .fold(String::from(text), |text, name| {
+            text.replace(&format!("Nat.{name}"), &format!("Raw.{name}"))
+        })
 }
 
 fn without(bit: u32) -> Switches {
@@ -185,14 +171,10 @@ fn based() -> Made<Script> {
     Script::parse(&[FAMILIES, ARITHMETIC, TEXT].concat())
 }
 
-fn renewed_format(script: &Script) -> Script {
-    let mut script = script.clone();
-    for item in &mut script.items {
-        let mut large = false;
-        let mut k = false;
-        let family = item
-            .first()
-            .map_or(0, |decl| decl.header().level_params.len());
+fn renew_items(items: &mut [Vec<Declaration>]) {
+    for item in items {
+        let (mut large, mut k) = (false, false);
+        let family = item.first().map_or(0, |d| d.header().level_params.len());
         for decl in item.iter_mut() {
             if let Declaration::Recursor {
                 header,
@@ -201,8 +183,7 @@ fn renewed_format(script: &Script) -> Script {
                 ..
             } = decl
             {
-                large = header.level_params.len() > family;
-                k = *own;
+                (large, k) = (header.level_params.len() > family, *own);
                 if !large {
                     rules.clear();
                 }
@@ -228,45 +209,58 @@ fn renewed_format(script: &Script) -> Script {
             };
         }
     }
-    script
+}
+
+fn pair<A: Send, B>(
+    a: impl FnOnce() -> Made<A> + Send,
+    b: impl FnOnce() -> Made<B>,
+) -> Made<(A, B)> {
+    let (a, b) = std::thread::scope(|s| {
+        let t = s.spawn(a);
+        (t.join().unwrap_or(Err("panic".into())), b())
+    });
+    Ok((a?, b?))
+}
+
+const fn want(holds: bool) -> Verdict {
+    if holds {
+        Verdict::Accept
+    } else {
+        Verdict::Reject
+    }
 }
 
 fn laws(v320: bool) -> Made<(usize, usize)> {
-    let base = based()?;
+    let mut base = based()?;
+    if v320 {
+        renew_items(&mut base.items);
+    }
+    let base_len = base.items.len();
     let (mut holding, mut failing) = (0_usize, 0_usize);
-    let setups: Vec<Setup> = setups()
-        .into_iter()
-        .map(|own| Setup { v320, ..own })
-        .collect();
+    let setups: Vec<Setup> = setups().into_iter().map(|s| Setup { v320, ..s }).collect();
     for line in LAWS.lines() {
         let (sign, text) = line.split_at_checked(2).ok_or("short law")?;
         let mut script = base.clone();
         script.read(&law(text))?;
-        if v320 {
-            script = renewed_format(&script);
+        if v320 && let Some(tail) = script.items.get_mut(base_len..) {
+            renew_items(tail);
         }
         let holds = sign == "+ " || sign == "~ " && v320;
         count(if holds { &mut holding } else { &mut failing });
-        let wanted = if holds {
-            Verdict::Accept
-        } else {
-            Verdict::Reject
-        };
+        let wanted = want(holds);
+        let old = current(&script, v320).ok_or("not loaded")?;
+        assert_eq!(old, wanted, "{v320} {text}");
         for &setup in &setups {
             assert_eq!(verdict(&script, setup), wanted, "{setup:?} {text}");
         }
-        assert_eq!(agreed(text, &script, &setups)?, wanted, "{v320} {text}");
     }
     Ok((holding, failing))
 }
 
 #[test]
 fn laws_hold_or_fail_the_same_way_in_both_cores_and_formats() -> Made<()> {
-    let (older, newer) = (laws(false)?, laws(true)?);
-    assert!(
-        newer.0 > older.0 && older.0 > 25 && newer.1 > 35,
-        "{older:?} {newer:?}"
-    );
+    let (o, n) = pair(|| laws(false), || laws(true))?;
+    assert!(n.0 > o.0 && o.0 > 25 && n.1 > 35, "{o:?} {n:?}");
     Ok(())
 }
 
@@ -344,11 +338,10 @@ fn universes_match_exactly_when_every_valuation_does() -> Made<()> {
                 1 => format!("(imax 1 {right})"),
                 _ => right,
             };
-            let value = if random.below(2) == 0 {
-                format!("(@ poly {right})")
-            } else {
-                format!("(S {right})")
-            };
+            let value = format!(
+                "({} {right})",
+                if random.below(2) == 0 { "@ poly" } else { "S" }
+            );
             script.read(&format!("(def t{name} (u v) (S (s {left})) {value})"))?;
             let item = script.items.len() - 1;
             let &[value, ty] = sorts(&script, item).as_slice() else {
@@ -358,15 +351,9 @@ fn universes_match_exactly_when_every_valuation_does() -> Made<()> {
                 same &= at(&script, ty, u, v)? == at(&script, value, u, v)? + 1;
             }
         }
-        let wanted = if same {
-            equal += 1;
-            Verdict::Accept
-        } else {
-            different += 1;
-            Verdict::Reject
-        };
+        count(if same { &mut equal } else { &mut different });
         let found = agreed("universe", &script, &[Setup::PLAIN, reset])?;
-        assert_eq!(found, wanted, "{seed} {:?}", script.items.last());
+        assert_eq!(found, want(same), "{seed} {:?}", script.items.last());
     }
     assert!(equal > 150 && different > 150, "{equal} {different}");
     Ok(())
@@ -479,15 +466,25 @@ fn judged(script: &Script, known: bool) -> Made<Verdict> {
 }
 
 fn sums(seeds: core::ops::Range<u64>, most: u128, leaf: usize, unfolded: bool) -> Made<()> {
+    let base: Vec<Script> = STYLES.iter().map(|s| library(s)).collect::<Made<_>>()?;
+    let raw_base = if unfolded {
+        STYLES
+            .iter()
+            .map(|s| Script::parse(&raw(&[FAMILIES, &arithmetic(s)].concat())))
+            .collect::<Made<_>>()?
+    } else {
+        Vec::new()
+    };
     for seed in seeds {
         let mut random = Random::new(seed);
-        let style = random.pick(&STYLES)?;
+        let style_idx = random.below(STYLES.len());
+        let style = STYLES.get(style_idx).copied().ok_or("no style")?;
         let mut sum = Sum { random, most, leaf };
-        let mut text = [FAMILIES, &arithmetic(style)].concat();
+        let mut thms = String::new();
         for name in 0..12 {
             let (term, value) = sum.term(3);
             let _ = write!(
-                text,
+                thms,
                 "(thm t{name} () ((@ Eq 1) Nat {term} {value}) ((@ Eq.refl 1) Nat {value}))"
             );
         }
@@ -503,7 +500,11 @@ fn sums(seeds: core::ops::Range<u64>, most: u128, leaf: usize, unfolded: bool) -
                 continue;
             }
             let turned = |text: &str| if raised { raw(text) } else { text.into() };
-            let mut script = Script::parse(&turned(&text))?;
+            let tpl = (if raised { &raw_base } else { &base })
+                .get(style_idx)
+                .ok_or("no base")?;
+            let mut script = tpl.clone();
+            script.read(&turned(&thms))?;
             let known = unfolded || style == STYLES[0];
             assert_eq!(judged(&script, known)?, Verdict::Accept, "{seed} {raised}");
             script.read(&turned(&last))?;
@@ -526,7 +527,9 @@ fn small_sums_have_one_value_computed_or_unfolded() -> Made<()> {
 
 #[test]
 fn large_sums_have_the_value_plain_integers_give() -> Made<()> {
-    sums(100..220, 1 << 100, 1 << 40, false)
+    let f = |r| sums(r, 1 << 100, 1 << 40, false);
+    pair(|| f(100..160), || f(160..220))?;
+    Ok(())
 }
 
 fn reachable(script: &Script, item: usize) -> Vec<usize> {
@@ -735,11 +738,11 @@ fn copied(script: &mut Script, from: usize, first: u32) -> Made<()> {
         }
         script.items.push(item);
         let header = script.header().ok_or("no header")?;
-        let name = raw(&header.name);
-        header.name = if name == header.name {
-            format!("Raw.{name}")
+        let raw_name = raw(&header.name);
+        header.name = if raw_name == header.name {
+            format!("Raw.{raw_name}")
         } else {
-            name
+            raw_name
         };
     }
     Ok(())
@@ -765,29 +768,22 @@ fn table(functions: &[&str], most: u32) -> String {
 
 #[test]
 fn a_changed_definition_still_computes_what_it_unfolds_to() -> Made<()> {
-    let functions = [
-        "add",
-        "sub",
-        "mul",
-        "pow",
-        "beq",
-        "ble",
-        "div",
-        "mod",
-        "gcd",
-        "land",
-        "lor",
-        "xor",
-        "shiftLeft",
-        "shiftRight",
-    ];
+    let functions: Vec<&str> =
+        "add sub mul pow beq ble div mod gcd land lor xor shiftLeft shiftRight"
+            .split_whitespace()
+            .collect();
+    let families = Script::parse(FAMILIES)?;
+    let (from, first) = (
+        families.items.len(),
+        u32::try_from(families.shapes.len()).map_err(|_| "large")?,
+    );
+    let templates: Vec<Script> = STYLES.iter().map(|s| library(s)).collect::<Made<_>>()?;
+    let checks = table(&functions, 3);
     let (mut changed, mut lost, mut whole) = (0, 0, 0);
     for seed in 0..900 {
         let mut random = Random::new(seed);
-        let mut script = Script::parse(FAMILIES)?;
-        let from = script.items.len();
-        let first = u32::try_from(script.shapes.len()).map_err(|_| "large")?;
-        script.read(&arithmetic(random.pick(&STYLES)?))?;
+        let style_idx = random.below(STYLES.len());
+        let mut script = templates.get(style_idx).ok_or("no template")?.clone();
         let item = from + random.below(script.items.len() - from);
         mutate_term(&mut script, &mut random, item)?;
         if verdict(&script, Setup::PLAIN) != Verdict::Accept {
@@ -797,7 +793,7 @@ fn a_changed_definition_still_computes_what_it_unfolds_to() -> Made<()> {
         let known = certified(&script, Setup::PLAIN)?;
         lost += usize::from(known.contains(&false));
         copied(&mut script, from, first)?;
-        script.read(&table(&functions, 3))?;
+        script.read(&checks)?;
         let found = renewed(&script, Setup::PLAIN);
         assert!(
             Verdict::from(&found) != Verdict::Reject,
@@ -890,21 +886,19 @@ fn raising_a_limit_never_turns_an_acceptance_into_a_refusal() -> Made<()> {
     let mut limits = Vec::new();
     for power in 0..22_u32 {
         for extra in [0, 1, 3] {
-            let size = (1 << power) + extra * ((1 << power) >> 2);
-            limits.push(Limits {
-                max_steps: u64::from(size),
-                ..LIMITS
-            });
-            limits.push(Limits {
-                max_nodes: size,
-                ..LIMITS
-            });
-            limits.push(Limits {
-                max_depth: size.min(LIMITS.max_depth),
-                ..LIMITS
-            });
+            let s = (1 << power) + extra * ((1 << power) >> 2);
+            let mut push = |f: fn(&mut Limits, u32)| {
+                let mut l = LIMITS;
+                f(&mut l, s);
+                limits.push(l);
+            };
+            push(|l, v| l.max_steps = u64::from(v));
+            push(|l, v| l.max_nodes = v);
+            push(|l, v| l.max_depth = v.min(LIMITS.max_depth));
         }
     }
+    let mut seen_limits = BTreeSet::new();
+    limits.retain(|l| seen_limits.insert((l.max_steps, l.max_depth, l.max_nodes)));
     for bits in [0, 1 << KEPT_ARENAS, u32::MAX] {
         let (mut accepted, mut limited) = (0, 0);
         for &limits in &limits {
@@ -936,11 +930,11 @@ fn flags_are_judged_the_same_way_by_both_cores() -> Made<()> {
     };
     let (mut accepted, mut rejected) = (0, 0);
     for item in &base.items {
-        if !matches!(item.first(), Some(Declaration::Inductive { .. })) {
+        let Some(Declaration::Inductive { header, .. }) = item.first() else {
             script.items.push(item.clone());
             continue;
-        }
-        if item.first().is_some_and(|decl| decl.name() == "Rose") {
+        };
+        if header.name == "Rose" {
             continue;
         }
         let mut kept = None;
@@ -1018,27 +1012,32 @@ fn implication(mut script: Script, ends: &[u32]) -> Made<Script> {
     Ok(script)
 }
 
+fn on_stack<T: Send + 'static>(size: usize, work: impl FnOnce() -> T + Send + 'static) -> Made<T> {
+    let handle = std::thread::Builder::new().stack_size(size).spawn(work);
+    handle
+        .map_err(|e| format!("{e}"))?
+        .join()
+        .map_err(|_| "panic".into())
+}
+
+fn plain(limits: Limits) -> Setup {
+    Setup {
+        limits,
+        ..Setup::PLAIN
+    }
+}
+
 #[test]
 fn chains_that_differ_in_ignored_arguments_are_compared_in_bounded_steps() -> Made<()> {
-    let limits = Limits {
+    let setup = plain(Limits {
         max_steps: 1 << 24,
         max_depth: 1 << 15,
         ..LIMITS
-    };
+    });
     for length in [1, 7, 60, 300, 5_000, 10_000] {
         let script = chain(length)?;
-        let work = move || {
-            renewed(
-                &script,
-                Setup {
-                    limits,
-                    ..Setup::PLAIN
-                },
-            )
-        };
-        let thread = std::thread::Builder::new().stack_size(1 << 30).spawn(work);
-        let found = thread.map_err(|err| format!("{err}"))?.join();
-        assert!(matches!(found, Ok(Ok(()))), "{length} {found:?}");
+        let found = on_stack(1 << 30, move || renewed(&script, setup))?;
+        assert!(found.is_ok(), "{length} {found:?}");
     }
     Ok(())
 }
@@ -1074,21 +1073,15 @@ fn trees(height: usize, length: usize, end: &str) -> Made<Script> {
 
 #[test]
 fn long_equal_arguments_are_found_before_a_tree_is_unfolded() -> Made<()> {
-    let setup = Setup {
-        limits: Limits {
-            max_steps: 1 << 20,
-            max_depth: 1 << 15,
-            ..LIMITS
-        },
-        ..Setup::PLAIN
-    };
+    let setup = plain(Limits {
+        max_steps: 1 << 20,
+        max_depth: 1 << 15,
+        ..LIMITS
+    });
     for (height, length) in [(0, 3), (3, 40), (12, 600), (12, 5_000)] {
         for (end, wanted) in [("same", Verdict::Accept), ("other", Verdict::Reject)] {
             let script = trees(height, length, end)?;
-            let work = move || verdict(&script, setup);
-            let thread = std::thread::Builder::new().stack_size(1 << 30).spawn(work);
-            let found = thread.map_err(|err| format!("{err}"))?.join();
-            let found = found.map_err(|_| "the checker panicked")?;
+            let found = on_stack(1 << 30, move || verdict(&script, setup))?;
             assert_eq!(found, wanted, "{height} {length} {end}");
         }
     }
@@ -1194,42 +1187,40 @@ fn counts_beyond_the_depth_limit_are_judged_by_unfolding() -> Made<()> {
     base.read(DOUBLING)?;
     let deep = usize::try_from(LIMITS.max_depth).map_err(|err| format!("{err}"))?;
     let mut beyond = 0;
+    let laws = [
+        ("(Nat.add (twice $n x) 3)", "(Nat.add (twice $n x) 3)", true),
+        (
+            "(Nat.add (twice $n x) 3)",
+            "(Nat.add (twice $n x) 4)",
+            false,
+        ),
+        (
+            "(Nat.add (twice $n 0) 1)",
+            "(Nat.add (twice $n 0) 2)",
+            false,
+        ),
+        (
+            "((@ Bool.rec 1) (\\ (_ Bool) Nat) x x (Nat.beq (twice $n 0) x))",
+            "x",
+            false,
+        ),
+    ];
     for power in 0..11_u32 {
-        let laws = [
-            ("(Nat.add (twice $n x) 3)", "(Nat.add (twice $n x) 3)", true),
-            (
-                "(Nat.add (twice $n x) 3)",
-                "(Nat.add (twice $n x) 4)",
-                false,
-            ),
-            (
-                "(Nat.add (twice $n 0) 1)",
-                "(Nat.add (twice $n 0) 2)",
-                false,
-            ),
-            (
-                "((@ Bool.rec 1) (\\ (_ Bool) Nat) x x (Nat.beq (twice $n 0) x))",
-                "x",
-                false,
-            ),
-        ];
         for (left, right, holds) in laws {
-            let text = format!(
+            let text = law(&format!(
                 "(thm t () (! (x Nat) ($eq Nat {left} {right})) (\\ (x Nat) ($refl Nat {right})))"
-            );
-            let text = law(&text).replace("$n", &format!("{power}"));
+            ))
+            .replace("$n", &format!("{power}"));
             let mut script = base.clone();
             script.read(&text)?;
-            let wanted = if holds {
-                Verdict::Accept
-            } else {
-                Verdict::Reject
-            };
-            for setup in setups() {
+            let wanted = want(holds);
+            for (idx, setup) in setups().into_iter().enumerate() {
                 let found = verdict(&script, setup);
                 assert!(wanted.agrees(found), "{setup:?} {text}");
+                if idx == 0 {
+                    assert_eq!(found, wanted, "{text}");
+                }
             }
-            assert_eq!(verdict(&script, Setup::PLAIN), wanted, "{text}");
             if 1_usize << power > deep {
                 beyond += 1;
             }
@@ -1642,10 +1633,14 @@ fn instances_of_a_known_name_stay_apart() -> Made<()> {
 #[test]
 fn families_keep_to_the_format_of_the_checker_and_of_their_members() -> Made<()> {
     let older = Script::parse(FAMILIES)?;
-    let newer = renewed_format(&older);
+    let mut newer = older.clone();
+    renew_items(&mut newer.items);
     let place = |name: &str| {
-        let named = |item: &Vec<Declaration>| item.first().is_some_and(|d| d.name() == name);
-        older.items.iter().position(named).ok_or("no family")
+        older
+            .items
+            .iter()
+            .position(|item| item.first().is_some_and(|d| d.name() == name))
+            .ok_or("no family")
     };
     for (list, rose, v320) in (0..8_u32).map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)) {
         let mut script = older.clone();
@@ -3185,9 +3180,7 @@ fn a_worker_spends_the_same_steps_whatever_it_checked_before() -> Made<()> {
         assert!(edges >= 9, "{edges}");
         Ok(())
     };
-    let thread = std::thread::Builder::new().stack_size(1 << 29).spawn(work);
-    let found = thread.map_err(|err| format!("{err}"))?.join();
-    found.map_err(|_| "the checker panicked")?
+    on_stack(1 << 29, work)?
 }
 
 #[test]

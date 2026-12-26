@@ -77,9 +77,15 @@ import {
   type VerifierError,
 } from "./types.ts";
 
+export interface SpawnerProbeCache {
+  readonly mem: Map<string, MemGuard>;
+  readonly sb: Map<string, ActiveSandbox>;
+}
 export interface InternalDriverCache {
   readonly entries: Map<string, Pair>;
+  readonly keySems: Map<string, Semaphore.Semaphore>;
   readonly sem: Semaphore.Semaphore;
+  probes: WeakMap<Spawner, SpawnerProbeCache>;
   dir: string;
   scope: Scope.Closeable | undefined;
 }
@@ -112,16 +118,37 @@ const dropCacheDir = (d: string) => {
 };
 const makeInternalDriverCache = (): InternalDriverCache => ({
   entries: new Map<string, Pair>(),
+  keySems: new Map<string, Semaphore.Semaphore>(),
   sem: Semaphore.makeUnsafe(1),
+  probes: new WeakMap<Spawner, SpawnerProbeCache>(),
   dir: "",
   scope: undefined,
 });
+export const getSpawnerProbeCache = ({
+  cache,
+  spawner,
+}: {
+  readonly cache: InternalDriverCache;
+  readonly spawner: Spawner;
+}): SpawnerProbeCache => {
+  let entry = cache.probes.get(spawner);
+  if (entry === undefined) {
+    entry = {
+      mem: new Map<string, MemGuard>(),
+      sb: new Map<string, ActiveSandbox>(),
+    };
+    cache.probes.set(spawner, entry);
+  }
+  return entry;
+};
 export const makeLeanDriverCache = (): LeanDriverCache => {
   const internal = makeInternalDriverCache();
   const token: LeanDriverCache = {
     [DRIVER_CACHE_BRAND]: true,
     dispose: () => {
       internal.entries.clear();
+      internal.keySems.clear();
+      internal.probes = new WeakMap<Spawner, SpawnerProbeCache>();
       dropCacheDir(internal.dir);
       internal.dir = "";
       internal.scope = undefined;
@@ -720,29 +747,39 @@ export const compileCachedLeanBin = ({
     readonly guard?: MemGuard;
     readonly extraLeanArgs?: ReadonlyArray<string>;
   };
-}) =>
-  cache.sem.withPermit(
+}) => {
+  const k = P.isAbsolute(lean) ? canon(lean) : lean;
+  const sr = env.LEAN_SYSROOT ?? "";
+  const extraArgs = opts?.extraLeanArgs ?? [];
+  const key = `${sandboxBin}|${k}|${sr}|${String(LEAN_THREADS)}|${name}|${Arr.join(extraArgs, "\0")}|${C.sha256Digest(src)}`;
+  let keySem = cache.keySems.get(key);
+  if (keySem === undefined) {
+    keySem = Semaphore.makeUnsafe(1);
+    cache.keySems.set(key, keySem);
+  }
+  return keySem.withPermit(
     Effect.gen(function* () {
-      const k = P.isAbsolute(lean) ? canon(lean) : lean;
-      const sr = env.LEAN_SYSROOT ?? "";
-      const extraArgs = opts?.extraLeanArgs ?? [];
-      const key = `${sandboxBin}|${k}|${sr}|${String(LEAN_THREADS)}|${name}|${Arr.join(extraArgs, "\0")}|${C.sha256Digest(src)}`;
       const hit = cache.entries.get(key);
       if (hit !== undefined && isExec(hit[1])) return hit;
-      if (cache.dir === "") {
-        cache.scope ??= yield* Scope.make();
-        const root = yield* fs
-          .makeTempDirectoryScoped({ prefix: "ps-dc-" })
-          .pipe(Scope.provide(cache.scope));
-        cache.dir = registerCacheDir(root);
-      }
+      const cacheDir = yield* cache.sem.withPermit(
+        Effect.gen(function* () {
+          if (cache.dir === "") {
+            cache.scope ??= yield* Scope.make();
+            const root = yield* fs
+              .makeTempDirectoryScoped({ prefix: "ps-dc-" })
+              .pipe(Scope.provide(cache.scope));
+            cache.dir = registerCacheDir(root);
+          }
+          return cache.dir;
+        })
+      );
       let unkept = "";
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           if (unkept !== "") rmSync(unkept, { recursive: true, force: true });
         })
       );
-      const d = realpathSync(mkdtempSync(P.join(cache.dir, `${name}-`)));
+      const d = realpathSync(mkdtempSync(P.join(cacheDir, `${name}-`)));
       unkept = d;
       const srcPath = P.join(d, `${name}.lean`);
       writeFileSync(srcPath, src);
@@ -756,7 +793,16 @@ export const compileCachedLeanBin = ({
       ) {
         const [cf, out] = [P.join(d, `${name}.c`), P.join(d, name)];
         const o = { cwd: d, env };
-        const a1 = [...leanJ, ...extraArgs, "-R", d, "-c", cf, srcPath];
+        const a1 = [
+          ...leanJ,
+          "-Dlinter.all=false",
+          ...extraArgs,
+          "-R",
+          d,
+          "-c",
+          cf,
+          srcPath,
+        ];
         const rp = `-Wl,-rpath,${P.join(sr, "lib/lean")}`;
         const a2 = ["-O0", cf, "-o", out, "-lleanshared", rp];
         const b = Effect.andThen(
@@ -788,6 +834,7 @@ export const compileCachedLeanBin = ({
       return pair;
     })
   );
+};
 
 export const makeGetDrv = ({
   sem,
@@ -859,7 +906,15 @@ export const makeGetDrv = ({
             ) {
               const [cf, out] = [P.join(d, "d.c"), P.join(d, "drv")];
               const o = { cwd: d, env };
-              const a1 = [...leanJ, "-R", d, "-c", cf, P.join(d, "d.lean")];
+              const a1 = [
+                ...leanJ,
+                "-Dlinter.all=false",
+                "-R",
+                d,
+                "-c",
+                cf,
+                P.join(d, "d.lean"),
+              ];
               const rp = `-Wl,-rpath,${P.join(sr, "lib/lean")}`;
               const a2 = ["-O0", cf, "-o", out, "-lleanshared", rp];
               const b = Effect.andThen(

@@ -6,13 +6,37 @@ import { promisify } from "node:util";
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
-import { replaceOnce, resolveDepPolicy } from "./olean-deps.ts";
+import { reusingCompile } from "./lean-services.fake.ts";
+import { resolveDepPolicy } from "./olean-deps.ts";
 import { LEAN, TIMEOUT, withFixture } from "./olean-harness.fake.ts";
 
 const exec = promisify(execFile);
+const sliceSection = (source: string, start: string, end: string): string => {
+  const from = Str.indexOf(start)(source);
+  if (Option.isNone(from))
+    throw new Error(`Driver probe anchor missing: ${start}`);
+  const tail = Str.slice(from.value)(source);
+  const to = Str.indexOf(end)(tail);
+  if (Option.isNone(to)) throw new Error(`Driver probe anchor missing: ${end}`);
+  return Str.slice(0, to.value)(tail);
+};
+
+const probeSource = (drvSrc: string): string =>
+  Arr.join(
+    [
+      "import Lean.Elab.Frontend",
+      "open Lean Elab",
+      sliceSection(drvSrc, "def allowedEntries", "def derivedClasses"),
+      sliceSection(drvSrc, "def metaRoots", "def isPlainName"),
+      PROBE,
+    ],
+    "\n"
+  );
+
 const PROBE = `def main (mods : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   let (_, loaded) ← withImporting <| (importModulesCore (mods.toArray.map fun m => { module := m.toName, importAll := true })).run
@@ -22,7 +46,6 @@ const PROBE = `def main (mods : List String) : IO Unit := do
     | .ok n => s!"ran {n}"
     | .error _ => "inert"
   IO.println ran
-def auditMain (args : List String) : IO Unit := do
 `;
 const DEPS = ["coded", "codedModule"] as const;
 const KINDS = ["plain", "meta"] as const;
@@ -47,12 +70,14 @@ it.live(
                   });
                   fs.writeFileSync(
                     path.join(dir, "Probe.lean"),
-                    replaceOnce({
-                      source: drvSrc,
-                      find: "def main (args : List String) : IO Unit := do\n",
-                      replace: PROBE,
-                    })
+                    probeSource(drvSrc)
                   );
+                  const sysroot = path.dirname(path.dirname(LEAN));
+                  const dirEnv = {
+                    PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+                    LEAN_PATH: dir,
+                    LEAN_SYSROOT: sysroot,
+                  };
                   const run = (
                     command: string,
                     args: ReadonlyArray<string>,
@@ -63,9 +88,8 @@ it.live(
                         exec(command, [...args], {
                           cwd: dir,
                           env: {
-                            PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+                            ...dirEnv,
                             LEAN_PATH: leanPath,
-                            LEAN_SYSROOT: path.dirname(path.dirname(LEAN)),
                           },
                         }),
                       catch: (e) =>
@@ -73,13 +97,33 @@ it.live(
                           ? Str.trim(String(e.stderr))
                           : String(e),
                     });
-                  yield* run(LEAN, ["-c", "probe.c", "Probe.lean"]);
-                  yield* run(path.join(path.dirname(LEAN), "leanc"), [
+                  const compile = (
+                    command: string,
+                    args: ReadonlyArray<string>
+                  ) =>
+                    reusingCompile({
+                      command,
+                      args,
+                      cwd: dir,
+                      env: dirEnv,
+                      extendEnv: false,
+                      run: run(command, args),
+                    });
+                  const inDir = (name: string) => path.join(dir, name);
+                  yield* compile(LEAN, [
+                    "-j1",
+                    "-Dlinter.all=false",
+                    "-c",
+                    inDir("probe.c"),
+                    inDir("Probe.lean"),
+                  ]);
+                  yield* compile(path.join(path.dirname(LEAN), "leanc"), [
                     "-O0",
-                    "-rdynamic",
+                    inDir("probe.c"),
                     "-o",
-                    "probe",
-                    "probe.c",
+                    inDir("probe"),
+                    "-lleanshared",
+                    `-Wl,-rpath,${path.join(sysroot, "lib/lean")}`,
                   ]);
                   return yield* Effect.forEach(
                     DEPS,

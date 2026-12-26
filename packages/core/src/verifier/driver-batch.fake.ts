@@ -4,12 +4,59 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
 import { DRV_SRC } from "./lean-driver.ts";
 import { reusingCompile } from "./lean-services.fake.ts";
 import { KERNEL_PIN } from "./types.ts";
+
+const sliceBetween = (source: string, start: string, end?: string): string => {
+  const from = Str.indexOf(start)(source);
+  if (Option.isNone(from)) throw new Error(`Driver anchor missing: ${start}`);
+  const tail = Str.slice(from.value)(source);
+  if (end === undefined) return tail;
+  const to = Str.indexOf(end)(tail);
+  if (Option.isNone(to)) throw new Error(`Driver anchor missing: ${end}`);
+  return Str.slice(0, to.value)(tail);
+};
+
+const batchDriverSource = (cases: ReadonlyArray<DriverCase>): string => {
+  const needsAudit = Arr.some(cases, (c) => c.audit);
+  if (needsAudit) return DRV_SRC;
+  const needsForbid = Arr.some(cases, (c) => c.forbid !== undefined);
+  const head = [
+    "import Lean.Elab.Frontend",
+    "open Lean Elab",
+    sliceBetween(DRV_SRC, "def K :=", "open Lean Elab"),
+    sliceBetween(DRV_SRC, "def metaRoots", 'elab "import_state% "'),
+    sliceBetween(DRV_SRC, "def isPlainName", "def isVacuityExempt"),
+  ];
+  const buildBranch = sliceBetween(DRV_SRC, '  | "build" :: n :: rest =>');
+  if (!needsForbid) {
+    return Arr.join(
+      [
+        ...head,
+        "def main (args : List String) : IO Unit := do",
+        "  initSearchPath (← findSysroot)",
+        "  match args with",
+        buildBranch,
+      ],
+      "\n"
+    );
+  }
+  return Arr.join(
+    [
+      ...head,
+      sliceBetween(DRV_SRC, "def axiomNode", "partial def axiomsOf"),
+      sliceBetween(DRV_SRC, "def moduleConsts", '  | "audit" :: n :: mods =>'),
+      buildBranch,
+    ],
+    "\n"
+  );
+};
 
 const exec = promisify(execFile);
 const elan = process.env.ELAN_HOME;
@@ -37,10 +84,11 @@ export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
         ),
         (d) => Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
       );
+      const sysroot = path.dirname(path.dirname(LEAN));
       const env = {
         PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
         LEAN_PATH: root,
-        LEAN_SYSROOT: path.dirname(path.dirname(LEAN)),
+        LEAN_SYSROOT: sysroot,
       };
       const run = (command: string, args: ReadonlyArray<string>) =>
         Effect.tryPromise({
@@ -55,7 +103,10 @@ export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
               ? Str.trim(String(e.stderr))
               : String(e),
         });
-      fs.writeFileSync(path.join(root, "Driver.lean"), DRV_SRC);
+      fs.writeFileSync(
+        path.join(root, "Driver.lean"),
+        batchDriverSource(cases)
+      );
       const compile = (command: string, args: ReadonlyArray<string>) =>
         reusingCompile({
           command,
@@ -67,13 +118,20 @@ export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
         });
       const inRoot = (name: string) => path.join(root, name);
       const driver = inRoot("driver");
-      yield* compile(LEAN, ["-c", inRoot("driver.c"), inRoot("Driver.lean")]);
+      yield* compile(LEAN, [
+        "-j1",
+        "-Dlinter.all=false",
+        "-c",
+        inRoot("driver.c"),
+        inRoot("Driver.lean"),
+      ]);
       yield* compile(path.join(path.dirname(LEAN), "leanc"), [
         "-O0",
-        "-rdynamic",
+        inRoot("driver.c"),
         "-o",
         driver,
-        inRoot("driver.c"),
+        "-lleanshared",
+        `-Wl,-rpath,${path.join(sysroot, "lib/lean")}`,
       ]);
       return yield* Effect.forEach(
         cases,

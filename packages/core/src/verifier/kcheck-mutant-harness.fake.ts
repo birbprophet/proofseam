@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
@@ -11,10 +12,13 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
 
+const execFileAsync = promisify(execFile);
+
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const MANIFEST = join(ROOT, "rust", "Cargo.toml");
 const TARGET_DIR = join(ROOT, "rust", "target");
 const PROCESS_TIMEOUT_MS = 50_000;
+const COMPILE_TIMEOUT_MS = 100_000;
 const HOOK_TIMEOUT_MS = 110_000;
 const SEEDS_VARIABLE = "PROOFSEAM_KCHECK_SEEDS";
 const INVALID_SEEDS = ["0", "1025", "-1", "abc", ""] as const;
@@ -39,12 +43,17 @@ const decodeArtifact = Schema.decodeUnknownOption(
 type RustRun = { readonly passed: boolean; readonly output: string };
 
 const compile = (suite: string, optLevel: "0" | "1"): string => {
+  const targetFlags =
+    process.env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] ??
+    process.env["CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] ??
+    "";
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     CARGO_TARGET_DIR: TARGET_DIR,
     CARGO_PROFILE_DEV_OPT_LEVEL: optLevel,
     CARGO_PROFILE_DEV_DEBUG: "0",
-    RUSTFLAGS: "-D warnings",
+    RUSTFLAGS:
+      targetFlags === "" ? "-D warnings" : `${targetFlags} -D warnings`,
   };
   delete env["CARGO_ENCODED_RUSTFLAGS"];
   const res = spawnSync(
@@ -64,7 +73,7 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
       "--no-run",
       "--message-format=json",
     ],
-    { cwd: ROOT, encoding: "utf8", env, timeout: PROCESS_TIMEOUT_MS }
+    { cwd: ROOT, encoding: "utf8", env, timeout: COMPILE_TIMEOUT_MS }
   );
   const output = `${res.stderr}\n${res.stdout}`;
   if (res.error !== undefined || res.signal !== null || res.status !== 0)
@@ -100,36 +109,66 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
   return executable;
 };
 
-const execute = (input: {
+const executeAsync = async (input: {
   readonly binary: string;
   readonly filter: string;
   readonly seeds?: string;
-}): RustRun => {
+}): Promise<RustRun> => {
   const { binary, filter, seeds } = input;
-  const res = spawnSync(binary, [filter, "--exact"], {
-    cwd: ROOT,
-    encoding: "utf8",
-    env:
-      seeds === undefined
-        ? process.env
-        : { ...process.env, [SEEDS_VARIABLE]: seeds },
-    timeout: PROCESS_TIMEOUT_MS,
-  });
-  const output = `${res.stderr}\n${res.stdout}`;
-  const finished = FINISHED.exec(res.stdout);
+  let stdout = "";
+  let stderr = "";
+  let status: number | null = 0;
+  let signal: string | null = null;
+  let error: unknown;
+  try {
+    const res = await execFileAsync(binary, [filter, "--exact"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env:
+        seeds === undefined
+          ? process.env
+          : { ...process.env, [SEEDS_VARIABLE]: seeds },
+      timeout: PROCESS_TIMEOUT_MS,
+      maxBuffer: 1 << 24,
+    });
+    stdout = res.stdout;
+    stderr = res.stderr;
+  } catch (caught) {
+    if (
+      typeof caught === "object" &&
+      caught !== null &&
+      "stdout" in caught &&
+      "stderr" in caught &&
+      "code" in caught &&
+      typeof caught.code === "number"
+    ) {
+      stdout = String(caught.stdout);
+      stderr = String(caught.stderr);
+      status = caught.code;
+      signal =
+        "signal" in caught && typeof caught.signal === "string"
+          ? caught.signal
+          : null;
+    } else {
+      error = caught;
+      status = null;
+    }
+  }
+  const output = `${stderr}\n${stdout}`;
+  const finished = FINISHED.exec(stdout);
   const verdict =
     finished === null ? "" : Arr.join(Arr.drop([...finished], 1), " ");
-  const passed = res.status === 0 && verdict === "ok 1 0";
-  const failed = res.status === 101 && verdict === "FAILED 0 1";
+  const passed = status === 0 && verdict === "ok 1 0";
+  const failed = status === 101 && verdict === "FAILED 0 1";
   if (
-    res.error !== undefined ||
-    res.signal !== null ||
-    !STARTED.test(res.stdout) ||
+    error !== undefined ||
+    signal !== null ||
+    !STARTED.test(stdout) ||
     !(passed || failed)
   )
     throw new Error(
-      `${filter} left no runtime verdict (status ${String(res.status)}, signal ${String(res.signal)}): ${output}`,
-      { cause: res.error }
+      `${filter} left no runtime verdict (status ${String(status)}, signal ${String(signal)}): ${output}`,
+      { cause: error }
     );
   return { passed, output };
 };
@@ -144,46 +183,73 @@ export const describeRustSuite = (input: {
 }): void => {
   const { behavior, optLevel, seeded, suite, tests, title } = input;
   describe(title, () => {
-    const semantic = new Map<string, RustRun>();
-    const refusals = new Map<string, RustRun>();
+    let binary = "";
 
     beforeAll(() => {
-      semantic.clear();
-      refusals.clear();
-      const binary = compile(suite, optLevel);
-      for (const filter of tests)
-        semantic.set(filter, execute({ binary, filter }));
-      for (const seeds of INVALID_SEEDS)
-        refusals.set(seeds, execute({ binary, filter: seeded, seeds }));
+      binary = compile(suite, optLevel);
     }, HOOK_TIMEOUT_MS);
 
-    it.effect(behavior, () =>
-      Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: { filter: tests },
-          prop: ({ filter }) =>
-            Effect.sync(() => {
-              const run = semantic.get(filter);
-              expect(run?.passed, `${filter}\n${run?.output ?? ""}`).toBe(true);
-            }),
-        });
-        expect(verdict._tag, JSON.stringify(verdict)).toBe("Passed");
-      })
+    it.effect(
+      behavior,
+      () =>
+        Effect.gen(function* () {
+          const runs = new Map(
+            yield* Effect.forEach(
+              tests,
+              (filter) =>
+                Effect.map(
+                  Effect.promise(() => executeAsync({ binary, filter })),
+                  (run) => [filter, run] as const
+                ),
+              { concurrency: 4 }
+            )
+          );
+          const verdict = yield* exhaustive({
+            axes: { filter: tests },
+            prop: ({ filter }) =>
+              Effect.sync(() => {
+                const run = runs.get(filter);
+                expect(run?.passed, `${filter}\n${run?.output ?? ""}`).toBe(
+                  true
+                );
+              }),
+          });
+          expect(verdict._tag, JSON.stringify(verdict)).toBe("Passed");
+        }),
+      HOOK_TIMEOUT_MS
     );
 
-    it.effect(`fails closed for every invalid ${SEEDS_VARIABLE} value`, () =>
-      Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: { seeds: INVALID_SEEDS },
-          prop: ({ seeds }) =>
-            Effect.sync(() => {
-              const run = refusals.get(seeds);
-              expect(run?.passed, `${seeds}\n${run?.output ?? ""}`).toBe(false);
-              expect(run?.output, seeds).toContain(SEEDS_VARIABLE);
-            }),
-        });
-        expect(verdict._tag, JSON.stringify(verdict)).toBe("Passed");
-      })
+    it.effect(
+      `fails closed for every invalid ${SEEDS_VARIABLE} value`,
+      () =>
+        Effect.gen(function* () {
+          const runs = new Map(
+            yield* Effect.forEach(
+              INVALID_SEEDS,
+              (seeds) =>
+                Effect.map(
+                  Effect.promise(() =>
+                    executeAsync({ binary, filter: seeded, seeds })
+                  ),
+                  (run) => [seeds, run] as const
+                ),
+              { concurrency: 4 }
+            )
+          );
+          const verdict = yield* exhaustive({
+            axes: { seeds: INVALID_SEEDS },
+            prop: ({ seeds }) =>
+              Effect.sync(() => {
+                const run = runs.get(seeds);
+                expect(run?.passed, `${seeds}\n${run?.output ?? ""}`).toBe(
+                  false
+                );
+                expect(run?.output, seeds).toContain(SEEDS_VARIABLE);
+              }),
+          });
+          expect(verdict._tag, JSON.stringify(verdict)).toBe("Passed");
+        }),
+      HOOK_TIMEOUT_MS
     );
   });
 };

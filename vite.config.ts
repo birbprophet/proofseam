@@ -30,6 +30,10 @@ const cliVerifierSuites = [
 ];
 
 const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
+const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
+const warmUnderFormal = underFormal
+  ? ({ isolate: false } as const)
+  : ({} as const);
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },
@@ -45,7 +49,7 @@ export default defineConfig({
     ...(fsModuleCachePath === undefined || fsModuleCachePath === ""
       ? { fsModuleCache: false }
       : { fsModuleCachePath }),
-    maxWorkers: Math.min(availableParallelism(), 4),
+    maxWorkers: underFormal ? 1 : Math.min(availableParallelism(), 4),
     sequence: {
       sequencer: TimeSequencer,
     },
@@ -65,6 +69,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-realize",
+          isolate: false,
           include: ["packages/core/src/realize/**/*.test.ts", opsRealizeSuites],
           exclude: [
             "packages/core/src/realize/rust-realize*.test.ts",
@@ -94,6 +99,7 @@ export default defineConfig({
           include: ["packages/core/src/witness/**/*.test.ts"],
           exclude: [splitSuites],
           testTimeout: 30_000,
+          ...warmUnderFormal,
         },
       },
       {
@@ -112,12 +118,14 @@ export default defineConfig({
           hookTimeout: 30_000,
           maxConcurrency: 3,
           testTimeout: 30_000,
+          ...warmUnderFormal,
         },
       },
       {
         extends: true,
         test: {
           name: "integration-cli",
+          isolate: false,
           include: ["packages/{cli,ops}/src/**/*.test.ts"],
           exclude: [
             ...cliVerifierSuites,
@@ -138,6 +146,7 @@ export default defineConfig({
           hookTimeout: 30_000,
           maxConcurrency: 3,
           testTimeout: 30_000,
+          ...warmUnderFormal,
         },
       },
       {
@@ -146,6 +155,7 @@ export default defineConfig({
           name: "web",
           include: ["apps/web/src/**/*.test.ts"],
           testTimeout: 60_000,
+          ...warmUnderFormal,
         },
       },
       {
@@ -164,6 +174,7 @@ export default defineConfig({
           include: ["packages/core/src/verifier/kcheck-*-mutants.mbt.test.ts"],
           fileParallelism: false,
           testTimeout: 60_000,
+          ...warmUnderFormal,
         },
       },
     ],

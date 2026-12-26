@@ -46,43 +46,54 @@ it.live(
           const dir = project({ root, name: "hostile", files: { Main: MAIN } });
           for (const suffix of COMPANIONS)
             fs.rmSync(path.join(root, "deps", "moduleSystem", `Dep${suffix}`));
+          const deps = [
+            "axiomatic",
+            "opaque",
+            "vacuous",
+            "choosing",
+            "initializer",
+            "moduleSystem",
+            "stowaway",
+            "forged",
+          ] as const;
+          const runs = new Map(
+            yield* Effect.forEach(
+              deps,
+              (dep) =>
+                Effect.gen(function* () {
+                  const config = {
+                    leanPaths: [path.join(root, "deps", dep)],
+                    leanDeps: [{ root: "Dep" }],
+                  };
+                  const first = yield* audit({ dir, cache, config });
+                  const unpinned =
+                    Result.isFailure(first) &&
+                    /Unpinned external root/u.test(first.failure.message)
+                      ? digestIn(first.failure.message)
+                      : undefined;
+                  const final =
+                    unpinned === undefined
+                      ? first
+                      : yield* audit({
+                          dir,
+                          cache,
+                          config: {
+                            ...config,
+                            leanDeps: [{ root: "Dep", sha256: unpinned }],
+                          },
+                        });
+                  return [dep, final] as const;
+                }),
+              { concurrency: 4 }
+            )
+          );
           const verdict = yield* exhaustive({
-            axes: {
-              dep: [
-                "axiomatic",
-                "opaque",
-                "vacuous",
-                "choosing",
-                "initializer",
-                "moduleSystem",
-                "stowaway",
-                "forged",
-              ] as const,
-            },
+            axes: { dep: deps },
             prop: ({ dep }) =>
-              Effect.gen(function* () {
-                const config = {
-                  leanPaths: [path.join(root, "deps", dep)],
-                  leanDeps: [{ root: "Dep" }],
-                };
+              Effect.sync(() => {
                 const [code, message] = HOSTILE[dep];
-                const first = yield* audit({ dir, cache, config });
-                const unpinned =
-                  Result.isFailure(first) &&
-                  /Unpinned external root/u.test(first.failure.message)
-                    ? digestIn(first.failure.message)
-                    : undefined;
-                const final =
-                  unpinned === undefined
-                    ? first
-                    : yield* audit({
-                        dir,
-                        cache,
-                        config: {
-                          ...config,
-                          leanDeps: [{ root: "Dep", sha256: unpinned }],
-                        },
-                      });
+                const final = runs.get(dep);
+                assert.isDefined(final, dep);
                 refused({ result: final, code, message, label: dep });
               }),
           });

@@ -35,48 +35,89 @@ it.live(
       deps: [],
       run: (root, cache) =>
         Effect.gen(function* () {
+          const brokenList = ["Graph", "Main"] as const;
+          const [shapeEntries, brokenEntries] = yield* Effect.all(
+            [
+              Effect.forEach(
+                SHAPES,
+                (shape) =>
+                  Effect.gen(function* () {
+                    const leaves = Arr.map(
+                      LEAVES,
+                      (m, i) =>
+                        [
+                          m,
+                          importing(
+                            IMPORTS[shape](i),
+                            `theorem ${m}.ok (n : Nat) : n + ${String(i)} = ${String(i)} + n := Nat.add_comm n ${String(i)}`
+                          ),
+                        ] as const
+                    );
+                    const dir = project({
+                      root,
+                      name: shape,
+                      files: {
+                        ...Rec.fromEntries(leaves),
+                        Graph: importing(
+                          ROOTS[shape],
+                          "theorem Graph.ok : 1 = 1 := rfl"
+                        ),
+                        Main: importing(
+                          ["Graph"],
+                          "theorem Main.ok : 1 = 1 := rfl"
+                        ),
+                      },
+                    });
+                    const builds: Array<string> = [];
+                    const replays: Array<string> = [];
+                    const result = yield* audit({
+                      dir,
+                      cache,
+                      memoryMaxMiB: GRAPH_CAP_MIB,
+                      beforeSpawn: (args) => {
+                        const last = args[args.length - 1] ?? "";
+                        if (args.includes("build")) builds.push(last);
+                        if (args.includes("replay")) replays.push(last);
+                      },
+                    });
+                    return [shape, { builds, replays, result }] as const;
+                  }),
+                { concurrency: 2 }
+              ),
+              Effect.forEach(
+                brokenList,
+                (broken) => {
+                  const proof = (m: string) => (m === broken ? "id" : "rfl");
+                  return Effect.map(
+                    audit({
+                      dir: project({
+                        root,
+                        name: `broken-${broken}`,
+                        files: {
+                          "Graph.M0": "theorem Graph.M0.ok : 1 = 1 := rfl\n",
+                          Graph: `import Graph.M0\ntheorem Graph.ok : 1 = 1 := ${proof("Graph")}\n`,
+                          Main: `import Graph\ntheorem Main.ok : 1 = 1 := ${proof("Main")}\n`,
+                        },
+                      }),
+                      cache,
+                    }),
+                    (result) => [broken, result] as const
+                  );
+                },
+                { concurrency: 2 }
+              ),
+            ],
+            { concurrency: 2 }
+          );
+          const shapeMap = new Map(shapeEntries);
+          const brokenMap = new Map(brokenEntries);
           const verdict = yield* exhaustive({
             axes: { shape: SHAPES },
             prop: ({ shape }) =>
               Effect.gen(function* () {
-                const leaves = Arr.map(
-                  LEAVES,
-                  (m, i) =>
-                    [
-                      m,
-                      importing(
-                        IMPORTS[shape](i),
-                        `theorem ${m}.ok (n : Nat) : n + ${String(i)} = ${String(i)} + n := Nat.add_comm n ${String(i)}`
-                      ),
-                    ] as const
-                );
-                const dir = project({
-                  root,
-                  name: shape,
-                  files: {
-                    ...Rec.fromEntries(leaves),
-                    Graph: importing(
-                      ROOTS[shape],
-                      "theorem Graph.ok : 1 = 1 := rfl"
-                    ),
-                    Main: importing(
-                      ["Graph"],
-                      "theorem Main.ok : 1 = 1 := rfl"
-                    ),
-                  },
-                });
-                const builds: Array<string> = [];
-                const replays: Array<string> = [];
-                const result = yield* audit({
-                  dir,
-                  cache,
-                  memoryMaxMiB: GRAPH_CAP_MIB,
-                  beforeSpawn: (args) => {
-                    const last = args[args.length - 1] ?? "";
-                    if (args.includes("build")) builds.push(last);
-                    if (args.includes("replay")) replays.push(last);
-                  },
-                });
+                const entry = shapeMap.get(shape);
+                if (entry === undefined) return yield* Effect.die(shape);
+                const { builds, replays, result } = entry;
                 const receipt = yield* accepted({ result, label: shape });
                 assert.deepStrictEqual(
                   builds,
@@ -97,23 +138,13 @@ it.live(
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
           const blamed = yield* exhaustive({
-            axes: { broken: ["Graph", "Main"] as const },
+            axes: { broken: brokenList },
             prop: ({ broken }) =>
-              Effect.gen(function* () {
-                const proof = (m: string) => (m === broken ? "id" : "rfl");
+              Effect.sync(() => {
+                const result = brokenMap.get(broken);
+                assert.isDefined(result, broken);
                 refused({
-                  result: yield* audit({
-                    dir: project({
-                      root,
-                      name: `broken-${broken}`,
-                      files: {
-                        "Graph.M0": "theorem Graph.M0.ok : 1 = 1 := rfl\n",
-                        Graph: `import Graph.M0\ntheorem Graph.ok : 1 = 1 := ${proof("Graph")}\n`,
-                        Main: `import Graph\ntheorem Main.ok : 1 = 1 := ${proof("Main")}\n`,
-                      },
-                    }),
-                    cache,
-                  }),
+                  result,
                   code: "process-failed",
                   message:
                     broken === "Graph"
@@ -136,41 +167,57 @@ it.live(
       deps: ["forgedParent", "forged"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const verdict = yield* exhaustive({
-            axes: { dep: ["forgedParent", "forged"] as const },
-            prop: ({ dep }) =>
-              Effect.gen(function* () {
-                const parent = dep === "forgedParent";
-                const dir = project({
-                  root,
-                  name: `use-${dep}`,
-                  files: {
-                    Main: importing(
-                      parent ? ["Dep", "Dep.Child"] : ["Dep"],
-                      "theorem Main.ok : 1 = 1 := rfl"
-                    ),
-                  },
-                });
-                const attempt = (pin: Omit<V.LeanDependency, "root">) =>
-                  audit({
-                    dir,
-                    cache,
-                    config: {
-                      leanPaths: [path.join(root, "deps", dep)],
-                      leanDeps: [{ root: "Dep", ...pin }],
+          const depList = ["forgedParent", "forged"] as const;
+          const outcomes = new Map(
+            yield* Effect.forEach(
+              depList,
+              (dep) =>
+                Effect.gen(function* () {
+                  const parent = dep === "forgedParent";
+                  const dir = project({
+                    root,
+                    name: `use-${dep}`,
+                    files: {
+                      Main: importing(
+                        parent ? ["Dep", "Dep.Child"] : ["Dep"],
+                        "theorem Main.ok : 1 = 1 := rfl"
+                      ),
                     },
                   });
-                const message = refused({
-                  result: yield* attempt({}),
-                  code: "unaudited-import",
-                  message: /Unpinned external root/,
-                  label: dep,
-                });
-                const pin = /sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "";
-                refused({
-                  result: yield* attempt({
+                  const attempt = (pin: Omit<V.LeanDependency, "root">) =>
+                    audit({
+                      dir,
+                      cache,
+                      config: {
+                        leanPaths: [path.join(root, "deps", dep)],
+                        leanDeps: [{ root: "Dep", ...pin }],
+                      },
+                    });
+                  const first = yield* attempt({});
+                  const message = refused({
+                    result: first,
+                    code: "unaudited-import",
+                    message: /Unpinned external root/,
+                    label: dep,
+                  });
+                  const pin = /sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "";
+                  const second = yield* attempt({
                     sha256: C.Sha256Digest.make(pin),
-                  }),
+                  });
+                  return [dep, second] as const;
+                }),
+              { concurrency: 2 }
+            )
+          );
+          const verdict = yield* exhaustive({
+            axes: { dep: depList },
+            prop: ({ dep }) =>
+              Effect.sync(() => {
+                const parent = dep === "forgedParent";
+                const second = outcomes.get(dep);
+                assert.isDefined(second, dep);
+                refused({
+                  result: second,
                   code: "process-failed",
                   message: parent
                     ? /kernel replay failed/

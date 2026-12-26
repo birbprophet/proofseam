@@ -31,8 +31,7 @@ const BVARS: &str = "{\"bvar\":0,\"ie\":0}\n{\"bvar\":0,\"ie\":1}\n";
 const PARTIAL: &str = r#"1|{"app":{"arg":0|{"app":{"arg":0,"fn":0"#;
 const INFO: &str = "default|default|default|default|default|default|default|default|default|default|implicit|strictImplicit|instImplicit|inst|";
 
-fn tree(limits: Limits) -> StreamState<Tree> {
-    let store = Tree::new(limits);
+fn state<S: Store>(store: S, limits: Limits) -> StreamState<S> {
     StreamState::new(
         store,
         AxiomPolicy::strict(),
@@ -41,15 +40,13 @@ fn tree(limits: Limits) -> StreamState<Tree> {
         false,
     )
 }
-
+fn tree(limits: Limits) -> StreamState<Tree> {
+    state(Tree::new(limits), limits)
+}
 fn shared(limits: Limits) -> StreamState<Shared> {
-    let store = Shared::new(limits, limits.max_nodes, Switches::ALL, Pool::ALONE);
-    StreamState::new(
-        store,
-        AxiomPolicy::strict(),
+    state(
+        Shared::new(limits, limits.max_nodes, Switches::ALL, Pool::ALONE),
         limits,
-        limits.max_nodes,
-        false,
     )
 }
 
@@ -687,39 +684,43 @@ fn line_limit_is_the_same_for_every_buffer_shape() {
     let close = r#"]},"ie":0}"#;
     let fixed = open.len().saturating_add(close.len());
     let near = MAX_LINE_BYTES.saturating_sub(16);
-    for length in [near, MAX_LINE_BYTES]
-        .into_iter()
-        .chain((1..=2).map(|over| MAX_LINE_BYTES.saturating_add(over)))
-    {
-        let room = length.saturating_sub(fixed);
-        let first = if room.is_multiple_of(2) { "10" } else { "0" };
-        let rest = room.saturating_sub(first.len()).wrapping_shr(1);
-        let line = format!("{open}{first}{}{close}", ",0".repeat(rest));
-        assert_eq!(line.len(), length);
-        let stream = format!("{head}{line}\n");
-        let fresh = || tree(Limits::DEFAULT);
-        let (mut whole, mut chunked, mut direct) = (fresh(), fresh(), fresh());
-        let contiguous = read_stream(&mut stream.as_bytes(), &mut whole);
-        let mut buffered = BufReader::with_capacity(1 << 16, stream.as_bytes());
-        assert_eq!(contiguous, read_stream(&mut buffered, &mut chunked));
-        assert_eq!(whole.store.export_len(), chunked.store.export_len());
-        let mut parted = fresh();
-        let read = read_blocks(stream.as_bytes(), &mut parted, 2, 1 << 16);
-        assert_eq!(contiguous, read);
-        assert_eq!(whole.store.export_len(), parted.store.export_len());
-        assert_eq!(read_stream(&mut head.as_bytes(), &mut direct), Ok(()));
-        let framed = format!("{line}\n{:9}", "");
-        let read = direct.read_record(framed.as_bytes()).map(<[u8]>::len);
-        let fits = length <= MAX_LINE_BYTES;
-        assert_eq!(read, fits.then_some(9), "{length}");
-        let refusal = CheckError::parse(13, "line length limit exceeded");
-        let expected = if length <= MAX_LINE_BYTES {
-            Ok(())
-        } else {
-            Err(refusal)
-        };
-        assert_eq!(contiguous, expected, "{length}");
-    }
+    std::thread::scope(|s| {
+        for length in [near, MAX_LINE_BYTES, MAX_LINE_BYTES + 1, MAX_LINE_BYTES + 2] {
+            let head = &head;
+            s.spawn(move || {
+                let room = length.saturating_sub(fixed);
+                let first = if room.is_multiple_of(2) { "10" } else { "0" };
+                let rest = room.saturating_sub(first.len()).wrapping_shr(1);
+                let line = format!("{open}{first}{}{close}", ",0".repeat(rest));
+                assert_eq!(line.len(), length);
+                let stream = format!("{head}{line}\n");
+                let fresh = || tree(Limits::DEFAULT);
+                let (mut whole, mut chunked, mut direct, mut parted) =
+                    (fresh(), fresh(), fresh(), fresh());
+                let contiguous = read_stream(&mut stream.as_bytes(), &mut whole);
+                let mut buffered = BufReader::with_capacity(1 << 16, stream.as_bytes());
+                assert_eq!(contiguous, read_stream(&mut buffered, &mut chunked));
+                assert_eq!(
+                    contiguous,
+                    read_blocks(stream.as_bytes(), &mut parted, 2, 1 << 16)
+                );
+                assert_eq!(whole.store.export_len(), chunked.store.export_len());
+                assert_eq!(whole.store.export_len(), parted.store.export_len());
+                assert_eq!(read_stream(&mut head.as_bytes(), &mut direct), Ok(()));
+                let framed = format!("{line}\n{:9}", "");
+                let fits = length <= MAX_LINE_BYTES;
+                assert_eq!(
+                    direct.read_record(framed.as_bytes()).map(<[u8]>::len),
+                    fits.then_some(9),
+                    "{length}"
+                );
+                let expected = fits
+                    .then_some(())
+                    .ok_or_else(|| CheckError::parse(13, "line length limit exceeded"));
+                assert_eq!(contiguous, expected, "{length}");
+            });
+        }
+    });
 }
 
 #[test]

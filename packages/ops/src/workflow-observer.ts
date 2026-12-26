@@ -289,13 +289,32 @@ const lockedBy = (id: string): Locked | undefined => {
   return kind === "script" ? lockedScript(scope) : undefined;
 };
 
+const memoParse = <T>(parse: (input: string) => T): ((input: string) => T) => {
+  const cache = new Map<string, T>();
+  return (input: string) => {
+    const hit = cache.get(input);
+    if (hit !== undefined) return hit;
+    const value = parse(input);
+    if (cache.size >= 8) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(input, value);
+    return value;
+  };
+};
+
+const cachedWorkflowYaml = memoParse(C.parseWorkflowYaml);
+const cachedStrictJson = memoParse(C.parseStrictJson);
+const cachedViteTasks = memoParse(parseViteTasks);
+
 const parseSources = (
   raw: Readonly<Record<SourceKind, string>>
 ): Result.Result<Sources, string> => {
-  const workflow = C.parseWorkflowYaml(raw.workflow);
-  const checks = C.parseStrictJson(raw.checks);
-  const scripts = C.parseStrictJson(raw.scripts);
-  const tasks = parseViteTasks(raw.tasks);
+  const workflow = cachedWorkflowYaml(raw.workflow);
+  const checks = cachedStrictJson(raw.checks);
+  const scripts = cachedStrictJson(raw.scripts);
+  const tasks = cachedViteTasks(raw.tasks);
   if (Result.isFailure(tasks)) return Result.fail(tasks.failure);
   if (Result.isFailure(workflow)) return Result.fail(workflow.failure.message);
   if (Result.isFailure(checks)) return Result.fail(checks.failure.message);

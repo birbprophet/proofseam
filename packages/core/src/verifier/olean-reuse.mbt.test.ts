@@ -91,8 +91,10 @@ it.live(
         Effect.gen(function* () {
           const { dir, honest, probe } = reuse({ root, cache });
           const evil = path.join(root, "deps", "swapped", "Dep", "Base.olean");
-          const pin = yield* probe(honest);
-          const wrong = yield* probe(path.join(root, "deps", "swapped"));
+          const [pin, wrong] = yield* Effect.all(
+            [probe(honest), probe(path.join(root, "deps", "swapped"))],
+            { concurrency: 2 }
+          );
           assert.notStrictEqual(pin, wrong);
           const receipt = yield* accepted({
             result: yield* audit({
@@ -123,58 +125,75 @@ it.live(
             [2, 2200]
           );
           assert.isTrue(C.receiptDischargesAll(receipt));
+          const pairs = Arr.flatMap(KEPT_PINS, (pinned) =>
+            Arr.map(KEPT_SWAPS, (swap) => [pinned, swap] as const)
+          );
+          const runs = new Map(
+            yield* Effect.forEach(
+              pairs,
+              ([pinned, swap]) =>
+                Effect.gen(function* () {
+                  const label = `${pinned} ${swap}`;
+                  const ext = path.join(root, "deps", `${pinned}-${swap}`);
+                  let swaps = 0;
+                  const rootPin = {
+                    none: {},
+                    spec: {},
+                    root: { sha256: pin },
+                    both: { sha256: pin },
+                    wrongSpec: { sha256: pin },
+                    wrongRoot: { sha256: wrong },
+                  }[pinned];
+                  const deps = [{ root: "Dep", ...rootPin }];
+                  const attempt = auditOnce({
+                    dir,
+                    cache,
+                    config:
+                      swap === "host"
+                        ? { oleanDir: ext, reuseOleans: true, leanDeps: deps }
+                        : { leanPaths: [ext], leanDeps: deps },
+                    ...(pinned === "spec" || pinned === "both"
+                      ? { specHash: C.Sha256Digest.make(receipt.specHash) }
+                      : {}),
+                    ...(pinned === "wrongSpec" ? { specHash: wrong } : {}),
+                    beforeSpawn: (args) => {
+                      if (swap === "none" || !args.includes("build")) return;
+                      swaps += 1;
+                      const at = args.indexOf("LEAN_PATH");
+                      const staged = Str.split(path.delimiter)(
+                        args[at + 1] ?? ""
+                      )[1];
+                      assert.include(staged, "ps-dep-");
+                      swapFile(
+                        evil,
+                        path.join(
+                          swap === "host" ? ext : (staged ?? ""),
+                          "Dep",
+                          "Base.olean"
+                        )
+                      );
+                    },
+                  });
+                  const result = yield* settled(
+                    Effect.suspend(() => {
+                      swaps = 0;
+                      fs.cpSync(honest, ext, { recursive: true });
+                      return attempt;
+                    })
+                  );
+                  return [label, { result, swaps }] as const;
+                }),
+              { concurrency: 4 }
+            )
+          );
           const verdict = yield* exhaustive({
             axes: { pinned: KEPT_PINS, swap: KEPT_SWAPS },
             prop: ({ pinned, swap }) =>
               Effect.gen(function* () {
                 const label = `${pinned} ${swap}`;
-                const ext = path.join(root, "deps", `${pinned}-${swap}`);
-                let swaps = 0;
-                const rootPin = {
-                  none: {},
-                  spec: {},
-                  root: { sha256: pin },
-                  both: { sha256: pin },
-                  wrongSpec: { sha256: pin },
-                  wrongRoot: { sha256: wrong },
-                }[pinned];
-                const deps = [{ root: "Dep", ...rootPin }];
-                const attempt = auditOnce({
-                  dir,
-                  cache,
-                  config:
-                    swap === "host"
-                      ? { oleanDir: ext, reuseOleans: true, leanDeps: deps }
-                      : { leanPaths: [ext], leanDeps: deps },
-                  ...(pinned === "spec" || pinned === "both"
-                    ? { specHash: C.Sha256Digest.make(receipt.specHash) }
-                    : {}),
-                  ...(pinned === "wrongSpec" ? { specHash: wrong } : {}),
-                  beforeSpawn: (args) => {
-                    if (swap === "none" || !args.includes("build")) return;
-                    swaps += 1;
-                    const at = args.indexOf("LEAN_PATH");
-                    const staged = Str.split(path.delimiter)(
-                      args[at + 1] ?? ""
-                    )[1];
-                    assert.include(staged, "ps-dep-");
-                    swapFile(
-                      evil,
-                      path.join(
-                        swap === "host" ? ext : (staged ?? ""),
-                        "Dep",
-                        "Base.olean"
-                      )
-                    );
-                  },
-                });
-                const result = yield* settled(
-                  Effect.suspend(() => {
-                    swaps = 0;
-                    fs.cpSync(honest, ext, { recursive: true });
-                    return attempt;
-                  })
-                );
+                const entry = runs.get(label);
+                assert.isDefined(entry, label);
+                const { result, swaps } = entry;
                 if (pinned !== "root" && pinned !== "both") {
                   const [code, message] = REFUSALS[pinned];
                   refused({ result, code, message, label });
@@ -211,33 +230,46 @@ it.live(
       run: (root, cache) =>
         Effect.gen(function* () {
           const { dir, probe } = reuse({ root, cache });
+          const libraries = ["honest", "swapped"] as const;
+          const reports = new Map(
+            yield* Effect.forEach(
+              libraries,
+              (library) =>
+                Effect.gen(function* () {
+                  const from = path.join(root, "deps", library);
+                  const pin = yield* probe(from);
+                  const audited = yield* settled(
+                    Effect.flatMap(V.VerifierBackend, (backend) =>
+                      backend.auditModule({
+                        moduleName: "Main",
+                        specHash: "unpinned",
+                        sourcePath: "Main.lean",
+                      })
+                    ).pipe(
+                      Effect.provide(
+                        V.makeLean4VerifierLayer({
+                          projectDir: dir,
+                          workspaceDir: dir,
+                          driverCache: cache,
+                          leanPaths: [from],
+                          leanDeps: [{ root: "Dep", sha256: pin }],
+                        }).pipe(Layer.provide(LeanServices.layer))
+                      ),
+                      Effect.result
+                    )
+                  );
+                  return [library, yield* Effect.fromResult(audited)] as const;
+                }),
+              { concurrency: 2 }
+            )
+          );
           const verdict = yield* exhaustive({
-            axes: { library: ["honest", "swapped"] as const },
+            axes: { library: libraries },
             prop: ({ library }) =>
-              Effect.gen(function* () {
+              Effect.sync(() => {
                 const from = path.join(root, "deps", library);
-                const pin = yield* probe(from);
-                const audited = yield* settled(
-                  Effect.flatMap(V.VerifierBackend, (backend) =>
-                    backend.auditModule({
-                      moduleName: "Main",
-                      specHash: "unpinned",
-                      sourcePath: "Main.lean",
-                    })
-                  ).pipe(
-                    Effect.provide(
-                      V.makeLean4VerifierLayer({
-                        projectDir: dir,
-                        workspaceDir: dir,
-                        driverCache: cache,
-                        leanPaths: [from],
-                        leanDeps: [{ root: "Dep", sha256: pin }],
-                      }).pipe(Layer.provide(LeanServices.layer))
-                    ),
-                    Effect.result
-                  )
-                );
-                const report = yield* Effect.fromResult(audited);
+                const report = reports.get(library);
+                assert.isDefined(report, library);
                 assert.deepStrictEqual(
                   report.reusedOleans,
                   Arr.map(["Dep", "Dep.Base"], (moduleName) => ({

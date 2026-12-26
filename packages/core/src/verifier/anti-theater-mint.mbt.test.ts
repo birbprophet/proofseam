@@ -96,6 +96,7 @@ it.live(
               seed: 2,
               artifactPath: golden,
               samples: 20,
+              driverCache: DRIVER_CACHE,
               ...patch,
             }).pipe(
               Effect.provideService(

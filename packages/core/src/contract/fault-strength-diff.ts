@@ -1289,10 +1289,14 @@ const extractSuites = (
       for (const b of entry.breaks) {
         const bad = validateFaultEntry(suite, side, b);
         if (bad !== undefined) findings.push(bad);
+        let cached: FaultStrengthProfile | undefined;
         indexed.push({
           suite,
           fault: b,
-          profile: classifyPlantedFaultStrength(b),
+          get profile() {
+            cached ??= classifyPlantedFaultStrength(b);
+            return cached;
+          },
         });
       }
       suites.set(suite, indexed);
@@ -1593,15 +1597,9 @@ const checkDuplicateTriples = (
   }
 };
 
-export const evaluateFaultStrengthDiff = (
-  raw: FaultStrengthDiffInput
+const evaluateDecodedFaultStrengthDiff = (
+  input: FaultStrengthDiffInput
 ): FaultStrengthDiffVerdict => {
-  const forbidden = hasForbiddenKeyDeep(raw);
-  if (forbidden !== undefined)
-    return refuse(`Disallowed prototype key in input: ${forbidden}`);
-  const decoded = S.decodeResult(FaultStrengthDiffInput)(raw, strict);
-  if (Result.isFailure(decoded)) return refuse(decoded.failure.message);
-  const input = decoded.success;
   const findings: Array<FaultStrengthFinding> = [];
 
   const baseSuites = extractSuites(input.baseSpecs, "base", findings);
@@ -1731,21 +1729,28 @@ export const evaluateFaultStrengthDiff = (
 
       const headUsed = new Set<number>();
       const baseMatched = new Set<number>();
+      const headByExact = new Map<string, Array<number>>();
+      for (let hi = 0; hi < headList.length; hi += 1) {
+        const h = headList[hi];
+        if (h === undefined) continue;
+        const hk = exactKey(h.fault);
+        const bucket = headByExact.get(hk);
+        if (bucket === undefined) headByExact.set(hk, [hi]);
+        else bucket.push(hi);
+      }
 
       for (let bi = 0; bi < baseList.length; bi += 1) {
         const b = baseList[bi];
         if (b === undefined) continue;
-        const bk = exactKey(b.fault);
-        for (let hi = 0; hi < headList.length; hi += 1) {
-          if (headUsed.has(hi)) continue;
-          const h = headList[hi];
-          if (h !== undefined && exactKey(h.fault) === bk) {
-            baseMatched.add(bi);
-            headUsed.add(hi);
-            break;
-          }
+        const bucket = headByExact.get(exactKey(b.fault));
+        const hi = bucket?.shift();
+        if (hi !== undefined) {
+          baseMatched.add(bi);
+          headUsed.add(hi);
         }
       }
+
+      if (baseMatched.size === baseList.length) continue;
 
       interface PairCandidate {
         readonly bi: number;
@@ -1931,6 +1936,24 @@ export const evaluateFaultStrengthDiff = (
   });
 };
 
+const decodeDiffInput = S.decodeResult(FaultStrengthDiffInput);
+const decodeUnknownDiffInput = S.decodeUnknownResult(FaultStrengthDiffInput);
+const decodeUnknownSpecsManifest = S.decodeUnknownResult(
+  FaultStrengthSpecsManifest
+);
+const decodeWaivers = S.decodeResult(S.Array(FaultStrengthWaiver));
+
+export const evaluateFaultStrengthDiff = (
+  raw: FaultStrengthDiffInput
+): FaultStrengthDiffVerdict => {
+  const forbidden = hasForbiddenKeyDeep(raw);
+  if (forbidden !== undefined)
+    return refuse(`Disallowed prototype key in input: ${forbidden}`);
+  const decoded = decodeDiffInput(raw, strict);
+  if (Result.isFailure(decoded)) return refuse(decoded.failure.message);
+  return evaluateDecodedFaultStrengthDiff(decoded.success);
+};
+
 export const decodeFaultStrengthSpecsJson = (
   raw: string
 ): Result.Result<FaultStrengthSpecsManifest, string> => {
@@ -1939,10 +1962,7 @@ export const decodeFaultStrengthSpecsJson = (
   const forbidden = hasForbiddenKeyDeep(parsed.success);
   if (forbidden !== undefined)
     return Result.fail(`Disallowed prototype key in specs JSON: ${forbidden}`);
-  const decoded = S.decodeUnknownResult(FaultStrengthSpecsManifest)(
-    parsed.success,
-    strict
-  );
+  const decoded = decodeUnknownSpecsManifest(parsed.success, strict);
   return Result.isFailure(decoded)
     ? Result.fail(`Invalid specs manifest JSON: ${decoded.failure.message}`)
     : Result.succeed(decoded.success);
@@ -1956,13 +1976,10 @@ export const evaluateFaultStrengthDiffJson = (
   const forbidden = hasForbiddenKeyDeep(parsed.success);
   if (forbidden !== undefined)
     return refuse(`Disallowed prototype key in input JSON: ${forbidden}`);
-  const decoded = S.decodeUnknownResult(FaultStrengthDiffInput)(
-    parsed.success,
-    strict
-  );
+  const decoded = decodeUnknownDiffInput(parsed.success, strict);
   return Result.isFailure(decoded)
     ? refuse(`Invalid fault-strength-diff input: ${decoded.failure.message}`)
-    : evaluateFaultStrengthDiff(decoded.success);
+    : evaluateDecodedFaultStrengthDiff(decoded.success);
 };
 
 export const evaluateFaultStrengthDiffSpecsJson = (input: {
@@ -1974,11 +1991,24 @@ export const evaluateFaultStrengthDiffSpecsJson = (input: {
   if (Result.isFailure(base)) return refuse(`baseSpecsJson: ${base.failure}`);
   const head = decodeFaultStrengthSpecsJson(input.headSpecsJson);
   if (Result.isFailure(head)) return refuse(`headSpecsJson: ${head.failure}`);
-  return evaluateFaultStrengthDiff({
+  if (input.waivers !== undefined) {
+    const forbidden = hasForbiddenKeyDeep(input.waivers);
+    if (forbidden !== undefined)
+      return refuse(`Disallowed prototype key in input: ${forbidden}`);
+    const decodedWaivers = decodeWaivers(input.waivers, strict);
+    if (Result.isFailure(decodedWaivers))
+      return refuse(decodedWaivers.failure.message);
+    return evaluateDecodedFaultStrengthDiff({
+      schemaVersion: FAULT_STRENGTH_DIFF_SCHEMA_VERSION,
+      baseSpecs: base.success,
+      headSpecs: head.success,
+      waivers: decodedWaivers.success,
+    });
+  }
+  return evaluateDecodedFaultStrengthDiff({
     schemaVersion: FAULT_STRENGTH_DIFF_SCHEMA_VERSION,
     baseSpecs: base.success,
     headSpecs: head.success,
-    ...(input.waivers === undefined ? {} : { waivers: input.waivers }),
   });
 };
 

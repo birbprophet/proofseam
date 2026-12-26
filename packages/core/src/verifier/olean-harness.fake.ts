@@ -24,7 +24,13 @@ export const LEAN = path.join(
   "lean"
 );
 
-const forger = (names: string, type: string, value: string) => `import Lean
+const forger = (
+  names: string,
+  type: string,
+  value: string
+) => `import Lean.Environment
+import Lean.Meta.Instances
+import Lean.Meta.Tactic.Simp.Attr
 open Lean
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
@@ -305,7 +311,7 @@ export const withFixture = <A, E, R>({
         (c) => Effect.sync(() => c.dispose())
       );
       yield* Effect.forEach(deps, (dep) => compile({ root, dep }), {
-        concurrency: 4,
+        concurrency: process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
         discard: true,
       });
       return yield* run(root, cache);

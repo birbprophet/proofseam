@@ -53,6 +53,7 @@ import {
   DRIVER_CACHES,
   execP,
   execRaw,
+  getSpawnerProbeCache,
   makeGetDrv,
   mkSbEnv,
   pickEnv,
@@ -512,21 +513,34 @@ const makeLeanAuditContext = (c: Lean4VerifierConfig) =>
     const [env, eh] = pickEnv(process.env);
     const sbSem = yield* Semaphore.make(1);
     const sbRef = yield* Ref.make<Effect.Success<SbRes> | undefined>(undefined);
+    const sharedDrv =
+      c.driverCache !== undefined
+        ? DRIVER_CACHES.get(c.driverCache)
+        : undefined;
+    const probeCache =
+      sharedDrv !== undefined && c.sandboxCommand === undefined
+        ? getSpawnerProbeCache({ cache: sharedDrv, spawner: s })
+        : undefined;
+    const sbKey = `${c.sandboxMode ?? "strict"}|${env.PATH ?? ""}`;
     const sb: SbRes = sbSem.withPermit(
       Effect.gen(function* () {
         const cached = yield* Ref.get(sbRef);
         if (cached !== undefined) return cached;
+        const sharedHit = probeCache?.sb.get(sbKey);
+        if (sharedHit !== undefined) {
+          yield* Ref.set(sbRef, sharedHit);
+          return sharedHit;
+        }
         const res = yield* resolveSb({ s, c, ep: env.PATH });
-        if (res[0] || c.sandboxMode === "off") yield* Ref.set(sbRef, res);
+        if (res[0] || c.sandboxMode === "off") {
+          yield* Ref.set(sbRef, res);
+          probeCache?.sb.set(sbKey, res);
+        }
         return res;
       })
     );
     const drvSem = yield* Semaphore.make(1);
     const drvScope = yield* Effect.scope;
-    const sharedDrv =
-      c.driverCache !== undefined
-        ? DRIVER_CACHES.get(c.driverCache)
-        : undefined;
     const policy = Result.try({
       try: () => resolveDepPolicy(c),
       catch: toErr(""),
@@ -539,8 +553,19 @@ const makeLeanAuditContext = (c: Lean4VerifierConfig) =>
     });
     const host = nodeProbeHost(process.env);
     const maxMiB = DEFAULT_MEMORY_MAX_MIB;
+    const memKey = `${host.platform}|${host.probeBin}|${host.env.XDG_RUNTIME_DIR ?? ""}|${host.env.DBUS_SESSION_BUS_ADDRESS ?? ""}`;
     const mem = yield* Effect.cached(
-      probeMemGuard({ run: spawnOk(s), host, maxMiB })
+      Effect.gen(function* () {
+        const hit = probeCache?.mem.get(memKey);
+        if (hit !== undefined) return { ...hit, maxMiB };
+        const probed = yield* probeMemGuard({
+          run: spawnOk(s),
+          host,
+          maxMiB,
+        });
+        probeCache?.mem.set(memKey, probed);
+        return probed;
+      })
     );
     const pd = P.resolve(c.projectDir);
     const ctx: RunCtx = [s, fs, pd, env, eh, sb, getDrv, mem, policy];

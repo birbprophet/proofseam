@@ -524,6 +524,7 @@ it.effect(
                 },
                 sc: {
                   closure: [...Arr.map(OLEANS, (o) => o.moduleName), "Main"],
+                  waves: [],
                   files: [],
                   specHash: sha("spec"),
                   stdRoot: false,

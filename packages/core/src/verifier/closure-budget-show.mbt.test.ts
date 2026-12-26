@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as V from "@proofseam/core/verifier";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
@@ -15,6 +16,9 @@ import {
   TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
+
+const THEOREMS = [2, 460] as const;
+const BUDGETS = ["default", "below", "exact"] as const;
 
 const inspect = (dir: string, cache: V.LeanDriverCache, maxTcbLoc?: number) =>
   V.inspectStatements({
@@ -38,10 +42,43 @@ it.live(
       deps: [],
       run: (root, cache) =>
         Effect.gen(function* () {
+          const dirs = new Map(
+            Arr.map(THEOREMS, (theorems) => [
+              theorems,
+              project({
+                root,
+                name: String(theorems),
+                files: { Main: source(theorems) },
+              }),
+            ])
+          );
+          const cases = Arr.flatMap(THEOREMS, (theorems) =>
+            Arr.map(BUDGETS, (budget) => ({ theorems, budget }))
+          );
+          const outcomes = new Map(
+            yield* Effect.forEach(
+              cases,
+              ({ theorems, budget }) => {
+                const label = `${String(theorems)} ${budget}`;
+                const loc = theorems * LINES;
+                const maxTcbLoc = {
+                  default: undefined,
+                  below: loc - 1,
+                  exact: loc,
+                }[budget];
+                const dir = dirs.get(theorems) ?? root;
+                return Effect.map(
+                  settled(inspect(dir, cache, maxTcbLoc)),
+                  (shown) => [label, shown] as const
+                );
+              },
+              { concurrency: 3 }
+            )
+          );
           const verdict = yield* exhaustive({
             axes: {
-              theorems: [2, 460],
-              budget: ["default", "below", "exact"] as const,
+              theorems: THEOREMS,
+              budget: BUDGETS,
             },
             prop: ({ theorems, budget }) =>
               Effect.gen(function* () {
@@ -53,12 +90,9 @@ it.live(
                   exact: loc,
                 }[budget];
                 const limit = maxTcbLoc ?? 2200;
-                const dir = project({
-                  root,
-                  name: String(theorems),
-                  files: { Main: source(theorems) },
-                });
-                const shown = yield* settled(inspect(dir, cache, maxTcbLoc));
+                const dir = dirs.get(theorems) ?? root;
+                const shown = outcomes.get(label);
+                if (shown === undefined) return yield* Effect.die(label);
                 assert.strictEqual(
                   Result.isSuccess(shown),
                   loc <= limit,

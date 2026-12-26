@@ -177,11 +177,14 @@ const followsReference = Effect.scoped(
     );
     fs.writeFileSync(path.join(root, "Hidden.lean"), HIDDEN);
     fs.writeFileSync(path.join(root, "Probe.lean"), PROBE);
-    yield* Effect.forEach(
-      ["Driver", "Hidden"],
-      (name) => lean(["-o", `${name}.olean`, `${name}.lean`]),
-      { concurrency: 2, discard: true }
-    );
+    yield* LeanServices.buildFixture({
+      lean: LEAN,
+      cwd: root,
+      steps: [
+        ["-Dlinter.all=false", "-o", "Driver.olean", "Driver.lean"],
+        ["-o", "Hidden.olean", "Hidden.lean"],
+      ],
+    });
     const { stdout } = yield* lean(["Probe.lean"]);
     assert.sameMembers(Str.split("\n")(Str.trim(stdout)), [
       "hidden: [inValue]",
@@ -202,7 +205,6 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        yield* followsReference;
         const gen = (t: Tape) => ({
           kind: t.pick(KINDS) ?? "theorem",
           picks: Arr.makeBy(t.int(0, 2), () => t.int(0, 1 << 20)),
@@ -248,7 +250,17 @@ it.live(
           Effect.sync(() => V.makeLeanDriverCache()),
           (c) => Effect.sync(() => c.dispose())
         );
-        const full = yield* audit(dir, cache, AXIOMS);
+        const [, full, partial] = yield* Effect.all(
+          [
+            followsReference,
+            audit(dir, cache, AXIOMS),
+            audit(dir, cache, Arr.drop(AXIOMS, 1)),
+          ],
+          {
+            concurrency:
+              process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3,
+          }
+        );
         const report = yield* Effect.fromResult(full);
         const judge = (node: Node, i: number) => {
           assert.deepStrictEqual(nodes[i], node);
@@ -279,7 +291,6 @@ it.live(
             Effect.sync(() => judge(nodeOf(value, run), fixed.length + run)),
         });
         for (const [i, node] of fixed.entries()) judge(node, i);
-        const partial = yield* audit(dir, cache, Arr.drop(AXIOMS, 1));
         assert.isTrue(Result.isFailure(partial));
         if (Result.isFailure(partial))
           assert.strictEqual(partial.failure.code, "unexpected-axiom");

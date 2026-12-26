@@ -105,17 +105,32 @@ it.live(
       run: (root, cache) =>
         Effect.gen(function* () {
           const { attempt } = attempting({ root, cache });
-          const mismatched = yield* exhaustive({
-            axes: { dep: ["modular", "metaprogram"] as const },
-            prop: ({ dep }) =>
-              Effect.gen(function* () {
+          const mismatchDeps = ["modular", "metaprogram"] as const;
+          const mismatchRuns = new Map(
+            yield* Effect.forEach(
+              mismatchDeps,
+              (dep) => {
                 const dir = path.join(root, "deps", dep);
                 for (const suffix of COMPANIONS)
                   if (dep === "modular")
                     fs.rmSync(path.join(dir, `Dep${suffix}`));
                   else fs.writeFileSync(path.join(dir, `Dep${suffix}`), "");
+                return Effect.map(
+                  attempt(dep, { meta: true }),
+                  (result) => [dep, result] as const
+                );
+              },
+              { concurrency: 2 }
+            )
+          );
+          const mismatched = yield* exhaustive({
+            axes: { dep: mismatchDeps },
+            prop: ({ dep }) =>
+              Effect.sync(() => {
+                const result = mismatchRuns.get(dep);
+                assert.isDefined(result, dep);
                 refused({
-                  result: yield* attempt(dep, { meta: true }),
+                  result,
                   code: "olean-extension",
                   message: /companion files do not match the module header/,
                   label: dep,
@@ -209,11 +224,22 @@ it.live(
                   });
                   assert.deepStrictEqual(spawned, [], dep);
                   const sha256 = pinIn(message);
-                  const meta = yield* attempt(dep, { sha256, meta: true });
-                  const plain = yield* attempt(dep, { sha256 });
+                  const [meta, plain] = yield* Effect.all(
+                    [
+                      attempt(dep, { sha256, meta: true }),
+                      attempt(dep, { sha256 }),
+                    ],
+                    {
+                      concurrency:
+                        process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 2,
+                    }
+                  );
                   return [dep, { sha256, meta, plain }] as const;
                 }),
-              { concurrency: 3 }
+              {
+                concurrency:
+                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3,
+              }
             )
           );
           const verdict = yield* exhaustive({

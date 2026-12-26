@@ -11,7 +11,12 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
+import { scanClosure } from "./lean-audit.ts";
+
 const NO_LEAN = "/nonexistent/lake";
+
+const removeDir = (dir: string) =>
+  Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 it.live(
   "refuses supplied external dependency options that no module imports",
@@ -116,8 +121,87 @@ it.live(
             JSON.stringify(emissions)
           );
         }),
+      removeDir
+    ),
+  60_000
+);
+
+it.live(
+  "schedules every parsed import in an earlier compile wave",
+  () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() =>
+        fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "assay-waves-")))
+      ),
       (dir) =>
-        Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
+        Effect.gen(function* () {
+          const spellings = [
+            (m: string) => `import ${m}\n`,
+            (m: string) => `import /- dependency -/ ${m}\n`,
+            (m: string) => `import /- a /- nested -/ b -/${m}\n`,
+            (m: string) => `import -- import Absent\n  ${m}\n`,
+            (m: string) => `import\n\n${m}\n`,
+            (m: string) => `public import ${m}\n`,
+            (m: string) => `import all /- whole -/ ${m}\n`,
+            (m: string) => `/- lead -/import ${m} `,
+          ] as const;
+          const nameOf = (i: number) => (i === 0 ? "Main" : `Dep${String(i)}`);
+          const used = new Set<number>();
+          const verdict = yield* checkTape({
+            seed: 0x185b_0011,
+            runs: 200,
+            gen: (t) => {
+              const size = t.int(2, 7);
+              return Arr.makeBy(size, (i) =>
+                Arr.flatMap(Arr.range(i + 1, size), (j) =>
+                  j < size &&
+                  (j === i + 1 ? t.int(0, 3) > 0 : t.int(0, 2) === 0)
+                    ? [{ to: j, spelling: t.int(0, spellings.length - 1) }]
+                    : []
+                )
+              );
+            },
+            prop: (graph) =>
+              Effect.sync(() => {
+                Arr.forEach(graph, (edges, i) => {
+                  const header = Arr.map(edges, ({ to, spelling }) => {
+                    used.add(spelling);
+                    return spellings[spelling]?.(nameOf(to)) ?? "";
+                  });
+                  fs.writeFileSync(
+                    path.join(dir, `${nameOf(i)}.lean`),
+                    `${Arr.join(header, "")}\n/- import ${nameOf(i)} -/\n`
+                  );
+                });
+                const { closure, waves } = scanClosure({
+                  c: { workspaceDir: dir },
+                  dir,
+                  req: {
+                    moduleName: "Main",
+                    specHash: "unpinned",
+                    sourcePath: "Main.lean",
+                  },
+                });
+                const depthOf = (i: number): number =>
+                  Arr.reduce(graph[i] ?? [], 0, (deepest, { to }) =>
+                    Math.max(deepest, depthOf(to) + 1)
+                  );
+                const reached = new Set<number>();
+                const reach = (i: number): void => {
+                  reached.add(i);
+                  for (const { to } of graph[i] ?? []) reach(to);
+                };
+                reach(0);
+                assert.sameMembers(Arr.flatten(waves), [...closure]);
+                assert.sameMembers([...closure], Arr.map([...reached], nameOf));
+                for (const i of reached)
+                  assert.include(waves[depthOf(i)] ?? [], nameOf(i));
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.strictEqual(used.size, spellings.length);
+        }),
+      removeDir
     ),
   60_000
 );

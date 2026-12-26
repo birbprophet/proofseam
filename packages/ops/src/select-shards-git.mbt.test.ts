@@ -1,7 +1,8 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { promisify } from "node:util";
 
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
@@ -12,6 +13,7 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
 
+const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
   encoding: "utf8",
@@ -51,16 +53,7 @@ const decodeMatrix = S.decodeUnknownSync(
   )
 );
 
-const withTempRoot = <A>(fn: (root: string) => A): A => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "select-imports-mbt-"));
-  try {
-    return fn(root);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-};
-
-it.effect(
+it.live(
   "selects suites from committed helper edits in full and blobless sparse clones",
   () =>
     Effect.gen(function* () {
@@ -150,8 +143,17 @@ it.effect(
       const verdict = yield* exhaustive({
         axes: { blobless: [false, true] },
         prop: ({ blobless }) =>
-          Effect.sync(() => {
-            withTempRoot((root) => {
+          Effect.scoped(
+            Effect.gen(function* () {
+              const root = yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                  fs.mkdtempSync(path.join(os.tmpdir(), "select-imports-mbt-"))
+                ),
+                (dir) =>
+                  Effect.sync(() =>
+                    fs.rmSync(dir, { recursive: true, force: true })
+                  )
+              );
               const env = {
                 PATH: readPath,
                 HOME: root,
@@ -162,22 +164,24 @@ it.effect(
                 GIT_COMMITTER_NAME: "t",
                 GIT_COMMITTER_EMAIL: "t@example.com",
               };
-              const origin = path.join(root, "origin");
               const git = (
                 cwd: string,
                 ...args: ReadonlyArray<string>
-              ): string =>
-                Str.trim(
-                  execFileSync("git", [...args], {
-                    cwd,
-                    env,
-                    encoding: "utf8",
-                    stdio: ["ignore", "pipe", "pipe"],
-                  })
+              ): Effect.Effect<string> =>
+                Effect.map(
+                  Effect.promise(() =>
+                    execFileAsync("git", [...args], {
+                      cwd,
+                      env,
+                      encoding: "utf8",
+                    })
+                  ),
+                  ({ stdout }) => Str.trim(stdout)
                 );
+              const origin = path.join(root, "origin");
               fs.mkdirSync(origin);
-              git(origin, "init", "-q", "-b", "main");
-              git(origin, "config", "uploadpack.allowFilter", "true");
+              yield* git(origin, "init", "-q", "-b", "main");
+              yield* git(origin, "config", "uploadpack.allowFilter", "true");
               for (const [file, source] of R.toEntries(sources)) {
                 fs.mkdirSync(path.join(origin, path.dirname(file)), {
                   recursive: true,
@@ -188,96 +192,106 @@ it.effect(
                 "actual.js",
                 path.join(origin, `${WITNESS}/linked.js`)
               );
-              git(origin, "add", "-A");
-              git(origin, "commit", "-q", "-m", "base");
-              const base = git(origin, "rev-parse", "HEAD");
+              yield* git(origin, "add", "-A");
+              yield* git(origin, "commit", "-q", "-m", "base");
               const select = (input: {
                 readonly cwd: string;
                 readonly label: string;
                 readonly from: string;
-              }) => {
-                const { cwd, label, from } = input;
-                const result = spawnSync(process.execPath, [script], {
-                  cwd,
-                  env: {
-                    ...env,
-                    EVENT_NAME: "pull_request",
-                    BASE: from,
-                    GIT_NO_LAZY_FETCH: "1",
-                  },
-                  encoding: "utf8",
-                });
-                assert.strictEqual(
-                  result.status,
-                  0,
-                  `${label}: ${result.stderr}`
-                );
-                const matrix = /^matrix=(.*)$/mu.exec(result.stdout)?.[1] ?? "";
-                const formal = Arr.filter(
-                  decodeMatrix(matrix),
-                  (entry) => entry.formal
-                );
-                assert.isAtMost(formal.length, 1, label);
-                return {
-                  fallback: Str.includes("selecting every shard")(
-                    result.stderr
+              }) =>
+                Effect.map(
+                  Effect.promise(() =>
+                    execFileAsync(process.execPath, [script], {
+                      cwd: input.cwd,
+                      env: {
+                        ...env,
+                        EVENT_NAME: "pull_request",
+                        BASE: input.from,
+                        GIT_NO_LAZY_FETCH: "1",
+                      },
+                      encoding: "utf8",
+                    })
                   ),
-                  formal: Arr.map(formal, (entry) => ({
-                    scoped: entry.formal_scoped,
-                    slots: entry.formal_slots,
-                    total: entry.formal_total,
-                  }))[0],
-                };
-              };
-              for (const [
-                index,
-                [file, extra, formal, setup],
-              ] of cases.entries()) {
-                if (blobless && index !== 1 && index !== 5) continue;
-                git(origin, "reset", "-q", "--hard", base);
-                if (setup !== undefined) {
-                  fs.appendFileSync(
-                    path.join(origin, `${WITNESS}/aliased.ts`),
-                    `\n${setup}\n`
-                  );
-                  git(origin, "commit", "-q", "-a", "-m", "setup");
-                }
-                const from = git(origin, "rev-parse", "HEAD");
-                if (extra === undefined) fs.rmSync(path.join(origin, file));
-                else fs.appendFileSync(path.join(origin, file), `\n${extra}\n`);
-                git(origin, "commit", "-q", "-a", "-m", "edit");
-                const clone = path.join(root, `clone-${index}`);
-                if (blobless) {
-                  git(
-                    root,
-                    "clone",
-                    "-q",
-                    "--filter=blob:none",
-                    "--no-checkout",
-                    `file://${origin}`,
-                    clone
-                  );
-                  git(
-                    clone,
-                    "sparse-checkout",
-                    "set",
-                    "--no-cone",
-                    "specs.json",
-                    script
-                  );
-                  git(clone, "checkout", "-q", "main");
-                  assert.isFalse(
-                    fs.existsSync(path.join(clone, "tsconfig.json"))
-                  );
-                }
-                assert.deepStrictEqual(
-                  select({ cwd: blobless ? clone : origin, label: file, from }),
-                  { fallback: formal?.slots === "1 2 3", formal },
-                  file
+                  ({ stdout, stderr }) => {
+                    const matrix = /^matrix=(.*)$/mu.exec(stdout)?.[1] ?? "";
+                    const formal = Arr.filter(
+                      decodeMatrix(matrix),
+                      (entry) => entry.formal
+                    );
+                    assert.isAtMost(formal.length, 1, input.label);
+                    return {
+                      fallback: Str.includes("selecting every shard")(stderr),
+                      formal: Arr.map(formal, (entry) => ({
+                        scoped: entry.formal_scoped,
+                        slots: entry.formal_slots,
+                        total: entry.formal_total,
+                      }))[0],
+                    };
+                  }
                 );
-              }
-            });
-          }),
+              const selected = Arr.filter(
+                Arr.map(cases, (entry, index) => ({ entry, index })),
+                ({ index }) => !blobless || index === 1 || index === 5
+              );
+              yield* Effect.forEach(
+                selected,
+                ({ entry: [file, extra, formal, setup], index }) =>
+                  Effect.gen(function* () {
+                    const work = path.join(root, `work-${String(index)}`);
+                    fs.cpSync(origin, work, {
+                      recursive: true,
+                      verbatimSymlinks: true,
+                    });
+                    if (setup !== undefined) {
+                      fs.appendFileSync(
+                        path.join(work, `${WITNESS}/aliased.ts`),
+                        `\n${setup}\n`
+                      );
+                      yield* git(work, "commit", "-q", "-a", "-m", "setup");
+                    }
+                    const from = yield* git(work, "rev-parse", "HEAD");
+                    if (extra === undefined) fs.rmSync(path.join(work, file));
+                    else
+                      fs.appendFileSync(path.join(work, file), `\n${extra}\n`);
+                    yield* git(work, "commit", "-q", "-a", "-m", "edit");
+                    const clone = path.join(root, `clone-${String(index)}`);
+                    if (blobless) {
+                      yield* git(
+                        root,
+                        "clone",
+                        "-q",
+                        "--filter=blob:none",
+                        "--no-checkout",
+                        `file://${work}`,
+                        clone
+                      );
+                      yield* git(
+                        clone,
+                        "sparse-checkout",
+                        "set",
+                        "--no-cone",
+                        "specs.json",
+                        script
+                      );
+                      yield* git(clone, "checkout", "-q", "main");
+                      assert.isFalse(
+                        fs.existsSync(path.join(clone, "tsconfig.json"))
+                      );
+                    }
+                    assert.deepStrictEqual(
+                      yield* select({
+                        cwd: blobless ? clone : work,
+                        label: file,
+                        from,
+                      }),
+                      { fallback: formal?.slots === "1 2 3", formal },
+                      file
+                    );
+                  }),
+                { concurrency: 4, discard: true }
+              );
+            })
+          ),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
