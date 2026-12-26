@@ -103,6 +103,7 @@ const testsHead = (sources: Sources): boolean => {
   const { workflow } = sources;
   const triggers = recordAt(workflow, "on");
   const branches = recordAt(triggers, "push")["branches"];
+  const schedules = recordsAt(triggers, "schedule");
   const jobs = jobsOf(sources);
   return (
     Rec.has(triggers, "pull_request") &&
@@ -110,6 +111,11 @@ const testsHead = (sources: Sources): boolean => {
     Rec.size(recordAt(triggers, "push")) === 1 &&
     Arr.isArray(branches) &&
     Arr.contains(branches, "main") &&
+    schedules.length > 0 &&
+    Arr.every(
+      schedules,
+      (entry) => typeof entry["cron"] === "string" && entry["cron"] !== ""
+    ) &&
     !Rec.has(workflow, "defaults") &&
     Arr.every(Rec.keys(recordAt(workflow, "env")), (key) =>
       /^[A-Z]+(?:_[A-Z]+)*_VERSION$/u.test(key)
@@ -127,20 +133,11 @@ const testsHead = (sources: Sources): boolean => {
 
 const ORDERED_STEPS = [
   [
-    "static",
+    "rust",
     "Start installing pinned Rust toolchain",
     "Finish installing pinned Rust toolchain and tools",
   ],
-  [
-    "static",
-    "Finish installing pinned Rust toolchain and tools",
-    "Start lint, guard, and packages checks",
-  ],
-  [
-    "static",
-    "Start lint, guard, and packages checks",
-    "Finish lint, guard, and packages checks",
-  ],
+  ["rust", "Finish installing pinned Rust toolchain and tools", "Check Rust"],
   [
     "shards",
     "Start installing pinned Lean and minimal Rust toolchains",

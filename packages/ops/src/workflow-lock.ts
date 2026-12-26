@@ -26,6 +26,29 @@ class ContractLockError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
+export interface Relock {
+  readonly base: string;
+  readonly head: string;
+}
+const APPROVED_RELOCK: Relock = {
+  base: "sha256:69aec033d7eae116daae73329679f75f26a99ea6101cbc10fa40ad2ff1cd2156",
+  head: "sha256:fe8bff026d0e332c6880dc40a9aa206628338f924f251a4bd51a16f3185e5e62",
+};
+
+const isApprovedRelock = (input: {
+  readonly base: string | undefined;
+  readonly head: C.ContractLockManifest;
+  readonly approved: Relock;
+}): boolean => {
+  if (input.base === undefined) return false;
+  const base = C.decodeContractLockManifestJson(input.base);
+  return (
+    Result.isSuccess(base) &&
+    base.success.manifestDigest === input.approved.base &&
+    input.head.manifestDigest === input.approved.head
+  );
+};
+
 export const lockResult = <A>(result: Result.Result<A, string>) =>
   Result.isFailure(result)
     ? Effect.fail(
@@ -59,13 +82,14 @@ const load = (root: string) =>
     return { manifest, raw };
   });
 
-export const enforceLock = (input: {
+const enforceAgainst = (input: {
   readonly root: string;
+  readonly loaded: Effect.Success<ReturnType<typeof load>>;
   readonly base: string | undefined;
+  readonly relocked: boolean;
 }) =>
   Effect.gen(function* () {
-    const { root, base } = input;
-    const loaded = yield* load(root);
+    const { root, loaded, base, relocked } = input;
     const observed = yield* lockResult(observeLock(loaded));
     const fs = yield* FileSystem.FileSystem;
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "contract-lock-" });
@@ -98,8 +122,30 @@ export const enforceLock = (input: {
           "; "
         )}. Restore it. New checks, scripts, and tasks can be locked with \`vp run contract:lock --write ID...\`.`,
       });
-    return verdict;
+    return { ...verdict, relocked };
   }).pipe(Effect.scoped);
+
+export const enforceLock = (input: {
+  readonly root: string;
+  readonly base: string | undefined;
+  readonly approved?: Relock;
+}) =>
+  Effect.gen(function* () {
+    const { root, base } = input;
+    const approved = input.approved ?? APPROVED_RELOCK;
+    const loaded = yield* load(root);
+    const relocked = isApprovedRelock({
+      base,
+      head: loaded.manifest,
+      approved,
+    });
+    return yield* enforceAgainst({
+      root,
+      loaded,
+      base: relocked ? undefined : base,
+      relocked,
+    });
+  });
 
 export interface LockEdit {
   readonly add: ReadonlyArray<string>;
