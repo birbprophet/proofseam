@@ -15,19 +15,30 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
+import { parseDogfoodArgs } from "./dogfood-self.ts";
 import {
   ALL_SHARDS,
+  CORE_SHARD_COUNT,
+  DOGFOOD_SHARD_COUNT,
   FORMAL_SHARD_TARGET_SECONDS,
   type FormalSuite,
   type SelectPlan,
+  allLeanModules,
+  buildReverseImports,
   buildSelectOutput,
+  coreMbtFiles,
+  diffSpecsJson,
   formalSuiteSeconds,
   isUnsafePath,
+  leanReverseClosure,
   loadFormalSuites,
   loadSpecsTriggers,
+  packCoreShards,
+  packDogfoodShards,
   packFormalShards,
   parseFormalSuites,
   parseSpecsTriggers,
+  readProductionModules,
   selectPlan,
   selectShards,
 } from "./select-shards.ts";
@@ -182,14 +193,6 @@ const EXTRACTED_SUITES = {
     breaks: 2,
   },
 };
-const UNROUTED_PATHS: ReadonlyArray<string> = [
-  ".github/contract-lock.json",
-  "packages/core/src/bun-runtime.ts",
-  "packages/core/src/exhaustive.fake.ts",
-  "packages/ops/src/driver-catch-guard/scan.ts",
-  "packages/ops/src/kcheck-self-check.ts",
-  "scripts/unknown.ts",
-];
 
 const withTempRoot = <A>(fn: (root: string) => A): A => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "select-shards-mbt-"));
@@ -237,6 +240,7 @@ const FAIL_CLOSED_PATHS = [
   ".github/contract-lock.json",
   "packages/core/src/index.ts",
   "packages/core/src/mem.ts",
+  "packages/core/src/contract/index.ts",
   ".semguard/rules/core-domain-boundaries.dl",
   "packages/core/src/contract/receipt.ts",
   "packages/core/src/bun-runtime.ts",
@@ -409,23 +413,44 @@ const IDLE = { formal: false, lean: false, core_mbt: false, dogfood: false };
 const assertHostedChecks = (
   out: ReturnType<typeof buildSelectOutput>,
   ids: ReadonlyArray<string>,
-  label: string
+  label: string,
+  dogfoodModules?: ReadonlyArray<string>
 ): void => {
   const lean = Arr.contains(ids, "lean");
   const coreMbt = Arr.contains(ids, "core-mbt");
+  const dogfoodEntries =
+    dogfoodModules === undefined
+      ? [
+          {
+            ...IDLE,
+            id: "dogfood-1" as const,
+            dogfood: true,
+            dogfood_extras: true,
+          },
+        ]
+      : Arr.map(
+          dogfoodModules.length > 0 ? [Arr.join(dogfoodModules, ",")] : [],
+          (joined) => ({
+            ...IDLE,
+            id: "dogfood-1" as const,
+            dogfood: true,
+            dogfood_modules: joined,
+            dogfood_extras: false,
+          })
+        );
   assert.deepStrictEqual(
     Arr.filter(out.matrix, (entry) => !entry.formal),
     [
       ...(lean ? [{ ...IDLE, id: "lean" as const, lean: true }] : []),
       ...(coreMbt
         ? [
-            ...Arr.map([1, 2, 3, 4, 5], (index) => ({
+            ...Arr.makeBy(CORE_SHARD_COUNT, (idx) => ({
               ...IDLE,
-              id: `core-${index}` as const,
+              id: `core-${idx + 1}` as const,
               core_mbt: true,
-              core_shard: `${index}/5`,
+              core_shard: `${idx + 1}/${CORE_SHARD_COUNT}`,
             })),
-            { ...IDLE, id: "dogfood" as const, dogfood: true },
+            ...dogfoodEntries,
           ]
         : []),
     ],
@@ -649,7 +674,7 @@ it.effect(
         const plan = selectPlan({ files: [trig], triggers });
         assert.deepStrictEqual([...plan.ids], res, trig);
         const out = outputOf(plan, [trig]);
-        assertHostedChecks(out, plan.ids, trig);
+        assertHostedChecks(out, plan.ids, trig, plan.dogfoodModules);
         if (plan.fullFormal) assertFullFormalShards(out, trig);
         else assertScopedFormalShards(out, [trig], trig);
       }
@@ -722,10 +747,17 @@ it.effect(
         assert.strictEqual(found.length, 1, name);
         return found[0] ?? "";
       };
-      assert.strictEqual(
-        step("Dogfood"),
-        "name: Dogfood\n        if: matrix.shard.dogfood == true\n        run: vp run dogfood"
+      const dogfoodStep = step("Dogfood");
+      assert.include(dogfoodStep, "if: matrix.shard.dogfood == true");
+      assert.include(
+        dogfoodStep,
+        "DOGFOOD_MODULES: ${{ matrix.shard.dogfood_modules }}"
       );
+      assert.include(
+        dogfoodStep,
+        "DOGFOOD_EXTRAS: ${{ matrix.shard.dogfood_extras }}"
+      );
+      assert.include(dogfoodStep, 'vp run dogfood "${args[@]}"');
       assert.include(step("Check Lean"), "if: matrix.shard.lean == true");
       for (const command of [
         "vp run lean:check\n",
@@ -736,9 +768,14 @@ it.effect(
       const coreStep = step("Check core MBT");
       assert.include(coreStep, "if: matrix.shard.core_mbt == true");
       assert.include(coreStep, "CORE_SHARD: ${{ matrix.shard.core_shard }}");
+      assert.include(coreStep, "CORE_FILES: ${{ matrix.shard.core_files }}");
       assert.include(
         coreStep,
-        'run: vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" '
+        'vp test run --project integration-witness --project integration-verifier --maxWorkers=3 --reporter=default --reporter=github-actions "${files[@]}"'
+      );
+      assert.include(
+        coreStep,
+        'vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=3 --reporter=default --reporter=github-actions'
       );
       assert.include(
         step("Check formal models"),
@@ -751,6 +788,7 @@ it.effect(
         "FORMAL_SCOPED: ${{ matrix.shard.formal_scoped }}",
         "FORMAL_SLOTS: ${{ matrix.shard.formal_slots }}",
         "FORMAL_TOTAL: ${{ matrix.shard.formal_total }}",
+        "FORMAL_TARGETS: ${{ matrix.shard.formal_targets }}",
       ])
         assert.include(formalStep, line);
       const body = Str.replaceAll(
@@ -762,6 +800,7 @@ it.effect(
         readonly scoped: string;
         readonly base: string;
         readonly failing: string;
+        readonly targets?: string;
       }) =>
         withTempRoot((root) => {
           const calls = path.join(root, "calls");
@@ -788,6 +827,7 @@ it.effect(
               FORMAL_SCOPED: input.scoped,
               FORMAL_SLOTS: input.slots,
               FORMAL_TOTAL: "9",
+              FORMAL_TARGETS: input.targets ?? "",
             },
           });
           return {
@@ -832,6 +872,17 @@ it.effect(
         "Passed",
         JSON.stringify(stepVerdict)
       );
+      const targeted = runFormalStep({
+        slots: "1",
+        scoped: "true",
+        base: "",
+        failing: "",
+        targets: "packages/core/src/contract/solana-tx-envelope.mbt.test.ts",
+      });
+      assert.isTrue(targeted.ok);
+      assert.deepStrictEqual(targeted.calls, [
+        "exec formal --changed packages/core/src/contract/solana-tx-envelope.mbt.test.ts --shard 1/9",
+      ]);
       const actions = Arr.fromIterable(
         Str.matchAll(wf, /^\s*(?:- )?uses: (\S+)$/gmu)
       );
@@ -839,44 +890,6 @@ it.effect(
       for (const [, action] of actions)
         assert.match(action ?? "", /^[\w./-]+@[0-9a-f]{40}$/u);
       assert.notMatch(wf, /:\s*write(?:-all)?\b/u);
-
-      const fallback =
-        /case "\$lower" in\n([\s\S]*?\))\n\s*use_full=1\n\s*;;\n\s*esac/u.exec(
-          wf
-        );
-      assert.isNotNull(fallback);
-      const fallbackVerdict = (files: ReadonlyArray<string>) =>
-        Str.split("\n")(
-          Str.trim(
-            execFileSync(
-              "bash",
-              [
-                "-c",
-                `for file in "$@"; do\nlower="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"\ncase "$lower" in\n${fallback[1] ?? ""}\necho full\n;;\n*) echo scoped ;;\nesac\ndone`,
-                "bash",
-                ...files,
-              ],
-              { encoding: "utf8" }
-            )
-          )
-        );
-      const fullFiles = Arr.filter(
-        [
-          ...FAIL_CLOSED_PATHS,
-          ...BAD_GLOB_PATHS,
-          ...FULL_FORMAL_FILES,
-          ...workflowFiles,
-        ],
-        (file) => !Arr.contains(UNROUTED_PATHS, file)
-      );
-      assert.deepStrictEqual(
-        fallbackVerdict(fullFiles),
-        Arr.map(fullFiles, () => "full")
-      );
-      assert.deepStrictEqual(
-        fallbackVerdict(SCOPED_FORMAL_FILES),
-        Arr.map(SCOPED_FORMAL_FILES, () => "scoped")
-      );
     }),
   TEST_TIMEOUT_MS
 );
@@ -1075,7 +1088,7 @@ it.effect(
       assertFullFormalShards(mixedOut, "mixed");
       assert.strictEqual(
         mixedOut.matrix.length,
-        packFormalShards(SUITES).length + 6,
+        packFormalShards(SUITES).length + CORE_SHARD_COUNT + 1,
         "mixed"
       );
       assertHostedChecks(mixedOut, mixedPlan.ids, "mixed");
@@ -1130,7 +1143,7 @@ it.effect(
             );
             if (full) assertFullFormalShards(out, triggerFile);
             else assertScopedFormalShards(out, files, triggerFile);
-            assertHostedChecks(out, ids, triggerFile);
+            assertHostedChecks(out, ids, triggerFile, plan.dogfoodModules);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -1389,5 +1402,330 @@ it.effect(
         JSON.stringify(omissionVerdict)
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  TEST_TIMEOUT_MS
+);
+
+it.effect(
+  "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input",
+  () =>
+    Effect.gen(function* () {
+      const baseSpecs = JSON.stringify({
+        critical: ["packages/core/src/index.ts"],
+        specs: { "formal/a.spock": { covers: ["docs/a.md"] } },
+        mbt: {
+          "packages/core/src/a.mbt.test.ts": {
+            covers: ["packages/core/src/a.ts"],
+            breaks: [
+              { file: "packages/core/src/a.ts", find: "1", replace: "2" },
+            ],
+          },
+          "packages/core/src/b.mbt.test.ts": {
+            covers: ["packages/core/src/b.ts"],
+            breaks: [
+              { file: "packages/core/src/b.ts", find: "x", replace: "y" },
+            ],
+          },
+        },
+      });
+      const addedBreak = JSON.stringify({
+        critical: ["packages/core/src/index.ts"],
+        specs: { "formal/a.spock": { covers: ["docs/a.md"] } },
+        mbt: {
+          "packages/core/src/a.mbt.test.ts": {
+            covers: ["packages/core/src/a.ts"],
+            breaks: [
+              {
+                file: "packages/core/src/a.ts",
+                find: "1",
+                replace: "2",
+                killedBy: "a",
+              },
+              { file: "packages/core/src/a.ts", find: "3", replace: "4" },
+            ],
+          },
+          "packages/core/src/b.mbt.test.ts": {
+            covers: ["packages/core/src/b.ts"],
+            breaks: [
+              { file: "packages/core/src/b.ts", find: "x", replace: "y" },
+            ],
+          },
+        },
+      });
+      assert.deepStrictEqual(
+        diffSpecsJson({ baseRaw: baseSpecs, headRaw: addedBreak }),
+        { affectedSuites: ["packages/core/src/a.mbt.test.ts"] }
+      );
+      const addedSuite = JSON.stringify({
+        critical: ["packages/core/src/index.ts"],
+        specs: { "formal/a.spock": { covers: ["docs/a.md"] } },
+        mbt: {
+          "packages/core/src/a.mbt.test.ts": {
+            covers: ["packages/core/src/a.ts"],
+            breaks: [
+              { file: "packages/core/src/a.ts", find: "1", replace: "2" },
+            ],
+          },
+          "packages/core/src/b.mbt.test.ts": {
+            covers: ["packages/core/src/b.ts"],
+            breaks: [
+              { file: "packages/core/src/b.ts", find: "x", replace: "y" },
+            ],
+          },
+          "packages/core/src/c.mbt.test.ts": {
+            covers: ["packages/core/src/c.ts"],
+          },
+        },
+      });
+      assert.deepStrictEqual(
+        diffSpecsJson({ baseRaw: baseSpecs, headRaw: addedSuite }),
+        { affectedSuites: ["packages/core/src/c.mbt.test.ts"] }
+      );
+      const unsafeSpecs = [
+        baseSpecs,
+        "{",
+        JSON.stringify({ critical: ["other.ts"], specs: {}, mbt: {} }),
+        addedBreak.replace(
+          '{"file":"packages/core/src/b.ts","find":"x","replace":"y"}',
+          ""
+        ),
+        JSON.stringify({
+          critical: ["packages/core/src/index.ts"],
+          specs: { "formal/a.spock": { covers: ["docs/b.md"] } },
+          mbt: {
+            "packages/core/src/a.mbt.test.ts": {
+              covers: ["packages/core/src/a.ts"],
+              breaks: [
+                { file: "packages/core/src/a.ts", find: "1", replace: "2" },
+              ],
+            },
+            "packages/core/src/b.mbt.test.ts": {
+              covers: ["packages/core/src/b.ts"],
+              breaks: [
+                { file: "packages/core/src/b.ts", find: "x", replace: "y" },
+              ],
+            },
+          },
+        }),
+        JSON.stringify({
+          critical: ["packages/core/src/index.ts"],
+          specs: { "formal/a.spock": { covers: ["docs/a.md"] } },
+          mbt: {
+            "packages/core/src/a.mbt.test.ts": {
+              covers: ["packages/core/src/a.ts"],
+              breaks: [
+                { file: "packages/core/src/a.ts", find: "1", replace: "2" },
+              ],
+            },
+          },
+        }),
+      ];
+      const badSpecsVerdict = yield* exhaustive({
+        axes: { bad: unsafeSpecs },
+        prop: ({ bad }) =>
+          Effect.sync(() => {
+            assert.isUndefined(
+              diffSpecsJson({ baseRaw: baseSpecs, headRaw: bad }),
+              bad
+            );
+          }),
+      });
+      assert.strictEqual(
+        badSpecsVerdict._tag,
+        "Passed",
+        JSON.stringify(badSpecsVerdict)
+      );
+
+      const walk = (dir: string): Array<string> =>
+        Arr.flatMap(
+          fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true }),
+          (entry) => {
+            const rel = `${dir}/${entry.name}`;
+            if (entry.isDirectory())
+              return entry.name === "node_modules" || entry.name === "dist"
+                ? []
+                : walk(rel);
+            return [rel];
+          }
+        );
+      const files = new Set<string>([
+        "tsconfig.json",
+        "specs.json",
+        ...Arr.flatMap(
+          [
+            "packages/core/src",
+            "packages/cli/src",
+            "packages/ops/src",
+            "lean/proofseam",
+          ],
+          walk
+        ),
+      ]);
+      const tree = {
+        files,
+        symlinks: new Set<string>(),
+        read: (file: string) =>
+          fs.readFileSync(path.join(REPO_ROOT, file), "utf8"),
+      };
+      const pkgSources = Arr.filter(
+        [...files],
+        (file) =>
+          /\.[cm]?[jt]sx?$/u.test(file) &&
+          /^packages\/(?:core|cli|ops)\/src\//u.test(file) &&
+          !Str.startsWith("packages/ops/src/fixtures/")(file)
+      ).map((file) => [file, tree.read(file)] as const);
+      const dependents = buildReverseImports({
+        tree,
+        modules: readProductionModules(pkgSources),
+      });
+      const coreCandidates = coreMbtFiles(tree);
+      const leanModules = allLeanModules(tree);
+      const triggers = loadSpecsTriggers(path.join(REPO_ROOT, "specs.json"));
+      const ctx = { tree, dependents, coreCandidates, leanModules };
+
+      const fullCore = packCoreShards({
+        files: coreCandidates,
+        maxShards: CORE_SHARD_COUNT,
+      });
+      assert.strictEqual(fullCore.length, CORE_SHARD_COUNT);
+      assert.deepStrictEqual(
+        Arr.sort(
+          Arr.flatMap(fullCore, (s) => [...s.files]),
+          Order.String
+        ),
+        [...coreCandidates]
+      );
+      const coreTimes = Arr.map(fullCore, (s) => s.seconds);
+      const maxTime = Arr.reduce(coreTimes, 0, (a, b) => (b > a ? b : a));
+      const minTime = Arr.reduce(coreTimes, maxTime, (a, b) => (b < a ? b : a));
+      assert.isAtMost(maxTime - minTime, 15);
+
+      const fullDog = packDogfoodShards({
+        modules: leanModules,
+        maxShards: DOGFOOD_SHARD_COUNT,
+      });
+      assert.strictEqual(fullDog.length, DOGFOOD_SHARD_COUNT);
+      assert.strictEqual(Arr.filter(fullDog, (s) => s.extras).length, 1);
+      assert.deepStrictEqual(
+        Arr.sort(
+          Arr.flatMap(fullDog, (s) => [...s.modules]),
+          Order.String
+        ),
+        [...leanModules]
+      );
+
+      assert.deepStrictEqual(
+        leanReverseClosure({
+          tree,
+          changedLean: ["lean/proofseam/anchor.lean"],
+        }),
+        ["proofseam.anchor"]
+      );
+      assert.isUndefined(
+        leanReverseClosure({
+          tree,
+          changedLean: ["lean/proofseam.lean"],
+        })
+      );
+      assert.isUndefined(
+        leanReverseClosure({
+          tree,
+          changedLean: ["lean/proofseam/nonexistent.lean"],
+        })
+      );
+
+      const specsPlan = selectPlan({
+        files: ["specs.json"],
+        triggers,
+        context: {
+          ...ctx,
+          specsAffected: [
+            "packages/core/src/contract/solana-tx-envelope.mbt.test.ts",
+          ],
+        },
+      });
+      assert.deepStrictEqual([...specsPlan.ids], ["formal"]);
+      assert.isFalse(specsPlan.fullFormal);
+      assert.deepStrictEqual(specsPlan.formalTargets, [
+        "packages/core/src/contract/solana-tx-envelope.mbt.test.ts",
+      ]);
+      const specsOut = buildSelectOutput({
+        ...specsPlan,
+        suites: SUITES,
+        changed: ["specs.json"],
+        coreCandidates,
+        leanModules,
+      });
+      assert.strictEqual(specsOut.matrix.length, 1);
+      assert.strictEqual(specsOut.matrix[0]?.formal_scoped, true);
+      assert.strictEqual(
+        specsOut.matrix[0]?.formal_targets,
+        "packages/core/src/contract/solana-tx-envelope.mbt.test.ts"
+      );
+
+      const contractIndexPlan = selectPlan({
+        files: ["packages/core/src/contract/index.ts"],
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual([...contractIndexPlan.ids], [...ALL_SHARDS]);
+      assert.isTrue(contractIndexPlan.fullFormal);
+
+      const narrowLeaf = selectPlan({
+        files: ["packages/core/src/contract/solana-tx-envelope.ts"],
+        triggers,
+        context: ctx,
+      });
+      assert.isFalse(narrowLeaf.fullFormal);
+      assert.notInclude(narrowLeaf.ids, "rust");
+      assert.notInclude(narrowLeaf.ids, "lean");
+
+      const opsTestPlan = selectPlan({
+        files: ["packages/ops/src/select-shards.mbt.test.ts"],
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual(opsTestPlan.coreFiles, []);
+      assert.deepStrictEqual(opsTestPlan.dogfoodModules, []);
+
+      assert.isTrue(
+        Result.isSuccess(
+          parseDogfoodArgs([
+            "--modules",
+            "proofseam.anchor,proofseam.merkle",
+            "--skip-extras",
+          ])
+        )
+      );
+      assert.isTrue(Result.isSuccess(parseDogfoodArgs([])));
+      assert.isTrue(
+        Result.isSuccess(parseDogfoodArgs(["--update-statements"]))
+      );
+      const badArgsVerdict = yield* exhaustive({
+        axes: {
+          badArgs: [
+            ["--bogus"],
+            ["--modules"],
+            ["--modules", ""],
+            ["--modules", "other.mod"],
+            ["--modules", "proofseam.anchor,proofseam.anchor"],
+            ["--modules", "proofseam.anchor", "--modules", "proofseam.merkle"],
+            ["--update-statements", "--skip-extras"],
+            ["--update-statements", "--modules", "proofseam.anchor"],
+          ],
+        },
+        prop: ({ badArgs }) =>
+          Effect.sync(() => {
+            assert.isTrue(
+              Result.isFailure(parseDogfoodArgs(badArgs)),
+              Arr.join(badArgs, " ")
+            );
+          }),
+      });
+      assert.strictEqual(
+        badArgsVerdict._tag,
+        "Passed",
+        JSON.stringify(badArgsVerdict)
+      );
+    }),
   TEST_TIMEOUT_MS
 );

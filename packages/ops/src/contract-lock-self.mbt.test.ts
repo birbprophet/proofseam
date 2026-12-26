@@ -46,7 +46,9 @@ const INVARIANTS = [
   "check:lint/check",
   "check:lint/knip",
   "check:lint/no-comments",
+  "job:packages",
   "job:ready",
+  "job:rust",
   "job:select",
   "job:shards",
   "job:static",
@@ -61,15 +63,15 @@ const INVARIANTS = [
   "script:web:build",
   "script:web:check",
   "script:web:test",
+  "step:packages/Check packages",
   "step:ready/Confirm all required checks passed",
+  "step:rust/Check Rust",
   "step:select/Select affected shards",
   "step:shards/Check Lean",
   "step:shards/Check core MBT",
   "step:shards/Check formal models",
   "step:shards/Dogfood",
-  "step:static/Check Rust",
-  "step:static/Finish lint, guard, and packages checks",
-  "step:static/Start lint, guard, and packages checks",
+  "step:static/Lint and guard",
   "task:kcheck:self-check",
   "task:lean:check",
   "task:rust:check",
@@ -107,7 +109,7 @@ const EDITS = {
     find: "      - name: Check Rust\n",
     replace:
       "      - name: Extra\n        run: vp run extra\n      - name: Check Rust\n",
-    breaks: ["job:static"],
+    breaks: ["job:rust"],
   },
   addedCheck: {
     file: "checks",
@@ -120,12 +122,12 @@ const EDITS = {
     find: "      - name: Cache Cargo and mold\n",
     replace:
       "      - name: Cache Cargo and mold\n        run: echo done\n      - name: Cache Cargo and mold\n",
-    breaks: ["job:static", "ready-unique-steps"],
+    breaks: ["job:rust", "ready-unique-steps"],
   },
   clearedDirectory: {
-    find: "      - name: Finish lint, guard, and packages checks\n",
+    find: "      - name: Lint and guard\n",
     replace:
-      '      - name: Clear\n        run: echo "STATIC_DIR=" >> "$GITHUB_ENV"\n      - name: Finish lint, guard, and packages checks\n',
+      '      - name: Clear\n        run: echo "EXTRA=" >> "$GITHUB_ENV"\n      - name: Lint and guard\n',
     breaks: ["job:static"],
   },
   unnamedStep: {
@@ -136,7 +138,7 @@ const EDITS = {
   otherAction: {
     find: "uses: actions/cache@",
     replace: "uses: other/cache@",
-    breaks: ["job:static"],
+    breaks: ["job:rust"],
   },
   addedTask: {
     file: "tasks",
@@ -210,8 +212,8 @@ const EDITS = {
     breaks: ["missing-required-job", "job:static", "ready-failure-propagation"],
   },
   droppedNeed: {
-    find: "needs: [select, static, shards]",
-    replace: "needs: [select, static]",
+    find: "needs: [select, static, packages, rust, shards]",
+    replace: "needs: [select, static, packages, rust]",
     breaks: ["ready-failure-propagation"],
   },
   conditionalReady: {
@@ -223,7 +225,7 @@ const EDITS = {
     find: "      - name: Check Rust\n",
     replace:
       "      - name: Extra\n        run: vp run extra\n        continue-on-error: true\n      - name: Check Rust\n",
-    breaks: ["ready-failure-propagation", "job:static"],
+    breaks: ["ready-failure-propagation", "job:rust"],
   },
   ignoredJob: {
     find: "    name: static\n",
@@ -257,6 +259,11 @@ const EDITS = {
   filteredTrigger: {
     find: "  pull_request: {}\n",
     replace: "  pull_request:\n    paths: [docs]\n",
+    breaks: ["ready-tests-head"],
+  },
+  droppedSchedule: {
+    find: '  schedule:\n    - cron: "0 5 * * *"\n',
+    replace: "",
     breaks: ["ready-tests-head"],
   },
   droppedPush: {
@@ -306,51 +313,45 @@ const EDITS = {
     breaks: ["ready-tests-head", "job:select"],
   },
   swallowed: {
-    find: "        run: vp run dogfood\n",
-    replace: "        run: vp run dogfood || true\n",
+    find: '          vp run dogfood "${args[@]}"\n',
+    replace: '          vp run dogfood "${args[@]}" || true\n',
     breaks: ["step:shards/Dogfood", "neutralized-gate-command"],
   },
   ignoredDogfood: {
-    find: "        run: vp run dogfood\n",
-    replace: "        run: vp run dogfood\n        shell: bash {0} || true\n",
+    find: '          vp run dogfood "${args[@]}"\n',
+    replace:
+      '          vp run dogfood "${args[@]}"\n        shell: bash {0} || true\n',
     breaks: ["step:shards/Dogfood", "unpinned-shell"],
   },
   droppedDogfood: {
-    find: "        run: vp run dogfood\n",
-    replace: "        run: vp run nothing\n",
+    find: '          vp run dogfood "${args[@]}"\n',
+    replace: '          vp run nothing "${args[@]}"\n',
     breaks: ["missing-required-gate", "step:shards/Dogfood"],
   },
   skippedDogfood: {
-    find: "if: matrix.shard.dogfood == true\n        run",
-    replace: "if: matrix.shard.dogfood == 'never'\n        run",
+    find: "if: matrix.shard.dogfood == true\n        env:",
+    replace: "if: matrix.shard.dogfood == 'never'\n        env:",
     breaks: ["step:shards/Dogfood"],
   },
   droppedGuard: {
-    find: "            vp exec toolchain guard\n",
+    find: "          vp exec toolchain guard\n",
     replace: "",
-    breaks: [
-      "missing-required-gate",
-      "step:static/Start lint, guard, and packages checks",
-    ],
+    breaks: ["missing-required-gate", "step:static/Lint and guard"],
   },
   earlyExit: {
-    find: "            vp exec toolchain lint\n",
-    replace:
-      '            touch "$dir/ok"\n            exit 0\n            vp exec toolchain lint\n',
-    breaks: [
-      "step:static/Start lint, guard, and packages checks",
-      "neutralized-gate-command",
-    ],
+    find: "          vp exec toolchain lint\n",
+    replace: "          exit 0\n          vp exec toolchain lint\n",
+    breaks: ["step:static/Lint and guard", "neutralized-gate-command"],
   },
   skippedPackages: {
-    find: "RUN_PACKAGES: ${{ needs.select.outputs.packages == 'true' }}",
-    replace: 'RUN_PACKAGES: "false"',
-    breaks: ["step:static/Start lint, guard, and packages checks"],
+    find: "if: needs.select.outputs.packages == 'true'",
+    replace: "if: needs.select.outputs.packages == 'never'",
+    breaks: ["job:packages"],
   },
   weakRust: {
     find: "          vp run rust:test\n",
     replace: "          vp run rust:test || true\n",
-    breaks: ["step:static/Check Rust", "neutralized-gate-command"],
+    breaks: ["step:rust/Check Rust", "neutralized-gate-command"],
   },
   weakFormal: {
     find: '              exit "$status"\n',
@@ -374,7 +375,7 @@ const EDITS = {
     find: "      - name: Check Rust\n",
     replace:
       "      - name: Check Rust\n        run: true\n      - name: Check Rust\n",
-    breaks: ["step:static/Check Rust", "job:static", "ready-unique-steps"],
+    breaks: ["step:rust/Check Rust", "job:rust", "ready-unique-steps"],
   },
   droppedCheck: {
     file: "checks",
@@ -686,14 +687,16 @@ it.effect(
                 : `      - name: Confirm extra\n        env:\n${READS[reads]}`;
             const confirm =
               "      - name: Confirm all required checks passed\n";
-            const needs = "needs: [select, static, shards]";
+            const needs = "needs: [select, static, packages, rust, shards]";
             const workflow = edit(
               confirm,
               `${step}${confirm}`
             )(
               edit(
                 needs,
-                needed ? "needs: [select, static, shards, extra]" : needs
+                needed
+                  ? "needs: [select, static, packages, rust, shards, extra]"
+                  : needs
               )(edit("  ready:\n", `${JOB}  ready:\n`)(REAL.workflow))
             );
             const raw = { ...REAL, workflow };
@@ -736,9 +739,8 @@ const jobSteps = (id: string) => {
   };
 };
 const PAIRS = [
-  ["static", "Start installing", "Finish installing"],
-  ["static", "Finish installing", "Start lint"],
-  ["static", "Start lint", "Finish lint"],
+  ["rust", "Start installing", "Finish installing"],
+  ["rust", "Finish installing", "Check Rust"],
   ["shards", "Start installing", "Finish installing"],
   ["shards", "Finish installing", "Prebuild Assay"],
   ["shards", "Prebuild Assay", "Dogfood"],
@@ -823,7 +825,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const moves = Arr.flatMap(
-        ["select", "static", "shards"] as const,
+        ["select", "static", "packages", "rust", "shards"] as const,
         (job) => {
           const count = jobSteps(job).steps.length;
           return Arr.flatMap(
@@ -957,22 +959,23 @@ it.effect(
         [...brokenBy(lock(unnamed("echo done"), relocked))],
         ["job:static"]
       );
-      const isFinish = Str.startsWith("name: Finish lint");
-      const isStart = Str.startsWith("name: Start lint");
+      const rustSteps = jobSteps("rust");
+      const isFinish = Str.startsWith("name: Finish installing");
+      const isStart = Str.startsWith("name: Start installing");
       const skipped = {
         ...REAL,
-        workflow: render(
-          Arr.flatMap(steps, (step) => {
+        workflow: rustSteps.render(
+          Arr.flatMap(rustSteps.steps, (step) => {
             if (isFinish(step)) return [];
             return isStart(step)
-              ? [...Arr.filter(steps, isFinish), step]
+              ? [...Arr.filter(rustSteps.steps, isFinish), step]
               : [step];
           })
         ),
       };
       assert.sameMembers(
         [...brokenBy(lock(skipped))],
-        ["job:static", "ready-step-order"]
+        ["job:rust", "ready-step-order"]
       );
     }),
   TIMEOUT
