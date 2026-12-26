@@ -21145,6 +21145,7 @@
       "covers": [
         "packages/core/src/contract/reconciliation-convergence-seam.ts"
       ],
+      "timeoutSeconds": 120,
       "breaks": [
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
@@ -21288,12 +21289,12 @@
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "if (refused !== undefined) return Result.fail(refused);",
           "replace": "",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
-          "find": "Exit.isFailure(exit) && fault === null",
-          "replace": "Exit.isFailure(exit) && false",
+          "find": "return exitOk\n    ? Result.succeed(",
+          "replace": "return true\n    ? Result.succeed(",
           "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
         },
         {
@@ -21421,6 +21422,90 @@
           "find": "Arr.cartesian(ages, scenario.states)",
           "replace": "Arr.cartesian(ages.slice(0, 1), scenario.states)",
           "killedBy": "reconciliation convergence seam refutes a blind interval at any age and accepts only an empty one"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "horizonMs: S.Int.check(S.isGreaterThanOrEqualTo(2))",
+          "replace": "horizonMs: Pos",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "cacheKey: cacheKeyOf(cache)",
+          "replace": "cacheKey: canonicalJson(cache)",
+          "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "const emptyKey = cacheKeyOf(empty.success);",
+          "replace": "const emptyKey = canonicalJson(empty.success);",
+          "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Object.is(v, -0) ? \"-0\" : String(v)",
+          "replace": "String(v)",
+          "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "? deliveredFault?.kind !== \"crash\"",
+          "replace": "? true",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": ": deliveredFault !== undefined &&\n      (deliveredFault.kind === \"crash\"",
+          "replace": ": fault !== null &&\n      (fault.kind === \"crash\"",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "? Cause.hasInterruptsOnly(exit.cause)",
+          "replace": "? true",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": ": isModeledAckLost(exit.cause, injectedAckLost)",
+          "replace": ": true",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Cause.isFailReason(reason) && reason.error === expected",
+          "replace": "Cause.isFailReason(reason)",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "a.traceKey === b.traceKey &&",
+          "replace": "true &&",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "isStable && isDelivered",
+          "replace": "isStable",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "samePrefix(first.success.trace, cleanTrace, fault.op)",
+          "replace": "true",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "samePrefix(first.success.trace, cleanTrace, fault.op)",
+          "replace": "samePrefix(first.success.trace, cleanTrace, fault.op - 1)",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (Result.isSuccess(broken)) {\n                    counts.faultsInjected += 1;",
+          "replace": "counts.faultsInjected += 1;\n                  if (Result.isSuccess(broken)) {",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
         }
       ]
     }

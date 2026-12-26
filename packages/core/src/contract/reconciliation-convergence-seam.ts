@@ -1,7 +1,9 @@
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Num from "effect/Number";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
@@ -34,7 +36,7 @@ export type ReconciliationState = typeof ReconciliationState.Type;
 export const ReconciliationScenario = St({
   schemaVersion: L(RECONCILIATION_CONVERGENCE_SCHEMA_VERSION),
   seamId: NE,
-  horizonMs: Pos,
+  horizonMs: S.Int.check(S.isGreaterThanOrEqualTo(2)),
   probeStepMs: Pos,
   nowMs: Nat,
   states: A(ReconciliationState).check(S.isMinLength(2), S.isMaxLength(4)),
@@ -201,6 +203,9 @@ interface Node {
 interface Ran {
   readonly world: World;
   readonly ops: number;
+  readonly trace: ReadonlyArray<string>;
+  readonly traceKey: string;
+  readonly faultDelivered: boolean;
 }
 
 interface Clean {
@@ -210,21 +215,67 @@ interface Clean {
   readonly isSound: boolean;
 }
 
-const recordKey = (r: ReconciliationRecord) => canonicalJson([r.key, r.state]);
+const isJsonArray = (v: S.Json): v is S.JsonArray => Arr.isArray(v);
+const encodeJsonString = S.encodeSync(S.fromJsonString(S.String));
+const SAFE_JSON_STRING = /^[ !#-[\]-\u{10ffff}]*$/u;
+const jsonString = (value: string): string =>
+  value.isWellFormed() && SAFE_JSON_STRING.test(value)
+    ? `"${value}"`
+    : encodeJsonString(value);
+const cacheKeyOf = (v: S.Json): string => {
+  if (v === null) return "null";
+  if (typeof v === "string") return jsonString(v);
+  if (typeof v === "number") return Object.is(v, -0) ? "-0" : String(v);
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (isJsonArray(v))
+    return `[${Arr.join(
+      Arr.map(v, (x) => cacheKeyOf(x)),
+      ","
+    )}]`;
+  return `{${Arr.join(
+    Arr.map(Rec.toEntries(v), ([k, x]) => `${jsonString(k)}:${cacheKeyOf(x)}`),
+    ","
+  )}}`;
+};
+const recordKey = (r: ReconciliationRecord) =>
+  `[${jsonString(r.key)},${jsonString(r.state)}]`;
 const recordsJson = (records: Records) =>
-  canonicalJson(Arr.map(records, (r) => [r.key, r.state]));
+  `[${Arr.join(Arr.map(records, recordKey), ",")}]`;
 const worldOf = (external: Records, cache: S.Json): World => ({
   external,
   cache,
   externalKey: recordsJson(external),
-  cacheKey: canonicalJson(cache),
+  cacheKey: cacheKeyOf(cache),
 });
 const sameRan = (a: Ran, b: Ran) =>
   a.ops === b.ops &&
+  a.faultDelivered === b.faultDelivered &&
+  a.traceKey === b.traceKey &&
   a.world.externalKey === b.world.externalKey &&
   a.world.cacheKey === b.world.cacheKey;
+const samePrefix = (
+  actual: ReadonlyArray<string>,
+  expected: ReadonlyArray<string>,
+  length: number
+): boolean =>
+  actual.length >= length &&
+  expected.length >= length &&
+  Arr.every(Arr.take(expected, length), (op, i) => actual[i] === op);
+const isModeledAckLost = (
+  cause: Cause.Cause<unknown>,
+  expected: ReconciliationAckLost | undefined
+): boolean =>
+  expected !== undefined &&
+  cause.reasons.length > 0 &&
+  Arr.every(
+    cause.reasons,
+    (reason) => Cause.isFailReason(reason) && reason.error === expected
+  );
 const statesAt = (records: Records, key: string) =>
-  canonicalJson(Arr.flatMap(records, (r) => (r.key === key ? [r.state] : [])));
+  `[${Arr.join(
+    Arr.flatMap(records, (r) => (r.key === key ? [jsonString(r.state)] : [])),
+    ","
+  )}]`;
 
 const applyWrite = (external: Records, write: ReconciliationWrite): Records => {
   const { key, state } = write;
@@ -254,7 +305,10 @@ const runTick = Effect.fnUntraced(function* <E, R>(input: {
   let { external, cache } = world;
   let ops = 0;
   let isDown = false;
+  let deliveredFault: ReconciliationFault | undefined;
+  let injectedAckLost: ReconciliationAckLost | undefined;
   let refused: Breach | undefined;
+  const trace: Array<string> = [];
   const refuse = (expected: string, actual: string) => {
     refused ??= breach("adapter-failure", "tick", expected, actual);
     isDown = true;
@@ -264,6 +318,7 @@ const runTick = Effect.fnUntraced(function* <E, R>(input: {
     <T>(
       name: string,
       decode: (value: T) => Result.Result<T, unknown>,
+      describe: (value: T) => string,
       apply: (value: T) => void
     ) =>
     (value: T): Effect.Effect<void, ReconciliationAckLost> =>
@@ -278,13 +333,18 @@ const runTick = Effect.fnUntraced(function* <E, R>(input: {
         const decoded = decode(value);
         if (Result.isFailure(decoded))
           return refuse(`a well-formed ${name}`, `a malformed ${name}`);
-        const kind = fault?.op === ops ? fault.kind : null;
+        trace.push(describe(decoded.success));
+        const active = fault?.op === ops ? fault : null;
+        const kind = active === null ? null : active.kind;
         if (kind !== "lost-request") apply(decoded.success);
-        if (kind === null) return Effect.void;
+        if (active === null) return Effect.void;
+        deliveredFault = active;
         isDown = kind === "crash";
-        return isDown
-          ? Effect.interrupt
-          : Effect.fail(ReconciliationAckLost.make({ op: ops }));
+        if (!isDown) {
+          injectedAckLost = ReconciliationAckLost.make({ op: ops });
+          return Effect.fail(injectedAckLost);
+        }
+        return Effect.interrupt;
       });
   const exit = yield* Effect.exit(
     Effect.suspend(() =>
@@ -295,22 +355,45 @@ const runTick = Effect.fnUntraced(function* <E, R>(input: {
           external,
           nowMs,
         }),
-        write: port("write", decodeWrite, (write) => {
-          external = applyWrite(external, write);
-        }),
-        save: port("cache", decodeCache, (saved) => {
-          cache = saved;
-        }),
+        write: port(
+          "write",
+          decodeWrite,
+          (write) =>
+            `write:${write._tag}:${jsonString(write.key)}:${write.state === null ? "null" : jsonString(write.state)}`,
+          (write) => {
+            external = applyWrite(external, write);
+          }
+        ),
+        save: port(
+          "cache",
+          decodeCache,
+          (saved) => `save:${cacheKeyOf(saved)}`,
+          (saved) => {
+            cache = saved;
+          }
+        ),
       })
     )
   );
   isDown = true;
   if (refused !== undefined) return Result.fail(refused);
-  return Exit.isFailure(exit) && fault === null
-    ? Result.fail(
+  const exitOk = Exit.isSuccess(exit)
+    ? deliveredFault?.kind !== "crash"
+    : deliveredFault !== undefined &&
+      (deliveredFault.kind === "crash"
+        ? Cause.hasInterruptsOnly(exit.cause)
+        : isModeledAckLost(exit.cause, injectedAckLost));
+  return exitOk
+    ? Result.succeed({
+        world: worldOf(external, cache),
+        ops,
+        trace,
+        traceKey: Arr.join(trace, "\n"),
+        faultDelivered: deliveredFault !== undefined,
+      })
+    : Result.fail(
         breach("adapter-failure", "tick", "a completed tick", "a failed tick")
-      )
-    : Result.succeed({ world: worldOf(external, cache), ops });
+      );
 });
 
 const pathTo = (node: Node): ReadonlyArray<ReconciliationWitnessStep> => {
@@ -323,11 +406,14 @@ const pathTo = (node: Node): ReadonlyArray<ReconciliationWitnessStep> => {
 const truthOf = (
   truth: Pick<Node, "items" | "held" | "returned">
 ): Pick<Node, "items" | "held" | "returned" | "itemsKey" | "truthKey"> => {
-  const itemsKey = canonicalJson(Arr.map(truth.items, (i) => i.state));
+  const itemsKey = `[${Arr.join(
+    Arr.map(truth.items, (i) => jsonString(i.state)),
+    ","
+  )}]`;
   return {
     ...truth,
     itemsKey,
-    truthKey: canonicalJson([itemsKey, truth.held, truth.returned]),
+    truthKey: cacheKeyOf([itemsKey, truth.held, truth.returned]),
   };
 };
 
@@ -504,7 +590,7 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
     );
   }
   const scenario = decoded.success;
-  const emptyKey = canonicalJson(empty.success);
+  const emptyKey = cacheKeyOf(empty.success);
 
   const explore = Effect.fnUntraced(function* (
     probeAgeMs: number,
@@ -514,7 +600,8 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
     const attempt = Effect.fnUntraced(function* (
       { items, itemsKey, nowMs }: Node,
       world: World,
-      fault: ReconciliationFault | null
+      fault: ReconciliationFault | null,
+      cleanTrace: ReadonlyArray<string> | null = null
     ): Effect.fn.Return<Result.Result<Ran, Breach>, never, R> {
       const key = Arr.join(
         [
@@ -548,16 +635,23 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
         Result.isSuccess(first) && Result.isSuccess(again)
           ? sameRan(first.success, again.success)
           : Result.isSuccess(first) === Result.isSuccess(again);
-      const ran = isStable
-        ? first
-        : Result.fail(
-            breach(
-              "nondeterministic-adapter",
-              "tick",
-              "equal effects from equal inputs",
-              "different effects"
-            )
-          );
+      const isDelivered =
+        fault === null ||
+        !Result.isSuccess(first) ||
+        (first.success.faultDelivered &&
+          cleanTrace !== null &&
+          samePrefix(first.success.trace, cleanTrace, fault.op));
+      const ran =
+        isStable && isDelivered
+          ? first
+          : Result.fail(
+              breach(
+                "nondeterministic-adapter",
+                "tick",
+                "equal effects from equal inputs",
+                "different effects"
+              )
+            );
       known.set(key, ran);
       return ran;
     });
@@ -711,11 +805,11 @@ export const runReconciliationConvergence = Effect.fnUntraced(function* <
             return Effect.forEach(
               faults,
               (fault) =>
-                Effect.map(attempt(node, world, fault), (broken) => {
-                  counts.faultsInjected += 1;
-                  if (Result.isSuccess(broken))
+                Effect.map(attempt(node, world, fault, ran.trace), (broken) => {
+                  if (Result.isSuccess(broken)) {
+                    counts.faultsInjected += 1;
                     advance(broken.success.world, fault);
-                  else report(broken.failure, { _tag: "tick", cache, fault });
+                  } else report(broken.failure, { _tag: "tick", cache, fault });
                 }),
               { concurrency: 1, discard: true }
             );

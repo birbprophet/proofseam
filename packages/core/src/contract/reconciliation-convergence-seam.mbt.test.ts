@@ -2,8 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
@@ -618,6 +620,8 @@ describe("reconciliation convergence seam", () => {
         { ...SMALL, states: [missing] },
         { ...SMALL, states: [missing, missing, filled] },
         { ...SMALL, states: [missing, { state: "late", external: "open" }] },
+        { ...SMALL, horizonMs: 1, probeStepMs: 1, nowMs: 0 },
+        { ...SMALL, horizonMs: 1, probeStepMs: 1 },
         { ...SMALL, nowMs: 1 },
         { ...SMALL, horizonMs: 10_001, nowMs: 20_000 },
         { ...SMALL, probeStepMs: 0 },
@@ -625,12 +629,32 @@ describe("reconciliation convergence seam", () => {
         { ...SMALL, maxFaults: 0 },
         { ...SMALL, maxTicks: 4 },
       ];
+      const minHorizon: C.ReconciliationScenario = {
+        ...SMALL,
+        horizonMs: 2,
+        probeStepMs: 1,
+        nowMs: 1,
+      };
       return Effect.gen(function* () {
         assert.isTrue(
           Result.isSuccess(
             C.decodeReconciliationScenario({ ...SMALL, nowMs: 2 })
           )
         );
+        assert.isTrue(
+          Result.isSuccess(C.decodeReconciliationScenario(minHorizon))
+        );
+        const minOk = yield* run(worker("diffs", minHorizon), minHorizon);
+        assert.isTrue(minOk.accepted);
+        assert.strictEqual(minOk.probes, 2);
+        const minWindow = yield* run(worker("window", minHorizon), minHorizon);
+        assert.include(codesOf(minWindow), DRIFT);
+        const minWait = yield* run(
+          worker("settledLatch", minHorizon),
+          minHorizon
+        );
+        assert.include(codesOf(minWait), DRIFT);
+        assert.include(codesOf(minWait), COLD);
         assert.deepStrictEqual(
           C.decodeReconciliationScenarioJson(JSON.stringify(SMALL)),
           Result.succeed(SMALL)
@@ -680,6 +704,324 @@ describe("reconciliation convergence seam", () => {
           S.is(C.ReconciliationVerdict)({ ...cut, accepted: true })
         );
       });
+    },
+    90_000
+  );
+
+  it.effect(
+    "distinguishes worker-observable cache representations without canonical collisions",
+    () => {
+      const scenario: C.ReconciliationScenario = {
+        ...SMALL,
+        horizonMs: 2,
+        nowMs: 10,
+      };
+      const goalOf = (state: string) =>
+        state === "missing" ? ("open" as const) : null;
+      const shapes = [
+        "top-ab-to-ba",
+        "top-ba-to-ab",
+        "nested",
+        "array",
+        "neg-zero",
+      ] as const;
+      const isJsonObject = (
+        value: unknown
+      ): value is Readonly<Record<string, S.Json>> =>
+        typeof value === "object" && value !== null && !Arr.isArray(value);
+      const firstKey = (value: Readonly<Record<string, S.Json>>) =>
+        Rec.toEntries(value)[0]?.[0];
+      const makeSpec = (shape: (typeof shapes)[number]) => {
+        switch (shape) {
+          case "top-ab-to-ba":
+            return {
+              empty: { a: 0, b: 0 } as S.Json,
+              saved: { b: 0, a: 0 } as S.Json,
+              isTrigger: (cache: S.Json) =>
+                isJsonObject(cache) && firstKey(cache) === "b",
+            };
+          case "top-ba-to-ab":
+            return {
+              empty: { b: 0, a: 0 } as S.Json,
+              saved: { a: 0, b: 0 } as S.Json,
+              isTrigger: (cache: S.Json) =>
+                isJsonObject(cache) && firstKey(cache) === "a",
+            };
+          case "nested":
+            return {
+              empty: { box: { a: 0, b: 0 } } as S.Json,
+              saved: { box: { b: 0, a: 0 } } as S.Json,
+              isTrigger: (cache: S.Json) => {
+                if (!isJsonObject(cache)) return false;
+                const box = cache.box;
+                return isJsonObject(box) && firstKey(box) === "b";
+              },
+            };
+          case "array":
+            return {
+              empty: [{ a: 0, b: 0 }] as S.Json,
+              saved: [{ b: 0, a: 0 }] as S.Json,
+              isTrigger: (cache: S.Json) => {
+                if (!Arr.isArray(cache)) return false;
+                const head = cache[0];
+                return isJsonObject(head) && firstKey(head) === "b";
+              },
+            };
+          case "neg-zero":
+            return {
+              empty: { z: 0 } as S.Json,
+              saved: { z: -0 } as S.Json,
+              isTrigger: (cache: S.Json) =>
+                isJsonObject(cache) && Object.is(cache.z, -0),
+            };
+        }
+      };
+      return Effect.map(
+        exhaustive({
+          axes: { shape: shapes, sensitive: [true, false] },
+          prop: ({ shape, sensitive }) => {
+            const spec = makeSpec(shape);
+            const seam: C.ReconciliationSeam<Failure> = {
+              empty: spec.empty,
+              tick: Effect.fnUntraced(function* (input) {
+                if (sensitive && spec.isTrigger(input.cache)) {
+                  yield* input.save(spec.saved);
+                  return;
+                }
+                for (const { key, state } of input.truth) {
+                  const goal = goalOf(state);
+                  const now = Arr.flatMap(input.external, (r) =>
+                    r.key === key ? [r.state] : []
+                  );
+                  const ok =
+                    goal === null
+                      ? now.length === 0
+                      : Arr.join(now, ",") === goal;
+                  if (!ok)
+                    yield* input.write({ _tag: "set", key, state: goal });
+                }
+                yield* input.save(spec.saved);
+              }),
+            };
+            return Effect.map(run(seam, scenario), (v) => {
+              assert.strictEqual(v.accepted, !sensitive, shape);
+              if (sensitive) {
+                assert.include(codesOf(v), COLD, shape);
+                assert.include(codesOf(v), DRIFT, shape);
+                const cold = Arr.findFirst(
+                  v.violations,
+                  (f) => f.code === COLD
+                );
+                assert.isTrue(cold._tag === "Some", shape);
+                if (cold._tag === "Some") {
+                  const state = new Map([
+                    ["peer", cold.value.initialState ?? ""],
+                    ["probe", cold.value.initialState ?? ""],
+                  ]);
+                  for (const step of cold.value.witness)
+                    if (step._tag === "flip") state.set(step.key, step.state);
+                  const desired = JSON.stringify(
+                    Arr.flatMap(["peer", "probe"], (key) =>
+                      state.get(key) === "missing" ? [[key, "open"]] : []
+                    )
+                  );
+                  assert.strictEqual(cold.value.expected, desired, shape);
+                  assert.notStrictEqual(cold.value.actual, desired, shape);
+                }
+              } else {
+                assert.deepStrictEqual(v.violations, [], shape);
+              }
+            });
+          },
+        }),
+        passes
+      );
+    },
+    90_000
+  );
+
+  it.effect(
+    "fails closed on unexpected worker failures, defects, and interruptions during faults",
+    () => {
+      const scenario: C.ReconciliationScenario = {
+        ...SMALL,
+        horizonMs: 2,
+        nowMs: 10,
+      };
+      const goalOf = (state: string) =>
+        state === "missing" ? ("open" as const) : null;
+      const modes = [
+        "diesOnAckLost",
+        "failsOnAckLost",
+        "interruptsOnAckLost",
+        "forgesAckLost",
+        "diesInAckFinalizer",
+        "diesOnCrash",
+        "swallowsCrash",
+        "swallowsMalformed",
+        "interruptsClean",
+        "interruptsBeforeFault",
+      ] as const;
+      return Effect.map(
+        exhaustive({
+          axes: { mode: modes },
+          prop: ({ mode }) => {
+            const seen = new Map<string, number>();
+            const seam: C.ReconciliationSeam<Failure> = {
+              empty: { ok: true },
+              tick: Effect.fnUntraced(function* (input) {
+                if (mode === "interruptsClean") return yield* Effect.interrupt;
+                if (mode === "swallowsMalformed") {
+                  yield* Effect.catchCauseIf(
+                    input.write(
+                      forgedWrite({ _tag: "set", key: "probe", state: 7 })
+                    ),
+                    Cause.hasInterruptsOnly,
+                    () => Effect.void
+                  );
+                  return;
+                }
+                const sig = JSON.stringify([
+                  input.truth,
+                  input.external,
+                  input.nowMs,
+                ]);
+                const call = (seen.get(sig) ?? 0) + 1;
+                seen.set(sig, call);
+                if (
+                  mode === "interruptsBeforeFault" &&
+                  (call === 7 || call === 8)
+                )
+                  return yield* Effect.interrupt;
+                const act = (
+                  req: C.ReconciliationWrite
+                ): Effect.Effect<void, Failure> => {
+                  const base = input.write(req);
+                  if (mode === "diesOnAckLost")
+                    return Effect.catch(base, () =>
+                      Effect.die("retry handler crashed")
+                    );
+                  if (mode === "failsOnAckLost")
+                    return Effect.flatMap(Effect.result(base), (res) =>
+                      Result.isFailure(res)
+                        ? Effect.fail(WorkerDown.make({}))
+                        : Effect.void
+                    );
+                  if (mode === "interruptsOnAckLost")
+                    return Effect.catch(base, () => Effect.interrupt);
+                  if (mode === "forgesAckLost")
+                    return Effect.flatMap(Effect.result(base), (res) =>
+                      Result.isFailure(res)
+                        ? Effect.fail(C.ReconciliationAckLost.make({ op: 99 }))
+                        : Effect.void
+                    );
+                  if (mode === "diesInAckFinalizer")
+                    return Effect.onError(base, () =>
+                      Effect.die("cleanup crashed")
+                    );
+                  if (mode === "diesOnCrash")
+                    return Effect.onInterrupt(base, () =>
+                      Effect.die("interrupt cleanup crashed")
+                    );
+                  return base;
+                };
+                const sw = <A, E>(eff: Effect.Effect<A, E>) =>
+                  mode === "swallowsCrash"
+                    ? Effect.catchCauseIf(
+                        eff,
+                        Cause.hasInterruptsOnly,
+                        () => Effect.void
+                      )
+                    : eff;
+                for (const { key, state } of input.truth) {
+                  const goal = goalOf(state);
+                  const now = Arr.flatMap(input.external, (r) =>
+                    r.key === key ? [r.state] : []
+                  );
+                  const ok =
+                    goal === null
+                      ? now.length === 0
+                      : Arr.join(now, ",") === goal;
+                  if (!ok) yield* sw(act({ _tag: "set", key, state: goal }));
+                }
+                yield* sw(input.save({ ok: true }));
+              }),
+            };
+            return Effect.map(run(seam, scenario), (v) => {
+              assert.isFalse(v.accepted, mode);
+              assert.include(codesOf(v), BAD, mode);
+            });
+          },
+        }),
+        passes
+      );
+    },
+    90_000
+  );
+
+  it.effect(
+    "refuses undelivered faults, diverged fault prefixes, and nondeterministic op order",
+    () => {
+      const scenario: C.ReconciliationScenario = {
+        ...SMALL,
+        horizonMs: 2,
+        nowMs: 10,
+      };
+      const goalOf = (state: string) =>
+        state === "missing" ? ("open" as const) : null;
+      const modes = [
+        "undelivered",
+        "divergedBeforeFault",
+        "divergedAtFault",
+        "cleanOpOrder",
+      ] as const;
+      return Effect.map(
+        exhaustive({
+          axes: { mode: modes },
+          prop: ({ mode }) => {
+            const seen = new Map<string, number>();
+            const seam: C.ReconciliationSeam<Failure> = {
+              empty: { step: 0 },
+              tick: Effect.fnUntraced(function* (input) {
+                const sig = JSON.stringify([
+                  input.truth,
+                  input.external,
+                  input.cache,
+                  input.nowMs,
+                ]);
+                const call = (seen.get(sig) ?? 0) + 1;
+                seen.set(sig, call);
+                if (mode === "undelivered" && call > 2) return;
+                const writes = Arr.flatMap(input.truth, ({ key, state }) => {
+                  const goal = goalOf(state);
+                  const now = Arr.flatMap(input.external, (r) =>
+                    r.key === key ? [r.state] : []
+                  );
+                  const ok =
+                    goal === null
+                      ? now.length === 0
+                      : Arr.join(now, ",") === goal;
+                  return ok ? [] : [{ _tag: "set" as const, key, state: goal }];
+                });
+                const saveFirst =
+                  (mode === "divergedBeforeFault" && call > 2) ||
+                  (mode === "cleanOpOrder" && call === 2);
+                const tag = mode === "divergedAtFault" && call > 2 ? 2 : 1;
+                if (saveFirst) yield* input.save({ step: tag });
+                for (const req of writes) yield* input.write(req);
+                if (!saveFirst) yield* input.save({ step: tag });
+              }),
+            };
+            return Effect.map(run(seam, scenario), (v) => {
+              assert.isFalse(v.accepted, mode);
+              assert.include(codesOf(v), "nondeterministic-adapter", mode);
+              if (mode === "undelivered")
+                assert.strictEqual(v.faultsInjected, 0, mode);
+            });
+          },
+        }),
+        passes
+      );
     },
     90_000
   );
