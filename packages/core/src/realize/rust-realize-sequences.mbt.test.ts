@@ -20,6 +20,11 @@ if (!REQUIRED)
     "absent-aeneas-cache"
   );
 
+const DEV_WASM_FAIL_FILES = {
+  ...SEQUENCE_FILES,
+  "src/lib.rs": `${SEQUENCE_FILES["src/lib.rs"]}\n#[cfg(all(target_arch = "wasm32", debug_assertions))]\nconst _: u8 = false;\n`,
+};
+
 const CASES = [
   {
     files: SEQUENCE_FILES,
@@ -27,6 +32,7 @@ const CASES = [
     policy: "kernel",
     stage: undefined,
     reason: "",
+    diagnostic: undefined,
   },
   {
     files: SEQUENCE_FILES,
@@ -34,6 +40,7 @@ const CASES = [
     policy: "kernel",
     stage: "vectors",
     reason: "Kernel vector check failed",
+    diagnostic: undefined,
   },
   {
     files: SEQUENCE_FILES,
@@ -41,6 +48,7 @@ const CASES = [
     policy: "required",
     stage: "vectors",
     reason: "Concrete vector disagreement",
+    diagnostic: undefined,
   },
   {
     files: WEAKENED_FILES["extra hypothesis"],
@@ -48,6 +56,7 @@ const CASES = [
     policy: "required",
     stage: "lean-proof",
     reason: "Statement mismatch",
+    diagnostic: undefined,
   },
   {
     files: WEAKENED_FILES["narrower precondition"],
@@ -55,6 +64,15 @@ const CASES = [
     policy: "required",
     stage: "lean-proof",
     reason: "Statement mismatch",
+    diagnostic: undefined,
+  },
+  {
+    files: DEV_WASM_FAIL_FILES,
+    last: "3",
+    policy: "required",
+    stage: "wasm",
+    reason: "wasm32 check failed",
+    diagnostic: "CRATE_WASM_CHECK_FAILED",
   },
 ] as const;
 
@@ -84,6 +102,14 @@ it.effect(
                   return assert.isFalse(REQUIRED, detail);
                 assert.strictEqual(outcome.stage, c.stage, detail);
                 assert.include(outcome.reason, c.reason);
+                if (c.diagnostic !== undefined)
+                  assert.isTrue(
+                    Arr.some(
+                      outcome.diagnostics,
+                      (d) => d.code === c.diagnostic
+                    ),
+                    detail
+                  );
                 assert.deepStrictEqual(
                   Arr.map(outcome.concreteDisagreements, (d) => d.caseId),
                   c.reason === "Concrete vector disagreement" ? ["last"] : []

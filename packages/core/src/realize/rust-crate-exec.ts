@@ -63,6 +63,7 @@ import { charonIncludeArgs } from "./rust-crate.ts";
 import {
   classifyRustCompilerDiagnostics as clsDc,
   codeDiag,
+  type CrateDiagnostic as CD,
 } from "./rust-diagnostics.ts";
 import { isolatedTempRoot, RUST_TOOLCHAIN_CHANNEL } from "./rust-guard.ts";
 import {
@@ -406,17 +407,34 @@ pub unsafe extern "C" fn export_${String(index)}(${A.join(inputs, ", ")})${byVal
 `;
 };
 
-const buildWasm = (
-  p: PreparedCrateRealization,
-  t: ProbedToolchain,
-  stage: string,
-  ws: string,
-  crateDir: string,
-  ch: string
-): E.Effect<R.Result<Uint8Array, string>> =>
+export const buildWasm = (i: {
+  readonly p: PreparedCrateRealization;
+  readonly t: ProbedToolchain;
+  readonly stage: string;
+  readonly ws: string;
+  readonly crateDir: string;
+  readonly ch: string;
+}): E.Effect<R.Result<Uint8Array, string>> =>
   E.gen(function* () {
+    const { p, t, stage, ws, crateDir, ch } = i;
     const target = "wasm32-unknown-unknown";
     const env = cargoEnv(stage, ch, "target-wasm");
+    const cargo = (args: ReadonlyArray<string>, manifest: string) =>
+      runProcSafe({
+        cmd: t.cargo,
+        args: [
+          ...args,
+          "--lib",
+          "--target",
+          target,
+          "--manifest-path",
+          manifest,
+        ],
+        cwd: stage,
+        env,
+      });
+    const checked = yield* cargo(["check"], join(crateDir, "Cargo.toml"));
+    if (checked.code !== 0) return R.fail(checked.stderr);
     const dir = join(stage, "wasm_harness");
     const manifest = join(dir, "Cargo.toml");
     const toml = vecHarnessCargoToml({
@@ -437,8 +455,8 @@ const buildWasm = (
         {
           path: join(dir, "src", "lib.rs"),
           data: A.join(
-            A.map(p.sigs, (sig, i) =>
-              wasmExport(sig, p.pathById.get(sig.rustPath)?.rustPath ?? "", i)
+            A.map(p.sigs, (sig, idx) =>
+              wasmExport(sig, p.pathById.get(sig.rustPath)?.rustPath ?? "", idx)
             ),
             ""
           ),
@@ -447,20 +465,7 @@ const buildWasm = (
       concurrency: 2,
     });
     if (!staged) return R.fail("Failed to stage wasm32 harness");
-    const built = yield* runProcSafe({
-      cmd: t.cargo,
-      args: [
-        "build",
-        "--release",
-        "--lib",
-        "--target",
-        target,
-        "--manifest-path",
-        manifest,
-      ],
-      cwd: stage,
-      env,
-    });
+    const built = yield* cargo(["build", "--release"], manifest);
     if (built.code !== 0) return R.fail(built.stderr);
     return R.mapError(
       R.try(() =>
@@ -471,6 +476,30 @@ const buildWasm = (
       () => "wasm32 build produced no readable artifact"
     );
   });
+
+export const settleWasmResult = (i: {
+  readonly wr: R.Result<Uint8Array, string>;
+  readonly wasmAbi: C.WasmAbiSpec | undefined;
+  readonly base: Extra;
+  readonly deadCodeDiags: ReadonlyArray<CD>;
+}): CrateRustRealizationOutcome | undefined => {
+  if (R.isFailure(i.wr)) {
+    const msg = `wasm32 check failed: ${S.trim(i.wr.failure)}`;
+    const d = codeDiag({ code: "CRATE_WASM_CHECK_FAILED", message: msg });
+    return rej("wasm", msg, {
+      ...i.base,
+      diagnostics: [d, ...clsDc(i.wr.failure), ...i.deadCodeDiags],
+    });
+  }
+  const abi = checkWasmAbi({ bytes: i.wr.success, abi: i.wasmAbi });
+  if (!abi.accepted)
+    return rej(
+      "wasm",
+      `wasm32 ABI closure failed: ${formatWasmAbiFindings(abi)}`,
+      i.base
+    );
+  return undefined;
+};
 
 const fileDigest = (file: string): string | undefined =>
   R.getOrUndefined(
@@ -685,7 +714,9 @@ const executeStaged = (
         });
       const wasmF =
         p.req.checkWasm === true || wasmAbi !== undefined
-          ? yield* E.forkScoped(buildWasm(p, t, stage, ws, crateDir, chW))
+          ? yield* E.forkScoped(
+              buildWasm({ p, t, stage, ws, crateDir, ch: chW })
+            )
           : undefined;
       const aeR = yield* Fiber.join(aeF);
       if (aeR._tag === "Rejected") return aeR;
@@ -886,21 +917,13 @@ const executeStaged = (
       let wasmChecked = false;
       if (wasmF) {
         const wr = yield* Fiber.join(wasmF);
-        if (R.isFailure(wr)) {
-          const msg = `wasm32 check failed: ${S.trim(wr.failure)}`;
-          const d = codeDiag({ code: "CRATE_WASM_CHECK_FAILED", message: msg });
-          return rej("wasm", msg, {
-            ...base,
-            diagnostics: [d, ...clsDc(wr.failure), ...p.deadCodeDiags],
-          });
-        }
-        const abi = checkWasmAbi({ bytes: wr.success, abi: wasmAbi });
-        if (!abi.accepted)
-          return rej(
-            "wasm",
-            `wasm32 ABI closure failed: ${formatWasmAbiFindings(abi)}`,
-            base
-          );
+        const we = settleWasmResult({
+          wr,
+          wasmAbi,
+          base,
+          deadCodeDiags: p.deadCodeDiags,
+        });
+        if (we) return we;
         wasmChecked = true;
       }
       return {
