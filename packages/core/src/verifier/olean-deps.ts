@@ -353,6 +353,19 @@ export const bindSpecHash = ({
     )
   );
 
+const groupOleansByRoot = (
+  oleans: ReadonlyArray<OleanArtifact>
+): ReadonlyMap<string, Array<OleanArtifact>> => {
+  const byRoot = new Map<string, Array<OleanArtifact>>();
+  for (const o of oleans) {
+    const root = rootOf(o.moduleName);
+    const list = byRoot.get(root);
+    if (list === undefined) byRoot.set(root, [o]);
+    else list.push(o);
+  }
+  return byRoot;
+};
+
 export const checkRootPins = ({
   roots,
   oleans,
@@ -360,11 +373,9 @@ export const checkRootPins = ({
   readonly roots: DepPolicy["roots"];
   readonly oleans: ReadonlyArray<OleanArtifact>;
 }) => {
-  for (const root of Arr.dedupe(Arr.map(oleans, (o) => rootOf(o.moduleName)))) {
+  for (const [root, group] of groupOleansByRoot(oleans)) {
     const pin = roots.get(root);
-    const actual = reusedOleanDigest(
-      Arr.filter(oleans, (o) => rootOf(o.moduleName) === root)
-    );
+    const actual = reusedOleanDigest(group);
     if (pin === undefined)
       denyImport(`Unpinned external root ${root}: loaded ${actual}`);
     if (pin !== actual)
@@ -389,8 +400,10 @@ export const metaDepRecord = ({
   readonly metaRoots: ReadonlySet<string>;
   readonly oleans: ReadonlyArray<OleanArtifact>;
 }): MetaDeps => {
+  if (metaRoots.size === 0 || oleans.length === 0) return NO_META_DEPS;
+  const byRoot = groupOleansByRoot(oleans);
   const found = Arr.flatMap(sortStr([...metaRoots]), (root) => {
-    const own = Arr.filter(oleans, (o) => rootOf(o.moduleName) === root);
+    const own = byRoot.get(root) ?? [];
     return own.length === 0 ? [] : [{ root, sha256: reusedOleanDigest(own) }];
   });
   return found.length === 0

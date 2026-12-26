@@ -8,6 +8,18 @@ const SMALL: usize = 1 << 10;
 const MULTIPLIER: u64 = 0x9e37_79b9_7f4a_7c15;
 const SECOND: u64 = 0xd6e8_feb8_6659_fd93;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Val(pub(super) u32);
+
+impl Val {
+    pub const NONE: Self = Self(0);
+
+    #[must_use]
+    pub const fn some(self) -> Option<Self> {
+        if self.0 == 0 { None } else { Some(self) }
+    }
+}
+
 #[must_use]
 pub fn index(value: u32) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
@@ -67,6 +79,15 @@ pub struct Paged {
 }
 
 impl Paged {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            places: Vec::new(),
+            pages: Vec::new(),
+            opened: Vec::new(),
+        }
+    }
+
     pub fn fit(&mut self, len: usize) {
         self.clear();
         widen(&mut self.pages, PAGE);
@@ -100,6 +121,32 @@ impl Paged {
         }
     }
 
+    pub fn set_growing(&mut self, at: usize, value: u32) {
+        if self.pages.is_empty() {
+            widen(&mut self.pages, PAGE);
+        }
+        let place = at.wrapping_shr(PAGE_BITS);
+        if self.places.len() <= place {
+            let len = place
+                .saturating_add(1)
+                .saturating_add(place.wrapping_shr(1))
+                .max(16);
+            widen(&mut self.places, len);
+        }
+        self.set(at, value);
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.pages
+            .get(PAGE..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|&&at| at != 0)
+            .count()
+    }
+
     pub fn clear(&mut self) {
         for place in self.opened.drain(..) {
             if let Some(page) = self.places.get_mut(place) {
@@ -107,6 +154,19 @@ impl Paged {
             }
         }
         self.pages.truncate(PAGE);
+    }
+
+    pub fn reset_bounded(&mut self) {
+        self.clear();
+        let max_pages = PAGE.wrapping_shl(10);
+        if self.pages.capacity() > max_pages {
+            self.pages.shrink_to(max_pages);
+        }
+        let max_places = 1 << 11;
+        if self.places.capacity() > max_places {
+            self.places.truncate(max_places);
+            self.places.shrink_to(max_places);
+        }
     }
 }
 

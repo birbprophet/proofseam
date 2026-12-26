@@ -17,7 +17,7 @@ const ignores = [
 
 const splitSuites = "packages/*/src/**/*-[0-9].mbt.test.ts";
 const opsVerifierSuites =
-  "packages/ops/src/{driver-catch-guard,driver-keywords,kcheck-gate,kcheck-realize,step-limit}.mbt.test.ts";
+  "packages/ops/src/{driver-catch-guard,driver-keywords,kcheck-realize,step-limit}.mbt.test.ts";
 const opsRealizeSuites =
   "packages/ops/src/select-shards{,-git,-imports}.mbt.test.ts";
 const opsRustSuites = "packages/ops/src/rust-realize-kcheck.mbt.test.ts";

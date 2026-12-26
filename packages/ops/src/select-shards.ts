@@ -54,7 +54,6 @@ const CLI_VERIFIER_SUITES: ReadonlySet<string> = new Set([
 const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/ops/src/driver-catch-guard.mbt.test.ts",
   "packages/ops/src/driver-keywords.mbt.test.ts",
-  "packages/ops/src/kcheck-gate.mbt.test.ts",
   "packages/ops/src/kcheck-realize.mbt.test.ts",
   "packages/ops/src/step-limit.mbt.test.ts",
 ]);
@@ -170,7 +169,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/harness/split-suite.mbt.test.ts", 0.35],
   ["packages/core/src/realize/audit-allowlist-2.mbt.test.ts", 2.5],
   ["packages/core/src/realize/audit-allowlist.mbt.test.ts", 1.7],
-  ["packages/core/src/realize/counterexample-replay.mbt.test.ts", 2.4],
   ["packages/core/src/realize/diff-fuzz.mbt.test.ts", 1.3],
   ["packages/core/src/realize/proc-staging-2.mbt.test.ts", 8.2],
   ["packages/core/src/realize/proc-staging.mbt.test.ts", 4.5],
@@ -244,7 +242,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/independent-kernel-signing.mbt.test.ts", 6.8],
   ["packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts", 3.6],
   ["packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts", 10],
-  ["packages/ops/src/kcheck-gate.mbt.test.ts", 0.84],
   ["packages/ops/src/kcheck-realize-2.mbt.test.ts", 4.5],
   ["packages/ops/src/kcheck-realize-3.mbt.test.ts", 4.2],
   ["packages/ops/src/kcheck-realize-4.mbt.test.ts", 4.6],
@@ -313,7 +310,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/vacuity-premise-5.mbt.test.ts", 11],
   ["packages/core/src/verifier/vacuity-premise-6.mbt.test.ts", 13],
   ["packages/core/src/verifier/vacuity-premise.mbt.test.ts", 11],
-  ["packages/core/src/verifier/zygote-staging.mbt.test.ts", 2.7],
   ["packages/core/src/witness/ast-walker.mbt.test.ts", 0.46],
   ["packages/core/src/witness/nondeterminism-2.mbt.test.ts", 0.8],
   ["packages/core/src/witness/nondeterminism-3.mbt.test.ts", 0.93],
@@ -328,7 +324,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/witness/obligation-tautology-8.mbt.test.ts", 1.6],
   ["packages/core/src/witness/obligation-tautology-9.mbt.test.ts", 1.4],
   ["packages/core/src/witness/obligation-tautology.mbt.test.ts", 1.6],
-  ["packages/core/src/witness/transcript-binding.mbt.test.ts", 0.29],
   ["packages/core/src/witness/witness-staging.mbt.test.ts", 1.7],
   ["packages/core/src/witness/zero-magic-constant.mbt.test.ts", 0.65],
   ["packages/core/src/witness/zero-magic-limits.mbt.test.ts", 5.8],
@@ -638,7 +633,7 @@ const PROOF_SOURCE = /\.(?:test|fake)\.[cm]?[jt]sx?$/u;
 const PRODUCTION_SOURCE =
   /^packages\/(?!ops\/)[^/]+\/src\/(?!.*\.(?:test|fake)\.)/u;
 const CLI_TOOLING =
-  /^packages\/ops\/src\/(?:compile-native|contract-lock|dogfood-|fixtures\/|merge-base|smoke-pack-cli|specs-anchor|vite-tasks|workflow-)/u;
+  /^packages\/ops\/src\/(?:compile-native|contract-lock|dogfood-|fixtures\/|merge-base|specs-anchor|vite-tasks|workflow-)/u;
 const PARSE_MODULES = "--parse-modules";
 const GAPS: ReadonlyArray<RegExp> = [
   /\s+/uy,

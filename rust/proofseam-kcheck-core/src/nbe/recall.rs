@@ -1,7 +1,6 @@
 use alloc::vec::Vec;
 
-use super::table::{Memo, index, pair, split};
-use super::value::Val;
+use super::table::{Memo, Val, index, pair, split};
 
 const START: usize = 1 << 8;
 const MOST: usize = 1 << 18;
@@ -153,6 +152,12 @@ impl<const N: usize> Table<N> {
         }
         self.stored = 0;
         self.size = 0;
+        if self.entries.len() > (1 << 14) {
+            self.entries = Vec::new();
+            self.hashes = Vec::new();
+            self.epoch = 1;
+            return;
+        }
         if let Some(next) = self.epoch.checked_add(1) {
             self.epoch = next;
         } else {
@@ -269,8 +274,7 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::{Found, Key, NEAR, NOTHING, Recall, WIDE};
-    use crate::nbe::table::{hash1, pair};
-    use crate::nbe::value::Val;
+    use crate::nbe::table::{Val, hash1, pair};
 
     fn make_key(used: usize, id: u32, seed: u32) -> Key {
         let mut words = [0_u32; WIDE];

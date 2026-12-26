@@ -83,7 +83,7 @@ impl Core<'_> {
                 body = inner;
             }
             ty = self.eval(body, frame.scope())?;
-            self.heap.vars.truncate(vars);
+            self.heap.truncate_vars(vars);
         }
         Ok(ty)
     }

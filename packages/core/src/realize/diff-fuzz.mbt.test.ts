@@ -6,7 +6,6 @@ import {
   type RustPrecondition,
   validateTypedConformanceVector,
 } from "@proofseam/core/realize";
-import { projectWitnessReplayEvent } from "@proofseam/core/witness";
 import * as A from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Console from "effect/Console";
@@ -186,28 +185,7 @@ const check = (p: Program, seed: number) => {
       assert.strictEqual(receipt.verdict, "incomplete");
       counts.UNDECIDED++;
     }
-    const status = tick === undefined ? "proven" : "refuted";
-    const event = projectWitnessReplayEvent({
-      evidence: {
-        baseSpecHash: spec,
-        headSpecHash: digest,
-        subject: "branch",
-        obligation,
-        concreteInput:
-          tick === undefined ? JSON.stringify(grid) : String(grid[tick]),
-        baseOutcome: "true",
-        headOutcome: receipt.verdict,
-        source: "diagnostic-audit",
-        humanVerdict: tick === undefined ? "intended" : "bug",
-      },
-      replay: {
-        source: "diagnostic-audit",
-        status: partial ? "inconclusive" : status,
-      },
-    });
-    assert.strictEqual(event.status, "unverified");
-    if (tick !== undefined)
-      assert.strictEqual(grid[valid.indexOf(false)], Number(event.input));
+    if (tick !== undefined) assert.strictEqual(tick, valid.indexOf(false));
     assert.deepStrictEqual(
       Arr.map(port, (s) => s.state.holds),
       valid

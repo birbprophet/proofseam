@@ -265,7 +265,7 @@ impl Core<'_> {
         self.enter()?;
         let vars = self.heap.vars_len();
         let result = self.quote_cell(at)?;
-        self.heap.vars.truncate(vars);
+        self.heap.truncate_vars(vars);
         self.leave();
         self.caches.set(Side::Quote, at, Val(result.0));
         Ok(result)

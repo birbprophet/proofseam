@@ -69,7 +69,7 @@ const SPLIT_SUITES = {
   },
   "packages/core/src/realize/proc-staging.mbt.test.ts": {
     suites: 2,
-    breaks: 24,
+    breaks: 23,
   },
   "packages/core/src/verifier/anti-theater-mint.mbt.test.ts": {
     suites: 2,
@@ -121,7 +121,7 @@ const SPLIT_SUITES = {
   },
   "packages/ops/src/kcheck-realize.mbt.test.ts": {
     suites: 8,
-    breaks: 88,
+    breaks: 89,
   },
   "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
     suites: 6,
@@ -335,17 +335,17 @@ const EXACT_ROUTES = [
   ["packages/core/src/realize/rust-guard.ts", ["packages"]],
   ["packages/core/src/realize/vectors.mbt.test.ts", ["packages"]],
   ["packages/core/src/witness/core.ts", ["packages", "core-mbt"]],
-  ["packages/core/src/witness/transcript-binding.mbt.test.ts", ["core-mbt"]],
+  ["packages/core/src/witness/witness-staging.mbt.test.ts", ["core-mbt"]],
   ["packages/core/src/verifier/sandbox.ts", ["packages", "core-mbt"]],
   ["packages/core/src/verifier/driver-cache.mbt.test.ts", ["core-mbt"]],
 ] as const;
 
 const SCOPED_FORMAL_FILES = [
   "apps/web/src/deploy-checks.ts",
-  "packages/ops/src/kcheck-gate.mbt.test.ts",
+  "packages/ops/src/kcheck-realize.mbt.test.ts",
   "packages/core/src/realize/index.ts",
   "packages/core/src/witness/repro.ts",
-  "packages/core/src/witness/transcript-binding.mbt.test.ts",
+  "packages/core/src/witness/witness-staging.mbt.test.ts",
   "packages/core/src/verifier/sandbox.ts",
   "rust/proofseam-kcheck-core/src/expr.rs",
   "packages/core/src/realize/sdf-equiv.mbt.test.ts",
