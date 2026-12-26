@@ -1,3 +1,5 @@
+use std::io::{self, Read};
+
 pub const FIXTURES: [&str; 16] = [
     include_str!("../../vectors/annotations.ndjson"),
     include_str!("../../vectors/families.ndjson"),
@@ -53,3 +55,17 @@ pub const BYTES: [&str; 4] = [
 pub const SCALING: &str = include_str!("../../vectors/scaling.ndjson");
 pub const BITWISE: &str = include_str!("../../vectors/bitwise320.ndjson");
 pub const DIVISION: &str = include_str!("../../vectors/division310.ndjson");
+
+pub struct Broken<'a> {
+    pub text: &'a [u8],
+    pub fails: bool,
+}
+
+impl Read for Broken<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.text.read(buf) {
+            Ok(0) if self.fails => Err(io::Error::other("reader failed")),
+            other => other,
+        }
+    }
+}

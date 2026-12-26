@@ -1,8 +1,9 @@
 use alloc::vec::Vec;
 
+use super::caches::Side;
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
-use super::state::{Core, Mode, Side};
+use super::state::{Core, Mode};
 use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::Node;

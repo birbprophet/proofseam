@@ -5,21 +5,24 @@ use alloc::vec::Vec;
 use super::constant::{Constant, Inductive, Kind, Native, Proof, Recursor};
 use super::fail::{Code, Fail, Res};
 use super::source::Source;
-use super::table::{index, stacked};
+use super::stack::Stack;
+use super::table::index;
 use super::term::{Node, TermId};
 use super::words::{WORDS, Word};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
 const MOST_VISITS: u32 = 64;
+const MANY: usize = 1 << 12;
+const FEW: usize = 1 << 6;
 const ABSENT: Node = Node::BVar(u32::MAX);
 
 #[derive(Clone, Debug)]
 pub struct Library {
-    pub(super) constants: Vec<Constant>,
-    pub(super) by_name: Vec<u32>,
-    pub(super) inductives: Vec<Inductive>,
-    pub(super) recursors: Vec<Recursor>,
-    pub(super) calls: Vec<TermId>,
+    pub(super) constants: Stack<Constant, MANY>,
+    pub(super) by_name: Stack<u32, MANY>,
+    pub(super) inductives: Stack<Inductive, FEW>,
+    pub(super) recursors: Stack<Recursor, FEW>,
+    pub(super) calls: Stack<TermId, MANY>,
     param_lists: BTreeMap<Vec<NameId>, u32>,
     param_names: Vec<Vec<NameId>>,
     pub(super) known: Vec<NameId>,
@@ -31,11 +34,11 @@ pub struct Library {
 impl Library {
     pub(super) fn new(known: Vec<NameId>) -> Self {
         Self {
-            constants: Vec::new(),
-            by_name: Vec::new(),
-            inductives: Vec::new(),
-            recursors: Vec::new(),
-            calls: Vec::new(),
+            constants: Stack::new(),
+            by_name: Stack::new(),
+            inductives: Stack::new(),
+            recursors: Stack::new(),
+            calls: Stack::new(),
             param_lists: BTreeMap::new(),
             param_names: Vec::new(),
             last_word: known.iter().max().copied(),
@@ -47,6 +50,14 @@ impl Library {
                 until: usize::MAX,
             },
         }
+    }
+
+    pub(super) const fn share(&mut self) {
+        self.constants.share();
+        self.by_name.share();
+        self.inductives.share();
+        self.recursors.share();
+        self.calls.share();
     }
 
     pub(super) fn word(&self, word: Word) -> NameId {
@@ -124,7 +135,7 @@ impl Library {
 
     pub(super) fn grant(&mut self, name: NameId, found: Native) {
         if let Some(at) = self.place(name)
-            && let Some(constant) = self.constants.get_mut(at)
+            && let Some(constant) = self.constants.alter(at)
             && let Kind::Definition { native, .. } = &mut constant.kind
         {
             *native = Some(found);
@@ -134,10 +145,10 @@ impl Library {
     fn name(&mut self, name: NameId, at: usize) -> Res<()> {
         let id = u32::try_from(at.saturating_add(1)).map_err(|_| Fail::Nodes)?;
         let slot = index(name.0);
-        if self.by_name.len() <= slot {
-            self.by_name.resize(slot.saturating_add(1), 0);
+        while self.by_name.len() <= slot {
+            self.by_name.push(0);
         }
-        *self.by_name.get_mut(slot).ok_or(Fail::Invalid)? = id;
+        *self.by_name.alter(slot).ok_or(Fail::Invalid)? = id;
         Ok(())
     }
 
@@ -165,7 +176,7 @@ impl Library {
     }
 
     pub(super) fn call(&self, own: &Own, at: usize) -> Option<TermId> {
-        stacked(&self.calls, &own.calls, at).copied()
+        self.calls.over(&own.calls, at).copied()
     }
 
     pub(super) fn holds(&self, own: &Own, from: usize) -> bool {
@@ -314,7 +325,8 @@ impl Draft<'_> {
         let Kind::Inductive(at) = self.constant(name)?.kind else {
             return None;
         };
-        stacked(&self.library.inductives, &self.own.inductives, index(at))
+        let known = &self.library.inductives;
+        known.over(&self.own.inductives, index(at))
     }
 
     pub(super) fn made(&mut self, params: &[NameId], ty: TermId, kind: Kind) -> Res<Constant> {

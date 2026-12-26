@@ -1,12 +1,10 @@
-use std::io::{self, Read};
-
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nbe::Switches;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::store::Shared;
 use super::tests::META;
-use super::vectors::CONCURRENT;
+use super::vectors::{Broken, CONCURRENT};
 use super::{
     CheckError, CheckErrorKind, Pool, StreamState, StreamSummary, check_ndjson_stream, read_stream,
 };
@@ -22,10 +20,11 @@ fn check(text: &str, limits: Limits, pool: Pool) -> Result<StreamSummary, CheckE
     state.finish()
 }
 
-fn pool(jobs: usize, items: usize) -> Pool {
+fn pool(jobs: usize, items: usize, span: usize) -> Pool {
     Pool {
         items,
-        readers: jobs,
+        span,
+        readers: jobs.min(2),
         block: 211,
         ..Pool::new(jobs, 8 << 20)
     }
@@ -94,13 +93,16 @@ fn the_first_fault_decides_and_no_claim_sees_itself_or_a_later_one() {
         let count = generator.below(24).saturating_add(1);
         let (text, wanted) = claims(&mut generator, count);
         let items = generator.below(4).saturating_add(1);
-        let found = JOBS.map(|jobs| check(&text, Limits::DEFAULT, pool(jobs, items)));
-        let [alone, ..] = &found;
-        for other in &found {
-            assert_eq!(alone, other, "{text}");
+        let span = generator.below(12).saturating_add(1);
+        for span in [span, usize::MAX] {
+            let found = JOBS.map(|jobs| check(&text, Limits::DEFAULT, pool(jobs, items, span)));
+            let [alone, ..] = &found;
+            for other in &found {
+                assert_eq!(alone, other, "{span} {text}");
+            }
+            let kind = alone.as_ref().err().map(|err| (err.line, err.kind.clone()));
+            assert_eq!(kind, wanted, "{span} {text}");
         }
-        let kind = alone.as_ref().err().map(|err| (err.line, err.kind.clone()));
-        assert_eq!(kind, wanted, "{text}");
         let slot = if wanted.is_some() {
             &mut refused
         } else {
@@ -124,9 +126,11 @@ fn every_step_budget_gives_one_verdict_whatever_the_number_of_jobs() {
                 ..Limits::DEFAULT
             };
             let items = generator.below(5).saturating_add(1);
-            let alone = check(text, limits, pool(1, items));
+            let span = generator.below(60).saturating_add(1);
+            let alone = check(text, limits, pool(1, items, span));
             for jobs in JOBS {
-                assert_eq!(check(text, limits, pool(jobs, items)), alone, "{budget}");
+                let found = check(text, limits, pool(jobs, items, span));
+                assert_eq!(found, alone, "{budget} {span}");
             }
             if alone.is_err_and(|err| err.kind == CheckErrorKind::Limit) {
                 limited = limited.saturating_add(1);
@@ -156,7 +160,7 @@ fn a_limit_met_both_in_a_check_and_while_certifying_names_the_line() {
             max_steps,
             ..Limits::DEFAULT
         };
-        let found = JOBS.map(|jobs| check(&text, limits, pool(jobs, 2)));
+        let found = JOBS.map(|jobs| check(&text, limits, pool(jobs, 2, 40)));
         let [alone, ..] = &found;
         for other in &found {
             assert_eq!(alone, other, "{max_steps}");
@@ -167,20 +171,6 @@ fn a_limit_met_both_in_a_check_and_while_certifying_names_the_line() {
         }
     }
     assert!(limited > 40 && limited < 150, "{limited}");
-}
-
-struct Broken<'a> {
-    text: &'a [u8],
-    fails: bool,
-}
-
-impl Read for Broken<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self.text.read(buf) {
-            Ok(0) if self.fails => Err(io::Error::other("reader failed")),
-            other => other,
-        }
-    }
 }
 
 #[test]
@@ -194,11 +184,12 @@ fn a_failed_or_truncated_read_gives_one_verdict_and_a_failed_one_never_accepts()
         let end = generator.below(text.len().saturating_add(1));
         let cut = text.as_bytes().get(..end).unwrap_or_default();
         let block = generator.below(3_000).saturating_add(1);
+        let span = generator.below(80).saturating_add(1);
         for fails in [false, true] {
             let found = JOBS.map(|jobs| {
                 let pool = Pool {
                     block,
-                    ..pool(jobs, 2)
+                    ..pool(jobs, 2, span)
                 };
                 let reader = Broken { text: cut, fails };
                 let policy = AxiomPolicy::custom(["P", "base"].map(String::from));

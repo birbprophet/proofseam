@@ -1,8 +1,9 @@
 use alloc::vec::Vec;
 
+use super::caches::Side;
 use super::fail::{Fail, Res};
 use super::recall::Key;
-use super::state::{Core, Side};
+use super::state::Core;
 use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
@@ -37,7 +38,7 @@ impl Core<'_> {
             }
             _ => {}
         }
-        let shared = self.heap.terms.shared(term, info);
+        let shared = self.heap.terms.rechecked(term, info);
         let mut key = Key::EMPTY;
         if shared {
             self.heap.key(term, scope, &mut key)?;
@@ -343,7 +344,7 @@ impl Core<'_> {
             }
             return Ok(found.value);
         }
-        let memo = if self.heap.terms.shared(term, info) {
+        let memo = if self.heap.terms.rechecked(term, info) {
             let at = self.heap.close(Shape::Lam, term, scope)?;
             Some(pair(at.0, expected.0))
         } else {

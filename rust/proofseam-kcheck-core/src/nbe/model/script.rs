@@ -746,7 +746,10 @@ impl Session {
     fn run_later(&mut self, script: &Script) -> Result<(), KernelError> {
         let enlisted = self.enlist(script);
         let size = if self.resets { 1 } else { usize::MAX };
-        let mut batches = self.checker.batches(0, size, u32::MAX).into_iter();
+        let mut batches = self
+            .checker
+            .batches(0..usize::MAX, size, u32::MAX)
+            .into_iter();
         if enlisted.is_err() {
             let mut inspector = self.checker.inspector(&self.own.store)?;
             let found = batches.try_for_each(|batch| inspector.inspect(batch));

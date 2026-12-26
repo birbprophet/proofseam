@@ -1,6 +1,5 @@
 use alloc::collections::BTreeSet;
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::constant::{Ctor, Inductive, Kind, Proof, Recursor, Rule, Traits};
@@ -13,7 +12,7 @@ use super::table::index;
 use super::term::{Node, TermId};
 use super::words::Word;
 use crate::env::InductiveFlags;
-use crate::level::{LevelId, NameId};
+use crate::level::{LevelId, NameId, NameTable};
 
 #[derive(Clone, Debug)]
 pub(super) struct TypeDecl {
@@ -61,6 +60,20 @@ pub(super) struct Block {
     pub(super) types: Vec<TypeDecl>,
     pub(super) ctors: Vec<CtorDecl>,
     pub(super) recs: Vec<RecDecl>,
+    called: Vec<NameId>,
+}
+
+impl Block {
+    pub(super) fn name_recs(&mut self, names: &NameTable) {
+        let text = |name| names.get(name).unwrap_or_default();
+        let known = |text: &str| names.lookup(text).unwrap_or(NameId(u32::MAX));
+        let types = self.types.iter().map(|decl| text(decl.header.name));
+        let own = types.clone().map(|name| known(&format!("{name}.rec")));
+        let first = types.clone().next().unwrap_or_default();
+        let nested = 1..=self.recs.len();
+        let nested = nested.map(|extra| known(&format!("{first}.rec_{extra}")));
+        self.called = own.chain(nested).collect();
+    }
 }
 
 struct Case {
@@ -1121,7 +1134,7 @@ impl Family<'_> {
         let mut prefix = self.params.clone();
         prefix.extend(&motives);
         prefix.extend(&minors);
-        let rec_names = self.rec_names(core)?;
+        let rec_names = self.rec_names();
         let mut functions = Vec::new();
         for &name in &rec_names {
             let head = core.con(name, &levels)?;
@@ -1169,21 +1182,10 @@ impl Family<'_> {
         Ok(())
     }
 
-    fn rec_names(&self, core: &Core<'_>) -> Res<Vec<NameId>> {
-        let names = core.names;
-        let first = self.block.types.first().ok_or(Fail::Invalid)?.header.name;
-        let first = String::from(names.get(first).ok_or(Fail::Invalid)?);
-        let mut found = Vec::new();
-        for (at, member) in self.members.iter().enumerate() {
-            let text = if at < self.block.types.len() {
-                format!("{}.rec", names.get(member.name).ok_or(Fail::Invalid)?)
-            } else {
-                let extra = at.saturating_sub(self.block.types.len()).saturating_add(1);
-                format!("{first}.rec_{extra}")
-            };
-            found.push(names.lookup(&text).unwrap_or(NameId(u32::MAX)));
-        }
-        Ok(found)
+    fn rec_names(&self) -> Vec<NameId> {
+        let called = self.block.called.iter().copied();
+        let called = called.chain(core::iter::repeat(NameId(u32::MAX)));
+        called.take(self.members.len()).collect()
     }
 }
 

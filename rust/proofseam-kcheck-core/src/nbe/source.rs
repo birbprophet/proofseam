@@ -2,6 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::fail::{Code, Fail};
+use super::stack::Stack;
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::term::{Base, Measured, Meta, Node, SCRATCH, Term, TermId, admit};
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
@@ -10,6 +11,7 @@ use crate::limits::payload_limit;
 use crate::nat::Nat;
 
 const GATHERED: usize = 64;
+const TEXTS: usize = 1 << 8;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Binding {
@@ -49,9 +51,9 @@ pub struct Source {
     exports: Option<Vec<TermId>>,
     base: Base,
     meta: Meta<'static>,
-    nats: Vec<Nat>,
+    nats: Stack<Nat, TEXTS>,
     known_nats: Interner,
-    strings: Vec<String>,
+    strings: Stack<String, TEXTS>,
     known_strings: Interner,
     max_nodes: usize,
 }
@@ -64,11 +66,36 @@ impl Source {
             exports: None,
             base: Base::default(),
             meta: Meta::new(most, payload_limit(max_nodes)),
-            nats: Vec::new(),
+            nats: Stack::new(),
             known_nats: Interner::new(),
-            strings: Vec::new(),
+            strings: Stack::new(),
             known_strings: Interner::new(),
             max_nodes: most,
+        }
+    }
+
+    pub const fn share(&mut self) {
+        self.base.share();
+        self.nats.share();
+        self.strings.share();
+        self.meta.share();
+    }
+
+    pub const fn settle(&mut self) {
+        self.base.settle();
+    }
+
+    #[must_use]
+    pub fn snapshot(&self) -> Self {
+        Self {
+            exports: None,
+            base: self.base.clone(),
+            meta: self.meta.snapshot(),
+            nats: self.nats.clone(),
+            known_nats: self.known_nats.clone(),
+            strings: self.strings.clone(),
+            known_strings: Interner::new(),
+            max_nodes: self.max_nodes,
         }
     }
 
@@ -213,7 +240,7 @@ impl Source {
     }
 
     #[inline(never)]
-    fn bind(&mut self, base: &mut Base, found: Binding) -> Option<()> {
+    fn bind(base: &mut Base, meta: &mut Meta<'static>, found: Binding) -> Option<()> {
         base.refer(found.ty)?;
         base.refer(found.body)?;
         let (domain, inner) = (base.measured(found.ty)?, base.measured(found.body)?);
@@ -223,7 +250,7 @@ impl Source {
         } else {
             Node::Lam(ty, body)
         };
-        base.push(&self.meta.join(node, &domain, &inner, true).ok()?)
+        base.push(&meta.join(node, &domain, &inner, true).ok()?)
     }
 
     #[inline]
@@ -232,7 +259,7 @@ impl Source {
         if self.exports.is_some() {
             return self.append_mapped(most, records);
         }
-        let mut base = core::mem::take(&mut self.base);
+        let (base, meta) = (&mut self.base, &mut self.meta);
         let mut count = 0_usize;
         let mut whole = Some(());
         while count < most {
@@ -241,9 +268,9 @@ impl Source {
             }
             let at = base.len();
             whole = if let Some((f, x)) = records.application(at) {
-                base.apply(&mut self.meta, f, x)
+                base.apply(meta, f, x)
             } else if let Some(binding) = records.binding(at) {
-                self.bind(&mut base, binding)
+                Self::bind(base, meta, binding)
             } else {
                 break;
             };
@@ -252,7 +279,6 @@ impl Source {
             }
             count = count.wrapping_add(1);
         }
-        self.base = base;
         whole.map(|()| count)
     }
 

@@ -15,14 +15,6 @@ pub fn index(value: u32) -> usize {
 
 #[must_use]
 #[inline]
-pub fn stacked<'t, T>(below: &'t [T], own: &'t [T], at: usize) -> Option<&'t T> {
-    below
-        .get(at)
-        .or_else(|| own.get(at.wrapping_sub(below.len())))
-}
-
-#[must_use]
-#[inline]
 pub fn pair(high: u32, low: u32) -> u64 {
     u64::from(high).wrapping_shl(32) | u64::from(low)
 }

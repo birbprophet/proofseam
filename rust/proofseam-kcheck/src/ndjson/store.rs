@@ -7,7 +7,7 @@ use proofseam_kcheck_core::nat::Nat;
 use proofseam_kcheck_core::nbe::{Checker, Entry, Records, Switches, Tables};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
-use super::pool::{Fault, Pool};
+use super::pool::{Crew, Fault, Pool};
 
 pub trait Store {
     fn begin(&mut self, policy: AxiomPolicy, v320: bool) -> Result<(), KernelError>;
@@ -38,6 +38,9 @@ pub struct Shared {
     tables: Tables,
     checker: Option<Checker>,
     pool: Pool,
+    crew: Option<Crew>,
+    cuts: Vec<usize>,
+    due: usize,
 }
 
 impl Shared {
@@ -48,6 +51,32 @@ impl Shared {
             tables: Tables::new(limits, max_export),
             checker: None,
             pool,
+            crew: None,
+            cuts: Vec::new(),
+            due: pool.span,
+        }
+    }
+
+    #[inline]
+    fn share(&mut self) {
+        if self.tables.export_len() >= self.due {
+            self.cut();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn cut(&mut self) {
+        let Some(checker) = self.checker.as_ref().filter(|own| !own.failed()) else {
+            return;
+        };
+        self.due = self.tables.export_len().saturating_add(self.pool.span);
+        self.tables.settle();
+        let last = self.cuts.last().copied().unwrap_or(0);
+        self.cuts.push(checker.len());
+        if self.pool.jobs > 1 {
+            let crew = self.crew.get_or_insert_with(|| Crew::new(self.pool));
+            crew.give(checker, &self.tables, last..checker.len());
         }
     }
 
@@ -61,7 +90,10 @@ impl Shared {
 
 impl Store for Shared {
     fn begin(&mut self, policy: AxiomPolicy, v320: bool) -> Result<(), KernelError> {
-        let made = Checker::new(&mut self.tables, policy, self.limits, self.switches, v320)?;
+        let mut made = Checker::new(&mut self.tables, policy, self.limits, self.switches, v320)?;
+        if self.pool.jobs > 1 {
+            made.share(&mut self.tables);
+        }
         self.checker = Some(made);
         Ok(())
     }
@@ -138,22 +170,32 @@ impl Store for Shared {
     }
 
     fn admit(&mut self, declarations: Vec<Declaration>) -> Result<(), KernelError> {
-        self.checker
-            .as_mut()
-            .ok_or(KernelError::InvalidExpr)?
-            .enlist(&mut self.tables, &declarations)
+        let checker = self.checker.as_mut().ok_or(KernelError::InvalidExpr)?;
+        checker.enlist(&mut self.tables, &declarations)?;
+        self.share();
+        Ok(())
     }
 
     fn admit_entry(&mut self, entry: &Entry<'_>) -> Option<Result<(), KernelError>> {
         let checker = self.checker.as_mut()?;
-        Some(checker.enlist_entry(&mut self.tables, entry))
+        let enlisted = checker.enlist_entry(&mut self.tables, entry);
+        self.share();
+        Some(enlisted)
     }
 
     fn settle(&mut self) -> Result<(), Fault> {
+        if self.crew.is_some() {
+            self.cut();
+        }
+        let ahead = self
+            .crew
+            .take()
+            .map_or_else(|| Ok(Vec::new()), Crew::finish)?;
         let Some(checker) = &mut self.checker else {
             return Ok(());
         };
-        let found = self.pool.check(checker, &self.tables)?;
+        let mut found = ahead;
+        found.extend(self.pool.check(checker, &self.tables, &self.cuts, &found)?);
         if checker.failed() {
             return Err(Fault::Failed);
         }

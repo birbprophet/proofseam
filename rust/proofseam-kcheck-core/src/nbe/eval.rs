@@ -1,6 +1,7 @@
+use super::caches::Side;
 use super::fail::{Fail, Res};
 use super::recall::Key;
-use super::state::{Core, Side};
+use super::state::Core;
 use super::table::{pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};

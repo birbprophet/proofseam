@@ -42,7 +42,6 @@ const ID_LIMIT: &str = "external id limit exceeded";
 const DECL_LIMIT: &str = "declaration limit exceeded";
 const NAME_BYTES: usize = 24;
 const MAX_EXPLAINED: usize = 4;
-const MOST_READERS: usize = 16;
 const UNSHARED_BLOCKS: usize = 2;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 
@@ -1432,7 +1431,7 @@ pub fn check_ndjson_file(
     let replayable = !parse_only && regular && file.stream_position().is_ok_and(|at| at == 0);
     let pool = Pool {
         readers: if shared {
-            pool.jobs.min(MOST_READERS)
+            pool.readers_for(parse_only)
         } else {
             1
         },
