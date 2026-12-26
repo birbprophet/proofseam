@@ -23,7 +23,6 @@
       "@types/bun": "1.5.0",
       "@types/node": "26.6.12",
       "effect": "4.2.1",
-      "oxc-parser": "0.163.0",
       "typescript": "7.1.2",
       "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
       "vite-plus": "1.11.1",
@@ -50,8 +49,7 @@
     "web:share-image": "node apps/web/src/share-image.ts",
     "web:test": "node apps/web/src/verify.ts",
     "web:preflight": "node apps/web/src/deploy-preflight.run.ts",
-    "web:check": "tsc -p tsconfig.website.json && tsc -p apps/web",
-    "kcheck:optimize-gate": "bun run packages/ops/src/kcheck-optimize-gate.ts"
+    "web:check": "tsc -p tsconfig.website.json && tsc -p apps/web"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "catalog:",

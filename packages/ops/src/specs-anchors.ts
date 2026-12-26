@@ -193,12 +193,22 @@ const auditBaseline = (input: {
         ];
   });
 
-export interface Retirement {
-  readonly suite: string;
+interface RetirementRange {
   readonly from: number;
   readonly to: number;
-  readonly digest: string;
 }
+export type Retirement =
+  | {
+      readonly suite: string;
+      readonly from: number;
+      readonly to: number;
+      readonly digest: string;
+    }
+  | {
+      readonly suite: string;
+      readonly ranges: ReadonlyArray<RetirementRange>;
+      readonly digest: string;
+    };
 const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
   {
     suite: "mbt packages/ops/src/contract-lock-self.mbt.test.ts",
@@ -213,6 +223,48 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     to: 46,
     digest:
       "sha256:4eeda6b1bab2be97791dd23c93ac23fec93654db516abab13bc42c17ef3a6ebf",
+  },
+  {
+    suite: "mbt packages/ops/src/kcheck-gate.mbt.test.ts",
+    from: 0,
+    to: 24,
+    digest:
+      "sha256:f6f927abb349f6c98239d13f5413f5b6d04a207699ef885b32b2a9842f1287d2",
+  },
+  {
+    suite: "mbt packages/core/src/realize/counterexample-replay.mbt.test.ts",
+    from: 0,
+    to: 6,
+    digest:
+      "sha256:16d4bd4858287a08433d7e9691a86e36a25da2feb5681539167d254b1e64e577",
+  },
+  {
+    suite: "mbt packages/core/src/witness/transcript-binding.mbt.test.ts",
+    from: 0,
+    to: 6,
+    digest:
+      "sha256:972227f4f32b5e2950fdcaf1c22af4316c1c94e7911505f15b99b3016fd0c296",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/zygote-staging.mbt.test.ts",
+    from: 0,
+    to: 5,
+    digest:
+      "sha256:74ca8cdfb0bb9c9d14c66a1962a5df671400efa6479911c2b8ad602806c7414f",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/lean-ts-conformance.mbt.test.ts",
+    from: 4,
+    to: 6,
+    digest:
+      "sha256:84385acdff8d1c1331a6b13758bdafe8d441ffa57a50f0c59cecfaf30e094a88",
+  },
+  {
+    suite: "mbt packages/core/src/realize/proc-staging.mbt.test.ts",
+    from: 10,
+    to: 11,
+    digest:
+      "sha256:05167a5dc6ae60b8df55704ce9fd56c3bfdf0a378f0505e787ea7071546eab4f",
   },
 ];
 
@@ -231,19 +283,50 @@ const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>
     )
   );
 
+const rangesOf = (pin: Retirement): ReadonlyArray<RetirementRange> =>
+  "ranges" in pin ? pin.ranges : [{ from: pin.from, to: pin.to }];
+
+const validRanges = (
+  ranges: ReadonlyArray<RetirementRange>,
+  length: number
+): boolean =>
+  ranges.length > 0 &&
+  Arr.every(
+    ranges,
+    ({ from, to }, index) =>
+      Number.isSafeInteger(from) &&
+      Number.isSafeInteger(to) &&
+      from >= 0 &&
+      from < to &&
+      to <= length &&
+      (index === 0 || (ranges[index - 1]?.to ?? 0) < from)
+  );
+
 const retire = (input: {
   readonly base: Suites;
   readonly retirements: ReadonlyArray<Retirement>;
 }): Suites =>
-  R.map(input.base, (breaks, name) => {
-    const approved = input.retirements.find(
-      ({ suite, to, digest }) =>
-        suite === name && breaksDigest(Arr.take(breaks, to)) === digest
-    );
-    return approved === undefined
-      ? breaks
-      : [...Arr.take(breaks, approved.from), ...Arr.drop(breaks, approved.to)];
-  });
+  R.fromEntries(
+    Arr.flatMap(R.toEntries(input.base), ([name, breaks]) => {
+      const approved = input.retirements.find((pin) => {
+        if (pin.suite !== name) return false;
+        const ranges = rangesOf(pin);
+        const end = ranges.at(-1)?.to ?? 0;
+        return (
+          validRanges(ranges, breaks.length) &&
+          breaksDigest(Arr.take(breaks, end)) === pin.digest
+        );
+      });
+      if (approved === undefined) return [[name, breaks] as const];
+      const ranges = rangesOf(approved);
+      const kept = Arr.filter(
+        breaks,
+        (_, index) =>
+          !Arr.some(ranges, ({ from, to }) => index >= from && index < to)
+      );
+      return kept.length === 0 ? [] : [[name, kept] as const];
+    })
+  );
 
 const runGit = (root: string, args: ReadonlyArray<string>) =>
   spawnSync(

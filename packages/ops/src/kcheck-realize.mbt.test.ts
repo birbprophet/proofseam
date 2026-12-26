@@ -66,6 +66,33 @@ it.effect(
         ok,
         checks: [{ name: "probe", ok, detail: "probe" }],
       });
+      const toolsVerdict = yield* exhaustive({
+        axes: {
+          hasCharon: [true, false],
+          hasAeneas: [true, false],
+          hasLeanPath: [true, false],
+        },
+        prop: ({ hasCharon, hasAeneas, hasLeanPath }) =>
+          Effect.sync(() => {
+            const tools = B.evaluateRealizeStatus({
+              charonPath: hasCharon ? "/opt/bin/charon" : undefined,
+              aeneasPath: hasAeneas ? "/opt/bin/aeneas" : undefined,
+              leanPaths: hasLeanPath ? ["/opt/lean"] : [],
+            });
+            assert.isFalse(tools.ok);
+            assert.strictEqual(
+              tools.status,
+              hasCharon && hasAeneas && hasLeanPath
+                ? "unverified"
+                : "unavailable"
+            );
+          }),
+      });
+      assert.strictEqual(
+        toolsVerdict._tag,
+        "Passed",
+        JSON.stringify(toolsVerdict)
+      );
       const verdict = yield* exhaustive({
         axes: {
           tooled: [true, false],

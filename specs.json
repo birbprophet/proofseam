@@ -17,135 +17,6 @@
     }
   },
   "mbt": {
-    "packages/ops/src/kcheck-gate.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/kcheck-optimize-gate/arena.ts",
-        "packages/ops/src/kcheck-optimize-gate/differential.ts",
-        "packages/ops/src/kcheck-optimize-gate/boundaries.ts"
-      ],
-      "breaks": [
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/arena.ts",
-          "find": "REJECTION.test(r.stderr)",
-          "replace": "true"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/arena.ts",
-          "find": "return loadIndex(input);",
-          "replace": "return Result.succeed([]);"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/differential.ts",
-          "find": "if (reference.error !== undefined || reference.signal !== null)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/differential.ts",
-          "find": "if (candidateVerdict !== referenceVerdict)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/differential.ts",
-          "find": "if (candidateSummary.axioms !== referenceSummary.axioms)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/differential.ts",
-          "find": "if (!isDeepStrictEqual(candidateSummary, referenceSummary))",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/differential.ts",
-          "find": "if (candPolicy === undefined || candPolicy !== refPolicy)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/differential.ts",
-          "find": "input.cases.length > 0 &&",
-          "replace": "true &&"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/differential.ts",
-          "find": "if (referenceExit !== 0 && referenceExit !== 1 && referenceExit !== 3)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/differential.ts",
-          "find": "return { path: absPath, exists: true, sha256: digest };",
-          "replace": "return { path: input.rawPath, exists: true, sha256: digest };"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "ok: clean.length > 0 && missingGaps.length === 0,",
-          "replace": "ok: clean.length > 0,"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "clean.length > 0 && missingGaps.length === 0",
-          "replace": "missingGaps.length === 0"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "if (decoded.success.length !== 1 || decoded.success[0] === undefined)",
-          "replace": "if (decoded.success[0] === undefined)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "if (openClaims.length > 0)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "if (prohibitedAxioms.length > 0)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "if (!C.receiptDischargesAll(receipt))",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "if (stripped[i] !== \"#\") break;",
-          "replace": "if (stripped[i] !== \"#\") { i += 1; continue; }"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "ok: Arr.some(crateAttrs, (a) => NO_STD_ATTR_RE.test(a)),",
-          "replace": "ok: true,"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "ok: Arr.some(crateAttrs, (a) => FORBID_UNSAFE_ATTR_RE.test(a)),",
-          "replace": "ok: true,"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "ok: bad.length === 0,",
-          "replace": "ok: true,"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "if (charonPath === null || aeneasPath === null || leanCount === 0)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "input.pureModules.ok &&",
-          "replace": "true &&"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "input.modules.length > 0 &&",
-          "replace": "true &&"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
-          "find": "allCleanVerified &&",
-          "replace": "true &&"
-        }
-      ]
-    },
     "apps/web/src/deploy-preflight.mbt.test.ts": {
       "covers": [
         "apps/web/src/deploy-checks.ts",
@@ -314,13 +185,10 @@
       "covers": [
         "packages/core/src/verifier/nanoda-quorum.ts",
         "packages/core/src/contract/quorum.ts",
-        "packages/core/src/realize/counterexample-replay.ts",
         "packages/core/src/contract/verdict-lattice.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
-        "packages/core/src/verifier/vacuity-gate.ts",
-        "packages/core/src/realize/proc.ts",
-        "packages/core/src/staged-exec.ts"
+        "packages/core/src/verifier/vacuity-gate.ts"
       ],
       "breaks": [
         {
@@ -342,16 +210,6 @@
           "file": "packages/core/src/contract/quorum.ts",
           "find": "? \"disagreement\" : \"rejected\"",
           "replace": "? \"rejected\" : \"disagreement\""
-        },
-        {
-          "file": "packages/core/src/realize/counterexample-replay.ts",
-          "find": "C.canonicalJson(output.success) === C.canonicalJson(witness.expected)",
-          "replace": "C.canonicalJson(output.success) === C.canonicalJson(witness.input)"
-        },
-        {
-          "file": "packages/core/src/realize/counterexample-replay.ts",
-          "find": "if (result.code !== 0)",
-          "replace": "if (result.code < 0)"
         },
         {
           "file": "packages/core/src/contract/verdict-lattice.ts",
@@ -382,48 +240,6 @@
           "file": "packages/core/src/verifier/vacuity-gate.ts",
           "find": "if (Arr.some(results, (r) => r.outcome === \"survived\"))",
           "replace": "if (Arr.every(results, (r) => r.outcome === \"survived\"))"
-        }
-      ]
-    },
-    "packages/core/src/realize/counterexample-replay.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/realize/counterexample-replay.ts",
-        "packages/core/src/contract/receipt.ts",
-        "packages/core/src/witness/repro.ts",
-        "packages/core/src/tape-replay.fake.ts",
-        "packages/core/src/realize/proc.ts",
-        "packages/core/src/staged-exec.ts"
-      ],
-      "breaks": [
-        {
-          "file": "packages/core/src/realize/counterexample-replay.ts",
-          "find": "C.canonicalJson(output.success) === C.canonicalJson(witness.expected)",
-          "replace": "C.canonicalJson(output.success) !== C.canonicalJson(witness.expected)"
-        },
-        {
-          "file": "packages/core/src/realize/counterexample-replay.ts",
-          "find": "if (result.code !== 0)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/core/src/realize/counterexample-replay.ts",
-          "find": "if (!safeIntegers(output.success))",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/core/src/realize/counterexample-replay.ts",
-          "find": "onExcessProperty: \"error\"",
-          "replace": "onExcessProperty: \"ignore\""
-        },
-        {
-          "file": "packages/core/src/contract/receipt.ts",
-          "find": "TRANSLATION_MISMATCH: 4,",
-          "replace": "TRANSLATION_MISMATCH: 0,"
-        },
-        {
-          "file": "packages/core/src/witness/repro.ts",
-          "find": "format: SurfaceBReplayFormat,",
-          "replace": "format: WitnessReproFormat,"
         }
       ]
     },
@@ -696,6 +512,11 @@
           "file": "packages/core/src/contract/receipt.ts",
           "find": "...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]),",
           "replace": "...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]), ...(r.hmacSha256 === undefined ? [] : [r.hmacSha256]),"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "TRANSLATION_MISMATCH: 4,",
+          "replace": "TRANSLATION_MISMATCH: 0,"
         }
       ]
     },
@@ -926,41 +747,6 @@
           "file": "packages/core/src/verifier/independent-kernel.ts",
           "find": "        ch.requireCompare === true &&\n        (ch.kind",
           "replace": "        false &&\n        (ch.kind"
-        }
-      ]
-    },
-    "packages/core/src/witness/transcript-binding.mbt.test.ts": {
-      "covers": ["packages/core/src/witness/transcript-binding.ts"],
-      "breaks": [
-        {
-          "file": "packages/core/src/witness/transcript-binding.ts",
-          "find": "binding.evidence.source !== \"human-acknowledged\"",
-          "replace": "false"
-        },
-        {
-          "file": "packages/core/src/witness/transcript-binding.ts",
-          "find": "binding.replay.source !== \"kernel-verified\"",
-          "replace": "false"
-        },
-        {
-          "file": "packages/core/src/witness/transcript-binding.ts",
-          "find": "transcriptKey(binding.transcript) !== transcriptKey(projected)",
-          "replace": "false"
-        },
-        {
-          "file": "packages/core/src/witness/transcript-binding.ts",
-          "find": "binding.claimHash !== witnessObligationHash(binding.evidence)",
-          "replace": "false"
-        },
-        {
-          "file": "packages/core/src/witness/transcript-binding.ts",
-          "find": "onExcessProperty: \"error\"",
-          "replace": "onExcessProperty: \"ignore\""
-        },
-        {
-          "file": "packages/core/src/witness/transcript-binding.ts",
-          "find": "source === trusted ? trusted : \"untrusted-ai\"",
-          "replace": "trusted"
         }
       ]
     },
@@ -1914,6 +1700,11 @@
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
           "find": "if (!pure && body !== \"malformed\") continue;",
           "replace": "if (!pure) continue;"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (charonPath === null || aeneasPath === null || leanCount === 0)",
+          "replace": "if (false)"
         }
       ]
     },
@@ -6924,35 +6715,6 @@
           "file": "packages/core/src/staged-exec.ts",
           "find": "mkdirSync(`${i.root}${FILL_DONE}`);",
           "replace": "mkdirSync(`${i.root}${FILL_DONE}`, { recursive: true });"
-        }
-      ]
-    },
-    "packages/core/src/verifier/zygote-staging.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/zygote-pool.ts",
-        "packages/core/src/staged-exec.ts",
-        "packages/core/src/staged-harness.fake.ts"
-      ],
-      "breaks": [
-        {
-          "file": "packages/core/src/verifier/zygote-pool.ts",
-          "find": "readStagedExec(rt.lean.identity)",
-          "replace": "resolveStagedExec(rt.lean.identity.path)"
-        },
-        {
-          "file": "packages/core/src/verifier/zygote-pool.ts",
-          "find": "stageInput(lean.bytes)",
-          "replace": "{ type: \"input\", stream: Stream.fromEffect(Effect.sync(() => readFileSync(lean.path))) }"
-        },
-        {
-          "file": "packages/core/src/verifier/zygote-pool.ts",
-          "find": "!isBelow({ root: root.success, path: lean.success.path })",
-          "replace": "false"
-        },
-        {
-          "file": "packages/core/src/verifier/zygote-pool.ts",
-          "find": "command: lean.path,",
-          "replace": "command: root,"
         },
         {
           "file": "packages/core/src/staged-exec.ts",
@@ -6965,7 +6727,6 @@
       "covers": [
         "packages/core/src/realize/proc.ts",
         "packages/core/src/staged-exec.ts",
-        "packages/core/src/realize/counterexample-replay.ts",
         "packages/core/src/realize/trace-diff.ts",
         "packages/core/src/realize/rust-guard.ts",
         "packages/core/src/staged-harness.fake.ts",
@@ -7033,16 +6794,10 @@
           "killedBy": "plans the same private view on every host without starting a process"
         },
         {
-          "file": "packages/core/src/realize/counterexample-replay.ts",
-          "find": "      identity: \"fresh\",\n",
-          "replace": "",
-          "killedBy": "re-resolves replay and trace commands per run and pins provenance-checked tools"
-        },
-        {
           "file": "packages/core/src/realize/trace-diff.ts",
           "find": "    identity: \"fresh\",\n",
           "replace": "",
-          "killedBy": "re-resolves replay and trace commands per run and pins provenance-checked tools"
+          "killedBy": "re-resolves trace commands per run and pins provenance-checked tools"
         }
       ],
       "timeoutSeconds": 120
@@ -7051,7 +6806,6 @@
       "covers": [
         "packages/core/src/realize/proc.ts",
         "packages/core/src/staged-exec.ts",
-        "packages/core/src/realize/counterexample-replay.ts",
         "packages/core/src/realize/trace-diff.ts",
         "packages/core/src/realize/rust-guard.ts",
         "packages/core/src/staged-harness.fake.ts",
@@ -20104,6 +19858,30 @@
           "find": "Arr.filter([base, sha], Str.isNonEmpty)",
           "replace": "Arr.filter([sha], Str.isNonEmpty)",
           "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "return kept.length === 0 ? [] : [[name, kept] as const];",
+          "replace": "return [];",
+          "killedBy": "retires only the pinned triples of a base suite and keeps every other triple"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "breaksDigest(Arr.take(breaks, end)) === pin.digest",
+          "replace": "true",
+          "killedBy": "retires only the pinned triples of a base suite and keeps every other triple"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "(index === 0 || (ranges[index - 1]?.to ?? 0) < from)",
+          "replace": "true",
+          "killedBy": "retires only the pinned triples of a base suite and keeps every other triple"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "!Arr.some(ranges, ({ from, to }) => index >= from && index < to)",
+          "replace": "!(index >= (ranges[0]?.from ?? 0) && index < (ranges[0]?.to ?? 0))",
+          "killedBy": "retires only the pinned triples of a base suite and keeps every other triple"
         }
       ],
       "timeoutSeconds": 120

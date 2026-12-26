@@ -308,16 +308,10 @@ export type {
 };
 export {
   renderSpecDriftRepro,
-  renderSurfaceBCounterexampleRepro,
-  renderSurfaceBVacuityRepro,
-  SurfaceBReplayFormat,
   WitnessReproFormat,
   WitnessReproSnippet,
 } from "./repro.ts";
-export type {
-  SpecDriftReproInput,
-  SurfaceBVacuityReproInput,
-} from "./repro.ts";
+export type { SpecDriftReproInput } from "./repro.ts";
 export {
   AnalysisReport,
   AnalyzeError,
@@ -350,27 +344,6 @@ export {
   prepareRustAnalyzer,
   runZeroMagicConstantGateJson,
 } from "./zero-magic-constant.ts";
-export {
-  bindWitnessTranscript,
-  decodeWitnessTranscriptBinding,
-  projectWitnessReplayEvent,
-  projectWitnessTranscript,
-  projectWitnessTranscriptEvent,
-  SpecDriftWitnessEvidence,
-  verifyWitnessTranscriptBinding,
-  WitnessBindingSource,
-  WitnessHumanVerdict,
-  witnessHumanTranscriptVerdict,
-  witnessObligationHash,
-  WitnessReplayAttestation,
-  WitnessTranscriptBinding,
-} from "./transcript-binding.ts";
-export type {
-  WitnessTranscriptBindingCheckId,
-  WitnessTranscriptBindingInput,
-  WitnessTranscriptBindingRefusal,
-  WitnessTranscriptBindingVerdict,
-} from "./transcript-binding.ts";
 export const EffectTag = S.Literals([
   "pure",
   "floatArith",

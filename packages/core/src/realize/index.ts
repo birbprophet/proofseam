@@ -13,11 +13,6 @@ export const canonicalizeVectors = (
 ): ReadonlyArray<ConformanceVector> => Arr.sort(vectors, vectorOrder);
 
 export {
-  CounterexampleReplayInput,
-  CounterexampleReplayVerdict,
-  replayCounterexample,
-} from "./counterexample-replay.ts";
-export {
   auditRustCrate,
   CrateAllowlist,
   crateAllowlistDigest,
@@ -178,6 +173,7 @@ export {
   type NumericComparison,
   parseTraceJsonl,
   runTraceCommand,
+  runTraceDiffCommands,
   splitCommand,
   type TraceCommandOptions,
   type TraceCommandRun,
@@ -193,7 +189,6 @@ export {
   type TraceStepSource,
   ulpDistance,
 } from "./trace-diff.ts";
-export { runTraceDiffCommands } from "./trace-command-control.ts";
 export {
   auditTraceSeamCoverage,
   formatTraceAuditMarkdown,

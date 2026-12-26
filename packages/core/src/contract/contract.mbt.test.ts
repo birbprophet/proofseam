@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
+import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -559,6 +559,34 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.strictEqual(completed, 120);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "maps every gate verdict to its fail-closed exit code",
+    () =>
+      Effect.gen(function* () {
+        const expected = {
+          PASS_SEALED: 0,
+          INFRA_ERROR: 1,
+          IMPL_VIOLATION: 2,
+          BOUNDARY_CHANGE: 3,
+          VACUOUS_CHECK: 2,
+          TRANSLATION_MISMATCH: 4,
+        } as const;
+        const verdict = yield* exhaustive({
+          axes: {
+            code: Rec.keys(expected),
+          },
+          prop: ({ code }) =>
+            Effect.sync(() => {
+              const actual = C.GATE_EXIT_CODES[code];
+              assert.strictEqual(actual, expected[code], code);
+              assert.strictEqual(actual === 0, code === "PASS_SEALED", code);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );

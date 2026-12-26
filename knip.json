@@ -10,7 +10,6 @@
       "project": ["src/**/*.ts!"]
     },
     "packages/core": {
-      "entry": ["src/verifier/zygote-pool.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.fake.ts!"],
       "ignoreDependencies": ["tree-sitter-rust"]
     },
@@ -32,8 +31,6 @@
       "entry": [
         "src/driver-catch-guard.ts",
         "src/eager-import-guard.ts",
-        "src/smoke-kernel-quorum.ts",
-        "src/smoke-pack-cli.ts",
         "src/specs-anchor-guard.ts"
       ],
       "project": ["src/**/*.ts"],
