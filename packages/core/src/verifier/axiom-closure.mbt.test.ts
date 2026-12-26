@@ -13,6 +13,7 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.fake.ts";
 import {
   drawTapeRuns,
   replayTapeRuns,
@@ -294,4 +295,162 @@ it.live(
       })
     ),
   60_000
+);
+
+const MUTUAL_SPLIT_SRC = `axiom X : Type
+axiom Y : Type
+axiom Z : Type
+mutual
+  inductive A : Type 1 where
+    | mk
+  inductive B : Type 1 where
+    | mk : X → B
+end
+mutual
+  inductive Even : Type 1 where
+    | z : Z → Even
+    | s : Odd → Even
+  inductive Odd : Type 1 where
+    | s : Y → Even → Odd
+end
+theorem t : A.mk = A.mk := rfl
+theorem tb : B = B := rfl
+theorem te : Even = Even := rfl
+theorem to : Odd = Odd := rfl
+`;
+
+it.live(
+  "preserves per-declaration axiom sets and closure hashes for mutual inductives in statement inspector",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const root = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            fs.realpathSync(
+              fs.mkdtempSync(path.join(os.tmpdir(), "axiom-mutual-"))
+            )
+          ),
+          (d) =>
+            Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
+        );
+        fs.writeFileSync(path.join(root, "Mutual.lean"), MUTUAL_SPLIT_SRC);
+        fs.writeFileSync(
+          path.join(root, "Insp.lean"),
+          V.buildStatementInspectorSource([])
+        );
+        yield* LeanServices.buildFixture({
+          lean: LEAN,
+          cwd: root,
+          steps: [["-o", "Mutual.olean", "Mutual.lean"]],
+        });
+        const { stdout } = yield* Effect.tryPromise(() =>
+          exec(
+            LEAN,
+            ["-j1", "--run", "Insp.lean", "MUT", "Mutual", "1", "Mutual"],
+            {
+              cwd: root,
+              env: {
+                PATH: `${path.dirname(LEAN)}${path.delimiter}${process.env.PATH ?? ""}`,
+                LEAN_PATH: root,
+              },
+            }
+          )
+        );
+        const version =
+          /version (\d+\.\d+\.\d+)/u.exec(
+            Str.trim(
+              (yield* Effect.tryPromise(() =>
+                exec(LEAN, ["--version"], { cwd: root })
+              )).stdout
+            )
+          )?.[1] ?? "4.36.0";
+        const report = yield* Effect.fromResult(
+          V.parseStatementInspectorOutput({
+            output: stdout,
+            nonce: "MUT",
+            expectedVersion: version,
+            toolchain: `leanprover/lean4:v${version}`,
+            moduleName: "Mutual",
+            specHash:
+              "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            closureModules: ["Mutual"],
+            stdAllowedPrefixes: [],
+            expectedAxioms: ["X", "Y", "Z"],
+            sandbox: "none",
+            memGuard: "none",
+          })
+        );
+        const thmMap = new Map(
+          Arr.map(report.theorems, (thm) => [thm.name, thm] as const)
+        );
+        const defMap = new Map(
+          Arr.map(report.closure, (d) => [d.name, d] as const)
+        );
+        const entryOf = (
+          block: "disjointLeft" | "disjointRight" | "cyclicEven" | "cyclicOdd",
+          role: "induct" | "ctor" | "thm"
+        ) => {
+          const declName = {
+            disjointLeft: { induct: "A", ctor: "A.mk", thm: "t" },
+            disjointRight: { induct: "B", ctor: "B.mk", thm: "tb" },
+            cyclicEven: { induct: "Even", ctor: "Even.z", thm: "te" },
+            cyclicOdd: { induct: "Odd", ctor: "Odd.s", thm: "to" },
+          }[block][role];
+          let expectedAx: ReadonlyArray<string> = ["Y", "Z"];
+          if (block === "disjointLeft") expectedAx = [];
+          else if (block === "disjointRight") expectedAx = ["X"];
+          const entry =
+            role === "thm" ? thmMap.get(declName) : defMap.get(declName);
+          return { declName, expectedAx, entry };
+        };
+        yield* exhaustive({
+          axes: {
+            block: [
+              "disjointLeft",
+              "disjointRight",
+              "cyclicEven",
+              "cyclicOdd",
+            ] as const,
+            role: ["induct", "ctor", "thm"] as const,
+          },
+          prop: ({ block, role }) =>
+            Effect.sync(() => {
+              const { declName, expectedAx, entry } = entryOf(block, role);
+              assert.isDefined(entry, declName);
+              assert.deepStrictEqual(entry.axioms, expectedAx, declName);
+            }),
+        });
+        assert.deepStrictEqual(defMap.get("Even.s")?.axioms, ["Y", "Z"]);
+        const tThm = thmMap.get("t");
+        assert.isDefined(tThm);
+        const tDefs = Arr.map(tThm.closureNames, (n) => {
+          const d = defMap.get(n);
+          assert.isDefined(d);
+          return d;
+        });
+        assert.strictEqual(
+          tThm.transitiveClosureHash,
+          V.computeTransitiveClosureHash({
+            toolchain: `leanprover/lean4:v${version}`,
+            name: "t",
+            levelParams: tThm.levelParams,
+            rawType: tThm.rawType,
+            axioms: [],
+            definitions: tDefs,
+          })
+        );
+        assert.notStrictEqual(
+          tThm.transitiveClosureHash,
+          V.computeTransitiveClosureHash({
+            toolchain: `leanprover/lean4:v${version}`,
+            name: "t",
+            levelParams: tThm.levelParams,
+            rawType: tThm.rawType,
+            axioms: ["X"],
+            definitions: tDefs,
+          })
+        );
+      })
+    ),
+  120_000
 );
