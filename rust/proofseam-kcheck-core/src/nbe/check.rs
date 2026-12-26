@@ -263,7 +263,7 @@ impl Core<'_> {
                 Some(known) => known,
                 None => self.eval(body, frame.scope())?,
             };
-            self.heap.vars.truncate(vars);
+            self.heap.truncate_vars(vars);
         }
         if self.args.len() > args {
             if let Some(own) = self.args.get_mut(args..) {

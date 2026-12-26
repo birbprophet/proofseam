@@ -8,7 +8,7 @@ use super::term::{Node, TermId};
 use super::value::{Cell, Val};
 use super::words::Word;
 use crate::expr::is_byte_hex;
-use crate::limbs::{cost_of, merged, product};
+use crate::limbs::{cost_of, div_rem, merged, product};
 use crate::limits::MAX_NAT_BITS;
 use crate::nat::{Nat, NatOp};
 
@@ -212,8 +212,8 @@ impl Core<'_> {
                 }
                 multiplied(&a, &b)
             }
-            Native::Div => a.div_rem(&b).0,
-            Native::Mod => a.div_rem(&b).1,
+            Native::Div => div_rem(&a, &b).0,
+            Native::Mod => div_rem(&a, &b).1,
             Native::Land => combined(&a, &b, |x, y| x & y),
             Native::Lor => combined(&a, &b, |x, y| x | y),
             Native::Xor => combined(&a, &b, |x, y| x ^ y),
@@ -225,7 +225,7 @@ impl Core<'_> {
         let (mut a, mut b) = (a, b);
         while !a.is_zero() {
             self.spend_op(NatOp::Mod, &b, &a)?;
-            let rest = b.div_rem(&a).1;
+            let rest = div_rem(&b, &a).1;
             b = a;
             a = rest;
             self.tick()?;

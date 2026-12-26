@@ -63,7 +63,7 @@ impl Core<'_> {
         let result = f(self, base);
         self.trail.truncate(trail);
         self.args.truncate(base);
-        self.heap.vars.truncate(vars);
+        self.heap.truncate_vars(vars);
         self.leave();
         result
     }
@@ -120,7 +120,7 @@ impl Core<'_> {
                     let vars = self.heap.vars_len();
                     let frame = self.heap.frame(head)?;
                     let next = self.descend(term, frame, base, pick)?;
-                    self.heap.vars.truncate(vars);
+                    self.heap.truncate_vars(vars);
                     let Next::Head(next) = next else {
                         return Ok(next);
                     };
@@ -349,7 +349,7 @@ impl Core<'_> {
         let vars = self.heap.vars_len();
         let frame = self.heap.root_frame(root)?;
         let head = self.descend(value, frame, base, pick)?;
-        self.heap.vars.truncate(vars);
+        self.heap.truncate_vars(vars);
         Ok(head)
     }
 
@@ -509,7 +509,7 @@ impl Core<'_> {
                 self.args.push(call);
             }
             self.args.extend_from_within(end..from);
-            self.heap.vars.truncate(vars);
+            self.heap.truncate_vars(vars);
             self.args.copy_within(from.., keep);
             self.args
                 .truncate(keep.saturating_add(fields).saturating_add(calls));

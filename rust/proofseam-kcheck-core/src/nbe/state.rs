@@ -12,15 +12,13 @@ use super::fail::{Code, Fail, Res};
 use super::library::{Certified, Draft, Library, Meter, Own};
 use super::quote::QuoteMap;
 use super::recall::{Found, Key, Recall};
-use super::table::{Memo, Paged, index, stacked, widen};
+use super::table::{Memo, Paged, index, stacked};
 use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{self, Cell, EPOCH, Heap, Val};
 use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
-const SIDE_CAP: usize = EPOCH << 1;
-const SIDE_LEAST: usize = 1 << 8;
 const RECENT: usize = 16;
 pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 13;
@@ -145,7 +143,7 @@ impl Fixed {
 #[derive(Clone, Debug)]
 pub(super) struct Caches {
     switches: Switches,
-    sides: [Vec<u32>; 9],
+    sides: [Paged; 9],
     pub(super) conv: Memo,
     pub(super) fits: Memo,
     pub(super) levels: Memo,
@@ -162,7 +160,7 @@ impl Caches {
     const fn new(on: Switches) -> Self {
         Self {
             switches: on,
-            sides: [const { Vec::new() }; 9],
+            sides: [const { Paged::new() }; 9],
             conv: Memo::new(MEMO_LIMIT, on.has(4)),
             fits: Memo::new(MEMO_LIMIT, on.has(0)),
             levels: Memo::new(MEMO_LIMIT, on.has(5)),
@@ -204,7 +202,7 @@ impl Caches {
             .sides
             .get(side.at())
             .and_then(|list| list.get(index(at.0)));
-        Val(known.copied().unwrap_or(0))
+        Val(known.unwrap_or(0))
     }
 
     #[inline]
@@ -219,26 +217,15 @@ impl Caches {
     }
 
     fn write(&mut self, side: Side, at: Val, value: Val) {
-        let at = index(at.0);
-        let Some(list) = self.sides.get_mut(side.at()) else {
-            return;
-        };
-        if list.len() <= at {
-            let len = at.saturating_add(1).saturating_add(at.wrapping_shr(1));
-            widen(list, len.max(SIDE_LEAST));
-        }
-        if let Some(slot) = list.get_mut(at) {
-            *slot = value.0;
+        if let Some(list) = self.sides.get_mut(side.at()) {
+            list.set_growing(index(at.0), value.0);
         }
     }
 
     fn clear(&mut self) {
         for side in Side::ALL {
             if let Some(list) = self.sides.get_mut(side.at()) {
-                list.clear();
-                if list.capacity() > SIDE_CAP {
-                    list.shrink_to(SIDE_CAP);
-                }
+                list.reset_bounded();
             }
         }
         self.forget_numbers();
@@ -267,8 +254,7 @@ impl Caches {
             &self.spare.0,
             &self.spare.1,
         ];
-        let sides = self.sides.iter();
-        let sides = sides.map(|side| side.iter().filter(|&&at| at != 0).count());
+        let sides = self.sides.iter().map(Paged::held);
         let mut held: Vec<usize> = memos.iter().map(|memo| memo.held()).chain(sides).collect();
         held.extend([self.recent.len(), self.recall.held()]);
         held
@@ -633,7 +619,7 @@ impl<'a> Core<'a> {
                 self.depth = depth;
                 self.args.truncate(args);
                 self.spine.truncate(spine);
-                self.heap.vars.truncate(vars);
+                self.heap.truncate_vars(vars);
                 Ok(None)
             }
             other => other.map(Some),

@@ -10,7 +10,6 @@ use proofseam_kcheck_core::env::{
 use proofseam_kcheck_core::expr::{ExportId, ExportNode, ExprId, Literal, Proof, is_byte_hex};
 use proofseam_kcheck_core::level::{Level, LevelId, NameId};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
-use proofseam_kcheck_core::nat::{Nat, decimal_parse_cost};
 use proofseam_kcheck_core::nbe::tally::{Event, hit};
 use proofseam_kcheck_core::nbe::{Binding, Entry, Records, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
@@ -774,9 +773,9 @@ impl<S: Store> StreamState<S> {
             }
             self.literal_steps = self
                 .literal_steps
-                .checked_sub(decimal_parse_cost(raw.len()))
+                .checked_sub(proofseam_kcheck_core::nat::decimal_parse_cost(raw.len()))
                 .ok_or_else(|| CheckError::parse(line_no, LITERAL_STEP_LIMIT))?;
-            let nat = Nat::parse_decimal_canonical(raw)
+            let nat = proofseam_kcheck_core::limbs::parse_decimal_canonical(raw)
                 .map_err(|err| CheckError::parse(line_no, err.to_string()))?;
             return self
                 .store
