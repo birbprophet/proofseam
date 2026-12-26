@@ -298,3 +298,201 @@ fn sdf_csg_and_smooth_union_adversarial_bounds() -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+const fn xorshift64(mut x: u64) -> u64 {
+    x ^= x.wrapping_shl(13);
+    x ^= x.wrapping_shr(7);
+    x ^= x.wrapping_shl(17);
+    x
+}
+
+fn smooth_union_u128_ref(a: i64, b: i64, k: i64) -> Option<i64> {
+    let base = op_union(a, b);
+    if k <= 0 {
+        return Some(base);
+    }
+    let diff = a.abs_diff(b);
+    let ku = k.unsigned_abs();
+    let Some(h) = ku.checked_sub(diff) else {
+        return Some(base);
+    };
+    if h == 0 {
+        return Some(base);
+    }
+    let num = u128::from(h).checked_mul(u128::from(h))?;
+    let den = u128::from(ku).checked_mul(4)?;
+    let blend = i64::try_from(num.checked_div(den)?).ok()?;
+    base.checked_sub(blend)
+}
+
+fn check_smooth_union_equiv(
+    a: i64,
+    b: i64,
+    k: i64,
+    branch_hits: &mut [u64; 4],
+) -> Result<(), &'static str> {
+    let actual = op_smooth_union_approx(a, b, k);
+    let expected = smooth_union_u128_ref(a, b, k);
+    assert_eq!(actual, expected);
+    assert_eq!(op_smooth_union_approx(b, a, k), expected);
+    if k > 0 {
+        let diff = a.abs_diff(b);
+        let ku = k.unsigned_abs();
+        if let Some(h) = ku.checked_sub(diff)
+            && h > 0
+        {
+            let h_fits = h.checked_mul(h).is_some();
+            let k_fits = ku.checked_mul(4).is_some();
+            let slot = match (h_fits, k_fits) {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, true) => 2,
+                (false, false) => 3,
+            };
+            if let Some(c) = branch_hits.get_mut(slot) {
+                *c = c.saturating_add(1);
+            }
+        }
+        let base = op_union(a, b);
+        if let Some(res) = actual {
+            assert!(res <= base);
+            let drop = base.checked_sub(res).ok_or("drop underflow")?;
+            let max_drop = k.checked_div(4).ok_or("max drop")?;
+            assert!(drop <= max_drop);
+        }
+    }
+    Ok(())
+}
+
+const fn sample_smooth_union_triple(
+    step: u32,
+    r1: u64,
+    r2: u64,
+    r3: u64,
+    u32_max: i64,
+    ku_cliff: i64,
+) -> (i64, i64, i64) {
+    match step & 3 {
+        0 => {
+            let a = i64::from_le_bytes((r1 & 0xFFFF).to_le_bytes()).saturating_sub(32_768);
+            let b = i64::from_le_bytes((r2 & 0xFFFF).to_le_bytes()).saturating_sub(32_768);
+            let k = i64::from_le_bytes((r3 & 0xFFFF).to_le_bytes());
+            (a, b, k)
+        }
+        1 => {
+            let a =
+                i64::from_le_bytes((r1 & 0x0001_FFFF_FFFF).to_le_bytes()).saturating_sub(u32_max);
+            let b =
+                i64::from_le_bytes((r2 & 0x0001_FFFF_FFFF).to_le_bytes()).saturating_sub(u32_max);
+            let k = i64::from_le_bytes((r3 & 0x0001_FFFF_FFFF).to_le_bytes()).saturating_add(1);
+            (a, b, k)
+        }
+        2 => {
+            let a = i64::from_le_bytes(r1.to_le_bytes());
+            let delta =
+                i64::from_le_bytes((r2 & 0x0003_FFFF_FFFF).to_le_bytes()).saturating_sub(u32_max);
+            let b = a.saturating_add(delta);
+            let k = ku_cliff
+                .saturating_sub(1_000)
+                .saturating_add(i64::from_le_bytes((r3 & 0x0FFF).to_le_bytes()));
+            (a, b, k)
+        }
+        _ => {
+            let a = i64::from_le_bytes(r1.to_le_bytes());
+            let b = i64::from_le_bytes(r2.to_le_bytes());
+            let k = i64::from_le_bytes(r3.to_le_bytes());
+            (a, b, k)
+        }
+    }
+}
+
+#[test]
+fn op_smooth_union_approx_u64_fast_path_equiv_u128_property() -> Result<(), &'static str> {
+    let u32_max = i64::from(u32::MAX);
+    let ku_cliff = i64::MAX.checked_div(2).ok_or("ku cliff")?;
+    let ks = [
+        i64::MIN,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        u32_max.saturating_sub(1),
+        u32_max,
+        u32_max.saturating_add(1),
+        ku_cliff.saturating_sub(1),
+        ku_cliff,
+        ku_cliff.saturating_add(1),
+        i64::MAX.saturating_sub(1),
+        i64::MAX,
+    ];
+    let hs = [
+        0_i64,
+        1,
+        2,
+        u32_max.saturating_sub(1),
+        u32_max,
+        u32_max.saturating_add(1),
+        ku_cliff.saturating_sub(1),
+        ku_cliff,
+        ku_cliff.saturating_add(1),
+        i64::MAX.saturating_sub(1),
+        i64::MAX,
+    ];
+    let anchors = [
+        i64::MIN,
+        i64::MIN.saturating_add(1),
+        -ku_cliff,
+        -u32_max,
+        -1,
+        0,
+        1,
+        u32_max,
+        ku_cliff,
+        i64::MAX.saturating_sub(1),
+        i64::MAX,
+    ];
+
+    let mut branch_hits = [0_u64; 4];
+
+    for &k in &ks {
+        for &a in &anchors {
+            for &b in &anchors {
+                check_smooth_union_equiv(a, b, k, &mut branch_hits)?;
+            }
+            if k > 0 {
+                for &h in &hs {
+                    if let Some(diff) = k.checked_sub(h)
+                        && diff >= 0
+                    {
+                        if let Some(b) = a.checked_add(diff) {
+                            check_smooth_union_equiv(a, b, k, &mut branch_hits)?;
+                        }
+                        if let Some(b) = a.checked_sub(diff) {
+                            check_smooth_union_equiv(a, b, k, &mut branch_hits)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut state = 0x517c_c1b7_2722_0a95_u64;
+    for step in 0_u32..20_000 {
+        state = xorshift64(state);
+        let r1 = state;
+        state = xorshift64(state);
+        let r2 = state;
+        state = xorshift64(state);
+        let r3 = state;
+        let (a, b, k) = sample_smooth_union_triple(step, r1, r2, r3, u32_max, ku_cliff);
+        check_smooth_union_equiv(a, b, k, &mut branch_hits)?;
+    }
+
+    for hits in branch_hits {
+        assert!(hits > 0);
+    }
+    Ok(())
+}
