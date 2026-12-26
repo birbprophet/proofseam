@@ -481,15 +481,52 @@ const trustedBaseline = Effect.gen(function* () {
 const subsetBaseline = (
   baseline: Statements.StatementBaseline,
   allowed: ReadonlySet<string>
-): Statements.StatementBaseline => {
+): Statements.StatementBaseline | undefined => {
   const modules: Record<
     string,
     Statements.StatementBaseline["modules"][string]
   > = {};
   for (const [name, entry] of Object.entries(baseline.modules))
     if (allowed.has(name)) modules[name] = entry;
-  return { ...baseline, modules };
+  return Object.keys(modules).length === 0
+    ? undefined
+    : { ...baseline, modules };
 };
+
+const externalTheoremNames = (
+  baseline: Statements.StatementBaseline,
+  allowed: ReadonlySet<string>
+): ReadonlySet<string> => {
+  const names = new Set<string>();
+  for (const [moduleName, entry] of Object.entries(baseline.modules)) {
+    if (allowed.has(moduleName)) continue;
+    for (const theorem of Object.keys(entry.theorems)) names.add(theorem);
+  }
+  return names;
+};
+
+const scopeHeadReceipts = (
+  head: ReadonlyArray<C.VerificationReceipt>,
+  external: ReadonlySet<string>,
+  secret: string
+) =>
+  Effect.forEach(
+    head,
+    (receipt) =>
+      Effect.gen(function* () {
+        const claims = Arr.filter(receipt.claims, (c) => !external.has(c.name));
+        if (claims.length === receipt.claims.length) return receipt;
+        const derived = C.deriveReceipt({
+          parent: receipt,
+          patch: { claims, theoremCount: claims.length },
+          secret,
+        });
+        if (Result.isFailure(derived))
+          return yield* fail(`${receipt.moduleName}: ${derived.failure}`);
+        return derived.success;
+      }),
+    { concurrency: 1 }
+  );
 
 const statementStage = (
   head: ReadonlyArray<C.VerificationReceipt>,
@@ -503,19 +540,37 @@ const statementStage = (
       )
     );
     const rawTrusted = yield* trustedBaseline;
+    if (rawTrusted !== undefined) {
+      const regressions = Statements.statementRegressions({
+        baseline: rawBaseline,
+        trusted: rawTrusted,
+      });
+      yield* ensure(
+        regressions.length === 0,
+        `${Statements.STATEMENT_BASELINE_PATH} weakens the merge base: ${Arr.join(regressions, "; ")}. Restore these statements.`
+      );
+    }
     const allowed = new Set(Arr.map(head, (r) => r.moduleName));
     const baseline =
       opts.modules === undefined
         ? rawBaseline
-        : subsetBaseline(rawBaseline, allowed);
+        : (subsetBaseline(rawBaseline, allowed) ?? rawBaseline);
     const trusted =
       rawTrusted === undefined || opts.modules === undefined
         ? rawTrusted
         : subsetBaseline(rawTrusted, allowed);
+    const scopedHead =
+      opts.modules === undefined
+        ? head
+        : yield* scopeHeadReceipts(
+            head,
+            externalTheoremNames(rawBaseline, allowed),
+            secret
+          );
     const toolchain = Str.trim(
       readFileSync(join(ROOT, "lean/lean-toolchain"), "utf8")
     );
-    const sources = { baseline, trusted, head, toolchain };
+    const sources = { baseline, trusted, head: scopedHead, toolchain };
     const measured = Statements.modulesToMeasure(sources);
     const reports = yield* measureStatements(measured);
     const pair = yield* orFail(
@@ -811,7 +866,7 @@ const program = Effect.gen(function* () {
         "; "
       )}. The remaining ${String(receipts.length - mints.length)} modules have kernel receipts only.`,
       `Statement immutability: ${String(statements.theorems)} theorems match \`${Statements.STATEMENT_BASELINE_PATH}\` (${String(statements.measured)} modules re-elaborated). ${statements.based ? "No statement at the merge base is altered or dropped" : "The merge base has no baseline"}. Workflow lock: ${String(lock.checkedInvariants.length)} invariants hold.`,
-      `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`,
+      `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${opts.skipExtras ? "skipped (scoped shard)." : `${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`}`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0
           ? "none"
