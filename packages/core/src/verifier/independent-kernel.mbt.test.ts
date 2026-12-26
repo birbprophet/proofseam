@@ -908,6 +908,8 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
           '{"ie":17,"lam":{"name":0,"type":1,"body":0,"binderInfo":"bad"}}',
           '{"ie":17,"letE":{"name":0,"type":1,"value":0,"body":0,"nondep":"true"}}',
           '{"ie":17,"mdata":{"data":{"":"v"},"expr":0}}',
+          '{"ie":17,"mdata":{"data":{"\\ud800":"v"},"expr":0}}',
+          '{"ie":17,"mdata":{"data":{"\\udfff":"v"},"expr":0}}',
           '{"ie":17,"__proto__":0}',
           '{"def":{"all":[8],"hints":"abbrev","levelParams":[],"name":8,"safety":"safe","type":1,"value":0},"thm":{"all":[8],"levelParams":[],"name":8,"type":1,"value":0}}',
           '{"def":{"all":[8],"hints":"abbrev","levelParams":[],"levelParams":[],"name":8,"safety":"safe","type":1,"value":0}}',
@@ -916,6 +918,71 @@ describe("@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracl
           '{"il":6,"param":99}',
           '{"thm":{"all":[10],"levelParams":[],"name":10,"type":16,"value":0}}',
         ];
+        const def8Line =
+          '{"def":{"all":[8],"hints":"abbrev","levelParams":[2],"name":8,"safety":"safe","type":1,"value":0}}';
+        const mdataTrailing =
+          '{"thm":{"all":[10],"levelParams":[],"name":10,"type":17,"value":0}}';
+        for (const validMdata of [
+          '{"ie":17,"mdata":{"data":{},"expr":0}}',
+          '{"ie":17,"mdata":{"data":{"k":null},"expr":0}}',
+          '{"ie":17,"mdata":{"data":{"k":"v"},"expr":0}}',
+        ]) {
+          const art = pack([
+            ...baseLines,
+            inductiveLine,
+            validMdata,
+            def8Line,
+            mdataTrailing,
+          ]);
+          assert.isDefined(
+            Q.parseLeanExportArtifact({ artifact: art, collectIndex: true })
+          );
+          assert.isDefined(
+            Q.parseLeanExportArtifact({ artifact: art, collectIndex: false })
+          );
+        }
+        const mdataCompleteCases: ReadonlyArray<string> = [
+          '{"ie":17,"mdata":{"data":{"":"v"},"expr":0}}',
+          '{"ie":17,"mdata":{"data":{"\\ud800":"v"},"expr":0}}',
+          '{"ie":17,"mdata":{"data":{"\\udfff":"v"},"expr":0}}',
+          '{"ie":17,"natVal":"01"}',
+          '{"ie":17,"lam":{"name":0,"type":1,"body":0,"binderInfo":"bad"}}',
+          '{"ie":17,"letE":{"name":0,"type":1,"value":0,"body":0,"nondep":"true"}}',
+          '{"ie":17,"__proto__":0}',
+        ];
+        for (const i of Arr.range(0, mdataCompleteCases.length - 1)) {
+          const res = yield* checkTape({
+            token: encodeTape([i]),
+            gen: (t) =>
+              Arr.getUnsafe(
+                mdataCompleteCases,
+                t.int(0, mdataCompleteCases.length - 1)
+              ),
+            prop: (bad) =>
+              Effect.sync(() => {
+                const art = pack([
+                  ...baseLines,
+                  inductiveLine,
+                  bad,
+                  def8Line,
+                  mdataTrailing,
+                ]);
+                assert.isUndefined(
+                  Q.parseLeanExportArtifact({
+                    artifact: art,
+                    collectIndex: true,
+                  })
+                );
+                assert.isUndefined(
+                  Q.parseLeanExportArtifact({
+                    artifact: art,
+                    collectIndex: false,
+                  })
+                );
+              }),
+          });
+          assert.strictEqual(res._tag, "Passed", JSON.stringify(res));
+        }
         for (const i of Arr.range(0, badRows.length - 1)) {
           const res = yield* checkTape({
             token: encodeTape([i]),

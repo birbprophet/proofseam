@@ -55,7 +55,10 @@ const isBinderInfo = (v: unknown): boolean =>
   v === "instImplicit";
 const isQuotKind = (v: unknown): v is "type" | "ctor" | "lift" | "ind" =>
   v === "type" || v === "ctor" || v === "lift" || v === "ind";
-const isMdataData = S.is(S.Record(C.WellFormedString, S.Json));
+const decodeMdataData = S.decodeUnknownOption(
+  S.Record(C.WellFormedString, S.Json),
+  strict
+);
 const isHints = (v: unknown): boolean => {
   if (v === "abbrev" || v === "opaque") return true;
   if (!isRecord(v)) return false;
@@ -899,7 +902,7 @@ const makeReader = (collectIndex: boolean) => {
           !hasOwn(v, "data") ||
           !hasOwn(v, "expr") ||
           !isExpr(v.expr) ||
-          !isMdataData(v.data)
+          Option.isNone(decodeMdataData(v.data))
         )
           return false;
         node = { mdata: { expr: v.expr } };

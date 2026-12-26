@@ -688,58 +688,103 @@ def toJsonArr (xs : List String) : Json :=
 structure AxiomMemo where
   done : Std.HashMap Name (Array Name) := {}
   strings : Std.HashMap Name (List String) := {}
-  busy : NameSet := {}
+  idx : Std.HashMap Name Nat := {}
+  low : Std.HashMap Name Nat := {}
+  onStack : NameSet := {}
+  stack : Array Name := #[]
+  partialAx : Array NameSet := #[]
+  nextIdx : Nat := 0
 
-def axiomNode (env : Environment) (c : Name) : Name × List Name × List Expr :=
-  let block (ind : Name) : Name × List Name × List Expr :=
-    match env.find? ind with
-    | some (.inductInfo root) =>
-      let (members, types) := root.all.foldl (fun (ms, ts) n =>
-        match env.find? n with
-        | some (.inductInfo v) =>
-          let ms := n :: v.ctors ++ ms
-          let ts := v.ctors.foldl (fun acc ct =>
-            match env.find? ct with
-            | some cti => cti.type :: acc
-            | none => acc) (v.type :: ts)
-          (ms, ts)
-        | _ => (ms, ts)) ([], [])
-      (root.all.head?.getD ind, members, types)
-    | _ => (ind, [], [])
+def axiomDirectDeps (env : Environment) (c : Name) : NameSet :=
+  let add (s : NameSet) (e : Expr) : NameSet :=
+    e.getUsedConstantsAsSet.foldl (fun acc n => acc.insert n) s
   match env.find? c with
-  | some (.inductInfo _) => block c
-  | some (.ctorInfo v) => block v.induct
-  | some (.defnInfo v) => (c, [], [v.type, v.value])
-  | some (.thmInfo v) => (c, [], [v.type, v.value])
-  | some (.opaqueInfo v) => (c, [], [v.type, v.value])
-  | some (.axiomInfo v) => (c, [], [v.type])
-  | some (.recInfo v) => (c, [], [v.type])
-  | some (.quotInfo _) => (c, [], [])
-  | none => (c, [], [])
+  | some (.axiomInfo v) => add {} v.type
+  | some (.defnInfo v) => add (add {} v.type) v.value
+  | some (.thmInfo v) => add (add {} v.type) v.value
+  | some (.opaqueInfo v) => add (add {} v.type) v.value
+  | some (.quotInfo _) => {}
+  | some (.ctorInfo v) => add {} v.type
+  | some (.recInfo v) => add {} v.type
+  | some (.inductInfo v) =>
+    v.ctors.foldl (fun acc ct => acc.insert ct) (add {} v.type)
+  | none => {}
 
-partial def axiomsOf (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : IO (Array Name) := do
-  if let some axs := (← memo.get).done[c]? then return axs
-  match env.find? c with
-  | some ci =>
-    if ci.isUnsafe || ci.isPartial then
-      let axs ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
-      memo.modify fun m => { m with done := m.done.insert c axs }
-      return axs
-  | none => return #[]
-  let (root, members, exprs) := axiomNode env c
-  if (← memo.get).busy.contains root then
-    return ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
-  memo.modify fun m => { m with busy := m.busy.insert root }
-  let mut found : NameSet := match env.find? c with
+partial def tarjanAxioms (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : IO (Array Name) := do
+  let m0 ← memo.get
+  if let some axs := m0.done[c]? then return axs
+  if m0.onStack.contains c then return #[]
+  let myIdx := m0.nextIdx
+  let framePos := m0.stack.size
+  let myAx : NameSet := match env.find? c with
     | some (.axiomInfo _) => NameSet.empty.insert c
     | _ => {}
-  for e in exprs do
-    for dep in e.getUsedConstantsAsSet do
-      if members.contains dep then continue
-      for ax in ← axiomsOf env memo dep do found := found.insert ax
-  let axs := found.toArray.qsort Name.lt
-  memo.modify fun m => { m with done := (root :: members).foldl (fun d n => d.insert n axs) m.done, busy := m.busy.erase root }
-  return axs
+  memo.modify fun st => { st with
+    idx := st.idx.insert c myIdx
+    low := st.low.insert c myIdx
+    onStack := st.onStack.insert c
+    stack := st.stack.push c
+    partialAx := st.partialAx.push myAx
+    nextIdx := myIdx + 1
+  }
+  let deps := axiomDirectDeps env c
+  for dep in deps do
+    let dDone? ← do
+      let st ← memo.get
+      pure st.done[dep]?
+    if let some dAxs := dDone? then
+      memo.modify fun s => { s with
+        partialAx := s.partialAx.modify framePos (fun acc => dAxs.foldl (fun a x => a.insert x) acc)
+      }
+    else
+      let depInfo ← do
+        let st ← memo.get
+        pure (st.idx[dep]?, st.onStack.contains dep)
+      match depInfo with
+      | (some depIdx, true) =>
+        memo.modify fun s =>
+          let curLow := s.low[c]?.getD myIdx
+          if depIdx < curLow then { s with low := s.low.insert c depIdx } else s
+      | (some _, false) => pure ()
+      | (none, _) =>
+        let _ ← tarjanAxioms env memo dep
+        let dDone2? ← do
+          let st ← memo.get
+          pure st.done[dep]?
+        if let some dAxs := dDone2? then
+          memo.modify fun s => { s with
+            partialAx := s.partialAx.modify framePos (fun acc => dAxs.foldl (fun a x => a.insert x) acc)
+          }
+        else
+          memo.modify fun s =>
+            let depLow := s.low[dep]?.getD myIdx
+            let curLow := s.low[c]?.getD myIdx
+            if depLow < curLow then { s with low := s.low.insert c depLow } else s
+  let stFinal ← memo.get
+  let myLow := stFinal.low[c]?.getD myIdx
+  if myLow == myIdx then
+    let mut sccMembers : List Name := []
+    let mut found : NameSet := {}
+    let mut stPop := stFinal
+    repeat
+      let some v := stPop.stack.back? | break
+      let va := stPop.partialAx.back?.getD {}
+      stPop := { stPop with
+        stack := stPop.stack.pop
+        partialAx := stPop.partialAx.pop
+        onStack := stPop.onStack.erase v
+      }
+      sccMembers := v :: sccMembers
+      found := va.foldl (fun a x => a.insert x) found
+      if v == c then break
+    let axs := found.toArray.qsort Name.lt
+    let done := sccMembers.foldl (fun d n => d.insert n axs) stPop.done
+    memo.set { stPop with done }
+    return axs
+  return #[]
+
+def axiomsOf (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : IO (Array Name) :=
+  tarjanAxioms env memo c
 
 def collectAxMemo (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : IO (List String) := do
   let axs ← axiomsOf env memo c
