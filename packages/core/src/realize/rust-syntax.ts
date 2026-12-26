@@ -469,7 +469,7 @@ export const isTestAttribute = (n: Node): boolean => {
   );
 };
 
-export interface RustModuleDecl {
+interface RustModuleDecl {
   readonly name: string;
   readonly start: number;
   readonly inline: boolean;
