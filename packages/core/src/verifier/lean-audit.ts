@@ -208,12 +208,16 @@ export const scanClosure = ({
     ...(policy === undefined ? [] : policyDigests(policy)),
     ...forbiddenDigests(policy?.forbidden ?? []),
   ];
-  const [visiting, seen, externals] = [mkSet(), mkSet(), mkSet()];
+  const [visiting, externals] = [mkSet(), mkSet()];
+  const waveOf = new Map<string, number>();
+  const waves: Array<Array<string>> = [];
   let stdRoot = false;
-  const visit = (m: string) => {
+  const visit = (m: string): number => {
     if (visiting.has(m)) impErr(`Cyclic import: ${m}`);
-    if (seen.has(m)) return;
+    const known = waveOf.get(m);
+    if (known !== undefined) return known;
     visiting.add(m);
+    let wave = 0;
     const realMod = realIn(modFile({ d: realProj, m }), m);
     const text = readFileSync(realMod, "utf8");
     digests.push(hexHash(`mod:${m}\0${text}`));
@@ -225,17 +229,20 @@ export const scanClosure = ({
       if (policy?.roots.has(root) === true) {
         refuseProjectShadow({ projectDir: realProj, root });
         externals.add(imp);
-      } else if (local) visit(imp);
+      } else if (local) wave = Math.max(wave, visit(imp) + 1);
       else if (!auditedToolchainImport(imp)) impErr(`Unaudited import: ${imp}`);
     }
     visiting.delete(m);
-    seen.add(m);
+    waveOf.set(m, wave);
+    (waves[wave] ??= []).push(m);
     files.push([m, text]);
+    return wave;
   };
   visit(mod);
   const specHash = C.sha256Digest(Arr.join(sortStr(digests), "\n"));
   return {
     closure: Arr.map(files, ([m]) => m),
+    waves,
     files,
     specHash,
     stdRoot,

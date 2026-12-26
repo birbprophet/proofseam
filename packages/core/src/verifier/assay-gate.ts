@@ -532,37 +532,8 @@ export const runModuleDefinitionHoleGate = Effect.fn(
           Effect.timeout(Duration.millis(timeoutMs)),
           Effect.mapError(wrapErr({ mod, lbl, ms: timeoutMs }))
         );
-      const fileMap = new Map(sc.files);
-      const closureSet = new Set(sc.closure);
-      const depsOf = new Map(
-        Arr.map(sc.closure, (m) => {
-          const text = fileMap.get(m) ?? "";
-          const deps = Arr.filter(
-            Arr.fromIterable(
-              Str.matchAll(
-                text,
-                /(?:^|[\s;])import\s+(?:all\s+)?([A-Za-z0-9_.]+)/gu
-              )
-            ),
-            (hit) => closureSet.has(hit[1] ?? "") && hit[1] !== m
-          );
-          return [m, new Set(Arr.map(deps, (hit) => hit[1] ?? ""))] as const;
-        })
-      );
-      const waves: Array<Array<string>> = [];
-      const compiledSet = new Set<string>();
-      let pending = [...sc.closure];
-      while (pending.length > 0) {
-        const ready = Arr.filter(pending, (m) =>
-          Arr.every([...(depsOf.get(m) ?? [])], (dep) => compiledSet.has(dep))
-        );
-        const batch = ready.length > 0 ? ready : Arr.take(pending, 1);
-        waves.push(batch);
-        for (const m of batch) compiledSet.add(m);
-        pending = Arr.filter(pending, (m) => !compiledSet.has(m));
-      }
       yield* Effect.forEach(
-        waves,
+        sc.waves,
         (wave) =>
           Effect.forEach(
             wave,

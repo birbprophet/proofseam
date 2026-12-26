@@ -507,15 +507,12 @@ fn sums(seeds: core::ops::Range<u64>, most: u128, leaf: usize, unfolded: bool) -
             script.read(&turned(&thms))?;
             let known = unfolded || style == STYLES[0];
             assert_eq!(judged(&script, known)?, Verdict::Accept, "{seed} {raised}");
-            let mut wrong_script = tpl.clone();
-            wrong_script.read(&turned(&last))?;
-            assert_eq!(
-                judged(&wrong_script, known)?,
-                Verdict::Reject,
-                "{seed} {raised} {last}"
-            );
-            assert!(
-                known || current(&wrong_script, false) != Some(Verdict::Accept),
+            script.read(&turned(&last))?;
+            let found = judged(&script, known)?;
+            assert_eq!(found, Verdict::Reject, "{seed} {raised} {last}");
+            assert_ne!(
+                current(&script, false),
+                Some(Verdict::Accept),
                 "{seed} {last}"
             );
         }
@@ -789,10 +786,11 @@ fn a_changed_definition_still_computes_what_it_unfolds_to() -> Made<()> {
         let mut script = templates.get(style_idx).ok_or("no template")?.clone();
         let item = from + random.below(script.items.len() - from);
         mutate_term(&mut script, &mut random, item)?;
-        let Ok(known) = certified(&script, Setup::PLAIN) else {
+        if verdict(&script, Setup::PLAIN) != Verdict::Accept {
             continue;
-        };
+        }
         changed += 1;
+        let known = certified(&script, Setup::PLAIN)?;
         lost += usize::from(known.contains(&false));
         copied(&mut script, from, first)?;
         script.read(&checks)?;

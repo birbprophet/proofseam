@@ -1187,10 +1187,10 @@ interface IndexedFault {
 }
 
 const exactKey = (b: PlantedFault): string =>
-  `${b.file}\0${b.find}\0${b.replace}\0${b.expectCompileError === true ? "1" : "0"}`;
+  canonicalJson([b.file, b.find, b.replace, b.expectCompileError ?? false]);
 
 const tripleKey = (b: PlantedFault): string =>
-  `${b.file}\0${b.find}\0${b.replace}`;
+  canonicalJson([b.file, b.find, b.replace]);
 
 const validateFaultEntry = (
   suite: string,

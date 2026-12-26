@@ -1247,6 +1247,96 @@ describe("fault-strength-diff MBT", () => {
   );
 
   it.effect(
+    "pairs equally similar candidates in canonical JSON order",
+    () =>
+      Effect.gen(function* () {
+        const file = FILES[0];
+        const find = "x < y";
+        const single = (breaks: ReadonlyArray<Fault>): Specs => ({
+          mbt: { [SUITES[0]]: { breaks } },
+        });
+        const refusal = evaluateBoth(
+          makeInput(single([{ file, find, replace: "x <= y" }]), {
+            mbt: {
+              [SUITES[0]]: {
+                breaks: [
+                  { file, find, replace: "\nx <= y" },
+                  { file, find, replace: "0+", expectCompileError: true },
+                ],
+              },
+            },
+          })
+        );
+        assert.isFalse(refusal.accepted);
+        assert.deepStrictEqual(codesOf(refusal), ["fault-weakened"]);
+        assert.strictEqual(refusal.findings[0]?.headReplace, "0+");
+
+        const seen = new Set<string>();
+        const verdict = yield* checkTape({
+          seed: 0x0285_1006,
+          runs: 400,
+          gen: (t) => {
+            const fault = (): Fault => {
+              const lead = t.pick(["", "\n", "\t", '"', "\\", "!", "é"]) ?? "";
+              const body =
+                t.pick(["x <= y", "x", "x y", "0+", "false", "y < x"]) ?? "x";
+              const tail = t.pick(["", " ", "!", '"', "\\", "\n"]) ?? "";
+              return {
+                file,
+                find,
+                replace: `${lead}${body}${tail}`,
+                ...(t.int(0, 2) === 0 ? { expectCompileError: true } : {}),
+              };
+            };
+            return {
+              base: fault(),
+              heads: Arr.dedupeWith(
+                Arr.makeBy(t.int(2, 5), fault),
+                (a, b) => a.replace === b.replace
+              ),
+            };
+          },
+          prop: ({ base, heads }) =>
+            Effect.sync(() => {
+              const rivals = Arr.filter(
+                heads,
+                (h) => h.replace !== base.replace
+              );
+              const keyOf = (f: Fault) =>
+                JSON.stringify([
+                  f.file,
+                  f.find,
+                  f.replace,
+                  f.expectCompileError ?? false,
+                ]);
+              const ordered = Arr.sort(
+                rivals,
+                Order.mapInput(Order.String, keyOf)
+              );
+              const first = ordered[0];
+              if (first === undefined) return;
+              const against = (breaks: ReadonlyArray<Fault>) =>
+                evaluateBoth(makeInput(single([base]), single(breaks)));
+              const wanted = against([first]);
+              const found = against(rivals);
+              assert.deepStrictEqual(found.findings, wanted.findings);
+              assert.strictEqual(found.accepted, wanted.accepted);
+              assert.deepStrictEqual(
+                against(Arr.reverse(rivals)).verdictDigest,
+                found.verdictDigest
+              );
+              for (const rival of Arr.drop(ordered, 1))
+                if (against([rival]).accepted !== wanted.accepted)
+                  seen.add(String(wanted.accepted));
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(seen.size, 2);
+      }),
+    30_000
+  );
+
+  it.effect(
     "fails closed on every weakening, removal, collapse, duplicate, and malformed fault scenario",
     () =>
       checkTapeRuns({

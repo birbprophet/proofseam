@@ -66,7 +66,7 @@ const SPLIT_SUITES = {
   },
   "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts": {
     suites: 4,
-    breaks: 6,
+    breaks: 7,
   },
   "packages/core/src/verifier/assay-universality.mbt.test.ts": {
     suites: 2,
@@ -174,7 +174,7 @@ const EXTRACTED_SUITES = {
       "packages/core/src/verifier/assay-universality.mbt.test.ts",
       "packages/core/src/verifier/assay-discovery.mbt.test.ts",
     ],
-    breaks: 24,
+    breaks: 25,
   },
   "packages/core/src/verifier/olean-roots.mbt.test.ts": {
     helper: undefined,

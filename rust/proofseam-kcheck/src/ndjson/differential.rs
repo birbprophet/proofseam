@@ -95,8 +95,8 @@ fn pooled(stream: &str, mask: u32, pool: Pool) -> Verdict {
 fn masked(stream: &str, mask: u32) -> Verdict {
     let alone = pooled(stream, mask, Pool::ALONE);
     let pool = Pool {
-        jobs: 2,
-        readers: 2,
+        jobs: 4,
+        readers: 4,
         block: 97,
         ..Pool::ALONE
     };
