@@ -9,6 +9,7 @@ const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
+    ...(underFormal ? { maxWorkers: 1 } : {}),
     projects: [
       {
         extends: true,

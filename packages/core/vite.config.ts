@@ -3,8 +3,8 @@ import { defineConfig } from "vite-plus";
 const warmSuites = [
   "src/{contract,witness}/**/!(witness-staging.mbt).test.ts",
   "src/harness/**/*.test.ts",
-  "src/realize/**/!(proc-staging.mbt|proc-staging-2.mbt|rust-realize-sequences.mbt|rust-realize-vectors.mbt|rust-syntax-lazy.mbt|sdf-equiv.mbt).test.ts",
-  "src/verifier/**/!(driver-cache.mbt|executable-identity.mbt|executable-toctou.mbt|kcheck-*-mutants.mbt|lean-services.mbt|zygote-staging.mbt).test.ts",
+  "src/realize/**/!(rust-realize-sequences.mbt|rust-realize-vectors.mbt|rust-syntax-lazy.mbt|sdf-equiv.mbt).test.ts",
+  "src/verifier/**/!(driver-cache.mbt|executable-identity.mbt|executable-toctou.mbt|lean-services.mbt|zygote-staging.mbt).test.ts",
 ];
 
 const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
@@ -12,6 +12,7 @@ const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
+    ...(underFormal ? { maxWorkers: 1 } : {}),
     projects: [
       {
         extends: true,

@@ -142,10 +142,16 @@ it.live(
                     },
                   }),
                 },
-                { concurrency: 4 }
+                {
+                  concurrency:
+                    process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 2,
+                }
               ),
             ],
-            { concurrency: 3 }
+            {
+              concurrency:
+                process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3,
+            }
           );
           const verdict = yield* exhaustive({
             axes: { pin: PINS },

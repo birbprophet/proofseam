@@ -24,7 +24,7 @@ import * as Str from "effect/String";
 const DONE = "/usr/bin/true";
 const REUSE_MS = 6 * 60 * 60 * 1000;
 const EXPIRE_MS = 2 * REUSE_MS;
-const CLAIM_MS = 15_000;
+const CLAIM_MS = 45_000;
 const POLL_MS = 50;
 
 const sha256 = (bytes: string | Uint8Array) =>

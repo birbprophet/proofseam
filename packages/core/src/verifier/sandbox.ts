@@ -793,7 +793,18 @@ export const compileCachedLeanBin = ({
       ) {
         const [cf, out] = [P.join(d, `${name}.c`), P.join(d, name)];
         const o = { cwd: d, env };
-        const a1 = [...leanJ, ...extraArgs, "-R", d, "-c", cf, srcPath];
+        const a1 = [
+          ...leanJ,
+          "-Dcompiler.small=0",
+          "-Dcompiler.extract_closed=false",
+          "-Dlinter.all=false",
+          ...extraArgs,
+          "-R",
+          d,
+          "-c",
+          cf,
+          srcPath,
+        ];
         const rp = `-Wl,-rpath,${P.join(sr, "lib/lean")}`;
         const a2 = ["-O0", cf, "-o", out, "-lleanshared", rp];
         const b = Effect.andThen(
@@ -897,7 +908,17 @@ export const makeGetDrv = ({
             ) {
               const [cf, out] = [P.join(d, "d.c"), P.join(d, "drv")];
               const o = { cwd: d, env };
-              const a1 = [...leanJ, "-R", d, "-c", cf, P.join(d, "d.lean")];
+              const a1 = [
+                ...leanJ,
+                "-Dcompiler.small=0",
+                "-Dcompiler.extract_closed=false",
+                "-Dlinter.all=false",
+                "-R",
+                d,
+                "-c",
+                cf,
+                P.join(d, "d.lean"),
+              ];
               const rp = `-Wl,-rpath,${P.join(sr, "lib/lean")}`;
               const a2 = ["-O0", cf, "-o", out, "-lleanshared", rp];
               const b = Effect.andThen(

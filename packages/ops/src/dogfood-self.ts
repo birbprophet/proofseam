@@ -91,8 +91,8 @@ const KERNEL_CLEAN = [
   "proofseam.zygotepool",
 ] as const;
 const KERNEL_SLOWEST: ReadonlyArray<string> = [
-  "proofseam.tsconformance",
   "proofseam.kcheck.conformance",
+  "proofseam.tsconformance",
   "proofseam.kcheck.session",
   "proofseam.kcheck.whnfconformance",
   "proofseam.kcheck.arena",
@@ -324,9 +324,10 @@ const kernelStage = (
       Arr.sort(
         KERNEL_CLEAN,
         Order.combine(
-          Order.mapInput(Order.flip(Order.Boolean), (name: string) =>
-            KERNEL_SLOWEST.includes(name)
-          ),
+          Order.mapInput(Order.Number, (name: string) => {
+            const idx = KERNEL_SLOWEST.indexOf(name);
+            return idx === -1 ? KERNEL_SLOWEST.length : idx;
+          }),
           Order.mapInput(Order.flip(Order.Number), closureBytes)
         )
       ),

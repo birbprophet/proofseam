@@ -311,7 +311,7 @@ export const withFixture = <A, E, R>({
         (c) => Effect.sync(() => c.dispose())
       );
       yield* Effect.forEach(deps, (dep) => compile({ root, dep }), {
-        concurrency: 4,
+        concurrency: process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
         discard: true,
       });
       return yield* run(root, cache);

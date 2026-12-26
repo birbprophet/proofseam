@@ -1328,7 +1328,7 @@ partial def reduceOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM 
       checkCache e fun _ => Core.withIncRecDepth do
         if ← Meta.isProof e then
           return e
-        if (← Meta.isType e) && !e.getUsedConstants.any opaqueSet.contains then
+        if (← Meta.isType e) && !(e.find? fun x => match x with | .const n _ => opaqueSet.contains n | _ => false).isSome then
           return e
         let e ← Meta.whnf e
         match e with
@@ -1339,7 +1339,7 @@ partial def reduceOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM 
           for i in [:args.size] do
             let skip :=
               if h : i < finfo.paramInfo.size then
-                !finfo.paramInfo[i].isExplicit && !args[i]!.getUsedConstants.any opaqueSet.contains
+                !finfo.paramInfo[i].isExplicit && !(args[i]!.find? fun x => match x with | .const n _ => opaqueSet.contains n | _ => false).isSome
               else
                 false
             if !skip then
@@ -1476,7 +1476,7 @@ partial def isProjectFn (env : Environment) (cSet derivedSet : Std.HashSet Name)
           | none => false
       | none => false
 def mentionsProject (env : Environment) (cSet derivedSet : Std.HashSet Name) (e : Expr) : Bool :=
-  e.getUsedConstants.any (isProjectHead env cSet derivedSet)
+  (e.find? fun x => match x with | .const n _ => isProjectHead env cSet derivedSet n | _ => false).isSome
 partial def bindsProject (env : Environment) (cSet derivedSet : Std.HashSet Name) (univ : Std.HashSet FVarId) (e : Expr) : Meta.MetaM Bool := do
   if !usesAnyFVar univ e then return false
   if !e.hasLooseBVars then
@@ -1609,7 +1609,7 @@ partial def axiomsOf (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : 
     | some (.axiomInfo _) => NameSet.empty.insert c
     | _ => {}
   for e in exprs do
-    for dep in e.getUsedConstants do
+    for dep in e.getUsedConstantsAsSet do
       if members.contains dep then continue
       for ax in ← axiomsOf env memo dep do found := found.insert ax
   let axs := found.toArray.qsort Name.lt
@@ -1715,7 +1715,7 @@ def main (args : List String) : IO Unit := do
                   oVal := oVal.insert c
                   setIrreducibleAttribute c
       return (oVal, oAll, ← getEnv)
-    let refs (e : Expr) := String.intercalate "," (e.getUsedConstants.toList.filter ownSet.contains |>.eraseDups |>.map toString)
+    let refs (e : Expr) := String.intercalate "," (e.getUsedConstantsAsSet.toList.filter ownSet.contains |>.map toString)
     let memo ← IO.mkRef ({} : AxiomMemo)
     IO.println s!"{n}:START:{Lean.versionString}"
     for m in env.header.moduleNames do if !(\`Init).isPrefixOf m then IO.println s!"{n}:MOD:{m}"

@@ -263,7 +263,10 @@ it.live(
                       reproved: measure({ ...program, proof: "tactic" }),
                       strengthened: measure({ ...program, type: "False" }),
                     },
-                    { concurrency: 3 }
+                    {
+                      concurrency:
+                        process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 3,
+                    }
                   );
                   return [`${gift} ${shape}`, tri] as const;
                 }),

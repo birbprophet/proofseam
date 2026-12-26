@@ -71,7 +71,10 @@ it.live(
                   (result) => [label, result] as const
                 );
               },
-              { concurrency: 4 }
+              {
+                concurrency:
+                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
+              }
             )
           );
           const verdict = yield* exhaustive({

@@ -290,7 +290,7 @@ impl Generator {
 fn par<T: Sync, R: Send>(xs: &[T], f: impl Fn(&[T]) -> R + Sync) -> Vec<R> {
     std::thread::scope(|s| {
         let hs: Vec<_> = xs
-            .chunks(xs.len().div_ceil(4).max(1))
+            .chunks(xs.len().div_ceil(2).max(1))
             .map(|c| s.spawn(|| f(c)))
             .collect();
         hs.into_iter().filter_map(|h| h.join().ok()).collect()

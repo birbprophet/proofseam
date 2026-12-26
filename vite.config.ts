@@ -32,7 +32,7 @@ const cliVerifierSuites = [
 const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
 const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
 const warmUnderFormal = underFormal
-  ? ({ pool: "threads", isolate: false } as const)
+  ? ({ isolate: false } as const)
   : ({} as const);
 
 export default defineConfig({
@@ -49,7 +49,7 @@ export default defineConfig({
     ...(fsModuleCachePath === undefined || fsModuleCachePath === ""
       ? { fsModuleCache: false }
       : { fsModuleCachePath }),
-    maxWorkers: Math.min(availableParallelism(), 4),
+    maxWorkers: underFormal ? 1 : Math.min(availableParallelism(), 4),
     sequence: {
       sequencer: TimeSequencer,
     },
@@ -69,6 +69,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-realize",
+          isolate: false,
           include: ["packages/core/src/realize/**/*.test.ts", opsRealizeSuites],
           exclude: [
             "packages/core/src/realize/rust-realize*.test.ts",
@@ -124,6 +125,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-cli",
+          isolate: false,
           include: ["packages/{cli,ops}/src/**/*.test.ts"],
           exclude: [
             ...cliVerifierSuites,
@@ -134,7 +136,6 @@ export default defineConfig({
             splitSuites,
           ],
           testTimeout: 30_000,
-          ...warmUnderFormal,
         },
       },
       {
@@ -154,6 +155,7 @@ export default defineConfig({
           name: "web",
           include: ["apps/web/src/**/*.test.ts"],
           testTimeout: 60_000,
+          ...warmUnderFormal,
         },
       },
       {
@@ -172,6 +174,7 @@ export default defineConfig({
           include: ["packages/core/src/verifier/kcheck-*-mutants.mbt.test.ts"],
           fileParallelism: false,
           testTimeout: 60_000,
+          ...warmUnderFormal,
         },
       },
     ],

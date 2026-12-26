@@ -398,7 +398,11 @@ it.live(
                     );
                 })
               ),
-            { concurrency: 8, discard: true }
+            {
+              concurrency:
+                process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 4 : 8,
+              discard: true,
+            }
           )
         );
       }
@@ -635,7 +639,11 @@ it.live(
                   }
                 })
               ),
-            { concurrency: 8, discard: true }
+            {
+              concurrency:
+                process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 4 : 8,
+              discard: true,
+            }
           )
         );
       }
@@ -1542,7 +1550,10 @@ it.live(
                 return [key, { out, launches, ran: ranTimes(cwd) }] as const;
               })
             ),
-          { concurrency: 8 }
+          {
+            concurrency:
+              process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 4 : 8,
+          }
         )
       );
       const verdict = yield* exhaustive({
