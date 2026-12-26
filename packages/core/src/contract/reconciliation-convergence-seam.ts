@@ -26,6 +26,7 @@ const between = (low: number, high: number) =>
 const Nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
 const Pos = S.Int.check(S.isGreaterThanOrEqualTo(1));
 const MAX_PROBES = 10_000;
+const MAX_CACHE_NODES = 10_000;
 
 export const ReconciliationState = St({
   state: NE,
@@ -289,9 +290,83 @@ const applyWrite = (external: Records, write: ReconciliationWrite): Records => {
   );
 };
 
+const setJsonField = (
+  out: Record<string, S.Json>,
+  key: string,
+  value: S.Json
+): void => {
+  if (key === "__proto__")
+    Object.defineProperty(out, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  else out[key] = value;
+};
+const isPlainObject = (v: unknown): v is Readonly<Record<string, unknown>> => {
+  if (typeof v !== "object" || v === null) return false;
+  const proto: unknown = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+const cloneJsonTree = (value: unknown): Result.Result<S.Json, string> => {
+  const active = new Set<object>();
+  let nodes = 0;
+  const walk = (v: unknown): Result.Result<S.Json, string> => {
+    if (v === null || typeof v === "boolean" || typeof v === "string")
+      return Result.succeed(v);
+    if (typeof v === "number")
+      return Number.isFinite(v)
+        ? Result.succeed(v)
+        : Result.fail("non-finite number");
+    if (typeof v !== "object") return Result.fail("non-json value");
+    if (active.has(v)) return Result.fail("cyclic cache");
+    nodes += 1;
+    if (nodes > MAX_CACHE_NODES)
+      return Result.fail("cache node budget exceeded");
+    if (Arr.isArray(v)) {
+      active.add(v);
+      const out: Array<S.Json> = [];
+      for (let i = 0; i < v.length; i += 1) {
+        const item = walk(v[i]);
+        if (Result.isFailure(item)) {
+          active.delete(v);
+          return item;
+        }
+        out.push(item.success);
+      }
+      active.delete(v);
+      return Result.succeed(out);
+    }
+    if (!isPlainObject(v)) return Result.fail("non-plain object");
+    active.add(v);
+    const out: Record<string, S.Json> = {};
+    for (const [k, raw] of Rec.toEntries(v)) {
+      const child = walk(raw);
+      if (Result.isFailure(child)) {
+        active.delete(v);
+        return child;
+      }
+      setJsonField(out, k, child.success);
+    }
+    active.delete(v);
+    return Result.succeed(out);
+  };
+  return Result.flatMap(
+    Result.try({ try: () => walk(value), catch: () => "unreadable cache" }),
+    (cloned) => cloned
+  );
+};
+const copyJsonTree = (v: S.Json): S.Json => {
+  if (v === null || typeof v !== "object") return v;
+  if (isJsonArray(v)) return Arr.map(v, copyJsonTree);
+  const out: Record<string, S.Json> = {};
+  for (const [k, x] of Rec.toEntries(v)) setJsonField(out, k, copyJsonTree(x));
+  return out;
+};
+
 const decodeWrite = decodeStrict(ReconciliationWrite);
-const decodeCache = (value: S.Json) =>
-  Result.map(decodeStrict(S.Json)(value), (cache) => structuredClone(cache));
+const decodeCache = (value: S.Json) => cloneJsonTree(value);
 
 const runTick = Effect.fnUntraced(function* <E, R>(input: {
   readonly seam: ReconciliationSeam<E, R>;
@@ -349,8 +424,8 @@ const runTick = Effect.fnUntraced(function* <E, R>(input: {
   const exit = yield* Effect.exit(
     Effect.suspend(() =>
       seam.tick({
+        cache: copyJsonTree(cache),
         ...structuredClone({
-          cache,
           truth: items,
           external,
           nowMs,

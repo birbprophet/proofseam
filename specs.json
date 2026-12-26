@@ -21245,8 +21245,8 @@
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
-          "find": "(cache) => structuredClone(cache)",
-          "replace": "(cache) => cache",
+          "find": "const decodeCache = (value: S.Json) => cloneJsonTree(value);",
+          "replace": "const decodeCache = (value: S.Json) => Result.map(decodeStrict(S.Json)(value), (cache) => cache);",
           "killedBy": "reconciliation convergence seam accepts every level-triggered reconciler with faults and returning flips exercised"
         },
         {
@@ -21506,6 +21506,36 @@
           "find": "if (Result.isSuccess(broken)) {\n                    counts.faultsInjected += 1;",
           "replace": "counts.faultsInjected += 1;\n                  if (Result.isSuccess(broken)) {",
           "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "const decodeCache = (value: S.Json) => cloneJsonTree(value);",
+          "replace": "const decodeCache = (value: S.Json) => Result.map(decodeStrict(S.Json)(value), (cache) => structuredClone(cache));",
+          "killedBy": "reconciliation convergence seam breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "cache: copyJsonTree(cache),",
+          "replace": "cache,",
+          "killedBy": "reconciliation convergence seam breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (nodes > MAX_CACHE_NODES)",
+          "replace": "if (false)",
+          "killedBy": "reconciliation convergence seam breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "proto === Object.prototype || proto === null",
+          "replace": "true",
+          "killedBy": "reconciliation convergence seam breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (key === \"__proto__\")",
+          "replace": "if (false)",
+          "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
         }
       ]
     }

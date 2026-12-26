@@ -100,6 +100,9 @@ class WorkerDown extends S.TaggedError<
 >()("WorkerDown", {}) {}
 type Failure = C.ReconciliationAckLost | WorkerDown;
 
+const forgedJson = S.decodeUnknownSync(
+  S.declare((_value: unknown): _value is S.Json => true)
+);
 const forgedWrite = S.decodeUnknownSync(
   S.declare((_value: unknown): _value is C.ReconciliationWrite => true)
 );
@@ -724,6 +727,7 @@ describe("reconciliation convergence seam", () => {
         "nested",
         "array",
         "neg-zero",
+        "proto-key",
       ] as const;
       const isJsonObject = (
         value: unknown
@@ -773,6 +777,17 @@ describe("reconciliation convergence seam", () => {
               saved: { z: -0 } as S.Json,
               isTrigger: (cache: S.Json) =>
                 isJsonObject(cache) && Object.is(cache.z, -0),
+            };
+          case "proto-key":
+            return {
+              empty: S.decodeSync(S.fromJsonString(S.Json))(
+                '{"a":0,"__proto__":0}'
+              ),
+              saved: S.decodeSync(S.fromJsonString(S.Json))(
+                '{"__proto__":0,"a":0}'
+              ),
+              isTrigger: (cache: S.Json) =>
+                isJsonObject(cache) && firstKey(cache) === "__proto__",
             };
         }
       };
@@ -1022,6 +1037,227 @@ describe("reconciliation convergence seam", () => {
         }),
         passes
       );
+    },
+    90_000
+  );
+
+  it.effect(
+    "breaks shared-reference aliasing and fails closed on cyclic or oversized caches",
+    () => {
+      const scenario: C.ReconciliationScenario = {
+        ...SMALL,
+        horizonMs: 2,
+        nowMs: 10,
+      };
+      const goalOf = (state: string) =>
+        state === "missing" ? ("open" as const) : null;
+      const containers = ["array", "object", "nested"] as const;
+      type Container = (typeof containers)[number];
+      const makeAliased = (
+        container: Container,
+        leaf: { readonly flag: number }
+      ): S.Json => {
+        if (container === "array") return [leaf, leaf];
+        if (container === "object") return { left: leaf, right: leaf };
+        return { items: [{ node: leaf }, { node: leaf }] };
+      };
+      const isObj = (
+        value: unknown
+      ): value is Readonly<Record<string, unknown>> =>
+        typeof value === "object" && value !== null && !Arr.isArray(value);
+      const extractPair = (
+        container: Container,
+        cache: S.Json
+      ): readonly [unknown, unknown] => {
+        if (container === "array" && Arr.isArray(cache))
+          return [cache[0], cache[1]];
+        if (container === "object" && isObj(cache))
+          return [cache.left, cache.right];
+        if (isObj(cache) && Arr.isArray(cache.items)) {
+          const [first, second] = cache.items;
+          if (isObj(first) && isObj(second)) return [first.node, second.node];
+        }
+        return [undefined, undefined];
+      };
+      const reconcile = Effect.fnUntraced(function* (
+        input: C.ReconciliationTickInput
+      ) {
+        for (const { key, state } of input.truth) {
+          const goal = goalOf(state);
+          const now = Arr.flatMap(input.external, (r) =>
+            r.key === key ? [r.state] : []
+          );
+          const ok =
+            goal === null ? now.length === 0 : Arr.join(now, ",") === goal;
+          if (!ok) yield* input.write({ _tag: "set", key, state: goal });
+        }
+      });
+      const makeBadCache = (
+        bad: "cyclic-array" | "cyclic-object" | "oversized-dag" | "date"
+      ): S.Json => {
+        if (bad === "cyclic-array") {
+          const cycle: Array<unknown> = [];
+          cycle.push(cycle);
+          return forgedJson(cycle);
+        }
+        if (bad === "cyclic-object") {
+          const cycle: Record<string, unknown> = {};
+          cycle.self = cycle;
+          return forgedJson(cycle);
+        }
+        if (bad === "oversized-dag") {
+          let node: S.Json = { leaf: 0 };
+          for (let depth = 0; depth < 14; depth += 1) node = [node, node];
+          return node;
+        }
+        return forgedJson(new Date(0));
+      };
+      return Effect.gen(function* () {
+        passes(
+          yield* exhaustive({
+            axes: {
+              source: ["empty", "save"] as const,
+              container: containers,
+              requiresAlias: [true, false],
+            },
+            prop: ({ source, container, requiresAlias }) => {
+              const sharedEmpty = { flag: 0 };
+              const empty =
+                source === "empty"
+                  ? makeAliased(container, sharedEmpty)
+                  : makeAliased(container, { flag: 0 });
+              const seam: C.ReconciliationSeam<Failure> = {
+                empty,
+                tick: Effect.fnUntraced(function* (input) {
+                  const [first, second] = extractPair(container, input.cache);
+                  const aliased = first !== undefined && first === second;
+                  if (!requiresAlias && isObj(first))
+                    assert.strictEqual(first.flag, 0, `${source} ${container}`);
+                  if (isObj(first)) Reflect.set(first, "flag", 99);
+                  const leakedMutation = isObj(second) && second.flag === 99;
+                  const sawLeak = aliased || leakedMutation;
+                  if (requiresAlias && !sawLeak) {
+                    const nextLeaf = { flag: 0 };
+                    yield* input.save(makeAliased(container, nextLeaf));
+                    return;
+                  }
+                  if (!requiresAlias && isObj(first) && !sawLeak) {
+                    const prev = extractPair(container, input.cache)[1];
+                    assert.isTrue(isObj(prev) && prev.flag === 0);
+                  }
+                  yield* reconcile(input);
+                  const nextLeaf = { flag: 0 };
+                  yield* input.save(makeAliased(container, nextLeaf));
+                  Reflect.set(nextLeaf, "flag", 77);
+                }),
+              };
+              return Effect.map(run(seam, scenario), (v) => {
+                assert.strictEqual(
+                  v.accepted,
+                  !requiresAlias,
+                  `${source} ${container}`
+                );
+                if (requiresAlias) assert.include(codesOf(v), DRIFT);
+              });
+            },
+          })
+        );
+        passes(
+          yield* exhaustive({
+            axes: {
+              variant: [
+                "aliased-clean-unaliased-fault",
+                "unaliased-clean-aliased-fault",
+                "aliased-key-order-diverge",
+              ] as const,
+            },
+            prop: ({ variant }) => {
+              const seen = new Map<string, number>();
+              const seam: C.ReconciliationSeam<Failure> = {
+                empty: [
+                  { a: 0, b: 0 },
+                  { a: 0, b: 0 },
+                ],
+                tick: Effect.fnUntraced(function* (input) {
+                  assert.isTrue(
+                    Arr.isArray(input.cache) &&
+                      input.cache[0] !== input.cache[1],
+                    variant
+                  );
+                  const sig = JSON.stringify([
+                    input.truth,
+                    input.external,
+                    input.cache,
+                    input.nowMs,
+                  ]);
+                  const call = (seen.get(sig) ?? 0) + 1;
+                  seen.set(sig, call);
+                  yield* reconcile(input);
+                  const ab = { a: 0, b: 0 };
+                  const ba = { b: 0, a: 0 };
+                  const saved = ((): S.Json => {
+                    if (variant === "aliased-clean-unaliased-fault")
+                      return call <= 2
+                        ? [ab, ab]
+                        : [
+                            { a: 0, b: 0 },
+                            { a: 0, b: 0 },
+                          ];
+                    if (variant === "unaliased-clean-aliased-fault")
+                      return call <= 2
+                        ? [
+                            { a: 0, b: 0 },
+                            { a: 0, b: 0 },
+                          ]
+                        : [ab, ab];
+                    return call <= 2 ? [ab, ab] : [ba, ba];
+                  })();
+                  yield* input.save(saved);
+                }),
+              };
+              return Effect.map(run(seam, scenario), (v) => {
+                if (variant === "aliased-key-order-diverge") {
+                  assert.isFalse(v.accepted, variant);
+                  assert.include(codesOf(v), "nondeterministic-adapter");
+                } else {
+                  assert.isTrue(v.accepted, variant);
+                }
+              });
+            },
+          })
+        );
+        passes(
+          yield* exhaustive({
+            axes: {
+              place: ["empty", "save"] as const,
+              bad: [
+                "cyclic-array",
+                "cyclic-object",
+                "oversized-dag",
+                "date",
+              ] as const,
+            },
+            prop: ({ place, bad }) => {
+              const payload = makeBadCache(bad);
+              const seam: C.ReconciliationSeam<Failure> = {
+                empty: place === "empty" ? payload : { ok: true },
+                tick: Effect.fnUntraced(function* (input) {
+                  yield* reconcile(input);
+                  yield* input.save(place === "save" ? payload : { ok: true });
+                }),
+              };
+              return Effect.map(run(seam, scenario), (v) => {
+                assert.isFalse(v.accepted, `${place} ${bad}`);
+                assert.deepStrictEqual(
+                  codesOf(v),
+                  [place === "empty" ? "invalid-input" : BAD],
+                  `${place} ${bad}`
+                );
+              });
+            },
+          })
+        );
+      });
     },
     90_000
   );
