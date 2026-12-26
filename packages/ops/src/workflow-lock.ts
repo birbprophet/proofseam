@@ -26,29 +26,6 @@ class ContractLockError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-export interface Relock {
-  readonly base: string;
-  readonly head: string;
-}
-const APPROVED_RELOCK: Relock = {
-  base: "sha256:f42daa122972689273fffd1d45f538f603bb49cbadbf74d7b12fe7cbecbca98e",
-  head: "sha256:69aec033d7eae116daae73329679f75f26a99ea6101cbc10fa40ad2ff1cd2156",
-};
-
-const isApprovedRelock = (input: {
-  readonly base: string | undefined;
-  readonly head: C.ContractLockManifest;
-  readonly approved: Relock;
-}): boolean => {
-  if (input.base === undefined) return false;
-  const base = C.decodeContractLockManifestJson(input.base);
-  return (
-    Result.isSuccess(base) &&
-    base.success.manifestDigest === input.approved.base &&
-    input.head.manifestDigest === input.approved.head
-  );
-};
-
 export const lockResult = <A>(result: Result.Result<A, string>) =>
   Result.isFailure(result)
     ? Effect.fail(
@@ -85,17 +62,10 @@ const load = (root: string) =>
 export const enforceLock = (input: {
   readonly root: string;
   readonly base: string | undefined;
-  readonly approved?: Relock;
 }) =>
   Effect.gen(function* () {
-    const { root, approved = APPROVED_RELOCK } = input;
+    const { root, base } = input;
     const loaded = yield* load(root);
-    const relocked = isApprovedRelock({
-      base: input.base,
-      head: loaded.manifest,
-      approved,
-    });
-    const base = relocked ? undefined : input.base;
     const observed = yield* lockResult(observeLock(loaded));
     const fs = yield* FileSystem.FileSystem;
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "contract-lock-" });
@@ -128,7 +98,7 @@ export const enforceLock = (input: {
           "; "
         )}. Restore it. New checks, scripts, and tasks can be locked with \`vp run contract:lock --write ID...\`.`,
       });
-    return { ...verdict, relocked };
+    return verdict;
   }).pipe(Effect.scoped);
 
 export interface LockEdit {

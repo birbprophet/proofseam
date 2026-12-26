@@ -21,13 +21,10 @@ const check = Effect.gen(function* () {
     yield* baseFile({ root: ROOT, file: LOCK_PATH })
   );
   const verdict = yield* enforceLock({ root: ROOT, base });
-  const unchanged =
+  const against =
     base === undefined
       ? "no lock at the merge base"
       : "not weaker than the merge base";
-  const against = verdict.relocked
-    ? "re-locked from the merge base with owner approval"
-    : unchanged;
   process.stdout.write(
     `contract lock: ${String(verdict.checkedInvariants.length)} invariants hold; ${against}\n`
   );

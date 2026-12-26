@@ -6173,21 +6173,6 @@
           "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
           "replace": "if (false)",
           "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
-        },
-        {
-          "file": "packages/ops/src/workflow-lock.ts",
-          "find": "base.success.manifestDigest === input.approved.base &&",
-          "replace": "true &&"
-        },
-        {
-          "file": "packages/ops/src/workflow-lock.ts",
-          "find": "input.head.manifestDigest === input.approved.head",
-          "replace": "true"
-        },
-        {
-          "file": "packages/ops/src/workflow-lock.ts",
-          "find": "const base = relocked ? undefined : input.base;",
-          "replace": "const base = input.base;"
         }
       ],
       "timeoutSeconds": 120
@@ -20101,41 +20086,6 @@
           "find": "Arr.filter([base, sha], Str.isNonEmpty)",
           "replace": "Arr.filter([sha], Str.isNonEmpty)",
           "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (targets.indexOf(to) !== index)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (named.has(to)) return refuse(\"the base already uses the new path\");",
-          "replace": ""
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (lstatSync(join(root, from), { throwIfNoEntry: false }) !== undefined)",
-          "replace": "if (false)"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "return Result.isFailure(target) ? refuse(target.failure) : [];",
-          "replace": "return [];"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "find: rewrite(edit.find),",
-          "replace": "find: edit.find,"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "replace: rewrite(edit.replace),",
-          "replace": "replace: edit.replace,"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "([from]) => named.has(from) || Str.includes(quote(from))(quoted)",
-          "replace": "() => true"
         }
       ],
       "timeoutSeconds": 120

@@ -3,9 +3,11 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  canonicalJson,
   CoverageManifest,
   MutationBreak,
   parseStrictJson,
+  sha256Digest,
 } from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
@@ -191,66 +193,57 @@ const auditBaseline = (input: {
         ];
   });
 
-export type Moves = Readonly<Record<string, string>>;
+export interface Retirement {
+  readonly suite: string;
+  readonly from: number;
+  readonly to: number;
+  readonly digest: string;
+}
+const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
+  {
+    suite: "mbt packages/ops/src/contract-lock-self.mbt.test.ts",
+    from: 25,
+    to: 28,
+    digest:
+      "sha256:c47c518076505e29286a1c9e4cb4b51424bd434435e1969f5a42f5daa5d024be",
+  },
+  {
+    suite: "mbt packages/ops/src/specs-anchors.mbt.test.ts",
+    from: 39,
+    to: 46,
+    digest:
+      "sha256:4eeda6b1bab2be97791dd23c93ac23fec93654db516abab13bc42c17ef3a6ebf",
+  },
+];
 
-const quote = (file: string): string => `"${file}"`;
-
-const relocate = (input: {
-  readonly root: string;
-  readonly base: Suites;
-  readonly moves: Moves;
-}): Result.Result<Suites, ReadonlyArray<string>> => {
-  const { root, base, moves } = input;
-  const suiteFile = (suite: string): string =>
-    Str.slice(suite.indexOf(" ") + 1)(suite);
-  const edits = Arr.flatten(R.values(base));
-  const named = new Set([
-    ...Arr.map(R.keys(base), suiteFile),
-    ...Arr.map(edits, ({ file }) => file),
-  ]);
-  const quoted = Arr.join(
-    Arr.flatMap(edits, ({ find, replace }) => [find, replace]),
-    "\n"
-  );
-  const used = Arr.filter(
-    R.toEntries(moves),
-    ([from]) => named.has(from) || Str.includes(quote(from))(quoted)
-  );
-  const targets = Arr.map(used, ([, to]) => to);
-  const problems = Arr.flatMap(used, ([from, to], index) => {
-    const refuse = (problem: string) => [`move ${from} -> ${to}: ${problem}`];
-    if (targets.indexOf(to) !== index)
-      return refuse("another file moved there too");
-    if (named.has(to)) return refuse("the base already uses the new path");
-    if (lstatSync(join(root, from), { throwIfNoEntry: false }) !== undefined)
-      return refuse("the old path still exists");
-    const target = readTarget({ root, file: to });
-    return Result.isFailure(target) ? refuse(target.failure) : [];
-  });
-  if (problems.length > 0) return Result.fail(problems);
-  const moved = new Map(used);
-  const rewrite = (text: string): string =>
-    Arr.reduce(used, text, (out, [from, to]) =>
-      Str.replaceAll(quote(from), quote(to))(out)
-    );
-  return Result.succeed(
-    R.fromEntries(
-      Arr.map(R.toEntries(base), ([suite, breaks]) => {
-        const file = suiteFile(suite);
-        const section = Str.slice(0, suite.length - file.length)(suite);
-        return [
-          `${section}${moved.get(file) ?? file}`,
-          Arr.map(breaks, (edit) => ({
-            ...edit,
-            file: moved.get(edit.file) ?? edit.file,
-            find: rewrite(edit.find),
-            replace: rewrite(edit.replace),
-          })),
-        ] as const;
-      })
+const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>
+  sha256Digest(
+    canonicalJson(
+      Arr.map(
+        breaks,
+        ({ file, find, replace, expectCompileError = false }) => ({
+          file,
+          find,
+          replace,
+          expectCompileError,
+        })
+      )
     )
   );
-};
+
+const retire = (input: {
+  readonly base: Suites;
+  readonly retirements: ReadonlyArray<Retirement>;
+}): Suites =>
+  R.map(input.base, (breaks, name) => {
+    const approved = input.retirements.find(
+      ({ suite, to, digest }) =>
+        suite === name && breaksDigest(Arr.take(breaks, to)) === digest
+    );
+    return approved === undefined
+      ? breaks
+      : [...Arr.take(breaks, approved.from), ...Arr.drop(breaks, approved.to)];
+  });
 
 const runGit = (root: string, args: ReadonlyArray<string>) =>
   spawnSync(
@@ -391,10 +384,10 @@ export const configuredRefs = (input: {
 export const checkSpecs = (input: {
   readonly root: string;
   readonly configured: ReadonlyArray<string>;
-  readonly moves?: Moves;
+  readonly retirements?: ReadonlyArray<Retirement>;
 }): Result.Result<string, ReadonlyArray<string>> =>
   Result.gen(function* () {
-    const { root, moves = {} } = input;
+    const { root, retirements = APPROVED_RETIREMENTS } = input;
     const bytes = yield* Result.mapError(
       readTarget({ root, file: SPECS_PATH }),
       (problem) => `${SPECS_PATH}: ${problem}`
@@ -409,11 +402,12 @@ export const checkSpecs = (input: {
         bytes: baseBytes,
         origin: `at ${commit}`,
       });
-      const relocated = relocate({ root, base, moves });
       problems.push(
-        ...(Result.isFailure(relocated)
-          ? relocated.failure
-          : auditBaseline({ suites, base: relocated.success, commit }))
+        ...auditBaseline({
+          suites,
+          base: retire({ base, retirements }),
+          commit,
+        })
       );
     }
     const triples = Arr.flatten(R.values(suites));
