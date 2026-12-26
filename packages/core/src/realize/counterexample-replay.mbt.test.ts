@@ -120,7 +120,7 @@ describe("@proofseam/core/realize counterexample-replay MBT oracle", () => {
             yield* checkTapeRuns({
               seed: 0x51a7_94c2,
               runs: MODES.length * 2,
-              concurrency: 3,
+              concurrency: 7,
               gen: (t, run) => ({
                 seed: t.next(),
                 mode: MODES[run % MODES.length] ?? "match",

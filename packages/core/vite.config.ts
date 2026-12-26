@@ -1,7 +1,7 @@
 import { defineConfig } from "vite-plus";
 
 const warmSuites = [
-  "src/{contract,witness}/**/!(shell-scan.mbt|witness-staging.mbt).test.ts",
+  "src/{contract,witness}/**/!(witness-staging.mbt).test.ts",
   "src/harness/**/*.test.ts",
   "src/realize/**/!(proc-staging.mbt|proc-staging-2.mbt|rust-realize-sequences.mbt|rust-realize-vectors.mbt|rust-syntax-lazy.mbt|sdf-equiv.mbt).test.ts",
   "src/verifier/**/!(driver-cache.mbt|executable-identity.mbt|executable-toctou.mbt|kcheck-*-mutants.mbt|lean-services.mbt|zygote-staging.mbt).test.ts",

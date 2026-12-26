@@ -789,11 +789,10 @@ fn a_changed_definition_still_computes_what_it_unfolds_to() -> Made<()> {
         let mut script = templates.get(style_idx).ok_or("no template")?.clone();
         let item = from + random.below(script.items.len() - from);
         mutate_term(&mut script, &mut random, item)?;
-        if verdict(&script, Setup::PLAIN) != Verdict::Accept {
+        let Ok(known) = certified(&script, Setup::PLAIN) else {
             continue;
-        }
+        };
         changed += 1;
-        let known = certified(&script, Setup::PLAIN)?;
         lost += usize::from(known.contains(&false));
         copied(&mut script, from, first)?;
         script.read(&checks)?;

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -11,6 +11,13 @@ import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
 import { commandEnforced } from "./shell-scan.ts";
+
+const BASH_CONCURRENCY = 8;
+const OUTCOME_CACHE = new Map<
+  string,
+  { readonly fails: boolean; readonly ran: boolean }
+>();
+const WORDS_CACHE = new Map<string, ReadonlyArray<string>>();
 
 const GATE = "gate run all";
 const GATES = [GATE, "gate"] as const;
@@ -247,13 +254,18 @@ const SHELLS = [undefined, "bash", "sh"] as const;
 type Shell = (typeof SHELLS)[number];
 
 const outcomeUnder = (run: string, shell: Shell) => {
+  const key = `${shell ?? ""}\0${run}`;
+  const hit = OUTCOME_CACHE.get(key);
+  if (hit !== undefined) return hit;
   const args = shell === "bash" ? ["-eo", "pipefail"] : ["-e"];
   const { status, output } = spawnSync(
     "bash",
     ["--noprofile", "--norc", ...args, "-c", `${PRELUDE}${run}`],
     { stdio: ["ignore", "ignore", "ignore", "pipe"], timeout: 5000 }
   );
-  return { fails: status !== 0, ran: String(output[3] ?? "") !== "" };
+  const res = { fails: status !== 0, ran: String(output[3] ?? "") !== "" };
+  OUTCOME_CACHE.set(key, res);
+  return res;
 };
 const failsUnder = (run: string, shell: Shell): boolean => {
   const { fails, ran } = outcomeUnder(run, shell);
@@ -410,13 +422,57 @@ it.effect(
 
 const TOOL = 'tool() { printf \'%s\\n\' "$#" "$@" >&3; return 7; }\nX=x\n';
 const argumentsUnder = (cwd: string, run: string): ReadonlyArray<string> => {
+  const hit = WORDS_CACHE.get(run);
+  if (hit !== undefined) return hit;
   const { output } = spawnSync(
     "bash",
     ["--noprofile", "--norc", "-e", "-c", `${TOOL}${run}`],
     { stdio: ["ignore", "ignore", "ignore", "pipe"], timeout: 5000, cwd }
   );
-  return Arr.drop(Str.split("\n")(String(output[3] ?? "")), 1);
+  const words = Arr.drop(Str.split("\n")(String(output[3] ?? "")), 1);
+  WORDS_CACHE.set(run, words);
+  return words;
 };
+const argumentsUnderBatch = (
+  cwd: string,
+  runs: ReadonlyArray<string>
+): Effect.Effect<void> =>
+  Effect.forEach(
+    Arr.filter(Arr.dedupe(runs), (run) => !WORDS_CACHE.has(run)),
+    (run) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            const child = spawn(
+              "bash",
+              ["--noprofile", "--norc", "-e", "-c", `${TOOL}${run}`],
+              { stdio: ["ignore", "ignore", "ignore", "pipe"], cwd }
+            );
+            const chunks: Array<Buffer> = [];
+            const fd3 = child.stdio[3];
+            const timer = setTimeout(() => {
+              child.kill("SIGKILL");
+            }, 5000);
+            if (fd3 !== null && fd3 !== undefined && "on" in fd3) {
+              fd3.on("data", (chunk: Buffer) => {
+                chunks.push(chunk);
+              });
+            }
+            child.on("close", () => {
+              clearTimeout(timer);
+              const text = Buffer.concat(chunks).toString("utf8");
+              WORDS_CACHE.set(run, Arr.drop(Str.split("\n")(text), 1));
+              resolve();
+            });
+            child.on("error", () => {
+              clearTimeout(timer);
+              argumentsUnder(cwd, run);
+              resolve();
+            });
+          })
+      ),
+    { concurrency: BASH_CONCURRENCY, discard: true }
+  );
 const TAILS = {
   none: "",
   space: " more",
@@ -473,9 +529,20 @@ it.effect(
       ),
       (cwd) =>
         Effect.gen(function* () {
+          const headKeys = Rec.keys(HEADS);
+          const tailKeys = Rec.keys(TAILS);
+          yield* argumentsUnderBatch(cwd, [
+            ...Arr.flatMap(headKeys, (head) =>
+              Arr.map(
+                tailKeys,
+                (tail) => `${HEADS[head]}--only unit${TAILS[tail]}`
+              )
+            ),
+            ...Arr.map(tailKeys, (tail) => `tool run${TAILS[tail]}`),
+          ]);
           const accepted = new Set<string>();
           const verdict = yield* exhaustive({
-            axes: { head: Rec.keys(HEADS), tail: Rec.keys(TAILS) },
+            axes: { head: headKeys, tail: tailKeys },
             prop: ({ head, tail }) =>
               Effect.sync(() => {
                 const run = `${HEADS[head]}--only unit${TAILS[tail]}`;

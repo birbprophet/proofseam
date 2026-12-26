@@ -30,6 +30,10 @@ const cliVerifierSuites = [
 ];
 
 const fsModuleCachePath = process.env.VITEST_FS_MODULE_CACHE_PATH;
+const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
+const warmUnderFormal = underFormal
+  ? ({ pool: "threads", isolate: false } as const)
+  : ({} as const);
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },
@@ -94,6 +98,7 @@ export default defineConfig({
           include: ["packages/core/src/witness/**/*.test.ts"],
           exclude: [splitSuites],
           testTimeout: 30_000,
+          ...warmUnderFormal,
         },
       },
       {
@@ -112,6 +117,7 @@ export default defineConfig({
           hookTimeout: 30_000,
           maxConcurrency: 3,
           testTimeout: 30_000,
+          ...warmUnderFormal,
         },
       },
       {
@@ -128,6 +134,7 @@ export default defineConfig({
             splitSuites,
           ],
           testTimeout: 30_000,
+          ...warmUnderFormal,
         },
       },
       {
@@ -138,6 +145,7 @@ export default defineConfig({
           hookTimeout: 30_000,
           maxConcurrency: 3,
           testTimeout: 30_000,
+          ...warmUnderFormal,
         },
       },
       {

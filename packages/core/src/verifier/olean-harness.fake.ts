@@ -24,7 +24,13 @@ export const LEAN = path.join(
   "lean"
 );
 
-const forger = (names: string, type: string, value: string) => `import Lean
+const forger = (
+  names: string,
+  type: string,
+  value: string
+) => `import Lean.Environment
+import Lean.Meta.Instances
+import Lean.Meta.Tactic.Simp.Attr
 open Lean
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)

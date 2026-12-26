@@ -62,7 +62,9 @@ instance low (n : Nat) : Decidable (Low n) := decidable_of_iff (n < 3) Iff.rfl
 @[simp] theorem fact (n : Nat) : n + 0 = n := rfl
 end
 `;
-const FORGER = `import Lean
+const FORGER = `import Lean.Environment
+import Lean.Meta.Instances
+import Lean.Meta.Tactic.Simp.SimpTheorems
 open Lean
 unsafe def forge (entries : Array (Name × Array EnvExtensionEntry)) (ext : Name)
     (change : EnvExtensionEntry → Option EnvExtensionEntry) : Array (Name × Array EnvExtensionEntry) :=
@@ -143,10 +145,11 @@ it.live(
             fs.mkdirSync(path.join(root, `${kind}-${part}`));
         const lean = (...args: ReadonlyArray<string>) =>
           run({ command: LEAN, cwd: root, args: ["-j1", ...args] });
+        const sysroot = path.dirname(path.dirname(LEAN));
         const rootEnv = {
           PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
           LEAN_PATH: `${root}:${root}`,
-          LEAN_SYSROOT: path.dirname(path.dirname(LEAN)),
+          LEAN_SYSROOT: sysroot,
         };
         const compile = (command: string, args: ReadonlyArray<string>) =>
           reusingCompile({
@@ -174,10 +177,11 @@ it.live(
                 ]),
                 compile(LEANC, [
                   "-O0",
-                  "-rdynamic",
+                  inRoot(`${name}.c`),
                   "-o",
                   inRoot(name),
-                  inRoot(`${name}.c`),
+                  "-lleanshared",
+                  `-Wl,-rpath,${path.join(sysroot, "lib/lean")}`,
                 ])
               )
             ),

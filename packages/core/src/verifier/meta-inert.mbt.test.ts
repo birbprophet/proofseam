@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { reusingCompile } from "./lean-services.fake.ts";
 import { replaceOnce, resolveDepPolicy } from "./olean-deps.ts";
 import { LEAN, TIMEOUT, withFixture } from "./olean-harness.fake.ts";
 
@@ -53,6 +54,12 @@ it.live(
                       replace: PROBE,
                     })
                   );
+                  const sysroot = path.dirname(path.dirname(LEAN));
+                  const dirEnv = {
+                    PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+                    LEAN_PATH: dir,
+                    LEAN_SYSROOT: sysroot,
+                  };
                   const run = (
                     command: string,
                     args: ReadonlyArray<string>,
@@ -63,9 +70,8 @@ it.live(
                         exec(command, [...args], {
                           cwd: dir,
                           env: {
-                            PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+                            ...dirEnv,
                             LEAN_PATH: leanPath,
-                            LEAN_SYSROOT: path.dirname(path.dirname(LEAN)),
                           },
                         }),
                       catch: (e) =>
@@ -73,13 +79,31 @@ it.live(
                           ? Str.trim(String(e.stderr))
                           : String(e),
                     });
-                  yield* run(LEAN, ["-c", "probe.c", "Probe.lean"]);
-                  yield* run(path.join(path.dirname(LEAN), "leanc"), [
+                  const compile = (
+                    command: string,
+                    args: ReadonlyArray<string>
+                  ) =>
+                    reusingCompile({
+                      command,
+                      args,
+                      cwd: dir,
+                      env: dirEnv,
+                      extendEnv: false,
+                      run: run(command, args),
+                    });
+                  const inDir = (name: string) => path.join(dir, name);
+                  yield* compile(LEAN, [
+                    "-c",
+                    inDir("probe.c"),
+                    inDir("Probe.lean"),
+                  ]);
+                  yield* compile(path.join(path.dirname(LEAN), "leanc"), [
                     "-O0",
-                    "-rdynamic",
+                    inDir("probe.c"),
                     "-o",
-                    "probe",
-                    "probe.c",
+                    inDir("probe"),
+                    "-lleanshared",
+                    `-Wl,-rpath,${path.join(sysroot, "lib/lean")}`,
                   ]);
                   return yield* Effect.forEach(
                     DEPS,

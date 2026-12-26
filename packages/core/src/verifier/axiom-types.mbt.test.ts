@@ -80,32 +80,46 @@ it.live(
       deps: [],
       run: (root, cache) =>
         Effect.gen(function* () {
+          const filteredDir = project({
+            root,
+            name: "filtered",
+            files: {
+              Main: "axiom Main.used : True\naxiom Main.unused : True\ntheorem Main.ok : True := Main.used\ntheorem Main.other : True := Main.unused\n",
+            },
+          });
+          const askedKeys = ["ok", "other"] as const;
+          const reports = new Map(
+            yield* Effect.forEach(
+              askedKeys,
+              (asked) =>
+                Effect.map(
+                  settled(
+                    V.inspectStatements({
+                      config: {
+                        projectDir: filteredDir,
+                        workspaceDir: root,
+                        driverCache: cache,
+                        expectedAxioms: ["Main.used", "Main.unused"],
+                      },
+                      request: {
+                        moduleName: "Main",
+                        sourcePath: "projects/filtered/Main.lean",
+                        theorems: [`Main.${asked}`],
+                      },
+                    }).pipe(Effect.provide(LeanServices.layer), Effect.result)
+                  ),
+                  (filtered) => [asked, filtered] as const
+                ),
+              { concurrency: 2 }
+            )
+          );
           const verdict = yield* exhaustive({
-            axes: { asked: ["ok", "other"] as const },
+            axes: { asked: askedKeys },
             prop: ({ asked }) =>
-              Effect.gen(function* () {
+              Effect.sync(() => {
                 const used = asked === "ok" ? "Main.used" : "Main.unused";
-                const filtered = yield* settled(
-                  V.inspectStatements({
-                    config: {
-                      projectDir: project({
-                        root,
-                        name: "filtered",
-                        files: {
-                          Main: "axiom Main.used : True\naxiom Main.unused : True\ntheorem Main.ok : True := Main.used\ntheorem Main.other : True := Main.unused\n",
-                        },
-                      }),
-                      workspaceDir: root,
-                      driverCache: cache,
-                      expectedAxioms: ["Main.used", "Main.unused"],
-                    },
-                    request: {
-                      moduleName: "Main",
-                      sourcePath: "projects/filtered/Main.lean",
-                      theorems: [`Main.${asked}`],
-                    },
-                  }).pipe(Effect.provide(LeanServices.layer), Effect.result)
-                );
+                const filtered = reports.get(asked);
+                assert.isDefined(filtered, asked);
                 assert.isTrue(
                   Result.isSuccess(filtered),
                   JSON.stringify(filtered)
@@ -222,24 +236,48 @@ it.live(
               return { receipt, report };
             });
 
+          const pairs = Arr.flatMap(KEPT_GIFTS, (gift) =>
+            Arr.map(KEPT_SHAPES, (shape) => ({ gift, shape }))
+          );
+          const measured = new Map<
+            string,
+            {
+              readonly base: Effect.Success<ReturnType<typeof measure>>;
+              readonly reproved: Effect.Success<ReturnType<typeof measure>>;
+              readonly strengthened: Effect.Success<ReturnType<typeof measure>>;
+            }
+          >(
+            yield* Effect.forEach(
+              pairs,
+              ({ gift, shape }) =>
+                Effect.gen(function* () {
+                  const program = {
+                    gift,
+                    shape,
+                    type: "True",
+                    proof: "plain",
+                  } as const;
+                  const tri = yield* Effect.all(
+                    {
+                      base: measure(program),
+                      reproved: measure({ ...program, proof: "tactic" }),
+                      strengthened: measure({ ...program, type: "False" }),
+                    },
+                    { concurrency: 3 }
+                  );
+                  return [`${gift} ${shape}`, tri] as const;
+                }),
+              { concurrency: 2 }
+            )
+          );
           const verdict = yield* exhaustive({
             axes: { gift: KEPT_GIFTS, shape: KEPT_SHAPES },
             prop: ({ gift, shape }) =>
-              Effect.gen(function* () {
-                const program = {
-                  gift,
-                  shape,
-                  type: "True",
-                  proof: "plain",
-                } as const;
-                const { base, reproved, strengthened } = yield* Effect.all(
-                  {
-                    base: measure(program),
-                    reproved: measure({ ...program, proof: "tactic" }),
-                    strengthened: measure({ ...program, type: "False" }),
-                  },
-                  { concurrency: 3 }
-                );
+              Effect.sync(() => {
+                const label = `${gift} ${shape}`;
+                const tri = measured.get(label);
+                assert.isDefined(tri, label);
+                const { base, reproved, strengthened } = tri;
                 const compare = (
                   before: typeof base,
                   after: typeof base,
@@ -253,7 +291,6 @@ it.live(
                       : before.report,
                     headStatements: after.report,
                   });
-                const label = `${gift} ${shape}`;
                 assert.notStrictEqual(
                   base.receipt.specHash,
                   reproved.receipt.specHash,

@@ -1311,14 +1311,19 @@ def withOpaqueProject (opaqueSet : Std.HashSet Name) (x : Meta.MetaM α) : Meta.
     Meta.withCanUnfoldPred
       (fun cfg ci => if opaqueSet.contains ci.name then pure false else Meta.canUnfoldDefault cfg ci)
       x
+def withOpaqueProjectKeep (opaqueSet : Std.HashSet Name) (x : Meta.MetaM α) : Meta.MetaM α :=
+  Meta.withDefault <|
+    Meta.withCanUnfoldPred
+      (fun cfg ci => if opaqueSet.contains ci.name then pure false else Meta.canUnfoldDefault cfg ci)
+      x
 def defEqOpaque (opaqueSet : Std.HashSet Name) (a b : Expr) : Meta.MetaM Bool :=
-  withOpaqueProject opaqueSet <| Meta.withNewMCtxDepth <|
+  withOpaqueProjectKeep opaqueSet <| Meta.withNewMCtxDepth <|
     withHeartbeatCap 400000 (Meta.isDefEq a b)
 def whnfOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Expr :=
-  withOpaqueProject opaqueSet <| Meta.whnf e.consumeMData
+  withOpaqueProjectKeep opaqueSet <| Meta.whnf e.consumeMData
 partial def reduceOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Expr :=
   if !e.hasFVar then pure e else
-  withOpaqueProject opaqueSet <| withHeartbeatCap 3500000 <|
+  withOpaqueProjectKeep opaqueSet <| withHeartbeatCap 3500000 <|
     let rec visit (e : Expr) : MonadCacheT Expr Expr Meta.MetaM Expr :=
       checkCache e fun _ => Core.withIncRecDepth do
         if ← Meta.isProof e then
@@ -1493,7 +1498,7 @@ partial def bindsProject (env : Environment) (cSet derivedSet : Std.HashSet Name
     args.anyM (bindsProject env cSet derivedSet univ)
   | _ => return false
 partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
-  let e0 ← whnfOpaque opaqueAll e
+  let e0 ← withOpaqueProject opaqueAll (Meta.whnf e.consumeMData)
   let e1 ← whnfOpaque opaqueVal e0
   if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \`Not) e1)) then return .bad
   if e1.isAppOfArity \`And 2 || e1.isAppOfArity \`Or 2 then
@@ -1501,12 +1506,12 @@ partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueA
   if ← isTrivialConclusion opaqueVal e1 then return .bad
   let eRed ← reduceOpaque opaqueVal e1
   if !usesAnyFVar univ eRed then return .bad
-  let headProj ← withOpaqueProject opaqueVal do
+  let headProj ← withOpaqueProjectKeep opaqueVal do
     if e0.getAppFn.constName?.any (isProjectHead env cSet derivedSet) then
       e0.getAppArgs.anyM (survives univ)
     else
       pure false
-  if headProj || (← withOpaqueProject opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
+  if headProj || (← withOpaqueProjectKeep opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
   return if !mentionsProject env cSet derivedSet eRed then .neutral else .bad
 partial def universalStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
   let e0 ← Meta.whnfR e.consumeMData
@@ -1540,17 +1545,17 @@ partial def universalStatus (env : Environment) (cSet derivedSet opaqueVal opaqu
   if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial
   let eRed ← reduceOpaque opaqueVal e1
   if !usesAnyFVar univ eRed then return .bad
-  let eHead ← whnfOpaque opaqueAll e0
-  let headProj ← withOpaqueProject opaqueVal do
+  let eHead ← withOpaqueProject opaqueAll (Meta.whnf e0.consumeMData)
+  let headProj ← withOpaqueProjectKeep opaqueVal do
     if eHead.getAppFn.constName?.any (isProjectHead env cSet derivedSet) then
       eHead.getAppArgs.anyM (survives univ)
     else
       pure false
-  if headProj || (← withOpaqueProject opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
+  if headProj || (← withOpaqueProjectKeep opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
   if mentionsProject env cSet derivedSet eRed then return .bad
   return .neutral
 def hasGenuineUniversal (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (e : Expr) : Meta.MetaM Bool := do
-  match ← tryCatchRuntimeEx (withHeartbeatCap 20000000 (universalStatus env cSet derivedSet opaqueVal opaqueAll {} #[] e)) (fun _ => pure .bad) with
+  match ← Meta.withFreshCache (tryCatchRuntimeEx (withHeartbeatCap 20000000 (universalStatus env cSet derivedSet opaqueVal opaqueAll {} #[] e)) (fun _ => pure .bad)) with
   | .genuine => return true
   | .neutral => return !mentionsProject env cSet derivedSet e
   | _ => return false

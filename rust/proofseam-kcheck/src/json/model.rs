@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use super::{
     Application, Binder, Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue,
@@ -7,6 +8,9 @@ use super::{
 };
 
 type Parsed<T> = Result<T, &'static str>;
+const fn check(ok: bool, err: &'static str) -> Parsed<()> {
+    if ok { Ok(()) } else { Err(err) }
+}
 const ATOMS: &str = r#"0|7|01|-0|1.5|2e+7|3E-1|1234567|12345678|123456789|9999999999999999999
 |18446744073709551615|18446744073709551616|184467440737095516150|true|false|null|""|"default"
 |"αβ😀"|"long plain text é"|"\ud83d\uDE00"|"a\"\\\/\b\f\n\r\t"|"\u00e9 tail"|[]|{}|[ ]|{ }
@@ -19,7 +23,7 @@ const NOISE: &str = "\"|\\|{|}|[|]|,|:|0|9|-|.|e|+| |\t|\r|\n |\0|\u{1f}|\u{7f}|
 
 struct Model<'a>(&'a [u8]);
 
-impl Model<'_> {
+impl<'a> Model<'a> {
     fn next(&mut self) -> Option<u8> {
         let (&first, rest) = self.0.split_first()?;
         self.0 = rest;
@@ -27,11 +31,7 @@ impl Model<'_> {
     }
 
     fn eat(&mut self, accepted: &[u8]) -> bool {
-        let found = self.0.first().is_some_and(|b| accepted.contains(b));
-        if found {
-            self.next();
-        }
-        found
+        self.0.first().is_some_and(|b| accepted.contains(b)) && self.next().is_some()
     }
 
     fn token(&mut self) -> Option<u8> {
@@ -40,9 +40,7 @@ impl Model<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Parsed<JsonValue<'static>> {
-        if depth > 64 {
-            return Err("JSON nesting depth limit exceeded");
-        }
+        check(depth <= 64, "JSON nesting depth limit exceeded")?;
         match self.token() {
             None => Err("unexpected end of JSON input"),
             Some(b'{') => self.object(depth),
@@ -63,34 +61,29 @@ impl Model<'_> {
 
     fn object(&mut self, depth: usize) -> Parsed<JsonValue<'static>> {
         self.next();
-        let mut fields = Vec::new();
-        let mut duplicate = false;
+        let (mut fields, mut dup) = (Vec::new(), false);
         self.token();
         let mut closed = self.eat(b"}");
         while !closed {
-            if self.token() != Some(b'"') {
-                return Err("expected string key in JSON object");
-            }
+            check(
+                self.token() == Some(b'"'),
+                "expected string key in JSON object",
+            )?;
             let key = self.string()?;
             self.token();
-            if !self.eat(b":") {
-                return Err("expected ':' in JSON object");
-            }
+            check(self.eat(b":"), "expected ':' in JSON object")?;
             let value = self.value(depth.saturating_add(1))?;
-            duplicate |= fields.iter().any(|(k, _)| *k == key);
+            dup |= fields.iter().any(|(k, _)| *k == key);
             fields.push((key, value));
-            if duplicate && fields.len() <= 8 {
-                return Err("duplicate key in JSON object");
-            }
+            check(!dup || fields.len() > 8, "duplicate key in JSON object")?;
             self.token();
             closed = self.eat(b"}");
-            if !closed && !self.eat(b",") {
-                return Err("expected ',' or '}' in JSON object");
-            }
+            check(
+                closed || self.eat(b","),
+                "expected ',' or '}' in JSON object",
+            )?;
         }
-        if duplicate {
-            return Err("duplicate key in JSON object");
-        }
+        check(!dup, "duplicate key in JSON object")?;
         if fields.len() > 8 {
             fields.sort_by(|a, b| a.0.cmp(&b.0));
         }
@@ -106,9 +99,10 @@ impl Model<'_> {
             items.push(self.value(depth.saturating_add(1))?);
             self.token();
             closed = self.eat(b"]");
-            if !closed && !self.eat(b",") {
-                return Err("expected ',' or ']' in JSON array");
-            }
+            check(
+                closed || self.eat(b","),
+                "expected ',' or ']' in JSON array",
+            )?;
         }
         Ok(JsonValue::Array(items))
     }
@@ -137,14 +131,16 @@ impl Model<'_> {
             b't' => '\t',
             b'u' => {
                 let high = self.unit()?;
-                if (0xdc00..0xe000).contains(&high) {
-                    return Err("unpaired low surrogate in JSON string");
-                }
+                check(
+                    !(0xdc00..0xe000).contains(&high),
+                    "unpaired low surrogate in JSON string",
+                )?;
                 let mut units = vec![high];
                 if (0xd800..0xdc00).contains(&high) {
-                    if !(self.eat(b"\\") && self.eat(b"u")) {
-                        return Err("missing low surrogate in JSON string");
-                    }
+                    check(
+                        self.eat(b"\\") && self.eat(b"u"),
+                        "missing low surrogate in JSON string",
+                    )?;
                     units.push(self.unit()?);
                 }
                 char::decode_utf16(units)
@@ -157,50 +153,41 @@ impl Model<'_> {
     }
 
     fn unit(&mut self) -> Parsed<u16> {
-        let mut digits = String::new();
-        for _ in 0..4 {
-            let digit = char::from(self.next().ok_or("truncated unicode escape")?);
-            if !digit.is_ascii_hexdigit() {
-                return Err("invalid hex digit in unicode escape");
-            }
-            digits.push(digit);
+        let mut digits = [0_u8; 4];
+        for slot in &mut digits {
+            let b = self.next().ok_or("truncated unicode escape")?;
+            check(b.is_ascii_hexdigit(), "invalid hex digit in unicode escape")?;
+            *slot = b;
         }
-        u16::from_str_radix(&digits, 16).map_err(|_| "model hex")
+        let text = core::str::from_utf8(&digits).map_err(|_| "model hex")?;
+        u16::from_str_radix(text, 16).map_err(|_| "model hex")
     }
 
-    fn digits(&mut self) -> String {
-        let mut run = String::new();
-        while let Some(&digit @ b'0'..=b'9') = self.0.first() {
-            run.push(char::from(digit));
-            self.next();
-        }
+    fn digits(&mut self) -> &'a [u8] {
+        let n = self.0.iter().take_while(|b| b.is_ascii_digit()).count();
+        let (run, rest) = self.0.split_at(n);
+        self.0 = rest;
         run
     }
 
     fn number(&mut self) -> Parsed<JsonValue<'static>> {
         let mut natural = !self.eat(b"-");
-        let whole = if self.eat(b"0") {
-            String::from("0")
-        } else {
-            self.digits()
-        };
-        if whole.is_empty() {
-            return Err("invalid JSON number");
-        }
+        let whole: &[u8] = if self.eat(b"0") { b"0" } else { self.digits() };
+        check(!whole.is_empty(), "invalid JSON number")?;
         if self.eat(b".") {
             natural = false;
-            if self.digits().is_empty() {
-                return Err("invalid fractional part in JSON number");
-            }
+            check(
+                !self.digits().is_empty(),
+                "invalid fractional part in JSON number",
+            )?;
         }
         if self.eat(b"eE") {
             natural = false;
             self.eat(b"+-");
-            if self.digits().is_empty() {
-                return Err("invalid exponent in JSON number");
-            }
+            check(!self.digits().is_empty(), "invalid exponent in JSON number")?;
         }
-        Ok(match whole.parse() {
+        let text = core::str::from_utf8(whole).unwrap_or("");
+        Ok(match text.parse() {
             Ok(n) if natural => JsonValue::UInt(n),
             _ => JsonValue::OtherNumber,
         })
@@ -210,10 +197,11 @@ impl Model<'_> {
 pub fn model(line: &str) -> Parsed<JsonValue<'static>> {
     let mut model = Model(line.as_bytes());
     let value = model.value(0)?;
-    match model.token() {
-        None => Ok(value),
-        Some(_) => Err("trailing characters after JSON value"),
-    }
+    check(
+        model.token().is_none(),
+        "trailing characters after JSON value",
+    )?;
+    Ok(value)
 }
 
 pub struct Generator(pub u64);
@@ -231,14 +219,16 @@ impl Generator {
     }
 
     pub fn pick(&mut self, items: &'static str) -> &'static str {
-        let count = items.split('|').count();
-        let item = items.split('|').nth(self.below(count));
-        item.unwrap_or_default().trim_end_matches('\n')
+        let idx = self.below(items.split('|').count());
+        items
+            .split('|')
+            .nth(idx)
+            .unwrap_or_default()
+            .trim_end_matches('\n')
     }
 
     fn id(&mut self) -> String {
-        let digits = self.below(22);
-        (0..=digits).map(|_| self.pick("0|1|5|9")).collect()
+        (0..=self.below(22)).map(|_| self.pick("0|1|5|9")).collect()
     }
 
     fn value(&mut self, depth: usize) -> String {
@@ -265,15 +255,17 @@ impl Generator {
     fn line(&mut self) -> String {
         let line = match self.below(8) {
             0 => {
-                let nesting = self.below(4).saturating_add(62);
-                let object = self.below(2) == 0;
-                let (open, close) = if object { ("{\"a\":", "}") } else { ("[", "]") };
-                let core = self.pick(ATOMS);
-                format!("{}{core}{}", open.repeat(nesting), close.repeat(nesting))
+                let n = self.below(4).saturating_add(62);
+                let (o, c) = if self.below(2) == 0 {
+                    ("{\"a\":", "}")
+                } else {
+                    ("[", "]")
+                };
+                format!("{}{}{}", o.repeat(n), self.pick(ATOMS), c.repeat(n))
             }
             1 | 2 => {
-                let (arg, function, id) = (self.id(), self.id(), self.id());
-                format!(r#"{{"app":{{"arg":{arg},"fn":{function}}},"ie":{id}}}"#)
+                let (a, f, i) = (self.id(), self.id(), self.id());
+                format!(r#"{{"app":{{"arg":{a},"fn":{f}}},"ie":{i}}}"#)
             }
             _ => self.value(3),
         };
@@ -295,26 +287,47 @@ impl Generator {
     }
 }
 
+fn par<T: Sync, R: Send>(xs: &[T], f: impl Fn(&[T]) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|s| {
+        let hs: Vec<_> = xs
+            .chunks(xs.len().div_ceil(4).max(1))
+            .map(|c| s.spawn(|| f(c)))
+            .collect();
+        hs.into_iter().filter_map(|h| h.join().ok()).collect()
+    })
+}
+
+fn rand_id(g: &mut Generator, most: usize) -> usize {
+    let digits = g.below(most).saturating_add(1);
+    (1..digits).fold(g.below(10), |id, _| {
+        id.saturating_mul(10).saturating_add(g.below(10))
+    })
+}
+
 #[test]
 fn reader_agrees_with_the_reference_model() {
     let mut generator = Generator(61);
-    let mut refused = BTreeSet::new();
-    let mut accepted = 0_usize;
     let lines: Vec<_> = (0..200_000).map(|_| generator.line()).collect();
-    let mut buffers = JsonBuffers::default();
-    for line in &lines {
-        let expected = model(line);
-        let actual = parse_json(line, &mut buffers);
-        assert_eq!(actual, expected.map_err(JsonError::new), "{line:?}");
-        match actual {
-            Ok(value) => {
-                accepted = accepted.saturating_add(1);
-                buffers.recycle(value);
-            }
-            Err(error) => {
-                refused.insert(error.message);
+    let (mut refused, mut accepted) = (BTreeSet::new(), 0_usize);
+    for (a, r) in par(&lines, |chunk| {
+        let (mut buffers, mut r, mut a) = (JsonBuffers::default(), BTreeSet::new(), 0_usize);
+        for line in chunk {
+            let actual = parse_json(line, &mut buffers);
+            assert_eq!(actual, model(line).map_err(JsonError::new), "{line:?}");
+            match actual {
+                Ok(v) => {
+                    a += 1;
+                    buffers.recycle(v);
+                }
+                Err(e) => {
+                    r.insert(e.message);
+                }
             }
         }
+        (a, r)
+    }) {
+        accepted += a;
+        refused.extend(r);
     }
     assert_eq!(refused.len(), 22, "{refused:?}");
     assert!(accepted > 40_000, "only {accepted} accepted lines");
@@ -322,33 +335,33 @@ fn reader_agrees_with_the_reference_model() {
 
 #[test]
 fn expected_ids_match_their_exact_text() {
-    let mut generator = Generator(73);
+    let mut rng = Generator(73);
+    let ok = |t: &str, d: &Decimal| {
+        let s = format!("{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{t}}}\n{:72}", "");
+        application(s.as_bytes(), d).is_some()
+    };
     for power in 0..17_u32 {
         let start = 10_usize.saturating_pow(power).saturating_sub(40);
         let mut expected = Decimal::new(start);
-        for value in start..start.saturating_add(80) {
-            let near = value.saturating_add(generator.below(3)).saturating_sub(1);
-            let texts = [
-                value.to_string(),
+        for v in start..start.saturating_add(80) {
+            let near = v.saturating_add(rng.below(3)).saturating_sub(1);
+            let exact = v.to_string();
+            for t in [
+                exact.clone(),
                 near.to_string(),
-                format!("0{value}"),
-                format!("{value}0"),
-                format!("-{value}"),
-            ];
-            for text in texts {
-                let line = format!(
-                    "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{text}}}\n{:72}",
-                    ""
-                );
-                let found = application(line.as_bytes(), &expected);
-                let read = value < 10_000_000_000 && text == value.to_string();
-                assert_eq!(found.is_some(), read, "{text}");
+                format!("0{v}"),
+                format!("{v}0"),
+                format!("-{v}"),
+            ] {
+                assert_eq!(ok(&t, &expected), v < 10_000_000_000 && t == exact, "{t}");
             }
-            expected.advance(value.saturating_add(1));
+            expected.advance(v.saturating_add(1));
         }
     }
-    let edges = [
-        0_usize,
+    let fits = |v: usize| u64::try_from(v).is_ok_and(|n| n < 10_000_000_000);
+    let hi = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+    for v in [
+        0,
         1,
         9,
         10,
@@ -356,81 +369,66 @@ fn expected_ids_match_their_exact_text() {
         100,
         999_999_999,
         1_000_000_000,
-        9_999_999_999_u64.try_into().unwrap_or(usize::MAX),
-        10_000_000_000_u64.try_into().unwrap_or(usize::MAX),
-        usize::try_from(u64::MAX).unwrap_or(usize::MAX),
+        hi(9_999_999_999),
+        hi(10_000_000_000),
+        hi(u64::MAX),
         usize::MAX,
-    ];
-    for value in edges {
-        let mut expected = Decimal::new(value);
-        let line = format!(
-            "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{value}}}\n{:72}",
-            ""
-        );
-        let found = application(line.as_bytes(), &expected);
-        let read = u64::try_from(value).is_ok_and(|n| n < 10_000_000_000);
-        assert_eq!(found.is_some(), read, "{value}");
-        let next = value.saturating_add(1);
+    ] {
+        let (mut expected, next) = (Decimal::new(v), v.saturating_add(1));
+        assert_eq!(ok(&v.to_string(), &expected), fits(v), "{v}");
         expected.advance(next);
-        let next_line = format!(
-            "{{\"app\":{{\"arg\":1,\"fn\":2}},\"ie\":{next}}}\n{:72}",
-            ""
-        );
-        let next_found = application(next_line.as_bytes(), &expected);
-        let next_read = u64::try_from(next).is_ok_and(|n| n < 10_000_000_000);
-        assert_eq!(next_found.is_some(), next_read, "{value}->{next}");
+        assert_eq!(ok(&next.to_string(), &expected), fits(next), "{v}->{next}");
     }
 }
 
 #[test]
 fn an_index_reads_the_same_however_little_follows_it() {
-    let mut generator = Generator(67);
-    let (mut read, mut cut, mut refused) = (0_usize, 0_usize, 0_usize);
+    let (mut generator, mut read, mut cut, mut refused) =
+        (Generator(67), 0_usize, 0_usize, 0_usize);
     for _ in 0..120_000_u32 {
-        let count = generator.below(12);
-        let digits: String = (0..count)
+        let digits: String = (0..generator.below(12))
             .map(|_| generator.pick("0|1|2|3|4|5|6|7|8|9"))
             .collect();
-        let rest = [
-            generator.pick("|}|,|]|:|a|-|/|:"),
-            "}\n .\"0123".get(..generator.below(10)).unwrap_or(""),
-        ]
-        .concat();
-        let line = format!("{digits}{rest}");
+        let tail = "}\n .\"0123".get(..generator.below(10)).unwrap_or("");
+        let line = format!("{digits}{}{tail}", generator.pick("|}|,|]|:|a|-|/|:"));
         let ended = line.bytes().take_while(u8::is_ascii_digit).count();
         let written = line.get(..ended).unwrap_or("");
-        let plain = written == "0" || !written.is_empty() && !written.starts_with('0');
-        let expected = written.parse::<usize>().ok().filter(|_| plain);
+        let expected = written
+            .parse::<usize>()
+            .ok()
+            .filter(|_| written == "0" || !written.is_empty() && !written.starts_with('0'));
         let mut at = Cursor(line.as_bytes());
         let found = at.index_after(b"");
         if ended == line.len() {
             assert!(found.is_none() || at.0.is_empty(), "{line}");
             assert!(at.skip(b"}").is_none(), "{line}");
-            cut = cut.saturating_add(1);
+            cut += 1;
             continue;
         }
         assert_eq!(found, expected, "{line}");
-        if found.is_some() {
-            assert_eq!(at.0, line.as_bytes().get(ended..).unwrap_or_default());
-            read = read.saturating_add(1);
+        let rest = if found.is_some() {
+            read += 1;
+            line.as_bytes().get(ended..).unwrap_or_default()
         } else {
-            assert_eq!(at.0, line.as_bytes());
-            refused = refused.saturating_add(1);
-        }
+            refused += 1;
+            line.as_bytes()
+        };
+        assert_eq!(at.0, rest);
     }
-    let least = read.min(cut).min(refused);
-    assert!(least > 1_000, "{read} {cut} {refused}");
+    assert!(read.min(cut).min(refused) > 1_000, "{read} {cut} {refused}");
 }
 
-fn plain_application(line: &str, value: usize) -> Option<Application> {
+fn plain_application(line: &str, value: usize, buf: &mut String) -> Option<Application> {
     let (record, _) = line.split_once('\n')?;
     let parsed = parse_json(record, &mut JsonBuffers::default()).ok()?;
-    let outer = parsed.as_object()?;
-    let inner = outer.get("app")?.as_object()?;
-    let id = |object: &JsonObject<'_>, key: &str| object.get(key).and_then(JsonValue::as_u64);
-    let (arg, function) = (id(inner, "arg")?, id(inner, "fn")?);
-    let canonical = format!(r#"{{"app":{{"arg":{arg},"fn":{function}}},"ie":{value}}}"#);
-    (record == canonical).then_some(Application {
+    let inner = parsed.as_object()?.get("app")?.as_object()?;
+    let (arg, function) = (inner.get("arg")?.as_u64()?, inner.get("fn")?.as_u64()?);
+    buf.clear();
+    let _ = write!(
+        buf,
+        r#"{{"app":{{"arg":{arg},"fn":{function}}},"ie":{value}}}"#
+    );
+    (record == buf.as_str()).then_some(Application {
         arg: u32::try_from(arg).ok()?,
         function: u32::try_from(function).ok()?,
         len: record.len().saturating_add(1),
@@ -439,37 +437,32 @@ fn plain_application(line: &str, value: usize) -> Option<Application> {
 
 #[test]
 fn fused_applications_agree_with_the_json_reader() {
-    let mut generator = Generator(79);
-    let (mut read, mut refused) = (0_usize, 0_usize);
+    let (mut g, mut read, mut refused) = (Generator(79), 0_usize, 0_usize);
+    let (mut buf, mut framed) = (String::with_capacity(96), String::with_capacity(192));
     for _ in 0..200_000_u32 {
-        let mut id = |most: usize| {
-            let digits = generator.below(most).saturating_add(1);
-            (1..digits).fold(generator.below(10), |id, _| {
-                id.saturating_mul(10).saturating_add(generator.below(10))
-            })
-        };
-        let (arg, function, value) = (id(11), id(11), id(9));
-        let line = format!(r#"{{"app":{{"arg":{arg},"fn":{function}}},"ie":{value}}}"#);
-        let line = match generator.below(4) {
-            0 => generator.mutate(line),
+        let (a, f, v) = (rand_id(&mut g, 11), rand_id(&mut g, 11), rand_id(&mut g, 9));
+        let line = format!(r#"{{"app":{{"arg":{a},"fn":{f}}},"ie":{v}}}"#);
+        let line = match g.below(4) {
+            0 => g.mutate(line),
             1 => line.replace(":0", ":00"),
             _ => line,
         };
-        let framed = format!("{line}\n{:72}", "");
-        let expected = Decimal::new(value);
+        framed.clear();
+        let _ = write!(framed, "{line}\n{:72}", "");
+        let expected = Decimal::new(v);
         let found = application(framed.as_bytes(), &expected);
-        let plain = plain_application(&framed, value);
-        let wide = plain.is_some_and(|plain| plain.arg.max(plain.function) >= 1_000_000_000);
+        let plain = plain_application(&framed, v, &mut buf);
+        let wide = plain.is_some_and(|p| p.arg.max(p.function) >= 1_000_000_000);
         assert!(
             found == plain || wide && found.is_none(),
             "{line}: {found:?}"
         );
         assert_eq!(application(line.as_bytes(), &expected), None, "{line}");
-        *if found.is_some() {
+        *(if found.is_some() {
             &mut read
         } else {
             &mut refused
-        } += 1;
+        }) += 1;
     }
     assert!(read > 40_000 && refused > 40_000, "{read} {refused}");
 }
@@ -477,32 +470,26 @@ fn fused_applications_agree_with_the_json_reader() {
 fn plain_binder(line: &str, value: usize) -> Option<Binder> {
     let (record, _) = line.split_once('\n')?;
     let parsed = parse_json(record, &mut JsonBuffers::default()).ok()?;
-    let outer = parsed.as_object()?;
-    if outer.len() != 2 {
-        return None;
-    }
+    let outer = parsed.as_object().filter(|o| o.len() == 2)?;
     let is_forall = outer.contains_key("forallE");
-    let inner = outer
-        .get(if is_forall { "forallE" } else { "lam" })?
-        .as_object()?;
-    if inner.len() != 4 {
-        return None;
-    }
-    let id = |key: &str| inner.get(key).and_then(JsonValue::as_u64);
-    let (body, name, ty) = (id("body")?, id("name")?, id("type")?);
-    let info = inner.get("binderInfo")?.as_str()?;
-    let known = ["default", "implicit", "instImplicit", "strictImplicit"].contains(&info);
+    let k = if is_forall { "forallE" } else { "lam" };
+    let inner = outer.get(k)?.as_object().filter(|o| o.len() == 4)?;
+    let (body, name, ty) = (
+        inner.get("body")?.as_u64()?,
+        inner.get("name")?.as_u64()?,
+        inner.get("type")?.as_u64()?,
+    );
+    let info = inner
+        .get("binderInfo")?
+        .as_str()
+        .filter(|i| ["default", "implicit", "instImplicit", "strictImplicit"].contains(i))?;
     let alpha = format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#);
     let ordered = format!(r#"{{"name":{name},"type":{ty},"body":{body},"binderInfo":"{info}"}}"#);
-    let matched = [alpha, ordered].iter().any(|fields| {
-        if is_forall {
-            record == format!(r#"{{"forallE":{fields},"ie":{value}}}"#)
-                || record == format!(r#"{{"ie":{value},"forallE":{fields}}}"#)
-        } else {
-            record == format!(r#"{{"ie":{value},"lam":{fields}}}"#)
-        }
+    let ok = [alpha, ordered].iter().any(|f| {
+        record == format!(r#"{{"ie":{value},"{k}":{f}}}"#)
+            || is_forall && record == format!(r#"{{"{k}":{f},"ie":{value}}}"#)
     });
-    (known && matched).then_some(Binder {
+    ok.then_some(Binder {
         is_forall,
         body: u32::try_from(body).ok()?,
         name: u32::try_from(name).ok()?,
@@ -513,53 +500,62 @@ fn plain_binder(line: &str, value: usize) -> Option<Binder> {
 
 #[test]
 fn fused_binders_agree_with_the_json_reader() {
-    let mut generator = Generator(83);
-    let (mut read, mut refused) = (0_usize, 0_usize);
-    let mut hits = [0_usize; 6];
-    for _ in 0..240_000_u32 {
-        let mut id = |most: usize| {
-            let digits = generator.below(most).saturating_add(1);
-            (1..digits).fold(generator.below(10), |id, _| {
-                id.saturating_mul(10).saturating_add(generator.below(10))
-            })
-        };
-        let (body, name, ty, value) = (id(10), id(8), id(10), id(9));
-        let info = generator.pick("default|default|implicit|instImplicit|strictImplicit|inst");
-        let shape = generator.below(8);
-        let fields = match shape % 2 {
-            0 => format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#),
-            _ => format!(r#"{{"name":{name},"type":{ty},"body":{body},"binderInfo":"{info}"}}"#),
-        };
-        let line = match shape {
-            0 | 1 => format!(r#"{{"forallE":{fields},"ie":{value}}}"#),
-            2 | 3 => format!(r#"{{"ie":{value},"forallE":{fields}}}"#),
-            4 | 5 => format!(r#"{{"ie":{value},"lam":{fields}}}"#),
-            6 => format!(
-                r#"{{"ie":{value},"lam":{{"body":{body},"type":{ty},"name":{name},"binderInfo":"{info}"}}}}"#
-            ),
-            _ => format!(r#"{{"lam":{fields},"ie":{value}}}"#),
-        };
-        let line = match generator.below(4) {
-            0 => generator.mutate(line),
-            1 => line.replace(":0", ":00"),
-            _ => line,
-        };
-        let framed = format!("{line}\n{:160}", "");
-        let found = binder(framed.as_bytes(), &Decimal::new(value), value);
-        let plain = plain_binder(&framed, value);
-        let wide =
-            plain.is_some_and(|plain| plain.body.max(plain.ty).max(plain.name) >= 1_000_000_000);
-        assert!(
-            found == plain || wide && found.is_none(),
-            "{line}: {found:?}"
-        );
-        if found.is_some() {
-            read = read.saturating_add(1);
-            if let Some(slot) = hits.get_mut(shape) {
-                *slot = slot.saturating_add(1);
+    let mut rng = Generator(83);
+    let cases: Vec<_> = (0..240_000_u32)
+        .map(|_| {
+            let [body, name, ty, val] = [10, 8, 10, 9].map(|m| rand_id(&mut rng, m));
+            let info = rng.pick("default|default|implicit|instImplicit|strictImplicit|inst");
+            let shape = rng.below(8);
+            let fields = if shape.is_multiple_of(2) {
+                format!(r#"{{"binderInfo":"{info}","body":{body},"name":{name},"type":{ty}}}"#)
+            } else {
+                format!(r#"{{"name":{name},"type":{ty},"body":{body},"binderInfo":"{info}"}}"#)
+            };
+            let line = match shape {
+                0 | 1 => format!(r#"{{"forallE":{fields},"ie":{val}}}"#),
+                2 | 3 => format!(r#"{{"ie":{val},"forallE":{fields}}}"#),
+                4 | 5 => format!(r#"{{"ie":{val},"lam":{fields}}}"#),
+                6 => format!(
+                    r#"{{"ie":{val},"lam":{{"body":{body},"type":{ty},"name":{name},"binderInfo":"{info}"}}}}"#
+                ),
+                _ => format!(r#"{{"lam":{fields},"ie":{val}}}"#),
+            };
+            let line = match rng.below(4) {
+                0 => rng.mutate(line),
+                1 => line.replace(":0", ":00"),
+                _ => line,
+            };
+            (line, val, shape)
+        })
+        .collect();
+    let (mut read, mut refused, mut hits) = (0_usize, 0_usize, [0_usize; 6]);
+    for (r, f, h) in par(&cases, |chunk| {
+        let (mut r, mut f, mut h, mut framed) =
+            (0_usize, 0_usize, [0_usize; 6], String::with_capacity(384));
+        for &(ref line, value, shape) in chunk {
+            framed.clear();
+            let _ = write!(framed, "{line}\n{:160}", "");
+            let found = binder(framed.as_bytes(), &Decimal::new(value), value);
+            let plain = plain_binder(&framed, value);
+            let wide = plain.is_some_and(|p| p.body.max(p.ty).max(p.name) >= 1_000_000_000);
+            assert!(
+                found == plain || wide && found.is_none(),
+                "{line}: {found:?}"
+            );
+            if found.is_some() {
+                r = r.saturating_add(1);
+                if let Some(s) = h.get_mut(shape) {
+                    *s = s.saturating_add(1);
+                }
+            } else {
+                f = f.saturating_add(1);
             }
-        } else {
-            refused = refused.saturating_add(1);
+        }
+        (r, f, h)
+    }) {
+        (read, refused) = (read.saturating_add(r), refused.saturating_add(f));
+        for (dst, src) in hits.iter_mut().zip(h) {
+            *dst = dst.saturating_add(src);
         }
     }
     assert!(hits.iter().all(|&count| count > 5_000), "{hits:?}");
@@ -568,51 +564,54 @@ fn fused_binders_agree_with_the_json_reader() {
 
 #[test]
 fn pooled_nested_objects_and_arrays_never_leak_across_errors_or_reuse() {
-    let mut generator = Generator(101);
+    let mut rng = Generator(101);
     let lines: Vec<String> = (0..8_000_usize)
         .map(|round| match round % 6 {
-            0 => generator.value(6),
+            0 => rng.value(6),
             1 => {
-                let valid = generator.value(5);
-                let cut = valid.floor_char_boundary(valid.len().wrapping_shr(1));
-                format!("{}\"bad", valid.get(..cut).unwrap_or(""))
-            }
-            2 => {
-                let inner = generator.value(4);
+                let v = rng.value(5);
                 format!(
-                    r#"{{"a":1,"b":{inner},"c":[{inner},{{{inner_dup}}}],"d":2}}"#,
-                    inner_dup = r#""k":1,"k":2"#
+                    "{}\"bad",
+                    v.get(..v.floor_char_boundary(v.len() >> 1)).unwrap_or("")
                 )
             }
-            3 => {
-                let inner = generator.value(4);
-                format!(r#"{{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":{inner},"a":9}}"#)
-            }
-            4 => format!("{} trailing", generator.value(5)),
+            2 => format!(
+                r#"{{"a":1,"b":{v},"c":[{v},{{"k":1,"k":2}}],"d":2}}"#,
+                v = rng.value(4)
+            ),
+            3 => format!(
+                r#"{{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":{},"a":9}}"#,
+                rng.value(4)
+            ),
+            4 => format!("{} trailing", rng.value(5)),
             _ => {
-                let depth = 62_usize.saturating_add(generator.below(5));
-                let open = if round % 12 == 5 { "{\"k\":" } else { "[" };
-                let close = if round % 12 == 5 { "}" } else { "]" };
-                format!("{}0{}", open.repeat(depth), close.repeat(depth))
+                let d = 62_usize.saturating_add(rng.below(5));
+                let (o, c) = if round % 12 == 5 {
+                    ("{\"k\":", "}")
+                } else {
+                    ("[", "]")
+                };
+                format!("{}0{}", o.repeat(d), c.repeat(d))
             }
         })
         .collect();
-    let mut buffers = JsonBuffers::default();
-    let (mut accepted, mut rejected) = (0_usize, 0_usize);
+    let (mut buffers, mut accepted, mut rejected) = (JsonBuffers::default(), 0_usize, 0_usize);
     for (round, line) in lines.iter().enumerate() {
-        let expected = model(line).map_err(JsonError::new);
         let actual = parse_json(line, &mut buffers);
-        assert_eq!(actual, expected, "round {round}: {line}");
+        assert_eq!(
+            actual,
+            model(line).map_err(JsonError::new),
+            "{round}: {line}"
+        );
         if let Ok(value) = actual {
             accepted = accepted.saturating_add(1);
             buffers.recycle(value);
         } else {
             rejected = rejected.saturating_add(1);
         }
-        assert!(buffers.objects.iter().all(|obj| obj.0.is_empty()));
+        assert!(buffers.objects.iter().all(|o| o.0.is_empty()));
         assert!(buffers.arrays.iter().all(Vec::is_empty));
-        assert_eq!(buffers.outer.len(), 0);
-        assert_eq!(buffers.inner.len(), 0);
+        assert_eq!((buffers.outer.len(), buffers.inner.len()), (0, 0));
     }
     assert!(
         accepted > 1_000 && rejected > 4_000,

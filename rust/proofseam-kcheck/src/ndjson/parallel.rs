@@ -125,7 +125,7 @@ fn every_step_budget_gives_one_verdict_whatever_the_number_of_jobs() {
             };
             let items = generator.below(5).saturating_add(1);
             let alone = check(text, limits, pool(1, items));
-            for jobs in JOBS {
+            for &jobs in &JOBS[1..] {
                 assert_eq!(check(text, limits, pool(jobs, items)), alone, "{budget}");
             }
             if alone.is_err_and(|err| err.kind == CheckErrorKind::Limit) {

@@ -30,6 +30,14 @@ const SEAMS = {
   typo: ["Dep.twise"],
   mixed: ["Local.half_le", "Dep.twise"],
 } as const;
+const SEAM_KEYS = [
+  "free",
+  "moduleName",
+  "dependency",
+  "toolchain",
+  "typo",
+  "mixed",
+] as const satisfies ReadonlyArray<keyof typeof SEAMS>;
 const SEAM_CODES = {
   free: undefined,
   moduleName: "unresolved-dependency",
@@ -55,42 +63,64 @@ it.live(
             files: FILES,
           });
           const leanPaths = [path.join(root, "deps", "honest")];
-          const pin = digestIn(
-            refused({
-              result: yield* audit({
+          const [pinRes, blankRes] = yield* Effect.all(
+            [
+              audit({
                 dir,
                 cache,
                 config: { leanPaths, leanDeps: [{ root: "Dep" }] },
               }),
+              audit({
+                dir: project({
+                  root,
+                  name: "blank",
+                  files: { Main: "def Main.seam : Nat := 1\n" },
+                }),
+                cache,
+                config: { forbiddenDecls: ["Main.seam"] },
+              }),
+            ],
+            { concurrency: 2 }
+          );
+          const pin = digestIn(
+            refused({
+              result: pinRes,
               code: "unaudited-import",
               message: /Unpinned/,
               label: "pin",
             })
           );
           const leanDeps = [{ root: "Dep", sha256: pin }];
+          const seamResults = new Map(
+            yield* Effect.forEach(
+              SEAM_KEYS,
+              (seam) =>
+                Effect.gen(function* () {
+                  const forbiddenDecls = SEAMS[seam];
+                  const spawned: Array<string> = [];
+                  const result = yield* audit({
+                    dir,
+                    cache,
+                    config: { leanPaths, leanDeps, forbiddenDecls },
+                    beforeSpawn: (args) => {
+                      if (args.includes("forbid")) spawned.push(seam);
+                    },
+                  });
+                  return [seam, { spawned, result }] as const;
+                }),
+              { concurrency: 3 }
+            )
+          );
           const verdict = yield* exhaustive({
             axes: {
-              seam: [
-                "free",
-                "moduleName",
-                "dependency",
-                "toolchain",
-                "typo",
-                "mixed",
-              ] as const,
+              seam: SEAM_KEYS,
             },
             prop: ({ seam }) =>
               Effect.gen(function* () {
                 const forbiddenDecls = SEAMS[seam];
-                const spawned: Array<string> = [];
-                const result = yield* audit({
-                  dir,
-                  cache,
-                  config: { leanPaths, leanDeps, forbiddenDecls },
-                  beforeSpawn: (args) => {
-                    if (args.includes("forbid")) spawned.push(seam);
-                  },
-                });
+                const entry = seamResults.get(seam);
+                if (entry === undefined) return yield* Effect.die(seam);
+                const { spawned, result } = entry;
                 assert.isAbove(spawned.length, 0, seam);
                 const code = SEAM_CODES[seam];
                 if (code !== undefined) {
@@ -113,15 +143,7 @@ it.live(
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
           const blank = yield* accepted({
-            result: yield* audit({
-              dir: project({
-                root,
-                name: "blank",
-                files: { Main: "def Main.seam : Nat := 1\n" },
-              }),
-              cache,
-              config: { forbiddenDecls: ["Main.seam"] },
-            }),
+            result: blankRes,
             label: "blank",
           });
           assert.deepStrictEqual(

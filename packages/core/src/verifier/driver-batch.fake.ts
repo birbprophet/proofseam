@@ -37,10 +37,11 @@ export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
         ),
         (d) => Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
       );
+      const sysroot = path.dirname(path.dirname(LEAN));
       const env = {
         PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
         LEAN_PATH: root,
-        LEAN_SYSROOT: path.dirname(path.dirname(LEAN)),
+        LEAN_SYSROOT: sysroot,
       };
       const run = (command: string, args: ReadonlyArray<string>) =>
         Effect.tryPromise({
@@ -70,10 +71,11 @@ export const runDriverBatch = (cases: ReadonlyArray<DriverCase>) =>
       yield* compile(LEAN, ["-c", inRoot("driver.c"), inRoot("Driver.lean")]);
       yield* compile(path.join(path.dirname(LEAN), "leanc"), [
         "-O0",
-        "-rdynamic",
+        inRoot("driver.c"),
         "-o",
         driver,
-        inRoot("driver.c"),
+        "-lleanshared",
+        `-Wl,-rpath,${path.join(sysroot, "lib/lean")}`,
       ]);
       return yield* Effect.forEach(
         cases,

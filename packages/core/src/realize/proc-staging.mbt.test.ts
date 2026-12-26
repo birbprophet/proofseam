@@ -398,7 +398,7 @@ it.live(
                     );
                 })
               ),
-            { concurrency: 4, discard: true }
+            { concurrency: 8, discard: true }
           )
         );
       }
@@ -635,7 +635,7 @@ it.live(
                   }
                 })
               ),
-            { concurrency: 4, discard: true }
+            { concurrency: 8, discard: true }
           )
         );
       }
@@ -690,36 +690,40 @@ it.live(
           readonly exists: boolean;
         }
       >();
-      for (const leg of LEGS) {
-        const legRuns = yield* withLeg(
-          leg,
-          Effect.forEach(
-            pairs,
-            ([setup, code]) =>
-              withRoot((root) =>
-                Effect.gen(function* () {
-                  crowd(root, 3500);
-                  const broken = setup === "broken" && leg === "staged";
-                  const cwd = path.join(root, "work");
-                  fs.mkdirSync(cwd);
-                  const cmd = broken
-                    ? deepSibling(root)
-                    : path.join(root, "bin", "tool");
-                  write(cmd, `#!/bin/sh\n: > ran\nexit ${String(code)}\n`);
-                  const out = yield* Effect.result(
-                    runProcAsync({ cmd, args: [], cwd, timeoutMs: 20_000 })
-                  );
-                  return [
-                    `${setup} ${String(code)} ${leg}`,
-                    { out, exists: fs.existsSync(path.join(cwd, "ran")) },
-                  ] as const;
-                })
-              ),
-            { concurrency: 4 }
-          )
-        );
-        for (const [key, value] of legRuns) runs.set(key, value);
-      }
+      yield* withRoot((root) =>
+        Effect.gen(function* () {
+          crowd(root, 3500);
+          const deepDir = path.dirname(deepSibling(root));
+          for (const leg of LEGS) {
+            const legRuns = yield* withLeg(
+              leg,
+              Effect.forEach(
+                pairs,
+                ([setup, code]) =>
+                  Effect.gen(function* () {
+                    const broken = setup === "broken" && leg === "staged";
+                    const tag = `${setup}-${String(code)}-${leg}`;
+                    const cwd = path.join(root, `work-${tag}`);
+                    fs.mkdirSync(cwd);
+                    const cmd = broken
+                      ? path.join(deepDir, `tool-${tag}`)
+                      : path.join(root, `bin-${tag}`, "tool");
+                    write(cmd, `#!/bin/sh\n: > ran\nexit ${String(code)}\n`);
+                    const out = yield* Effect.result(
+                      runProcAsync({ cmd, args: [], cwd, timeoutMs: 20_000 })
+                    );
+                    return [
+                      `${setup} ${String(code)} ${leg}`,
+                      { out, exists: fs.existsSync(path.join(cwd, "ran")) },
+                    ] as const;
+                  }),
+                { concurrency: 4 }
+              )
+            );
+            for (const [key, value] of legRuns) runs.set(key, value);
+          }
+        })
+      );
       const verdict = yield* exhaustive({
         axes: {
           setup: setups,
@@ -1538,7 +1542,7 @@ it.live(
                 return [key, { out, launches, ran: ranTimes(cwd) }] as const;
               })
             ),
-          { concurrency: 4 }
+          { concurrency: 8 }
         )
       );
       const verdict = yield* exhaustive({

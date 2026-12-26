@@ -107,18 +107,53 @@ it.live(
                 Effect.result
               )
             );
+          const config = pinned(honest, pin);
+          const [unpinnedNone, unpinnedWrong, runs] = yield* Effect.all(
+            [
+              inspect({
+                dir: base,
+                config: { leanPaths: [honest], leanDeps: [{ root: "Dep" }] },
+              }),
+              inspect({ dir: base, config: pinned(honest, wrong) }),
+              Effect.all(
+                {
+                  baseAudit: audit({ dir: base, cache, config }),
+                  headAudit: audit({ dir: head, cache, config }),
+                  baseShown: inspect({ dir: base, config }),
+                  tampered: inspect({
+                    dir: base,
+                    config,
+                    beforeSpawn: (args) => {
+                      if (!args.includes("build")) return;
+                      const staged = Str.split(path.delimiter)(
+                        args[args.indexOf("LEAN_PATH") + 1] ?? ""
+                      )[1];
+                      assert.include(staged, "ps-show-dep-");
+                      const target = path.join(
+                        staged ?? "",
+                        "Dep",
+                        "Base.olean"
+                      );
+                      fs.rmSync(target, { force: true });
+                      fs.copyFileSync(
+                        path.join(swapped, "Dep", "Base.olean"),
+                        target
+                      );
+                    },
+                  }),
+                },
+                { concurrency: 4 }
+              ),
+            ],
+            { concurrency: 3 }
+          );
           const verdict = yield* exhaustive({
             axes: { pin: PINS },
             prop: (axis) =>
-              Effect.gen(function* () {
+              Effect.sync(() => {
                 if (axis.pin === "right") return;
-                const result = yield* inspect({
-                  dir: base,
-                  config:
-                    axis.pin === "none"
-                      ? { leanPaths: [honest], leanDeps: [{ root: "Dep" }] }
-                      : pinned(honest, wrong),
-                });
+                const result =
+                  axis.pin === "none" ? unpinnedNone : unpinnedWrong;
                 assert.isTrue(Result.isFailure(result), axis.pin);
                 if (Result.isSuccess(result)) return;
                 assert.strictEqual(result.failure.code, "unaudited-import");
@@ -127,15 +162,6 @@ it.live(
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
-          const config = pinned(honest, pin);
-          const runs = yield* Effect.all(
-            {
-              baseAudit: audit({ dir: base, cache, config }),
-              headAudit: audit({ dir: head, cache, config }),
-              baseShown: inspect({ dir: base, config }),
-            },
-            { concurrency: 3 }
-          );
           const baseReceipt = yield* accepted({
             result: runs.baseAudit,
             label: "base",
@@ -157,25 +183,8 @@ it.live(
                 config,
                 specHash: baseReceipt.specHash,
               }),
-              tampered: inspect({
-                dir: base,
-                config,
-                beforeSpawn: (args) => {
-                  if (!args.includes("build")) return;
-                  const staged = Str.split(path.delimiter)(
-                    args[args.indexOf("LEAN_PATH") + 1] ?? ""
-                  )[1];
-                  assert.include(staged, "ps-show-dep-");
-                  const target = path.join(staged ?? "", "Dep", "Base.olean");
-                  fs.rmSync(target, { force: true });
-                  fs.copyFileSync(
-                    path.join(swapped, "Dep", "Base.olean"),
-                    target
-                  );
-                },
-              }),
             },
-            { concurrency: 3 }
+            { concurrency: 2 }
           );
           const headStatements = yield* Effect.fromResult(rest.headShown);
           assert.isTrue(
@@ -183,9 +192,9 @@ it.live(
               rest.stale.failure.code === "invalid-input"
           );
           assert.isTrue(
-            Result.isFailure(rest.tampered) &&
-              rest.tampered.failure.code === "spoofing",
-            JSON.stringify(rest.tampered)
+            Result.isFailure(runs.tampered) &&
+              runs.tampered.failure.code === "spoofing",
+            JSON.stringify(runs.tampered)
           );
           assert.strictEqual(baseStatements.specHash, baseReceipt.specHash);
           assert.deepStrictEqual(names(baseStatements.theorems), [
