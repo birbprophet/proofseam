@@ -17,13 +17,10 @@ const MOST_RETREATS: u32 = 4;
 
 fn multiplied(a: &Nat, b: &Nat) -> Nat {
     if a.as_limbs().len() <= 1 && b.as_limbs().len() <= 1 {
-        return a.mul(b);
+        a.mul(b)
+    } else {
+        Nat::from_limbs(product(a.as_limbs(), b.as_limbs()))
     }
-    Nat::from_limbs(product(a.as_limbs(), b.as_limbs()))
-}
-
-fn combined(a: &Nat, b: &Nat, op: impl Fn(u64, u64) -> u64) -> Nat {
-    Nat::from_limbs(merged(a.as_limbs(), b.as_limbs(), op))
 }
 
 fn raised(value: Nat, extra: u64) -> Nat {
@@ -214,9 +211,9 @@ impl Core<'_> {
             }
             Native::Div => div_rem(&a, &b).0,
             Native::Mod => div_rem(&a, &b).1,
-            Native::Land => combined(&a, &b, |x, y| x & y),
-            Native::Lor => combined(&a, &b, |x, y| x | y),
-            Native::Xor => combined(&a, &b, |x, y| x ^ y),
+            Native::Land => Nat::from_limbs(merged(a.as_limbs(), b.as_limbs(), |x, y| x & y)),
+            Native::Lor => Nat::from_limbs(merged(a.as_limbs(), b.as_limbs(), |x, y| x | y)),
+            Native::Xor => Nat::from_limbs(merged(a.as_limbs(), b.as_limbs(), |x, y| x ^ y)),
             _ => return Err(Fail::Invalid.into()),
         }))
     }
@@ -322,33 +319,32 @@ impl Core<'_> {
             return Ok(false);
         };
         let bits = Nat::from_u64(u64::try_from(bits).unwrap_or(u64::MAX));
-        let outgrown = self.attempt(NATIVE_BUDGET, |core| {
+        Ok(self.attempt(NATIVE_BUDGET, |core| {
             let (radix, exponent) = (core.eval_nat(radix)?, core.eval_nat(exponent)?);
             Ok(radix.is_some_and(|radix| radix.bit_len() >= 2)
                 && exponent.is_some_and(|exponent| exponent >= bits))
-        })?;
-        Ok(outgrown == Some(true))
+        })? == Some(true))
     }
 
     pub(super) fn literal_form(&mut self, cell: Cell) -> Res<Val> {
-        let (codes, element, wrap) = match cell {
-            Cell::Str(id) => {
-                let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
-                (
-                    text.chars().map(u32::from).collect(),
-                    Word::Char,
-                    Word::OfNat,
-                )
-            }
-            Cell::Bytes(id) => {
-                let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
-                (
-                    decode_bytes(text).ok_or(Fail::Invalid)?,
-                    Word::Byte,
-                    Word::ByteOf,
-                )
-            }
+        let (id, is_str) = match cell {
+            Cell::Str(id) => (id, true),
+            Cell::Bytes(id) => (id, false),
             _ => return Err(Fail::Invalid.into()),
+        };
+        let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
+        let (codes, element, wrap): (Vec<u32>, _, _) = if is_str {
+            (
+                text.chars().map(u32::from).collect(),
+                Word::Char,
+                Word::OfNat,
+            )
+        } else {
+            (
+                decode_bytes(text).ok_or(Fail::Invalid)?,
+                Word::Byte,
+                Word::ByteOf,
+            )
         };
         self.spend(u64::try_from(codes.len()).unwrap_or(u64::MAX))?;
         let zero = self.heap.terms.level_list(&[self.levels.zero()])?;
@@ -381,19 +377,31 @@ impl Core<'_> {
         self.declared_at(word, 0)
     }
 
+    fn temp_local(&mut self, ty: TermId, floor: u32) -> Res<(TermId, u32)> {
+        let ty = self.open_term(ty)?;
+        let level = self.heap.level(ty).max(floor);
+        let local = self.heap.local(level, ty)?;
+        let next = level.checked_add(1).ok_or(Fail::Nodes)?;
+        Ok((self.local_term(local)?, next))
+    }
+
     pub(super) fn literal_typed(&mut self, word: Word, expected: Val) -> Res<bool> {
-        let (element, wrap) = if word == Word::Str {
-            (Word::Char, Word::OfNat)
-        } else {
-            (Word::Byte, Word::ByteOf)
+        let (element, wrap, bit) = match word {
+            Word::Str => (Word::Char, Word::OfNat, 1_u8),
+            Word::Bytes => (Word::Byte, Word::ByteOf, 2_u8),
+            _ => return Err(Fail::Invalid.into()),
         };
+        if self.caches.literal_ok & bit != 0 {
+            return Ok(true);
+        }
         let zero = self.heap.terms.level_list(&[self.levels.zero()])?;
         let element = self.declared_const(element, 0)?;
         let nil = self.declared_const(Word::Nil, zero)?;
         let nil = self.app(nil, element)?;
         let list = self.type_of(nil)?;
         let nat = self.declared_const(Word::Nat, 0)?;
-        let (code, tail) = (self.var(nat)?, self.var(list)?);
+        let (code, next) = self.temp_local(nat, self.fresh_level)?;
+        let (tail, _) = self.temp_local(list, next)?;
         let wrap = self.declared_const(wrap, 0)?;
         let item = self.app(wrap, code)?;
         let cons = self.declared_const(Word::Cons, zero)?;
@@ -413,7 +421,11 @@ impl Core<'_> {
         };
         let ty = self.type_of(whole)?;
         let ty = self.open_term(ty)?;
-        self.conv(ty, expected)
+        let ok = self.conv(ty, expected)?;
+        if ok && self.caches.enabled(0) && self.caches.pending.is_none() {
+            self.caches.literal_ok |= bit;
+        }
+        Ok(ok)
     }
 
     fn declared_const(&mut self, word: Word, levels: u32) -> Res<TermId> {
@@ -432,16 +444,13 @@ impl Core<'_> {
 }
 
 fn decode_bytes(text: &str) -> Option<Vec<u32>> {
-    if !is_byte_hex(text) {
-        return None;
-    }
+    is_byte_hex(text).then_some(())?;
+    let h = |d: u8| char::from(d).to_digit(16);
     text.as_bytes()
         .chunks(2)
-        .map(|pair| {
-            pair.iter().try_fold(0_u32, |value, &digit| {
-                let digit = char::from(digit).to_digit(16)?;
-                value.checked_mul(16)?.checked_add(digit)
-            })
-        })
+        .map(|p| h(*p.first()?)?.checked_mul(16)?.checked_add(h(*p.get(1)?)?))
         .collect()
 }
+
+#[cfg(test)]
+mod literal_schema_test;

@@ -55,18 +55,6 @@ pub(super) enum Side {
 }
 
 impl Side {
-    const ALL: [Self; 9] = [
-        Self::Type,
-        Self::Cheap,
-        Self::Core,
-        Self::Full,
-        Self::Unfold,
-        Self::Method,
-        Self::Unit,
-        Self::Quote,
-        Self::Body,
-    ];
-
     const fn at(self) -> usize {
         match self {
             Self::Type => 0,
@@ -152,7 +140,8 @@ pub(super) struct Caches {
     spare: (Memo, Memo),
     pub(super) stuck: Memo,
     recent: Vec<(Val, Nat)>,
-    pending: Option<Vec<(Side, Val)>>,
+    pub(super) pending: Option<Vec<(Side, Val)>>,
+    pub(super) literal_ok: u8,
 }
 
 impl Caches {
@@ -173,6 +162,7 @@ impl Caches {
             stuck: Memo::new(MEMO_LIMIT, on.has(2)),
             recent: Vec::new(),
             pending: None,
+            literal_ok: 0,
         }
     }
 
@@ -180,7 +170,7 @@ impl Caches {
         self.switches.has(bit)
     }
 
-    fn tables_size(&self) -> usize {
+    const fn memos(&self) -> [&Memo; 8] {
         [
             &self.conv,
             &self.fits,
@@ -191,8 +181,12 @@ impl Caches {
             &self.spare.0,
             &self.spare.1,
         ]
-        .iter()
-        .fold(0, |size, memo| size.saturating_add(memo.size()))
+    }
+
+    fn tables_size(&self) -> usize {
+        self.memos()
+            .iter()
+            .fold(0, |size, memo| size.saturating_add(memo.size()))
     }
 
     #[inline]
@@ -222,11 +216,7 @@ impl Caches {
     }
 
     fn clear(&mut self) {
-        for side in Side::ALL {
-            if let Some(list) = self.sides.get_mut(side.at()) {
-                list.reset_bounded();
-            }
-        }
+        self.sides.iter_mut().for_each(Paged::reset_bounded);
         self.forget_numbers();
         self.conv.clear();
         self.fits.clear();
@@ -236,6 +226,7 @@ impl Caches {
         self.recall.clear();
         self.spare.0.clear();
         self.spare.1.clear();
+        self.literal_ok = 0;
         if let Some(pending) = &mut self.pending {
             pending.clear();
         }
@@ -243,19 +234,14 @@ impl Caches {
 
     #[cfg(test)]
     pub(super) fn held(&self) -> Vec<usize> {
-        let memos = [
-            &self.conv,
-            &self.fits,
-            &self.levels,
-            &self.lists,
-            &self.rooted,
-            &self.stuck,
-            &self.spare.0,
-            &self.spare.1,
-        ];
+        let memos = self.memos().into_iter().map(Memo::held);
         let sides = self.sides.iter().map(Paged::held);
-        let mut held: Vec<usize> = memos.iter().map(|memo| memo.held()).chain(sides).collect();
-        held.extend([self.recent.len(), self.recall.held()]);
+        let mut held: Vec<usize> = memos.chain(sides).collect();
+        held.extend([
+            self.recent.len(),
+            self.recall.held(),
+            index(self.literal_ok.count_ones()),
+        ]);
         held
     }
 
@@ -301,11 +287,13 @@ impl Caches {
     }
 
     pub(super) fn begin_pending(&mut self) {
+        self.literal_ok = 0;
         self.pending = Some(Vec::new());
         self.swap_spare();
     }
 
     pub(super) fn end_pending(&mut self) {
+        self.literal_ok = 0;
         self.forget_numbers();
         for (side, at) in self.pending.take().unwrap_or_default() {
             self.write(side, at, Val::NONE);
@@ -436,8 +424,10 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn retire(self) -> Option<Box<Spare>> {
-        let size = self.heap.tables_size();
-        let size = size.saturating_add(self.caches.tables_size());
+        let size = self
+            .heap
+            .tables_size()
+            .saturating_add(self.caches.tables_size());
         if self.caches.pending.is_some() || size > MOST_SPARED {
             return None;
         }
@@ -472,8 +462,11 @@ impl<'a> Core<'a> {
         let used = self.wear != Wear::Fresh;
         self.wear = if used { Wear::Used } else { Wear::Opened };
         self.own.clear();
-        if used && visible < self.visible {
-            self.reset();
+        if visible < self.visible {
+            self.caches.literal_ok = 0;
+            if used {
+                self.reset();
+            }
         }
         self.visible = visible;
         if visible < self.certified.from || visible >= self.certified.until {
@@ -666,15 +659,15 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn sort(&mut self, level: LevelId) -> Res<Val> {
-        if self.levels.get(level).is_none() {
-            return Err(Fail::Invalid.into());
-        }
+        self.levels.get(level).ok_or(Fail::Invalid)?;
         self.heap.make(Cell::Sort(level))
     }
 
     pub(super) fn named(&mut self, word: Word) -> Res<Val> {
-        let name = self.word(word);
-        self.heap.make(Cell::Const { name, levels: 0 })
+        self.heap.make(Cell::Const {
+            name: self.word(word),
+            levels: 0,
+        })
     }
 
     pub(super) fn levels_equal(&mut self, a: LevelId, b: LevelId) -> Res<bool> {
@@ -689,10 +682,7 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn level_zero(&mut self, level: LevelId) -> Res<bool> {
-        if self.levels.is_nonzero(level) {
-            return Ok(false);
-        }
-        self.levels_equal(level, self.levels.zero())
+        Ok(!self.levels.is_nonzero(level) && self.levels_equal(level, self.levels.zero())?)
     }
 
     pub(super) fn level_leq(&mut self, a: LevelId, b: LevelId) -> Res<bool> {
