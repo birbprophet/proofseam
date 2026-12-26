@@ -489,10 +489,13 @@ export const scanDir = (d0: string): SMap => {
           if (Str.endsWith(".lean")(name)) fs.statSync(full);
           continue;
         }
+        const disp = toDisp(raw);
+        const targetReal = pK(full);
+        if (!inRoot(targetReal))
+          throw new Error(
+            `Symlinked ${st.isDirectory() ? "directory" : "file"} escapes root: ${disp}`
+          );
         if (st.isDirectory()) {
-          const targetReal = pK(full);
-          if (!inRoot(targetReal))
-            throw new Error(`Symlinked directory escapes root: ${toDisp(raw)}`);
           if (lk(full) || ancestors.has(targetReal)) continue;
           ancestors.add(targetReal);
           walk(full, raw, targetReal);
@@ -500,12 +503,7 @@ export const scanDir = (d0: string): SMap => {
           continue;
         }
         if (!st.isFile() || !Str.endsWith(".lean")(name)) continue;
-        const disp = toDisp(raw);
-        if (!sk.test(disp)) {
-          if (!inRoot(pK(full)))
-            throw new Error(`Symlinked file escapes root: ${disp}`);
-          cands.push({ raw, disp });
-        }
+        if (!sk.test(disp)) cands.push({ raw, disp });
         continue;
       }
       if (!ent.isFile() || !Str.endsWith(".lean")(name)) continue;

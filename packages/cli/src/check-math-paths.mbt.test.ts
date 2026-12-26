@@ -100,7 +100,7 @@ it.live(
             command: ["check", "analyze"],
             math: [false, true],
             ext: ["ts", "rs"],
-            target: ["inside", "above", "sibling", "chained"],
+            target: ["inside", "above", "sibling", "chained", "device"],
           } as const,
           prop: ({ command, math, ext, target }) =>
             Effect.gen(function* () {
@@ -110,9 +110,11 @@ it.live(
                 above: path.join(dir, `above.${ext}`),
                 sibling: path.join(`${cwd}-other`, `fee.${ext}`),
                 chained: path.join(dir, `above.${ext}`),
+                device: "/dev/null",
               };
               const real = targets[target];
-              putFile(path.dirname(real))(path.basename(real), SOURCES[ext]);
+              if (target !== "device")
+                putFile(path.dirname(real))(path.basename(real), SOURCES[ext]);
               const via = path.join(cwd, "shared/hop");
               fs.mkdirSync(path.join(cwd, "shared"), { recursive: true });
               if (target === "chained") fs.symlinkSync(real, via);
@@ -132,7 +134,7 @@ it.live(
               const ran = yield* Effect.result(
                 runCli([command, "--cwd", cwd, "--json"])
               );
-              const refused = target !== "inside" && (math || ext === "ts");
+              const refused = target !== "inside";
               const says = Result.match(ran, {
                 onFailure: (e) => `${e.code}: ${e.message}`,
                 onSuccess: (r) => r.output,
@@ -145,7 +147,11 @@ it.live(
               assert.strictEqual(
                 Str.includes(
                   `Symlinked file escapes root: src/math/fee.${ext}`
-                )(says),
+                )(says) ||
+                  (target === "chained" &&
+                    Str.includes("Symlinked file escapes root: shared/hop")(
+                      says
+                    )),
                 refused,
                 says
               );

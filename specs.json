@@ -23237,6 +23237,12 @@
           "find": "Result.flatMap(parseStrictJson(raw), (json) =>",
           "replace": "Result.flatMap(parseJson(raw), (json) =>",
           "killedBy": "a repeated config key never switches the math gate off"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "else if (st !== undefined && escapes(fs.realpathSync.native(full)))",
+          "replace": "else if (false)",
+          "killedBy": "no source file link leads check or analyze outside the root"
         }
       ],
       "timeoutSeconds": 120
@@ -23249,8 +23255,8 @@
       "breaks": [
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "if (!inRoot(targetReal))\n            throw new Error(`Symlinked file escapes root: ${toDisp(nextRel)}`);",
-          "replace": "if (false)",
+          "find": "        if (!inRoot(targetReal))\n          throw new Error(\n            `Symlinked ${st.isDirectory() ? \"directory\" : \"file\"} escapes root: ${toDisp(nextRel)}`\n          );",
+          "replace": "        if (false)",
           "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
         },
         {
@@ -23261,8 +23267,8 @@
         },
         {
           "file": "packages/core/src/witness/core.ts",
-          "find": "if (!inRoot(pK(full)))\n            throw new Error(`Symlinked file escapes root: ${disp}`);",
-          "replace": "if (false)",
+          "find": "        if (!inRoot(targetReal))\n          throw new Error(\n            `Symlinked ${st.isDirectory() ? \"directory\" : \"file\"} escapes root: ${disp}`\n          );",
+          "replace": "        if (false)",
           "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
         },
         {

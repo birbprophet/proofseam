@@ -35,7 +35,13 @@ it.live(
         const verdict = yield* exhaustive({
           axes: {
             walker: ["analyze", "scanDir"] as const,
-            target: ["inside", "above", "sibling", "chained"] as const,
+            target: [
+              "inside",
+              "above",
+              "sibling",
+              "chained",
+              "device",
+            ] as const,
             ext: ["ts", "lean"] as const,
             excluded: [false, true] as const,
           },
@@ -48,13 +54,14 @@ it.live(
                 above: path.join(dir, `above.${ext}`),
                 sibling: path.join(`${cwd}-other`, `mod.${ext}`),
                 chained: path.join(dir, `above.${ext}`),
+                device: "/dev/null",
               };
               const source =
                 ext === "lean"
                   ? "theorem ok : True := trivial\n"
                   : "export const now = () => Date.now();\n";
               const real = targets[target];
-              write(real, source);
+              if (target !== "device") write(real, source);
               const via = path.join(cwd, "shared/hop");
               fs.mkdirSync(path.join(cwd, "shared"), { recursive: true });
               if (target === "chained") fs.symlinkSync(real, via);
@@ -67,6 +74,12 @@ it.live(
                 path.join(cwd, rel)
               );
               const escapes = target !== "inside";
+              const refusedMsg = (text: string) =>
+                Str.includes(`Symlinked file escapes root: ${rel}`)(text) ||
+                (target === "chained" &&
+                  Str.includes("Symlinked file escapes root: shared/hop")(
+                    text
+                  ));
               if (walker === "scanDir") {
                 const outcome = yield* Effect.exit(
                   Effect.try(() => scanDir(cwd))
@@ -75,10 +88,7 @@ it.live(
                   assert.isTrue(Exit.isFailure(outcome));
                   if (Exit.isFailure(outcome)) {
                     const text = String(outcome.cause);
-                    assert.isTrue(
-                      Str.includes(`Symlinked file escapes root: ${rel}`)(text),
-                      text
-                    );
+                    assert.isTrue(refusedMsg(text), text);
                   }
                 } else {
                   assert.isTrue(Exit.isSuccess(outcome));
@@ -98,10 +108,7 @@ it.live(
                 assert.isTrue(Exit.isFailure(outcome));
                 if (Exit.isFailure(outcome)) {
                   const text = String(outcome.cause);
-                  assert.isTrue(
-                    Str.includes(`Symlinked file escapes root: ${rel}`)(text),
-                    text
-                  );
+                  assert.isTrue(refusedMsg(text), text);
                 }
                 return;
               }
