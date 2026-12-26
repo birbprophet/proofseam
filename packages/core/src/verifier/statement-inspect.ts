@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -430,6 +432,30 @@ export const computeStatementHash = (input: {
     })
   );
 
+const canonicalDefSorted = (d: StatementClosureEntry): string =>
+  C.canonicalJson({
+    name: d.name,
+    module: d.module,
+    kind: d.kind,
+    levelParams: [...d.levelParams],
+    rawType: d.rawType,
+    rawValue: d.rawValue,
+    axioms: d.axioms,
+    references: d.references,
+  });
+
+const canonicalDef = (d: StatementClosureEntry): string =>
+  C.canonicalJson({
+    name: d.name,
+    module: d.module,
+    kind: d.kind,
+    levelParams: [...d.levelParams],
+    rawType: d.rawType,
+    rawValue: d.rawValue,
+    axioms: sortUnique(d.axioms),
+    references: sortUnique(d.references),
+  });
+
 export const computeTransitiveClosureHash = (input: {
   readonly toolchain: string;
   readonly name: string;
@@ -437,32 +463,25 @@ export const computeTransitiveClosureHash = (input: {
   readonly rawType: string;
   readonly axioms: ReadonlyArray<string>;
   readonly definitions: ReadonlyArray<StatementClosureEntry>;
-}): C.Sha256Digest =>
-  C.sha256Digest(
-    C.canonicalJson({
-      schema: "statement-inspect-closure/1",
-      toolchain: input.toolchain,
-      theorem: {
-        name: input.name,
-        levelParams: [...input.levelParams],
-        rawType: input.rawType,
-        axioms: sortUnique(input.axioms),
-      },
-      definitions: Arr.map(
-        Arr.sortWith(input.definitions, (d) => d.name, Order.String),
-        (d) => ({
-          name: d.name,
-          module: d.module,
-          kind: d.kind,
-          levelParams: [...d.levelParams],
-          rawType: d.rawType,
-          rawValue: d.rawValue,
-          axioms: sortUnique(d.axioms),
-          references: sortUnique(d.references),
-        })
-      ),
-    })
+}): C.Sha256Digest => {
+  const ordered = Arr.sortWith(input.definitions, (d) => d.name, Order.String);
+  let defsJson = "";
+  for (let i = 0; i < ordered.length; i += 1) {
+    const d = ordered[i];
+    if (d === undefined) continue;
+    if (i > 0) defsJson += ",";
+    defsJson += canonicalDef(d);
+  }
+  const thmJson = C.canonicalJson({
+    name: input.name,
+    levelParams: [...input.levelParams],
+    rawType: input.rawType,
+    axioms: sortUnique(input.axioms),
+  });
+  return C.sha256Digest(
+    `{"definitions":[${defsJson}],"schema":"statement-inspect-closure/1","theorem":${thmJson},"toolchain":${C.canonicalJson(input.toolchain)}}`
   );
+};
 
 export const computeStatementReportDigest = (input: {
   readonly moduleName: string;
@@ -570,20 +589,55 @@ def constKind : ConstantInfo → String
   | .recInfo _ => "recursor"
   | .quotInfo _ => "quot"
 
-partial def normExpr : Expr → Except String String
-  | .bvar i => .ok s!"B{i}"
-  | .sort u => .ok s!"S({u})"
-  | .const n ls => .ok s!"C({n},{ls})"
-  | .app f a => do .ok s!"A({← normExpr f},{← normExpr a})"
-  | .lam _ t b _ => do .ok s!"L({← normExpr t},{← normExpr b})"
-  | .forallE _ t b _ => do .ok s!"F({← normExpr t},{← normExpr b})"
-  | .letE _ t v b _ => do .ok s!"E({← normExpr t},{← normExpr v},{← normExpr b})"
-  | .lit (.natVal n) => .ok s!"N{n}"
-  | .lit (.strVal s) => .ok s!"Q{s.toUTF8.toList}"
-  | .mdata _ e => normExpr e
-  | .proj n i e => do .ok s!"P({n},{i},{← normExpr e})"
-  | .fvar _ => .error "unexpected fvar in kernel expression"
-  | .mvar _ => .error "unexpected mvar in kernel expression"
+partial def normExprMemo (memo : IO.Ref (ExprMap String)) (e : Expr) : IO (Except String String) := do
+  if let some s := (← memo.get)[e]? then return .ok s
+  let res ← match e with
+    | .bvar i => pure (.ok s!"B{i}")
+    | .sort u => pure (.ok s!"S({u})")
+    | .const n ls => pure (.ok s!"C({n},{ls})")
+    | .app f a => do
+      match ← normExprMemo memo f with
+      | .error err => pure (.error err)
+      | .ok fs =>
+        match ← normExprMemo memo a with
+        | .error err => pure (.error err)
+        | .ok as => pure (.ok s!"A({fs},{as})")
+    | .lam _ t b _ => do
+      match ← normExprMemo memo t with
+      | .error err => pure (.error err)
+      | .ok ts =>
+        match ← normExprMemo memo b with
+        | .error err => pure (.error err)
+        | .ok bs => pure (.ok s!"L({ts},{bs})")
+    | .forallE _ t b _ => do
+      match ← normExprMemo memo t with
+      | .error err => pure (.error err)
+      | .ok ts =>
+        match ← normExprMemo memo b with
+        | .error err => pure (.error err)
+        | .ok bs => pure (.ok s!"F({ts},{bs})")
+    | .letE _ t v b _ => do
+      match ← normExprMemo memo t with
+      | .error err => pure (.error err)
+      | .ok ts =>
+        match ← normExprMemo memo v with
+        | .error err => pure (.error err)
+        | .ok vs =>
+          match ← normExprMemo memo b with
+          | .error err => pure (.error err)
+          | .ok bs => pure (.ok s!"E({ts},{vs},{bs})")
+    | .lit (.natVal n) => pure (.ok s!"N{n}")
+    | .lit (.strVal s) => pure (.ok s!"Q{s.toUTF8.toList}")
+    | .mdata _ inner => normExprMemo memo inner
+    | .proj n i inner => do
+      match ← normExprMemo memo inner with
+      | .error err => pure (.error err)
+      | .ok is => pure (.ok s!"P({n},{i},{is})")
+    | .fvar _ => pure (.error "unexpected fvar in kernel expression")
+    | .mvar _ => pure (.error "unexpected mvar in kernel expression")
+  if let .ok s := res then
+    memo.modify (·.insert e s)
+  return res
 
 def ppExprFull (env : Environment) (e : Expr) : IO String := do
   let opts := Options.empty
@@ -603,20 +657,25 @@ def ppExprFull (env : Environment) (e : Expr) : IO String := do
   | .ok ((s, _), _) => pure s
   | .error err => dieCode "process-failed" (← err.toMessageData.toString)
 
-def refsOf (env : Environment) (ci : ConstantInfo) : List Name :=
-  let raw := match ci with
-    | .defnInfo di => di.type.getUsedConstants ++ di.value.getUsedConstants
+def refsOfMemo (env : Environment) (memo : IO.Ref (Std.HashMap Name (List Name))) (c : Name) (ci : ConstantInfo) : IO (List Name) := do
+  if let some rs := (← memo.get)[c]? then return rs
+  let addRefs (s : NameSet) (e : Expr) : NameSet :=
+    e.getUsedConstantsAsSet.foldl (fun acc n => acc.insert n) s
+  let s : NameSet := match ci with
+    | .defnInfo di => addRefs (addRefs {} di.type) di.value
     | .inductInfo ii =>
-      let ctorNames := ii.ctors.toArray
-      let ctorRefs := ii.ctors.foldl (fun acc ct =>
+      let s1 := addRefs {} ii.type
+      ii.ctors.foldl (fun acc ct =>
+        let acc := acc.insert ct
         match env.find? ct with
-        | some cti => acc ++ cti.type.getUsedConstants
-        | none => acc) #[]
-      ii.type.getUsedConstants ++ ctorNames ++ ctorRefs
-    | .thmInfo ti => ti.type.getUsedConstants
-    | .opaqueInfo oi => oi.type.getUsedConstants
-    | _ => ci.type.getUsedConstants
-  raw.toList.eraseDups.mergeSort (fun a b => a.toString <= b.toString)
+        | some cti => addRefs acc cti.type
+        | none => acc) s1
+    | .thmInfo ti => addRefs {} ti.type
+    | .opaqueInfo oi => addRefs {} oi.type
+    | _ => addRefs {} ci.type
+  let rs := s.toList.mergeSort (fun a b => a.toString <= b.toString)
+  memo.modify (·.insert c rs)
+  return rs
 
 def modOf (env : Environment) (fallback : Name) (c : Name) : String :=
   match env.getModuleIdxFor? c with
@@ -626,12 +685,71 @@ def modOf (env : Environment) (fallback : Name) (c : Name) : String :=
 def toJsonArr (xs : List String) : Json :=
   Json.arr (xs.map Json.str).toArray
 
-def collectAx (env : Environment) (c : Name) : IO (List String) := do
-  let axs ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
+structure AxiomMemo where
+  done : Std.HashMap Name (Array Name) := {}
+  strings : Std.HashMap Name (List String) := {}
+  busy : NameSet := {}
+
+def axiomNode (env : Environment) (c : Name) : Name × List Name × List Expr :=
+  let block (ind : Name) : Name × List Name × List Expr :=
+    match env.find? ind with
+    | some (.inductInfo root) =>
+      let (members, types) := root.all.foldl (fun (ms, ts) n =>
+        match env.find? n with
+        | some (.inductInfo v) =>
+          let ms := n :: v.ctors ++ ms
+          let ts := v.ctors.foldl (fun acc ct =>
+            match env.find? ct with
+            | some cti => cti.type :: acc
+            | none => acc) (v.type :: ts)
+          (ms, ts)
+        | _ => (ms, ts)) ([], [])
+      (root.all.head?.getD ind, members, types)
+    | _ => (ind, [], [])
+  match env.find? c with
+  | some (.inductInfo _) => block c
+  | some (.ctorInfo v) => block v.induct
+  | some (.defnInfo v) => (c, [], [v.type, v.value])
+  | some (.thmInfo v) => (c, [], [v.type, v.value])
+  | some (.opaqueInfo v) => (c, [], [v.type, v.value])
+  | some (.axiomInfo v) => (c, [], [v.type])
+  | some (.recInfo v) => (c, [], [v.type])
+  | some (.quotInfo _) => (c, [], [])
+  | none => (c, [], [])
+
+partial def axiomsOf (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : IO (Array Name) := do
+  if let some axs := (← memo.get).done[c]? then return axs
+  match env.find? c with
+  | some ci =>
+    if ci.isUnsafe || ci.isPartial then
+      let axs ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
+      memo.modify fun m => { m with done := m.done.insert c axs }
+      return axs
+  | none => return #[]
+  let (root, members, exprs) := axiomNode env c
+  if (← memo.get).busy.contains root then
+    return ← (Lean.collectAxioms (m := ReaderT Environment IO) c).run env
+  memo.modify fun m => { m with busy := m.busy.insert root }
+  let mut found : NameSet := match env.find? c with
+    | some (.axiomInfo _) => NameSet.empty.insert c
+    | _ => {}
+  for e in exprs do
+    for dep in e.getUsedConstantsAsSet do
+      if members.contains dep then continue
+      for ax in ← axiomsOf env memo dep do found := found.insert ax
+  let axs := found.toArray.qsort Name.lt
+  memo.modify fun m => { m with done := (root :: members).foldl (fun d n => d.insert n axs) m.done, busy := m.busy.erase root }
+  return axs
+
+def collectAxMemo (env : Environment) (memo : IO.Ref AxiomMemo) (c : Name) : IO (List String) := do
+  let axs ← axiomsOf env memo c
   for ax in axs do
     if isForbiddenAx ax then
       dieCode "unexpected-axiom" s!"{c} depends on forbidden axiom {ax}"
-  pure ((axs.toList.map toString).eraseDups.mergeSort (· <= ·))
+  if let some cached := (← memo.get).strings[c]? then return cached
+  let out := (axs.toList.map toString).eraseDups.mergeSort (· <= ·)
+  memo.modify fun m => { m with strings := m.strings.insert c out }
+  pure out
 
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
@@ -697,9 +815,12 @@ def main (args : List String) : IO Unit := do
   for m in env.header.moduleNames do
     if !(\`Init).isPrefixOf m then
       IO.println s!"{nonce}:MOD:{m}"
+  let axMemo ← IO.mkRef ({} : AxiomMemo)
+  let refsMemo ← IO.mkRef ({} : Std.HashMap Name (List Name))
+  let normMemo ← IO.mkRef ({} : ExprMap String)
   let mut used : NameSet := {}
   for t in targets do
-    for ax in ← collectAx env t do
+    for ax in ← collectAxMemo env axMemo t do
       used := used.insert (parseName ax)
   let mut declared : List Name := []
   for ms in mods do
@@ -713,9 +834,9 @@ def main (args : List String) : IO Unit := do
   let mut todo : List Name := []
   for (tag, t) in targets.map (("THM", ·)) ++ axioms.map (("AXM", ·)) do
     let some ti := env.find? t | dieCode "missing-theorem" s!"missing statement {t}"
-    let axs ← collectAx env t
-    let directRefs := ti.type.getUsedConstants.toList.eraseDups.mergeSort fun a b => a.toString <= b.toString
-    let raw ← match normExpr ti.type with
+    let axs ← collectAxMemo env axMemo t
+    let directRefs := ti.type.getUsedConstantsAsSet.toList.mergeSort fun a b => a.toString <= b.toString
+    let raw ← match ← normExprMemo normMemo ti.type with
       | .ok r => pure r
       | .error e => dieCode "spoofing" e
     let pp ← ppExprFull env ti.type
@@ -741,7 +862,7 @@ def main (args : List String) : IO Unit := do
     seen := seen.insert c
     let some ci := env.find? c
       | dieCode "unresolved-dependency" s!"missing constant {c} in transitive closure"
-    let refs := refsOf env ci
+    let refs ← refsOfMemo env refsMemo c ci
     for r in refs do
       if !seen.contains r then
         todo := r :: todo
@@ -749,15 +870,15 @@ def main (args : List String) : IO Unit := do
   for c in ordered do
     let some ci := env.find? c
       | dieCode "unresolved-dependency" s!"missing constant {c}"
-    let axs ← collectAx env c
-    let refs := refsOf env ci
-    let rawT ← match normExpr ci.type with
+    let axs ← collectAxMemo env axMemo c
+    let refs ← refsOfMemo env refsMemo c ci
+    let rawT ← match ← normExprMemo normMemo ci.type with
       | .ok r => pure r
       | .error e => dieCode "spoofing" e
     let ppT ← ppExprFull env ci.type
     let (ppV, rawV) ← match ci with
       | .defnInfo di => do
-        let rv ← match normExpr di.value with
+        let rv ← match ← normExprMemo normMemo di.value with
           | .ok r => pure r
           | .error e => dieCode "spoofing" e
         let pv ← ppExprFull env di.value
@@ -1044,6 +1165,10 @@ export const parseStatementInspectorOutput = (
         `Statement transitive closure exceeds ${String(MAX_STATEMENT_CLOSURE_CONSTS)} constants`
       )
     );
+  const defJson = new Map<string, string>();
+  for (const [defName, defEntry] of defs)
+    defJson.set(defName, canonicalDefSorted(defEntry));
+  const prefixHashers = new Map<string, ReturnType<typeof createHash>>();
   const stated: Array<InspectedTheoremStatement> = [];
   for (const thm of Arr.sortWith(
     [...rawThms, ...rawAxioms],
@@ -1053,6 +1178,37 @@ export const parseStatementInspectorOutput = (
     const closureRes = computeClosureForTheorem(thm.directReferences, defs);
     if (Result.isFailure(closureRes)) return Result.fail(closureRes.failure);
     const closureDefs = closureRes.success;
+    const closureNames = Arr.map(closureDefs, (d) => d.name);
+    const closureKey = C.canonicalJson(closureNames);
+    const cachedBase = prefixHashers.get(closureKey);
+    let hasher: ReturnType<typeof createHash>;
+    if (cachedBase !== undefined) {
+      hasher = cachedBase.copy();
+    } else {
+      const fresh = createHash("sha256");
+      fresh.update('{"definitions":[');
+      let first = true;
+      for (const d of closureDefs) {
+        if (!first) fresh.update(",");
+        first = false;
+        fresh.update(defJson.get(d.name) ?? canonicalDefSorted(d));
+      }
+      fresh.update('],"schema":"statement-inspect-closure/1","theorem":');
+      prefixHashers.set(closureKey, fresh);
+      hasher = fresh.copy();
+    }
+    hasher.update(
+      C.canonicalJson({
+        name: thm.name,
+        levelParams: [...thm.levelParams],
+        rawType: thm.rawType,
+        axioms: thm.axioms,
+      })
+    );
+    hasher.update(',"toolchain":');
+    hasher.update(C.canonicalJson(input.toolchain));
+    hasher.update("}");
+    const transitiveClosureHash: C.Sha256Digest = `sha256:${hasher.digest("hex")}`;
     stated.push({
       name: thm.name,
       module: thm.module,
@@ -1064,17 +1220,10 @@ export const parseStatementInspectorOutput = (
         levelParams: thm.levelParams,
         rawType: thm.rawType,
       }),
-      transitiveClosureHash: computeTransitiveClosureHash({
-        toolchain: input.toolchain,
-        name: thm.name,
-        levelParams: thm.levelParams,
-        rawType: thm.rawType,
-        axioms: thm.axioms,
-        definitions: closureDefs,
-      }),
+      transitiveClosureHash,
       axioms: [...thm.axioms],
       directReferences: [...thm.directReferences],
-      closureNames: Arr.map(closureDefs, (d) => d.name),
+      closureNames,
     });
   }
   const theorems = Arr.filter(stated, (t) => !seenAxioms.has(t.name));
