@@ -19,6 +19,7 @@ import { mintAntiTheaterReceipt } from "@proofseam/core/verifier/anti-theater-mi
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -97,6 +98,57 @@ const KERNEL_SLOWEST: ReadonlyArray<string> = [
 ] satisfies ReadonlyArray<(typeof KERNEL_CLEAN)[number]>;
 const KERNEL_STEP_LIMIT_MS = 180_000;
 const KERNEL_GAPS: ReadonlyMap<string, string> = new Map();
+const LEAN_MODULE_NAME = /^proofseam(?:\.[a-z0-9_]+)+$/u;
+
+export interface DogfoodArgs {
+  readonly modules: ReadonlyArray<string> | undefined;
+  readonly skipExtras: boolean;
+  readonly updateStatements: boolean;
+}
+
+class DogfoodOptions extends Context.Service<DogfoodOptions, DogfoodArgs>()(
+  "@proofseam/ops/dogfood-self/DogfoodOptions"
+) {}
+
+export const parseDogfoodArgs = (
+  args: ReadonlyArray<string>
+): Result.Result<DogfoodArgs, string> => {
+  let modules: ReadonlyArray<string> | undefined;
+  let skipExtras = false;
+  let updateStatements = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "--update-statements") {
+      updateStatements = true;
+      continue;
+    }
+    if (arg === "--skip-extras") {
+      skipExtras = true;
+      continue;
+    }
+    if (arg === "--modules") {
+      if (modules !== undefined) return Result.fail("duplicate --modules flag");
+      const raw = args[i + 1];
+      i += 1;
+      if (raw === undefined || raw === "")
+        return Result.fail("--modules requires a non-empty comma list");
+      const list = raw.split(",");
+      if (
+        list.some((m) => !LEAN_MODULE_NAME.test(m)) ||
+        new Set(list).size !== list.length
+      )
+        return Result.fail(`invalid --modules value: ${raw}`);
+      modules = list;
+      continue;
+    }
+    return Result.fail(`unknown dogfood flag: ${arg}`);
+  }
+  if (updateStatements && (modules !== undefined || skipExtras))
+    return Result.fail(
+      "--update-statements cannot be combined with scoping flags"
+    );
+  return Result.succeed({ modules, skipExtras, updateStatements });
+};
 
 class DogfoodError extends Schema.TaggedError<
   DogfoodError,
@@ -304,6 +356,7 @@ const kernelStage = (
   secret: string
 ) =>
   Effect.gen(function* () {
+    const opts = yield* DogfoodOptions;
     const found = Arr.sort(
       leanModules(join(ROOT, "lean", "proofseam")),
       Order.String
@@ -317,9 +370,21 @@ const kernelStage = (
       drift.length === 0,
       `Lean modules not matching the kernel classification: ${Arr.join(drift, ", ")}`
     );
+    const unknown =
+      opts.modules === undefined
+        ? []
+        : Arr.filter(opts.modules, (m) => !Arr.contains(KERNEL_CLEAN, m));
+    yield* ensure(
+      unknown.length === 0,
+      `Unknown Lean modules requested: ${Arr.join(unknown, ", ")}`
+    );
+    const targets =
+      opts.modules === undefined
+        ? [...KERNEL_CLEAN]
+        : Arr.filter(KERNEL_CLEAN, (m) => Arr.contains(opts.modules ?? [], m));
     const verified = yield* Effect.forEach(
       Arr.sort(
-        KERNEL_CLEAN,
+        targets,
         Order.combine(
           Order.mapInput(Order.flip(Order.Boolean), (name: string) =>
             KERNEL_SLOWEST.includes(name)
@@ -413,21 +478,99 @@ const trustedBaseline = Effect.gen(function* () {
     : yield* orFail(Statements.decodeStatementBaseline(raw));
 });
 
+const subsetBaseline = (
+  baseline: Statements.StatementBaseline,
+  allowed: ReadonlySet<string>
+): Statements.StatementBaseline | undefined => {
+  const modules: Record<
+    string,
+    Statements.StatementBaseline["modules"][string]
+  > = {};
+  for (const [name, entry] of Object.entries(baseline.modules))
+    if (allowed.has(name)) modules[name] = entry;
+  return Object.keys(modules).length === 0
+    ? undefined
+    : { ...baseline, modules };
+};
+
+const externalTheoremNames = (
+  baseline: Statements.StatementBaseline,
+  allowed: ReadonlySet<string>
+): ReadonlySet<string> => {
+  const names = new Set<string>();
+  for (const [moduleName, entry] of Object.entries(baseline.modules)) {
+    if (allowed.has(moduleName)) continue;
+    for (const theorem of Object.keys(entry.theorems)) names.add(theorem);
+  }
+  return names;
+};
+
+const scopeHeadReceipts = (
+  head: ReadonlyArray<C.VerificationReceipt>,
+  external: ReadonlySet<string>,
+  secret: string
+) =>
+  Effect.forEach(
+    head,
+    (receipt) =>
+      Effect.gen(function* () {
+        const claims = Arr.filter(receipt.claims, (c) => !external.has(c.name));
+        if (claims.length === receipt.claims.length) return receipt;
+        const derived = C.deriveReceipt({
+          parent: receipt,
+          patch: { claims, theoremCount: claims.length },
+          secret,
+        });
+        if (Result.isFailure(derived))
+          return yield* fail(`${receipt.moduleName}: ${derived.failure}`);
+        return derived.success;
+      }),
+    { concurrency: 1 }
+  );
+
 const statementStage = (
   head: ReadonlyArray<C.VerificationReceipt>,
   secret: string
 ) =>
   Effect.gen(function* () {
-    const baseline = yield* orFail(
+    const opts = yield* DogfoodOptions;
+    const rawBaseline = yield* orFail(
       Statements.decodeStatementBaseline(
         readFileSync(join(ROOT, Statements.STATEMENT_BASELINE_PATH), "utf8")
       )
     );
-    const trusted = yield* trustedBaseline;
+    const rawTrusted = yield* trustedBaseline;
+    if (rawTrusted !== undefined) {
+      const regressions = Statements.statementRegressions({
+        baseline: rawBaseline,
+        trusted: rawTrusted,
+      });
+      yield* ensure(
+        regressions.length === 0,
+        `${Statements.STATEMENT_BASELINE_PATH} weakens the merge base: ${Arr.join(regressions, "; ")}. Restore these statements.`
+      );
+    }
+    const allowed = new Set(Arr.map(head, (r) => r.moduleName));
+    const baseline =
+      opts.modules === undefined
+        ? rawBaseline
+        : (subsetBaseline(rawBaseline, allowed) ?? rawBaseline);
+    const trusted =
+      rawTrusted === undefined || opts.modules === undefined
+        ? rawTrusted
+        : subsetBaseline(rawTrusted, allowed);
+    const scopedHead =
+      opts.modules === undefined
+        ? head
+        : yield* scopeHeadReceipts(
+            head,
+            externalTheoremNames(rawBaseline, allowed),
+            secret
+          );
     const toolchain = Str.trim(
       readFileSync(join(ROOT, "lean/lean-toolchain"), "utf8")
     );
-    const sources = { baseline, trusted, head, toolchain };
+    const sources = { baseline, trusted, head: scopedHead, toolchain };
     const measured = Statements.modulesToMeasure(sources);
     const reports = yield* measureStatements(measured);
     const pair = yield* orFail(
@@ -508,6 +651,8 @@ const prepareLake = (root: string) =>
   });
 
 const lakeStage = Effect.gen(function* () {
+  const opts = yield* DogfoodOptions;
+  if (opts.skipExtras) return;
   const root = yield* tempDir;
   yield* prepareLake(root);
   const verify = (
@@ -590,46 +735,56 @@ const lakeStage = Effect.gen(function* () {
 const attributeMints =
   (measured: ReadonlyArray<MeasuredMint>) =>
   (kernel: ReadonlyArray<C.VerificationReceipt>) =>
-    Effect.forEach(
-      MINT_BINDINGS,
-      (binding) =>
-        Effect.gen(function* () {
-          const { moduleName } = binding;
-          const minted = Arr.findFirst(measured, (m) => m.binding === binding);
-          if (Option.isNone(minted))
-            return yield* fail(
-              `${moduleName}: no kernel receipt to mint against`
+    Effect.gen(function* () {
+      const verified = new Set(Arr.map(kernel, (r) => r.moduleName));
+      const bindings = Arr.filter(MINT_BINDINGS, (b) =>
+        verified.has(b.moduleName)
+      );
+      return yield* Effect.forEach(
+        bindings,
+        (binding) =>
+          Effect.gen(function* () {
+            const { moduleName } = binding;
+            const minted = Arr.findFirst(
+              measured,
+              (m) => m.binding === binding
             );
-          const { result } = minted.value;
-          yield* ensure(
-            result.verdict.accepted,
-            `${moduleName}: anti-theater refused ${Arr.join(
-              Arr.map(
-                result.verdict.refusals,
-                (r) => `${r.check} (${r.reason})`
+            if (Option.isNone(minted))
+              return yield* fail(
+                `${moduleName}: no kernel receipt to mint against`
+              );
+            const { result } = minted.value;
+            yield* ensure(
+              result.verdict.accepted,
+              `${moduleName}: anti-theater refused ${Arr.join(
+                Arr.map(
+                  result.verdict.refusals,
+                  (r) => `${r.check} (${r.reason})`
+                ),
+                ", "
+              )}`
+            );
+            const attributed = attributeMint({
+              binding,
+              artifactDigest: C.sha256Digest(
+                readFileSync(join(ROOT, binding.artifactPath))
               ),
-              ", "
-            )}`
-          );
-          const attributed = attributeMint({
-            binding,
-            artifactDigest: C.sha256Digest(
-              readFileSync(join(ROOT, binding.artifactPath))
-            ),
-            kernel,
-            minted: result.minted,
-          });
-          if (Result.isFailure(attributed))
-            return yield* fail(attributed.failure);
-          return {
-            minted: attributed.success,
-            ungated: Arr.filter(result.emitters, (e) => e !== binding.target),
-          };
-        }),
-      { concurrency: 1 }
-    );
+              kernel,
+              minted: result.minted,
+            });
+            if (Result.isFailure(attributed))
+              return yield* fail(attributed.failure);
+            return {
+              minted: attributed.success,
+              ungated: Arr.filter(result.emitters, (e) => e !== binding.target),
+            };
+          }),
+        { concurrency: 1 }
+      );
+    });
 
 const program = Effect.gen(function* () {
+  const opts = yield* DogfoodOptions;
   const gitSha = Schema.decodeUnknownOption(C.GitSha)(
     git({ root: ROOT, args: ["rev-parse", "HEAD"] })
   );
@@ -640,11 +795,20 @@ const program = Effect.gen(function* () {
     root: ROOT,
     base: yield* orFail(yield* baseFile({ root: ROOT, file: LOCK_PATH })),
   });
-  const outside = yield* profileStage;
+  const outside = opts.skipExtras ? [] : yield* profileStage;
   const lean = leanBinaryDigest();
   const secret = Seal.newReceiptKey();
   const [{ receipts, measured }, seam] = yield* Effect.all(
-    [kernelStage(gitSha.value, gitDirty, lean, secret), seamStage],
+    [
+      kernelStage(gitSha.value, gitDirty, lean, secret),
+      opts.skipExtras
+        ? Effect.succeed({
+            mode: "scoped",
+            manifest: { entries: [] },
+            output: "skipped (scoped shard).",
+          })
+        : seamStage,
+    ],
     { concurrency: 2 }
   );
   const statements = yield* statementStage(receipts, secret);
@@ -653,8 +817,15 @@ const program = Effect.gen(function* () {
     mint: mintStage(receipts),
     lake: lakeStage,
   });
+  const expectedMints =
+    opts.modules === undefined
+      ? MINT_BINDINGS.length
+      : Arr.filter(MINT_BINDINGS, (b) =>
+          Arr.contains(opts.modules ?? [], b.moduleName)
+        ).length;
   yield* ensure(
-    mints.length === MINT_BINDINGS.length && mints.length > 0,
+    mints.length === expectedMints &&
+      (opts.modules !== undefined || mints.length > 0),
     "anti-theater mint coverage is incomplete"
   );
   const theorems = Arr.reduce(receipts, 0, (n, r) => n + r.theoremCount);
@@ -695,7 +866,7 @@ const program = Effect.gen(function* () {
         "; "
       )}. The remaining ${String(receipts.length - mints.length)} modules have kernel receipts only.`,
       `Statement immutability: ${String(statements.theorems)} theorems match \`${Statements.STATEMENT_BASELINE_PATH}\` (${String(statements.measured)} modules re-elaborated). ${statements.based ? "No statement at the merge base is altered or dropped" : "The merge base has no baseline"}. Workflow lock: ${String(lock.checkedInvariants.length)} invariants hold.`,
-      `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`,
+      `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${opts.skipExtras ? "skipped (scoped shard)." : `${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`}`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0
           ? "none"
@@ -715,9 +886,27 @@ const program = Effect.gen(function* () {
     appendFileSync(summary.value, markdown, "utf8");
 });
 
-await Effect.runPromise(
-  (process.argv.includes("--update-statements")
-    ? updateStatements
-    : program
-  ).pipe(Effect.provide(NodeServices.layer))
-);
+const isMain = (): boolean => {
+  const argv1 = process.argv[1];
+  if (argv1 === undefined || argv1 === "") return false;
+  try {
+    return realpathSync(argv1) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+};
+
+if (isMain()) {
+  const parsed = parseDogfoodArgs(process.argv.slice(2));
+  if (Result.isFailure(parsed)) {
+    process.stderr.write(`${parsed.failure}\n`);
+    process.exit(1);
+  }
+  const opts = parsed.success;
+  await Effect.runPromise(
+    (opts.updateStatements ? updateStatements : program).pipe(
+      Effect.provideService(DogfoodOptions, opts),
+      Effect.provide(NodeServices.layer)
+    )
+  );
+}

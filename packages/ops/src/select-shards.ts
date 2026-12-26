@@ -19,7 +19,6 @@ const FAIL = new Set<string>([
   ".node-version",
   ".github/workflows/ready.yml",
   "packages/ops/src/select-shards.ts",
-  "specs.json",
   "lean/lakefile.toml",
   "lean/lake-manifest.json",
   "lean/lean-toolchain",
@@ -27,6 +26,7 @@ const FAIL = new Set<string>([
   "rust-toolchain.toml",
   "packages/core/src/index.ts",
   "packages/core/src/mem.ts",
+  "packages/core/src/contract/index.ts",
 ]);
 
 const FAIL_BASENAME =
@@ -35,7 +35,64 @@ const FAIL_BASENAME =
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
 export const FORMAL_SHARD_TARGET_SECONDS = 312;
-export const CORE_SHARD_COUNT = 5;
+export const CORE_SHARD_COUNT = 8;
+export const CORE_SHARD_TARGET_SECONDS = 120;
+export const DOGFOOD_SHARD_COUNT = 2;
+
+const CLI_VERIFIER_SUITES: ReadonlySet<string> = new Set([
+  "packages/cli/src/verify-assay-integration.mbt.test.ts",
+  "packages/cli/src/verify-assay-check-integration.mbt.test.ts",
+  "packages/cli/src/base-statements.mbt.test.ts",
+  "packages/cli/src/empty-check.mbt.test.ts",
+  "packages/cli/src/empty-run.mbt.test.ts",
+  "packages/cli/src/verify-refusal.mbt.test.ts",
+  "packages/cli/src/policy-check-integration.mbt.test.ts",
+  "packages/cli/src/policy-diff-integration.mbt.test.ts",
+  "packages/cli/src/policy-mint-integration.mbt.test.ts",
+]);
+
+const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
+  "packages/ops/src/driver-catch-guard.mbt.test.ts",
+  "packages/ops/src/driver-keywords.mbt.test.ts",
+  "packages/ops/src/kcheck-gate.mbt.test.ts",
+  "packages/ops/src/kcheck-realize.mbt.test.ts",
+  "packages/ops/src/step-limit.mbt.test.ts",
+]);
+
+const DOGFOOD_MINT_ARTIFACTS: ReadonlyArray<readonly [string, string]> = [
+  [
+    "packages/core/src/verifier/lean-ts-conformance.jsonl",
+    "proofseam.tsconformance",
+  ],
+  [
+    "rust/proofseam-kcheck/vectors/conformance.ndjson",
+    "proofseam.kcheck.conformance",
+  ],
+];
+
+const DOGFOOD_WEIGHTS: ReadonlyMap<string, number> = new Map([
+  ["proofseam.kcheck.session", 45],
+  ["proofseam.kcheck.whnfconformance", 43],
+  ["proofseam.kcheck.arena", 42],
+  ["proofseam.tsconformance", 34],
+  ["proofseam.kcheck.conformance", 33],
+  ["proofseam.kcheck.jsoncodec", 31],
+  ["proofseam.strengthening", 13],
+  ["proofseam.transcript", 10],
+  ["proofseam.witnesssound", 8],
+  ["proofseam.scope", 8],
+  ["proofseam.bindingcomp", 7],
+  ["proofseam.controlmatrix", 7],
+  ["proofseam.quorum", 7],
+  ["proofseam.kcheck.whnf", 6],
+  ["proofseam.kcheck.policy", 5],
+  ["proofseam.binding", 5],
+  ["proofseam.sdf", 5],
+  ["proofseam.rustemit", 4],
+  ["proofseam.kcheck.subst", 3],
+]);
+const DEFAULT_DOGFOOD_SECONDS = 2;
+const DOGFOOD_EXTRAS_SECONDS = 20;
 
 const SPLIT_SUFFIX = /-\d+(?=(?:-mutants)?\.mbt\.test\.ts$)/u;
 const SUITE_START_SECONDS = 1;
@@ -659,7 +716,28 @@ const parsesAsModule = (source: string): boolean => {
   }
 };
 
-const findSpecifiers = (file: string, source: string): ReadonlySet<string> => {
+const skipBackGaps = (source: string, index: number): number => {
+  let at = index - 1;
+  while (at >= 0 && /\s/u.test(source[at] ?? "")) at -= 1;
+  return at;
+};
+
+const isPropertyKey = (code: string, index: number, open: number): boolean => {
+  if (code[open] !== ":") return false;
+  const prev = code[skipBackGaps(code, index)] ?? "";
+  return prev === "{" || prev === ",";
+};
+
+const hasLocalRequireBinding = (code: string): boolean =>
+  /(?:^|[;{}])\s*(?:const|let|var)\s+require\s*=\s*(?!require\b|createRequire\b|module\b)/mu.test(
+    code
+  );
+
+const findSpecifiers = (
+  file: string,
+  source: string,
+  allowProdRequire = false
+): ReadonlySet<string> => {
   const code = TYPESCRIPT_FILE.test(file)
     ? stripTypeScriptTypes(source)
     : source;
@@ -675,12 +753,23 @@ const findSpecifiers = (file: string, source: string): ReadonlySet<string> => {
   }
   const { moduleRequests } = new vm.SourceTextModule(code);
   const found = new Set(moduleRequests.map(({ specifier }) => specifier));
+  const importsModule = [...found].some(
+    (s) => s === "module" || s === "node:module"
+  );
+  const localRequire =
+    allowProdRequire && !importsModule && hasLocalRequireBinding(code);
   for (const { 0: word, index } of source.matchAll(
     /\b(?:import|export|require|createRequire)\b/gu
   )) {
     const end = index + word.length;
     if (!code.startsWith(word, index)) {
       if (word === "require" || word === "createRequire") continue;
+      if (
+        allowProdRequire &&
+        /["'`]/u.test(source[index - 1] ?? "") &&
+        /["'`]/u.test(source[end] ?? "")
+      )
+        continue;
       if (word === "export" && !isErasedExportList(source, end)) continue;
       const erased = erasedSpecifier(source, end);
       if (erased !== undefined) found.add(erased);
@@ -690,6 +779,12 @@ const findSpecifiers = (file: string, source: string): ReadonlySet<string> => {
     if (word === "require" && code.startsWith("?.", open))
       open = skipGaps(code, open + 2);
     if (word === "export" || (word === "import" && code[open] !== "("))
+      continue;
+    if (
+      allowProdRequire &&
+      word === "require" &&
+      (localRequire || isPropertyKey(code, index, open))
+    )
       continue;
     const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;
     if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));
@@ -712,19 +807,28 @@ const parseTexts = (
   });
 };
 
-const parseModules = (input: string): string =>
+const parseModules = (input: string, allowProdRequire = false): string =>
   JSON.stringify(
     parseTexts(input, 2).map(([file = "", source = ""]) => {
       try {
-        return [file, "", ...findSpecifiers(file, source)];
+        return [
+          file,
+          "",
+          ...findSpecifiers(
+            file,
+            source,
+            allowProdRequire && PRODUCTION_SOURCE.test(file)
+          ),
+        ];
       } catch (cause) {
         return [file, String(cause)];
       }
     })
   );
 
-export const readModules = (
-  sources: ReadonlyArray<readonly [file: string, source: string]>
+const runReadModules = (
+  sources: ReadonlyArray<readonly [file: string, source: string]>,
+  allowProdRequire: boolean
 ): ReadonlyMap<string, ModuleImports> => {
   const output = execFileSync(
     process.execPath,
@@ -733,6 +837,7 @@ export const readModules = (
       "--experimental-vm-modules",
       fileURLToPath(import.meta.url),
       PARSE_MODULES,
+      ...(allowProdRequire ? ["--production"] : []),
     ],
     {
       encoding: "utf8",
@@ -748,6 +853,14 @@ export const readModules = (
     ])
   );
 };
+
+export const readModules = (
+  sources: ReadonlyArray<readonly [file: string, source: string]>
+): ReadonlyMap<string, ModuleImports> => runReadModules(sources, false);
+
+export const readProductionModules = (
+  sources: ReadonlyArray<readonly [file: string, source: string]>
+): ReadonlyMap<string, ModuleImports> => runReadModules(sources, true);
 
 export interface SourceTree {
   readonly files: ReadonlySet<string>;
@@ -869,6 +982,16 @@ const candidateTargets = (input: {
   return candidates;
 };
 
+const requireParsedImports = (
+  importer: string,
+  modules: ReadonlyMap<string, ModuleImports>
+): ModuleImports => {
+  const parsed = modules.get(importer);
+  if (parsed === undefined) throw new Error(`missing source file: ${importer}`);
+  if (parsed.error !== "") throw new Error(`${importer}: ${parsed.error}`);
+  return parsed;
+};
+
 export const closeFormalSuites = ({
   suites,
   tree,
@@ -883,10 +1006,7 @@ export const closeFormalSuites = ({
   const importsOf = (importer: string): ReadonlyArray<string> => {
     const known = edges.get(importer);
     if (known !== undefined) return known;
-    const parsed = modules.get(importer);
-    if (parsed === undefined)
-      throw new Error(`missing source file: ${importer}`);
-    if (parsed.error !== "") throw new Error(`${importer}: ${parsed.error}`);
+    const parsed = requireParsedImports(importer, modules);
     const targets = parsed.specifiers.flatMap((specifier) =>
       candidateTargets({ importer, specifier, aliases, tree })
     );
@@ -982,52 +1102,381 @@ export const packFormalShards = (
   suites: ReadonlyArray<FormalSuite>
 ): ReadonlyArray<FormalShard> => packSlots({ suites, numbered: suites });
 
+const canonicalJsonValue = (value: unknown): string => {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value))
+    return `[${value.map(canonicalJsonValue).join(",")}]`;
+  const rec: Readonly<Record<string, unknown>> = isRecord(value) ? value : {};
+  const entries = Object.keys(rec)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJsonValue(rec[key])}`);
+  return `{${entries.join(",")}}`;
+};
+
+const breakIdentity = (raw: unknown): string | undefined => {
+  if (!isRecord(raw)) return undefined;
+  const file = raw["file"];
+  const find = raw["find"];
+  const replace = raw["replace"];
+  if (
+    typeof file !== "string" ||
+    typeof find !== "string" ||
+    typeof replace !== "string"
+  )
+    return undefined;
+  return JSON.stringify([file, find, replace]);
+};
+
+export const diffSpecsJson = ({
+  baseRaw,
+  headRaw,
+}: {
+  readonly baseRaw: string;
+  readonly headRaw: string;
+}): { readonly affectedSuites: ReadonlyArray<string> } | undefined => {
+  try {
+    const base = parseStrictJson(baseRaw);
+    const head = parseStrictJson(headRaw);
+    parseSpecsTriggers(base);
+    parseSpecsTriggers(head);
+    if (!isRecord(base) || !isRecord(head)) return undefined;
+    if (
+      canonicalJsonValue(base["critical"] ?? []) !==
+      canonicalJsonValue(head["critical"] ?? [])
+    )
+      return undefined;
+    if (
+      canonicalJsonValue(base["specs"] ?? {}) !==
+      canonicalJsonValue(head["specs"] ?? {})
+    )
+      return undefined;
+    const baseMbt = isRecord(base["mbt"]) ? base["mbt"] : {};
+    const headMbt = isRecord(head["mbt"]) ? head["mbt"] : {};
+    const affected = new Set<string>();
+    for (const [suite, baseEntry] of Object.entries(baseMbt)) {
+      if (!Object.hasOwn(headMbt, suite)) return undefined;
+      const headEntry = headMbt[suite] ?? null;
+      if (canonicalJsonValue(baseEntry) === canonicalJsonValue(headEntry))
+        continue;
+      if (!isRecord(baseEntry) || !isRecord(headEntry)) return undefined;
+      const baseBreaks: ReadonlyArray<unknown> = Array.isArray(
+        baseEntry["breaks"]
+      )
+        ? baseEntry["breaks"]
+        : [];
+      const headBreaks: ReadonlyArray<unknown> = Array.isArray(
+        headEntry["breaks"]
+      )
+        ? headEntry["breaks"]
+        : [];
+      const headSet = new Set<string>();
+      for (const brk of headBreaks) {
+        const key = breakIdentity(brk);
+        if (key === undefined) return undefined;
+        headSet.add(key);
+      }
+      for (const brk of baseBreaks) {
+        const key = breakIdentity(brk);
+        if (key === undefined || !headSet.has(key)) return undefined;
+      }
+      affected.add(suite);
+    }
+    for (const suite of Object.keys(headMbt))
+      if (!Object.hasOwn(baseMbt, suite)) affected.add(suite);
+    if (affected.size === 0) return undefined;
+    return { affectedSuites: [...affected].sort() };
+  } catch {
+    return undefined;
+  }
+};
+
+export const coreMbtFiles = (tree: SourceTree): ReadonlyArray<string> =>
+  [...tree.files]
+    .filter((file) => {
+      if (!file.endsWith(".test.ts")) return false;
+      if (CLI_VERIFIER_SUITES.has(file) || OPS_VERIFIER_SUITES.has(file))
+        return true;
+      if (/-\d+\.mbt\.test\.ts$/u.test(file)) return false;
+      if (file.startsWith("packages/core/src/witness/")) return true;
+      return (
+        file.startsWith("packages/core/src/verifier/") &&
+        !/\/kcheck-[^/]*-mutants\.mbt\.test\.ts$/u.test(file)
+      );
+    })
+    .sort();
+
+const PKG_CODE = /^packages\/(?:core|cli|ops)\/src\//u;
+
+export const buildReverseImports = ({
+  tree,
+  modules,
+}: {
+  readonly tree: SourceTree;
+  readonly modules: ReadonlyMap<string, ModuleImports>;
+}): ReadonlyMap<string, ReadonlySet<string>> => {
+  const aliases = readAliases(tree);
+  const reverse = new Map<string, Set<string>>();
+  for (const importer of tree.files) {
+    if (
+      !CODE_FILE.test(importer) ||
+      !PKG_CODE.test(importer) ||
+      importer.startsWith("packages/ops/src/fixtures/")
+    )
+      continue;
+    const parsed = requireParsedImports(importer, modules);
+    for (const specifier of parsed.specifiers) {
+      const targets = candidateTargets({ importer, specifier, aliases, tree });
+      for (const target of targets) {
+        if (!tree.files.has(target)) continue;
+        const set = reverse.get(target) ?? new Set<string>();
+        set.add(importer);
+        reverse.set(target, set);
+      }
+    }
+  }
+  return reverse;
+};
+
+const reverseClosureOf = (
+  roots: ReadonlyArray<string>,
+  dependents: ReadonlyMap<string, ReadonlySet<string>>
+): Set<string> => {
+  const seen = new Set(roots);
+  for (const file of seen) {
+    const next = dependents.get(file);
+    if (next === undefined) continue;
+    for (const dep of next) seen.add(dep);
+  }
+  return seen;
+};
+
+export interface CoreShard {
+  readonly files: ReadonlyArray<string>;
+  readonly seconds: number;
+}
+
+const coreSuiteSeconds = (file: string): number =>
+  RUN_SECONDS.get(file) ?? DEFAULT_RUN_SECONDS;
+
+export const packCoreShards = ({
+  files,
+  maxShards = CORE_SHARD_COUNT,
+  targetSeconds,
+}: {
+  readonly files: ReadonlyArray<string>;
+  readonly maxShards?: number;
+  readonly targetSeconds?: number;
+}): ReadonlyArray<CoreShard> => {
+  if (files.length === 0) return [];
+  const costs = [...new Set(files)]
+    .map((file) => ({ file, seconds: coreSuiteSeconds(file) }))
+    .sort((a, b) => {
+      if (b.seconds !== a.seconds) return b.seconds - a.seconds;
+      return a.file < b.file ? -1 : 1;
+    });
+  const total = costs.reduce((sum, { seconds }) => sum + seconds, 0);
+  const desired =
+    targetSeconds === undefined
+      ? maxShards
+      : Math.max(1, Math.ceil(total / targetSeconds));
+  const count = Math.min(costs.length, maxShards, desired);
+  const bins = Array.from({ length: count }, () => ({
+    files: new Array<string>(),
+    seconds: 0,
+  }));
+  for (const { file, seconds } of costs) {
+    const lightest = bins.reduce((best, bin) =>
+      bin.seconds < best.seconds ? bin : best
+    );
+    lightest.files.push(file);
+    lightest.seconds += seconds;
+  }
+  return bins
+    .filter((bin) => bin.files.length > 0)
+    .map((bin) => ({ files: bin.files.sort(), seconds: bin.seconds }));
+};
+
+const leanPathToModule = (file: string): string | undefined =>
+  file.startsWith("lean/proofseam/") && file.endsWith(".lean")
+    ? file.slice("lean/".length, -".lean".length).replaceAll("/", ".")
+    : undefined;
+
+export const allLeanModules = (tree: SourceTree): ReadonlyArray<string> =>
+  [...tree.files]
+    .flatMap((file) => {
+      const mod = leanPathToModule(file);
+      return mod === undefined ? [] : [mod];
+    })
+    .sort();
+
+export const leanReverseClosure = ({
+  tree,
+  changedLean,
+}: {
+  readonly tree: SourceTree;
+  readonly changedLean: ReadonlyArray<string>;
+}): ReadonlyArray<string> | undefined => {
+  const allFiles = [...tree.files].filter(
+    (file) => file.startsWith("lean/proofseam/") && file.endsWith(".lean")
+  );
+  if (allFiles.length === 0) return undefined;
+  const reverse = new Map<string, Set<string>>();
+  for (const file of allFiles) {
+    const mod = leanPathToModule(file);
+    if (mod === undefined) continue;
+    const source = tree.read(file);
+    for (const match of source.matchAll(/^import (proofseam\.\S+)$/gmu)) {
+      const dep = match[1] ?? "";
+      const set = reverse.get(dep) ?? new Set<string>();
+      set.add(mod);
+      reverse.set(dep, set);
+    }
+  }
+  const roots: Array<string> = [];
+  for (const file of changedLean) {
+    const mod = leanPathToModule(file);
+    if (mod === undefined || !tree.files.has(file)) return undefined;
+    roots.push(mod);
+  }
+  return [...reverseClosureOf(roots, reverse)].sort();
+};
+
+export interface DogfoodShard {
+  readonly modules: ReadonlyArray<string>;
+  readonly extras: boolean;
+  readonly seconds: number;
+}
+
+const dogfoodModuleSeconds = (mod: string): number =>
+  DOGFOOD_WEIGHTS.get(mod) ?? DEFAULT_DOGFOOD_SECONDS;
+
+export const packDogfoodShards = ({
+  modules,
+  maxShards = DOGFOOD_SHARD_COUNT,
+  includeExtras = true,
+}: {
+  readonly modules: ReadonlyArray<string>;
+  readonly maxShards?: number;
+  readonly includeExtras?: boolean;
+}): ReadonlyArray<DogfoodShard> => {
+  const unique = [...new Set(modules)].sort();
+  if (unique.length === 0)
+    return includeExtras
+      ? [{ modules: [], extras: true, seconds: DOGFOOD_EXTRAS_SECONDS }]
+      : [];
+  const costs = unique
+    .map((mod) => ({ mod, seconds: dogfoodModuleSeconds(mod) }))
+    .sort((a, b) => {
+      if (b.seconds !== a.seconds) return b.seconds - a.seconds;
+      return a.mod < b.mod ? -1 : 1;
+    });
+  const count = Math.min(costs.length, maxShards <= 1 ? 1 : maxShards);
+  const bins = Array.from({ length: count }, () => ({
+    modules: new Array<string>(),
+    seconds: 0,
+  }));
+  for (const { mod, seconds } of costs) {
+    const lightest = bins.reduce((best, bin) =>
+      bin.seconds < best.seconds ? bin : best
+    );
+    lightest.modules.push(mod);
+    lightest.seconds += seconds;
+  }
+  let extrasIndex = 0;
+  for (let i = 1; i < bins.length; i += 1) {
+    const cur = bins[i];
+    const best = bins[extrasIndex];
+    if (cur !== undefined && best !== undefined && cur.seconds < best.seconds)
+      extrasIndex = i;
+  }
+  return bins.map((bin, index) => ({
+    modules: bin.modules.sort(),
+    extras: includeExtras && index === extrasIndex,
+    seconds:
+      bin.seconds +
+      (includeExtras && index === extrasIndex ? DOGFOOD_EXTRAS_SECONDS : 0),
+  }));
+};
+
 const under = (f: string, prefix: string): boolean =>
   f === prefix || f.startsWith(`${prefix}/`);
 const below = (f: string, prefix: string): boolean =>
   f.startsWith(`${prefix}/`);
 
+export interface ScopeContext {
+  readonly dependents?: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly coreCandidates?: ReadonlyArray<string>;
+  readonly leanModules?: ReadonlyArray<string>;
+  readonly specsAffected?: ReadonlyArray<string>;
+  readonly tree?: SourceTree;
+}
+
+const isDogfoodFullTrigger = (f: string): boolean =>
+  under(f, "packages/cli") ||
+  f === "lean/proofseam.lean" ||
+  f === "lean/statement-baseline.json" ||
+  under(f, "packages/ops/src/fixtures") ||
+  under(f, "rust/proofseam-core") ||
+  (f.startsWith("packages/ops/src/dogfood-") && !PROOF_SOURCE.test(f)) ||
+  ((below(f, "packages/core/src/verifier") ||
+    below(f, "packages/core/src/witness")) &&
+    !PROOF_SOURCE.test(f));
+
 const routeFiles = (
   files: ReadonlyArray<unknown>,
-  triggers: ReadonlySet<string>
-): { readonly ids: ReadonlyArray<string>; readonly fullFormal: boolean } => {
+  triggers: ReadonlySet<string>,
+  context?: ScopeContext
+): SelectPlan => {
   const selected = new Set<string>();
   let fullFormal = false;
+  let fullCore = false;
+  let fullDogfood = false;
+  let usedSpecsDiff = false;
+  const formalTargets = new Set<string>();
+  const coreRoots = new Set<string>();
+  const changedLean: Array<string> = [];
+  const dogfoodRoots = new Set<string>();
   const add = (...ids: ReadonlyArray<string>): void => {
     for (const id of ids) selected.add(id);
   };
-  for (const f of files) {
-    if (
-      typeof f !== "string" ||
-      isUnsafePath(f) ||
-      BAD_GLOB.test(f) ||
-      FAIL.has(f) ||
-      FAIL_BASENAME.test(f) ||
-      under(f, ".github/workflows") ||
-      under(f, ".semguard") ||
-      under(f, "packages/core/src/contract")
-    )
-      return { ids: [...ALL_SHARDS], fullFormal: true };
+  const fallback = (): SelectPlan => ({
+    ids: [...ALL_SHARDS],
+    fullFormal: true,
+  });
+  const dependents = context?.dependents;
+  const canScopeCore =
+    dependents !== undefined && context?.coreCandidates !== undefined;
+
+  const flags = {
+    fullFormal,
+    fullCore,
+    fullDogfood,
+    usedSpecsDiff,
+  };
+  const routeSingle = (f: string, fromClosure: boolean): boolean => {
     const lower = f.toLowerCase();
-    if (
-      triggers.has(f) ||
-      lower.endsWith(".spock") ||
-      lower.endsWith(".spec.json")
-    ) {
-      add("formal");
-      if (lower.endsWith(".spock") || lower.endsWith(".spec.json"))
-        fullFormal = true;
+    if (!fromClosure) {
+      if (
+        triggers.has(f) ||
+        lower.endsWith(".spock") ||
+        lower.endsWith(".spec.json")
+      ) {
+        add("formal");
+        if (lower.endsWith(".spock") || lower.endsWith(".spec.json"))
+          flags.fullFormal = true;
+      }
     }
     if (
       f === "packages/ops/src/lean-check.ts" ||
       f === "packages/core/src/realize/sdf-equiv.mbt.test.ts"
     ) {
       add("lean");
-      continue;
+      return true;
     }
     if (under(f, "examples/quickstart")) {
       add("core-mbt");
-      continue;
+      flags.fullCore = true;
+      return true;
     }
     if (
       under(f, "docs") ||
@@ -1035,25 +1484,49 @@ const routeFiles = (
       under(f, "examples") ||
       (!f.includes("/") && f.endsWith(".md"))
     )
-      continue;
+      return true;
     if (f === "rust/proofseam-kcheck/vectors/conformance.ndjson") add("lean");
     if (f === "rust/proofseam-kcheck/vectors/whnf-boundary.ndjson") add("lean");
+    for (const [artifact, mod] of DOGFOOD_MINT_ARTIFACTS)
+      if (f === artifact) dogfoodRoots.add(mod);
     if (
       under(f, "packages/cli") ||
       CLI_TOOLING.test(f) ||
       (below(f, "packages/ops/src") && PROOF_SOURCE.test(f))
-    )
+    ) {
       add("packages", "core-mbt");
-    else if (below(f, "packages/core/src/realize")) add("packages");
-    else if (
+      if (
+        canScopeCore &&
+        CODE_FILE.test(f) &&
+        !under(f, "packages/ops/src/fixtures")
+      )
+        coreRoots.add(f);
+      else flags.fullCore = true;
+      if (isDogfoodFullTrigger(f)) flags.fullDogfood = true;
+      return true;
+    }
+    if (below(f, "packages/core/src/realize")) {
+      add("packages");
+      return true;
+    }
+    if (
       below(f, "packages/core/src/witness") ||
       below(f, "packages/core/src/verifier")
     ) {
       add("core-mbt");
       if (!PROOF_SOURCE.test(f)) add("packages");
-    } else if (under(f, "formal")) {
+      if (canScopeCore && CODE_FILE.test(f)) coreRoots.add(f);
+      else flags.fullCore = true;
+      if (isDogfoodFullTrigger(f)) flags.fullDogfood = true;
+      else if (
+        f === "packages/core/src/verifier/lean-ts-conformance.mbt.test.ts"
+      )
+        dogfoodRoots.add("proofseam.tsconformance");
+      return true;
+    }
+    if (under(f, "formal")) {
       add("formal");
-      fullFormal = true;
+      flags.fullFormal = true;
     } else if (under(f, "lean")) add("lean", "packages", "core-mbt");
     else if (under(f, "rust") || f === "deny.toml") {
       add("rust");
@@ -1067,11 +1540,116 @@ const routeFiles = (
         else if (under(f, "rust/proofseam-core/src")) add("core-mbt");
       }
       if (under(f, "rust/proofseam-core")) add("packages", "lean");
-    } else return { ids: [...ALL_SHARDS], fullFormal: true };
+    } else return false;
+    if (under(f, "lean")) {
+      flags.fullCore = true;
+      if (f.startsWith("lean/proofseam/") && f.endsWith(".lean"))
+        changedLean.push(f);
+      else flags.fullDogfood = true;
+    } else if (under(f, "rust") || f === "deny.toml") {
+      if (below(f, "rust/proofseam-kcheck/vectors")) flags.fullCore = true;
+      else if (!under(f, "rust/proofseam-kcheck/tests")) {
+        if (
+          under(f, "rust/proofseam-kcheck") ||
+          under(f, "rust/proofseam-kcheck-core")
+        ) {
+          flags.fullCore = true;
+          const kcheckMods = (context?.leanModules ?? []).filter((m) =>
+            m.startsWith("proofseam.kcheck.")
+          );
+          if (kcheckMods.length > 0)
+            for (const m of kcheckMods) dogfoodRoots.add(m);
+          else flags.fullDogfood = true;
+        } else if (under(f, "rust/proofseam-core/src")) flags.fullCore = true;
+      }
+      if (under(f, "rust/proofseam-core")) flags.fullDogfood = true;
+    }
+    return true;
+  };
+
+  for (const f of files) {
+    if (
+      typeof f !== "string" ||
+      isUnsafePath(f) ||
+      BAD_GLOB.test(f) ||
+      FAIL.has(f) ||
+      FAIL_BASENAME.test(f) ||
+      under(f, ".github/workflows") ||
+      under(f, ".semguard")
+    )
+      return fallback();
+    if (f === "specs.json") {
+      if (
+        context?.specsAffected === undefined ||
+        context.specsAffected.length === 0
+      )
+        return fallback();
+      add("formal");
+      flags.usedSpecsDiff = true;
+      for (const suite of context.specsAffected) formalTargets.add(suite);
+      continue;
+    }
+    if (under(f, "packages/core/src/contract")) {
+      if (dependents === undefined || !CODE_FILE.test(f)) return fallback();
+      add("packages");
+      const reached = reverseClosureOf([f], dependents);
+      for (const dep of reached) {
+        if (dep === f || dep === "packages/core/src/contract/index.ts")
+          continue;
+        if (
+          dep === "packages/core/src/index.ts" ||
+          dep === "packages/core/src/mem.ts"
+        )
+          continue;
+        if (triggers.has(dep)) add("formal");
+        if (under(dep, "packages/core/src/contract")) continue;
+        routeSingle(dep, true);
+      }
+      if (triggers.has(f)) {
+        add("formal");
+        formalTargets.add(f);
+      }
+      continue;
+    }
+    if (!routeSingle(f, false)) return fallback();
   }
+
+  let coreFiles: ReadonlyArray<string> | undefined;
+  if (
+    selected.has("core-mbt") &&
+    !flags.fullCore &&
+    dependents !== undefined &&
+    context?.coreCandidates !== undefined
+  ) {
+    const candidateSet = new Set(context.coreCandidates);
+    const reached = reverseClosureOf([...coreRoots], dependents);
+    coreFiles = [...reached].filter((file) => candidateSet.has(file)).sort();
+  }
+
+  let dogfoodModules: ReadonlyArray<string> | undefined;
+  if (!flags.fullDogfood) {
+    const collected = new Set<string>(dogfoodRoots);
+    if (changedLean.length > 0) {
+      const closed =
+        context?.tree === undefined
+          ? undefined
+          : leanReverseClosure({ tree: context.tree, changedLean });
+      if (closed === undefined) flags.fullDogfood = true;
+      else for (const mod of closed) collected.add(mod);
+    }
+    if (!flags.fullDogfood) dogfoodModules = [...collected].sort();
+  }
+
+  const ids = ALL_SHARDS.filter((id) => selected.has(id));
+  const includeFormalTargets = flags.usedSpecsDiff && !flags.fullFormal;
   return {
-    ids: ALL_SHARDS.filter((id) => selected.has(id)),
-    fullFormal,
+    ids,
+    fullFormal: flags.fullFormal,
+    ...(coreFiles === undefined ? {} : { coreFiles }),
+    ...(dogfoodModules === undefined ? {} : { dogfoodModules }),
+    ...(includeFormalTargets && formalTargets.size > 0
+      ? { formalTargets: [...formalTargets].sort() }
+      : {}),
   };
 };
 
@@ -1087,28 +1665,40 @@ export const selectShards = (input: {
 export interface SelectPlan {
   readonly ids: ReadonlyArray<string>;
   readonly fullFormal: boolean;
+  readonly coreFiles?: ReadonlyArray<string>;
+  readonly dogfoodModules?: ReadonlyArray<string>;
+  readonly formalTargets?: ReadonlyArray<string>;
 }
 
 export const selectPlan = (input: {
   readonly files: ReadonlyArray<unknown>;
   readonly triggers: ReadonlySet<string>;
+  readonly context?: ScopeContext;
 }): SelectPlan => {
-  const { files, triggers } = input;
+  const { files, triggers, context } = input;
   if (!Array.isArray(files) || files.length === 0)
     return { ids: [...ALL_SHARDS], fullFormal: true };
-  return routeFiles(files, triggers);
+  return routeFiles(files, triggers, context);
 };
 
 export interface SelectMatrixEntry {
-  readonly id: `formal-${number}` | "lean" | `core-${number}` | "dogfood";
+  readonly id:
+    | `formal-${number}`
+    | "lean"
+    | `core-${number}`
+    | `dogfood-${number}`;
   readonly formal: boolean;
   readonly formal_scoped?: boolean;
   readonly formal_slots?: string;
   readonly formal_total?: number;
+  readonly formal_targets?: string;
   readonly lean: boolean;
   readonly core_mbt: boolean;
   readonly core_shard?: string;
+  readonly core_files?: string;
   readonly dogfood: boolean;
+  readonly dogfood_modules?: string;
+  readonly dogfood_extras?: boolean;
 }
 
 export interface SelectOutput {
@@ -1122,11 +1712,18 @@ export interface SelectOutput {
 export const buildSelectOutput = ({
   ids,
   fullFormal,
+  coreFiles,
+  dogfoodModules,
+  formalTargets,
   suites,
   changed,
+  coreCandidates,
+  leanModules,
 }: SelectPlan & {
   readonly suites: ReadonlyArray<FormalSuite>;
   readonly changed: ReadonlyArray<string>;
+  readonly coreCandidates?: ReadonlyArray<string>;
+  readonly leanModules?: ReadonlyArray<string>;
 }): SelectOutput => {
   const selected = new Set(ids);
   if (fullFormal && !selected.has("formal"))
@@ -1136,16 +1733,27 @@ export const buildSelectOutput = ({
   const core_mbt = selected.has("core-mbt");
   const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
   if (selected.has("formal")) {
-    const declared = suites.filter(({ inputs }) =>
-      changed.some((file) => inputs.has(file))
+    const targetFiles =
+      formalTargets !== undefined && formalTargets.length > 0
+        ? formalTargets
+        : changed;
+    const declared = suites.filter(({ inputs, path: suitePath }) =>
+      targetFiles.some((file) => file === suitePath || inputs.has(file))
     );
-    const reached = suites.filter(({ inputs, closure = inputs }) =>
-      changed.some((file) => closure.has(file))
+    const reached = suites.filter(
+      ({ inputs, closure = inputs, path: suitePath }) =>
+        targetFiles.some((file) => file === suitePath || closure.has(file))
     );
-    const scoped = !fullFormal && reached.length === declared.length;
+    const scoped =
+      !fullFormal &&
+      (formalTargets !== undefined || reached.length === declared.length);
     const affected = fullFormal ? suites : reached;
     const numbered = scoped ? affected : suites;
     const shards = packSlots({ suites: affected, numbered });
+    const targetArg =
+      formalTargets !== undefined && formalTargets.length > 0
+        ? formalTargets.join(" ")
+        : undefined;
     for (const [position, shard] of shards.entries())
       matrix.push({
         ...idle,
@@ -1154,18 +1762,82 @@ export const buildSelectOutput = ({
         formal_scoped: scoped,
         formal_slots: shard.slots.join(" "),
         formal_total: shard.total,
+        ...(targetArg === undefined ? {} : { formal_targets: targetArg }),
       });
   }
   if (lean) matrix.push({ ...idle, id: "lean", lean });
   if (core_mbt) {
-    for (let index = 1; index <= CORE_SHARD_COUNT; index += 1)
-      matrix.push({
-        ...idle,
-        id: `core-${index}`,
-        core_mbt,
-        core_shard: `${index}/${CORE_SHARD_COUNT}`,
+    if (coreFiles !== undefined) {
+      const shards = packCoreShards({
+        files: coreFiles,
+        targetSeconds: CORE_SHARD_TARGET_SECONDS,
       });
-    matrix.push({ ...idle, id: "dogfood", dogfood: true });
+      for (const [position, shard] of shards.entries())
+        matrix.push({
+          ...idle,
+          id: `core-${position + 1}`,
+          core_mbt: true,
+          core_files: shard.files.join(" "),
+        });
+    } else if (coreCandidates !== undefined && coreCandidates.length > 0) {
+      const shards = packCoreShards({
+        files: coreCandidates,
+        maxShards: CORE_SHARD_COUNT,
+      });
+      for (const [position, shard] of shards.entries())
+        matrix.push({
+          ...idle,
+          id: `core-${position + 1}`,
+          core_mbt: true,
+          core_files: shard.files.join(" "),
+        });
+    } else {
+      for (let index = 1; index <= CORE_SHARD_COUNT; index += 1)
+        matrix.push({
+          ...idle,
+          id: `core-${index}`,
+          core_mbt: true,
+          core_shard: `${index}/${CORE_SHARD_COUNT}`,
+        });
+    }
+    if (dogfoodModules === undefined) {
+      if (leanModules !== undefined && leanModules.length > 0) {
+        const shards = packDogfoodShards({
+          modules: leanModules,
+          maxShards: DOGFOOD_SHARD_COUNT,
+          includeExtras: true,
+        });
+        for (const [position, shard] of shards.entries())
+          matrix.push({
+            ...idle,
+            id: `dogfood-${position + 1}`,
+            dogfood: true,
+            dogfood_modules: shard.modules.join(","),
+            dogfood_extras: shard.extras,
+          });
+      } else {
+        matrix.push({
+          ...idle,
+          id: "dogfood-1",
+          dogfood: true,
+          dogfood_extras: true,
+        });
+      }
+    } else if (dogfoodModules.length > 0) {
+      const shards = packDogfoodShards({
+        modules: dogfoodModules,
+        maxShards: DOGFOOD_SHARD_COUNT,
+        includeExtras: false,
+      });
+      for (const [position, shard] of shards.entries())
+        matrix.push({
+          ...idle,
+          id: `dogfood-${position + 1}`,
+          dogfood: true,
+          dogfood_modules: shard.modules.join(","),
+          dogfood_extras: shard.extras,
+        });
+    }
   }
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");
@@ -1194,7 +1866,11 @@ const loadHeadTree = (): SourceTree => {
     if (link !== undefined) symlinks.add(link);
   }
   const paths = [...blobs.keys()].filter(
-    (path) => path === "tsconfig.json" || CODE_FILE.test(path)
+    (path) =>
+      path === "tsconfig.json" ||
+      path === "specs.json" ||
+      CODE_FILE.test(path) ||
+      (path.startsWith("lean/proofseam/") && path.endsWith(".lean"))
   );
   const request = paths.map((path) => `${blobs.get(path) ?? ""}\n`).join("");
   const partial = git(["config", "--default", "", "--get", PROMISOR_KEY]);
@@ -1243,7 +1919,7 @@ export const runCli = (
   const event = env["EVENT_NAME"] ?? "";
   const base = env["BASE"] ?? "";
   const canDiff =
-    (event === "pull_request" || event === "push") &&
+    event === "pull_request" &&
     /^[0-9a-f]{40,64}$/iu.test(base) &&
     !/^0+$/u.test(base);
   const git = (args: ReadonlyArray<string>, trim = true): string => {
@@ -1256,44 +1932,82 @@ export const runCli = (
   };
   let suites = loadFormalSuites();
   let changed: ReadonlyArray<string> = [];
+  let coreCandidates: ReadonlyArray<string> | undefined;
+  let leanModules: ReadonlyArray<string> | undefined;
   let plan: SelectPlan = { ids: [...ALL_SHARDS], fullFormal: true };
-  if (canDiff) {
-    try {
+  try {
+    const tree = loadHeadTree();
+    coreCandidates = coreMbtFiles(tree);
+    leanModules = allLeanModules(tree);
+    if (canDiff) {
       const mb = git(["merge-base", base, "HEAD"]);
-      const sidecars = git(
-        ["ls-tree", "-r", "-z", "--name-only", "HEAD"],
-        false
-      )
-        .split("\0")
-        .some((f) => f.toLowerCase().endsWith(".spec.json"));
-      if (
-        mb.length > 0 &&
-        (event !== "push" || mb.toLowerCase() === base.toLowerCase()) &&
-        !sidecars
-      ) {
+      const sidecars = [...tree.files].some((f) =>
+        f.toLowerCase().endsWith(".spec.json")
+      );
+      if (mb.length > 0 && !sidecars) {
         changed = git(
           ["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"],
           false
         )
           .split("\0")
           .filter((f) => f.length > 0);
-        const tree = loadHeadTree();
         const closed = closeFormalSuites({ suites, tree });
+        let dependents: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+        try {
+          const allPkgSources = [...tree.files]
+            .filter(
+              (file) =>
+                CODE_FILE.test(file) &&
+                PKG_CODE.test(file) &&
+                !file.startsWith("packages/ops/src/fixtures/")
+            )
+            .map((file) => [file, tree.read(file)] as const);
+          if (allPkgSources.length > 0)
+            dependents = buildReverseImports({
+              tree,
+              modules: readProductionModules(allPkgSources),
+            });
+        } catch (cause) {
+          process.stderr.write(`reverse closure fallback: ${String(cause)}\n`);
+        }
+        let specsAffected: ReadonlyArray<string> | undefined;
+        if (changed.includes("specs.json")) {
+          try {
+            const baseRaw = git(["show", `${mb}:specs.json`], false);
+            const headRaw = tree.read("specs.json");
+            specsAffected = diffSpecsJson({ baseRaw, headRaw })?.affectedSuites;
+          } catch (cause) {
+            process.stderr.write(`specs diff fallback: ${String(cause)}\n`);
+          }
+        }
         plan = selectPlan({
           files: changed,
           triggers: closeTriggers({
             triggers: loadSpecsTriggers(),
             suites: closed,
           }),
+          context: {
+            tree,
+            coreCandidates,
+            leanModules,
+            ...(dependents === undefined ? {} : { dependents }),
+            ...(specsAffected === undefined ? {} : { specsAffected }),
+          },
         });
         suites = closed;
       }
-    } catch (cause) {
-      process.stderr.write(`selecting every shard: ${String(cause)}\n`);
-      plan = { ids: [...ALL_SHARDS], fullFormal: true };
     }
+  } catch (cause) {
+    process.stderr.write(`selecting every shard: ${String(cause)}\n`);
+    plan = { ids: [...ALL_SHARDS], fullFormal: true };
   }
-  const { payload } = buildSelectOutput({ ...plan, suites, changed });
+  const { payload } = buildSelectOutput({
+    ...plan,
+    suites,
+    changed,
+    ...(coreCandidates === undefined ? {} : { coreCandidates }),
+    ...(leanModules === undefined ? {} : { leanModules }),
+  });
   const out = env["GITHUB_OUTPUT"];
   if (out !== undefined && out !== "") appendFileSync(out, payload, "utf8");
   else process.stdout.write(payload);
@@ -1314,6 +2028,8 @@ const isMain = (): boolean => {
 
 if (isMain()) {
   if (process.argv[2] === PARSE_MODULES)
-    process.stdout.write(parseModules(readFileSync(0, "utf8")));
+    process.stdout.write(
+      parseModules(readFileSync(0, "utf8"), process.argv[3] === "--production")
+    );
   else runCli();
 }

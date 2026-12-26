@@ -4,6 +4,8 @@ on:
   pull_request: {}
   push:
     branches: [main]
+  schedule:
+    - cron: "0 5 * * *"
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -55,6 +57,64 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    timeout-minutes: 10
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          cache-toolchain: true
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Lint and guard
+        run: |
+          set -euo pipefail
+          vp exec toolchain lint
+          vp run semguard:check
+          vp exec toolchain guard
+  packages:
+    name: packages
+    needs: [select]
+    if: needs.select.outputs.packages == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: false
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
+        with:
+          node-version-file: .node-version
+          cache-toolchain: true
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - name: Check packages
+        env:
+          PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages
+        run: |
+          set -euo pipefail
+          VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions
+  rust:
+    name: rust
+    needs: [select]
+    if: needs.select.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
     steps:
@@ -66,7 +126,6 @@ jobs:
           fetch-tags: false
           persist-credentials: false
       - name: Start installing pinned Rust toolchain
-        if: needs.select.outputs.rust == 'true'
         run: |
           set -euo pipefail
           rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
@@ -81,9 +140,8 @@ jobs:
           node-version-file: .node-version
           cache-toolchain: true
           run-install: |
-            args: ["--frozen-lockfile"]
+            args: ["--frozen-lockfile", "--ignore-scripts"]
       - name: Cache Cargo and mold
-        if: needs.select.outputs.rust == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -99,7 +157,6 @@ jobs:
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
       - name: Finish installing pinned Rust toolchain and tools
-        if: needs.select.outputs.rust == 'true'
         run: |
           set -euo pipefail
           tail --pid="$(cat "$RUSTTC_DIR/pid")" -f /dev/null
@@ -146,38 +203,11 @@ jobs:
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           fi
-      - name: Start lint, guard, and packages checks
-        env:
-          RUN_PACKAGES: ${{ needs.select.outputs.packages == 'true' }}
-          PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages
-        run: |
-          set -euo pipefail
-          dir="$(mktemp -d "$RUNNER_TEMP/staticchecks.XXXXXX")"
-          echo "STATIC_DIR=$dir" >> "$GITHUB_ENV"
-          (
-            set -euo pipefail
-            vp exec toolchain lint
-            vp run semguard:check
-            vp exec toolchain guard
-            if [ "$RUN_PACKAGES" = "true" ]; then
-              VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions
-            fi
-            touch "$dir/ok"
-          ) > "$dir/log" 2>&1 < /dev/null &
-          echo "$!" > "$dir/pid"
       - name: Check Rust
-        if: needs.select.outputs.rust == 'true'
         run: |
           set -euo pipefail
           vp run rust:check
           vp run rust:test
-      - name: Finish lint, guard, and packages checks
-        if: always() && env.STATIC_DIR != ''
-        run: |
-          set -euo pipefail
-          tail --pid="$(cat "$STATIC_DIR/pid")" -f /dev/null
-          cat "$STATIC_DIR/log"
-          test -f "$STATIC_DIR/ok"
   shards:
     name: shard (${{ matrix.shard.id }})
     needs: [select]
@@ -325,7 +355,20 @@ jobs:
           fi
       - name: Dogfood
         if: matrix.shard.dogfood == true
-        run: vp run dogfood
+        env:
+          DOGFOOD_MODULES: ${{ matrix.shard.dogfood_modules }}
+          DOGFOOD_EXTRAS: ${{ matrix.shard.dogfood_extras }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "$DOGFOOD_MODULES" ]; then
+            [[ "$DOGFOOD_MODULES" =~ ^proofseam(\.[a-z0-9_]+)+(,proofseam(\.[a-z0-9_]+)+)*$ ]]
+            args+=(--modules "$DOGFOOD_MODULES")
+          fi
+          if [ -n "$DOGFOOD_MODULES" ] && [ "$DOGFOOD_EXTRAS" != "true" ]; then
+            args+=(--skip-extras)
+          fi
+          vp run dogfood "${args[@]}"
       - name: Prebuild Lean workspace
         if: matrix.shard.lean == true
         working-directory: lean
@@ -341,6 +384,7 @@ jobs:
           FORMAL_SCOPED: ${{ matrix.shard.formal_scoped }}
           FORMAL_SLOTS: ${{ matrix.shard.formal_slots }}
           FORMAL_TOTAL: ${{ matrix.shard.formal_total }}
+          FORMAL_TARGETS: ${{ matrix.shard.formal_targets }}
         run: |
           set -euo pipefail
           [[ "$FORMAL_SLOTS" =~ ^[1-9][0-9]*(\ [1-9][0-9]*)*$ ]]
@@ -359,6 +403,16 @@ jobs:
             run_slots
             exit 0
           fi
+          if [ -n "$FORMAL_TARGETS" ]; then
+            args=()
+            for target in $FORMAL_TARGETS; do
+              [[ "$target" =~ ^[a-zA-Z0-9._/-]+$ ]]
+              [[ "$target" != -* && "$target" != /* && "$target" != *..* ]]
+              args+=(--changed "$target")
+            done
+            run_slots "${args[@]}"
+            exit 0
+          fi
           base="$(git merge-base "$BASE" HEAD 2>/dev/null || true)"
           if [ -z "$base" ]; then
             vp exec formal
@@ -371,24 +425,11 @@ jobs:
             exit 0
           fi
           args=()
-          use_full=0
           while IFS= read -r -d '' file; do
             [ -z "$file" ] && continue
-            lower="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
-            case "$lower" in
-              formal|formal/*|specs.json|*.spock|*.spec.json|\
-              bun.lock|toolchain.manifest.json|.node-version|rust-toolchain.toml|rust/cargo.lock|\
-              .github/workflows|.github/workflows/*|packages/ops/src/select-shards.ts|.semguard|.semguard/*|\
-              lean/lakefile.toml|lean/lake-manifest.json|lean/lean-toolchain|\
-              packages/core/src/index.ts|packages/core/src/mem.ts|packages/core/src/contract|packages/core/src/contract/*|\
-              package.json|*/package.json|cargo.toml|*/cargo.toml|vite.config.ts|*/vite.config.ts|\
-              tsconfig*.json|*/tsconfig*.json|*[]*?[{}!#]*)
-                use_full=1
-                ;;
-            esac
             args+=(--changed "$file")
           done < "$diff_out"
-          if [ "$use_full" -eq 1 ] || [ "${#args[@]}" -eq 0 ]; then
+          if [ "${#args[@]}" -eq 0 ]; then
             run_slots
           else
             run_slots "${args[@]}"
@@ -407,11 +448,28 @@ jobs:
         if: matrix.shard.core_mbt == true
         env:
           CORE_SHARD: ${{ matrix.shard.core_shard }}
+          CORE_FILES: ${{ matrix.shard.core_files }}
           VITEST_FS_MODULE_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-core-mbt
-        run: vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=3 --reporter=default --reporter=github-actions
+        run: |
+          set -euo pipefail
+          if [ -n "$CORE_FILES" ]; then
+            files=()
+            for file in $CORE_FILES; do
+              [[ "$file" =~ ^packages/[a-zA-Z0-9._/-]+\.test\.ts$ ]]
+              [[ "$file" != *..* ]]
+              files+=("$file")
+            done
+            [ "${#files[@]}" -gt 0 ]
+            vp test run --project integration-witness --project integration-verifier --maxWorkers=3 --reporter=default --reporter=github-actions "${files[@]}"
+          elif [[ "$CORE_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]]; then
+            vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=3 --reporter=default --reporter=github-actions
+          else
+            echo "::error::missing CORE_FILES and invalid CORE_SHARD=$CORE_SHARD" >&2
+            exit 1
+          fi
   ready:
     name: ready
-    needs: [select, static, shards]
+    needs: [select, static, packages, rust, shards]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -423,15 +481,27 @@ jobs:
         env:
           SELECT_RESULT: ${{ needs.select.result }}
           STATIC_RESULT: ${{ needs.static.result }}
+          PACKAGES_RESULT: ${{ needs.packages.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
           SHARDS_RESULT: ${{ needs.shards.result }}
+          HAS_PACKAGES: ${{ needs.select.outputs.packages }}
+          HAS_RUST: ${{ needs.select.outputs.rust }}
           HAS_SHARDS: ${{ needs.select.outputs.has_shards }}
         run: |
           set -euo pipefail
           if [ "$SELECT_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ]; then
-            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust=$RUST_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
+            exit 1
+          fi
+          if [ "$PACKAGES_RESULT" != "success" ] && { [ "$PACKAGES_RESULT" != "skipped" ] || [ "$HAS_PACKAGES" != "false" ]; }; then
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust=$RUST_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
+            exit 1
+          fi
+          if [ "$RUST_RESULT" != "success" ] && { [ "$RUST_RESULT" != "skipped" ] || [ "$HAS_RUST" != "false" ]; }; then
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust=$RUST_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
             exit 1
           fi
           if [ "$SHARDS_RESULT" != "success" ] && { [ "$SHARDS_RESULT" != "skipped" ] || [ "$HAS_SHARDS" != "false" ]; }; then
-            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT shards=$SHARDS_RESULT has_shards=$HAS_SHARDS" >&2
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust=$RUST_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
             exit 1
           fi

@@ -8,7 +8,13 @@
         "contents": "read"
       },
       "jobMaxPermissions": {
+        "packages": {
+          "contents": "read"
+        },
         "ready": {
+          "contents": "read"
+        },
+        "rust": {
           "contents": "read"
         },
         "select": {
@@ -29,12 +35,29 @@
       "requireCancelInProgress": "${{ github.event_name == 'pull_request' }}",
       "requirePinnedActionShas": true,
       "allowedLocalActions": false,
-      "requiredJobs": ["ready", "select", "shards", "static"],
+      "requiredJobs": [
+        "packages",
+        "ready",
+        "rust",
+        "select",
+        "shards",
+        "static"
+      ],
       "requiredGateSteps": [
+        {
+          "job": "packages",
+          "stepName": "Check packages",
+          "runIncludes": "--project integration-realize"
+        },
         {
           "job": "ready",
           "stepName": "Confirm all required checks passed",
           "runIncludes": "exit 1"
+        },
+        {
+          "job": "rust",
+          "stepName": "Check Rust",
+          "runIncludes": "vp run rust:test"
         },
         {
           "job": "select",
@@ -63,22 +86,12 @@
         },
         {
           "job": "static",
-          "stepName": "Check Rust",
-          "runIncludes": "vp run rust:test"
-        },
-        {
-          "job": "static",
-          "stepName": "Finish lint, guard, and packages checks",
-          "runIncludes": "test -f \"$STATIC_DIR/ok\""
-        },
-        {
-          "job": "static",
-          "stepName": "Start lint, guard, and packages checks",
+          "stepName": "Lint and guard",
           "runIncludes": "vp exec toolchain guard"
         },
         {
           "job": "static",
-          "stepName": "Start lint, guard, and packages checks",
+          "stepName": "Lint and guard",
           "runIncludes": "vp exec toolchain lint"
         }
       ]
@@ -158,12 +171,28 @@
       "description": "`toolchain lint` runs its no-comments check with the exact command."
     },
     {
+      "id": "job:packages",
+      "category": "workflow",
+      "oracleDigest": "sha256:8fbaf67c760ca40dd5e6277be8ec0b67f08abedccea7d25a884c8f5575aead51",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job packages keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
       "id": "job:ready",
       "category": "workflow",
       "oracleDigest": "sha256:d7d585efee11e929e3666b139784aa7742dcf00ed049c28221deb5dfa4aab2e0",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job ready keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "job:rust",
+      "category": "workflow",
+      "oracleDigest": "sha256:098307157f9d4cda191f747caf0fc7de821a1ede291627440a3f5c370d28f3d9",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job rust keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
     },
     {
       "id": "job:select",
@@ -184,7 +213,7 @@
     {
       "id": "job:static",
       "category": "workflow",
-      "oracleDigest": "sha256:c5e8c0203cdf7bf59cc9def9bb7bd08787a714983d74840fd84ff2a6216ba8c7",
+      "oracleDigest": "sha256:4c8a050015a1ed419a2b8e39173096f7ce8ed072130d84ad45f19b2162b0021f",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job static keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
@@ -200,10 +229,10 @@
     {
       "id": "ready-step-order",
       "category": "workflow",
-      "oracleDigest": "sha256:978e7074cbbcf374e1a7f16c3020352de95386498d6a0a80144a573c36063f78",
+      "oracleDigest": "sha256:b0aeb5c4c6c5d08e7efb207a94944bcc064ed700b7333df78fae9dea52e2efb7",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
-      "description": "Steps run in order: static: Start installing pinned Rust toolchain -> Finish installing pinned Rust toolchain and tools; static: Finish installing pinned Rust toolchain and tools -> Start lint, guard, and packages checks; static: Start lint, guard, and packages checks -> Finish lint, guard, and packages checks; shards: Start installing pinned Lean and minimal Rust toolchains -> Finish installing pinned Lean and minimal Rust toolchains; shards: Finish installing pinned Lean and minimal Rust toolchains -> Prebuild Assay when the Lean cache misses; shards: Prebuild Assay when the Lean cache misses -> Dogfood; shards: Prebuild Assay when the Lean cache misses -> Check formal models; shards: Prebuild Assay when the Lean cache misses -> Check core MBT; shards: Prebuild Lean workspace -> Check Lean."
+      "description": "Steps run in order: rust: Start installing pinned Rust toolchain -> Finish installing pinned Rust toolchain and tools; rust: Finish installing pinned Rust toolchain and tools -> Check Rust; shards: Start installing pinned Lean and minimal Rust toolchains -> Finish installing pinned Lean and minimal Rust toolchains; shards: Finish installing pinned Lean and minimal Rust toolchains -> Prebuild Assay when the Lean cache misses; shards: Prebuild Assay when the Lean cache misses -> Dogfood; shards: Prebuild Assay when the Lean cache misses -> Check formal models; shards: Prebuild Assay when the Lean cache misses -> Check core MBT; shards: Prebuild Lean workspace -> Check Lean."
     },
     {
       "id": "ready-tests-head",
@@ -278,12 +307,28 @@
       "description": "Package script web:test keeps its exact command."
     },
     {
+      "id": "step:packages/Check packages",
+      "category": "workflow",
+      "oracleDigest": "sha256:0795a33f558efb3425ffa7ec206ecb7d54da3249d0a99a29f0548a0abe45321a",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check packages\" of job packages keeps its exact command, condition, and environment."
+    },
+    {
       "id": "step:ready/Confirm all required checks passed",
       "category": "workflow",
-      "oracleDigest": "sha256:f74b94f3690a86f5dc09bad9195fc333d4c35402f5f64898957aef4e73b933b3",
+      "oracleDigest": "sha256:c172468bb77b89e43489157dad9e50da7a2017133cae658f4493aeff137eb85f",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Confirm all required checks passed\" of job ready keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:rust/Check Rust",
+      "category": "workflow",
+      "oracleDigest": "sha256:6f310841a43e67e377e3909cda079c602db9c181f254e44052fa24f3652b5afb",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check Rust\" of job rust keeps its exact command, condition, and environment."
     },
     {
       "id": "step:select/Select affected shards",
@@ -304,7 +349,7 @@
     {
       "id": "step:shards/Check core MBT",
       "category": "workflow",
-      "oracleDigest": "sha256:5e750be4dfc77a4c87a142a57054fc14468a24bd0da373d1f55c3a3cafd1d886",
+      "oracleDigest": "sha256:90e2378c922cd9c6c8f827eb4aecfd46d471e22b0c89ea0541f0eceaa730bed5",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check core MBT\" of job shards keeps its exact command, condition, and environment."
@@ -312,7 +357,7 @@
     {
       "id": "step:shards/Check formal models",
       "category": "workflow",
-      "oracleDigest": "sha256:e4c586488b6ecdcd9b38f7628564b47bb99269ee80119c8c217d6e31cb198b0b",
+      "oracleDigest": "sha256:3733c1ba906d3fbcd25afe3a375bcfdd7a0ceff2e0f8d77325c8c25ad2e1d99b",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check formal models\" of job shards keeps its exact command, condition, and environment."
@@ -320,34 +365,18 @@
     {
       "id": "step:shards/Dogfood",
       "category": "workflow",
-      "oracleDigest": "sha256:4a45b64e4ecb5d97acfe0d121e38654b2fd9db6e65f2cd5a255372d4a2d61208",
+      "oracleDigest": "sha256:b66a688eead56b5e72e071edbb5ccc1823889f19400cc22713c9fa6126df1957",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Dogfood\" of job shards keeps its exact command, condition, and environment."
     },
     {
-      "id": "step:static/Check Rust",
+      "id": "step:static/Lint and guard",
       "category": "workflow",
-      "oracleDigest": "sha256:ff053c14378b29913f1f5d9105668f05d253b5c29494325a1a3ad2ca40167f86",
+      "oracleDigest": "sha256:87ef2263e1d752b78674891832b67e9ac977dac97da9fb18f7f1a3712b3a674d",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
-      "description": "Step \"Check Rust\" of job static keeps its exact command, condition, and environment."
-    },
-    {
-      "id": "step:static/Finish lint, guard, and packages checks",
-      "category": "workflow",
-      "oracleDigest": "sha256:b206961d414692eca7dc54b888840216acfefcf467bcb5553c4915ca300bf1e0",
-      "sourcePath": ".github/workflows/ready.yml",
-      "minAssertions": 1,
-      "description": "Step \"Finish lint, guard, and packages checks\" of job static keeps its exact command, condition, and environment."
-    },
-    {
-      "id": "step:static/Start lint, guard, and packages checks",
-      "category": "workflow",
-      "oracleDigest": "sha256:006064df17a4c743ce63bdb7a73c9bcef6fe90f95b11e640dae889025a86646d",
-      "sourcePath": ".github/workflows/ready.yml",
-      "minAssertions": 1,
-      "description": "Step \"Start lint, guard, and packages checks\" of job static keeps its exact command, condition, and environment."
+      "description": "Step \"Lint and guard\" of job static keeps its exact command, condition, and environment."
     },
     {
       "id": "task:kcheck:self-check",
@@ -382,5 +411,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:69aec033d7eae116daae73329679f75f26a99ea6101cbc10fa40ad2ff1cd2156"
+  "manifestDigest": "sha256:fe8bff026d0e332c6880dc40a9aa206628338f924f251a4bd51a16f3185e5e62"
 }
