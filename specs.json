@@ -6173,6 +6173,24 @@
           "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
           "replace": "if (false)",
           "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "const { root, base } = input;",
+          "replace": "const { root } = input;\n    const base: string | undefined = undefined;",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "writeFileAtomic(files.base, base)",
+          "replace": "writeFileAtomic(files.base, JSON.stringify(loaded.manifest))",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "relock({ ...(yield* load(root)), add, replace })",
+          "replace": "relock({ ...(yield* load(root)), add, replace: [] })",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
         }
       ],
       "timeoutSeconds": 120
