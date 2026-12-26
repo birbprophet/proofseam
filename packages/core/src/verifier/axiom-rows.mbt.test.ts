@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -505,6 +506,181 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "matches canonical transitive closure hashes across random shared DAGs",
+  () =>
+    Effect.gen(function* () {
+      const refClosureHash = (input: {
+        readonly toolchain: string;
+        readonly name: string;
+        readonly levelParams: ReadonlyArray<string>;
+        readonly rawType: string;
+        readonly axioms: ReadonlyArray<string>;
+        readonly definitions: ReadonlyArray<V.StatementClosureEntry>;
+      }): C.Sha256Digest =>
+        C.sha256Digest(
+          C.canonicalJson({
+            schema: "statement-inspect-closure/1",
+            toolchain: input.toolchain,
+            theorem: {
+              name: input.name,
+              levelParams: [...input.levelParams],
+              rawType: input.rawType,
+              axioms: sortUnique(input.axioms),
+            },
+            definitions: Arr.map(
+              Arr.sortWith(input.definitions, (d) => d.name, Order.String),
+              (d) => ({
+                name: d.name,
+                module: d.module,
+                kind: d.kind,
+                levelParams: [...d.levelParams],
+                rawType: d.rawType,
+                rawValue: d.rawValue,
+                axioms: sortUnique(d.axioms),
+                references: sortUnique(d.references),
+              })
+            ),
+          })
+        );
+      const res = yield* checkTape({
+        runs: 60,
+        gen: (t) => {
+          const defCount = t.int(1, 10);
+          const thmCount = t.int(2, 6);
+          const flip = () => t.int(0, 1) === 1;
+          const names = Arr.map(Arr.range(0, defCount - 1), (i) =>
+            i === 0 ? 'Mod."q"\\d' : `Mod.d${String(i)}`
+          );
+          const defs: Array<V.StatementClosureEntry> = Arr.map(
+            names,
+            (name, i) => {
+              const refs =
+                i + 1 < defCount
+                  ? Arr.map(
+                      Arr.filter(Arr.range(i + 1, defCount - 1), () => flip()),
+                      (j) => names[j] ?? ""
+                    )
+                  : [];
+              let axs: Array<string> = [];
+              const axPick = t.int(0, 2);
+              if (axPick === 0)
+                axs = ["propext", "Classical.choice", "propext"];
+              else if (axPick === 1) axs = ["Quot.sound"];
+              return {
+                name,
+                module: "Mod",
+                kind: flip() ? "def" : "abbrev",
+                levelParams: flip() ? ["u", "v"] : [],
+                elaboratedType: "Prop",
+                rawType: `F(S(${String(i)}),S(0))`,
+                elaboratedValue: flip() ? "val" : null,
+                rawValue: flip() ? `C(X${String(i)},[])` : null,
+                axioms: axs,
+                references: refs,
+              };
+            }
+          );
+          const sharedRoot = names[0];
+          const thms = Arr.map(Arr.range(0, thmCount - 1), (i) => ({
+            name: `Mod.t${String(i)}`,
+            module: "Mod",
+            levelParams: flip() ? ["u"] : [],
+            elaboratedType: "Prop",
+            rawType: `C(T${String(i)},[])`,
+            axioms: flip() ? ["Quot.sound", "propext"] : [],
+            directReferences:
+              i < 2 || defCount === 1
+                ? [sharedRoot]
+                : [names[t.int(0, defCount - 1)] ?? sharedRoot],
+          }));
+          return { defs, thms };
+        },
+        prop: ({ defs, thms }) =>
+          Effect.sync(() => {
+            const nonce = "EQV";
+            const lines = [
+              `${nonce}:START:4.36.0`,
+              `${nonce}:MOD:Mod`,
+              ...Arr.map(thms, (th) => `${nonce}:THM:${C.canonicalJson(th)}`),
+              ...Arr.map(defs, (d) => `${nonce}:DEF:${C.canonicalJson(d)}`),
+              `${nonce}:END`,
+            ];
+            const parsed = V.parseStatementInspectorOutput({
+              output: `${Arr.join(lines, "\n")}\n`,
+              nonce,
+              expectedVersion: "4.36.0",
+              toolchain: TOOLCHAIN,
+              moduleName: "Mod",
+              specHash: C.sha256Digest("spec"),
+              closureModules: ["Mod"],
+              stdAllowedPrefixes: [],
+              sandbox: "none",
+              memGuard: "none",
+            });
+            assert.isTrue(Result.isSuccess(parsed));
+            if (Result.isFailure(parsed)) return;
+            const byName = new Map(
+              Arr.map(parsed.success.closure, (d) => [d.name, d] as const)
+            );
+            for (const thm of parsed.success.theorems) {
+              const subDefs = Arr.map(thm.closureNames, (n) => {
+                const found = byName.get(n);
+                assert.isDefined(found);
+                return found;
+              });
+              const expected = refClosureHash({
+                toolchain: TOOLCHAIN,
+                name: thm.name,
+                levelParams: thm.levelParams,
+                rawType: thm.rawType,
+                axioms: thm.axioms,
+                definitions: subDefs,
+              });
+              assert.strictEqual(thm.transitiveClosureHash, expected);
+              assert.strictEqual(
+                V.computeTransitiveClosureHash({
+                  toolchain: TOOLCHAIN,
+                  name: thm.name,
+                  levelParams: thm.levelParams,
+                  rawType: thm.rawType,
+                  axioms: thm.axioms,
+                  definitions: subDefs,
+                }),
+                expected
+              );
+            }
+            assert.strictEqual(
+              parsed.success.reportDigest,
+              V.computeStatementReportDigest(parsed.success)
+            );
+            const d0 = defs[0];
+            if (d0 !== undefined) {
+              const h1 = V.computeTransitiveClosureHash({
+                toolchain: TOOLCHAIN,
+                name: "Mod.t0",
+                levelParams: [],
+                rawType: "S(0)",
+                axioms: [],
+                definitions: [d0],
+              });
+              const h2 = V.computeTransitiveClosureHash({
+                toolchain: TOOLCHAIN,
+                name: "Mod.t0",
+                levelParams: [],
+                rawType: "S(0)",
+                axioms: [],
+                definitions: [{ ...d0, rawType: `${d0.rawType}!` }],
+              });
+              assert.notStrictEqual(h1, h2);
+            }
+          }),
+      });
+      assert.strictEqual(res._tag, "Passed", JSON.stringify(res));
     }),
   TIMEOUT
 );
