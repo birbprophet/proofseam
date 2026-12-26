@@ -138,6 +138,8 @@ impl Frame {
 #[derive(Clone, Copy, Debug)]
 struct Context {
     parent: u32,
+    jump: u32,
+    depth: u32,
     value: Val,
     level: u32,
 }
@@ -167,12 +169,13 @@ pub struct Heap<'a> {
     pool: Vec<u32>,
     args: Vec<Val>,
     joined: Vec<Val>,
-    pub(super) vars: Vec<Val>,
+    vars: Vec<Val>,
     buffer: Vec<u32>,
     roots: Vec<(u32, u32)>,
     known_roots: Interner,
     contexts: Vec<Context>,
     known_contexts: Interner,
+    cached_chain: Option<(usize, u32, u32)>,
     max_nodes: usize,
     share_locals: bool,
 }
@@ -258,6 +261,7 @@ impl<'a> Heap<'a> {
             known_roots: spare.known_roots,
             contexts: spare.contexts,
             known_contexts: spare.known_contexts,
+            cached_chain: None,
             max_nodes: index(max_nodes.min(ID_LIMIT)),
             share_locals,
         };
@@ -296,22 +300,27 @@ impl<'a> Heap<'a> {
         self.epoch = EPOCHS.fetch_add(1, Relaxed);
         self.terms.clear_scratch();
         self.slots.clear();
-        self.slots.shrink_to(EPOCH << 1);
+        self.slots.shrink_to(EPOCH);
         self.known.clear();
         self.pool.clear();
-        self.pool.shrink_to(EPOCH << 2);
+        self.pool.shrink_to(EPOCH << 1);
         self.args.clear();
-        self.args.shrink_to(EPOCH << 2);
+        self.args.shrink_to(EPOCH << 1);
         self.vars.clear();
+        self.vars.shrink_to(1 << 14);
+        self.cached_chain = None;
         self.roots.clear();
         self.known_roots.clear();
         self.slots.push(VOID);
         self.pool.push(0);
         self.roots.push((0, 0));
         self.contexts.clear();
+        self.contexts.shrink_to(1 << 14);
         self.known_contexts.clear();
         self.contexts.push(Context {
             parent: 0,
+            jump: 0,
+            depth: 0,
             value: Val::NONE,
             level: 0,
         });
@@ -575,6 +584,16 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
+    pub fn truncate_vars(&mut self, len: usize) {
+        self.vars.truncate(len);
+        if let Some((start, count, _)) = self.cached_chain
+            && start.saturating_add(index(count)) > len
+        {
+            self.cached_chain = None;
+        }
+    }
+
+    #[inline]
     const fn current(&self, scope: &Scope) -> bool {
         scope.epoch == self.epoch || scope.epoch == UNOPENED && scope.root == 0 && scope.count == 0
     }
@@ -718,14 +737,41 @@ impl<'a> Heap<'a> {
                     return Err(Fail::Nodes.into());
                 }
                 let id = u32::try_from(self.contexts.len()).map_err(|_| Fail::Nodes)?;
+                let parent_ctx = self
+                    .contexts
+                    .get(index(parent))
+                    .copied()
+                    .ok_or(Fail::Invalid)?;
+                let depth = parent_ctx.depth.checked_add(1).ok_or(Fail::Nodes)?;
+                let jump = if parent == 0 {
+                    0
+                } else {
+                    let j1 = self
+                        .contexts
+                        .get(index(parent_ctx.jump))
+                        .copied()
+                        .ok_or(Fail::Invalid)?;
+                    let j2 = self
+                        .contexts
+                        .get(index(j1.jump))
+                        .copied()
+                        .ok_or(Fail::Invalid)?;
+                    if parent_ctx.depth.wrapping_sub(j1.depth) == j1.depth.wrapping_sub(j2.depth) {
+                        j1.jump
+                    } else {
+                        parent
+                    }
+                };
                 let own = if value == Val::NONE {
                     0
                 } else {
                     self.level(value)
                 };
-                let level = self.context_level(parent).max(own);
+                let level = parent_ctx.level.max(own);
                 self.contexts.push(Context {
                     parent,
+                    jump,
+                    depth,
                     value,
                     level,
                 });
@@ -738,6 +784,36 @@ impl<'a> Heap<'a> {
     fn chain(&mut self, range: u32, scope: &Scope) -> Result<u32, Code> {
         if scope.env == 0 && scope.context != UNKNOWN {
             return Ok(scope.context);
+        }
+        if scope.env == 0
+            && range <= scope.count
+            && scope.top <= self.vars.len()
+            && index(scope.count) <= scope.top
+        {
+            let start = scope.top.wrapping_sub(index(scope.count));
+            let (mut at, done) = match self.cached_chain {
+                Some((cs, cc, cid)) if cs == start => {
+                    if cc == scope.count {
+                        return Ok(cid);
+                    }
+                    if cc > scope.count {
+                        return Ok(self.walk_chain(cid, cc.wrapping_sub(scope.count)));
+                    }
+                    (cid, index(cc))
+                }
+                _ => (0, 0),
+            };
+            let total = index(scope.count);
+            for offset in done..total {
+                let value = self
+                    .vars
+                    .get(start.wrapping_add(offset))
+                    .copied()
+                    .unwrap_or(Val::NONE);
+                at = self.link(at, value)?;
+            }
+            self.cached_chain = Some((start, scope.count, at));
+            return Ok(at);
         }
         let visible = scope.count.saturating_add(scope.extent);
         let (mut at, count) = if scope.chain != 0 && range <= visible {
@@ -808,14 +884,28 @@ impl<'a> Heap<'a> {
         self.peek_env(scope, idx.wrapping_sub(scope.count))
     }
 
-    fn peek_chain(&self, chain: u32, idx: u32) -> Val {
+    fn walk_chain(&self, chain: u32, steps: u32) -> u32 {
         let mut at = chain;
-        for _ in 0..idx {
-            at = self
-                .contexts
-                .get(index(at))
-                .map_or(0, |context| context.parent);
+        let mut left = steps;
+        while left != 0 && at != 0 {
+            let Some(ctx) = self.contexts.get(index(at)) else {
+                return 0;
+            };
+            let jump_depth = self.contexts.get(index(ctx.jump)).map_or(0, |j| j.depth);
+            let span = ctx.depth.saturating_sub(jump_depth);
+            if span != 0 && span <= left {
+                at = ctx.jump;
+                left = left.wrapping_sub(span);
+            } else {
+                at = ctx.parent;
+                left = left.wrapping_sub(1);
+            }
         }
+        at
+    }
+
+    fn peek_chain(&self, chain: u32, idx: u32) -> Val {
+        let at = self.walk_chain(chain, idx);
         if at == 0 {
             return Val::NONE;
         }
@@ -1062,8 +1152,13 @@ impl<'a> Heap<'a> {
         let info = self.usable(term, scope)?;
         let mut level = self.terms.level(term);
         let range = self.terms.range(term, &info);
-        if is_deep(range) && scope.env == 0 && scope.context != UNKNOWN {
-            return Ok(level.max(self.context_level(scope.context)));
+        if is_deep(range) {
+            if scope.env == 0 && scope.context != UNKNOWN {
+                return Ok(level.max(self.context_level(scope.context)));
+            }
+            if scope.chain != 0 && scope.count == 0 && range <= scope.extent {
+                return Ok(level.max(self.context_level(scope.chain)));
+            }
         }
         let mut mask = info.mask & !FAR;
         while mask != 0 {

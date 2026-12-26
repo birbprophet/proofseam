@@ -153,6 +153,12 @@ impl<const N: usize> Table<N> {
         }
         self.stored = 0;
         self.size = 0;
+        if self.entries.len() > (1 << 14) {
+            self.entries = Vec::new();
+            self.hashes = Vec::new();
+            self.epoch = 1;
+            return;
+        }
         if let Some(next) = self.epoch.checked_add(1) {
             self.epoch = next;
         } else {

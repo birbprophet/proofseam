@@ -90,7 +90,7 @@ impl Core<'_> {
                 let inner = self.heap.bind(scope, value)?;
                 let result = self.eval(body, &inner)?;
                 self.leave();
-                self.heap.vars.truncate(base);
+                self.heap.truncate_vars(base);
                 result
             }
             Node::Proj { name, idx, value } => {
@@ -193,7 +193,7 @@ impl Core<'_> {
                 body = inner;
             }
             head = self.eval(body, frame.scope())?;
-            self.heap.vars.truncate(start);
+            self.heap.truncate_vars(start);
         }
         Ok(head)
     }
@@ -225,7 +225,7 @@ impl Core<'_> {
         let scope = self.heap.opened(at)?;
         let scope = self.heap.bind(&scope, value)?;
         let result = self.eval(body, &scope)?;
-        self.heap.vars.truncate(start);
+        self.heap.truncate_vars(start);
         Ok(result)
     }
 

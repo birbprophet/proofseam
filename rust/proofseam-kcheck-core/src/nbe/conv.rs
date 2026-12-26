@@ -150,7 +150,7 @@ impl Core<'_> {
         }
         let first = self.eval(left, &scope)?;
         let second = self.eval(right, &frame)?;
-        self.heap.vars.truncate(start);
+        self.heap.truncate_vars(start);
         self.conv(first, second)
     }
 
