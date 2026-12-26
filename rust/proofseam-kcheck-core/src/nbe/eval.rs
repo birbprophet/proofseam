@@ -222,11 +222,13 @@ impl Core<'_> {
             return Err(Fail::Invalid.into());
         };
         let start = self.heap.vars_len();
-        let scope = self.heap.opened(at)?;
-        let scope = self.heap.bind(&scope, value)?;
-        let result = self.eval(body, &scope)?;
+        let result = (|| {
+            let scope = self.heap.opened(at)?;
+            let scope = self.heap.bind(&scope, value)?;
+            self.eval(body, &scope)
+        })();
         self.heap.truncate_vars(start);
-        Ok(result)
+        result
     }
 
     pub(super) fn domain(&mut self, at: Val) -> Res<Val> {

@@ -14,7 +14,7 @@ const NEAR: u32 = 31;
 const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
 pub(super) const EPOCH: usize = 1 << 19;
-const DEEP: u32 = 128;
+pub(super) const DEEP: u32 = 128;
 const UNOPENED: u64 = 0;
 
 static EPOCHS: AtomicU64 = AtomicU64::new(1);

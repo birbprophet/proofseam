@@ -6,7 +6,7 @@ use super::state::{Core, Mode, Side};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::Node;
-use super::value::{Cell, Val};
+use super::value::{Cell, DEEP, Val};
 use super::words::Word;
 use crate::level::{LevelId, NameId};
 
@@ -96,14 +96,62 @@ impl Core<'_> {
         Ok(matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)).then_some(at))
     }
 
-    fn infer_pi(&mut self, at: Val) -> Res<Val> {
+    pub(super) fn infer_pi(&mut self, at: Val) -> Res<Val> {
         let mut at = at;
         let mut domains = Vec::new();
         while matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
-            let domain = self.domain(at)?;
-            domains.push(self.sort_of(domain)?);
-            let local = self.open_with(&[at], domain)?;
-            at = self.codomain(at, local)?;
+            let Cell::Pi { term, .. } = self.heap.cell(at) else {
+                let domain = self.domain(at)?;
+                domains.push(self.sort_of(domain)?);
+                let local = self.open_with(&[at], domain)?;
+                at = self.codomain(at, local)?;
+                continue;
+            };
+            let vars = self.heap.vars_len();
+            let result = (|| {
+                let mut frame = self.heap.frame(at)?;
+                let mut body = term;
+                let outer_level = self.heap.level(at);
+                let mut pushed = Vec::new();
+                while let Node::Pi(ty, inner) = self.node(body) {
+                    let domain = self.eval(ty, frame.scope())?;
+                    domains.push(self.sort_of(domain)?);
+                    let info = self.heap.terms.get(body);
+                    let range = self.heap.terms.range(body, info);
+                    let base = if pushed.is_empty() {
+                        outer_level
+                    } else if range > DEEP {
+                        let need = index(range);
+                        let tail = pushed.len().saturating_sub(need);
+                        let mut level = self.heap.terms.level(body);
+                        if need > pushed.len() {
+                            level = level.max(outer_level);
+                        }
+                        for &lvl in pushed.get(tail..).unwrap_or_default() {
+                            level = level.max(lvl);
+                        }
+                        level
+                    } else {
+                        self.heap.reach(body, frame.scope())?
+                    };
+                    let fresh = base.max(self.heap.level(domain));
+                    let next_level = fresh.checked_add(1).ok_or(Fail::Nodes)?;
+                    let local = if self.heap.terms.get(inner).uses_bound() {
+                        self.heap.local(fresh, domain)?
+                    } else {
+                        Val::NONE
+                    };
+                    pushed.push(next_level);
+                    self.heap.grow(&mut frame, local)?;
+                    body = inner;
+                    if matches!(self.node(body), Node::Pi(..)) {
+                        self.tick()?;
+                    }
+                }
+                self.eval(body, frame.scope())
+            })();
+            self.heap.truncate_vars(vars);
+            at = result?;
         }
         let mut level = self.sort_of(at)?;
         for &domain in domains.iter().rev() {
@@ -165,25 +213,67 @@ impl Core<'_> {
         }
         let mut at = self.ctor_type(ctor, levels, ty)?;
         let strict = guarded && self.is_prop(ty)?;
-        for field in 0..=idx {
+        let mut field = 0_u32;
+        while field <= idx {
             at = self.as_pi(at)?.ok_or(fail)?;
-            let dependent = self.uses_bound(at);
-            if strict && (field == idx || dependent) {
-                let domain = self.domain(at)?;
-                if !self.is_prop(domain)? {
-                    return Err(fail.into());
+            let Cell::Pi { term, .. } = self.heap.cell(at) else {
+                let dependent = self.uses_bound(at);
+                if strict && (field == idx || dependent) {
+                    let domain = self.domain(at)?;
+                    if !self.is_prop(domain)? {
+                        return Err(fail.into());
+                    }
                 }
-            }
-            if field == idx {
-                return self.domain(at);
-            }
-            let value = if dependent {
-                self.projection(name, field, subject)?
-            } else {
-                Val::NONE
+                if field == idx {
+                    return self.domain(at);
+                }
+                let value = if dependent {
+                    self.projection(name, field, subject)?
+                } else {
+                    Val::NONE
+                };
+                at = self.codomain(at, value)?;
+                field = field.wrapping_add(1);
+                continue;
             };
-            at = self.codomain(at, value)?;
+            let vars = self.heap.vars_len();
+            let result = (|| {
+                let mut frame = self.heap.frame(at)?;
+                let mut body = term;
+                while let Node::Pi(dom, inner) = self.node(body) {
+                    let dependent = self.heap.terms.get(inner).uses_bound();
+                    if strict && (field == idx || dependent) {
+                        let domain = self.eval(dom, frame.scope())?;
+                        if !self.is_prop(domain)? {
+                            return Err(fail.into());
+                        }
+                    }
+                    if field == idx {
+                        return self.eval(dom, frame.scope()).map(Ok);
+                    }
+                    let value = if dependent {
+                        self.projection(name, field, subject)?
+                    } else {
+                        Val::NONE
+                    };
+                    self.heap.grow(&mut frame, value)?;
+                    field = field.wrapping_add(1);
+                    body = inner;
+                    if matches!(self.node(body), Node::Pi(..)) {
+                        self.tick()?;
+                    }
+                }
+                self.eval(body, frame.scope()).map(Err)
+            })();
+            self.heap.truncate_vars(vars);
+            match result? {
+                Ok(domain) => return Ok(domain),
+                Err(next) => at = next,
+            }
         }
         Err(fail.into())
     }
 }
+
+#[cfg(test)]
+mod infer_frame_test;

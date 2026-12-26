@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side};
-use super::table::{hash1, index, pair};
+use super::table::{hash1, index};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
 use super::words::Word;
@@ -11,125 +11,6 @@ use crate::level::{LevelId, NameId};
 
 const START: usize = 1 << 6;
 const TOP: Scope = Scope::empty();
-
-#[derive(Clone, Copy, Debug)]
-struct QuoteSlot {
-    key: u64,
-    value: u32,
-    stamp: u32,
-}
-
-impl QuoteSlot {
-    const EMPTY: Self = Self {
-        key: 0,
-        value: 0,
-        stamp: 0,
-    };
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct QuoteMap {
-    slots: Vec<QuoteSlot>,
-    len: usize,
-    limit: usize,
-    stamp: u32,
-}
-
-impl QuoteMap {
-    pub(super) const fn new(limit: usize) -> Self {
-        Self {
-            slots: Vec::new(),
-            len: 0,
-            limit,
-            stamp: 1,
-        }
-    }
-
-    pub(super) fn begin(&mut self) {
-        if self.len == 0 {
-            return;
-        }
-        self.len = 0;
-        if let Some(next) = self.stamp.checked_add(1) {
-            self.stamp = next;
-        } else {
-            self.slots.fill(QuoteSlot::EMPTY);
-            self.stamp = 1;
-        }
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.begin();
-    }
-
-    #[cfg(test)]
-    pub(super) fn held(&self) -> usize {
-        self.slots
-            .iter()
-            .filter(|slot| slot.stamp == self.stamp)
-            .count()
-    }
-
-    #[inline]
-    pub(super) fn find(&self, term: TermId, place: u32) -> Option<TermId> {
-        if self.len == 0 {
-            return None;
-        }
-        let mask = self.slots.len().wrapping_sub(1);
-        let key = pair(place, term.0);
-        let mut at = index(hash1(key)) & mask;
-        loop {
-            let slot = self.slots.get(at)?;
-            if slot.stamp != self.stamp {
-                return None;
-            }
-            if slot.key == key {
-                return Some(TermId(slot.value));
-            }
-            at = at.wrapping_add(1) & mask;
-        }
-    }
-
-    #[inline]
-    pub(super) fn note(&mut self, term: TermId, place: u32, result: TermId) {
-        if self.len.wrapping_mul(2) >= self.slots.len() {
-            self.grow();
-        }
-        let key = pair(place, term.0);
-        if place_slot(&mut self.slots, self.stamp, key, result.0) {
-            self.len = self.len.saturating_add(1);
-        }
-    }
-
-    #[cold]
-    fn grow(&mut self) {
-        if self.len >= self.limit && !self.slots.is_empty() {
-            self.begin();
-            return;
-        }
-        let size = self.slots.len().wrapping_mul(2).max(START);
-        let old = core::mem::replace(&mut self.slots, vec![QuoteSlot::EMPTY; size]);
-        for slot in old {
-            if slot.stamp == self.stamp {
-                place_slot(&mut self.slots, self.stamp, slot.key, slot.value);
-            }
-        }
-    }
-}
-
-fn place_slot(slots: &mut [QuoteSlot], stamp: u32, key: u64, value: u32) -> bool {
-    let mask = slots.len().wrapping_sub(1);
-    let mut at = index(hash1(key)) & mask;
-    while let Some(slot) = slots.get_mut(at) {
-        if slot.stamp != stamp || slot.key == key {
-            let fresh = slot.stamp != stamp;
-            *slot = QuoteSlot { key, value, stamp };
-            return fresh;
-        }
-        at = at.wrapping_add(1) & mask;
-    }
-    false
-}
 
 const INDEX_THRESHOLD: usize = 16;
 
@@ -851,7 +732,8 @@ mod tests {
     use alloc::collections::BTreeMap;
     use alloc::vec::Vec;
 
-    use super::{BinderView, LocalIndex, QuoteMap};
+    use super::super::recall::QuoteMap;
+    use super::{BinderView, LocalIndex};
     use crate::nbe::term::TermId;
 
     #[test]

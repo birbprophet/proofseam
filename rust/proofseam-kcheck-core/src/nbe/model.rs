@@ -1,13 +1,12 @@
 use alloc::collections::BTreeSet;
-use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
+use alloc::{format, vec};
 use core::fmt::Write as _;
 
 extern crate std;
 
-mod script;
+pub(super) mod script;
 mod tapes;
 
 use super::conv::ALIGN_BUDGET;
