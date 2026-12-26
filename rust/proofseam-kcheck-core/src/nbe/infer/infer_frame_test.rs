@@ -89,7 +89,7 @@ fn struct_script(
 ) -> Made<Script> {
     let mut text = String::from(
         "(axiom A () Type) (axiom P () (-> A Type)) (axiom step () (! (x A) (y (P x)) A))\n\
-         (axiom Q () (-> A Prop)) (axiom HP () Prop)\n",
+         (axiom Q () (-> A Prop)) (axiom HP () Prop) (axiom R () (-> HP Prop))\n",
     );
     let mut mk_binders = String::new();
     let mut args = String::new();
@@ -327,12 +327,20 @@ fn build_pi_chain(
     core.eval(body, &scope)
 }
 
+#[derive(Clone, Copy)]
+enum Expect {
+    Ok,
+    Proj,
+    Steps,
+    Any,
+}
+
 fn check_proj_parity(
     script: &Script,
     struct_name: &str,
     fields: &[u32],
     max_steps: u64,
-    expect_ok: Option<bool>,
+    expect: Expect,
 ) -> Made<()> {
     let mut fast = Session::open(script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
     let mut slow = Session::open(script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
@@ -379,12 +387,10 @@ fn check_proj_parity(
                     projected_type_ref(core, name, idx, subject, ty)
                 };
                 let after_vars = core.heap.vars_len();
-                if use_frame {
-                    assert_eq!(
-                        after_vars, before_vars,
-                        "{struct_name} idx={idx} frame={use_frame}"
-                    );
-                }
+                assert_eq!(
+                    after_vars, before_vars,
+                    "{struct_name} idx={idx} frame={use_frame}"
+                );
                 let formatted = res.map(|v| {
                     let mut buf = String::new();
                     format_val(core, v, &mut buf);
@@ -403,14 +409,32 @@ fn check_proj_parity(
             s_res.is_ok(),
             "{struct_name} idx={idx}: {f_res:?} vs {s_res:?}"
         );
-        if let Some(wanted) = expect_ok {
-            assert_eq!(f_res.is_ok(), wanted, "{struct_name} idx={idx}: {f_res:?}");
+        match expect {
+            Expect::Ok => assert!(f_res.is_ok(), "{struct_name} idx={idx}: {f_res:?}"),
+            Expect::Proj => {
+                let err = f_res
+                    .as_ref()
+                    .err()
+                    .copied()
+                    .ok_or("missing projection error")?;
+                assert!(
+                    matches!(err.fail(idx), Fail::Projection(_, got) if got == idx),
+                    "{struct_name} idx={idx}: unexpected error {:?}",
+                    err.fail(idx)
+                );
+            }
+            Expect::Steps => {
+                assert_eq!(
+                    f_res,
+                    Err(Code::STEPS),
+                    "{struct_name} idx={idx}: expected STEPS"
+                );
+            }
+            Expect::Any => {}
         }
         assert_eq!(f_res, s_res, "{struct_name} idx={idx} val mismatch");
         assert_eq!(f_steps, s_steps, "{struct_name} idx={idx} step mismatch");
-        if f_res.is_ok() {
-            assert_eq!(f_vars, s_vars, "{struct_name} idx={idx} vars mismatch");
-        }
+        assert_eq!(f_vars, s_vars, "{struct_name} idx={idx} vars mismatch");
     }
     Ok(())
 }
@@ -483,15 +507,13 @@ fn check_pi_parity(script: &Script, case: PiCase) -> Made<()> {
                 } else {
                     infer_pi_ref(core, term)
                 };
-                if use_frame {
-                    assert_eq!(
-                        core.heap.vars_len(),
-                        before_vars,
-                        "count={} seed={} frame={use_frame}",
-                        case.count,
-                        case.seed
-                    );
-                }
+                assert_eq!(
+                    core.heap.vars_len(),
+                    before_vars,
+                    "count={} seed={} frame={use_frame}",
+                    case.count,
+                    case.seed
+                );
                 let formatted = res.map(|v| {
                     let mut buf = String::new();
                     format_val(core, v, &mut buf);
@@ -513,11 +535,30 @@ fn check_pi_parity(script: &Script, case: PiCase) -> Made<()> {
         case.bad_at,
         case.exact_steps
     );
+    if case.bad_at.is_some() {
+        let err = f_res.as_ref().err().copied().ok_or("expected rejection")?;
+        assert!(
+            matches!(err.fail(0), Fail::NotSort(_)),
+            "pi count={} seed={} bad={:?}: unexpected error {:?}",
+            case.count,
+            case.seed,
+            case.bad_at,
+            err.fail(0)
+        );
+    }
     assert_eq!(
         f_res, s_res,
         "pi count={} seed={} bad={:?} exact={} verdict mismatch",
         case.count, case.seed, case.bad_at, case.exact_steps
     );
+    if case.pi_of && case.max_steps == 3 {
+        assert_eq!(
+            f_res,
+            Err(Code::STEPS),
+            "pi_of count={} max_steps=3 expected STEPS",
+            case.count
+        );
+    }
     if case.exact_steps {
         assert_eq!(
             f_steps, s_steps,
@@ -543,18 +584,18 @@ fn check_proj_cases(unlimited: u64) -> Made<()> {
             })
             .collect();
         let dep_script = struct_script("Dep", "", &dep_tys, "Type", true)?;
-        check_proj_parity(&dep_script, "Dep", &probes, unlimited, Some(true))?;
-        check_proj_parity(&dep_script, "Dep", &[last], unlimited, Some(false))?;
+        check_proj_parity(&dep_script, "Dep", &probes, unlimited, Expect::Ok)?;
+        check_proj_parity(&dep_script, "Dep", &[last], unlimited, Expect::Proj)?;
 
         let nondep_tys = vec![String::from("A"); count];
         let nondep0 = struct_script("NonDep0", "", &nondep_tys, "Type", true)?;
-        check_proj_parity(&nondep0, "NonDep0", &probes, unlimited, Some(true))?;
-        check_proj_parity(&nondep0, "NonDep0", &[last], unlimited, Some(false))?;
+        check_proj_parity(&nondep0, "NonDep0", &probes, unlimited, Expect::Ok)?;
+        check_proj_parity(&nondep0, "NonDep0", &[last], unlimited, Expect::Proj)?;
 
         let nondep_p_tys = vec![String::from("X"); count];
         let nondep_p = struct_script("NonDepP", "X", &nondep_p_tys, "Type", true)?;
-        check_proj_parity(&nondep_p, "NonDepP", &probes, unlimited, Some(true))?;
-        check_proj_parity(&nondep_p, "NonDepP", &[last], unlimited, Some(false))?;
+        check_proj_parity(&nondep_p, "NonDepP", &probes, unlimited, Expect::Ok)?;
+        check_proj_parity(&nondep_p, "NonDepP", &[last], unlimited, Expect::Proj)?;
     }
 
     for count in [16_usize, 32, 48] {
@@ -563,20 +604,31 @@ fn check_proj_cases(unlimited: u64) -> Made<()> {
         let probes = [0, 1, mid, last.saturating_sub(2), last.saturating_sub(1)];
         let chain_tys = chain_field_tys(count);
         let chain_script = struct_script("Chain", "", &chain_tys, "Type", true)?;
-        check_proj_parity(&chain_script, "Chain", &probes, unlimited, Some(true))?;
-        check_proj_parity(&chain_script, "Chain", &[last], unlimited, Some(false))?;
+        check_proj_parity(&chain_script, "Chain", &probes, unlimited, Expect::Ok)?;
+        check_proj_parity(&chain_script, "Chain", &[last], unlimited, Expect::Proj)?;
     }
 
     let prop_ok_tys = vec![String::from("HP"); 24];
     let prop_ok = struct_script("GoodProp", "", &prop_ok_tys, "Prop", true)?;
-    check_proj_parity(&prop_ok, "GoodProp", &[0, 1, 12, 23], unlimited, Some(true))?;
+    check_proj_parity(&prop_ok, "GoodProp", &[0, 1, 12, 23], unlimited, Expect::Ok)?;
+
+    let dep_prop_tys = vec![String::from("HP"), String::from("(R f0)")];
+    let dep_prop = struct_script("GoodDepProp", "", &dep_prop_tys, "Prop", true)?;
+    for limit in [1_u64, 5, 10, 13, 14, 15, 16, 40, unlimited] {
+        let expect = if limit >= 15 {
+            Expect::Ok
+        } else {
+            Expect::Steps
+        };
+        check_proj_parity(&dep_prop, "GoodDepProp", &[1], limit, expect)?;
+    }
 
     let mut bad_prop_tys = vec![String::from("HP"); 20];
     if let Some(slot) = bad_prop_tys.get_mut(19) {
         *slot = String::from("A");
     }
     let bad_prop = struct_script("BadPropLast", "", &bad_prop_tys, "Prop", false)?;
-    check_proj_parity(&bad_prop, "BadPropLast", &[19], unlimited, Some(false))?;
+    check_proj_parity(&bad_prop, "BadPropLast", &[19], unlimited, Expect::Proj)?;
 
     let mut bad_prop_dep_tys = vec![String::from("HP"); 20];
     if let Some(first) = bad_prop_dep_tys.get_mut(0) {
@@ -586,10 +638,10 @@ fn check_proj_cases(unlimited: u64) -> Made<()> {
         *last = String::from("(Q f0)");
     }
     let bad_prop_dep = struct_script("BadPropDep", "", &bad_prop_dep_tys, "Prop", false)?;
-    check_proj_parity(&bad_prop_dep, "BadPropDep", &[19], unlimited, Some(false))?;
+    check_proj_parity(&bad_prop_dep, "BadPropDep", &[19], unlimited, Expect::Proj)?;
 
     let non_struct = Script::parse("(axiom A () Type) (axiom s () A)")?;
-    check_proj_parity(&non_struct, "A", &[0], unlimited, Some(false))
+    check_proj_parity(&non_struct, "A", &[0], unlimited, Expect::Proj)
 }
 
 #[test]
@@ -613,14 +665,13 @@ fn infer_frame_stepping_matches_closure_stepping_and_steps() -> Made<()> {
                 max_steps: unlimited,
                 pi_of: false,
                 setup: Setup::PLAIN,
-                exact_steps: false,
+                exact_steps: true,
             };
             check_pi_parity(&pi_script, base)?;
             check_pi_parity(
                 &pi_script,
                 PiCase {
                     setup: no_share,
-                    exact_steps: true,
                     ..base
                 },
             )?;
@@ -633,36 +684,37 @@ fn infer_frame_stepping_matches_closure_stepping_and_steps() -> Made<()> {
                 max_steps: unlimited,
                 pi_of: false,
                 setup: Setup::PLAIN,
-                exact_steps: false,
+                exact_steps: true,
             };
             check_pi_parity(&pi_script, base)?;
             check_pi_parity(
                 &pi_script,
                 PiCase {
                     setup: no_share,
-                    exact_steps: true,
                     ..base
                 },
             )?;
         }
     }
-    let pi_of_case = PiCase {
-        count: 24,
-        seed: 0,
-        bad_at: None,
-        max_steps: unlimited,
-        pi_of: true,
-        setup: Setup::PLAIN,
-        exact_steps: true,
-    };
-    check_pi_parity(&pi_script, pi_of_case)?;
-    check_pi_parity(
-        &pi_script,
-        PiCase {
-            setup: no_share,
-            ..pi_of_case
-        },
-    )?;
+    for limit in [1_u64, 2, 3, 5, 10, 20, 40, unlimited] {
+        let pi_of_case = PiCase {
+            count: 24,
+            seed: 0,
+            bad_at: None,
+            max_steps: limit,
+            pi_of: true,
+            setup: Setup::PLAIN,
+            exact_steps: true,
+        };
+        check_pi_parity(&pi_script, pi_of_case)?;
+        check_pi_parity(
+            &pi_script,
+            PiCase {
+                setup: no_share,
+                ..pi_of_case
+            },
+        )?;
+    }
 
     let budget_tys: Vec<String> = (0..32)
         .map(|idx| {
@@ -675,7 +727,7 @@ fn infer_frame_stepping_matches_closure_stepping_and_steps() -> Made<()> {
         .collect();
     let budget_struct = struct_script("Budget", "", &budget_tys, "Type", true)?;
     for limit in [1_u64, 5, 16, 40, 80, 140, 200, 400] {
-        check_proj_parity(&budget_struct, "Budget", &[31], limit, None)?;
+        check_proj_parity(&budget_struct, "Budget", &[31], limit, Expect::Any)?;
         check_pi_parity(
             &pi_script,
             PiCase {

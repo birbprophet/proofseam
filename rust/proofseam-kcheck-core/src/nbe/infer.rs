@@ -6,7 +6,7 @@ use super::state::{Core, Mode, Side};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::Node;
-use super::value::{Cell, Val};
+use super::value::{Cell, DEEP, Val};
 use super::words::Word;
 use crate::level::{LevelId, NameId};
 
@@ -111,14 +111,20 @@ impl Core<'_> {
             let result = (|| {
                 let mut frame = self.heap.frame(at)?;
                 let mut body = term;
-                let mut level = self.heap.level(at);
+                let mut max_level = self.heap.level(at);
                 while let Node::Pi(ty, inner) = self.node(body) {
                     let domain = self.eval(ty, frame.scope())?;
                     domains.push(self.sort_of(domain)?);
                     let local = if self.heap.terms.get(inner).uses_bound() {
-                        level = level.max(self.heap.level(domain));
-                        let local = self.heap.local(level, domain)?;
-                        level = level.checked_add(1).ok_or(Fail::Nodes)?;
+                        let base = if self.heap.terms.range(body, self.heap.terms.get(body)) > DEEP
+                        {
+                            max_level
+                        } else {
+                            self.heap.reach(body, frame.scope())?
+                        };
+                        let fresh = base.max(self.heap.level(domain));
+                        let local = self.heap.local(fresh, domain)?;
+                        max_level = max_level.max(fresh.checked_add(1).ok_or(Fail::Nodes)?);
                         local
                     } else {
                         Val::NONE
@@ -223,22 +229,14 @@ impl Core<'_> {
                 let mut body = term;
                 while let Node::Pi(dom, inner) = self.node(body) {
                     let dependent = self.heap.terms.get(inner).uses_bound();
-                    let checked = if strict && (field == idx || dependent) {
+                    if strict && (field == idx || dependent) {
                         let domain = self.eval(dom, frame.scope())?;
                         if !self.is_prop(domain)? {
                             return Err(fail.into());
                         }
-                        Some(domain)
-                    } else {
-                        None
-                    };
+                    }
                     if field == idx {
-                        let domain = if let Some(domain) = checked {
-                            domain
-                        } else {
-                            self.eval(dom, frame.scope())?
-                        };
-                        return Ok(Ok(domain));
+                        return self.eval(dom, frame.scope()).map(Ok);
                     }
                     let value = if dependent {
                         self.projection(name, field, subject)?
