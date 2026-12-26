@@ -8,7 +8,6 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import { checkSpecs, configuredRefs } from "./specs-anchors.ts";
-import moves from "./specs-moves.json" with { type: "json" };
 
 const root = realpathSync(
   process.argv[2] ?? fileURLToPath(new URL("../../../", import.meta.url))
@@ -28,7 +27,7 @@ const verdict = configuredRefs(
   )
 ).pipe(
   Result.mapError((problem): ReadonlyArray<string> => [problem]),
-  Result.flatMap((configured) => checkSpecs({ root, configured, moves }))
+  Result.flatMap((configured) => checkSpecs({ root, configured }))
 );
 const lines = Result.isSuccess(verdict) ? [verdict.success] : verdict.failure;
 process.stdout.write(

@@ -3,7 +3,11 @@ import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
-import { parseWorkflowYaml } from "@proofseam/core/contract";
+import {
+  canonicalJson,
+  parseWorkflowYaml,
+  sha256Digest,
+} from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
@@ -15,6 +19,7 @@ import {
   TIMEOUT,
   ROOT,
   type Edit,
+  type Suites,
   specsText,
   INVALID_BYTE,
   inTempRoot,
@@ -29,7 +34,11 @@ import {
   writeSpecs,
   seed,
 } from "./specs-anchors-harness.fake.ts";
-import { checkSpecs, configuredRefs } from "./specs-anchors.ts";
+import {
+  checkSpecs,
+  configuredRefs,
+  type Retirement,
+} from "./specs-anchors.ts";
 
 const SOURCES = {
   none: { text: "é\nplain\n", problem: "find has no match" },
@@ -579,130 +588,162 @@ it.effect(
   TIMEOUT
 );
 
-const MOVED = {
-  "proofs/old.ts": "proofs/new.ts",
-  "old/a.ts": "new/a.ts",
-  "old/b.ts": "new/b.ts",
+const RETIREE = {
+  one: [edit(0), edit(1), edit(2), edit(3)],
+  two: [edit(4)],
 };
-const own = (file: string): Edit => ({
-  file,
-  find: `run "${file}"`,
-  replace: `skip "${file}"`,
-});
-const UNMOVED = {
-  "proofs/old.ts": [own("old/a.ts"), { ...edit(1), file: "old/b.ts" }],
-  "proofs/kept.ts": [edit(3)],
+const PIN: Retirement = {
+  suite: "mbt one",
+  from: 1,
+  to: 3,
+  digest: sha256Digest(
+    canonicalJson(
+      Arr.map([edit(0), edit(1), edit(2)], ({ file, find, replace }) => ({
+        file,
+        find,
+        replace,
+        expectCompileError: false,
+      }))
+    )
+  ),
 };
-const MOVED_EDIT = own("new/a.ts");
-const OTHER_EDIT: Edit = { ...edit(1), file: "new/b.ts" };
-const RELOCATED = {
-  "proofs/new.ts": [MOVED_EDIT, OTHER_EDIT],
-  "proofs/kept.ts": [edit(3)],
-};
-const changedAt = (index: number, before: Edit, after: Edit | null) =>
-  `mbt proofs/new.ts breaks[${index}]: the triple at BASE was changed, moved, or deleted: ${JSON.stringify(before)}, now ${JSON.stringify(after)}`;
-interface Relocation {
-  readonly moves?: Readonly<Record<string, string>>;
-  readonly suites?: Readonly<Record<string, ReadonlyArray<Edit>>>;
-  readonly kept?: string;
-  readonly absent?: string;
-  readonly problems: ReadonlyArray<string>;
+const RETIRED = { ...RETIREE, one: [edit(0), edit(3)] };
+interface Retiral {
+  readonly base?: Suites;
+  readonly after?: Suites;
+  readonly pins?: ReadonlyArray<Retirement> | undefined;
+  readonly broken?: string;
 }
-const RELOCATIONS = {
-  exact: { problems: [] },
-  unlisted: {
-    moves: {},
-    problems: ["mbt proofs/old.ts: the suite at BASE is gone"],
-  },
-  "old suite stays": {
-    kept: "proofs/old.ts",
-    problems: [
-      "move proofs/old.ts -> proofs/new.ts: the old path still exists",
-    ],
-  },
-  "new suite is missing": {
-    absent: "proofs/new.ts",
-    problems: [`move proofs/old.ts -> proofs/new.ts: ${MISSING}`],
-  },
-  "two files merge": {
-    moves: { ...MOVED, "old/b.ts": "new/a.ts" },
-    suites: {
-      ...RELOCATED,
-      "proofs/new.ts": [own("new/a.ts"), { ...edit(1), file: "new/a.ts" }],
+const RETIRALS = {
+  exact: {},
+  "named killers": {
+    base: {
+      ...RETIREE,
+      one: Arr.map(RETIREE.one, (kept) => ({ ...kept, killedBy: "a test" })),
     },
-    problems: ["move old/b.ts -> new/a.ts: another file moved there too"],
   },
-  "a used path is taken": {
-    moves: { ...MOVED, "old/b.ts": "src/a.ts" },
-    suites: {
-      ...RELOCATED,
-      "proofs/new.ts": [own("new/a.ts"), edit(1)],
+  "later triple": {
+    base: { ...RETIREE, one: [...RETIREE.one, edit(5)] },
+    after: { ...RETIREE, one: [edit(0), edit(3), edit(5)] },
+  },
+  "later triple is dropped": {
+    base: { ...RETIREE, one: [...RETIREE.one, edit(5)] },
+    broken: "mbt one breaks[2]",
+  },
+  "no pin": { pins: [], broken: "mbt one breaks[1]" },
+  "shipped pins": { pins: undefined, broken: "mbt one breaks[1]" },
+  "pin for another suite": {
+    pins: [{ ...PIN, suite: "mbt two" }],
+    broken: "mbt one breaks[1]",
+  },
+  "pin for another section": {
+    pins: [{ ...PIN, suite: "proofs one" }],
+    broken: "mbt one breaks[1]",
+  },
+  "one more is dropped": {
+    after: { ...RETIREE, one: [edit(0)] },
+    broken: "mbt one breaks[1]",
+  },
+  "an earlier one is dropped": {
+    after: { ...RETIREE, one: [edit(3)] },
+    broken: "mbt one breaks[0]",
+  },
+  "a survivor is weakened": {
+    after: { ...RETIREE, one: [edit(0), { ...edit(3), replace: "y" }] },
+    broken: "mbt one breaks[1]",
+  },
+  "survivors trade places": {
+    after: { ...RETIREE, one: [edit(3), edit(0)] },
+    broken: "mbt one breaks[0]",
+  },
+  "the suite is dropped": {
+    after: { two: RETIREE.two },
+    broken: "mbt one",
+  },
+  "another suite is dropped": {
+    after: { one: RETIRED.one },
+    broken: "mbt two",
+  },
+  "the base has another prefix": {
+    base: {
+      ...RETIREE,
+      one: [{ ...edit(0), replace: "y" }, ...Arr.drop(RETIREE.one, 1)],
     },
-    problems: ["move old/b.ts -> src/a.ts: the base already uses the new path"],
+    after: { ...RETIREE, one: [{ ...edit(0), replace: "y" }, edit(3)] },
+    broken: "mbt one breaks[1]",
   },
-  "a triple is dropped": {
-    suites: { ...RELOCATED, "proofs/new.ts": [own("new/a.ts")] },
-    problems: [changedAt(1, OTHER_EDIT, null)],
-  },
-  "a triple is weakened": {
-    suites: {
-      ...RELOCATED,
-      "proofs/new.ts": [{ ...MOVED_EDIT, replace: "x" }, OTHER_EDIT],
+  "the base has another retiree": {
+    base: {
+      ...RETIREE,
+      one: [edit(0), { ...edit(1), replace: "y" }, edit(2), edit(3)],
     },
-    problems: [changedAt(0, MOVED_EDIT, { ...MOVED_EDIT, replace: "x" })],
+    broken: "mbt one breaks[1]",
   },
-  "triples trade places": {
-    suites: { ...RELOCATED, "proofs/new.ts": [OTHER_EDIT, MOVED_EDIT] },
-    problems: [changedAt(0, MOVED_EDIT, OTHER_EDIT)],
+  "the base has a flagged retiree": {
+    base: {
+      ...RETIREE,
+      one: [
+        edit(0),
+        { ...edit(1), expectCompileError: true },
+        edit(2),
+        edit(3),
+      ],
+    },
+    broken: "mbt one breaks[1]",
   },
-} satisfies Readonly<Record<string, Relocation>>;
+  "already retired": { base: RETIRED },
+  "already retired, then one more": {
+    base: RETIRED,
+    after: { ...RETIREE, one: [edit(0)] },
+    broken: "mbt one breaks[1]",
+  },
+} satisfies Readonly<Record<string, Retiral>>;
 
 it.effect(
-  "follows a listed move only when every triple survives at one new path",
+  "retires only the pinned triples of a base suite and keeps every other triple",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          name: R.keys(RELOCATIONS),
-          stale: [false, true],
+          name: R.keys(RETIRALS),
+          history: ["branch", "pushed", "uncommitted"] as const,
         },
-        prop: ({ name, stale }) =>
+        prop: ({ name, history }) =>
           withRoot((root) => {
-            const {
-              moves = MOVED,
-              suites = RELOCATED,
-              kept,
-              absent,
-              problems,
-            }: Relocation = RELOCATIONS[name];
-            seed(root);
-            for (const [file, text] of R.toEntries({
-              "proofs/new.ts": "",
-              "new/a.ts": 'run "new/a.ts";a1;',
-              "new/b.ts": "a1;",
-            }))
-              if (file !== absent) write({ root, file, text });
-            if (kept !== undefined) write({ root, file: kept, text: "" });
+            const retiral: Retiral = RETIRALS[name];
+            const { base = RETIREE, after = RETIRED, broken } = retiral;
+            const pins = "pins" in retiral ? retiral.pins : [PIN];
+            write({ root, file: "src/a.ts", text: "a0;a1;a2;a3;a4;a5;" });
             const sha = importCommits({
               root,
               commits: {
-                base: { specs: specsText(UNMOVED) },
-                head: { parent: "base" },
+                base: { specs: specsText(base) },
+                head: { parent: "base", specs: specsText(after) },
               },
             });
-            place({ root, head: sha("head"), main: sha("base") });
-            writeSpecs({ root, suites });
-            assert.deepStrictEqual(
-              problemsOf(
-                checkSpecs({
-                  root,
-                  configured: [],
-                  moves: stale ? { ...moves, "gone.ts": "nowhere.ts" } : moves,
-                })
-              ),
-              Arr.map(problems, Str.replaceAll("BASE", sha("base"))),
-              name
+            place({
+              root,
+              head: sha(history === "uncommitted" ? "base" : "head"),
+              main: sha(history === "pushed" ? "head" : "base"),
+            });
+            writeSpecs({ root, suites: after });
+            const problems = problemsOf(
+              checkSpecs({
+                root,
+                configured: history === "pushed" ? [sha("base")] : [],
+                ...(pins === undefined ? {} : { retirements: pins }),
+              })
             );
+            const label = JSON.stringify({ name, history, problems });
+            assert.strictEqual(
+              problems.length,
+              broken === undefined ? 0 : 1,
+              label
+            );
+            if (broken === undefined) return;
+            const [problem = ""] = problems;
+            assert.isTrue(Str.startsWith(`${broken}: `)(problem), label);
+            assert.include(problem, sha("base"));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
