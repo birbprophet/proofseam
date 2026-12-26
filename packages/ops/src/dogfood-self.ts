@@ -90,6 +90,8 @@ const KERNEL_CLEAN = [
   "proofseam.zygotepool",
 ] as const;
 const KERNEL_SLOWEST: ReadonlyArray<string> = [
+  "proofseam.tsconformance",
+  "proofseam.kcheck.conformance",
   "proofseam.kcheck.session",
   "proofseam.kcheck.whnfconformance",
   "proofseam.kcheck.arena",
@@ -563,28 +565,46 @@ const lakeStage = Effect.gen(function* () {
           files.statements,
         ]);
     });
-  const [model, patterns] = yield* Effect.all(
-    [baseline("fixture.model"), baseline("fixture.patterns")],
-    { concurrency: 2 }
+  const judge = <R>(
+    name: Lake.LakeCase,
+    run: Effect.Effect<Lake.LakeOutcome, DogfoodError, R>
+  ) =>
+    Effect.flatMap(run, (outcome) =>
+      orFail(Lake.judgeLakeCase({ ...outcome, name }))
+    );
+  const externalCases = Effect.all(
+    [
+      judge("pinned", external("exact", pin)),
+      judge("unpinned", external("exact", "upstream")),
+      judge("swapped", external("swapped", pin)),
+    ],
+    { concurrency: 3, discard: true }
   );
-  const runs = {
-    pinned: external("exact", pin),
-    unpinned: external("exact", "upstream"),
-    swapped: external("swapped", pin),
-    drifted: model("drifted"),
-    extended: model("extended"),
-    weakened: patterns("weakened"),
-    dropped: patterns("dropped"),
-    unbounded: patterns("unbounded"),
-  } as const satisfies Record<Lake.LakeCase, unknown>;
-  yield* Effect.forEach(
-    Lake.LAKE_CASES,
-    (name) =>
-      Effect.flatMap(runs[name], (outcome) =>
-        orFail(Lake.judgeLakeCase({ ...outcome, name }))
-      ),
-    { concurrency: 4, discard: true }
+  const modelCases = Effect.flatMap(baseline("fixture.model"), (model) =>
+    Effect.all(
+      [
+        judge("drifted", model("drifted")),
+        judge("extended", model("extended")),
+      ],
+      { concurrency: 2, discard: true }
+    )
   );
+  const patternCases = Effect.flatMap(
+    baseline("fixture.patterns"),
+    (patterns) =>
+      Effect.all(
+        [
+          judge("weakened", patterns("weakened")),
+          judge("dropped", patterns("dropped")),
+          judge("unbounded", patterns("unbounded")),
+        ],
+        { concurrency: 3, discard: true }
+      )
+  );
+  yield* Effect.all([externalCases, modelCases, patternCases], {
+    concurrency: 3,
+    discard: true,
+  });
 }).pipe(Effect.scoped);
 
 const attributeMints =
@@ -640,12 +660,15 @@ const program = Effect.gen(function* () {
     root: ROOT,
     base: yield* orFail(yield* baseFile({ root: ROOT, file: LOCK_PATH })),
   });
-  const outside = yield* profileStage;
   const lean = leanBinaryDigest();
   const secret = Seal.newReceiptKey();
-  const [{ receipts, measured }, seam] = yield* Effect.all(
-    [kernelStage(gitSha.value, gitDirty, lean, secret), seamStage],
-    { concurrency: 2 }
+  const [outside, { receipts, measured }, seam] = yield* Effect.all(
+    [
+      profileStage,
+      kernelStage(gitSha.value, gitDirty, lean, secret),
+      seamStage,
+    ],
+    { concurrency: 3 }
   );
   const statements = yield* statementStage(receipts, secret);
   const mintStage = attributeMints(measured);

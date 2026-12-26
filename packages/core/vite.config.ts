@@ -1,7 +1,10 @@
 import { defineConfig } from "vite-plus";
 
 const warmSuites = [
-  "src/{contract,witness}/**/!(anti-theater.mbt|contract.mbt|fault-strength-diff.mbt|quorum.mbt|shell-scan.mbt|transcript.mbt|witness-staging.mbt|*.prop).test.ts",
+  "src/{contract,witness}/**/!(shell-scan.mbt|witness-staging.mbt).test.ts",
+  "src/harness/**/*.test.ts",
+  "src/realize/**/!(proc-staging.mbt|proc-staging-2.mbt|rust-realize-sequences.mbt|rust-realize-vectors.mbt|rust-syntax-lazy.mbt|sdf-equiv.mbt).test.ts",
+  "src/verifier/{anti-theater-evidence,assay-discovery,assay-external-flags,assay-provision,audit-rows,axiom-rows,immutability-report,immutability-scope,meta-policy,module-workers,name-grammar,olean-deps,option-scanner,refusal-message,statement-immutability}.mbt.test.ts",
 ];
 
 const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;

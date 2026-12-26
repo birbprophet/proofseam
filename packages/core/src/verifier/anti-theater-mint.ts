@@ -138,23 +138,31 @@ export const mintAntiTheaterReceipt = (
         specHash,
         sourcePath: `${Str.replaceAll(".", "/")(moduleName)}.lean`,
       };
-      const { audit, replay } = yield* runReplayedLeanAudit({
-        config,
-        request,
-      });
+      const [{ audit, replay }, assayResult] = yield* Effect.all(
+        [
+          runReplayedLeanAudit({
+            config,
+            request,
+          }),
+          Effect.result(
+            runModuleDefinitionHoleGate({
+              config,
+              request,
+              targets: [target],
+              samples: input.samples,
+              emission: { entry, seed, artifactDigest: digest },
+            })
+          ),
+        ],
+        { concurrency: 2 }
+      );
       const choiceError = choiceTargetError({
         audit,
         moduleName,
         targets: [target, entry],
       });
       if (choiceError !== undefined) return yield* choiceError;
-      const assay = yield* runModuleDefinitionHoleGate({
-        config,
-        request,
-        targets: [target],
-        samples: input.samples,
-        emission: { entry, seed, artifactDigest: digest },
-      });
+      const assay = yield* Effect.fromResult(assayResult);
       const candidate = assembleAntiTheaterCandidate({
         audit,
         replay,

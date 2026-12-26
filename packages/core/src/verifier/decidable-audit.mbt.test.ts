@@ -155,10 +155,11 @@ it.live(
       deps: [],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const verdict = yield* exhaustive({
-            axes: { limit: ["0", "1000001"] as const },
-            prop: ({ limit }) =>
-              Effect.gen(function* () {
+          const limits = ["0", "1000001"] as const;
+          const runs = new Map(
+            yield* Effect.forEach(
+              limits,
+              (limit) => {
                 const dir = project({
                   root,
                   name: `option${limit}`,
@@ -170,16 +171,29 @@ it.live(
                     )(CASES.option.main),
                   },
                 });
-                const shown = yield* Effect.result(
-                  V.inspectStatements({
-                    config: {
-                      projectDir: dir,
-                      workspaceDir: dir,
-                      driverCache: cache,
-                    },
-                    request: { moduleName: "Main", sourcePath: "Main.lean" },
-                  })
+                return Effect.map(
+                  Effect.result(
+                    V.inspectStatements({
+                      config: {
+                        projectDir: dir,
+                        workspaceDir: dir,
+                        driverCache: cache,
+                      },
+                      request: { moduleName: "Main", sourcePath: "Main.lean" },
+                    })
+                  ),
+                  (shown) => [limit, shown] as const
                 );
+              },
+              { concurrency: 2 }
+            )
+          );
+          const verdict = yield* exhaustive({
+            axes: { limit: limits },
+            prop: ({ limit }) =>
+              Effect.sync(() => {
+                const shown = runs.get(limit);
+                assert.isDefined(shown, limit);
                 assert.isTrue(Result.isFailure(shown));
                 if (Result.isFailure(shown))
                   assert.strictEqual(
@@ -201,17 +215,31 @@ it.live(
       deps: [],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const verdict = yield* exhaustive({
-            axes: { key: KEPT },
-            prop: ({ key }) =>
-              Effect.gen(function* () {
+          const runs = new Map(
+            yield* Effect.forEach(
+              KEPT,
+              (key) => {
                 const item = CASES[key];
                 const dir = project({
                   root,
                   name: key,
                   files: { "Kit.Shape": item.shape, Main: item.main },
                 });
-                const result = yield* audit({ dir, cache });
+                return Effect.map(
+                  audit({ dir, cache }),
+                  (result) => [key, result] as const
+                );
+              },
+              { concurrency: 4 }
+            )
+          );
+          const verdict = yield* exhaustive({
+            axes: { key: KEPT },
+            prop: ({ key }) =>
+              Effect.sync(() => {
+                const item = CASES[key];
+                const result = runs.get(key);
+                assert.isDefined(result, key);
                 if (!("code" in item)) {
                   assert.isTrue(
                     Result.isSuccess(result),

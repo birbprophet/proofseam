@@ -532,41 +532,75 @@ export const runModuleDefinitionHoleGate = Effect.fn(
           Effect.timeout(Duration.millis(timeoutMs)),
           Effect.mapError(wrapErr({ mod, lbl, ms: timeoutMs }))
         );
+      const fileMap = new Map(sc.files);
+      const closureSet = new Set(sc.closure);
+      const depsOf = new Map(
+        Arr.map(sc.closure, (m) => {
+          const text = fileMap.get(m) ?? "";
+          const deps = Arr.filter(
+            Arr.fromIterable(
+              Str.matchAll(
+                text,
+                /(?:^|[\s;])import\s+(?:all\s+)?([A-Za-z0-9_.]+)/gu
+              )
+            ),
+            (hit) => closureSet.has(hit[1] ?? "") && hit[1] !== m
+          );
+          return [m, new Set(Arr.map(deps, (hit) => hit[1] ?? ""))] as const;
+        })
+      );
+      const waves: Array<Array<string>> = [];
+      const compiledSet = new Set<string>();
+      let pending = [...sc.closure];
+      while (pending.length > 0) {
+        const ready = Arr.filter(pending, (m) =>
+          Arr.every([...(depsOf.get(m) ?? [])], (dep) => compiledSet.has(dep))
+        );
+        const batch = ready.length > 0 ? ready : Arr.take(pending, 1);
+        waves.push(batch);
+        for (const m of batch) compiledSet.add(m);
+        pending = Arr.filter(pending, (m) => !compiledSet.has(m));
+      }
       yield* Effect.forEach(
-        sc.closure,
-        (m) =>
-          Effect.gen(function* () {
-            const rel = Str.replaceAll(".", sep)(m);
-            const oleanPath = resolve(rS, `${rel}.olean`);
-            const leanPath = resolve(rS, `${rel}.lean`);
-            if (
-              !isContainedInside(rS, oleanPath) ||
-              !isContainedInside(rS, leanPath)
-            )
-              return yield* assayErr(
-                mod,
-                "invalid-input",
-                `Compile target escapes sandbox: ${m}`
-              );
-            const compiled = yield* runLean(`Assay compile ${m}`, [
-              ...leanJ,
-              ...COMPILE_ELAB_FLAGS,
-              "-o",
-              oleanPath,
-              leanPath,
-            ]);
-            const diagnostics = compileDiagnosticText({
-              out: compiled.out,
-              err: compiled.err,
-            });
-            if (compiled.code !== 0 || diagnostics !== "")
-              return yield* assayErr(
-                mod,
-                "process-failed",
-                diagnostics ||
-                  `Module ${m} compile exited ${String(compiled.code)}`
-              );
-          }),
+        waves,
+        (wave) =>
+          Effect.forEach(
+            wave,
+            (m) =>
+              Effect.gen(function* () {
+                const rel = Str.replaceAll(".", sep)(m);
+                const oleanPath = resolve(rS, `${rel}.olean`);
+                const leanPath = resolve(rS, `${rel}.lean`);
+                if (
+                  !isContainedInside(rS, oleanPath) ||
+                  !isContainedInside(rS, leanPath)
+                )
+                  return yield* assayErr(
+                    mod,
+                    "invalid-input",
+                    `Compile target escapes sandbox: ${m}`
+                  );
+                const compiled = yield* runLean(`Assay compile ${m}`, [
+                  ...leanJ,
+                  ...COMPILE_ELAB_FLAGS,
+                  "-o",
+                  oleanPath,
+                  leanPath,
+                ]);
+                const diagnostics = compileDiagnosticText({
+                  out: compiled.out,
+                  err: compiled.err,
+                });
+                if (compiled.code !== 0 || diagnostics !== "")
+                  return yield* assayErr(
+                    mod,
+                    "process-failed",
+                    diagnostics ||
+                      `Module ${m} compile exited ${String(compiled.code)}`
+                  );
+              }),
+            { concurrency: 4 }
+          ),
         { concurrency: 1 }
       );
       const emit = Effect.fnUntraced(function* (wanted: EmissionRequest) {
@@ -591,52 +625,58 @@ export const runModuleDefinitionHoleGate = Effect.fn(
           outputDigest: C.sha256Digest(ran.out),
         } satisfies EmissionReport;
       });
-      const emitted =
-        emission === undefined ? undefined : yield* emit(emission);
-      const reports = yield* Effect.forEach(
-        uniqueTargets,
-        (target, idx) =>
-          Effect.gen(function* () {
-            const probeName = `AssayProbe_${String(idx)}.lean`;
-            const probeSource = Arr.join(
-              [
-                "import Assay",
-                `import ${mod}`,
-                "",
-                "set_option assay.failOnHole true in",
-                ...assayOpt({ name: "assay.samples", value: samples }),
-                ...assayOpt({ name: "assay.maxSize", value: maxSize }),
-                ...assayOpt({ name: "assay.seed", value: seed }),
-                `#assay ${target}`,
-                "",
-              ],
-              "\n"
-            );
-            yield* fs.writeFileString(join(dir, probeName), probeSource);
-            const probed = yield* runLean(`Assay probe ${target}`, [
-              ...leanJ,
-              resolve(rS, probeName),
-            ]);
-            const report = finalizeProbeReport({
-              target,
-              out: probed.out,
-              err: probed.err,
-              code: probed.code,
-            });
-            if (
-              probed.code !== 0 &&
-              report.total === 0 &&
-              report.holeMessages.length === 0
-            )
-              return yield* assayErr(
-                mod,
-                "process-failed",
-                compileDiagnosticText({ out: probed.out, err: probed.err }) ||
-                  `Assay probe ${target} exited ${String(probed.code)}`
-              );
-            return report;
-          }),
-        { concurrency: 1 }
+      const [emitted, reports] = yield* Effect.all(
+        [
+          emission === undefined ? Effect.undefined : emit(emission),
+          Effect.forEach(
+            uniqueTargets,
+            (target, idx) =>
+              Effect.gen(function* () {
+                const probeName = `AssayProbe_${String(idx)}.lean`;
+                const probeSource = Arr.join(
+                  [
+                    "import Assay",
+                    `import ${mod}`,
+                    "",
+                    "set_option assay.failOnHole true in",
+                    ...assayOpt({ name: "assay.samples", value: samples }),
+                    ...assayOpt({ name: "assay.maxSize", value: maxSize }),
+                    ...assayOpt({ name: "assay.seed", value: seed }),
+                    `#assay ${target}`,
+                    "",
+                  ],
+                  "\n"
+                );
+                yield* fs.writeFileString(join(dir, probeName), probeSource);
+                const probed = yield* runLean(`Assay probe ${target}`, [
+                  ...leanJ,
+                  resolve(rS, probeName),
+                ]);
+                const report = finalizeProbeReport({
+                  target,
+                  out: probed.out,
+                  err: probed.err,
+                  code: probed.code,
+                });
+                if (
+                  probed.code !== 0 &&
+                  report.total === 0 &&
+                  report.holeMessages.length === 0
+                )
+                  return yield* assayErr(
+                    mod,
+                    "process-failed",
+                    compileDiagnosticText({
+                      out: probed.out,
+                      err: probed.err,
+                    }) || `Assay probe ${target} exited ${String(probed.code)}`
+                  );
+                return report;
+              }),
+            { concurrency: 3 }
+          ),
+        ],
+        { concurrency: 2 }
       );
       return {
         moduleName: mod,

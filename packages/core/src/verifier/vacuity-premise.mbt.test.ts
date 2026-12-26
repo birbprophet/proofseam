@@ -560,18 +560,23 @@ it.live(
           }).pipe(Layer.provide(LeanServices.layer))
         );
         const backend = Context.get(services, V.VerifierBackend);
-        const report = yield* backend.auditModule({
-          moduleName: "Sample",
-          specHash: "unpinned",
-          sourcePath: "Sample.lean",
-        });
         fs.writeFileSync(path.join(dir, "Exhausted.lean"), EXHAUSTED);
-        const exhausted = yield* Effect.result(
-          backend.auditModule({
-            moduleName: "Exhausted",
-            specHash: "unpinned",
-            sourcePath: "Exhausted.lean",
-          })
+        const [report, exhausted] = yield* Effect.all(
+          [
+            backend.auditModule({
+              moduleName: "Sample",
+              specHash: "unpinned",
+              sourcePath: "Sample.lean",
+            }),
+            Effect.result(
+              backend.auditModule({
+                moduleName: "Exhausted",
+                specHash: "unpinned",
+                sourcePath: "Exhausted.lean",
+              })
+            ),
+          ],
+          { concurrency: 2 }
         );
         assert.include(
           Result.isFailure(exhausted) ? exhausted.failure.message : "accepted",

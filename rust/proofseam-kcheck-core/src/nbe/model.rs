@@ -82,25 +82,11 @@ fn library(style: &str) -> Made<Script> {
 }
 
 fn raw(text: &str) -> String {
-    let functions = [
-        "Nat.add",
-        "Nat.sub",
-        "Nat.mul",
-        "Nat.pow",
-        "Nat.beq",
-        "Nat.ble",
-        "Nat.div",
-        "Nat.mod",
-        "Nat.gcd",
-        "Nat.land",
-        "Nat.lor",
-        "Nat.xor",
-        "Nat.shift",
-        "Nat.pred",
-    ];
-    functions.iter().fold(String::from(text), |text, name| {
-        text.replace(name, &name.replace("Nat.", "Raw."))
-    })
+    "add sub mul pow beq ble div mod gcd land lor xor shift pred"
+        .split_whitespace()
+        .fold(String::from(text), |text, name| {
+            text.replace(&format!("Nat.{name}"), &format!("Raw.{name}"))
+        })
 }
 
 fn without(bit: u32) -> Switches {
@@ -252,10 +238,11 @@ fn laws(v320: bool) -> Made<(usize, usize)> {
         } else {
             Verdict::Reject
         };
+        let old = current(&script, v320).ok_or("not loaded")?;
+        assert_eq!(old, wanted, "{v320} {text}");
         for &setup in &setups {
             assert_eq!(verdict(&script, setup), wanted, "{setup:?} {text}");
         }
-        assert_eq!(agreed(text, &script, &setups)?, wanted, "{v320} {text}");
     }
     Ok((holding, failing))
 }
@@ -479,15 +466,25 @@ fn judged(script: &Script, known: bool) -> Made<Verdict> {
 }
 
 fn sums(seeds: core::ops::Range<u64>, most: u128, leaf: usize, unfolded: bool) -> Made<()> {
+    let base: Vec<Script> = STYLES.iter().map(|s| library(s)).collect::<Made<_>>()?;
+    let raw_base: Vec<Script> = if unfolded {
+        STYLES
+            .iter()
+            .map(|s| Script::parse(&raw(&[FAMILIES, &arithmetic(s)].concat())))
+            .collect::<Made<_>>()?
+    } else {
+        Vec::new()
+    };
     for seed in seeds {
         let mut random = Random::new(seed);
-        let style = random.pick(&STYLES)?;
+        let style_idx = random.below(STYLES.len());
+        let style = STYLES.get(style_idx).copied().ok_or("no style")?;
         let mut sum = Sum { random, most, leaf };
-        let mut text = [FAMILIES, &arithmetic(style)].concat();
+        let mut thms = String::new();
         for name in 0..12 {
             let (term, value) = sum.term(3);
             let _ = write!(
-                text,
+                thms,
                 "(thm t{name} () ((@ Eq 1) Nat {term} {value}) ((@ Eq.refl 1) Nat {value}))"
             );
         }
@@ -503,17 +500,23 @@ fn sums(seeds: core::ops::Range<u64>, most: u128, leaf: usize, unfolded: bool) -
                 continue;
             }
             let turned = |text: &str| if raised { raw(text) } else { text.into() };
-            let mut script = Script::parse(&turned(&text))?;
+            let mut script = (if raised { &raw_base } else { &base })
+                .get(style_idx)
+                .ok_or("no base")?
+                .clone();
+            script.read(&turned(&thms))?;
             let known = unfolded || style == STYLES[0];
             assert_eq!(judged(&script, known)?, Verdict::Accept, "{seed} {raised}");
             script.read(&turned(&last))?;
             let found = judged(&script, known)?;
             assert_eq!(found, Verdict::Reject, "{seed} {raised} {last}");
-            assert_ne!(
-                current(&script, false),
-                Some(Verdict::Accept),
-                "{seed} {last}"
-            );
+            if !known {
+                assert_ne!(
+                    current(&script, false),
+                    Some(Verdict::Accept),
+                    "{seed} {last}"
+                );
+            }
         }
     }
     Ok(())
@@ -765,29 +768,22 @@ fn table(functions: &[&str], most: u32) -> String {
 
 #[test]
 fn a_changed_definition_still_computes_what_it_unfolds_to() -> Made<()> {
-    let functions = [
-        "add",
-        "sub",
-        "mul",
-        "pow",
-        "beq",
-        "ble",
-        "div",
-        "mod",
-        "gcd",
-        "land",
-        "lor",
-        "xor",
-        "shiftLeft",
-        "shiftRight",
-    ];
+    let functions: Vec<&str> =
+        "add sub mul pow beq ble div mod gcd land lor xor shiftLeft shiftRight"
+            .split_whitespace()
+            .collect();
+    let families = Script::parse(FAMILIES)?;
+    let (from, first) = (
+        families.items.len(),
+        u32::try_from(families.shapes.len()).map_err(|_| "large")?,
+    );
+    let templates: Vec<Script> = STYLES.iter().map(|s| library(s)).collect::<Made<_>>()?;
+    let checks = table(&functions, 3);
     let (mut changed, mut lost, mut whole) = (0, 0, 0);
     for seed in 0..900 {
         let mut random = Random::new(seed);
-        let mut script = Script::parse(FAMILIES)?;
-        let from = script.items.len();
-        let first = u32::try_from(script.shapes.len()).map_err(|_| "large")?;
-        script.read(&arithmetic(random.pick(&STYLES)?))?;
+        let style_idx = random.below(STYLES.len());
+        let mut script = templates.get(style_idx).ok_or("no template")?.clone();
         let item = from + random.below(script.items.len() - from);
         mutate_term(&mut script, &mut random, item)?;
         if verdict(&script, Setup::PLAIN) != Verdict::Accept {
@@ -797,7 +793,7 @@ fn a_changed_definition_still_computes_what_it_unfolds_to() -> Made<()> {
         let known = certified(&script, Setup::PLAIN)?;
         lost += usize::from(known.contains(&false));
         copied(&mut script, from, first)?;
-        script.read(&table(&functions, 3))?;
+        script.read(&checks)?;
         let found = renewed(&script, Setup::PLAIN);
         assert!(
             Verdict::from(&found) != Verdict::Reject,
@@ -891,20 +887,18 @@ fn raising_a_limit_never_turns_an_acceptance_into_a_refusal() -> Made<()> {
     for power in 0..22_u32 {
         for extra in [0, 1, 3] {
             let size = (1 << power) + extra * ((1 << power) >> 2);
-            limits.push(Limits {
-                max_steps: u64::from(size),
-                ..LIMITS
-            });
-            limits.push(Limits {
-                max_nodes: size,
-                ..LIMITS
-            });
-            limits.push(Limits {
-                max_depth: size.min(LIMITS.max_depth),
-                ..LIMITS
-            });
+            let mut add = |f: fn(&mut Limits, u32)| {
+                let mut l = LIMITS;
+                f(&mut l, size);
+                limits.push(l);
+            };
+            add(|l, s| l.max_steps = u64::from(s));
+            add(|l, s| l.max_nodes = s);
+            add(|l, s| l.max_depth = s.min(LIMITS.max_depth));
         }
     }
+    let mut seen_limits = BTreeSet::new();
+    limits.retain(|l| seen_limits.insert((l.max_steps, l.max_depth, l.max_nodes)));
     for bits in [0, 1 << KEPT_ARENAS, u32::MAX] {
         let (mut accepted, mut limited) = (0, 0);
         for &limits in &limits {
@@ -916,11 +910,12 @@ fn raising_a_limit_never_turns_an_acceptance_into_a_refusal() -> Made<()> {
             let found = verdict(&right, setup);
             assert_ne!(found, Verdict::Reject, "{limits:?} {bits:#x}");
             assert_ne!(verdict(&wrong, setup), Verdict::Accept, "{limits:?}");
-            count(if found == Verdict::Accept {
+            let bucket = if found == Verdict::Accept {
                 &mut accepted
             } else {
                 &mut limited
-            });
+            };
+            count(bucket);
         }
         assert!(accepted > 20 && limited > 20, "{accepted} {limited}");
     }

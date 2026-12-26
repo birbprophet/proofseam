@@ -1317,7 +1317,8 @@ def defEqOpaque (opaqueSet : Std.HashSet Name) (a b : Expr) : Meta.MetaM Bool :=
 def whnfOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Expr :=
   withOpaqueProject opaqueSet <| Meta.whnf e.consumeMData
 partial def reduceOpaque (opaqueSet : Std.HashSet Name) (e : Expr) : Meta.MetaM Expr :=
-  withOpaqueProject opaqueSet <|
+  if !e.hasFVar then pure e else
+  withOpaqueProject opaqueSet <| withHeartbeatCap 3500000 <|
     let rec visit (e : Expr) : MonadCacheT Expr Expr Meta.MetaM Expr :=
       checkCache e fun _ => Core.withIncRecDepth do
         if ← Meta.isProof e then
@@ -1723,11 +1724,10 @@ def main (args : List String) : IO Unit := do
       let axs := found.toArray.qsort Name.lt
       for ax in axs do unless isPlainName ax do die s!"olean-extension {ms}: forbidden name {ax.toString.quote}"
       IO.println s!"{n}:META:{ms}:{String.intercalate "," (axs.map toString).toList}"
+    let mut flatConsts : Array (String × Name × ConstantInfo × String × Bool × Bool × Bool × Bool) := #[]
     for (ms, cs) in modConsts do
       for c in cs do
         let some ci := env.find? c | die s!"missing {c}"
-        let axs ← if ci.isUnsafe || ci.isPartial then (Lean.collectAxioms (m := ReaderT Environment IO) c).run env else axiomsOf env memo c
-        for ax in axs do unless isPlainName ax do die s!"olean-extension {ms}: forbidden name {ax.toString.quote}"
         let k := constKind vacEnv ci
         let isDefLike := k == "def" || k == "abbrev" || k == "instance"
         let isAuxDef := isGenAux vacEnv c || (declRangeExt.find? vacEnv c).isNone || (parentIsInstance vacEnv c && derivedSet.contains c)
@@ -1735,13 +1735,43 @@ def main (args : List String) : IO Unit := do
         let isPub :=
           if isDefLike then !isPrivateName c && !isAuxDef
           else isPublicDecl env c
-        let m1 ←
-          if k == "axiom" then
-            runMeta env (countAndsM ci.type)
-          else if k == "theorem" && isPub && !isAuxThm then
-            runMeta env (propParams ci.type)
-          else
-            pure 0
+        flatConsts := flatConsts.push (ms, c, ci, k, isDefLike, isAuxDef, isAuxThm, isPub)
+    let m1Map ← runMeta env do
+      let mut out : Std.HashMap Name Nat := {}
+      for (_, c, ci, k, _, _, isAuxThm, isPub) in flatConsts do
+        if k == "axiom" then
+          out := out.insert c (← Meta.withNewMCtxDepth <| withCurrHeartbeats (countAndsM ci.type))
+        else if k == "theorem" && isPub && !isAuxThm then
+          out := out.insert c (← Meta.withNewMCtxDepth <| withCurrHeartbeats (propParams ci.type))
+      return out
+    let (vacMap, premMap, defMap) ← runMeta vacEnv do
+      let mut vOut : Std.HashMap Name (Nat × String × String) := {}
+      let mut pOut : Std.HashMap Name Json := {}
+      let mut dOut : Std.HashMap Name (Bool × Bool) := {}
+      for (_, c, ci, k, isDefLike, _, isAuxThm, isPub) in flatConsts do
+        if k == "theorem" && isPub then
+          let vac ← Meta.withNewMCtxDepth <| withCurrHeartbeats do
+            if isAuxThm || (← isVacuityExempt vacEnv c) then pure (0, "unconditioned", "")
+            else checkVacuity vacEnv cSet c ci
+          let prem ← Meta.withNewMCtxDepth <| withCurrHeartbeats (survivingPremises vacEnv cSet ci.type)
+          vOut := vOut.insert c vac
+          pOut := pOut.insert c prem
+        else if isDefLike then
+          let isPropVal ← Meta.withNewMCtxDepth <| withCurrHeartbeats (isPropDef ci.type)
+          let isTypeVal ← Meta.withNewMCtxDepth <| withCurrHeartbeats (isTypeDef ci.type)
+          dOut := dOut.insert c (isPropVal, isTypeVal)
+      return (vOut, pOut, dOut)
+    let univMap ← runMeta univEnv do
+      let mut uOut : Std.HashMap Name Bool := {}
+      for (_, c, ci, k, _, _, isAuxThm, isPub) in flatConsts do
+        if k == "theorem" && isPub && !isAuxThm then
+          let u ← Meta.withNewMCtxDepth <| withCurrHeartbeats (hasGenuineUniversal univEnv ownSet derivedSet opaqueVal opaqueAll ci.type)
+          uOut := uOut.insert c u
+      return uOut
+    for (ms, c, ci, k, isDefLike, isAuxDef, isAuxThm, isPub) in flatConsts do
+        let axs ← if ci.isUnsafe || ci.isPartial then (Lean.collectAxioms (m := ReaderT Environment IO) c).run env else axiomsOf env memo c
+        for ax in axs do unless isPlainName ax do die s!"olean-extension {ms}: forbidden name {ax.toString.quote}"
+        let m1 := m1Map.getD c 0
         let (tr, vr, body) := match ci with
           | .thmInfo ti =>
             if isPub then
@@ -1754,16 +1784,13 @@ def main (args : List String) : IO Unit := do
             ("", "", "")
         IO.println s!"{n}:ROW:{ms}:{k}:{if isPub then 1 else 0}:{m1}:'{c}':'{privateToUserName c}':{tr}:{vr}:{String.intercalate "," (axs.map toString).toList}:{body}"
         if k == "theorem" && isPub then
-          let (hCount, vStatus, wName) ← runMeta vacEnv do
-            if isAuxThm || (← isVacuityExempt vacEnv c) then pure (0, "unconditioned", "")
-            else checkVacuity vacEnv cSet c ci
-          let univ ← if isAuxThm then pure false else runMeta univEnv (hasGenuineUniversal univEnv ownSet derivedSet opaqueVal opaqueAll ci.type)
-          let premises ← runMeta vacEnv (survivingPremises vacEnv cSet ci.type)
+          let (hCount, vStatus, wName) := vacMap.getD c (0, "unconditioned", "")
+          let univ := if isAuxThm then false else univMap.getD c false
+          let premises := premMap.getD c (.arr #[])
           IO.println s!"{n}:PREM:{c}:{premises.compress}"
           IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}:{if derivedSet.contains c then 1 else 0}"
         else if isDefLike then
-          let isPropVal ← runMeta vacEnv (isPropDef ci.type)
-          let isTypeVal ← runMeta vacEnv (isTypeDef ci.type)
+          let (isPropVal, isTypeVal) := defMap.getD c (false, false)
           let isDerived := k == "instance" && derivedSet.contains c
           IO.println s!"{n}:DEFMETA:{c}:{if isPub then 1 else 0}:{if isAuxDef then 1 else 0}:{if isPropVal then 1 else 0}:{if isTypeVal then 1 else 0}:{if isDerived then 1 else 0}:{if choosing.contains c then 1 else 0}"
     IO.println s!"{n}:END"

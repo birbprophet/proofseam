@@ -77,11 +77,12 @@ fn verdict(
 }
 
 fn current(stream: &str) -> Verdict {
+    let limits = LIMITS;
     verdict(
         stream,
-        Tree::new(LIMITS),
-        LIMITS,
-        LIMITS.max_nodes,
+        Tree::new(limits),
+        limits,
+        limits.max_nodes,
         Pool::ALONE,
     )
 }
@@ -93,16 +94,13 @@ fn pooled(stream: &str, mask: u32, pool: Pool) -> Verdict {
 
 fn masked(stream: &str, mask: u32) -> Verdict {
     let alone = pooled(stream, mask, Pool::ALONE);
-    let shared = pooled(
-        stream,
-        mask,
-        Pool {
-            jobs: 4,
-            readers: 4,
-            block: 97,
-            ..Pool::ALONE
-        },
-    );
+    let pool = Pool {
+        jobs: 2,
+        readers: 2,
+        block: 97,
+        ..Pool::ALONE
+    };
+    let shared = pooled(stream, mask, pool);
     assert_eq!(alone, shared, "{mask:#x} {stream}");
     let whole = pooled(stream, mask, Pool::new(1, 0));
     assert!(
