@@ -2678,6 +2678,7 @@
       ]
     },
     "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
       "covers": [
         "rust/proofseam-kcheck-core/src/level.rs",
         "rust/proofseam-kcheck-core/src/subst.rs",

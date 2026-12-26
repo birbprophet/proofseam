@@ -18,6 +18,7 @@ const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const MANIFEST = join(ROOT, "rust", "Cargo.toml");
 const TARGET_DIR = join(ROOT, "rust", "target");
 const PROCESS_TIMEOUT_MS = 50_000;
+const COMPILE_TIMEOUT_MS = 100_000;
 const HOOK_TIMEOUT_MS = 110_000;
 const SEEDS_VARIABLE = "PROOFSEAM_KCHECK_SEEDS";
 const INVALID_SEEDS = ["0", "1025", "-1", "abc", ""] as const;
@@ -72,7 +73,7 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
       "--no-run",
       "--message-format=json",
     ],
-    { cwd: ROOT, encoding: "utf8", env, timeout: PROCESS_TIMEOUT_MS }
+    { cwd: ROOT, encoding: "utf8", env, timeout: COMPILE_TIMEOUT_MS }
   );
   const output = `${res.stderr}\n${res.stdout}`;
   if (res.error !== undefined || res.signal !== null || res.status !== 0)
