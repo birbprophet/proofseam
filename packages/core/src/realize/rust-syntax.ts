@@ -109,10 +109,14 @@ export const prepareRustSyntax = (
       : E.void
   );
 
-const parseRust = (src: string): Tree => {
+const requireParser = (): Parser => {
   if (parser === undefined)
     throw unavailable("unprepared", "run prepareRustSyntax first");
-  const tree = parser.parse(src);
+  return parser;
+};
+
+const parseRust = (src: string): Tree => {
+  const tree = requireParser().parse(src);
   if (!tree) throw new Error("Failed to parse Rust source");
   return tree;
 };
@@ -242,11 +246,10 @@ const evictBundleCache = (): void => {
 const getBundle = (
   src: string
 ): { readonly bundle: RustAstBundle; readonly cached: boolean } => {
-  if (parser === undefined)
-    throw unavailable("unprepared", "run prepareRustSyntax first");
+  const activeParser = requireParser();
   const hit = bundleCache.get(src);
   if (hit !== undefined) {
-    if (hit.parser === parser) {
+    if (hit.parser === activeParser) {
       bundleCache.delete(src);
       bundleCache.set(src, hit);
       return { bundle: hit, cached: true };
@@ -255,7 +258,7 @@ const getBundle = (
   }
   const tree = parseRawIdents(src);
   const bundle: RustAstBundle = {
-    parser,
+    parser: activeParser,
     src,
     tree,
     size: src.length,
@@ -423,12 +426,10 @@ const getMaskSpans = (bundle: RustAstBundle): ReadonlyArray<Span> => {
 
 const getMasked = (bundle: RustAstBundle, keep: boolean): string => {
   if (keep) {
-    if (bundle.maskedKeepQuotes === undefined)
-      bundle.maskedKeepQuotes = blank(bundle.src, getMaskSpans(bundle), true);
+    bundle.maskedKeepQuotes ??= blank(bundle.src, getMaskSpans(bundle), true);
     return bundle.maskedKeepQuotes;
   }
-  if (bundle.maskedPlain === undefined)
-    bundle.maskedPlain = blank(bundle.src, getMaskSpans(bundle), false);
+  bundle.maskedPlain ??= blank(bundle.src, getMaskSpans(bundle), false);
   return bundle.maskedPlain;
 };
 
@@ -482,23 +483,20 @@ const hasCfgTest = (n: Node): boolean => {
   }
   return false;
 };
+const isAttribute = (n: Node): boolean =>
+  n.type === "attribute_item" || n.type === "inner_attribute_item";
 const isNameValue = (n: Node): boolean =>
   A.some(
     n.namedChildren,
     (c) => c.type === "attribute" && c.childForFieldName("value") !== null
   );
-const isItemMacroFast = (n: Node, parentType: string): boolean => {
-  const ty = n.type;
-  if (ty === "attribute_item" || ty === "inner_attribute_item")
-    return !isNameValue(n);
-  if (parentType !== "source_file" && parentType !== "declaration_list")
-    return false;
-  return (
-    ty === "macro_invocation" ||
-    (ty === "expression_statement" &&
-      n.namedChildren[0]?.type === "macro_invocation")
-  );
-};
+const isItemMacro = (n: Node): boolean =>
+  (isAttribute(n) && !isNameValue(n)) ||
+  ((n.parent?.type === "source_file" ||
+    n.parent?.type === "declaration_list") &&
+    (n.type === "macro_invocation" ||
+      (n.type === "expression_statement" &&
+        n.namedChildren[0]?.type === "macro_invocation")));
 
 const cfgSpans = (n: Node, sp: Array<Span>, cont: boolean): boolean => {
   const ty = n.type;
@@ -567,13 +565,17 @@ const lexErr = (n: Node): boolean => {
   return false;
 };
 
-const collectMacroMods = (n: Node, out: Set<string>): void => {
-  const ls = leavesOf(n, []);
-  for (let k = 1; k < ls.length; k += 1)
-    if (ls[k - 1]?.text === "mod") {
-      const leaf = ls[k];
-      if (leaf) out.add(unrawIdent(leaf.text));
-    }
+const collectMacroMods = (n: Node, out: Set<string>): boolean => {
+  if (isItemMacro(n)) {
+    const ls = leavesOf(n, []);
+    for (let k = 1; k < ls.length; k += 1)
+      if (ls[k - 1]?.text === "mod") {
+        const leaf = ls[k];
+        if (leaf) out.add(unrawIdent(leaf.text));
+      }
+    return true;
+  }
+  return false;
 };
 
 const getCoreScan = (bundle: RustAstBundle): CoreAstScan => {
@@ -583,7 +585,7 @@ const getCoreScan = (bundle: RustAstBundle): CoreAstScan => {
   const maskSpans: Array<Span> = [];
   const modules: Array<RustModuleDecl> = [];
   const macroModules = new Set<string>();
-  let sawCfgTest = false;
+  const scanState = { sawCfgTest: false };
   const cursor = bundle.tree.walk();
   const walk = (
     parentType: string,
@@ -611,33 +613,25 @@ const getCoreScan = (bundle: RustAstBundle): CoreAstScan => {
             cfgTest: hasCfgTest(n),
           });
       } else if (ty === "attribute_item") {
-        const needCfg = !inMacro && !sawCfgTest;
+        const needCfg = !inMacro && !scanState.sawCfgTest;
         if (needCfg || checkMacros) {
           const n = cursor.currentNode;
-          if (needCfg && isCfgTest(n)) sawCfgTest = true;
-          if (checkMacros && !isNameValue(n)) {
-            collectMacroMods(n, macroModules);
+          if (needCfg && isCfgTest(n)) scanState.sawCfgTest = true;
+          if (checkMacros && collectMacroMods(n, macroModules))
             nextCheck = false;
-          }
         }
       } else if (ty === "inner_attribute_item") {
-        if (checkMacros) {
-          const n = cursor.currentNode;
-          if (!isNameValue(n)) {
-            collectMacroMods(n, macroModules);
-            nextCheck = false;
-          }
-        }
+        if (checkMacros && collectMacroMods(cursor.currentNode, macroModules))
+          nextCheck = false;
       } else if (
         checkMacros &&
-        (parentType === "source_file" || parentType === "declaration_list") &&
-        (ty === "macro_invocation" || ty === "expression_statement")
+        (ty === "macro_invocation" ||
+          ((parentType === "source_file" ||
+            parentType === "declaration_list") &&
+            ty === "expression_statement"))
       ) {
-        const n = cursor.currentNode;
-        if (isItemMacroFast(n, parentType)) {
-          collectMacroMods(n, macroModules);
+        if (collectMacroMods(cursor.currentNode, macroModules))
           nextCheck = false;
-        }
       }
     }
     if (!cursor.gotoFirstChild()) return;
@@ -650,7 +644,7 @@ const getCoreScan = (bundle: RustAstBundle): CoreAstScan => {
   cursor.delete();
   if (Result.isFailure(outcome)) throw outcome.failure;
   bundle.maskSpans = maskSpans;
-  if (!bundle.hasError && !sawCfgTest && bundle.cfgTest === undefined)
+  if (!bundle.hasError && !scanState.sawCfgTest && bundle.cfgTest === undefined)
     bundle.cfgTest = { ok: true, spans: [] };
   const core: CoreAstScan = { lexError, maskSpans, modules, macroModules };
   bundle.core = core;
@@ -706,30 +700,20 @@ const isForbidUnsafeCodeAttr = (attr: Node): boolean => {
   );
 };
 
-const getRootAttrs = (bundle: RustAstBundle): RustCrateRootAttrs => {
-  if (bundle.rootAttrs !== undefined) return bundle.rootAttrs;
-  const root = bundle.tree.rootNode;
-  if (root.type !== "source_file" || bundle.hasError) {
-    bundle.rootAttrs = EMPTY_CRATE_ROOT_ATTRS;
+const computeRootAttrs = (root: Node): RustCrateRootAttrs => {
+  if (root.type !== "source_file" || root.hasError)
     return EMPTY_CRATE_ROOT_ATTRS;
-  }
   const headerAttributes: Array<string> = [];
   let hasNoStd = false;
   let hasForbidUnsafeCode = false;
   let sawItem = false;
   for (const node of kids(root)) {
     if (node.type === "inner_attribute_item") {
-      if (sawItem) {
-        bundle.rootAttrs = EMPTY_CRATE_ROOT_ATTRS;
-        return EMPTY_CRATE_ROOT_ATTRS;
-      }
+      if (sawItem) return EMPTY_CRATE_ROOT_ATTRS;
       const attr = O.getOrUndefined(
         A.findFirst(kids(node), (c) => c.type === "attribute")
       );
-      if (!attr) {
-        bundle.rootAttrs = EMPTY_CRATE_ROOT_ATTRS;
-        return EMPTY_CRATE_ROOT_ATTRS;
-      }
+      if (!attr) return EMPTY_CRATE_ROOT_ATTRS;
       headerAttributes.push(attr.text);
       if (isNoStdAttr(attr)) hasNoStd = true;
       else if (isForbidUnsafeCodeAttr(attr)) hasForbidUnsafeCode = true;
@@ -737,14 +721,17 @@ const getRootAttrs = (bundle: RustAstBundle): RustCrateRootAttrs => {
       sawItem = true;
     }
   }
-  const attrs: RustCrateRootAttrs = Object.freeze({
+  return Object.freeze({
     parseOk: true,
     hasNoStd,
     hasForbidUnsafeCode,
     headerAttributes: Object.freeze(headerAttributes),
   });
-  bundle.rootAttrs = attrs;
-  return attrs;
+};
+
+const getRootAttrs = (bundle: RustAstBundle): RustCrateRootAttrs => {
+  bundle.rootAttrs ??= computeRootAttrs(bundle.tree.rootNode);
+  return bundle.rootAttrs;
 };
 
 export const inspectCrateRootAttrsAst = (src: string): RustCrateRootAttrs =>
