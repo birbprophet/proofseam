@@ -576,6 +576,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "contract-lock": new Set(["manifest", "baseManifest", "observed", "cwd"]),
   "coverage-drop": new Set(),
   "seam-manifest": new Set(["baseManifest", "cwd"]),
+  "planted-fault": new Set(),
   "zero-magic-constant": new Set(),
 };
 
@@ -606,6 +607,7 @@ type GateMode =
       readonly knownViolations: string | undefined;
     }
   | { readonly gate: "coverage-drop"; readonly input: string | undefined }
+  | { readonly gate: "planted-fault"; readonly input: string | undefined }
   | {
       readonly gate: "seam-manifest";
       readonly input: string | undefined;
@@ -619,6 +621,13 @@ type GateMode =
       readonly source: ContractLockSource;
       readonly cwd: string;
     };
+
+const withSeamManifestInput = (cfg: GateFlags): GateFlags =>
+  O.contains(cfg.name, "seam-manifest") &&
+  O.isNone(cfg.inputArg) &&
+  O.isNone(cfg.inputFlag)
+    ? { ...cfg, inputFlag: cfg.manifest, manifest: O.none() }
+    : cfg;
 
 const parseGateMode = (
   cfg: GateFlags
@@ -698,7 +707,7 @@ const parseGateMode = (
 
 export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
   E.gen(function* () {
-    const mode = yield* parseGateMode(cfg);
+    const mode = yield* parseGateMode(withSeamManifestInput(cfg));
     if (mode.gate === "immutability")
       return yield* executeImmutabilityGate(mode.source);
     if (mode.gate === "contract-lock")
@@ -712,6 +721,10 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
     if (mode.gate === "coverage-drop") {
       const v = C.evaluateCoverageDropJson(raw.success);
       return yield* finishGate(gateRep(name, v.accepted, v));
+    }
+    if (mode.gate === "planted-fault") {
+      const strength = C.evaluateFaultStrengthDiffJson(raw.success);
+      return yield* finishGate(gateRep(name, strength.accepted, strength));
     }
     if (mode.gate === "seam-manifest") {
       const verdict = evaluateSeamManifestOnDisk({

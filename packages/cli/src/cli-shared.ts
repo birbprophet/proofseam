@@ -54,6 +54,7 @@ Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
 verifier.leanRoots in proofseam.json lists the Lake projects to verify (default ["lean"]).
 verifier.antiTheater lists bindings whose anti-theater receipts are minted and validated each run.
 Assay flags apply to every listed project. A verifier block whose lakefile.toml is missing fails.
+witness.mathPaths adds the Zero-Magic-Constant Formula Gate of proofseam analyze to the witness tier.
 realize.check "verify" adds a full crate realization of each crate's request to the static audit.
 --check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
 --check-emitters covers every library root and each local module it imports.
@@ -98,7 +99,8 @@ export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundar
 proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [--base-statements PATH] [--head-statements PATH] [--closure-digest HASH] [--patch-digest HASH] [--json]
 proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
 proofseam gate coverage-drop [INPUT] [--input PATH] [--json]
-proofseam gate seam-manifest [INPUT] [--input PATH] [--base-manifest PATH] [--cwd DIR] [--json]
+proofseam gate seam-manifest [INPUT] [--input PATH | --manifest PATH] [--base-manifest PATH] [--cwd DIR] [--json]
+proofseam gate planted-fault [INPUT] [--input PATH] [--json]
 proofseam gate zero-magic-constant [INPUT] [--input PATH] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
@@ -106,8 +108,12 @@ code that lost its last covering suite or mutation break. The snapshots are trus
 seam-manifest takes a seam manifest, the base-revision manifest or a bootstrap reason, and execution evidence.
 It reads the named sources under DIR, refuses unwired entrypoints, controls, and parity streams, anything the base
 manifest had and the head lost, controls not killed, and Rust/TypeScript vectors that differ or fall below their floor.
+--manifest PATH names that same whole input document, not a bare manifest, and cannot be combined with INPUT.
 --base-manifest PATH refuses an input that anchors to any other manifest or to a bootstrap; use it in CI.
 It runs nothing itself: evidence is trusted as supplied, but only for the exact manifest and sources it names.
+planted-fault takes base and head specs.json manifests and optional signed-off waivers (fault-strength-diff/1), and
+refuses a planted fault that was removed, collapsed, or weakened, a removed suite, and a manifest with no faults.
+It runs no mutant: it compares the manifests as supplied, so run the mutants separately.
 zero-magic-constant runs the fail-closed AST formula gate over declared money/risk math paths (TS/JS and Rust).
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
@@ -193,6 +199,7 @@ export const GateName = S.Literals([
   "contract-lock",
   "coverage-drop",
   "seam-manifest",
+  "planted-fault",
   "zero-magic-constant",
 ]);
 export type GateName = typeof GateName.Type;

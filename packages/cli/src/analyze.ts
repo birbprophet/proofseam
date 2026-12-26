@@ -19,8 +19,8 @@ import {
   type TextEdit,
 } from "./analyze-fixes.ts";
 import * as B from "./boundary-gate.ts";
-import { loadConfig } from "./cli-check.ts";
 import { causeMsg, isDir } from "./cli-shared.ts";
+import { readConfig } from "./config.ts";
 
 export { AnalyzeFix, applyTextEdits, planSourceFixes };
 
@@ -105,6 +105,7 @@ export class AnalyzeCliError extends S.TaggedError<
 >()("AnalyzeCliError", { code: AnalyzeErrorKind, message: S.String }) {}
 export interface AnalyzeOptions {
   readonly cwd: string;
+  readonly config?: string | undefined;
   readonly preview?: boolean | undefined;
   readonly fix?: boolean | undefined;
   readonly dryRun?: boolean | undefined;
@@ -182,7 +183,7 @@ const resolveScope = E.fnUntraced(function* (
     E.mapError((e) => fail("usage", e.message))
   );
   const flagMathPaths = yield* decodeMathPaths(opts.mathPaths);
-  const loaded = yield* loadConfig(root, undefined).pipe(
+  const loaded = yield* readConfig(root, opts.config).pipe(
     E.mapError((e) => fail(e.code === "io" ? "io" : "config", e.message))
   );
   const { include, exclude, mathPaths, governedConfigModules, liveStateCalls } =
@@ -206,6 +207,7 @@ const collectFiles = E.fnUntraced(function* (
   mathPaths: ReadonlyArray<string> | undefined
 ) {
   const pre = T.endsWith(path.sep)(root) ? root : `${root}${path.sep}`;
+  const escapes = (real: string) => real !== root && !T.startsWith(pre)(real);
   const files: Array<{ readonly rel: string; readonly sym: boolean }> = [];
   const mathFiles: Array<{ readonly rel: string; readonly real: string }> = [];
   const anc = new Set([root]);
@@ -217,6 +219,8 @@ const collectFiles = E.fnUntraced(function* (
   const isCandidate = (name: string, next: string) =>
     SRC_RE.test(name) || matchesAnyMath(next);
   const add = (rel: string, abs: string, sym: boolean) => {
+    if (escapes(fs.realpathSync.native(abs)))
+      throw new Error(`Symlinked file escapes root: ${toPosix(rel)}`);
     candidates.push(toPosix(rel));
     if (!C.isInSourceScope({ scope, file: toPosix(rel) })) return;
     const real = fs.realpathSync.native(abs);
@@ -250,7 +254,7 @@ const collectFiles = E.fnUntraced(function* (
         if (st === undefined && isCandidate(ent.name, next)) fs.statSync(full);
         else if (st?.isDirectory()) {
           const tgt = fs.realpathSync.native(full);
-          if (tgt !== root && !T.startsWith(pre)(tgt))
+          if (escapes(tgt))
             throw new Error(
               `Symlinked directory escapes root: ${toPosix(next)}`
             );
@@ -308,6 +312,8 @@ const collectFiles = E.fnUntraced(function* (
     ),
   };
 });
+export const confineSources = (root: string) =>
+  E.asVoid(collectFiles(root, {}, undefined));
 const writeAtomic = (file: string, data: string, keepMode = false) => {
   const tmp = `${file}.tmp.${randomBytes(6).toString("hex")}`;
   return E.gen(function* () {

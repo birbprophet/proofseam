@@ -113,6 +113,38 @@ A seam manifest lists each seam's guarantees, entrypoints, negative controls, an
 - Pin `statementHash` on theorems and `invariantDigest` on invariants. Without a pin, only the name is compared.
 - Test logs report with `proofseam-control ID killed` and `proofseam-parity STREAM N vectors M mismatches`.
 - A renamed or changed item needs a `replacements` entry with a reason. Treat one as a boundary change: stop and ask.
+- `--manifest PATH` is another spelling of `INPUT`: it names the whole request, not a bare manifest.
+
+## `gate planted-fault`
+
+`proofseam gate planted-fault INPUT --json` refuses a `specs.json` change that removes, collapses, or weakens a planted fault, even when every remaining fault is still killed. It compares manifests and runs no mutant.
+
+```json
+{
+  "schemaVersion": "fault-strength-diff/1",
+  "baseSpecs": {
+    "mbt": {
+      "src/pool.mbt.test.ts": {
+        "breaks": [
+          { "file": "src/pool.ts", "find": "n <= cap", "replace": "n < cap" }
+        ]
+      }
+    }
+  },
+  "headSpecs": {
+    "mbt": {
+      "src/pool.mbt.test.ts": {
+        "breaks": [
+          { "file": "src/pool.ts", "find": "n <= cap", "replace": "n < cap" }
+        ]
+      }
+    }
+  }
+}
+```
+
+- Take `baseSpecs` from the merge base, never from the head: `git show "$BASE:specs.json"`.
+- `waivers` admits one exact change each and needs a reason, a named signer, and a matching `faultPinDigest`. Treat a needed waiver as a boundary change: stop and ask.
 
 ## `check` configuration
 
@@ -138,8 +170,80 @@ A seam manifest lists each seam's guarantees, entrypoints, negative controls, an
 
 - `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails, and so does one with a library name or root that is not a plain dotted module name such as `My.Module`.
 - `verifier.antiTheater` lists bindings to mint and validate on every run. Each needs `moduleName`, `target`, `theorem`, `entry`, `seed`, and `artifactPath`, a committed file that `entry seed` must reproduce exactly. `verify MODULE --anti-theater BINDING.json` mints one such binding.
+- `check` accepts only the `witness`, `realize`, and `verifier` blocks and refuses any other key. Gates, contract locks, and trace checks run as their own commands beside it.
+- `witness.mathPaths` also runs the Zero-Magic-Constant gate, as `analyze` does.
 - `realize.check` defaults to `audit`. `verify` runs the audit and then `realize verify` for each crate. `request` is required, and its `crateManifest.crateRoot`, taken relative to `workspace` (default `.`), must be `path`.
 - From an npm install, the first Assay run builds pinned libraries. It needs `git`, network access, and the pinned Lean toolchain.
+
+## Polyglot repository
+
+One `proofseam.json` for a repository with a Lean 4 specification, a `#![no_std]` Rust core built for `wasm32`, and an Effect 4 TypeScript host:
+
+```json
+{
+  "version": 1,
+  "mode": "gate",
+  "witness": {
+    "baseline": "proofseam-baseline.json",
+    "include": ["src/**"],
+    "mathPaths": ["src/math/**"]
+  },
+  "realize": {
+    "check": "verify",
+    "crates": [
+      {
+        "path": "rust/seam",
+        "workspace": "rust",
+        "request": "formal/seam.request.json",
+        "trimWorkspace": true,
+        "allowedCrateTypes": ["cdylib"]
+      }
+    ]
+  },
+  "verifier": { "leanRoots": ["formal/lean"], "checkEmitters": true }
+}
+```
+
+`check` runs the configured tiers, and `formal` when `specs.json` exists. The other gates need inputs from the merge base or from a test run, so give each its own CI step:
+
+```sh
+proofseam check --json
+proofseam gate boundary .proofseam/boundary.json --json
+proofseam gate planted-fault .proofseam/planted-fault.json --json
+proofseam gate coverage-drop .proofseam/coverage.json --json
+proofseam gate seam-manifest .proofseam/seams.json --base-manifest .proofseam/base-seams.json --json
+proofseam lock --check --base-manifest .proofseam/base-lock.json --json
+proofseam trace-diff --seam pool --ref-cmd "node tools/ts-trace.ts" --port-cmd "node tools/wasm-trace.ts" --ref-entry src/pool.ts --port-entry rust/seam/src/lib.rs --out-receipt .proofseam/pool.json
+proofseam trace-audit --manifest formal/trace-seams.json .proofseam/pool.json
+```
+
+Every command exits `0` only on success, so CI needs no wrapper. Test for nonzero, not for `1`: a refusal is `2` everywhere except `trace-diff` and `trace-audit`.
+
+Tests import the seam laws and the closed WASM ABI check from `@proofseam/cli/contract`. The import runs nothing and needs no other Proofseam package:
+
+```ts
+import { readFileSync } from "node:fs";
+
+import {
+  checkWasmAbi,
+  formatWasmAbiFindings,
+  WASM_ABI_SCHEMA_VERSION,
+} from "@proofseam/cli/contract";
+
+const i32 = { _tag: "func", params: ["i32"], results: ["i32"] } as const;
+const verdict = checkWasmAbi({
+  bytes: readFileSync("rust/target/wasm32-unknown-unknown/release/seam.wasm"),
+  abi: {
+    schemaVersion: WASM_ABI_SCHEMA_VERSION,
+    imports: [],
+    exports: [
+      { name: "memory", type: { _tag: "memory" } },
+      { name: "step", type: i32 },
+    ],
+  },
+});
+if (!verdict.accepted) throw new Error(formatWasmAbiFindings(verdict));
+```
 
 ## `verify` against a base
 

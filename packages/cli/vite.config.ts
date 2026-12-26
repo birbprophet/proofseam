@@ -4,7 +4,12 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   pack: {
     dts: true,
-    entry: ["src/index.ts", "src/cli.ts", "src/witness-cli.ts"],
+    entry: [
+      "src/index.ts",
+      "src/cli.ts",
+      "src/contract.ts",
+      "src/witness-cli.ts",
+    ],
     copy: [
       { from: "../core/src/witness/driver.lean", to: "dist" },
       { from: "../../lean/lakefile.toml", to: "dist/assay" },

@@ -13,48 +13,20 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
+import {
+  confineSources,
+  renderAnalyzeReport,
+  runAnalyzeReport,
+} from "./analyze.ts";
 import { describeMint, mintEvidence } from "./anti-theater.ts";
 import * as Sh from "./cli-shared.ts";
+import { readConfig } from "./config.ts";
 import { formalWithProver } from "./formal-runner.ts";
 import { outsideVerdict, scanProfile } from "./profile.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
-export interface LoadedConfig {
-  readonly file: string;
-  readonly config: C.ProofseamConfig;
-}
-export const loadConfig = E.fnUntraced(function* (
-  cwd: string,
-  explicit: string | undefined,
-  rawCwd: string = cwd
-) {
-  const rel =
-    explicit === undefined
-      ? C.PROOFSEAM_CONFIG_FILE
-      : (Sh.insideCwd({ cwd, file: path.resolve(cwd, explicit) }) ??
-        Sh.insideCwd({ cwd: rawCwd, file: path.resolve(rawCwd, explicit) }));
-  if (rel === undefined)
-    return yield* cf(
-      "config",
-      `Config escapes --cwd: ${explicit ?? path.resolve(cwd, C.PROOFSEAM_CONFIG_FILE)}`
-    );
-  const file = path.resolve(cwd, rel);
-  const ok = yield* Sh.regularFile({ cwd, rel });
-  if (!ok && explicit === undefined) return undefined;
-  if (!ok) return yield* cf("config", `Config not found: ${explicit ?? ""}`);
-  const raw = yield* E.try({
-    try: () => fs.readFileSync(file, "utf8"),
-    catch: () => cf("io", `Config unreadable: ${file}`),
-  });
-  const dec = C.decodeProofseamConfig(raw);
-  if (R.isFailure(dec))
-    return yield* cf(
-      "config",
-      `Invalid config ${file}: ${dec.failure.message}`
-    );
-  return { file, config: dec.success } satisfies LoadedConfig;
-});
+export const loadConfig = readConfig;
 const isLibName = (v: unknown): v is string =>
   typeof v === "string" && V.isAuditableModuleName(v);
 const declaredRoots = (
@@ -141,7 +113,7 @@ const runFormal = (cwd: string, hasRoot: boolean) => {
     (c) => out("formal", c === 0, c, A.join(lines, "\n"))
   );
 };
-const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
+const runWitness = (cwd: string, file: string, cfg: C.ProofseamConfig) => {
   const b = cfg.witness?.baseline;
   if (b !== undefined && path.posix.normalize(b) !== BASE)
     return E.succeed(
@@ -154,10 +126,29 @@ const runWitness = (cwd: string, cfg: C.ProofseamConfig) => {
   return runTier(
     "witness",
     1,
-    W.runCli(["analyze", "--cwd", cwd, ...scope]),
-    (v) => {
+    E.all(
+      [
+        E.andThen(
+          confineSources(cwd),
+          W.runCli(["analyze", "--cwd", cwd, ...scope])
+        ),
+        cfg.witness?.mathPaths === undefined
+          ? E.undefined
+          : runAnalyzeReport({ cwd, config: file }),
+      ],
+      { concurrency: 1 }
+    ),
+    ([v, math]) => {
       const [note] =
         v.analysis === undefined ? [] : C.describeSourceScan(v.analysis);
+      if (math !== undefined && math.exitCode !== 0)
+        return out(
+          "witness",
+          false,
+          math.exitCode,
+          renderAnalyzeReport(math.report),
+          math.report
+        );
       return {
         ...out("witness", v.exitCode === 0, v.exitCode, v.output, v.analysis),
         ...(note === undefined ? {} : { note }),
@@ -638,8 +629,8 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
       tiers.push(t);
     });
   if (plan.formal) yield* execTier("formal", runFormal(cwd, rootSpecs));
-  if (plan.witness && cfg !== undefined)
-    yield* execTier("witness", runWitness(cwd, cfg));
+  if (loaded?.config.witness !== undefined)
+    yield* execTier("witness", runWitness(cwd, loaded.file, loaded.config));
   if (loaded?.config.realize !== undefined)
     yield* execTier(
       "realize",
