@@ -147,6 +147,22 @@ const EXTRA_EXPORT_ABI: C.WasmAbiSpec = {
   exports: [{ name: "missing", type: { _tag: "memory" } }],
 };
 
+const shimBase = () => {
+  const runner = process.env["RUNNER_TEMP"];
+  if (
+    runner !== undefined &&
+    runner !== "" &&
+    runner !== "/tmp" &&
+    !Str.startsWith("/tmp/")(runner)
+  )
+    return runner;
+  const sys = os.tmpdir();
+  return (sys === "/tmp" || Str.startsWith("/tmp/")(sys)) &&
+    fs.existsSync("/var/tmp")
+    ? "/var/tmp"
+    : sys;
+};
+
 it.effect(
   "buildWasm enforces dev-profile wasm32 cargo check and propagates CRATE_WASM_CHECK_FAILED",
   () =>
@@ -163,13 +179,17 @@ it.effect(
                 const root = fs.realpathSync(
                   fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-wasmprof-"))
                 );
+                const shimDir = fs.realpathSync(
+                  fs.mkdtempSync(path.join(shimBase(), "proofseam-wasmshim-"))
+                );
                 const ws = path.join(root, "ws");
                 const stage = path.join(root, "stage");
                 const cargoHome = path.join(root, "cargo-home");
                 const logFile = path.join(root, "cargo.log");
-                const cargo = path.join(root, "cargo-shim");
+                const cargo = path.join(shimDir, "cargo-shim");
                 fs.mkdirSync(stage, { recursive: true });
                 fs.mkdirSync(cargoHome, { recursive: true });
+                fs.writeFileSync(logFile, "");
                 for (const [rel, text] of Rec.toEntries(FILES)) {
                   const file = path.join(ws, rel);
                   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -182,7 +202,7 @@ it.effect(
                   `#![no_std]\n#![forbid(unsafe_code)]\n\npub fn pick(a: u32) -> u32 { a }\n${EXTRA_BY_PROFILE[profile]}`
                 );
                 fs.writeFileSync(cargo, SHIM(logFile), { mode: 0o755 });
-                return { root, ws, stage, cargoHome, logFile, cargo };
+                return { root, shimDir, ws, stage, cargoHome, logFile, cargo };
               }),
               ({ ws, stage, cargoHome, logFile, cargo }) =>
                 Effect.gen(function* () {
@@ -258,10 +278,11 @@ it.effect(
                     );
                   }
                 }),
-              ({ root }) =>
-                Effect.sync(() =>
-                  fs.rmSync(root, { recursive: true, force: true })
-                )
+              ({ root, shimDir }) =>
+                Effect.sync(() => {
+                  fs.rmSync(root, { recursive: true, force: true });
+                  fs.rmSync(shimDir, { recursive: true, force: true });
+                })
             ),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
