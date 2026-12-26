@@ -479,3 +479,30 @@ it.live(
     }),
   60_000
 );
+
+it.live(
+  "mounts the staged executable read-only and seals the private root",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          fd: [3, 4, 5] as const,
+          target: ["/lean/bin/lean", "/usr/bin/tool", "/tmp/bin/tool"] as const,
+        },
+        prop: ({ fd, target }) =>
+          Effect.sync(() => {
+            assert.deepStrictEqual(X.stageArgs({ fd, target }), [
+              "--perms",
+              "0555",
+              "--ro-bind-data",
+              String(fd),
+              target,
+              "--remount-ro",
+              "/",
+            ]);
+          }),
+      });
+      assert.strictEqual(verdict.runs, 9);
+    }),
+  60_000
+);

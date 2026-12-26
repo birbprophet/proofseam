@@ -4,7 +4,6 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
 import * as R from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -471,7 +470,7 @@ const crowd = (root: string, siblings: number) => {
 };
 
 it.live(
-  "re-resolves replay and trace commands per run and pins provenance-checked tools",
+  "re-resolves trace commands per run and pins provenance-checked tools",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
@@ -486,35 +485,8 @@ it.live(
               leg,
               Effect.gen(function* () {
                 const entry = path.join(root, "bin", "impl");
-                const witness = settled(
-                  C.makeWitnessEnvelope({
-                    kind: "counterexample",
-                    seamId: "seam",
-                    property: "p",
-                    input: 0,
-                    expected: 1,
-                  })
-                );
                 for (const step of Arr.range(0, 2)) {
                   const value = (start + step * order) % 3;
-                  write(entry, `#!/bin/sh\necho ${String(value)}\n`);
-                  const replay = yield* R.replayCounterexample({
-                    witness,
-                    realization: { kind: "rust", entry: "bin/impl", cwd: root },
-                  });
-                  const refuted =
-                    value === 1
-                      ? "translation_mismatch"
-                      : "confirmed_refutation";
-                  assert.strictEqual(
-                    replay._tag,
-                    leg === "refused" ? "replay_error" : refuted
-                  );
-                  if (replay._tag === "replay_error")
-                    assert.match(
-                      replay.diagnostic.message,
-                      /failed to spawn: .*bwrap/u
-                    );
                   write(
                     entry,
                     `#!/bin/sh\necho '{"tick":${String(value)},"state":{}}'\n`

@@ -12,8 +12,7 @@
     "@milkenjoyer/lint": "catalog:",
     "@proofseam/cli": "workspace:*",
     "@proofseam/core": "workspace:*",
-    "effect": "catalog:",
-    "oxc-parser": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

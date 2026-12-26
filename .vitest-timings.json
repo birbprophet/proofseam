@@ -24,7 +24,6 @@
   "packages/core/src/contract/transcript.mbt.test.ts": 1000,
   "packages/core/src/contract/workflow-pins.mbt.test.ts": 1000,
   "packages/core/src/realize/audit-allowlist.mbt.test.ts": 9100,
-  "packages/core/src/realize/counterexample-replay.mbt.test.ts": 6300,
   "packages/core/src/realize/diff-fuzz.mbt.test.ts": 1000,
   "packages/core/src/realize/proc-staging.mbt.test.ts": 33300,
   "packages/core/src/realize/raw-ident.mbt.test.ts": 1100,
@@ -62,7 +61,6 @@
   "packages/core/src/verifier/independent-kernel.mbt.test.ts": 1500,
   "packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts": 3000,
   "packages/core/src/verifier/independent-kernel-signing.mbt.test.ts": 3800,
-  "packages/ops/src/kcheck-gate.mbt.test.ts": 1100,
   "packages/ops/src/kcheck-realize.mbt.test.ts": 7400,
   "packages/core/src/verifier/lean-options.mbt.test.ts": 10100,
   "packages/core/src/verifier/lean-services.mbt.test.ts": 2900,
@@ -95,9 +93,7 @@
   "packages/core/src/verifier/vacuity-abort.mbt.test.ts": 3700,
   "packages/core/src/verifier/vacuity-exhaustion.mbt.test.ts": 6000,
   "packages/core/src/verifier/vacuity-premise.mbt.test.ts": 4800,
-  "packages/core/src/verifier/zygote-staging.mbt.test.ts": 4400,
   "packages/core/src/witness/nondeterminism.mbt.test.ts": 7000,
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": 30400,
-  "packages/core/src/witness/transcript-binding.mbt.test.ts": 300,
   "packages/core/src/witness/witness-staging.mbt.test.ts": 1700
 }

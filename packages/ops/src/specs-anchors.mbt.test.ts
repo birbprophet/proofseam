@@ -607,6 +607,21 @@ const PIN: Retirement = {
     )
   ),
 };
+const ALL_PIN: Retirement = {
+  suite: "mbt one",
+  from: 0,
+  to: 4,
+  digest: sha256Digest(
+    canonicalJson(
+      Arr.map(RETIREE.one, ({ file, find, replace }) => ({
+        file,
+        find,
+        replace,
+        expectCompileError: false,
+      }))
+    )
+  ),
+};
 const RETIRED = { ...RETIREE, one: [edit(0), edit(3)] };
 interface Retiral {
   readonly base?: Suites;
@@ -696,6 +711,91 @@ const RETIRALS = {
     base: RETIRED,
     after: { ...RETIREE, one: [edit(0)] },
     broken: "mbt one breaks[1]",
+  },
+  "whole suite exact": {
+    after: { two: RETIREE.two },
+    pins: [ALL_PIN],
+  },
+  "whole suite keeps later triple": {
+    base: { ...RETIREE, one: [...RETIREE.one, edit(5)] },
+    after: { ...RETIREE, one: [edit(5)] },
+    pins: [ALL_PIN],
+  },
+  "whole suite with later triple dropped": {
+    base: { ...RETIREE, one: [...RETIREE.one, edit(5)] },
+    after: { two: RETIREE.two },
+    pins: [ALL_PIN],
+    broken: "mbt one",
+  },
+  "whole suite wrong digest": {
+    after: { two: RETIREE.two },
+    pins: [{ suite: "mbt one", from: 0, to: 4, digest: PIN.digest }],
+    broken: "mbt one",
+  },
+  "whole suite drops other suite": {
+    after: {},
+    pins: [ALL_PIN],
+    broken: "mbt two",
+  },
+  "multi-range exact": {
+    after: { ...RETIREE, one: [edit(1), edit(3)] },
+    pins: [
+      {
+        suite: "mbt one",
+        ranges: [
+          { from: 0, to: 1 },
+          { from: 2, to: 3 },
+        ],
+        digest: PIN.digest,
+      },
+    ],
+  },
+  "multi-range drops middle survivor": {
+    after: { ...RETIREE, one: [edit(3)] },
+    pins: [
+      {
+        suite: "mbt one",
+        ranges: [
+          { from: 0, to: 1 },
+          { from: 2, to: 3 },
+        ],
+        digest: PIN.digest,
+      },
+    ],
+    broken: "mbt one breaks[0]",
+  },
+  "multi-range overlapping refused": {
+    after: { ...RETIREE, one: [edit(3)] },
+    pins: [
+      {
+        suite: "mbt one",
+        ranges: [
+          { from: 0, to: 2 },
+          { from: 1, to: 3 },
+        ],
+        digest: PIN.digest,
+      },
+    ],
+    broken: "mbt one breaks[0]",
+  },
+  "multi-range unsorted refused": {
+    after: { ...RETIREE, one: [edit(1), edit(3)] },
+    pins: [
+      {
+        suite: "mbt one",
+        ranges: [
+          { from: 2, to: 3 },
+          { from: 0, to: 1 },
+        ],
+        digest: PIN.digest,
+      },
+    ],
+    broken: "mbt one breaks[0]",
+  },
+  "multi-range empty refused": {
+    after: { ...RETIREE, one: [edit(1), edit(3)] },
+    pins: [{ suite: "mbt one", ranges: [], digest: PIN.digest }],
+    broken: "mbt one breaks[0]",
   },
 } satisfies Readonly<Record<string, Retiral>>;
 
