@@ -1,6 +1,8 @@
+mod arg_probe;
 mod binder_cache;
 
 use alloc::vec::Vec;
+use arg_probe::ArgProbe;
 
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
@@ -31,7 +33,6 @@ const MOST_WASTED: u64 = 1 << 23;
 pub(super) const NATIVE_BUDGET: u64 = 1 << 16;
 const SUM_BUDGET: u64 = 1 << 12;
 const SUM_UNFOLDS: u32 = 4;
-const RETURN_UNFOLDS: u32 = 4;
 
 const NAMELESS: NameId = NameId(u32::MAX);
 
@@ -307,27 +308,15 @@ impl Core<'_> {
         Ok((result, self.look(result)?))
     }
 
+    fn returns_with(&mut self, probe: &mut ArgProbe, at: Val, lk: &Look, to: Val) -> Res<bool> {
+        arg_probe::run(self, probe, at, *lk, to, ALIGN_BUDGET, |c, v, l| {
+            c.rank(l).is_some().then(|| c.unfold(v, l)).transpose()
+        })
+    }
+
+    #[cfg(test)]
     pub(super) fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
-        let reached = self.attempt(ALIGN_BUDGET, |core| {
-            let room = core.ceiling.saturating_sub(core.steps);
-            let (found, used) = core.heap.app_arg_within(at, goal, room);
-            core.spend(used)?;
-            if !found {
-                return Ok(false);
-            }
-            let (mut next, mut look) = (at, *look);
-            for _ in 0..RETURN_UNFOLDS {
-                if core.rank(&look).is_none() {
-                    break;
-                }
-                (next, look) = core.unfold(next, &look)?;
-                if next == goal {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        })?;
-        Ok(reached == Some(true))
+        self.returns_with(&mut ArgProbe::new(), at, look, goal)
     }
 
     const fn compares_first(look: &Look) -> bool {
@@ -365,6 +354,7 @@ impl Core<'_> {
         let mut left = self.look(a)?;
         let mut right = self.look(b)?;
         let mut heavy = (false, false);
+        let mut probes = (ArgProbe::new(), ArgProbe::new());
         loop {
             self.tick()?;
             if let Some(result) = self.offset(a, &left, b, &right)? {
@@ -418,8 +408,8 @@ impl Core<'_> {
                 let (old, other) = (a, b);
                 let lone = first.is_none() || second.is_none();
                 if !lone
-                    && ((first < second && self.returns(a, &left, b)?)
-                        || (second < first && self.returns(b, &right, a)?))
+                    && ((first < second && self.returns_with(&mut probes.0, a, &left, b)?)
+                        || (second < first && self.returns_with(&mut probes.1, b, &right, a)?))
                 {
                     return Ok(Step::Decided(true));
                 }
@@ -826,3 +816,5 @@ impl<'a> EtaEnv<'a> for Core<'a> {
 mod conv_dag_test;
 #[cfg(test)]
 mod conv_eta_test;
+#[cfg(test)]
+mod conv_lazy_delta_test;
