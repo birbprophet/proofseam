@@ -224,6 +224,8 @@ export const consoleLogRoot = (input: {
   return null;
 };
 
+export type ConvertAction = "skip" | "keep-live" | "coerce-state" | "hook";
+
 export const convertAction = (input: {
   readonly st: State;
   readonly vals: ReadonlyArray<Val>;
@@ -232,9 +234,10 @@ export const convertAction = (input: {
   readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
   readonly isRoaming: (v: Val) => boolean;
   readonly charge: (work: number) => void;
-}): "skip" | "keep-live" | "hook" => {
-  const hasHook = A.some(input.vals, (val) =>
-    hasCoercionHook({
+}): ConvertAction => {
+  let coerceState = false;
+  for (const val of input.vals) {
+    const kind = coercionKind({
       st: input.st,
       val,
       shaped: input.shaped,
@@ -242,14 +245,16 @@ export const convertAction = (input: {
       charge: input.charge,
       isRoaming: input.isRoaming,
       mayCoerce: input.mayCoerce,
-    })
-  );
-  if (hasHook) return "hook";
+    });
+    if (kind === "hook") return "hook";
+    if (kind === "coerce-state") coerceState = true;
+  }
+  if (coerceState) return "coerce-state";
   if (!input.mayCoerce && A.every(input.vals, input.isRoaming)) return "skip";
   return "keep-live";
 };
 
-const hasCoercionHook = (input: {
+const coercionKind = (input: {
   readonly st: State;
   readonly val: Val;
   readonly shaped: ReadonlySet<Val>;
@@ -257,10 +262,10 @@ const hasCoercionHook = (input: {
   readonly charge: (work: number) => void;
   readonly isRoaming?: ((v: Val) => boolean) | undefined;
   readonly mayCoerce?: boolean | undefined;
-}): boolean => {
+}): "none" | "coerce-state" | "hook" => {
   const seen = new Set<Val>();
-  const visit = (v: Val, depth: number): boolean => {
-    if (depth > 8 || seen.has(v)) return false;
+  const visit = (v: Val, depth: number): "none" | "coerce-state" | "hook" => {
+    if (depth > 8 || seen.has(v)) return "none";
     seen.add(v);
     input.charge(1);
     if (v.tag === "obj") {
@@ -273,31 +278,38 @@ const hasCoercionHook = (input: {
         cell.fields.has("valueOf") ||
         (v.isArray && cell.fields.has("join"))
       )
-        return true;
-      if (!v.isArray) return false;
+        return "hook";
+      if (!v.isArray) return "none";
+      let out: "none" | "coerce-state" = "none";
       for (const item of cell.fields.values()) {
-        if (visit(item, depth + 1)) return true;
+        const res = visit(item, depth + 1);
+        if (res === "hook") return "hook";
+        if (res === "coerce-state") out = "coerce-state";
       }
-      return false;
+      return out;
     }
     if (v.tag === "fn") {
       const cell = input.st.heap.get(v);
-      return cell === undefined
-        ? input.mayCoerce === true
-        : !cell.complete ||
-            input.shaped.has(v) ||
-            cell.fields.has("toString") ||
-            cell.fields.has("valueOf");
+      if (cell === undefined)
+        return input.mayCoerce === true ? "coerce-state" : "none";
+      return !cell.complete ||
+        input.shaped.has(v) ||
+        cell.fields.has("toString") ||
+        cell.fields.has("valueOf")
+        ? "hook"
+        : "none";
     }
-    if (
+    let out: "none" | "coerce-state" =
       input.mayCoerce === true &&
       (v.tag === "opaque" || input.isRoaming?.(v) === true)
-    )
-      return true;
+        ? "coerce-state"
+        : "none";
     for (const part of input.sourcesOf(v)) {
-      if (visit(part, depth + 1)) return true;
+      const res = visit(part, depth + 1);
+      if (res === "hook") return "hook";
+      if (res === "coerce-state") out = "coerce-state";
     }
-    return false;
+    return out;
   };
   return visit(input.val, 0);
 };
@@ -319,22 +331,108 @@ export const hasAnyCoercionKey = (index: {
 }): boolean =>
   index.hasAccessor(null) || A.some(COERCION_KEYS, (k) => index.mayHold(k));
 
+const usesArguments = (root: AstNode): boolean => {
+  const visit = (node: unknown): boolean => {
+    if (A.isArray(node)) {
+      for (const item of node) if (visit(item)) return true;
+      return false;
+    }
+    if (!X.isNode(node)) return false;
+    if (
+      X.typeOf(node) === "Identifier" &&
+      X.textOf(node, "name") === "arguments"
+    )
+      return true;
+    for (const child of X.childrenOf(node)) if (visit(child)) return true;
+    return false;
+  };
+  return visit(root);
+};
+
+const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
+  const refs = new Set<string>();
+  const skip = new Set<AstNode>();
+  const visit = (node: AstNode): void => {
+    const type = X.typeOf(node);
+    if (type === "MemberExpression" && node["computed"] !== true) {
+      const prop = X.unwrap(node["property"]);
+      if (X.isNode(prop)) skip.add(prop);
+    } else if (
+      (type === "Property" ||
+        type === "PropertyDefinition" ||
+        type === "MethodDefinition") &&
+      node["computed"] !== true
+    ) {
+      const key = X.unwrap(node["key"]);
+      if (X.isNode(key)) skip.add(key);
+    } else if (
+      type === "ImportSpecifier" ||
+      type === "ImportDefaultSpecifier" ||
+      type === "ImportNamespaceSpecifier"
+    ) {
+      const local = X.unwrap(node["local"]);
+      const imp = X.unwrap(node["imported"]);
+      if (X.isNode(local)) skip.add(local);
+      if (X.isNode(imp)) skip.add(imp);
+    } else if (type === "ExportSpecifier") {
+      const exported = X.unwrap(node["exported"]);
+      if (X.isNode(exported)) skip.add(exported);
+    } else if (type === "VariableDeclarator") {
+      const id = X.unwrap(node["id"]);
+      if (X.isNode(id) && X.typeOf(id) === "Identifier") skip.add(id);
+    } else if (
+      type === "FunctionDeclaration" ||
+      type === "FunctionExpression" ||
+      type === "ClassDeclaration" ||
+      type === "ClassExpression"
+    ) {
+      const id = X.unwrap(node["id"]);
+      if (X.isNode(id) && X.typeOf(id) === "Identifier") skip.add(id);
+    } else if (
+      type === "LabeledStatement" ||
+      type === "BreakStatement" ||
+      type === "ContinueStatement"
+    ) {
+      const label = X.unwrap(node["label"]);
+      if (X.isNode(label)) skip.add(label);
+    } else if (type === "Identifier" && !skip.has(node)) {
+      refs.add(X.textOf(node, "name"));
+    }
+    for (const child of X.childrenOf(node)) visit(child);
+  };
+  visit(program);
+  return refs;
+};
+
 export const collectExportedFunctions = (
   program: AstNode
 ): ReadonlySet<AstNode> => {
+  const refs = collectReferencedNames(program);
   const out = new Set<AstNode>();
+  const addIfUnreferenced = (
+    fn: AstNode,
+    names: ReadonlyArray<string>
+  ): void => {
+    if (usesArguments(fn)) return;
+    if (A.some(names, (n) => n !== "" && refs.has(n))) return;
+    out.add(fn);
+  };
   const recordDecl = (decl: unknown): void => {
     if (!X.isNode(decl)) return;
     const type = X.typeOf(decl);
     if (type === "FunctionDeclaration") {
-      out.add(decl);
+      addIfUnreferenced(decl, X.patternNames(decl["id"]));
       return;
     }
     if (type !== "VariableDeclaration") return;
     for (const d of X.nodesOf(decl, "declarations")) {
       if (!X.isNode(d)) continue;
       const init = X.unwrap(d["init"]);
-      if (X.isFunction(init)) out.add(init);
+      if (!X.isFunction(init)) continue;
+      addIfUnreferenced(init, [
+        ...X.patternNames(d["id"]),
+        ...X.patternNames(init["id"]),
+      ]);
     }
   };
   for (const raw of X.nodesOf(program, "body")) {
@@ -343,7 +441,8 @@ export const collectExportedFunctions = (
     if (type === "ExportNamedDeclaration") recordDecl(raw["declaration"]);
     else if (type === "ExportDefaultDeclaration") {
       const decl = X.unwrap(raw["declaration"]);
-      if (X.isFunction(decl)) out.add(decl);
+      if (X.isFunction(decl))
+        addIfUnreferenced(decl, X.patternNames(decl["id"]));
     }
   }
   return out;
@@ -495,15 +594,28 @@ export const isPlainRoam = (input: {
   );
 };
 
+export const isRegexOverridePossible = (input: {
+  readonly strange: boolean;
+  readonly shapedSize: number;
+  readonly mayHold: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  input.strange ||
+  input.shapedSize > 0 ||
+  input.hasAccessor("exec") ||
+  input.hasAccessor("test") ||
+  input.mayHold("exec") ||
+  input.mayHold("test");
+
 export const tryRegexLiteralExec = (input: {
   readonly call: AstNode;
   readonly key: string;
   readonly spread: boolean;
-  readonly mayExecOverride: boolean;
+  readonly mayOverride: boolean;
   readonly onCoerce: () => void;
   readonly result: () => Val;
 }): Val | undefined => {
-  if (input.spread || input.mayExecOverride) return undefined;
+  if (input.spread || input.mayOverride) return undefined;
   const callee = X.unwrap(input.call["callee"]);
   if (!X.isNode(callee) || X.typeOf(callee) !== "MemberExpression")
     return undefined;

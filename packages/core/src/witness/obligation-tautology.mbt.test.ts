@@ -5141,6 +5141,140 @@ fc.assert(
 );`,
     [UNRESOLVED],
   ],
+  [
+    "exported-wrapper-indirect-call-unresolved",
+    `import { it } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+export function run(o: any) {
+  return checkTape({ ...o });
+}
+it.effect("test", () =>
+  run.call(null, { gen: () => 1, prop: () => Effect.void })
+);`,
+    [UNRESOLVED],
+  ],
+  [
+    "exported-wrapper-indirect-apply-unresolved",
+    `import { it } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+export function run(o: any) {
+  return checkTape({ ...o });
+}
+it.effect("test", () =>
+  run.apply(null, [{ gen: () => 1, prop: () => Effect.void }])
+);`,
+    [UNRESOLVED],
+  ],
+  [
+    "exported-wrapper-indirect-bind-unresolved",
+    `import { it } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+export function run(o: any) {
+  return checkTape({ ...o });
+}
+it.effect("test", () =>
+  run.bind(null)({ gen: () => 1, prop: () => Effect.void })
+);`,
+    [UNRESOLVED],
+  ],
+  [
+    "exported-wrapper-indirect-foreach-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+export function run(o: any) {
+  return checkTape({ ...o });
+}
+[{ gen: () => 1, prop: () => Effect.void }].forEach(run);`,
+    [UNRESOLVED],
+  ],
+  [
+    "exported-wrapper-arguments-mutation-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+export function run(o: any) {
+  arguments[0].prop = () => Effect.void;
+  return checkTape({ ...o });
+}`,
+    [UNRESOLVED],
+  ],
+  [
+    "unrelated-join-key-does-not-make-constant-live-plus",
+    `import * as fc from "fast-check";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    const a = { join: 1 };
+    +x;
+    return true;
+  })
+);`,
+    [VACUOUS],
+  ],
+  [
+    "unrelated-join-key-does-not-make-constant-live-string",
+    `import * as fc from "fast-check";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    const a = { join: 1 };
+    String(x);
+    return true;
+  })
+);`,
+    [VACUOUS],
+  ],
+  [
+    "plain-roaming-keeps-unescaped-object-provenance-console",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    const w: any = { a: {} };
+    w[x] = 1;
+    console.log(w);
+    const m = { r: x };
+    console.log(1);
+    assert(m.r === x);
+  })
+);`,
+    [CIRCULAR],
+  ],
+  [
+    "plain-roaming-keeps-unescaped-object-provenance-json",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    const w: any = { a: {} };
+    w[x] = 1;
+    JSON.stringify(w);
+    const m = { r: x };
+    JSON.stringify(1);
+    assert(m.r === x);
+  })
+);`,
+    [CIRCULAR],
+  ],
+  [
+    "regex-test-with-overridden-regexp-exec-valid",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    let y = x;
+    const old = RegExp.prototype.exec;
+    RegExp.prototype.exec = () => {
+      y = 0;
+      return null;
+    };
+    /a/.test("a");
+    RegExp.prototype.exec = old;
+    assert(y === x);
+  })
+);`,
+    [],
+  ],
 ];
 
 it.effect(

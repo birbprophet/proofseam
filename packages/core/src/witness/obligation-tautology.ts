@@ -16,6 +16,7 @@ import {
   hasTapeArgIn,
   isActiveForwardedTape,
   isPlainRoam,
+  isRegexOverridePossible,
   joinEffects,
   runBlock,
   runHoist,
@@ -684,11 +685,8 @@ const evaluateProgram = (
     cell.fields.delete(key);
   };
   const invalidate = (st: State, lost = false) => {
-    if (st.roaming)
-      exposeEverything(
-        st,
-        lost || st.wandered === true || st.coercing === true
-      );
+    if (st.roaming && (lost || st.wandered === true || st.coercing === true))
+      exposeEverything(st, true);
     st.heap.each((v, c) => {
       if (!c.escaped) return;
       exposeIn(st, v, c, lost, false);
@@ -713,10 +711,7 @@ const evaluateProgram = (
       const cell = cellOf(st, v);
       cell.hides ||= laden.has(v);
     });
-    if (isPlainRoam({ effects, st })) {
-      exposeEverything(st, false);
-      return;
-    }
+    if (isPlainRoam({ effects, st })) return;
     if (effects.roams) exposeEverything(st);
   };
   const escape = (st: State, v: Val): void => {
@@ -1131,7 +1126,8 @@ const evaluateProgram = (
     });
     if (action === "skip") return;
     const prev = st.coercing;
-    if (action === "hook" && st.roaming) st.coercing = true;
+    if ((action === "hook" || action === "coerce-state") && st.roaming)
+      st.coercing = true;
     if (active.length > 0) unknownCall(st, active);
     st.coercing = prev;
     if (action !== "hook") live = savedLive;
@@ -2369,7 +2365,12 @@ const evaluateProgram = (
         call,
         key,
         spread,
-        mayExecOverride: index.mayHold(key),
+        mayOverride: isRegexOverridePossible({
+          strange,
+          shapedSize: shaped.size,
+          mayHold: index.mayHold,
+          hasAccessor: index.hasAccessor,
+        }),
         onCoerce: () => convert(st, ...vals),
         result: fresh,
       });
