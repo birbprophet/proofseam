@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::Key;
-use super::super::table::pair;
+use super::super::table::{Memo, pair};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Heap, Scope, Val};
@@ -44,15 +44,13 @@ pub(super) enum Op<'s> {
     Check(TermId, &'s Scope, bool),
     CheckSort(TermId, &'s Scope, bool),
     CheckVal(TermId, &'s Scope, Val, bool),
-    CacheOn,
     Recalled(&'s Key),
     Recall(&'s Key, Val, Val),
-    FitEq(FitKey),
-    FitSet(FitKey),
 }
 
 pub(super) trait Host<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena);
+    fn memo(&mut self, bodies: bool) -> (&mut Memo, bool);
     fn node(&self, term: TermId) -> Node;
     fn op(&mut self, op: Op<'_>) -> Res<(Val, Val)>;
 }
@@ -77,7 +75,7 @@ fn enter_binder<'a>(
 }
 
 fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Key) -> Res<Inner> {
-    if host.op(Op::CacheOn)?.0 == Val::NONE {
+    if !host.memo(false).1 {
         return Ok(Inner::Skip);
     }
     let (heap, _) = host.parts();
@@ -105,9 +103,9 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
     let mut missed = Vec::new();
     while let Node::Lam(ty, body) = host.node(term) {
         if binders > 0 {
-            match probe_memo(host, Event::CheckKnown, |heap| {
+            match probe_memo(host, true, Event::CheckKnown, |heap| {
                 build_body_key(heap, term, &scope)
-            })? {
+            }) {
                 FitProbe::Hit => {
                     hit_tail = true;
                     break;
@@ -131,7 +129,7 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
     } else {
         host.op(Op::Check(term, &scope, false))?.0
     };
-    commit_fits(host, &mut missed)?;
+    commit_fits(host, true, &mut missed);
     Ok(if binders == 1 { fixed } else { Val::NONE })
 }
 
@@ -330,25 +328,27 @@ fn build_body_key(heap: &Heap<'_>, term: TermId, scope: &Scope) -> Option<FitKey
 
 fn probe_memo<'a>(
     host: &mut impl Host<'a>,
+    bodies: bool,
     event: Event,
     make: impl FnOnce(&Heap<'_>) -> Option<FitKey>,
-) -> Res<FitProbe> {
-    let (enabled, can_write) = host.op(Op::CacheOn)?;
-    if enabled == Val::NONE {
-        return Ok(FitProbe::Skip);
+) -> FitProbe {
+    let (memo, enabled) = host.memo(bodies);
+    if !enabled {
+        return FitProbe::Skip;
     }
+    let can_write = memo.size() < FITS_INNER_LIMIT;
     let Some(entry) = make(host.parts().0) else {
-        return Ok(FitProbe::Skip);
+        return FitProbe::Skip;
     };
-    if host.op(Op::FitEq(entry))?.0 != Val::NONE {
+    if host.memo(bodies).0.get(entry.key) == Some(entry.val) {
         hit(event);
-        return Ok(FitProbe::Hit);
+        return FitProbe::Hit;
     }
-    Ok(if can_write == Val::NONE {
-        FitProbe::Skip
-    } else {
+    if can_write {
         FitProbe::Miss(entry)
-    })
+    } else {
+        FitProbe::Skip
+    }
 }
 
 fn probe_fit<'a>(
@@ -357,24 +357,27 @@ fn probe_fit<'a>(
     scope: &Scope,
     goal: TermId,
     frame: &Scope,
-) -> Res<FitProbe> {
-    probe_memo(host, Event::ExpectFits, |heap| {
+) -> FitProbe {
+    probe_memo(host, false, Event::ExpectFits, |heap| {
         build_fit_key(heap, term, scope, goal, frame)
     })
 }
 
-fn commit_fits<'a>(host: &mut impl Host<'a>, missed: &mut Vec<FitKey>) -> Res<()> {
+fn commit_fits<'a>(host: &mut impl Host<'a>, bodies: bool, missed: &mut Vec<FitKey>) {
     if missed.is_empty() {
-        return Ok(());
+        return;
     }
-    if host.op(Op::CacheOn)?.0 == Val::NONE {
+    let (memo, enabled) = host.memo(bodies);
+    if !enabled {
         missed.clear();
-        return Ok(());
+        return;
     }
     for entry in missed.drain(..) {
-        let _ = host.op(Op::FitSet(entry))?;
+        if memo.size() >= FITS_INNER_LIMIT {
+            break;
+        }
+        memo.set(entry.key, entry.val);
     }
-    Ok(())
 }
 
 pub(super) fn check_against<'a>(
@@ -388,7 +391,8 @@ pub(super) fn check_against<'a>(
     let result = check_against_inner(host, term, scope, expected, &mut missed);
     host.parts().0.truncate_vars(start);
     result?;
-    commit_fits(host, &mut missed)
+    commit_fits(host, false, &mut missed);
+    Ok(())
 }
 
 fn check_against_inner<'a>(
@@ -428,7 +432,7 @@ fn check_against_inner<'a>(
             && let Node::Pi(domain, codomain) = host.node(goal)
         {
             if binders > 0 {
-                match probe_fit(host, term, &scope, goal, &frame)? {
+                match probe_fit(host, term, &scope, goal, &frame) {
                     FitProbe::Hit => return Ok(()),
                     FitProbe::Miss(entry) => missed.push(entry),
                     FitProbe::Skip => {}
