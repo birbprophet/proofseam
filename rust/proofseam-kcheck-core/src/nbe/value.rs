@@ -1671,13 +1671,15 @@ impl<'a> Heap<'a> {
         }
         let outer = mask & !bound;
         if outer != 0 {
-            let Some(end) = self.fill_outer(outer.wrapping_shr(scope.count), scope, key, used)
-            else {
+            let Some(end) = self.fill_outer(
+                outer.wrapping_shr(scope.count),
+                scope,
+                key,
+                used,
+                &mut state,
+            ) else {
                 return false;
             };
-            for &value in key.words.get(used..end).unwrap_or_default() {
-                state = step(state, value);
-            }
             used = end;
         }
         key.used = used;
@@ -1686,12 +1688,20 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn fill_outer(&self, wanted: u32, scope: &Scope, key: &mut Key, used: usize) -> Option<usize> {
+    fn fill_outer(
+        &self,
+        wanted: u32,
+        scope: &Scope,
+        key: &mut Key,
+        used: usize,
+        state: &mut u64,
+    ) -> Option<usize> {
         let (mut wanted, mut used) = (wanted, used);
         if scope.chain != 0 {
             while wanted != 0 {
                 let value = self.peek_env(scope, wanted.trailing_zeros());
                 *key.words.get_mut(used)? = value.0;
+                *state = step(*state, value.0);
                 used = used.wrapping_add(1);
                 wanted &= wanted.wrapping_sub(1);
             }
@@ -1710,6 +1720,7 @@ impl<'a> Heap<'a> {
                 *self.pool.get(at)?
             };
             *key.words.get_mut(used)? = value;
+            *state = step(*state, value);
             used = used.wrapping_add(1);
             wanted ^= bit;
         }

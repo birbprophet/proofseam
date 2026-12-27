@@ -577,7 +577,7 @@ const _: () = assert!(core::mem::size_of::<TaggedPairSlot>() == 16);
 
 const MOST_KEPT: usize = 1 << 22;
 const FAR_START: usize = 1 << 10;
-const FAR_MOST_KEPT: usize = 1 << 15;
+const FAR_MOST_KEPT: usize = 1 << 18;
 const SLOTS_MOST_KEPT: usize = 1 << 16;
 const ENTRIES_MOST_KEPT: usize = 1 << 15;
 const OUTLINE_TAG_SHIFT: u32 = 24;
@@ -1094,11 +1094,14 @@ impl Interner {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[repr(C)]
 struct MemoSlot {
     key: u64,
-    value: u64,
+    value: u32,
     stamp: u32,
 }
+
+const _: () = assert!(core::mem::size_of::<MemoSlot>() == 16);
 
 impl MemoSlot {
     const EMPTY: Self = Self {
@@ -1111,6 +1114,7 @@ impl MemoSlot {
 #[derive(Clone, Debug)]
 pub struct Memo {
     slots: Vec<MemoSlot>,
+    high: Vec<u32>,
     len: usize,
     limit: usize,
     stamp: u32,
@@ -1122,6 +1126,7 @@ impl Memo {
     pub const fn new(limit: usize, enabled: bool) -> Self {
         Self {
             slots: Vec::new(),
+            high: Vec::new(),
             len: 0,
             limit,
             stamp: 1,
@@ -1148,7 +1153,8 @@ impl Memo {
                 return None;
             }
             if slot.key == key {
-                return Some(slot.value);
+                let hi = self.high.get(at).copied().unwrap_or(0);
+                return Some(pair(hi, slot.value));
             }
             at = at.wrapping_add(1) & mask;
         }
@@ -1169,7 +1175,16 @@ impl Memo {
         if self.len.wrapping_mul(2) >= self.slots.len() {
             self.grow();
         }
-        if place(&mut self.slots, self.stamp, key, value) {
+        let (hi, lo) = split(value);
+        if hi != 0 && self.high.len() < self.slots.len() {
+            self.high.resize(self.slots.len(), 0);
+        }
+        let high = if self.high.is_empty() {
+            &mut []
+        } else {
+            self.high.as_mut_slice()
+        };
+        if place(&mut self.slots, high, self.stamp, key, lo, hi) {
             self.len = self.len.saturating_add(1);
         }
     }
@@ -1181,9 +1196,20 @@ impl Memo {
         }
         let size = self.slots.len().wrapping_mul(2).max(START);
         let old = core::mem::replace(&mut self.slots, vec![MemoSlot::EMPTY; size]);
-        for slot in old {
+        let old_high = if self.high.is_empty() {
+            Vec::new()
+        } else {
+            core::mem::replace(&mut self.high, vec![0; size])
+        };
+        for (at, slot) in old.into_iter().enumerate() {
             if slot.stamp == self.stamp {
-                place(&mut self.slots, self.stamp, slot.key, slot.value);
+                let hi = old_high.get(at).copied().unwrap_or(0);
+                let high = if self.high.is_empty() {
+                    &mut []
+                } else {
+                    self.high.as_mut_slice()
+                };
+                place(&mut self.slots, high, self.stamp, slot.key, slot.value, hi);
             }
         }
     }
@@ -1197,6 +1223,7 @@ impl Memo {
             self.stamp = next;
         } else {
             self.slots.fill(MemoSlot::EMPTY);
+            self.high.fill(0);
             self.stamp = 1;
         }
     }
@@ -1206,13 +1233,23 @@ impl Memo {
     }
 }
 
-fn place(slots: &mut [MemoSlot], stamp: u32, key: u64, value: u64) -> bool {
+fn place(
+    slots: &mut [MemoSlot],
+    high: &mut [u32],
+    stamp: u32,
+    key: u64,
+    value: u32,
+    hi: u32,
+) -> bool {
     let mask = slots.len().wrapping_sub(1);
     let mut at = index(hash1(key)) & mask;
     while let Some(slot) = slots.get_mut(at) {
         if slot.stamp != stamp || slot.key == key {
             let fresh = slot.stamp != stamp;
             *slot = MemoSlot { key, value, stamp };
+            if let Some(hi_slot) = high.get_mut(at) {
+                *hi_slot = hi;
+            }
             return fresh;
         }
         at = at.wrapping_add(1) & mask;
