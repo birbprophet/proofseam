@@ -543,8 +543,9 @@ export const collectDiagnostics = (
       });
       if (obligations.length > 0) {
         const starts = startsOf();
-        for (const { kind, offset } of obligations)
+        for (const { kind, offset } of obligations) {
           record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
+        }
       }
     }
     appendMagic();
