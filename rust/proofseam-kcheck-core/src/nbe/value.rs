@@ -202,7 +202,7 @@ pub struct Heap<'a> {
     contexts: Vec<Context>,
     known_contexts: PairMap<CTX_MOST_KEPT>,
     cached_chain: Option<(usize, u32, u32)>,
-    pub(super) warm_binder: Option<(TermId, u32, [Val; 256])>,
+    pub(super) warm_binders: (Vec<[u32; 4]>, Vec<u32>),
     pub(super) skips: Vec<(u32, u32)>,
     pub(super) spines: Vec<(TermId, TermId, Vec<TermId>)>,
     max_nodes: usize,
@@ -275,7 +275,7 @@ impl<'a> Heap<'a> {
             contexts: spare.contexts,
             known_contexts: spare.known_contexts,
             cached_chain: None,
-            warm_binder: None,
+            warm_binders: Default::default(),
             skips: Vec::new(),
             spines: Vec::new(),
             max_nodes: index(max_nodes.min(ID_LIMIT)),
@@ -317,7 +317,7 @@ impl<'a> Heap<'a> {
     pub fn clear(&mut self) {
         self.epoch = EPOCHS.fetch_add(1, Relaxed);
         self.terms.clear_scratch();
-        self.warm_binder = None;
+        self.warm_binders = Default::default();
         self.skips.clear();
         self.spines.clear();
         self.slots.clear();
