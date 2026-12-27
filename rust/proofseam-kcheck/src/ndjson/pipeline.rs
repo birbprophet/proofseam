@@ -6,7 +6,7 @@ use std::thread::{Builder, scope};
 
 use proofseam_kcheck_core::nbe::tally::{Event, hit, hit_many};
 
-use super::block::{Block, Decoded, Run, decode_run};
+use super::block::{Block, Decoded, Run};
 use super::error::CheckError;
 use super::store::Store;
 use super::{MAX_LINE_BYTES, StreamState, UNSHARED_BLOCKS, handle_bytes};
@@ -14,7 +14,6 @@ use crate::json::{Decimal, JsonBuffers};
 
 const INITIAL_READ_BUFFER: usize = 1 << 18;
 const MAX_READ_BUFFER: usize = 1 << 21;
-const BATCH_SIZE: usize = 512;
 const EXTRA_BLOCKS: usize = 4;
 
 struct Source<R> {
@@ -78,65 +77,23 @@ impl<R: Read> Source<R> {
     }
 }
 
+fn starts_run(bytes: &[u8]) -> bool {
+    matches!(bytes.get(2), Some(b'a' | b'f' | b'i')) && bytes.get(3) != Some(&b'n')
+}
+
 struct Feeder<'a, S> {
     state: &'a mut StreamState<S>,
     spill: Vec<u8>,
-    batch: Box<[[u32; 2]; BATCH_SIZE]>,
     line_no: usize,
 }
 
 impl<'a, S: Store> Feeder<'a, S> {
-    fn new(state: &'a mut StreamState<S>) -> Self {
+    const fn new(state: &'a mut StreamState<S>) -> Self {
         Self {
             state,
             spill: Vec::new(),
-            batch: Box::new([[0_u32; 2]; BATCH_SIZE]),
             line_no: 1,
         }
-    }
-
-    fn feed_batch<'b>(&mut self, mut rest: &'b [u8]) -> Result<&'b [u8], CheckError> {
-        if self.state.format_version.is_none() {
-            return Ok(rest);
-        }
-        while matches!(rest.get(2), Some(b'a' | b'f' | b'i')) && rest.get(3) != Some(&b'n') {
-            let most = usize::try_from(self.state.free_ids)
-                .unwrap_or(0)
-                .min(self.state.store.room())
-                .min(BATCH_SIZE);
-            let Some(out) = self.batch.get_mut(..most).filter(|_| most > 0) else {
-                break;
-            };
-            let first = self.state.store.export_len();
-            let mut next_expected = self.state.next_expr;
-            let (consumed, count) = decode_run(
-                rest,
-                first,
-                self.state.name_ids.len(),
-                &mut next_expected,
-                out,
-            );
-            if count == 0 {
-                break;
-            }
-            let Some(nodes) = out.get(..count) else {
-                break;
-            };
-            let mut records = Decoded {
-                nodes: nodes.iter(),
-            };
-            let pushed = self.state.append(&mut records, count, self.line_no)?;
-            if pushed == count {
-                self.state.next_expr = next_expected;
-            } else {
-                self.state.next_expr = Decimal::new(self.state.store.export_len());
-                break;
-            }
-            self.line_no = self.line_no.saturating_add(count);
-            hit_many(Event::ReadRun, count);
-            rest = rest.get(consumed..).unwrap_or_default();
-        }
-        Ok(rest)
     }
 
     fn feed_inner<'b>(
@@ -151,9 +108,16 @@ impl<'a, S: Store> Feeder<'a, S> {
                 return Ok(buf.len());
             }
             if self.spill.is_empty() {
-                rest = self.feed_batch(rest)?;
-                if rest.is_empty() {
-                    return Ok(buf.len());
+                if starts_run(rest) {
+                    let (next, count) = self.state.read_run(rest, self.line_no)?;
+                    if count != 0 {
+                        hit_many(Event::ReadRun, count);
+                        self.line_no = self.line_no.saturating_add(count);
+                        rest = next;
+                        if rest.is_empty() {
+                            return Ok(buf.len());
+                        }
+                    }
                 }
                 let mut direct = false;
                 while let Some(next) = self.state.read_record(rest) {
@@ -161,8 +125,7 @@ impl<'a, S: Store> Feeder<'a, S> {
                     rest = next;
                     self.line_no = self.line_no.saturating_add(1);
                     direct = true;
-                    if matches!(rest.get(2), Some(b'a' | b'f' | b'i')) && rest.get(3) != Some(&b'n')
-                    {
+                    if starts_run(rest) {
                         break;
                     }
                 }

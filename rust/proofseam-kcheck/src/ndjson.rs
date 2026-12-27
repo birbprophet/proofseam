@@ -50,14 +50,12 @@ const MOST_READERS: usize = 16;
 const UNSHARED_BLOCKS: usize = 2;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 
-#[cfg(test)]
 struct Lines<'a> {
     rest: &'a [u8],
     next: Decimal,
     names: usize,
 }
 
-#[cfg(test)]
 impl Lines<'_> {
     #[inline]
     fn pass(&mut self, len: usize, at: usize) -> Option<()> {
@@ -67,7 +65,6 @@ impl Lines<'_> {
     }
 }
 
-#[cfg(test)]
 impl Records for Lines<'_> {
     #[inline]
     fn application(&mut self, at: usize) -> Option<(u32, u32)> {
@@ -600,7 +597,6 @@ impl<S: Store> StreamState<S> {
         Some(())
     }
 
-    #[cfg(test)]
     fn read_run<'a>(
         &mut self,
         bytes: &'a [u8],
