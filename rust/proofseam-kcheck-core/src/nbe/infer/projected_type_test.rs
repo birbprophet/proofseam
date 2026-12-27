@@ -142,6 +142,32 @@ fn format_val(core: &Core<'_>, val: Val, out: &mut String) {
             format_val(core, ty, out);
             out.push(')');
         }
+        Cell::Pi { term, .. } | Cell::Lam { term, .. } => {
+            let tag = if matches!(core.heap.cell(val), Cell::Pi { .. }) {
+                "Pi"
+            } else {
+                "Lam"
+            };
+            let _ = write!(out, "({tag} {}", term.0);
+            if let Ok(scope) = core.heap.opened(val) {
+                let info = core.heap.terms.get(term);
+                let range = core.heap.terms.range(term, info);
+                let _ = write!(out, " r={} [", scope.root());
+                for idx in 0..range {
+                    if idx > 0 {
+                        out.push(',');
+                    }
+                    let captured = core.heap.peek(&scope, idx);
+                    if captured == Val::NONE {
+                        out.push('_');
+                    } else {
+                        format_val(core, captured, out);
+                    }
+                }
+                out.push(']');
+            }
+            out.push(')');
+        }
         other => {
             let _ = write!(out, "{other:?}");
         }
@@ -1252,4 +1278,372 @@ fn shared_dependent_app_dag_preserves_memoization() -> Made<()> {
         "shared dependent app DAG took {steps} steps (expected <= 752)"
     );
     Ok(())
+}
+
+fn assert_sample_matrix(
+    script: &Script,
+    name: &str,
+    field_count: usize,
+    names: &[String],
+    deep_limits: crate::limits::Limits,
+) -> Made<()> {
+    let mut sample_queries = Vec::new();
+    let mut rng = Random::new(0x0691_425b);
+    let sample_fields: Vec<u32> = [
+        0_usize,
+        1,
+        16,
+        128,
+        129,
+        256,
+        field_count.wrapping_shr(1),
+        field_count.saturating_sub(1),
+    ]
+    .into_iter()
+    .filter(|&i| i < field_count)
+    .filter_map(|i| u32::try_from(i).ok())
+    .collect();
+    for &idx in &sample_fields {
+        for _ in 0..4 {
+            let s = rng.below(names.len());
+            if let Some(sn) = names.get(s) {
+                sample_queries.push((sn.as_str(), idx));
+            }
+        }
+    }
+    let full = Setup {
+        limits: deep_limits,
+        ..Setup::PLAIN
+    };
+    let none = Setup {
+        limits: deep_limits,
+        switches: Switches::NONE,
+        ..Setup::PLAIN
+    };
+    let mut fast_sample = open_and_run(script, full)?;
+    let mut ref_sample = open_and_run(script, full)?;
+    let mut none_sample = open_and_run(script, none)?;
+    let f_s = run_sequence(
+        &mut fast_sample,
+        name,
+        &sample_queries,
+        true,
+        deep_limits.max_steps,
+        deep_limits.max_nodes,
+    )?;
+    let r_s = run_sequence(
+        &mut ref_sample,
+        name,
+        &sample_queries,
+        false,
+        deep_limits.max_steps,
+        deep_limits.max_nodes,
+    )?;
+    let n_s = run_sequence(
+        &mut none_sample,
+        name,
+        &sample_queries,
+        true,
+        deep_limits.max_steps,
+        deep_limits.max_nodes,
+    )?;
+    for (k, (((f, ..), (r, ..)), (n, ..))) in f_s.iter().zip(r_s.iter()).zip(n_s.iter()).enumerate()
+    {
+        assert_eq!(f, r, "{name} sample {k} mismatch vs ref");
+        assert_eq!(f, n, "{name} sample {k} mismatch vs Switches::NONE");
+    }
+    Ok(())
+}
+
+fn check_subjects_and_fields_parity(
+    name: &str,
+    field_count: usize,
+    subject_count: usize,
+    pi_domains: bool,
+    with_param: bool,
+    deep_limits: crate::limits::Limits,
+) -> Made<u64> {
+    let field_tys: Vec<String> = (0..field_count)
+        .map(|i| {
+            if i == 0 {
+                String::from("A")
+            } else if pi_domains {
+                if with_param && i.wrapping_rem(7) == 0 {
+                    String::from("(-> X ((@ UBox 1) (P f0)))")
+                } else if with_param && i.wrapping_rem(5) == 0 {
+                    String::from("(-> X (P f0))")
+                } else {
+                    String::from("(-> A (P f0))")
+                }
+            } else {
+                String::from("(P f0)")
+            }
+        })
+        .collect();
+    let param_binders: Vec<(String, String)> = if with_param {
+        vec![(String::from("X"), String::from("Type"))]
+    } else {
+        Vec::new()
+    };
+    let script = struct_script_ex(&StructSpec {
+        name,
+        universe_params: "",
+        param_binders: &param_binders,
+        field_tys: &field_tys,
+        target: "Type",
+        large_elim: true,
+        subject_args: if with_param { "A" } else { "" },
+        v320: false,
+        subject_count,
+    })?;
+    let names: Vec<String> = (0..subject_count).map(|i| format!("s{i}")).collect();
+    let mut queries = Vec::new();
+    for i in 0..field_count {
+        let idx = u32::try_from(i).map_err(|_| "idx")?;
+        for sn in &names {
+            queries.push((sn.as_str(), idx));
+        }
+    }
+    let mut fast = open_and_run(
+        &script,
+        Setup {
+            limits: deep_limits,
+            ..Setup::PLAIN
+        },
+    )?;
+    let fast_out = run_sequence(
+        &mut fast,
+        name,
+        &queries,
+        true,
+        deep_limits.max_steps,
+        deep_limits.max_nodes,
+    )?;
+    let fast_steps: u64 = fast_out.iter().map(|(_, s, _, _, _)| *s).sum();
+    for (k, (res, _, _, _, _)) in fast_out.iter().enumerate() {
+        assert!(res.is_ok(), "{name} query {k} failed: {res:?}");
+    }
+    assert_sample_matrix(&script, name, field_count, &names, deep_limits)?;
+    Ok(fast_steps)
+}
+
+#[test]
+fn wide_subject_sets_large_telescopes_and_pi_domains_scale_without_thrashing() -> Made<()> {
+    let deep_limits = crate::limits::Limits {
+        max_depth: 1 << 14,
+        max_steps: 200_000_000,
+        max_nodes: 2_000_000,
+    };
+    for (name, n, k, pi, param) in [
+        ("Thrash33", 200, 33, false, false),
+        ("Thrash64", 160, 64, false, false),
+        ("Wide1600", 1600, 32, false, false),
+        ("PiDom", 220, 33, true, false),
+        ("PiParam", 220, 12, true, true),
+    ] {
+        let steps = check_subjects_and_fields_parity(name, n, k, pi, param, deep_limits)?;
+        let expected_linear_cap =
+            u64::try_from(n.saturating_mul(k).saturating_mul(24)).unwrap_or(u64::MAX);
+        assert!(
+            steps < expected_linear_cap,
+            "{name} (N={n}, K={k}, pi={pi}) took {steps} steps (cap {expected_linear_cap})"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pi_domain_backward_hit_and_prop_strict_negative_control() -> Made<()> {
+    let deep_limits = crate::limits::Limits {
+        max_depth: 1 << 14,
+        max_steps: 20_000_000,
+        max_nodes: 500_000,
+    };
+    let mut bad_tys: Vec<String> = (0..180_usize)
+        .map(|i| {
+            if i == 0 {
+                String::from("HP")
+            } else if i == 10 {
+                String::from("A")
+            } else if i == 150 {
+                String::from("(-> HP (QP f10))")
+            } else {
+                String::from("(-> HP (HQ f0))")
+            }
+        })
+        .collect();
+    if let Some(slot) = bad_tys.get_mut(179) {
+        *slot = String::from("(-> HP (HQ f0))");
+    }
+    let bad_script = struct_script_ex(&StructSpec {
+        name: "PiBadProp",
+        universe_params: "",
+        param_binders: &[],
+        field_tys: &bad_tys,
+        target: "Prop",
+        large_elim: false,
+        subject_args: "",
+        v320: false,
+        subject_count: 2,
+    })?;
+    let mut good_tys: Vec<String> = (0..180_usize)
+        .map(|i| {
+            if i == 0 {
+                String::from("HP")
+            } else {
+                String::from("(-> HP (HQ f0))")
+            }
+        })
+        .collect();
+    if let Some(slot) = good_tys.get_mut(10) {
+        *slot = String::from("HP");
+    }
+    let good_script = struct_script_ex(&StructSpec {
+        name: "PiGoodProp",
+        universe_params: "",
+        param_binders: &[],
+        field_tys: &good_tys,
+        target: "Prop",
+        large_elim: true,
+        subject_args: "",
+        v320: false,
+        subject_count: 2,
+    })?;
+    let queries = [
+        ("s0", 179),
+        ("s0", 150),
+        ("s0", 10),
+        ("s0", 140),
+        ("s1", 0),
+        ("s1", 179),
+        ("s1", 160),
+    ];
+    for setup in [
+        Setup {
+            limits: deep_limits,
+            ..Setup::PLAIN
+        },
+        Setup {
+            limits: deep_limits,
+            switches: Switches::NONE,
+            ..Setup::PLAIN
+        },
+    ] {
+        let _ = assert_seq_parity(&bad_script, "PiBadProp", &queries, setup)?;
+        let _ = assert_seq_parity(&good_script, "PiGoodProp", &queries, setup)?;
+    }
+    Ok(())
+}
+
+fn probe_proj_held(
+    core: &mut Core<'_>,
+    struct_name: &str,
+    subj_name: &str,
+    idx: u32,
+) -> Result<(), String> {
+    let (Ok((name, _)), Ok((_, subj))) = (
+        lookup_const(core, struct_name),
+        lookup_const(core, subj_name),
+    ) else {
+        return Err(format!("lookup {subj_name} failed"));
+    };
+    let Ok(ty) = core.infer(subj) else {
+        return Err(format!("infer {subj_name} failed"));
+    };
+    let res = core.projected_type(name, idx, subj, ty);
+    if res.is_err() {
+        return Err(format!("proj {subj_name}.{idx} failed: {res:?}"));
+    }
+    assert!(core.caches.proj.held() > 0);
+    Ok(())
+}
+
+fn check_reset_isolation(script: &Script, deep_limits: crate::limits::Limits) -> Made<()> {
+    let mut session = open_and_run(script, Setup::PLAIN)?;
+    let mut check_err: Option<String> = None;
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            core.reset();
+            core.steps = 0;
+            core.ceiling = deep_limits.max_steps;
+            core.limits = deep_limits;
+            if let Err(err) = probe_proj_held(core, "PolyPi", "s0", 150) {
+                check_err = Some(err);
+                return;
+            }
+            core.reset();
+            assert_eq!(core.caches.proj.held(), 0);
+            if let Err(err) = probe_proj_held(core, "PolyPi", "s1", 150) {
+                check_err = Some(err);
+                return;
+            }
+            core.caches.begin_pending();
+            assert_eq!(core.caches.proj.held(), 0);
+            core.caches.end_pending();
+            assert_eq!(core.caches.proj.held(), 0);
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    check_err.map_or(Ok(()), Err)
+}
+
+#[test]
+fn proj_cache_reset_isolation_and_poly_param_root_guard() -> Made<()> {
+    let mut text = String::from(
+        "(axiom A () Type)\n\
+         (axiom Pu (u) (-> (S (s u)) (S (s u))))\n\
+         (data PolyPi (u) 1 0 0 - (! (X (S (s u))) (S (s u)))\n\
+           ((PolyPi.mk 160 (! (X (S (s u))) ",
+    );
+    let mut mk_args = String::new();
+    let mut mk_binders = String::new();
+    for i in 0..160_usize {
+        if i == 0 {
+            let _ = write!(mk_binders, "(f0 X) ");
+        } else if i & 1 == 0 {
+            let _ = write!(mk_binders, "(f{i} (-> X ((@ Pu u) X))) ");
+        } else {
+            let _ = write!(mk_binders, "(f{i} (-> A X)) ");
+        }
+        let _ = write!(mk_args, " f{i}");
+    }
+    let _ = writeln!(
+        text,
+        "{mk_binders}((@ PolyPi u) X))))\n\
+         ((PolyPi.rec (v u) n 1 1 ((X (S (s u))) (m (-> ((@ PolyPi u) X) (S v)))\n\
+           (i (! {mk_binders}(m ((@ PolyPi.mk u) X{mk_args})))))\n\
+           (! (t ((@ PolyPi u) X)) (m t))\n\
+           ((PolyPi.mk 160 (\\ {mk_binders}(i{mk_args})))))))\n\
+         (axiom s0 () ((@ PolyPi 0) A))\n\
+         (axiom s1 () ((@ PolyPi 1) (S 1)))"
+    );
+    let script = Script::parse(&text)?;
+    let deep_limits = crate::limits::Limits {
+        max_depth: 1 << 14,
+        max_steps: 20_000_000,
+        max_nodes: 500_000,
+    };
+    let queries = [
+        ("s0", 0),
+        ("s0", 130),
+        ("s0", 145),
+        ("s0", 159),
+        ("s1", 130),
+        ("s1", 145),
+        ("s1", 159),
+        ("s0", 158),
+    ];
+    for switches in [Switches::ALL, Switches::NONE] {
+        let _ = assert_seq_parity(
+            &script,
+            "PolyPi",
+            &queries,
+            Setup {
+                limits: deep_limits,
+                switches,
+                ..Setup::PLAIN
+            },
+        )?;
+    }
+    check_reset_isolation(&script, deep_limits)
 }
