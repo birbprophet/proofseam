@@ -6,12 +6,24 @@ import * as Str from "effect/String";
 import { type parseJsSync, parseSourceSync } from "./js-parse.ts";
 import {
   applyEffectApi,
+  applyImport,
   canTriggerObligation,
+  collectExportedFunctions,
   consoleLogRoot,
+  convertAction,
   evalYieldValue,
-  hasCoercionHook,
+  hasAnyCoercionKey,
+  hasCallableCoercionHook,
   hasTapeArgIn,
+  isActiveForwardedTape,
+  isPlainRoam,
+  isRegexOverridePossible,
+  joinEffects,
+  runBlock,
+  runHoist,
+  runSwitch,
   spreadChoiceObject,
+  tryRegexLiteralExec,
 } from "./obligation-helpers.ts";
 import * as X from "./obligation-syntax.ts";
 import {
@@ -166,6 +178,8 @@ const adopt = (st: State, from: State): void => {
   st.heap = from.heap;
   st.dead = from.dead;
   st.roaming = from.roaming;
+  st.wandered = from.wandered;
+  st.coercing = from.coercing;
 };
 const isComputed = (key: string | null): boolean =>
   key !== null && Str.startsWith("@")(key);
@@ -240,6 +254,11 @@ const evaluateProgram = (
   const { fresh, lit } = values;
   const undef = lit(undefined);
   const index = X.indexMutations(program);
+  const exportedFns = collectExportedFunctions(program);
+  const mayCoerce = hasAnyCoercionKey(index);
+  const mayHook = hasCallableCoercionHook(index);
+  const forwardedParams = new Map<Val, AstNode>();
+  let activeExportedFn: AstNode | null = null;
   const findings = new Map<AstNode, ObligationFinding>();
   const unresolved = new Map<AstNode, ObligationFinding>();
   const globals = new Map<string, Val>();
@@ -258,6 +277,7 @@ const evaluateProgram = (
   const stack: Array<AstNode> = [];
   let touched = new V.Marks();
   let roamed = false;
+  let wandered = false;
   let active = 0;
   let quiet = 0;
   let inlined = 0;
@@ -296,14 +316,16 @@ const evaluateProgram = (
     touched.add(v, lost);
   };
   const scoped = <T>(run: () => T): readonly [T, Effects] => {
-    const [outer, wandered] = [touched, roamed];
+    const [outer, outerRoam, outerWander] = [touched, roamed, wandered];
     touched = new V.Marks();
     roamed = false;
+    wandered = false;
     const out = run();
-    const mine: Effects = { cells: touched, roams: roamed };
+    const mine: Effects = { cells: touched, roams: roamed, wandered };
     touched = outer;
     touched.addAll(mine.cells);
-    roamed ||= wandered;
+    roamed ||= outerRoam;
+    wandered ||= outerWander;
     return [out, mine];
   };
   const quietly = <T>(run: () => T): T => {
@@ -568,6 +590,8 @@ const evaluateProgram = (
   };
   const wander = (st: State, key: string | null) => {
     roamed = true;
+    wandered = true;
+    st.wandered = true;
     st.heap.markLost(touched);
     st.heap.each((v, seen) => {
       if (!V.holds(seen) && (seen.roams || !isLocal(v))) return;
@@ -577,13 +601,14 @@ const evaluateProgram = (
       cell.roams ||= isLocal(v);
     });
   };
-  const exposeEverything = (st: State) => {
+  const exposeEverything = (st: State, lost = true) => {
     roamed = true;
     st.roaming = true;
-    st.heap.markLost(touched);
-    st.heap.each((v, cell) => exposeIn(st, v, cell, true, isLocal(v)));
+    if (lost) st.heap.markLost(touched);
+    st.heap.each((v, cell) => exposeIn(st, v, cell, lost, isLocal(v)));
   };
   const write = (st: State, base: Val, key: string | null, v: Val): void => {
+    if (forwardedParams.size > 0) forwardedParams.delete(base);
     if (base.tag === "choice") {
       escape(st, v);
       for (const o of base.options) {
@@ -662,7 +687,8 @@ const evaluateProgram = (
     cell.fields.delete(key);
   };
   const invalidate = (st: State, lost = false) => {
-    if (st.roaming) exposeEverything(st);
+    if (st.roaming && (lost || st.wandered === true || st.coercing === true))
+      exposeEverything(st, true);
     st.heap.each((v, c) => {
       if (!c.escaped) return;
       exposeIn(st, v, c, lost, false);
@@ -687,9 +713,11 @@ const evaluateProgram = (
       const cell = cellOf(st, v);
       cell.hides ||= laden.has(v);
     });
+    if (isPlainRoam({ effects, st })) return;
     if (effects.roams) exposeEverything(st);
   };
   const escape = (st: State, v: Val): void => {
+    if (forwardedParams.size > 0) forwardedParams.delete(v);
     if (v.tag === "fn") {
       applyEffects(st, runDeferred(st, v));
       return;
@@ -744,6 +772,7 @@ const evaluateProgram = (
       heap: a.heap.fork(),
       dead: false,
       roaming: a.roaming || b.roaming,
+      wandered: a.wandered === true || b.wandered === true,
     };
     const phi = (x: Val, y: Val): Val => {
       if (values.isSame(x, y)) return x;
@@ -1088,19 +1117,23 @@ const evaluateProgram = (
   const convert = (st: State, ...vals: ReadonlyArray<Val>) => {
     const active = A.filter(vals, (v) => !isInertValue(st, v));
     const savedLive = live;
+    const action = convertAction({
+      st,
+      vals: active,
+      shaped,
+      mayCoerce,
+      mayHook,
+      sourcesOf: values.sourcesOf,
+      isRoaming: values.isRoaming,
+      charge,
+    });
+    if (action === "skip") return;
+    const prev = st.coercing;
+    if ((action === "hook" || action === "coerce-state") && st.roaming)
+      st.coercing = true;
     if (active.length > 0) unknownCall(st, active);
-    if (
-      !A.some(active, (val) =>
-        hasCoercionHook({
-          st,
-          val,
-          shaped,
-          sourcesOf: values.sourcesOf,
-          charge,
-        })
-      )
-    )
-      live = savedLive;
+    st.coercing = prev;
+    if (action !== "hook") live = savedLive;
   };
   const memberKey = (st: State, env: Env, member: AstNode): string => {
     const known = X.staticKey(member);
@@ -1152,14 +1185,16 @@ const evaluateProgram = (
           args === null ? fresh() : arrayOf(st, args.slice(i)),
           "declare"
         );
-      else
-        bindPattern(
-          st,
-          env,
-          p,
-          args === null ? fresh() : (args[i] ?? undef),
-          "declare"
-        );
+      else {
+        const argVal = args === null ? fresh() : (args[i] ?? undef);
+        if (
+          args === null &&
+          activeExportedFn === node &&
+          X.typeOf(X.unwrap(p)) === "Identifier"
+        )
+          forwardedParams.set(argVal, node);
+        bindPattern(st, env, p, argVal, "declare");
+      }
     }
     const { body } = node;
     if (X.typeOf(body) === "BlockStatement") {
@@ -1341,7 +1376,10 @@ const evaluateProgram = (
         : { cells: marksOf(st), roams: true };
     const [, mine] = scoped(() =>
       isolated(() => {
+        const savedFn = activeExportedFn;
+        activeExportedFn = exportedFns.has(fn.node) ? fn.node : null;
         const exits = runFunction(deferredState(st, fn.node), fn, null, false);
+        activeExportedFn = savedFn;
         stack.push(fn.node);
         for (const e of exits) escape(e.state, e.value);
         stack.pop();
@@ -1976,6 +2014,18 @@ const evaluateProgram = (
     call: AstNode,
     items: ReadonlyArray<Item>
   ): void => {
+    if (
+      isActiveForwardedTape({
+        isTape: TAPES.has(path),
+        itemCount: items.length,
+        arg: items[0]?.node,
+        activeExportedFn,
+        topFn: stack.at(-1),
+        forwardedParams,
+        outcomes,
+      })
+    )
+      return;
     const stated = X.EXPLORERS.has(path) && literalChecks(call);
     for (const variant of variantsOf(items)) {
       if (A.some(variant, (item) => item.open)) record("unresolved", call);
@@ -2313,6 +2363,24 @@ const evaluateProgram = (
     const named = spread ? undefined : applyNamed(st, key, base, call, vals);
     if (named !== undefined) return named;
     within(() => runWrapper(st, call, items));
+    if (key === "exec" || key === "test") {
+      const regexOut = tryRegexLiteralExec({
+        call,
+        key,
+        spread,
+        mayOverride: isRegexOverridePossible({
+          strange,
+          shapedSize: shaped.size,
+          mayWriteMember: index.mayWriteMember,
+          mayAccessProto: index.mayAccessProto,
+          mayHold: index.mayHold,
+          hasAccessor: index.hasAccessor,
+        }),
+        onCoerce: () => convert(st, ...vals),
+        result: fresh,
+      });
+      if (regexOut !== undefined) return regexOut;
+    }
     if (target.tag === "choice" && A.some(target.options, mayObligate))
       within(() => record("unresolved", call));
     const logRoot = consoleLogRoot({ call, key });
@@ -2689,11 +2757,6 @@ const evaluateProgram = (
     });
     return covered;
   };
-  const joinEffects = (a: Effects, b: Effects): Effects => {
-    const cells = new V.Marks(a.cells);
-    cells.addAll(b.cells);
-    return { cells, roams: a.roams || b.roams };
-  };
   const checkpoint = () => {
     const [found, unsure] = [new Map(findings), new Map(unresolved)];
     const counts = [live, flagged] as const;
@@ -2768,7 +2831,7 @@ const evaluateProgram = (
       const [, next] = scoped(() => once(cloneState(st)));
       if (round === MAX_ROUNDS || covers(st, mine, next)) break;
       undo();
-      mine = joinEffects(mine, next);
+      mine = joinEffects({ a: mine, b: next });
     }
     const endless =
       !isEach &&
@@ -2842,78 +2905,54 @@ const evaluateProgram = (
   };
   const execSwitch = (st: State, env: Env, n: AstNode): void => {
     evaluate(st, env, n["discriminant"]);
-    const scope = makeScope(env.scope, n);
-    const inner: Env = { scope, frame: env.frame };
-    const cases = A.filter(X.nodesOf(n, "cases"), X.isNode);
-    const statements = A.flatMap(cases, (c) => X.nodesOf(c, "consequent"));
-    hoist(st, inner, statements);
-    const entry = cloneState(st);
-    let through: State = { ...cloneState(st), dead: true };
-    let open = !A.some(cases, (c) => !X.isNode(c["test"]));
-    const [, mine] = scoped(() => {
-      for (const c of cases) {
-        const from = cloneState(entry);
-        if (X.isNode(c["test"])) evaluate(from, inner, c["test"]);
-        const [start] = joinStates(from, through);
-        through = cloneState(start);
-        for (const s of X.nodesOf(c, "consequent"))
-          if (!through.dead) exec(through, inner, s);
-        open ||= X.breaksOut(c);
-      }
+    const inner: Env = { scope: makeScope(env.scope, n), frame: env.frame };
+    runSwitch({
+      st,
+      node: n,
+      evaluate: (s, expr) => evaluate(s, inner, expr),
+      hoist: (statements) => hoist(st, inner, statements),
+      cloneState,
+      scoped,
+      joinStates,
+      exec: (s, stmt) => exec(s, inner, stmt),
+      havoc,
     });
-    havoc(st, n, mine);
-    st.dead = !open && through.dead;
   };
   const hoist = (
     st: State,
     env: Env,
     statements: ReadonlyArray<unknown>
-  ): void => {
-    for (const name of X.declaredNames(statements)) {
-      const b = declare(env.scope, name);
-      st.vars.delete(b);
-    }
-    for (const raw of statements) {
-      const s =
-        X.isNode(raw) && X.isNode(raw["declaration"])
-          ? raw["declaration"]
-          : raw;
-      if (!X.isNode(s) || X.typeOf(s) !== "FunctionDeclaration") continue;
-      for (const name of X.patternNames(s["id"]))
-        st.vars.set(declare(env.scope, name), closure(env, s));
-    }
-  };
+  ): void =>
+    runHoist({
+      st,
+      statements,
+      declareName: (name) => st.vars.delete(declare(env.scope, name)),
+      declareFn: (name, s) =>
+        st.vars.set(declare(env.scope, name), closure(env, s)),
+    });
   const block = (
     st: State,
     env: Env,
     statements: ReadonlyArray<unknown>
-  ): void => {
-    hoist(st, env, statements);
-    for (const s of statements) {
-      if (st.dead) {
-        if (X.typeOf(s) !== "FunctionDeclaration") deadBranch(s);
-        continue;
-      }
-      exec(st, env, s);
-    }
-  };
-  const execImport = (st: State, env: Env, n: AstNode): void => {
-    const from = X.textOf(n["source"], "value");
-    for (const s of X.nodesOf(n, "specifiers")) {
-      if (!X.isNode(s)) continue;
-      const type = X.typeOf(s);
-      let name = X.textOf(s["imported"], "name");
-      if (type === "ImportNamespaceSpecifier") name = "*";
-      else if (type === "ImportDefaultSpecifier") name = "default";
-      else if (name === "") name = X.textOf(s["imported"], "value");
-      const path = importedApi(from, name);
-      for (const local of X.patternNames(s["local"]))
+  ): void =>
+    runBlock({
+      st,
+      statements,
+      hoist: () => hoist(st, env, statements),
+      deadBranch,
+      exec: (s) => exec(st, env, s),
+    });
+  const execImport = (st: State, env: Env, n: AstNode): void =>
+    applyImport({
+      st,
+      node: n,
+      resolveApi: importedApi,
+      bindApi: (local, path) =>
         st.vars.set(
           declare(env.scope, local),
           path === null ? fresh() : values.api(path)
-        );
-    }
-  };
+        ),
+    });
   const exec = (st: State, env: Env, raw: unknown): void => {
     if (!X.isNode(raw)) return;
     const n = raw;
