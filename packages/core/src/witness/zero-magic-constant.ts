@@ -675,16 +675,14 @@ const analyzeTsSource = (input: {
 }): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const { file, source, language, policy } = input;
   const starts = lineStarts(source);
-  let parsed: JsParseResult;
-  if (input.parsed === undefined)
-    parsed = parseSourceSync({ filename: file, source });
-  else if (language === "javascript")
-    parsed = resolveJsxFallback({
-      filename: file,
-      source,
-      parsed: input.parsed,
-    });
-  else parsed = input.parsed;
+  const parsed =
+    input.parsed === undefined
+      ? parseSourceSync({ filename: file, source })
+      : resolveJsxFallback({
+          filename: file,
+          source,
+          parsed: input.parsed,
+        });
   const attempt = { parsed };
   if (attempt.parsed.errors.length > 0) {
     const first = attempt.parsed.errors[0];

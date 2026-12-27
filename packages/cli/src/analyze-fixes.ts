@@ -209,7 +209,7 @@ export const planSourceFixes = (input: {
   readonly parsed?: ReturnType<typeof parseJsSync> | undefined;
 }): ReadonlyArray<TextEdit> => {
   if (!JS_RE.test(input.filename)) return [];
-  const p = input.parsed ?? parseJsSync(input);
+  const p = parseJsSync(input);
   if (p.errors.length > 0) return [];
   const cands: Array<TextEdit> = [];
   Sh.walkAst({

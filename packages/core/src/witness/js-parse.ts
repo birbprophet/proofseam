@@ -148,15 +148,30 @@ const buildModule = (
   return { dynamicImports, staticImports, staticExports };
 };
 
+interface ParseOrigin {
+  readonly filename: string;
+  readonly source: string;
+  readonly modeKey: number;
+  readonly jsxFallback: boolean;
+}
+
+const PARSE_ORIGINS = new WeakMap<JsParseResult, ParseOrigin>();
 const OPTIONS_CACHE = new Map<number, ParserOptions>();
+const modeKeyFor = (filename: string): number => {
+  const lower = Str.toLowerCase(filename);
+  const isTs = /\.[cm]?tsx?$/u.test(lower);
+  const isJsx = Str.endsWith(".jsx")(lower) || Str.endsWith(".tsx")(lower);
+  const isDts = /\.d\.[cm]?ts$/u.test(lower);
+  const isCjs = Str.endsWith(".cjs")(lower) || Str.endsWith(".cts")(lower);
+  return (isTs ? 1 : 0) | (isJsx ? 2 : 0) | (isDts ? 4 : 0) | (isCjs ? 8 : 0);
+};
 const optionsFor = (filename: string): ParserOptions => {
   const lower = Str.toLowerCase(filename);
   const isTs = /\.[cm]?tsx?$/u.test(lower);
   const isJsx = Str.endsWith(".jsx")(lower) || Str.endsWith(".tsx")(lower);
   const isDts = /\.d\.[cm]?ts$/u.test(lower);
   const isCjs = Str.endsWith(".cjs")(lower) || Str.endsWith(".cts")(lower);
-  const mask =
-    (isTs ? 1 : 0) | (isJsx ? 2 : 0) | (isDts ? 4 : 0) | (isCjs ? 8 : 0);
+  const mask = modeKeyFor(filename);
   const cached = OPTIONS_CACHE.get(mask);
   if (cached !== undefined) return cached;
   const plugins: Array<ParserPlugin> = ["estree", "decorators-legacy"];
@@ -197,30 +212,77 @@ const makeParseResult = (
   };
 };
 
-const parseJsInternal = (input: {
-  readonly filename: string;
-  readonly source: string;
-}): JsParseResult => {
+const parseJsInternal = (
+  input: {
+    readonly filename: string;
+    readonly source: string;
+  },
+  originFilename = input.filename,
+  jsxFallback = false
+): JsParseResult => {
+  let result: JsParseResult;
   try {
     const parsed = parse(input.source, optionsFor(input.filename));
-    return makeParseResult(
+    result = makeParseResult(
       A.map(parsed.errors, toParseError),
       parsed.program,
       input.source
     );
   } catch (e) {
-    return {
+    result = {
       errors: [toParseError(e)],
       module: EMPTY_MODULE,
       program: EMPTY_PROGRAM,
     };
   }
+  PARSE_ORIGINS.set(result, {
+    filename: originFilename,
+    source: input.source,
+    modeKey: modeKeyFor(originFilename),
+    jsxFallback,
+  });
+  return result;
+};
+
+const matchesOrigin = (input: {
+  readonly filename: string;
+  readonly source: string;
+  readonly parsed: JsParseResult;
+  readonly allowJsxFallback: boolean;
+}): ParseOrigin | undefined => {
+  const origin = PARSE_ORIGINS.get(input.parsed);
+  if (
+    origin === undefined ||
+    origin.filename !== input.filename ||
+    origin.source !== input.source ||
+    origin.modeKey !== modeKeyFor(input.filename)
+  )
+    return undefined;
+  if (
+    origin.jsxFallback &&
+    (!input.allowJsxFallback || !/\.js$/iu.test(input.filename))
+  )
+    return undefined;
+  return origin;
 };
 
 export const parseJsSync = (input: {
   readonly filename: string;
   readonly source: string;
-}): JsParseResult => parseJsInternal(input);
+  readonly parsed?: JsParseResult | undefined;
+}): JsParseResult => {
+  if (
+    input.parsed !== undefined &&
+    matchesOrigin({
+      filename: input.filename,
+      source: input.source,
+      parsed: input.parsed,
+      allowJsxFallback: false,
+    }) !== undefined
+  )
+    return input.parsed;
+  return parseJsInternal(input);
+};
 
 const JSX_FALLBACK_CACHE = new WeakMap<
   JsParseResult,
@@ -236,10 +298,14 @@ const parseJsxOrFallback = (
   source: string,
   parsed: JsParseResult
 ): JsParseResult => {
-  const asJsx = parseJsInternal({
-    filename: `${filename}x`,
-    source,
-  });
+  const asJsx = parseJsInternal(
+    {
+      filename: `${filename}x`,
+      source,
+    },
+    filename,
+    true
+  );
   return asJsx.errors.length === 0 ? asJsx : parsed;
 };
 
@@ -249,7 +315,19 @@ export const resolveJsxFallback = (input: {
   readonly parsed: JsParseResult;
 }): JsParseResult => {
   const { filename, source, parsed } = input;
-  if (parsed.errors.length === 0 || !/\.js$/iu.test(filename)) return parsed;
+  const origin = matchesOrigin({
+    filename,
+    source,
+    parsed,
+    allowJsxFallback: true,
+  });
+  if (origin === undefined) return parseSourceSync({ filename, source });
+  if (
+    parsed.errors.length === 0 ||
+    origin.jsxFallback ||
+    !/\.js$/iu.test(filename)
+  )
+    return parsed;
   const cached = JSX_FALLBACK_CACHE.get(parsed);
   if (
     cached !== undefined &&
