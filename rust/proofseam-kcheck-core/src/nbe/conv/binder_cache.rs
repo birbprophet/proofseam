@@ -2,10 +2,11 @@ use super::super::fail::{Fail, Res};
 use super::super::recall::Fixed;
 use super::super::table::{Memo, pair, split};
 use super::super::tally::{Event, hit};
-use super::super::term::{Node, Term, TermId, Terms};
+use super::super::term::{Node, Term, TermId};
 use super::super::value::{Heap, Scope, Val, pair_key as key};
 
 const LARGE: u32 = 8;
+const MAX_CAPTURE_RANGE: u32 = 256;
 
 pub(super) trait Host<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &Fixed, &Memo, &Memo, bool);
@@ -20,7 +21,7 @@ enum Step {
 }
 
 struct Ctx<'a> {
-    terms: &'a Terms<'a>,
+    heap: &'a Heap<'a>,
     fixed: &'a Fixed,
     rooted: &'a Memo,
     conv: &'a Memo,
@@ -36,21 +37,47 @@ fn closed_val(ctx: &Ctx<'_>, term: TermId, info: &Term, root: u32) -> Option<Val
     val.some()
 }
 
-fn probe(ctx: &Ctx<'_>, left: (TermId, u32), right: (TermId, u32)) -> Option<bool> {
+impl Heap<'_> {
+    fn same_captures(&self, term: TermId, info: &Term, scope: &Scope, frame: &Scope) -> bool {
+        let same = |idx| {
+            let value = self.peek(scope, idx);
+            value != Val::NONE && value == self.peek(frame, idx)
+        };
+        let mut mask = info.mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros();
+            mask &= mask.wrapping_sub(1);
+            if mask == 0 && info.uses_far() {
+                let range = self.terms.range(term, info);
+                return range <= MAX_CAPTURE_RANGE && (idx..range).all(same);
+            }
+            if !same(idx) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn probe(ctx: &Ctx<'_>, left: (TermId, &Scope), right: (TermId, &Scope)) -> Option<bool> {
     if !ctx.cache_conv {
         return None;
     }
-    let (li, ri) = (ctx.terms.get(left.0), ctx.terms.get(right.0));
+    let (li, ri) = (ctx.heap.terms.get(left.0), ctx.heap.terms.get(right.0));
+    let large = li.size() > LARGE && ri.size() > LARGE;
+    if large
+        && left.0 == right.0
+        && (li.params() == 0 || left.1.root() == right.1.root())
+        && ctx.heap.same_captures(left.0, li, left.1, right.1)
+    {
+        return Some(true);
+    }
     if !li.closed() || !ri.closed() {
         return None;
     }
-    let large = li.size() > LARGE && ri.size() > LARGE;
-    if large && left.0 == right.0 && (li.params() == 0 || left.1 == right.1) {
-        return Some(true);
-    }
     let (lv, rv) = (
-        closed_val(ctx, left.0, li, left.1)?,
-        closed_val(ctx, right.0, ri, right.1)?,
+        closed_val(ctx, left.0, li, left.1.root())?,
+        closed_val(ctx, right.0, ri, right.1.root())?,
     );
     if large && lv == rv {
         return Some(true);
@@ -91,13 +118,13 @@ pub(super) fn run<'a>(
                 let hit_val = {
                     let (heap, fixed, rooted, conv, on) = host.parts();
                     let ctx = Ctx {
-                        terms: &heap.terms,
+                        heap,
                         fixed,
                         rooted,
                         conv,
                         cache_conv: on,
                     };
-                    probe(&ctx, (left, scope.root()), (right, frame.root()))
+                    probe(&ctx, (left, &scope), (right, &frame))
                 };
                 if let Some(eq) = hit_val {
                     return Ok(Step::Decided(eq));

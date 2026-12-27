@@ -4,12 +4,13 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use super::super::Checker;
-use super::super::fail::{Code, Fail};
+use super::super::fail::{Code, Fail, Res};
+use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
 use super::super::state::{Core, Switches};
 use super::super::tables::Tables;
 use super::super::term::{Node, TermId};
-use super::super::value::{Cell, Val, pair_key};
+use super::super::value::{Cell, Scope, Val, pair_key};
 use crate::env::{Declaration, DeclarationHeader, ReducibilityHint, Safety};
 use crate::expr::{ExportNode, ExprId};
 use crate::level::{Level, LevelId};
@@ -524,7 +525,7 @@ fn check_nonzero_root_controls() -> Made<()> {
          (axiom f1 () (@ P 1))\n\
          (axiom f2 () (@ P 2))\n",
     )?;
-    for (mismatch, expect) in [(true, false), (false, true)] {
+    for (mismatch, open) in [(true, true), (false, true), (true, false), (false, false)] {
         let mut session = open_session(&poly, setup_with(Switches::ALL, BIG_LIMITS))?;
         let got = inside_ok(&mut session, |core| {
             core.reset();
@@ -562,7 +563,19 @@ fn check_nonzero_root_controls() -> Made<()> {
             let u_term = const_term_level(core, "U", u_lvl)?;
             let a = const_term(core, "A")?;
             let tail = build_pi_spine(core, a, u_term, 16)?;
-            let &body = tail.last().ok_or("tail")?;
+            let mut body = *tail.last().ok_or("tail")?;
+            if open {
+                let bound = core.make(Node::BVar(0)).map_err(|err| format!("{err:?}"))?;
+                let shared = core
+                    .make(Node::Pi(bound, body))
+                    .map_err(|err| format!("{err:?}"))?;
+                let ty = core
+                    .make(Node::Sort(zero))
+                    .map_err(|err| format!("{err:?}"))?;
+                body = core
+                    .make(Node::Pi(ty, shared))
+                    .map_err(|err| format!("{err:?}"))?;
+            }
             let s1 = core.heap.scope(r1).map_err(|err| format!("{err:?}"))?;
             let s2 = core.heap.scope(r2).map_err(|err| format!("{err:?}"))?;
             let lv = core.eval(body, &s1).map_err(|err| format!("{err:?}"))?;
@@ -572,7 +585,10 @@ fn check_nonzero_root_controls() -> Made<()> {
             assert_eq!(core.heap.vars_len(), before);
             Ok(res)
         })?;
-        assert_eq!(got, expect, "nonzero root mismatch={mismatch}");
+        assert_eq!(
+            got, !mismatch,
+            "nonzero root mismatch={mismatch} open={open}"
+        );
     }
     Ok(())
 }
@@ -991,4 +1007,194 @@ fn caches_conv_eviction_guard_preserves_sentinels_and_random_parity() -> Made<()
         );
     }
     check_tight_tower_budgets(&script)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Capture {
+    Equal,
+    Different,
+    Missing,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OpenDag {
+    depth: u32,
+    index: u32,
+    lam: bool,
+    count: u32,
+}
+
+impl OpenDag {
+    fn run(self, switches: Switches, limits: Limits, capture: Capture) -> Res<(bool, u64)> {
+        let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+        let library = Library::new(Vec::new());
+        let mut core = Core::new(&tables, &library, limits, switches, true, None);
+        let binder = if self.lam { Node::Lam } else { Node::Pi };
+        let zero = core.levels.zero();
+        let prop = core.make(Node::Sort(zero))?;
+        let dom = core.eval(prop, &Scope::empty())?;
+        let mut tail = core.make(Node::BVar(self.depth.saturating_add(self.index)))?;
+        for _ in 0..self.depth {
+            tail = core.make(binder(prop, tail))?;
+        }
+        let left = core.make(binder(prop, tail))?;
+        let right = if capture == Capture::Different {
+            left
+        } else {
+            let var = core.make(Node::BVar(0))?;
+            core.make(binder(var, tail))?
+        };
+        let mut level = zero;
+        for _ in 0..self.count {
+            level = core.levels.succ(level).ok_or(Fail::Nodes)?;
+            let value = if capture == Capture::Missing {
+                Val::NONE
+            } else {
+                core.sort(level)?
+            };
+            let mut close = |term, val| {
+                let mut scope = core.heap.bind(&Scope::empty(), val)?;
+                for _ in 1..self.index {
+                    core.heap.extend(&mut scope, dom)?;
+                }
+                core.eval(term, &scope)
+            };
+            let a = close(left, value)?;
+            let b = close(
+                right,
+                if capture == Capture::Different {
+                    dom
+                } else {
+                    value
+                },
+            )?;
+            assert_ne!(a, b);
+            if switches == Switches::ALL && core.heap.terms.get(tail).uses_bound() {
+                core.heap.local(0, dom)?;
+            }
+            let before = (core.heap.vars_len(), core.heap.size(), core.steps);
+            let result = core.conv(a, b);
+            assert_eq!(core.heap.vars_len(), before.0);
+            if !result? {
+                return Ok((false, core.steps));
+            }
+            if switches == Switches::ALL && self.depth >= 4 && self.index < 256 {
+                assert_eq!(core.steps.saturating_sub(before.2), 3, "{self:?}");
+                assert_eq!(core.heap.size(), before.1);
+            }
+        }
+        Ok((true, core.steps))
+    }
+}
+
+#[test]
+fn shared_open_binders_scale_with_occurrences_and_respect_limits() -> Res<()> {
+    for lam in [false, true] {
+        for index in [2, 30, 31, 63, 64, 129] {
+            for depth in [32_u32, 96] {
+                let dag = OpenDag {
+                    depth,
+                    index,
+                    lam,
+                    count: depth,
+                };
+                let (ok, fast) = dag.run(Switches::ALL, BIG_LIMITS, Capture::Equal)?;
+                let (slow_ok, slow) = dag.run(Switches::NONE, BIG_LIMITS, Capture::Equal)?;
+                let n = u64::from(depth);
+                assert!(ok && slow_ok);
+                assert_eq!(fast, 1_u64.saturating_add(n.saturating_mul(5)));
+                assert_eq!(
+                    slow,
+                    1_u64.saturating_add(n.saturating_mul(n.saturating_mul(3).saturating_add(6)))
+                );
+                assert!(
+                    dag.run(without(4), BIG_LIMITS, Capture::Equal)?.1 > fast.saturating_mul(5)
+                );
+            }
+        }
+    }
+    for depth in 1..=3 {
+        let tiny = OpenDag {
+            depth,
+            index: 2,
+            lam: false,
+            count: 1,
+        };
+        assert_eq!(
+            tiny.run(Switches::ALL, BIG_LIMITS, Capture::Equal),
+            tiny.run(without(4), BIG_LIMITS, Capture::Equal)
+        );
+    }
+    let dag = OpenDag {
+        depth: 40,
+        index: 64,
+        lam: false,
+        count: 3,
+    };
+    for switches in [Switches::NONE, Switches::ALL] {
+        let (ok, max_steps) = dag.run(switches, BIG_LIMITS, Capture::Equal)?;
+        assert!(ok);
+        let tight = Limits {
+            max_steps,
+            max_nodes: 391,
+            max_depth: 1,
+        };
+        assert_eq!(
+            dag.run(switches, tight, Capture::Equal),
+            Ok((true, max_steps))
+        );
+        for (limits, error) in [
+            (
+                Limits {
+                    max_steps: max_steps.saturating_sub(1),
+                    ..tight
+                },
+                Code::STEPS,
+            ),
+            (
+                Limits {
+                    max_nodes: tight.max_nodes.saturating_sub(1),
+                    ..tight
+                },
+                Fail::Nodes.into(),
+            ),
+            (
+                Limits {
+                    max_depth: 0,
+                    ..tight
+                },
+                Code::DEPTH,
+            ),
+        ] {
+            assert_eq!(dag.run(switches, limits, Capture::Equal), Err(error));
+        }
+        assert!(dag.run(Switches::ALL, tight, Capture::Equal)?.0);
+    }
+    Ok(())
+}
+
+#[test]
+fn open_binder_dags_differentiate_live_missing_and_tampered_captures() -> Res<()> {
+    let mut rng = Random::new(0x0359_F26B);
+    for index in [2, 30, 31, 63, 64, 130, 256].into_iter().chain(
+        (0..32).map(|_| 2_u32.saturating_add(u32::try_from(rng.below(160)).unwrap_or_default())),
+    ) {
+        for lam in [false, true] {
+            let dag = OpenDag {
+                depth: index.wrapping_rem(47).saturating_add(4),
+                index,
+                lam,
+                count: 1,
+            };
+            for switches in [Switches::ALL, Switches::NONE] {
+                assert!(dag.run(switches, BIG_LIMITS, Capture::Equal)?.0);
+                assert!(!dag.run(switches, BIG_LIMITS, Capture::Different)?.0);
+                assert_eq!(
+                    dag.run(switches, BIG_LIMITS, Capture::Missing),
+                    Err(Fail::Loose.into())
+                );
+            }
+        }
+    }
+    Ok(())
 }
