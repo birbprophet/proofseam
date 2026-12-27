@@ -1,10 +1,16 @@
 use alloc::vec::Vec;
 
 use super::super::fail::Res;
-use super::super::state::Core;
-use super::super::value::{Cell, Val};
+use super::super::value::{Cell, Heap, Val};
 
 const RETURN_UNFOLDS: u32 = 4;
+
+pub(super) trait Host {
+    fn parts(&self) -> (&Heap<'_>, u64);
+    fn spend(&mut self, cost: u64) -> Res<()>;
+    fn attempt(&mut self, budget: u64, f: impl FnOnce(&mut Self) -> Res<bool>)
+    -> Res<Option<bool>>;
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum State {
@@ -59,22 +65,25 @@ impl ArgProbe {
     }
 }
 
-fn scan_fresh(
-    core: &mut Core<'_>,
+fn scan_fresh<H: Host>(
+    core: &mut H,
     probe: &mut ArgProbe,
     at: Val,
     goal: Val,
     budget: u64,
-    unfold: impl FnOnce(&mut Core<'_>) -> Res<bool>,
+    unfold: impl FnOnce(&mut H) -> Res<bool>,
 ) -> Res<bool> {
-    if !matches!(core.heap.cell(at), Cell::App { .. } | Cell::AppStep { .. }) {
-        core.tick()?;
+    if !matches!(
+        core.parts().0.cell(at),
+        Cell::App { .. } | Cell::AppStep { .. }
+    ) {
+        core.spend(1)?;
         probe.state = State::Empty;
         return Ok(false);
     }
     let reached = core.attempt(budget, |inner| {
-        let room = inner.ceiling.saturating_sub(inner.steps);
-        let (found, used) = inner.heap.app_arg_within(at, goal, room);
+        let (heap, room) = inner.parts();
+        let (found, used) = heap.app_arg_within(at, goal, room);
         inner.spend(used)?;
         if !found {
             return Ok(false);
@@ -88,13 +97,13 @@ fn scan_fresh(
     Ok(false)
 }
 
-fn scan_and_index(
-    core: &mut Core<'_>,
+fn scan_and_index<H: Host>(
+    core: &mut H,
     probe: &mut ArgProbe,
     at: Val,
     goal: Val,
     budget: u64,
-    unfold: impl FnOnce(&mut Core<'_>) -> Res<bool>,
+    unfold: impl FnOnce(&mut H) -> Res<bool>,
 ) -> Res<bool> {
     let mut complete = false;
     let mut hit = false;
@@ -102,7 +111,7 @@ fn scan_and_index(
     let mut entries = core::mem::take(&mut probe.entries);
     entries.clear();
     let reached = core.attempt(budget, |inner| {
-        let room = inner.ceiling.saturating_sub(inner.steps);
+        let room = inner.parts().1;
         let (mut cur, mut past, mut used) = (at, 0_usize, 0_u64);
         loop {
             used = used.saturating_add(1);
@@ -112,7 +121,7 @@ fn scan_and_index(
                 inner.spend(used)?;
                 return Ok(false);
             }
-            match inner.heap.step_app_cursor(&mut cur, &mut past) {
+            match inner.parts().0.step_app_cursor(&mut cur, &mut past) {
                 None => {
                     complete = true;
                     scan_cost = used;
@@ -146,16 +155,16 @@ fn scan_and_index(
     Ok(false)
 }
 
-pub(super) fn run<L: Copy>(
-    core: &mut Core<'_>,
+pub(super) fn run<H: Host, L: Copy>(
+    core: &mut H,
     probe: &mut ArgProbe,
     at: Val,
     look: L,
     goal: Val,
     budget: u64,
-    mut step: impl FnMut(&mut Core<'_>, Val, &L) -> Res<Option<(Val, L)>>,
+    mut step: impl FnMut(&mut H, Val, &L) -> Res<Option<(Val, L)>>,
 ) -> Res<bool> {
-    let unfold = |inner: &mut Core<'_>| {
+    let unfold = |inner: &mut H| {
         let (mut next, mut cur) = (at, look);
         for _ in 0..RETURN_UNFOLDS {
             let Some(after) = step(inner, next, &cur)? else {
@@ -173,23 +182,23 @@ pub(super) fn run<L: Copy>(
         State::Fresh => scan_fresh(core, probe, at, goal, budget, unfold),
         State::MissedOnce => scan_and_index(core, probe, at, goal, budget, unfold),
         State::Empty => {
-            core.tick()?;
+            core.spend(1)?;
             Ok(false)
         }
         State::Indexed => host_indexed(core, probe, goal, budget, unfold),
     }
 }
 
-fn host_indexed(
-    core: &mut Core<'_>,
+fn host_indexed<H: Host>(
+    core: &mut H,
     probe: &ArgProbe,
     goal: Val,
     budget: u64,
-    unfold: impl FnOnce(&mut Core<'_>) -> Res<bool>,
+    unfold: impl FnOnce(&mut H) -> Res<bool>,
 ) -> Res<bool> {
     let found = probe.lookup(goal);
     let reached = core.attempt(budget, |inner| {
-        let room = inner.ceiling.saturating_sub(inner.steps);
+        let room = inner.parts().1;
         match found {
             None => {
                 let used = probe.scan_cost.min(room.saturating_add(1));

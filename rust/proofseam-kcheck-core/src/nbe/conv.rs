@@ -142,19 +142,15 @@ impl Core<'_> {
 
     fn shortcut(
         &mut self,
-        budget: u64,
+        mut budget: u64,
         f: impl FnOnce(&mut Self) -> Res<bool>,
     ) -> Res<Option<bool>> {
-        let budget = if self.wasted > MOST_WASTED {
-            budget.min(LEAST_BUDGET)
-        } else {
-            budget
-        };
-        let start = self.steps;
-        let result = self.attempt(budget, f)?;
+        if self.wasted > MOST_WASTED {
+            budget = budget.min(LEAST_BUDGET);
+        }
+        let (start, result) = (self.steps, self.attempt(budget, f)?);
         if result.is_none() && self.ceiling == self.limits.max_steps {
-            let spent = self.steps.wrapping_sub(start);
-            self.wasted = self.wasted.saturating_add(spent);
+            self.wasted = self.wasted.saturating_add(self.steps.wrapping_sub(start));
         }
         Ok(result)
     }
@@ -308,8 +304,8 @@ impl Core<'_> {
         Ok((result, self.look(result)?))
     }
 
-    fn returns_with(&mut self, probe: &mut ArgProbe, at: Val, lk: &Look, to: Val) -> Res<bool> {
-        arg_probe::run(self, probe, at, *lk, to, ALIGN_BUDGET, |c, v, l| {
+    fn returns_with(&mut self, p: &mut ArgProbe, at: Val, lk: &Look, to: Val) -> Res<bool> {
+        arg_probe::run(self, p, at, *lk, to, ALIGN_BUDGET, |c, v, l| {
             c.rank(l).is_some().then(|| c.unfold(v, l)).transpose()
         })
     }
@@ -343,18 +339,16 @@ impl Core<'_> {
             return Ok(None);
         }
         let next = self.whnf(at, Mode::Core)?;
-        if next == at {
-            return Ok(None);
-        }
-        Ok(Some((next, self.look(next)?)))
+        (next != at)
+            .then(|| self.look(next).map(|l| (next, l)))
+            .transpose()
     }
 
     fn lazy_delta(&mut self, a: Val, b: Val) -> Res<Step> {
         let (mut a, mut b) = (a, b);
         let mut left = self.look(a)?;
         let mut right = self.look(b)?;
-        let mut heavy = (false, false);
-        let mut probes = (ArgProbe::new(), ArgProbe::new());
+        let (mut heavy, mut probes) = ((false, false), (ArgProbe::new(), ArgProbe::new()));
         loop {
             self.tick()?;
             if let Some(result) = self.offset(a, &left, b, &right)? {
@@ -577,10 +571,10 @@ impl Core<'_> {
         if let Some(value) = self.nat_literal(at) {
             return value.pred().map(|pred| self.nat_value(pred)).transpose();
         }
-        if self.is(look.name, Word::Succ) {
-            return Ok(self.succ_arg(at));
-        }
-        Ok(None)
+        Ok(self
+            .is(look.name, Word::Succ)
+            .then(|| self.succ_arg(at))
+            .flatten())
     }
 
     fn offset(&mut self, a: Val, left: &Look, b: Val, right: &Look) -> Res<Option<bool>> {
@@ -749,6 +743,18 @@ impl Core<'_> {
             tail = self.codomain(tail, local)?;
         }
         Ok(true)
+    }
+}
+
+impl arg_probe::Host for Core<'_> {
+    fn parts(&self) -> (&Heap<'_>, u64) {
+        (&self.heap, self.ceiling.saturating_sub(self.steps))
+    }
+    fn spend(&mut self, cost: u64) -> Res<()> {
+        Self::spend(self, cost)
+    }
+    fn attempt(&mut self, b: u64, f: impl FnOnce(&mut Self) -> Res<bool>) -> Res<Option<bool>> {
+        Self::attempt(self, b, f)
     }
 }
 
