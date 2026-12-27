@@ -131,7 +131,8 @@ impl Core<'_> {
                 } else {
                     a <= b
                 };
-                self.truth(holds).map(Some)
+                self.named(if holds { Word::True } else { Word::False })
+                    .map(Some)
             }
             _ => self
                 .calculate(native, a, b)?
@@ -283,10 +284,6 @@ impl Core<'_> {
         self.spend(cost.ok_or(Fail::Steps)?)
     }
 
-    fn truth(&mut self, value: bool) -> Res<Val> {
-        self.named(if value { Word::True } else { Word::False })
-    }
-
     pub(super) fn native_try(&mut self, at: Val, kind: Kind) -> Res<Option<Val>> {
         let Kind::Definition {
             native: Some(native),
@@ -326,25 +323,21 @@ impl Core<'_> {
         })? == Some(true))
     }
 
-    pub(super) fn literal_form(&mut self, cell: Cell) -> Res<Val> {
-        let (id, is_str) = match cell {
-            Cell::Str(id) => (id, true),
-            Cell::Bytes(id) => (id, false),
+    pub(super) fn literal_form(&mut self, at: Val) -> Res<Val> {
+        let (id, is_str, element, wrap) = match self.heap.cell(at) {
+            Cell::Str(id) => (id, true, Word::Char, Word::OfNat),
+            Cell::Bytes(id) => (id, false, Word::Byte, Word::ByteOf),
             _ => return Err(Fail::Invalid.into()),
         };
+        let known = self.caches.get(Side::Literal, at);
+        if known != Val::NONE {
+            return Ok(known);
+        }
         let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
-        let (codes, element, wrap): (Vec<u32>, _, _) = if is_str {
-            (
-                text.chars().map(u32::from).collect(),
-                Word::Char,
-                Word::OfNat,
-            )
+        let codes = if is_str {
+            text.chars().map(u32::from).collect()
         } else {
-            (
-                decode_bytes(text).ok_or(Fail::Invalid)?,
-                Word::Byte,
-                Word::ByteOf,
-            )
+            decode_bytes(text).ok_or(Fail::Invalid)?
         };
         self.spend(u64::try_from(codes.len()).unwrap_or(u64::MAX))?;
         let zero = self.heap.terms.level_list(&[self.levels.zero()])?;
@@ -358,14 +351,16 @@ impl Core<'_> {
             let item = self.heap.app(wrap, code)?;
             list = self.heap.apply(cons, &[list, item, element])?;
         }
-        let outer = if matches!(cell, Cell::Str(_)) {
+        let outer = if is_str {
             self.declared_at(Word::OfList, 0)?
         } else {
             let array = self.declared_at(Word::ArrayMk, zero)?;
             list = self.heap.apply(array, &[list, element])?;
             self.declared_at(Word::BytesMk, 0)?
         };
-        self.heap.app(outer, list)
+        let form = self.heap.app(outer, list)?;
+        self.caches.set(Side::Literal, at, form);
+        Ok(form)
     }
 
     fn declared_at(&mut self, word: Word, levels: u32) -> Res<Val> {
@@ -434,9 +429,8 @@ impl Core<'_> {
     }
 
     pub(super) fn expose_literal(&mut self, at: Val) -> Res<Val> {
-        let cell = self.heap.cell(at);
-        if matches!(cell, Cell::Str(_) | Cell::Bytes(_)) {
-            let form = self.literal_form(cell)?;
+        if matches!(self.heap.cell(at), Cell::Str(_) | Cell::Bytes(_)) {
+            let form = self.literal_form(at)?;
             return self.whnf(form, Mode::Full);
         }
         Ok(at)
@@ -452,5 +446,7 @@ fn decode_bytes(text: &str) -> Option<Vec<u32>> {
         .collect()
 }
 
+#[cfg(test)]
+mod literal_cache_test;
 #[cfg(test)]
 mod literal_schema_test;

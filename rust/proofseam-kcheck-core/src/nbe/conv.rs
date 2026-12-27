@@ -664,11 +664,10 @@ impl Core<'_> {
     }
 
     fn text_equal(&mut self, literal: Val, other: Val, look: &Look) -> Res<bool> {
-        let cell = self.heap.cell(literal);
-        if !self.is(look.name, Word::OfList) || !matches!(cell, Cell::Str(_)) {
+        if !self.is(look.name, Word::OfList) || !matches!(self.heap.cell(literal), Cell::Str(_)) {
             return Ok(false);
         }
-        let text = self.literal_form(cell)?;
+        let text = self.literal_form(literal)?;
         self.spines(text, other, look.name)
     }
 
