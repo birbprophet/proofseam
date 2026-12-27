@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "library_proofs_test.rs"]
+mod library_proofs_test;
+
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -6,16 +10,32 @@ use super::constant::{Constant, Inductive, Kind, Native, Proof, Recursor};
 use super::fail::{Code, Fail, Res};
 use super::source::Source;
 use super::table::{index, stacked};
-use super::term::{Node, TermId};
+use super::term::{Node, Term, TermId};
 use super::words::{WORDS, Word};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
 const MOST_VISITS: u32 = 64;
 const ABSENT: Node = Node::BVar(u32::MAX);
 
+type Domains = BTreeMap<TermId, (Proof, u64)>;
+
+#[derive(Clone, Copy, Debug)]
+struct Target {
+    depth: usize,
+    sort: Option<LevelId>,
+}
+
+pub(super) struct Made {
+    constant: Constant,
+    target: Option<Target>,
+    domains: Domains,
+}
+
 #[derive(Clone, Debug)]
 pub struct Library {
+    domains: Domains,
     pub(super) constants: Vec<Constant>,
+    targets: Vec<Option<Target>>,
     pub(super) by_name: Vec<u32>,
     pub(super) inductives: Vec<Inductive>,
     pub(super) recursors: Vec<Recursor>,
@@ -32,6 +52,8 @@ impl Library {
     pub(super) fn new(known: Vec<NameId>) -> Self {
         Self {
             constants: Vec::new(),
+            targets: Vec::new(),
+            domains: Domains::new(),
             by_name: Vec::new(),
             inductives: Vec::new(),
             recursors: Vec::new(),
@@ -131,19 +153,27 @@ impl Library {
         }
     }
 
-    fn name(&mut self, name: NameId, at: usize) -> Res<()> {
+    fn name(&mut self, name: NameId, at: usize) -> Res<bool> {
         let id = u32::try_from(at.saturating_add(1)).map_err(|_| Fail::Nodes)?;
         let slot = index(name.0);
         if self.by_name.len() <= slot {
             self.by_name.resize(slot.saturating_add(1), 0);
         }
-        *self.by_name.get_mut(slot).ok_or(Fail::Invalid)? = id;
-        Ok(())
+        let entry = self.by_name.get_mut(slot).ok_or(Fail::Invalid)?;
+        let fresh = *entry == 0;
+        if !fresh {
+            self.domains.clear();
+        }
+        *entry = id;
+        Ok(fresh)
     }
 
-    pub(super) fn add(&mut self, name: NameId, constant: Constant) -> Res<()> {
-        self.name(name, self.constants.len())?;
-        self.constants.push(constant);
+    pub(super) fn add(&mut self, name: NameId, made: Made) -> Res<()> {
+        if self.name(name, self.constants.len())? {
+            self.domains.extend(made.domains);
+        }
+        self.targets.push(made.target);
+        self.constants.push(made.constant);
         Ok(())
     }
 
@@ -153,6 +183,7 @@ impl Library {
             self.name(name, start.saturating_add(at))?;
         }
         self.constants.extend(own.constants);
+        self.targets.extend(own.targets);
         self.inductives.extend(own.inductives);
         self.recursors.extend(own.recursors);
         self.calls.extend(own.calls);
@@ -226,6 +257,7 @@ pub(super) struct Certified {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Own {
     pub(super) constants: Vec<Constant>,
+    targets: Vec<Option<Target>>,
     pub(super) by_name: BTreeMap<NameId, usize>,
     pub(super) inductives: Vec<Inductive>,
     pub(super) recursors: Vec<Recursor>,
@@ -233,13 +265,16 @@ pub(super) struct Own {
 }
 
 impl Own {
-    pub(super) fn add(&mut self, name: NameId, constant: Constant) {
+    pub(super) fn add(&mut self, name: NameId, made: Made) {
+        drop(made.domains);
         self.by_name.insert(name, self.constants.len());
-        self.constants.push(constant);
+        self.targets.push(made.target);
+        self.constants.push(made.constant);
     }
 
     pub(super) fn clear(&mut self) {
         self.constants.clear();
+        self.targets.clear();
         self.by_name.clear();
         self.inductives.clear();
         self.recursors.clear();
@@ -317,7 +352,7 @@ impl Draft<'_> {
         stacked(&self.library.inductives, &self.own.inductives, index(at))
     }
 
-    pub(super) fn made(&mut self, params: &[NameId], ty: TermId, kind: Kind) -> Res<Constant> {
+    pub(super) fn made(&mut self, params: &[NameId], ty: TermId, kind: Kind) -> Res<Made> {
         let value = match kind {
             Kind::Definition { value, .. } | Kind::Theorem { value } => value,
             _ => ty,
@@ -325,39 +360,72 @@ impl Draft<'_> {
         if !self.owns(ty) || !self.owns(value) {
             return Err(Fail::Invalid.into());
         }
-        let (skip, proof) = if matches!(kind, Kind::Theorem { .. }) {
-            (0, Proof::Always)
+        let mut domains = Domains::new();
+        let (skip, proof, target) = if matches!(kind, Kind::Theorem { .. }) {
+            (0, Proof::Always, None)
         } else {
-            self.proofs(ty)
+            self.proofs(ty, &mut domains)
         };
         self.affordable()?;
-        Ok(Constant {
-            params: self.library.params_id(params)?,
-            arity: params.len(),
-            ty,
-            kind,
-            proof,
-            skip,
+        Ok(Made {
+            target,
+            domains,
+            constant: Constant {
+                params: self.library.params_id(params)?,
+                arity: params.len(),
+                ty,
+                kind,
+                proof,
+                skip,
+            },
         })
     }
 
-    fn proofs(&mut self, ty: TermId) -> (u64, Proof) {
+    fn proofs(&mut self, ty: TermId, domains: &mut Domains) -> (u64, Proof, Option<Target>) {
         let mut binders = Vec::new();
         let (mut skip, mut bit) = (0_u64, 1_u64);
         let mut term = ty;
-        while let Node::Pi(domain, body) = self.node(term) {
-            if bit != 0 && self.inhabits_prop(domain, &mut binders) == Proof::Always {
+        let tail = loop {
+            let node = self.node(term);
+            let Node::Pi(domain, body) = node else {
+                break node;
+            };
+            if bit != 0 && self.inhabits_prop(domain, &mut binders, domains) == Proof::Always {
                 skip |= bit;
             }
             bit = bit.wrapping_shl(1);
             binders.push(domain);
             term = body;
-        }
-        let proof = self.inhabits_prop(term, &mut binders);
-        (skip, proof)
+        };
+        let sort = match tail {
+            Node::Sort(level) => Some(level),
+            _ => None,
+        };
+        let target = Target {
+            depth: binders.len(),
+            sort,
+        };
+        let proof = self.inhabits_prop(term, &mut binders, domains);
+        (skip, proof, Some(target))
     }
 
-    fn inhabits_prop(&mut self, ty: TermId, binders: &mut Vec<TermId>) -> Proof {
+    fn inhabits_prop(
+        &mut self,
+        ty: TermId,
+        binders: &mut Vec<TermId>,
+        domains: &mut Domains,
+    ) -> Proof {
+        let cacheable = self.visible == self.library.constants.len()
+            && self.own.constants.is_empty()
+            && self.source.base().get(ty.0).is_some_and(Term::closed);
+        if cacheable
+            && let Some(&(proof, cost)) = domains.get(&ty).or_else(|| self.library.domains.get(&ty))
+            && self.meter.steps.saturating_add(cost) <= self.meter.ceiling
+        {
+            self.meter.spend(cost);
+            return proof;
+        }
+        let start = *self.meter.steps;
         let depth = binders.len();
         let mut term = ty;
         while let Node::Pi(domain, body) = self.node(term) {
@@ -366,23 +434,27 @@ impl Draft<'_> {
         }
         let found = self.tail_in_prop(term, binders);
         binders.truncate(depth);
-        found
+        if cacheable
+            && let Some(proof) = found
+            && !self.meter.spent()
+        {
+            domains.insert(ty, (proof, self.meter.steps.saturating_sub(start)));
+        }
+        found.unwrap_or(Proof::Maybe)
     }
 
-    fn tail_in_prop(&mut self, term: TermId, binders: &[TermId]) -> Proof {
+    fn tail_in_prop(&mut self, term: TermId, binders: &[TermId]) -> Option<Proof> {
         let (mut head, mut count) = (term, 0_usize);
         while let Node::App(f, _) = self.node(head) {
             count = count.saturating_add(1);
             head = f;
         }
-        match self.node(head) {
+        Some(match self.node(head) {
             Node::Sort(_) if count == 0 => Proof::Never,
             Node::Const { name, levels } => {
-                let Some(&constant) = self.constant(name) else {
-                    return Proof::Maybe;
-                };
-                let Some(level) = self.sort_after(constant.ty, count) else {
-                    return Proof::Maybe;
+                let constant = *self.constant(name)?;
+                let Some(level) = self.constant_sort(name, constant.ty, count) else {
+                    return Some(Proof::Maybe);
                 };
                 let library = self.library;
                 let names = library.params(constant.params).unwrap_or_default();
@@ -394,11 +466,33 @@ impl Draft<'_> {
                     .and_then(|at| binders.get(at))
                     .and_then(|&ty| self.sort_after(ty, count))
                 else {
-                    return Proof::Maybe;
+                    return Some(Proof::Maybe);
                 };
                 self.level_proof(level, None, &mut 0)
             }
             _ => Proof::Maybe,
+        })
+    }
+
+    fn constant_sort(&mut self, name: NameId, ty: TermId, count: usize) -> Option<LevelId> {
+        let target = match self.library.place(name) {
+            Some(at) if at < self.visible => self.library.targets.get(at),
+            _ => self.own.targets.get(*self.own.by_name.get(&name)?),
+        };
+        let Some(&Some(target)) = target else {
+            return self.sort_after(ty, count);
+        };
+        let cost = u64::try_from(count.min(target.depth))
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        if self.meter.steps.saturating_add(cost) > self.meter.ceiling {
+            return self.sort_after(ty, count);
+        }
+        self.meter.spend(cost);
+        if count == target.depth {
+            target.sort
+        } else {
+            None
         }
     }
 
