@@ -44,26 +44,76 @@ const WEEK: C.ReconciliationScenario = {
   maxStates: 1_000_000,
 };
 
-const Memory = S.Struct({
-  cursor: S.Int,
-  known: S.Record(S.String, S.NullOr(S.String)),
-  latched: S.Array(S.String),
-  settledAt: S.Record(S.String, S.Int),
-});
-type Memory = typeof Memory.Type;
-const readMemory = S.decodeUnknownSync(Memory);
+interface Memory {
+  readonly cursor: number;
+  readonly known: Readonly<Record<string, string | null>>;
+  readonly latched: ReadonlyArray<string>;
+  readonly settledAt: Readonly<Record<string, number>>;
+}
+const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Arr.isArray(v);
+const readMemory = (v: unknown): Memory => {
+  if (!isPlainRecord(v)) throw new Error("invalid memory");
+  const { cursor, known, latched, settledAt } = v;
+  if (
+    typeof cursor !== "number" ||
+    !Number.isInteger(cursor) ||
+    !isPlainRecord(known) ||
+    !Arr.isArray(latched) ||
+    !isPlainRecord(settledAt)
+  )
+    throw new Error("invalid memory");
+  const knownOut: Record<string, string | null> = {};
+  for (const [k, val] of Rec.toEntries(known)) {
+    if (val !== null && typeof val !== "string")
+      throw new Error("invalid known");
+    knownOut[k] = val;
+  }
+  const latchedOut: Array<string> = [];
+  for (const val of latched) {
+    if (typeof val !== "string") throw new Error("invalid latched");
+    latchedOut.push(val);
+  }
+  const settledOut: Record<string, number> = {};
+  for (const [k, val] of Rec.toEntries(settledAt)) {
+    if (typeof val !== "number" || !Number.isInteger(val))
+      throw new Error("invalid settledAt");
+    settledOut[k] = val;
+  }
+  return {
+    cursor,
+    known: knownOut,
+    latched: latchedOut,
+    settledAt: settledOut,
+  };
+};
 const EMPTY: Memory = { cursor: -1, known: {}, latched: [], settledAt: {} };
 
 const COMPLIANT = [
+  "mutatesSaved",
   "diffs",
   "rewrites",
   "creates",
   "retries",
   "doublesOnRetry",
   "mutatesInput",
-  "mutatesSaved",
 ] as const;
 const BROKEN = [
+  "fails",
+  "throws",
+  "overspends",
+  "malformedWrite",
+  "excessWrite",
+  "malformedCache",
+  "malformedRetry",
+  "leaksPort",
+  "createsBlind",
+  "assumesDone",
+  "trustsPending",
+  "hidden",
+  "zombie",
+  "neverRemoves",
+  "settledLatch",
   "window",
   "almostHorizon",
   "hole",
@@ -73,24 +123,9 @@ const BROKEN = [
   "diffsCache",
   "savesFirst",
   "ignoresLostAck",
-  "createsBlind",
   "cacheLatch",
   "externalLatch",
   "handledOnce",
-  "settledLatch",
-  "trustsPending",
-  "assumesDone",
-  "neverRemoves",
-  "zombie",
-  "hidden",
-  "fails",
-  "throws",
-  "overspends",
-  "malformedWrite",
-  "excessWrite",
-  "malformedCache",
-  "malformedRetry",
-  "leaksPort",
 ] as const;
 type Kind = (typeof COMPLIANT)[number] | (typeof BROKEN)[number];
 
@@ -117,17 +152,23 @@ const worker = (
 ): C.ReconciliationSeam<Failure> => {
   const remembered = new Set<string>();
   let leaked: C.ReconciliationTickInput["write"] | undefined;
-  const goalOf = (state: string) =>
-    Arr.getUnsafe(
-      Arr.filter(scenario.states, (s) => s.state === state),
-      0
-    ).external;
+  const goals = new Map<string, string | null>();
+  for (const s of scenario.states) goals.set(s.state, s.external);
+  const goalOf = (state: string): string | null => goals.get(state) ?? null;
   const isBlind = (ageMs: number, atMs: number, memory: Memory) => {
     if (kind === "window" || kind === "windowCached") return ageMs >= 1;
     if (kind === "almostHorizon") return ageMs >= scenario.horizonMs - 1;
     if (kind === "hole") return ageMs === 1;
     return kind === "cursor" ? atMs <= memory.cursor : skips(ageMs);
   };
+  const usesLatch =
+    kind === "cacheLatch" || kind === "trustsPending" || kind === "handledOnce";
+  const isCacheDriven =
+    kind === "diffsCache" ||
+    kind === "savesFirst" ||
+    kind === "ignoresLostAck" ||
+    kind === "createsBlind";
+  const isLatching = kind === "cacheLatch" || kind === "trustsPending";
   const tick = Effect.fnUntraced(function* (
     input: C.ReconciliationTickInput
   ): Effect.fn.Return<void, Failure> {
@@ -150,63 +191,73 @@ const worker = (
     };
     const known = { ...memory.known };
     const settledAt = { ...memory.settledAt };
-    const latched = new Set(memory.latched);
+    const latched = usesLatch ? new Set(memory.latched) : null;
     const snapshot = (): S.Json => ({
       cursor: nowMs,
       known: { ...known },
-      latched: [...latched],
+      latched: latched === null ? [] : [...latched],
       settledAt: { ...settledAt },
     });
-    const plan = Arr.flatMap(input.truth, ({ key, atMs, state }) => {
-      const now = Arr.flatMap(external, (r) =>
-        r.key === key ? [r.state] : []
-      );
+    const plan: Array<C.ReconciliationWrite> = [];
+    for (let i = 0; i < input.truth.length; i += 1) {
+      const item = input.truth[i];
+      if (item === undefined) continue;
+      const { key, atMs, state } = item;
+      let matchCount = 0;
+      let singleState: string | null = null;
+      let hasClosed = false;
+      for (let j = 0; j < external.length; j += 1) {
+        const r = external[j];
+        if (r !== undefined && r.key === key) {
+          matchCount += 1;
+          singleState = r.state;
+          if (r.state === "closed") hasClosed = true;
+        }
+      }
       const goal =
         kind === "staleCache" && key in known
           ? (known[key] ?? null)
           : goalOf(state);
       const isSettled =
-        goal === null ? now.length === 0 : Arr.join(now, ",") === goal;
+        goal === null
+          ? matchCount === 0
+          : matchCount === 1 && singleState === goal;
       const wasKnown = key in known;
       const isRemembered = (known[key] ?? null) === goal;
-      if (isBlind(nowMs - atMs, atMs, memory)) return [];
-      const isLatching = kind === "cacheLatch" || kind === "trustsPending";
-      if (isLatching && latched.has(key)) return [];
+      if (isBlind(nowMs - atMs, atMs, memory)) continue;
+      if (isLatching && latched !== null && latched.has(key)) continue;
       const visit = `${key} ${state}`;
-      if (kind === "handledOnce" && latched.has(visit)) return [];
-      if (kind === "handledOnce") latched.add(visit);
+      if (kind === "handledOnce" && latched !== null && latched.has(visit))
+        continue;
+      if (kind === "handledOnce" && latched !== null) latched.add(visit);
       if (kind === "settledLatch" && nowMs - (settledAt[key] ?? nowMs) >= 1)
-        return [];
+        continue;
       settledAt[key] ??= nowMs;
-      if (kind === "cacheLatch" && state === "filled") latched.add(key);
-      if (kind === "externalLatch" && now.includes("closed")) return [];
-      if (kind === "neverRemoves" && goal === null) return [];
+      if (kind === "cacheLatch" && state === "filled" && latched !== null)
+        latched.add(key);
+      if (kind === "externalLatch" && hasClosed) continue;
+      if (kind === "neverRemoves" && goal === null) continue;
       if (kind === "hidden") {
-        if (remembered.has(visit)) return [];
+        if (remembered.has(visit)) continue;
         remembered.add(visit);
       }
       known[key] = goal;
       if (kind === "assumesDone" && wasKnown && memory.known[key] === goal)
-        return [];
-      const isCacheDriven =
-        kind === "diffsCache" ||
-        kind === "savesFirst" ||
-        kind === "ignoresLostAck" ||
-        kind === "createsBlind";
+        continue;
       if (isCacheDriven ? isRemembered : isSettled && kind !== "rewrites")
-        return [];
+        continue;
       const isCreated =
         goal !== null &&
         (kind === "createsBlind"
           ? !wasKnown || memory.known[key] === null
           : (kind === "creates" || kind === "doublesOnRetry") &&
-            now.length === 0);
-      return [
+            matchCount === 0);
+      plan.push(
         isCreated
           ? { _tag: "create" as const, key, state: goal }
-          : { _tag: "set" as const, key, state: goal },
-      ];
-    });
+          : { _tag: "set" as const, key, state: goal }
+      );
+    }
     if (kind === "zombie")
       yield* write({ _tag: "set", key: "zombie", state: "open" });
     if (kind === "malformedWrite")
@@ -217,31 +268,24 @@ const worker = (
       );
     if (kind === "malformedCache") yield* save(Number.NaN);
     if (kind === "savesFirst") yield* save(snapshot());
-    const writeAll = Effect.forEach(plan, put, {
-      concurrency: 1,
-      discard: true,
-    });
     if (kind === "trustsPending") {
-      for (const { key } of plan) latched.add(key);
+      if (latched !== null) for (const { key } of plan) latched.add(key);
       return yield* Effect.catch(
         Effect.gen(function* () {
           yield* save(snapshot());
-          yield* writeAll;
-          latched.clear();
+          for (const req of plan) yield* put(req);
+          latched?.clear();
           yield* save(snapshot());
         }),
         () => {
-          latched.clear();
+          latched?.clear();
           return save(snapshot());
         }
       );
     }
     if (kind === "overspends")
-      yield* Effect.forEach(Arr.range(1, 9), () => save(snapshot()), {
-        concurrency: 1,
-        discard: true,
-      });
-    yield* writeAll;
+      for (let n = 1; n <= 9; n += 1) yield* save(snapshot());
+    for (const req of plan) yield* put(req);
     if (kind === "mutatesInput") {
       Reflect.set(input.truth, "length", 0);
       Reflect.set(input.external, "0", { key: "ghost", state: "open" });
@@ -265,6 +309,21 @@ const EXPECTED: ReadonlyArray<
     ReadonlyArray<C.ReconciliationViolationCode>,
   ]
 > = [
+  ["fails", SMALL, [BAD]],
+  ["throws", SMALL, [BAD]],
+  ["overspends", SMALL, [BAD]],
+  ["malformedWrite", SMALL, [BAD]],
+  ["excessWrite", SMALL, [BAD]],
+  ["malformedCache", SMALL, [BAD]],
+  ["malformedRetry", SMALL, [BAD]],
+  ["leaksPort", SMALL, [BAD, "nondeterministic-adapter"]],
+  ["createsBlind", SMALL, [COLD, DRIFT, LOST, FLIP]],
+  ["assumesDone", SMALL, [COLD, LOST]],
+  ["trustsPending", SMALL, [COLD, LOST]],
+  ["hidden", SMALL, [DRIFT, "nondeterministic-adapter"]],
+  ["zombie", SMALL, [DRIFT]],
+  ["neverRemoves", SMALL, [DRIFT, FLIP]],
+  ["settledLatch", SMALL, [COLD, DRIFT, LOST, FLIP]],
   ["window", SMALL, [DRIFT, LOST, FLIP]],
   ["almostHorizon", SMALL, [DRIFT, LOST, FLIP]],
   ["hole", SMALL, [DRIFT, LOST, FLIP]],
@@ -274,24 +333,9 @@ const EXPECTED: ReadonlyArray<
   ["diffsCache", SMALL, [COLD, DRIFT, LOST, FLIP]],
   ["savesFirst", SMALL, [COLD, DRIFT, LOST, FLIP]],
   ["ignoresLostAck", SMALL, [COLD, DRIFT, LOST, FLIP]],
-  ["createsBlind", SMALL, [COLD, DRIFT, LOST, FLIP]],
   ["cacheLatch", SMALL, [COLD, DRIFT, FLIP]],
   ["externalLatch", LABELLED, [DRIFT, FLIP]],
-  ["settledLatch", SMALL, [COLD, DRIFT, LOST, FLIP]],
   ["handledOnce", SMALL, [COLD, FLIP]],
-  ["trustsPending", SMALL, [COLD, LOST]],
-  ["assumesDone", SMALL, [COLD, LOST]],
-  ["neverRemoves", SMALL, [DRIFT, FLIP]],
-  ["zombie", SMALL, [DRIFT]],
-  ["hidden", SMALL, [DRIFT, "nondeterministic-adapter"]],
-  ["fails", SMALL, [BAD]],
-  ["throws", SMALL, [BAD]],
-  ["overspends", SMALL, [BAD]],
-  ["malformedWrite", SMALL, [BAD]],
-  ["excessWrite", SMALL, [BAD]],
-  ["malformedCache", SMALL, [BAD]],
-  ["malformedRetry", SMALL, [BAD]],
-  ["leaksPort", SMALL, [BAD, "nondeterministic-adapter"]],
 ];
 
 const FAULT_NEEDED = new Map<Kind, C.ReconciliationFault["kind"]>([
@@ -463,517 +507,6 @@ const passes = (verdict: { readonly _tag: string }) => {
 };
 
 describe("reconciliation convergence seam", () => {
-  it.effect(
-    "accepts every level-triggered reconciler with faults and returning flips exercised",
-    () =>
-      Effect.map(
-        exhaustive({
-          axes: { kind: COMPLIANT, scenario: [SMALL, LABELLED] },
-          prop: ({ kind, scenario }) =>
-            Effect.map(run(worker(kind, scenario), scenario), (v) => {
-              assert.deepStrictEqual(v.violations, [], kind);
-              assert.isTrue(v.accepted);
-              assert.strictEqual(v.probes, 3);
-              assert.isAbove(v.faultsInjected, 0);
-              assert.isAbove(v.flipsReturned, 0);
-            }),
-        }),
-        passes
-      ),
-    90_000
-  );
-
-  it.effect(
-    "names exactly the laws each broken reconciler violates with a minimal replayable witness",
-    () =>
-      checkTapeRuns({
-        seed: 0x0337_0001,
-        runs: EXPECTED.length,
-        concurrency: 1,
-        gen: (_t, i) => Arr.getUnsafe(EXPECTED, i),
-        prop: ([kind, scenario, codes]) =>
-          Effect.gen(function* () {
-            const v = yield* run(worker(kind, scenario), scenario);
-            assert.deepStrictEqual(codesOf(v), [...codes], kind);
-            assert.isFalse(v.accepted);
-            if (kind === "hidden") return;
-            const needed = FAULT_NEEDED.get(kind);
-            if (needed !== undefined) {
-              const lost = Arr.filter(v.violations, (f) => f.code === LOST);
-              assert.deepStrictEqual(
-                Arr.flatMap(lost, ({ witness }) =>
-                  Arr.flatMap(witness, (step) =>
-                    step._tag === "tick" && step.fault !== null
-                      ? [step.fault.kind]
-                      : []
-                  )
-                ),
-                [needed],
-                kind
-              );
-            }
-            const laws = Arr.filter(v.violations, ({ code }) =>
-              [LOST, COLD, FLIP, DRIFT].includes(code)
-            );
-            yield* Effect.forEach(
-              laws,
-              Effect.fnUntraced(function* (finding) {
-                const { code, witness } = finding;
-                const label = `${kind} ${code} ${JSON.stringify(witness)}`;
-                const again = yield* replay(kind, scenario, finding, witness);
-                assert.include(again, code, label);
-                yield* Effect.forEach(
-                  witness,
-                  (_step, cut) =>
-                    Effect.map(
-                      replay(kind, scenario, finding, Arr.remove(witness, cut)),
-                      (less) => {
-                        assert.notInclude(less, code, `${label} cut ${cut}`);
-                      }
-                    ),
-                  { concurrency: 1, discard: true }
-                );
-              }),
-              { concurrency: 1, discard: true }
-            );
-          }),
-      }),
-    90_000
-  );
-
-  it.effect(
-    "refutes a blind interval at any age and accepts only an empty one",
-    () =>
-      Effect.map(
-        exhaustive({
-          axes: { from: [0, 1, 2, 3], width: [0, 1, 2] },
-          prop: ({ from, width }) => {
-            const scenario = { ...SMALL, horizonMs: 4 };
-            const isBlind = (age: number) => age >= from && age < from + width;
-            return Effect.map(
-              run(worker("diffs", scenario, isBlind), scenario),
-              (v) => {
-                assert.strictEqual(v.accepted, width === 0);
-                assert.strictEqual(codesOf(v).includes(DRIFT), width > 0);
-                assert.strictEqual(v.probes, 4);
-              }
-            );
-          },
-        }),
-        passes
-      ),
-    90_000
-  );
-
-  it.effect(
-    "refutes every scan shorter than the full week at every probed age",
-    () => {
-      const last = WEEK.horizonMs - 1;
-      const probed = [...Arr.makeBy(7, (day) => day * 24 * HOUR), last];
-      return Effect.map(
-        exhaustive({
-          axes: {
-            scanMs: [
-              6 * HOUR,
-              24 * HOUR,
-              84 * HOUR,
-              167 * HOUR,
-              last,
-              WEEK.horizonMs,
-            ],
-          },
-          prop: ({ scanMs }) => {
-            const ages = new Set<number>();
-            const seam = worker("diffs", WEEK, (age) => {
-              ages.add(age);
-              return age >= scanMs;
-            });
-            return Effect.map(run(seam, WEEK), (v) => {
-              const isFull = scanMs === WEEK.horizonMs;
-              assert.deepStrictEqual(
-                codesOf(v),
-                isFull ? [] : [DRIFT, LOST, FLIP]
-              );
-              assert.strictEqual(v.probes, probed.length);
-              assert.deepStrictEqual(
-                ages,
-                new Set(
-                  Arr.flatMap(probed, (age) => {
-                    const peer = Math.max(age, last - age);
-                    return [0, age, peer - age, peer];
-                  })
-                )
-              );
-            });
-          },
-        }),
-        passes
-      );
-    },
-    90_000
-  );
-
-  it.effect(
-    "refuses malformed, vacuous, and unfinished scenarios",
-    () => {
-      const [missing, filled] = SMALL.states;
-      const refused: ReadonlyArray<unknown> = [
-        { ...SMALL, extra: 1 },
-        { ...SMALL, schemaVersion: "reconciliation-convergence/2" },
-        { ...SMALL, states: [missing] },
-        { ...SMALL, states: [missing, missing, filled] },
-        { ...SMALL, states: [missing, { state: "late", external: "open" }] },
-        { ...SMALL, horizonMs: 1, probeStepMs: 1, nowMs: 0 },
-        { ...SMALL, horizonMs: 1, probeStepMs: 1 },
-        { ...SMALL, nowMs: 1 },
-        { ...SMALL, horizonMs: 10_001, nowMs: 20_000 },
-        { ...SMALL, probeStepMs: 0 },
-        { ...SMALL, maxFlips: 1 },
-        { ...SMALL, maxFaults: 0 },
-        { ...SMALL, maxTicks: 4 },
-      ];
-      const minHorizon: C.ReconciliationScenario = {
-        ...SMALL,
-        horizonMs: 2,
-        probeStepMs: 1,
-        nowMs: 1,
-      };
-      return Effect.gen(function* () {
-        assert.isTrue(
-          Result.isSuccess(
-            C.decodeReconciliationScenario({ ...SMALL, nowMs: 2 })
-          )
-        );
-        assert.isTrue(
-          Result.isSuccess(C.decodeReconciliationScenario(minHorizon))
-        );
-        const minOk = yield* run(worker("diffs", minHorizon), minHorizon);
-        assert.isTrue(minOk.accepted);
-        assert.strictEqual(minOk.probes, 2);
-        const minWindow = yield* run(worker("window", minHorizon), minHorizon);
-        assert.include(codesOf(minWindow), DRIFT);
-        const minWait = yield* run(
-          worker("settledLatch", minHorizon),
-          minHorizon
-        );
-        assert.include(codesOf(minWait), DRIFT);
-        assert.include(codesOf(minWait), COLD);
-        assert.deepStrictEqual(
-          C.decodeReconciliationScenarioJson(JSON.stringify(SMALL)),
-          Result.succeed(SMALL)
-        );
-        assert.isTrue(
-          Result.isFailure(
-            C.decodeReconciliationScenarioJson(
-              `{"seamId":"alerts",${Str.slice(1)(JSON.stringify(SMALL))}`
-            )
-          )
-        );
-        yield* checkTapeRuns({
-          seed: 0x0337_0002,
-          runs: refused.length,
-          concurrency: 1,
-          gen: (_t, i) => refused[i],
-          prop: (scenario) =>
-            Effect.gen(function* () {
-              assert.isTrue(
-                Result.isFailure(C.decodeReconciliationScenario(scenario))
-              );
-              const v = yield* run(
-                worker("diffs", SMALL),
-                forgedScenario(scenario)
-              );
-              assert.deepStrictEqual(codesOf(v), ["invalid-input"]);
-            }),
-        });
-        const noCache = yield* run(
-          { ...worker("diffs", SMALL), empty: Number.NaN },
-          SMALL
-        );
-        assert.deepStrictEqual(codesOf(noCache), ["invalid-input"]);
-        const full = yield* run(worker("diffs", SMALL), SMALL);
-        const exact = yield* run(worker("diffs", SMALL), {
-          ...SMALL,
-          maxStates: full.states,
-        });
-        assert.isTrue(exact.accepted);
-        const cut = yield* run(worker("diffs", SMALL), {
-          ...SMALL,
-          maxStates: full.states - 1,
-        });
-        assert.deepStrictEqual(codesOf(cut), ["state-budget-exceeded"]);
-        assert.notStrictEqual(cut.verdictDigest, full.verdictDigest);
-        assert.isFalse(
-          S.is(C.ReconciliationVerdict)({ ...cut, accepted: true })
-        );
-      });
-    },
-    90_000
-  );
-
-  it.effect(
-    "distinguishes worker-observable cache representations without canonical collisions",
-    () => {
-      const scenario: C.ReconciliationScenario = {
-        ...SMALL,
-        horizonMs: 2,
-        nowMs: 10,
-      };
-      const goalOf = (state: string) =>
-        state === "missing" ? ("open" as const) : null;
-      const shapes = [
-        "top-ab-to-ba",
-        "top-ba-to-ab",
-        "nested",
-        "array",
-        "neg-zero",
-        "proto-key",
-      ] as const;
-      const isJsonObject = (
-        value: unknown
-      ): value is Readonly<Record<string, S.Json>> =>
-        typeof value === "object" && value !== null && !Arr.isArray(value);
-      const firstKey = (value: Readonly<Record<string, S.Json>>) =>
-        Rec.toEntries(value)[0]?.[0];
-      const makeSpec = (shape: (typeof shapes)[number]) => {
-        switch (shape) {
-          case "top-ab-to-ba":
-            return {
-              empty: { a: 0, b: 0 } as S.Json,
-              saved: { b: 0, a: 0 } as S.Json,
-              isTrigger: (cache: S.Json) =>
-                isJsonObject(cache) && firstKey(cache) === "b",
-            };
-          case "top-ba-to-ab":
-            return {
-              empty: { b: 0, a: 0 } as S.Json,
-              saved: { a: 0, b: 0 } as S.Json,
-              isTrigger: (cache: S.Json) =>
-                isJsonObject(cache) && firstKey(cache) === "a",
-            };
-          case "nested":
-            return {
-              empty: { box: { a: 0, b: 0 } } as S.Json,
-              saved: { box: { b: 0, a: 0 } } as S.Json,
-              isTrigger: (cache: S.Json) => {
-                if (!isJsonObject(cache)) return false;
-                const box = cache.box;
-                return isJsonObject(box) && firstKey(box) === "b";
-              },
-            };
-          case "array":
-            return {
-              empty: [{ a: 0, b: 0 }] as S.Json,
-              saved: [{ b: 0, a: 0 }] as S.Json,
-              isTrigger: (cache: S.Json) => {
-                if (!Arr.isArray(cache)) return false;
-                const head = cache[0];
-                return isJsonObject(head) && firstKey(head) === "b";
-              },
-            };
-          case "neg-zero":
-            return {
-              empty: { z: 0 } as S.Json,
-              saved: { z: -0 } as S.Json,
-              isTrigger: (cache: S.Json) =>
-                isJsonObject(cache) && Object.is(cache.z, -0),
-            };
-          case "proto-key":
-            return {
-              empty: S.decodeSync(S.fromJsonString(S.Json))(
-                '{"a":0,"__proto__":0}'
-              ),
-              saved: S.decodeSync(S.fromJsonString(S.Json))(
-                '{"__proto__":0,"a":0}'
-              ),
-              isTrigger: (cache: S.Json) =>
-                isJsonObject(cache) && firstKey(cache) === "__proto__",
-            };
-        }
-      };
-      return Effect.map(
-        exhaustive({
-          axes: { shape: shapes, sensitive: [true, false] },
-          prop: ({ shape, sensitive }) => {
-            const spec = makeSpec(shape);
-            const seam: C.ReconciliationSeam<Failure> = {
-              empty: spec.empty,
-              tick: Effect.fnUntraced(function* (input) {
-                if (sensitive && spec.isTrigger(input.cache)) {
-                  yield* input.save(spec.saved);
-                  return;
-                }
-                for (const { key, state } of input.truth) {
-                  const goal = goalOf(state);
-                  const now = Arr.flatMap(input.external, (r) =>
-                    r.key === key ? [r.state] : []
-                  );
-                  const ok =
-                    goal === null
-                      ? now.length === 0
-                      : Arr.join(now, ",") === goal;
-                  if (!ok)
-                    yield* input.write({ _tag: "set", key, state: goal });
-                }
-                yield* input.save(spec.saved);
-              }),
-            };
-            return Effect.map(run(seam, scenario), (v) => {
-              assert.strictEqual(v.accepted, !sensitive, shape);
-              if (sensitive) {
-                assert.include(codesOf(v), COLD, shape);
-                assert.include(codesOf(v), DRIFT, shape);
-                const cold = Arr.findFirst(
-                  v.violations,
-                  (f) => f.code === COLD
-                );
-                assert.isTrue(cold._tag === "Some", shape);
-                if (cold._tag === "Some") {
-                  const state = new Map([
-                    ["peer", cold.value.initialState ?? ""],
-                    ["probe", cold.value.initialState ?? ""],
-                  ]);
-                  for (const step of cold.value.witness)
-                    if (step._tag === "flip") state.set(step.key, step.state);
-                  const desired = JSON.stringify(
-                    Arr.flatMap(["peer", "probe"], (key) =>
-                      state.get(key) === "missing" ? [[key, "open"]] : []
-                    )
-                  );
-                  assert.strictEqual(cold.value.expected, desired, shape);
-                  assert.notStrictEqual(cold.value.actual, desired, shape);
-                }
-              } else {
-                assert.deepStrictEqual(v.violations, [], shape);
-              }
-            });
-          },
-        }),
-        passes
-      );
-    },
-    90_000
-  );
-
-  it.effect(
-    "fails closed on unexpected worker failures, defects, and interruptions during faults",
-    () => {
-      const scenario: C.ReconciliationScenario = {
-        ...SMALL,
-        horizonMs: 2,
-        nowMs: 10,
-      };
-      const goalOf = (state: string) =>
-        state === "missing" ? ("open" as const) : null;
-      const modes = [
-        "diesOnAckLost",
-        "failsOnAckLost",
-        "interruptsOnAckLost",
-        "forgesAckLost",
-        "diesInAckFinalizer",
-        "diesOnCrash",
-        "swallowsCrash",
-        "swallowsMalformed",
-        "interruptsClean",
-        "interruptsBeforeFault",
-      ] as const;
-      return Effect.map(
-        exhaustive({
-          axes: { mode: modes },
-          prop: ({ mode }) => {
-            const seen = new Map<string, number>();
-            const seam: C.ReconciliationSeam<Failure> = {
-              empty: { ok: true },
-              tick: Effect.fnUntraced(function* (input) {
-                if (mode === "interruptsClean") return yield* Effect.interrupt;
-                if (mode === "swallowsMalformed") {
-                  yield* Effect.catchCauseIf(
-                    input.write(
-                      forgedWrite({ _tag: "set", key: "probe", state: 7 })
-                    ),
-                    Cause.hasInterruptsOnly,
-                    () => Effect.void
-                  );
-                  return;
-                }
-                const sig = JSON.stringify([
-                  input.truth,
-                  input.external,
-                  input.nowMs,
-                ]);
-                const call = (seen.get(sig) ?? 0) + 1;
-                seen.set(sig, call);
-                if (
-                  mode === "interruptsBeforeFault" &&
-                  (call === 7 || call === 8)
-                )
-                  return yield* Effect.interrupt;
-                const act = (
-                  req: C.ReconciliationWrite
-                ): Effect.Effect<void, Failure> => {
-                  const base = input.write(req);
-                  if (mode === "diesOnAckLost")
-                    return Effect.catch(base, () =>
-                      Effect.die("retry handler crashed")
-                    );
-                  if (mode === "failsOnAckLost")
-                    return Effect.flatMap(Effect.result(base), (res) =>
-                      Result.isFailure(res)
-                        ? Effect.fail(WorkerDown.make({}))
-                        : Effect.void
-                    );
-                  if (mode === "interruptsOnAckLost")
-                    return Effect.catch(base, () => Effect.interrupt);
-                  if (mode === "forgesAckLost")
-                    return Effect.flatMap(Effect.result(base), (res) =>
-                      Result.isFailure(res)
-                        ? Effect.fail(C.ReconciliationAckLost.make({ op: 99 }))
-                        : Effect.void
-                    );
-                  if (mode === "diesInAckFinalizer")
-                    return Effect.onError(base, () =>
-                      Effect.die("cleanup crashed")
-                    );
-                  if (mode === "diesOnCrash")
-                    return Effect.onInterrupt(base, () =>
-                      Effect.die("interrupt cleanup crashed")
-                    );
-                  return base;
-                };
-                const sw = <A, E>(eff: Effect.Effect<A, E>) =>
-                  mode === "swallowsCrash"
-                    ? Effect.catchCauseIf(
-                        eff,
-                        Cause.hasInterruptsOnly,
-                        () => Effect.void
-                      )
-                    : eff;
-                for (const { key, state } of input.truth) {
-                  const goal = goalOf(state);
-                  const now = Arr.flatMap(input.external, (r) =>
-                    r.key === key ? [r.state] : []
-                  );
-                  const ok =
-                    goal === null
-                      ? now.length === 0
-                      : Arr.join(now, ",") === goal;
-                  if (!ok) yield* sw(act({ _tag: "set", key, state: goal }));
-                }
-                yield* sw(input.save({ ok: true }));
-              }),
-            };
-            return Effect.map(run(seam, scenario), (v) => {
-              assert.isFalse(v.accepted, mode);
-              assert.include(codesOf(v), BAD, mode);
-            });
-          },
-        }),
-        passes
-      );
-    },
-    90_000
-  );
-
   it.effect(
     "refuses undelivered faults, diverged fault prefixes, and nondeterministic op order",
     () => {
@@ -1246,18 +779,532 @@ describe("reconciliation convergence seam", () => {
                   yield* input.save(place === "save" ? payload : { ok: true });
                 }),
               };
-              return Effect.map(run(seam, scenario), (v) => {
-                assert.isFalse(v.accepted, `${place} ${bad}`);
-                assert.deepStrictEqual(
-                  codesOf(v),
-                  [place === "empty" ? "invalid-input" : BAD],
-                  `${place} ${bad}`
-                );
-              });
+              return Effect.map(
+                run(seam, { ...scenario, maxStates: 8 }),
+                (v) => {
+                  assert.isFalse(v.accepted, `${place} ${bad}`);
+                  assert.deepStrictEqual(
+                    codesOf(v),
+                    [place === "empty" ? "invalid-input" : BAD],
+                    `${place} ${bad}`
+                  );
+                }
+              );
             },
           })
         );
       });
+    },
+    90_000
+  );
+
+  it.effect(
+    "fails closed on unexpected worker failures, defects, and interruptions during faults",
+    () => {
+      const scenario: C.ReconciliationScenario = {
+        ...SMALL,
+        horizonMs: 2,
+        nowMs: 10,
+      };
+      const goalOf = (state: string) =>
+        state === "missing" ? ("open" as const) : null;
+      const modes = [
+        "diesOnAckLost",
+        "failsOnAckLost",
+        "interruptsOnAckLost",
+        "forgesAckLost",
+        "diesInAckFinalizer",
+        "diesOnCrash",
+        "swallowsCrash",
+        "swallowsMalformed",
+        "interruptsClean",
+        "interruptsBeforeFault",
+      ] as const;
+      return Effect.map(
+        exhaustive({
+          axes: { mode: modes },
+          prop: ({ mode }) => {
+            const seen = new Map<string, number>();
+            const seam: C.ReconciliationSeam<Failure> = {
+              empty: { ok: true },
+              tick: Effect.fnUntraced(function* (input) {
+                if (mode === "interruptsClean") return yield* Effect.interrupt;
+                if (mode === "swallowsMalformed") {
+                  yield* Effect.catchCauseIf(
+                    input.write(
+                      forgedWrite({ _tag: "set", key: "probe", state: 7 })
+                    ),
+                    Cause.hasInterruptsOnly,
+                    () => Effect.void
+                  );
+                  return;
+                }
+                const sig = JSON.stringify([
+                  input.truth,
+                  input.external,
+                  input.nowMs,
+                ]);
+                const call = (seen.get(sig) ?? 0) + 1;
+                seen.set(sig, call);
+                if (
+                  mode === "interruptsBeforeFault" &&
+                  (call === 7 || call === 8)
+                )
+                  return yield* Effect.interrupt;
+                const act = (
+                  req: C.ReconciliationWrite
+                ): Effect.Effect<void, Failure> => {
+                  const base = input.write(req);
+                  if (mode === "diesOnAckLost")
+                    return Effect.catch(base, () =>
+                      Effect.die("retry handler crashed")
+                    );
+                  if (mode === "failsOnAckLost")
+                    return Effect.flatMap(Effect.result(base), (res) =>
+                      Result.isFailure(res)
+                        ? Effect.fail(WorkerDown.make({}))
+                        : Effect.void
+                    );
+                  if (mode === "interruptsOnAckLost")
+                    return Effect.catch(base, () => Effect.interrupt);
+                  if (mode === "forgesAckLost")
+                    return Effect.flatMap(Effect.result(base), (res) =>
+                      Result.isFailure(res)
+                        ? Effect.fail(C.ReconciliationAckLost.make({ op: 99 }))
+                        : Effect.void
+                    );
+                  if (mode === "diesInAckFinalizer")
+                    return Effect.onError(base, () =>
+                      Effect.die("cleanup crashed")
+                    );
+                  if (mode === "diesOnCrash")
+                    return Effect.onInterrupt(base, () =>
+                      Effect.die("interrupt cleanup crashed")
+                    );
+                  return base;
+                };
+                const sw = <A, E>(eff: Effect.Effect<A, E>) =>
+                  mode === "swallowsCrash"
+                    ? Effect.catchCauseIf(
+                        eff,
+                        Cause.hasInterruptsOnly,
+                        () => Effect.void
+                      )
+                    : eff;
+                for (const { key, state } of input.truth) {
+                  const goal = goalOf(state);
+                  const now = Arr.flatMap(input.external, (r) =>
+                    r.key === key ? [r.state] : []
+                  );
+                  const ok =
+                    goal === null
+                      ? now.length === 0
+                      : Arr.join(now, ",") === goal;
+                  if (!ok) yield* sw(act({ _tag: "set", key, state: goal }));
+                }
+                yield* sw(input.save({ ok: true }));
+              }),
+            };
+            return Effect.map(run(seam, scenario), (v) => {
+              assert.isFalse(v.accepted, mode);
+              assert.include(codesOf(v), BAD, mode);
+            });
+          },
+        }),
+        passes
+      );
+    },
+    90_000
+  );
+
+  it.effect(
+    "distinguishes worker-observable cache representations without canonical collisions",
+    () => {
+      const scenario: C.ReconciliationScenario = {
+        ...SMALL,
+        horizonMs: 2,
+        nowMs: 10,
+      };
+      const goalOf = (state: string) =>
+        state === "missing" ? ("open" as const) : null;
+      const shapes = [
+        "top-ab-to-ba",
+        "top-ba-to-ab",
+        "nested",
+        "array",
+        "neg-zero",
+        "proto-key",
+      ] as const;
+      const isJsonObject = (
+        value: unknown
+      ): value is Readonly<Record<string, S.Json>> =>
+        typeof value === "object" && value !== null && !Arr.isArray(value);
+      const firstKey = (value: Readonly<Record<string, S.Json>>) =>
+        Rec.toEntries(value)[0]?.[0];
+      const makeSpec = (shape: (typeof shapes)[number]) => {
+        switch (shape) {
+          case "top-ab-to-ba":
+            return {
+              empty: { a: 0, b: 0 } as S.Json,
+              saved: { b: 0, a: 0 } as S.Json,
+              isTrigger: (cache: S.Json) =>
+                isJsonObject(cache) && firstKey(cache) === "b",
+            };
+          case "top-ba-to-ab":
+            return {
+              empty: { b: 0, a: 0 } as S.Json,
+              saved: { a: 0, b: 0 } as S.Json,
+              isTrigger: (cache: S.Json) =>
+                isJsonObject(cache) && firstKey(cache) === "a",
+            };
+          case "nested":
+            return {
+              empty: { box: { a: 0, b: 0 } } as S.Json,
+              saved: { box: { b: 0, a: 0 } } as S.Json,
+              isTrigger: (cache: S.Json) => {
+                if (!isJsonObject(cache)) return false;
+                const box = cache.box;
+                return isJsonObject(box) && firstKey(box) === "b";
+              },
+            };
+          case "array":
+            return {
+              empty: [{ a: 0, b: 0 }] as S.Json,
+              saved: [{ b: 0, a: 0 }] as S.Json,
+              isTrigger: (cache: S.Json) => {
+                if (!Arr.isArray(cache)) return false;
+                const head = cache[0];
+                return isJsonObject(head) && firstKey(head) === "b";
+              },
+            };
+          case "neg-zero":
+            return {
+              empty: { z: 0 } as S.Json,
+              saved: { z: -0 } as S.Json,
+              isTrigger: (cache: S.Json) =>
+                isJsonObject(cache) && Object.is(cache.z, -0),
+            };
+          case "proto-key":
+            return {
+              empty: S.decodeSync(S.fromJsonString(S.Json))(
+                '{"a":0,"__proto__":0}'
+              ),
+              saved: S.decodeSync(S.fromJsonString(S.Json))(
+                '{"__proto__":0,"a":0}'
+              ),
+              isTrigger: (cache: S.Json) =>
+                isJsonObject(cache) && firstKey(cache) === "__proto__",
+            };
+        }
+      };
+      return Effect.map(
+        exhaustive({
+          axes: { shape: shapes, sensitive: [true, false] },
+          prop: ({ shape, sensitive }) => {
+            const spec = makeSpec(shape);
+            const seam: C.ReconciliationSeam<Failure> = {
+              empty: spec.empty,
+              tick: Effect.fnUntraced(function* (input) {
+                if (sensitive && spec.isTrigger(input.cache)) {
+                  yield* input.save(spec.saved);
+                  return;
+                }
+                for (const { key, state } of input.truth) {
+                  const goal = goalOf(state);
+                  const now = Arr.flatMap(input.external, (r) =>
+                    r.key === key ? [r.state] : []
+                  );
+                  const ok =
+                    goal === null
+                      ? now.length === 0
+                      : Arr.join(now, ",") === goal;
+                  if (!ok)
+                    yield* input.write({ _tag: "set", key, state: goal });
+                }
+                yield* input.save(spec.saved);
+              }),
+            };
+            return Effect.map(run(seam, scenario), (v) => {
+              assert.strictEqual(v.accepted, !sensitive, shape);
+              if (sensitive) {
+                assert.include(codesOf(v), COLD, shape);
+                assert.include(codesOf(v), DRIFT, shape);
+                const cold = Arr.findFirst(
+                  v.violations,
+                  (f) => f.code === COLD
+                );
+                assert.isTrue(cold._tag === "Some", shape);
+                if (cold._tag === "Some") {
+                  const state = new Map([
+                    ["peer", cold.value.initialState ?? ""],
+                    ["probe", cold.value.initialState ?? ""],
+                  ]);
+                  for (const step of cold.value.witness)
+                    if (step._tag === "flip") state.set(step.key, step.state);
+                  const desired = JSON.stringify(
+                    Arr.flatMap(["peer", "probe"], (key) =>
+                      state.get(key) === "missing" ? [[key, "open"]] : []
+                    )
+                  );
+                  assert.strictEqual(cold.value.expected, desired, shape);
+                  assert.notStrictEqual(cold.value.actual, desired, shape);
+                }
+              } else {
+                assert.deepStrictEqual(v.violations, [], shape);
+              }
+            });
+          },
+        }),
+        passes
+      );
+    },
+    90_000
+  );
+
+  it.effect(
+    "refuses malformed, vacuous, and unfinished scenarios",
+    () => {
+      const [missing, filled] = SMALL.states;
+      const refused: ReadonlyArray<unknown> = [
+        { ...SMALL, extra: 1 },
+        { ...SMALL, schemaVersion: "reconciliation-convergence/2" },
+        { ...SMALL, states: [missing] },
+        { ...SMALL, states: [missing, missing, filled] },
+        { ...SMALL, states: [missing, { state: "late", external: "open" }] },
+        { ...SMALL, horizonMs: 1, probeStepMs: 1, nowMs: 0 },
+        { ...SMALL, horizonMs: 1, probeStepMs: 1 },
+        { ...SMALL, nowMs: 1 },
+        { ...SMALL, horizonMs: 10_001, nowMs: 20_000 },
+        { ...SMALL, probeStepMs: 0 },
+        { ...SMALL, maxFlips: 1 },
+        { ...SMALL, maxFaults: 0 },
+        { ...SMALL, maxTicks: 4 },
+      ];
+      const minHorizon: C.ReconciliationScenario = {
+        ...SMALL,
+        horizonMs: 2,
+        probeStepMs: 1,
+        nowMs: 1,
+      };
+      return Effect.gen(function* () {
+        assert.isTrue(
+          Result.isSuccess(
+            C.decodeReconciliationScenario({ ...SMALL, nowMs: 2 })
+          )
+        );
+        assert.isTrue(
+          Result.isSuccess(C.decodeReconciliationScenario(minHorizon))
+        );
+        assert.deepStrictEqual(
+          C.decodeReconciliationScenarioJson(JSON.stringify(SMALL)),
+          Result.succeed(SMALL)
+        );
+        assert.isTrue(
+          Result.isFailure(
+            C.decodeReconciliationScenarioJson(
+              `{"seamId":"alerts",${Str.slice(1)(JSON.stringify(SMALL))}`
+            )
+          )
+        );
+        yield* checkTapeRuns({
+          seed: 0x0337_0002,
+          runs: refused.length,
+          concurrency: 1,
+          gen: (_t, i) => refused[i],
+          prop: (scenario) =>
+            Effect.gen(function* () {
+              assert.isTrue(
+                Result.isFailure(C.decodeReconciliationScenario(scenario))
+              );
+              const v = yield* run(
+                worker("diffs", SMALL),
+                forgedScenario(scenario)
+              );
+              assert.deepStrictEqual(codesOf(v), ["invalid-input"]);
+            }),
+        });
+        const noCache = yield* run(
+          { ...worker("diffs", SMALL), empty: Number.NaN },
+          SMALL
+        );
+        assert.deepStrictEqual(codesOf(noCache), ["invalid-input"]);
+        const minOk = yield* run(worker("diffs", minHorizon), minHorizon);
+        assert.isTrue(minOk.accepted);
+        assert.strictEqual(minOk.probes, 2);
+        const minWindow = yield* run(worker("window", minHorizon), minHorizon);
+        assert.include(codesOf(minWindow), DRIFT);
+        const minWait = yield* run(
+          worker("settledLatch", minHorizon),
+          minHorizon
+        );
+        assert.include(codesOf(minWait), DRIFT);
+        assert.include(codesOf(minWait), COLD);
+        const full = yield* run(worker("diffs", SMALL), SMALL);
+        const exact = yield* run(worker("diffs", SMALL), {
+          ...SMALL,
+          maxStates: full.states,
+        });
+        assert.isTrue(exact.accepted);
+        const cut = yield* run(worker("diffs", SMALL), {
+          ...SMALL,
+          maxStates: full.states - 1,
+        });
+        assert.deepStrictEqual(codesOf(cut), ["state-budget-exceeded"]);
+        assert.notStrictEqual(cut.verdictDigest, full.verdictDigest);
+        assert.isFalse(
+          S.is(C.ReconciliationVerdict)({ ...cut, accepted: true })
+        );
+      });
+    },
+    90_000
+  );
+
+  it.effect(
+    "names exactly the laws each broken reconciler violates with a minimal replayable witness",
+    () =>
+      checkTapeRuns({
+        seed: 0x0337_0001,
+        runs: EXPECTED.length,
+        concurrency: 1,
+        gen: (_t, i) => Arr.getUnsafe(EXPECTED, i),
+        prop: ([kind, scenario, codes]) =>
+          Effect.gen(function* () {
+            const v = yield* run(worker(kind, scenario), scenario);
+            assert.deepStrictEqual(codesOf(v), [...codes], kind);
+            assert.isFalse(v.accepted);
+            if (kind === "hidden") return;
+            const needed = FAULT_NEEDED.get(kind);
+            if (needed !== undefined) {
+              const lost = Arr.filter(v.violations, (f) => f.code === LOST);
+              assert.deepStrictEqual(
+                Arr.flatMap(lost, ({ witness }) =>
+                  Arr.flatMap(witness, (step) =>
+                    step._tag === "tick" && step.fault !== null
+                      ? [step.fault.kind]
+                      : []
+                  )
+                ),
+                [needed],
+                kind
+              );
+            }
+            const laws = Arr.filter(v.violations, ({ code }) =>
+              [LOST, COLD, FLIP, DRIFT].includes(code)
+            );
+            yield* Effect.forEach(
+              laws,
+              Effect.fnUntraced(function* (finding) {
+                const { code, witness } = finding;
+                const label = `${kind} ${code} ${JSON.stringify(witness)}`;
+                const again = yield* replay(kind, scenario, finding, witness);
+                assert.include(again, code, label);
+                yield* Effect.forEach(
+                  witness,
+                  (_step, cut) =>
+                    Effect.map(
+                      replay(kind, scenario, finding, Arr.remove(witness, cut)),
+                      (less) => {
+                        assert.notInclude(less, code, `${label} cut ${cut}`);
+                      }
+                    ),
+                  { concurrency: 1, discard: true }
+                );
+              }),
+              { concurrency: 1, discard: true }
+            );
+          }),
+      }),
+    90_000
+  );
+
+  it.effect(
+    "accepts every level-triggered reconciler with faults and returning flips exercised",
+    () =>
+      Effect.map(
+        exhaustive({
+          axes: { kind: COMPLIANT, scenario: [SMALL, LABELLED] },
+          prop: ({ kind, scenario }) =>
+            Effect.map(run(worker(kind, scenario), scenario), (v) => {
+              assert.deepStrictEqual(v.violations, [], kind);
+              assert.isTrue(v.accepted);
+              assert.strictEqual(v.probes, 3);
+              assert.isAbove(v.faultsInjected, 0);
+              assert.isAbove(v.flipsReturned, 0);
+            }),
+        }),
+        passes
+      ),
+    90_000
+  );
+
+  it.effect(
+    "refutes a blind interval at any age and accepts only an empty one",
+    () =>
+      Effect.map(
+        exhaustive({
+          axes: { from: [0, 1, 2, 3], width: [1, 2, 0] },
+          prop: ({ from, width }) => {
+            const scenario = { ...SMALL, horizonMs: 4 };
+            const isBlind = (age: number) => age >= from && age < from + width;
+            return Effect.map(
+              run(worker("diffs", scenario, isBlind), scenario),
+              (v) => {
+                assert.strictEqual(v.accepted, width === 0);
+                assert.strictEqual(codesOf(v).includes(DRIFT), width > 0);
+                assert.strictEqual(v.probes, 4);
+              }
+            );
+          },
+        }),
+        passes
+      ),
+    90_000
+  );
+
+  it.effect(
+    "refutes every scan shorter than the full week at every probed age",
+    () => {
+      const last = WEEK.horizonMs - 1;
+      const probed = [...Arr.makeBy(7, (day) => day * 24 * HOUR), last];
+      return Effect.map(
+        exhaustive({
+          axes: {
+            scanMs: [
+              last,
+              167 * HOUR,
+              84 * HOUR,
+              24 * HOUR,
+              6 * HOUR,
+              WEEK.horizonMs,
+            ],
+          },
+          prop: ({ scanMs }) => {
+            const ages = new Set<number>();
+            const seam = worker("diffs", WEEK, (age) => {
+              ages.add(age);
+              return age >= scanMs;
+            });
+            return Effect.map(run(seam, WEEK), (v) => {
+              const isFull = scanMs === WEEK.horizonMs;
+              assert.deepStrictEqual(
+                codesOf(v),
+                isFull ? [] : [DRIFT, LOST, FLIP]
+              );
+              assert.strictEqual(v.probes, probed.length);
+              assert.deepStrictEqual(
+                ages,
+                new Set(
+                  Arr.flatMap(probed, (age) => {
+                    const peer = Math.max(age, last - age);
+                    return [0, age, peer - age, peer];
+                  })
+                )
+              );
+            });
+          },
+        }),
+        passes
+      );
     },
     90_000
   );
