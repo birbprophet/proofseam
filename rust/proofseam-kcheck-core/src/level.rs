@@ -268,7 +268,10 @@ struct LevelMeta {
     nonzero: bool,
     zero: bool,
     has_param: bool,
+    imax_flag: u8,
 }
+
+type MaxOnlyRhs = (u32, usize, Option<BTreeMap<NameId, u32>>);
 
 #[derive(Clone, Copy)]
 enum LeqBound {
@@ -342,12 +345,8 @@ impl LeqMemo {
 }
 
 const UNKNOWN: LevelId = LevelId(u32::MAX);
-const FAST_TINY_HEIGHT: u32 = 6;
-const FAST_LEQ_HEIGHT: u32 = 12;
-const FAST_MAX_ONLY_HEIGHT: u32 = 64;
-const FAST_LEQ_BUDGET: u32 = 64;
-const FAST_MAX_ONLY_BUDGET: u32 = 512;
-const FAST_POSITIVE_CAP: usize = 8;
+const FAST_IMAX_HEIGHT: u32 = 2;
+const FAST_POSITIVE_CAP: usize = 4;
 const FAST_MAX_PARAMS: usize = 64;
 const FAST_MAX_STACK: usize = 64;
 
@@ -742,45 +741,13 @@ impl LevelArena {
             }
         }
         if let (Some(lhs_meta), Some(rhs_meta)) = (self.get_meta(lhs), self.get_meta(rhs)) {
-            if lhs_meta.height <= FAST_TINY_HEIGHT && rhs_meta.height <= FAST_TINY_HEIGHT {
+            if lhs_meta.imax_flag == 0 && rhs_meta.imax_flag == 0 {
+                return self.leq_max_only(lhs, offset, rhs);
+            }
+            if lhs_meta.height <= FAST_IMAX_HEIGHT && rhs_meta.height <= FAST_IMAX_HEIGHT {
                 let mut positive = [NameId(0); FAST_POSITIVE_CAP];
                 let mut pos_len = 0_usize;
-                let mut budget = FAST_LEQ_BUDGET;
-                if let Some(ok) =
-                    self.leq_offset_fast(lhs, offset, rhs, &mut positive, &mut pos_len, &mut budget)
-                {
-                    return ok;
-                }
-                if self.exhausted {
-                    return false;
-                }
-            } else if lhs_meta.height <= FAST_MAX_ONLY_HEIGHT
-                && rhs_meta.height <= FAST_MAX_ONLY_HEIGHT
-            {
-                if let Some(ok) = self.leq_max_only_fast(lhs, offset, rhs) {
-                    return ok;
-                }
-                if self.exhausted {
-                    return false;
-                }
-                if lhs_meta.height <= FAST_LEQ_HEIGHT && rhs_meta.height <= FAST_LEQ_HEIGHT {
-                    let mut positive = [NameId(0); FAST_POSITIVE_CAP];
-                    let mut pos_len = 0_usize;
-                    let mut budget = FAST_LEQ_BUDGET;
-                    if let Some(ok) = self.leq_offset_fast(
-                        lhs,
-                        offset,
-                        rhs,
-                        &mut positive,
-                        &mut pos_len,
-                        &mut budget,
-                    ) {
-                        return ok;
-                    }
-                    if self.exhausted {
-                        return false;
-                    }
-                }
+                return self.leq_offset_fast(lhs, offset, rhs, &mut positive, &mut pos_len);
             }
         }
         let Some(mut memo) = self.build_leq_memo(lhs, rhs, offset) else {
@@ -789,31 +756,22 @@ impl LevelArena {
         self.leq_offset(lhs, offset, 0, &mut memo)
     }
 
-    fn leq_max_only_fast(
-        &mut self,
-        lhs: LevelId,
-        initial_offset: u32,
-        rhs: LevelId,
-    ) -> Option<bool> {
-        if matches!(self.get(lhs), Some(Level::IMax(..)) | None)
-            || matches!(self.get(rhs), Some(Level::IMax(..)) | None)
-        {
-            return None;
-        }
+    fn leq_max_only(&mut self, lhs: LevelId, initial_offset: u32, rhs: LevelId) -> bool {
         let mut param_sups = [(NameId(0), 0_u32); FAST_MAX_PARAMS];
         let mut stack = [(LevelId(0), 0_u32); FAST_MAX_STACK];
-        let mut budget = FAST_MAX_ONLY_BUDGET;
-        let (const_sup, sup_len) =
-            self.collect_max_only_rhs(rhs, &mut param_sups, &mut stack, &mut budget)?;
-        let sups = param_sups.get(..sup_len)?;
-        self.check_max_only_lhs(
-            lhs,
-            initial_offset,
-            const_sup,
-            sups,
-            &mut stack,
-            &mut budget,
-        )
+        let Some((const_sup, sup_len, spilled_sups)) =
+            self.collect_max_only_rhs(rhs, &mut param_sups, &mut stack)
+        else {
+            return false;
+        };
+        if let Some(map_sups) = spilled_sups {
+            self.check_max_only_lhs_map(lhs, initial_offset, const_sup, &map_sups)
+        } else {
+            let Some(sups) = param_sups.get(..sup_len) else {
+                return false;
+            };
+            self.check_max_only_lhs(lhs, initial_offset, const_sup, sups, &mut stack)
+        }
     }
 
     fn collect_max_only_rhs(
@@ -821,22 +779,15 @@ impl LevelArena {
         rhs: LevelId,
         param_sups: &mut [(NameId, u32); FAST_MAX_PARAMS],
         stack: &mut [(LevelId, u32); FAST_MAX_STACK],
-        budget: &mut u32,
-    ) -> Option<(u32, usize)> {
+    ) -> Option<MaxOnlyRhs> {
         let mut const_sup = 0_u32;
         let mut sup_len = 0_usize;
-        let mut sp = 1_usize;
+        let mut plen = 1_usize;
         *stack.get_mut(0)? = (rhs, 0_u32);
-        while sp > 0 {
-            if *budget == 0 {
-                return None;
-            }
-            *budget = budget.saturating_sub(1);
+        while let Some((cur, off)) = pop_max_pending(stack, &mut plen) {
             if !self.burn() {
                 return None;
             }
-            sp = sp.saturating_sub(1);
-            let &(cur, off) = stack.get(sp)?;
             match self.get(cur) {
                 Some(Level::Zero) => {
                     if off > const_sup {
@@ -847,40 +798,146 @@ impl LevelArena {
                     if off > const_sup {
                         const_sup = off;
                     }
-                    let mut found = false;
-                    for entry in param_sups.get_mut(..sup_len)? {
-                        if entry.0 == param {
-                            if off > entry.1 {
-                                entry.1 = off;
+                    if !upsert_param_sup(param_sups, &mut sup_len, param, off) {
+                        let mut spilled_pending = BTreeMap::new();
+                        for &(id, p_off) in stack.get(..plen)? {
+                            let slot = spilled_pending.entry(id).or_insert(p_off);
+                            if p_off > *slot {
+                                *slot = p_off;
                             }
-                            found = true;
-                            break;
                         }
-                    }
-                    if !found {
-                        let slot = param_sups.get_mut(sup_len)?;
-                        *slot = (param, off);
-                        sup_len = sup_len.checked_add(1)?;
+                        let mut spilled_sups = BTreeMap::new();
+                        for &(known, p_off) in param_sups.get(..sup_len)? {
+                            spilled_sups.insert(known, p_off);
+                        }
+                        let slot = spilled_sups.entry(param).or_insert(off);
+                        if off > *slot {
+                            *slot = off;
+                        }
+                        let total_const = self.finish_max_only_rhs_map(
+                            const_sup,
+                            &mut spilled_pending,
+                            &mut spilled_sups,
+                        )?;
+                        return Some((total_const, 0, Some(spilled_sups)));
                     }
                 }
                 Some(Level::Succ(inner)) => {
-                    let next = off.checked_add(1)?;
-                    *stack.get_mut(sp)? = (inner, next);
-                    sp = sp.checked_add(1)?;
+                    if let Some(next) = off.checked_add(1)
+                        && !push_max_pending(stack, &mut plen, inner, next)
+                    {
+                        return self.spill_max_only_rhs(
+                            const_sup,
+                            param_sups.get(..sup_len)?,
+                            stack.get(..plen)?,
+                            Some((inner, next)),
+                            None,
+                        );
+                    }
                 }
                 Some(Level::Max(left, right)) => {
-                    let next_sp = sp.checked_add(1)?;
-                    if next_sp >= FAST_MAX_STACK {
-                        return None;
+                    let pushed_left = push_max_pending(stack, &mut plen, left, off);
+                    let pushed_right =
+                        pushed_left && push_max_pending(stack, &mut plen, right, off);
+                    if !pushed_right {
+                        return self.spill_max_only_rhs(
+                            const_sup,
+                            param_sups.get(..sup_len)?,
+                            stack.get(..plen)?,
+                            if pushed_left {
+                                Some((right, off))
+                            } else {
+                                Some((left, off))
+                            },
+                            if pushed_left {
+                                None
+                            } else {
+                                Some((right, off))
+                            },
+                        );
                     }
-                    *stack.get_mut(sp)? = (right, off);
-                    *stack.get_mut(next_sp)? = (left, off);
-                    sp = next_sp.checked_add(1)?;
                 }
                 Some(Level::IMax(..)) | None => return None,
             }
         }
-        Some((const_sup, sup_len))
+        Some((const_sup, sup_len, None))
+    }
+
+    fn spill_max_only_rhs(
+        &mut self,
+        const_sup: u32,
+        param_sups: &[(NameId, u32)],
+        pending: &[(LevelId, u32)],
+        extra_first: Option<(LevelId, u32)>,
+        extra_second: Option<(LevelId, u32)>,
+    ) -> Option<MaxOnlyRhs> {
+        let mut spilled_pending = BTreeMap::new();
+        for &(id, p_off) in pending {
+            let slot = spilled_pending.entry(id).or_insert(p_off);
+            if p_off > *slot {
+                *slot = p_off;
+            }
+        }
+        for (id, p_off) in [extra_first, extra_second].into_iter().flatten() {
+            let slot = spilled_pending.entry(id).or_insert(p_off);
+            if p_off > *slot {
+                *slot = p_off;
+            }
+        }
+        let mut spilled_sups = BTreeMap::new();
+        for &(known, p_off) in param_sups {
+            spilled_sups.insert(known, p_off);
+        }
+        let total_const =
+            self.finish_max_only_rhs_map(const_sup, &mut spilled_pending, &mut spilled_sups)?;
+        Some((total_const, 0, Some(spilled_sups)))
+    }
+
+    fn finish_max_only_rhs_map(
+        &mut self,
+        mut const_sup: u32,
+        pending: &mut BTreeMap<LevelId, u32>,
+        param_sups: &mut BTreeMap<NameId, u32>,
+    ) -> Option<u32> {
+        while let Some((cur, off)) = pending.pop_last() {
+            if !self.burn() {
+                return None;
+            }
+            match self.get(cur) {
+                Some(Level::Zero) => {
+                    if off > const_sup {
+                        const_sup = off;
+                    }
+                }
+                Some(Level::Param(param)) => {
+                    if off > const_sup {
+                        const_sup = off;
+                    }
+                    let slot = param_sups.entry(param).or_insert(off);
+                    if off > *slot {
+                        *slot = off;
+                    }
+                }
+                Some(Level::Succ(inner)) => {
+                    if let Some(next) = off.checked_add(1) {
+                        let slot = pending.entry(inner).or_insert(next);
+                        if next > *slot {
+                            *slot = next;
+                        }
+                    }
+                }
+                Some(Level::Max(left, right)) => {
+                    for child in [left, right] {
+                        let slot = pending.entry(child).or_insert(off);
+                        if off > *slot {
+                            *slot = off;
+                        }
+                    }
+                }
+                Some(Level::IMax(..)) | None => return None,
+            }
+        }
+        Some(const_sup)
     }
 
     fn check_max_only_lhs(
@@ -890,29 +947,25 @@ impl LevelArena {
         const_sup: u32,
         param_sups: &[(NameId, u32)],
         stack: &mut [(LevelId, u32); FAST_MAX_STACK],
-        budget: &mut u32,
-    ) -> Option<bool> {
-        let mut sp = 1_usize;
-        *stack.get_mut(0)? = (lhs, initial_offset);
-        while sp > 0 {
-            if *budget == 0 {
-                return None;
-            }
-            *budget = budget.saturating_sub(1);
+    ) -> bool {
+        let mut plen = 1_usize;
+        let Some(first) = stack.get_mut(0) else {
+            return false;
+        };
+        *first = (lhs, initial_offset);
+        while let Some((cur, off)) = pop_max_pending(stack, &mut plen) {
             if !self.burn() {
-                return Some(false);
+                return false;
             }
-            sp = sp.saturating_sub(1);
-            let &(cur, off) = stack.get(sp)?;
             match self.get(cur) {
                 Some(Level::Zero) => {
                     if off > const_sup {
-                        return Some(false);
+                        return false;
                     }
                 }
                 Some(Level::Param(param)) => {
                     if off > const_sup {
-                        return Some(false);
+                        return false;
                     }
                     let mut rhs_off = None;
                     for &(known, sup_off) in param_sups {
@@ -921,33 +974,146 @@ impl LevelArena {
                             break;
                         }
                     }
-                    let Some(max_off) = rhs_off else {
-                        return Some(false);
-                    };
-                    if off > max_off {
-                        return Some(false);
+                    if rhs_off.is_none_or(|max_off| off > max_off) {
+                        return false;
                     }
                 }
                 Some(Level::Succ(inner)) => {
                     let Some(next) = off.checked_add(1) else {
-                        return Some(false);
+                        return false;
                     };
-                    *stack.get_mut(sp)? = (inner, next);
-                    sp = sp.checked_add(1)?;
+                    if !push_max_pending(stack, &mut plen, inner, next) {
+                        let Some(rest) = stack.get(..plen) else {
+                            return false;
+                        };
+                        return self.spill_max_only_lhs(
+                            const_sup,
+                            param_sups,
+                            None,
+                            rest,
+                            (inner, next),
+                            None,
+                        );
+                    }
                 }
                 Some(Level::Max(left, right)) => {
-                    let next_sp = sp.checked_add(1)?;
-                    if next_sp >= FAST_MAX_STACK {
-                        return None;
+                    let pushed_left = push_max_pending(stack, &mut plen, left, off);
+                    let pushed_right =
+                        pushed_left && push_max_pending(stack, &mut plen, right, off);
+                    if !pushed_right {
+                        let Some(rest) = stack.get(..plen) else {
+                            return false;
+                        };
+                        return self.spill_max_only_lhs(
+                            const_sup,
+                            param_sups,
+                            None,
+                            rest,
+                            if pushed_left {
+                                (right, off)
+                            } else {
+                                (left, off)
+                            },
+                            if pushed_left {
+                                None
+                            } else {
+                                Some((right, off))
+                            },
+                        );
                     }
-                    *stack.get_mut(sp)? = (right, off);
-                    *stack.get_mut(next_sp)? = (left, off);
-                    sp = next_sp.checked_add(1)?;
                 }
-                Some(Level::IMax(..)) | None => return None,
+                Some(Level::IMax(..)) | None => return false,
             }
         }
-        Some(true)
+        true
+    }
+
+    fn check_max_only_lhs_map(
+        &mut self,
+        lhs: LevelId,
+        initial_offset: u32,
+        const_sup: u32,
+        param_sups: &BTreeMap<NameId, u32>,
+    ) -> bool {
+        self.spill_max_only_lhs(
+            const_sup,
+            &[],
+            Some(param_sups),
+            &[],
+            (lhs, initial_offset),
+            None,
+        )
+    }
+
+    fn spill_max_only_lhs(
+        &mut self,
+        const_sup: u32,
+        slice_sups: &[(NameId, u32)],
+        map_sups: Option<&BTreeMap<NameId, u32>>,
+        rest: &[(LevelId, u32)],
+        extra_first: (LevelId, u32),
+        extra_second: Option<(LevelId, u32)>,
+    ) -> bool {
+        let mut pending = BTreeMap::new();
+        for &(id, p_off) in rest {
+            let slot = pending.entry(id).or_insert(p_off);
+            if p_off > *slot {
+                *slot = p_off;
+            }
+        }
+        for (id, p_off) in [Some(extra_first), extra_second].into_iter().flatten() {
+            let slot = pending.entry(id).or_insert(p_off);
+            if p_off > *slot {
+                *slot = p_off;
+            }
+        }
+        while let Some((cur, off)) = pending.pop_last() {
+            if !self.burn() {
+                return false;
+            }
+            match self.get(cur) {
+                Some(Level::Zero) => {
+                    if off > const_sup {
+                        return false;
+                    }
+                }
+                Some(Level::Param(param)) => {
+                    if off > const_sup {
+                        return false;
+                    }
+                    let rhs_off = map_sups.map_or_else(
+                        || {
+                            slice_sups
+                                .iter()
+                                .find_map(|&(known, sup_off)| (known == param).then_some(sup_off))
+                        },
+                        |map| map.get(&param).copied(),
+                    );
+                    if rhs_off.is_none_or(|max_off| off > max_off) {
+                        return false;
+                    }
+                }
+                Some(Level::Succ(inner)) => {
+                    let Some(next) = off.checked_add(1) else {
+                        return false;
+                    };
+                    let slot = pending.entry(inner).or_insert(next);
+                    if next > *slot {
+                        *slot = next;
+                    }
+                }
+                Some(Level::Max(left, right)) => {
+                    for child in [left, right] {
+                        let slot = pending.entry(child).or_insert(off);
+                        if off > *slot {
+                            *slot = off;
+                        }
+                    }
+                }
+                Some(Level::IMax(..)) | None => return false,
+            }
+        }
+        true
     }
 
     fn leq_offset_fast(
@@ -957,77 +1123,77 @@ impl LevelArena {
         rhs: LevelId,
         positive: &mut [NameId; FAST_POSITIVE_CAP],
         pos_len: &mut usize,
-        budget: &mut u32,
-    ) -> Option<bool> {
-        if *budget == 0 {
-            return None;
-        }
-        *budget = budget.saturating_sub(1);
+    ) -> bool {
         if !self.burn() {
-            return Some(false);
+            return false;
         }
         if lhs == rhs && offset == 0 {
-            return Some(true);
+            return true;
         }
         match self.get(lhs) {
             Some(Level::Zero) => {
                 if offset == 0 {
-                    return Some(self.burn());
+                    return self.burn();
                 }
-                let active = positive.get(..*pos_len)?;
-                self.covers_fast(rhs, None, offset, active, budget)
+                let Some(active) = positive.get(..*pos_len) else {
+                    return false;
+                };
+                self.covers_fast(rhs, None, offset, active)
             }
             Some(Level::Param(param)) => {
-                let active = positive.get(..*pos_len)?;
+                let Some(active) = positive.get(..*pos_len) else {
+                    return false;
+                };
                 if offset > 0 {
-                    let has_const = self.covers_fast(rhs, None, offset, active, budget)?;
-                    if !has_const {
-                        return Some(false);
+                    if !self.covers_fast(rhs, None, offset, active) {
+                        return false;
                     }
                 } else if !self.burn() {
-                    return Some(false);
+                    return false;
                 }
-                let active = positive.get(..*pos_len)?;
-                self.covers_fast(rhs, Some(param), offset, active, budget)
-            }
-            Some(Level::Succ(inner)) => {
-                let Some(next) = offset.checked_add(1) else {
-                    return Some(false);
+                let Some(active) = positive.get(..*pos_len) else {
+                    return false;
                 };
-                self.leq_offset_fast(inner, next, rhs, positive, pos_len, budget)
+                self.covers_fast(rhs, Some(param), offset, active)
             }
+            Some(Level::Succ(inner)) => offset
+                .checked_add(1)
+                .is_some_and(|next| self.leq_offset_fast(inner, next, rhs, positive, pos_len)),
             Some(Level::Max(left, right)) => {
-                let first = self.leq_offset_fast(left, offset, rhs, positive, pos_len, budget)?;
-                if !first {
-                    return Some(false);
-                }
-                self.leq_offset_fast(right, offset, rhs, positive, pos_len, budget)
+                self.leq_offset_fast(left, offset, rhs, positive, pos_len)
+                    && self.leq_offset_fast(right, offset, rhs, positive, pos_len)
             }
             Some(Level::IMax(body, guard)) => {
                 let Some(Level::Param(param)) = self.get(guard) else {
-                    return Some(false);
+                    return false;
                 };
-                let guard_ok =
-                    self.leq_offset_fast(guard, offset, rhs, positive, pos_len, budget)?;
-                if !guard_ok {
-                    return Some(false);
+                if !self.leq_offset_fast(guard, offset, rhs, positive, pos_len) {
+                    return false;
                 }
-                let already = positive.get(..*pos_len)?.contains(&param);
+                let Some(active) = positive.get(..*pos_len) else {
+                    return false;
+                };
+                let already = active.contains(&param);
                 let pushed = if already {
                     false
                 } else {
-                    let slot = positive.get_mut(*pos_len)?;
+                    let Some(slot) = positive.get_mut(*pos_len) else {
+                        return false;
+                    };
+                    let Some(next) = pos_len.checked_add(1) else {
+                        return false;
+                    };
                     *slot = param;
-                    *pos_len = pos_len.checked_add(1)?;
+                    *pos_len = next;
                     true
                 };
-                let ok = self.leq_offset_fast(body, offset, rhs, positive, pos_len, budget);
+                let ok = self.leq_offset_fast(body, offset, rhs, positive, pos_len);
                 if pushed {
                     *pos_len = pos_len.saturating_sub(1);
                 }
                 ok
             }
-            None => Some(false),
+            None => false,
         }
     }
 
@@ -1037,47 +1203,36 @@ impl LevelArena {
         unbounded: Option<NameId>,
         offset: u32,
         positive: &[NameId],
-        budget: &mut u32,
-    ) -> Option<bool> {
-        if *budget == 0 {
-            return None;
-        }
-        *budget = budget.saturating_sub(1);
+    ) -> bool {
         if !self.burn() {
-            return Some(false);
+            return false;
         }
         if unbounded.is_none() && offset == 0 {
-            return Some(true);
+            return true;
         }
         match self.get(rhs) {
-            Some(Level::Param(param)) => Some(unbounded.map_or_else(
+            Some(Level::Param(param)) => unbounded.map_or_else(
                 || offset == 1 && positive.contains(&param),
                 |target| param == target && offset == 0,
-            )),
+            ),
             Some(Level::Succ(inner)) => {
-                self.covers_fast(inner, unbounded, offset.saturating_sub(1), positive, budget)
+                self.covers_fast(inner, unbounded, offset.saturating_sub(1), positive)
             }
             Some(Level::Max(left, right)) => {
-                let first = self.covers_fast(left, unbounded, offset, positive, budget)?;
-                if first {
-                    return Some(true);
-                }
-                self.covers_fast(right, unbounded, offset, positive, budget)
+                self.covers_fast(left, unbounded, offset, positive)
+                    || self.covers_fast(right, unbounded, offset, positive)
             }
             Some(Level::IMax(body, guard)) => {
                 let Some(Level::Param(param)) = self.get(guard) else {
-                    return Some(false);
+                    return false;
                 };
                 if unbounded != Some(param) && !positive.contains(&param) {
-                    return Some(false);
+                    return false;
                 }
-                let first = self.covers_fast(body, unbounded, offset, positive, budget)?;
-                if first {
-                    return Some(true);
-                }
-                self.covers_fast(guard, unbounded, offset, positive, budget)
+                self.covers_fast(body, unbounded, offset, positive)
+                    || self.covers_fast(guard, unbounded, offset, positive)
             }
-            Some(Level::Zero) | None => Some(false),
+            Some(Level::Zero) | None => false,
         }
     }
 
@@ -1575,12 +1730,14 @@ impl LevelArena {
                 nonzero: false,
                 zero: true,
                 has_param: false,
+                imax_flag: 0,
             },
             Level::Param(_) => LevelMeta {
                 height: 0,
                 nonzero: false,
                 zero: false,
                 has_param: true,
+                imax_flag: 0,
             },
             Level::Succ(inner) => {
                 let inner = self.get_meta(inner)?;
@@ -1589,6 +1746,7 @@ impl LevelArena {
                     nonzero: true,
                     zero: false,
                     has_param: inner.has_param,
+                    imax_flag: inner.imax_flag,
                 }
             }
             Level::Max(lhs, rhs) | Level::IMax(lhs, rhs) => {
@@ -1600,10 +1758,93 @@ impl LevelArena {
                     nonzero: rhs.nonzero || (!imax && lhs.nonzero),
                     zero: rhs.zero && (imax || lhs.zero),
                     has_param: lhs.has_param || rhs.has_param,
+                    imax_flag: match (imax, lhs.imax_flag, rhs.imax_flag) {
+                        (false, 0, 0) => 0,
+                        _ => 1,
+                    },
                 }
             }
         })
     }
+}
+
+fn push_max_pending(
+    pending: &mut [(LevelId, u32); FAST_MAX_STACK],
+    len: &mut usize,
+    id: LevelId,
+    off: u32,
+) -> bool {
+    let Some(slice) = pending.get_mut(..*len) else {
+        return false;
+    };
+    for entry in slice {
+        if entry.0 == id {
+            if off > entry.1 {
+                entry.1 = off;
+            }
+            return true;
+        }
+    }
+    let Some(slot) = pending.get_mut(*len) else {
+        return false;
+    };
+    let Some(next) = len.checked_add(1) else {
+        return false;
+    };
+    *slot = (id, off);
+    *len = next;
+    true
+}
+
+fn pop_max_pending(
+    pending: &mut [(LevelId, u32); FAST_MAX_STACK],
+    len: &mut usize,
+) -> Option<(LevelId, u32)> {
+    if *len == 0 {
+        return None;
+    }
+    let slice = pending.get(..*len)?;
+    let mut best_idx = 0_usize;
+    let mut best = *slice.first()?;
+    for (idx, &item) in slice.iter().enumerate().skip(1) {
+        if item.0 > best.0 {
+            best_idx = idx;
+            best = item;
+        }
+    }
+    let last_idx = len.saturating_sub(1);
+    let last = *pending.get(last_idx)?;
+    *pending.get_mut(best_idx)? = last;
+    *len = last_idx;
+    Some(best)
+}
+
+fn upsert_param_sup(
+    param_sups: &mut [(NameId, u32); FAST_MAX_PARAMS],
+    len: &mut usize,
+    param: NameId,
+    off: u32,
+) -> bool {
+    let Some(slice) = param_sups.get_mut(..*len) else {
+        return false;
+    };
+    for entry in slice {
+        if entry.0 == param {
+            if off > entry.1 {
+                entry.1 = off;
+            }
+            return true;
+        }
+    }
+    let Some(slot) = param_sups.get_mut(*len) else {
+        return false;
+    };
+    let Some(next) = len.checked_add(1) else {
+        return false;
+    };
+    *slot = (param, off);
+    *len = next;
+    true
 }
 
 fn hash_level(node: Level) -> u64 {
@@ -2503,15 +2744,17 @@ mod tests {
         arena.refuel(1 << 18);
         let mut positive = [NameId(0); super::FAST_POSITIVE_CAP];
         let mut pos_len = 0_usize;
-        let mut budget = super::FAST_LEQ_BUDGET;
-        if let Some(fast_actual) =
-            arena.leq_offset_fast(lhs, offset, rhs, &mut positive, &mut pos_len, &mut budget)
+        if arena
+            .get_meta(lhs)
+            .is_some_and(|m| m.height <= super::FAST_IMAX_HEIGHT)
+            && arena
+                .get_meta(rhs)
+                .is_some_and(|m| m.height <= super::FAST_IMAX_HEIGHT)
         {
+            let fast_actual = arena.leq_offset_fast(lhs, offset, rhs, &mut positive, &mut pos_len);
             assert!(!arena.exhausted(), "fast exhausted");
             assert_eq!(fast_actual, expected, "fast {lhs:?} +{offset} <= {rhs:?}");
             assert_eq!(pos_len, 0, "positive stack leaked");
-        } else {
-            assert!(!arena.exhausted(), "fallback set exhausted");
         }
         if offset == 0 {
             arena.refuel(1 << 18);
@@ -2650,7 +2893,7 @@ mod tests {
             (sp5, u32::MAX, chain63, false),
         ] {
             arena.refuel(1 << 18);
-            assert_eq!(arena.leq_max_only_fast(lhs, off, rhs), Some(expected));
+            assert_eq!(arena.leq_max_only(lhs, off, rhs), expected);
             assert!(!arena.exhausted());
             arena.refuel(1 << 18);
             let mut memo = arena.build_leq_memo(lhs, rhs, off).ok_or("memo")?;
@@ -2662,21 +2905,117 @@ mod tests {
             chain69 = arena.max(chain69, p).ok_or("chain69")?;
         }
         arena.refuel(1 << 18);
-        assert_eq!(arena.leq_max_only_fast(chain69, 0, chain69), None);
+        assert!(arena.leq_max_only(chain69, 0, chain69));
+        assert!(!arena.exhausted());
+        let mut chain69_rev = *params.get(69).ok_or("r69")?;
+        for idx in (0..69_usize).rev() {
+            let p = *params.get(idx).ok_or("rp")?;
+            chain69_rev = arena.max(chain69_rev, p).ok_or("chain69_rev")?;
+        }
+        arena.refuel(1 << 18);
+        assert!(arena.leq_max_only(chain69, 0, chain69_rev));
+        assert!(!arena.exhausted());
+        let chain69_missing = arena.max(*params.first().ok_or("m0")?, p69).ok_or("m")?;
+        arena.refuel(1 << 18);
+        assert!(!arena.leq_max_only(chain69, 0, chain69_missing));
         assert!(!arena.exhausted());
         let bad_imax = arena.imax(p5, zero).ok_or("bad_imax")?;
         let with_imax = arena.max(chain63, bad_imax).ok_or("with_imax")?;
         arena.refuel(1 << 18);
-        assert_eq!(arena.leq_max_only_fast(with_imax, 0, chain63), None);
+        assert!(!arena.leq_normalized(with_imax, chain63));
         assert!(!arena.exhausted());
         arena.refuel(1 << 18);
-        assert_eq!(arena.leq_max_only_fast(chain63, 0, with_imax), None);
+        assert!(arena.leq_normalized(chain63, with_imax));
         assert!(!arena.exhausted());
         for fuel in 0..=12_u64 {
             arena.refuel(fuel);
             let got = arena.leq_normalized(chain63, reordered);
             assert!(!got && arena.exhausted(), "fuel={fuel}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn fast_paths_never_double_charge_fuel_against_base_counterexamples() -> Result<(), &'static str>
+    {
+        let mut arena = LevelArena::new();
+        let mut layer = Vec::new();
+        for idx in 0..64_u32 {
+            layer.push(arena.param(NameId(idx.saturating_add(1))).ok_or("p")?);
+        }
+        let last_param = *layer.last().ok_or("last")?;
+        while layer.len() > 1 {
+            let mut next = Vec::new();
+            let mut iter = layer.into_iter();
+            while let Some(left) = iter.next() {
+                if let Some(right) = iter.next() {
+                    next.push(arena.max(left, right).ok_or("join")?);
+                } else {
+                    next.push(left);
+                }
+            }
+            layer = next;
+        }
+        arena.refuel(1 << 20);
+        let balanced64 = arena
+            .normalize(*layer.first().ok_or("balanced64")?)
+            .ok_or("norm_balanced64")?;
+        arena.refuel(300);
+        let accepted_balanced = arena.leq(last_param, balanced64);
+        assert!(accepted_balanced && !arena.exhausted());
+        assert!(300_u64.saturating_sub(arena.fuel) <= 258);
+
+        let u = arena.param(NameId(100)).ok_or("u")?;
+        let mut dag = u;
+        for step in 0..8_u32 {
+            let x = arena
+                .param(NameId(200_u32.saturating_add(step)))
+                .ok_or("x")?;
+            let y = arena
+                .param(NameId(300_u32.saturating_add(step)))
+                .ok_or("y")?;
+            let left = arena.max(dag, x).ok_or("l")?;
+            let right = arena.max(dag, y).ok_or("r")?;
+            dag = arena.max(left, right).ok_or("d")?;
+        }
+        arena.refuel(1 << 20);
+        let dag = arena.normalize(dag).ok_or("norm_dag")?;
+        arena.refuel(300);
+        let accepted_dag = arena.leq(u, dag);
+        assert!(accepted_dag && !arena.exhausted());
+        assert!(300_u64.saturating_sub(arena.fuel) <= 94);
+
+        let mut offset_dag = u;
+        for _ in 0..80_u32 {
+            let lifted = arena.succ(offset_dag).ok_or("lifted")?;
+            offset_dag = arena.max(offset_dag, lifted).ok_or("odag")?;
+        }
+        arena.refuel(1 << 20);
+        let offset_dag = arena.normalize(offset_dag).ok_or("norm_odag")?;
+        let raw_top = arena.succ(offset_dag).ok_or("top")?;
+        let top = arena.normalize(raw_top).ok_or("norm_top")?;
+        arena.refuel(1_000);
+        assert!(arena.leq(offset_dag, top) && !arena.exhausted());
+        assert!(1_000_u64.saturating_sub(arena.fuel) <= 400);
+        arena.refuel(10);
+        assert!(!arena.leq(offset_dag, top) && arena.exhausted());
+
+        let mut spill_dag = u;
+        for step in 0..72_u32 {
+            let fresh = arena
+                .param(NameId(500_u32.saturating_add(step)))
+                .ok_or("f")?;
+            let lifted = arena.succ(spill_dag).ok_or("sl")?;
+            let joined = arena.max(lifted, fresh).ok_or("sj")?;
+            spill_dag = arena.max(spill_dag, joined).ok_or("sd")?;
+        }
+        arena.refuel(1 << 20);
+        let spill_dag = arena.normalize(spill_dag).ok_or("norm_sdag")?;
+        arena.refuel(1_000);
+        assert!(arena.leq_normalized(u, spill_dag) && !arena.exhausted());
+        assert!(1_000_u64.saturating_sub(arena.fuel) <= 400);
+        arena.refuel(5);
+        assert!(!arena.leq_normalized(u, spill_dag) && arena.exhausted());
         Ok(())
     }
 
