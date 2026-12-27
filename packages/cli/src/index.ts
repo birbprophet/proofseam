@@ -170,7 +170,7 @@ Commands:
   trace-audit --manifest PATH [RECEIPT...]   trace seam receipt gate
   witness ...                                delegate to proofseam-witness
   verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
-  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop|seam-manifest|planted-fault|zero-magic-constant ...  validate a contract/boundary gate
+  gate anti-theater|transcript|quorum|boundary|immutability|contract-lock|coverage-drop|seam-manifest|decision-lock|planted-fault|zero-magic-constant ...  validate a contract/boundary gate
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   lock [WORKFLOW]... [--check|--update] ...  write, update, or check a contract-lock manifest
   cache key|put|get|verify ...               Merkle content-hash receipt cache
@@ -350,6 +350,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           baseManifest: optS("base-manifest"),
           observed: optS("observed"),
           cwd: optS("cwd"),
+          replace: Flag.String("replace").pipe(Flag.atLeast(0)),
           json: boolF("json"),
         },
         (c) => Cmd.executeGate(c).pipe(E.tap(tap(st)))

@@ -34,21 +34,31 @@ export const readRegularFile = (filePath: string): R.Result<string, string> => {
   const st = stRes.success;
   if (st === undefined || st.isSymbolicLink() || !st.isFile())
     return R.fail(`File is missing or not a regular file: ${filePath}`);
-  return R.try({
-    try: () => fs.readFileSync(abs, "utf8"),
-    catch: () => `Unable to read file: ${filePath}`,
-  });
+  return R.flatMap(
+    R.try({
+      try: () => fs.readFileSync(abs),
+      catch: () => `Unable to read file: ${filePath}`,
+    }),
+    (bytes) => Sh.decodeStrictUtf8({ bytes, label: filePath })
+  );
 };
 
 const readConfinedBytes = (
   cwd: string,
   relPath: string
 ): R.Result<Buffer, string> => {
-  const abs = path.resolve(cwd, relPath);
-  const rel = Sh.insideCwd({ cwd, file: abs });
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd)) return R.fail(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const abs = path.resolve(rootCwd, relPath);
+  const rel = Sh.insideCwd({ cwd: rootCwd, file: abs });
   if (rel === undefined) return R.fail(`Workflow path escapes cwd: ${relPath}`);
   const parts = Str.split(path.sep)(rel);
-  let cur = cwd;
+  let cur = rootCwd;
   for (let i = 0; i < parts.length; i += 1) {
     cur = path.join(cur, parts[i] ?? "");
     const stRes = R.try({
@@ -78,7 +88,9 @@ export const readConfinedFile = ({
   readonly cwd: string;
   readonly file: string;
 }): R.Result<string, string> =>
-  R.map(readConfinedBytes(cwd, file), (bytes) => bytes.toString("utf8"));
+  R.flatMap(readConfinedBytes(cwd, file), (bytes) =>
+    Sh.decodeStrictUtf8({ bytes, label: file })
+  );
 
 const MAX_ACTION_FILES = 5000;
 const listActionFiles = (cwd: string, dir: string): ReadonlyArray<string> => {
@@ -654,12 +666,16 @@ export const executeContractLockGate = ({
     );
   });
 
-const readUnlinkedFile = (filePath: string): R.Result<string, string> => {
+export const readUnlinkedFile = (
+  filePath: string
+): R.Result<string, string> => {
   const abs = path.resolve(filePath);
-  const parent = R.try(() =>
-    fs.lstatSync(path.dirname(abs), { throwIfNoEntry: false })
-  );
-  return R.isSuccess(parent) && parent.success?.isDirectory() === true
+  const parent = Sh.verifyUnlinkedPath({
+    targetPath: path.dirname(abs),
+    kind: "directory",
+    label: "Parent",
+  });
+  return R.isSuccess(parent)
     ? readRegularFile(abs)
     : R.fail(`Parent is missing or not a real directory: ${filePath}`);
 };
