@@ -656,7 +656,7 @@ impl<'a> Terms<'a> {
 
     #[inline]
     pub fn first_copy(&mut self, term: TermId, info: &Term) -> TermId {
-        if info.closed() || info.uses_far() {
+        if !term.is_base() || info.closed() || info.uses_far() {
             return term;
         }
         self.copies.first_known(self.base, term, info)

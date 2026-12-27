@@ -1471,7 +1471,8 @@ mod tests {
 
         let mut far = FarMap::new();
         let mut model: BTreeMap<u32, u32> = BTreeMap::new();
-        let count = u32::try_from(FAR_MOST_KEPT.saturating_add(1_024)).unwrap_or(0);
+        let count =
+            u32::try_from(FAR_MOST_KEPT.saturating_mul(2).saturating_add(1_024)).unwrap_or(0);
         for key in 0..count {
             let val = key.wrapping_mul(3).wrapping_add(1);
             far.set(key, val);

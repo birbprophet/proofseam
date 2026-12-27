@@ -56,7 +56,7 @@ impl Copies {
             let first = split(entry).1 & !COPIED;
             return TermId(if first == VARIABLE { term.0 } else { first });
         }
-        if !self.enabled || skippable(info) {
+        if !self.enabled || skippable(info) || index(term.0) >= terms.len() {
             return term;
         }
         let known = self.far.get(term.0);
