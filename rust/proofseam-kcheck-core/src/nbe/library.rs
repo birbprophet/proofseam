@@ -266,6 +266,7 @@ pub(super) struct Own {
 
 impl Own {
     pub(super) fn add(&mut self, name: NameId, made: Made) {
+        drop(made.domains);
         self.by_name.insert(name, self.constants.len());
         self.targets.push(made.target);
         self.constants.push(made.constant);
