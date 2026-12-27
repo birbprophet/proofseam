@@ -57,29 +57,18 @@ pub(super) enum Side {
 }
 
 impl Side {
-    const fn at(self) -> usize {
+    const fn meta(self) -> (usize, u32) {
         match self {
-            Self::Type => 0,
-            Self::Quote => 1,
-            Self::Cheap => 3,
-            Self::Core => 4,
-            Self::Full => 5,
-            Self::Unfold => 6,
-            Self::Method => 7,
-            Self::Unit => 2,
-            Self::Body => 8,
-            Self::Literal => 9,
-        }
-    }
-
-    const fn bit(self) -> u32 {
-        match self {
-            Self::Type | Self::Body => 0,
-            Self::Cheap | Self::Core => 1,
-            Self::Full | Self::Literal => 2,
-            Self::Unfold | Self::Method => 3,
-            Self::Unit => 6,
-            Self::Quote => 7,
+            Self::Type => (0, 0),
+            Self::Quote => (1, 7),
+            Self::Unit => (2, 6),
+            Self::Cheap => (3, 1),
+            Self::Core => (4, 1),
+            Self::Full => (5, 2),
+            Self::Unfold => (6, 3),
+            Self::Method => (7, 3),
+            Self::Body => (8, 0),
+            Self::Literal => (9, 2),
         }
     }
 }
@@ -90,11 +79,12 @@ pub(super) struct Caches {
     sides: [Paged; 10],
     pub(super) conv: Memo,
     pub(super) fits: Memo,
+    pub(super) bodies: Memo,
     pub(super) levels: Memo,
     pub(super) lists: Memo,
     pub(super) rooted: Memo,
     pub(super) recall: Recall,
-    spare: (Memo, Memo),
+    spare: (Memo, Memo, Memo),
     pub(super) stuck: Memo,
     recent: Vec<(Val, Nat)>,
     pub(super) proj: ProjCache,
@@ -110,12 +100,14 @@ impl Caches {
             sides: [const { Paged::new() }; 10],
             conv: Memo::new(MEMO_LIMIT, on.has(4)),
             fits: Memo::new(MEMO_LIMIT, on.has(0)),
+            bodies: Memo::new(MEMO_LIMIT, on.has(0)),
             levels: Memo::new(MEMO_LIMIT, on.has(5)),
             lists: Memo::new(MEMO_LIMIT, on.has(5)),
             rooted: Memo::new(MEMO_LIMIT, on.has(7)),
             recall: Recall::new(),
             spare: (
                 Memo::new(MEMO_LIMIT, on.has(4)),
+                Memo::new(MEMO_LIMIT, on.has(0)),
                 Memo::new(MEMO_LIMIT, on.has(0)),
             ),
             stuck: Memo::new(MEMO_LIMIT, on.has(2)),
@@ -131,16 +123,18 @@ impl Caches {
         self.switches.has(bit)
     }
 
-    const fn memos(&self) -> [&Memo; 8] {
+    const fn memos(&self) -> [&Memo; 10] {
         [
             &self.conv,
             &self.fits,
+            &self.bodies,
             &self.levels,
             &self.lists,
             &self.rooted,
             &self.stuck,
             &self.spare.0,
             &self.spare.1,
+            &self.spare.2,
         ]
     }
 
@@ -155,14 +149,14 @@ impl Caches {
     pub(super) fn get(&self, side: Side, at: Val) -> Val {
         Val(self
             .sides
-            .get(side.at())
+            .get(side.meta().0)
             .and_then(|l| l.get(index(at.0)))
             .unwrap_or(0))
     }
 
     #[inline]
     pub(super) fn set(&mut self, side: Side, at: Val, value: Val) {
-        if !self.enabled(side.bit()) {
+        if !self.enabled(side.meta().1) {
             return;
         }
         if let Some(pending) = &mut self.pending {
@@ -172,7 +166,7 @@ impl Caches {
     }
 
     fn write(&mut self, side: Side, at: Val, value: Val) {
-        if let Some(list) = self.sides.get_mut(side.at()) {
+        if let Some(list) = self.sides.get_mut(side.meta().0) {
             list.set_growing(index(at.0), value.0);
         }
     }
@@ -182,15 +176,15 @@ impl Caches {
         self.forget_numbers();
         self.conv.clear();
         self.fits.clear();
+        self.bodies.clear();
         self.levels.clear();
         self.lists.clear();
         self.rooted.clear();
         self.spare.0.clear();
         self.spare.1.clear();
+        self.spare.2.clear();
         self.recall.clear();
-        self.proj.clear();
-        self.telescopes.clear();
-        self.literal_ok = 0;
+        self.reset_ephemeral();
         if let Some(pending) = &mut self.pending {
             pending.clear();
         }
@@ -198,9 +192,12 @@ impl Caches {
 
     #[cfg(test)]
     pub(super) fn held(&self) -> Vec<usize> {
-        let memos = self.memos().into_iter().map(Memo::held);
-        let sides = self.sides.iter().map(Paged::held);
-        let mut held: Vec<usize> = memos.chain(sides).collect();
+        let mut held: Vec<usize> = self
+            .memos()
+            .into_iter()
+            .map(Memo::held)
+            .chain(self.sides.iter().map(Paged::held))
+            .collect();
         held.extend([
             self.recent.len(),
             self.recall.held(),
@@ -238,7 +235,7 @@ impl Caches {
     }
 
     pub(super) fn remember(&mut self, at: Val, value: &Nat) {
-        if !self.enabled(Side::Full.bit()) {
+        if !self.enabled(Side::Full.meta().1) {
             return;
         }
         if self.recent.len() >= RECENT {
@@ -250,27 +247,31 @@ impl Caches {
     const fn swap_spare(&mut self) {
         core::mem::swap(&mut self.conv, &mut self.spare.0);
         core::mem::swap(&mut self.fits, &mut self.spare.1);
+        core::mem::swap(&mut self.bodies, &mut self.spare.2);
     }
 
-    pub(super) fn begin_pending(&mut self) {
+    fn reset_ephemeral(&mut self) {
         self.literal_ok = 0;
         self.proj.clear();
         self.telescopes.clear();
+    }
+
+    pub(super) fn begin_pending(&mut self) {
+        self.reset_ephemeral();
         self.pending = Some(Vec::new());
         self.swap_spare();
     }
 
     pub(super) fn end_pending(&mut self) {
-        self.literal_ok = 0;
-        self.proj.clear();
-        self.telescopes.clear();
+        self.reset_ephemeral();
         self.forget_numbers();
         for (side, at) in self.pending.take().unwrap_or_default() {
             self.write(side, at, Val::NONE);
         }
         self.recall.forget_noted();
-        self.conv.empty();
-        self.fits.empty();
+        [&mut self.conv, &mut self.fits, &mut self.bodies]
+            .into_iter()
+            .for_each(Memo::empty);
         self.swap_spare();
     }
 }
@@ -493,12 +494,11 @@ impl<'a> Core<'a> {
 
     pub(super) fn require_declared(&self, word: Word) -> Res<NameId> {
         let name = self.word(word);
-        let known = self.library.place(name);
-        if known.is_some_and(|at| at < self.visible) {
-            Ok(name)
-        } else {
-            Err(Fail::Unknown(name).into())
-        }
+        self.library
+            .place(name)
+            .filter(|&at| at < self.visible)
+            .map(|_| name)
+            .ok_or_else(|| Fail::Unknown(name).into())
     }
 
     pub(super) fn inductive(&self, name: NameId) -> Option<&Inductive> {
@@ -542,9 +542,10 @@ impl<'a> Core<'a> {
         };
         self.steps = steps;
         if self.steps <= self.ceiling {
-            return Ok(());
+            Ok(())
+        } else {
+            Err(self.spent())
         }
-        Err(self.spent())
     }
 
     #[inline]
@@ -560,9 +561,10 @@ impl<'a> Core<'a> {
     #[inline]
     pub(super) const fn stride(&mut self, done: usize) -> Res<()> {
         if done.trailing_zeros() >= STRIDE_BITS {
-            return self.tick();
+            self.tick()
+        } else {
+            Ok(())
         }
-        Ok(())
     }
 
     #[cold]
@@ -649,15 +651,20 @@ impl<'a> Core<'a> {
         })
     }
 
+    const fn level_res(&self, ok: bool) -> Res<bool> {
+        if self.levels.exhausted() {
+            Err(Code::STEPS)
+        } else {
+            Ok(ok)
+        }
+    }
+
     pub(super) fn levels_equal(&mut self, a: LevelId, b: LevelId) -> Res<bool> {
         if a == b {
             return Ok(true);
         }
         let equal = self.levels.is_equiv(a, b);
-        if self.levels.exhausted() {
-            return Err(Code::STEPS);
-        }
-        Ok(equal)
+        self.level_res(equal)
     }
 
     pub(super) fn level_zero(&mut self, level: LevelId) -> Res<bool> {
@@ -666,24 +673,21 @@ impl<'a> Core<'a> {
 
     pub(super) fn level_leq(&mut self, a: LevelId, b: LevelId) -> Res<bool> {
         let below = self.levels.leq(a, b);
-        if self.levels.exhausted() {
-            return Err(Code::STEPS);
-        }
-        Ok(below)
+        self.level_res(below)
     }
 
     pub(super) fn lists_equal(&mut self, a: u32, b: u32) -> Res<bool> {
         if a == b {
             return Ok(true);
         }
-        let len = self.heap.terms.levels(a).len();
-        if len != self.heap.terms.levels(b).len() {
+        let (la, lb) = (self.heap.terms.levels(a), self.heap.terms.levels(b));
+        if la.len() != lb.len() {
             return Ok(false);
         }
-        for at in 0..len {
-            let left = *self.heap.terms.levels(a).get(at).ok_or(Fail::Invalid)?;
-            let right = *self.heap.terms.levels(b).get(at).ok_or(Fail::Invalid)?;
-            if !self.levels_equal(left, right)? {
+        for at in 0..la.len() {
+            let l = *self.heap.terms.levels(a).get(at).ok_or(Fail::Invalid)?;
+            let r = *self.heap.terms.levels(b).get(at).ok_or(Fail::Invalid)?;
+            if !self.levels_equal(l, r)? {
                 return Ok(false);
             }
         }

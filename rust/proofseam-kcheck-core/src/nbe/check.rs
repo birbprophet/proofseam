@@ -9,7 +9,7 @@ use super::constant::{
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
-use super::table::pair;
+use super::table::{Memo, pair};
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Scope, Shape, Val};
@@ -102,8 +102,7 @@ impl Core<'_> {
             }
             Node::Str(_) => self.check_literal(term, scope, Word::Str),
             Node::Bytes(id) => {
-                let text = self.heap.terms.text(id).ok_or(Fail::Invalid)?;
-                if !is_byte_hex(text) {
+                if !self.heap.terms.text(id).is_some_and(is_byte_hex) {
                     return Err(Fail::Invalid.into());
                 }
                 self.check_literal(term, scope, Word::Bytes)
@@ -226,12 +225,13 @@ impl Core<'_> {
             }
             return Ok(found.value);
         }
-        let memo = if self.heap.terms.shared(term, info) {
-            let at = self.heap.close(Shape::Lam, term, scope)?;
-            Some(pair(at.0, expected.0))
-        } else {
-            None
-        };
+        let memo = self
+            .heap
+            .terms
+            .shared(term, info)
+            .then(|| self.heap.close(Shape::Lam, term, scope))
+            .transpose()?
+            .map(|at| pair(at.0, expected.0));
         if memo.is_none_or(|key| self.caches.fits.get(key).is_none()) {
             self.nested(|core, _| inner_memo::check_against(core, term, scope, expected))?;
             if let Some(key) = memo {
@@ -324,6 +324,15 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena) {
         (&mut self.heap, &mut self.levels)
     }
+    fn memo(&mut self, bodies: bool) -> (&mut Memo, bool) {
+        let on = self.caches.enabled(0);
+        let m = if bodies {
+            &mut self.caches.bodies
+        } else {
+            &mut self.caches.fits
+        };
+        (m, on)
+    }
     fn node(&self, term: TermId) -> Node {
         Self::node(self, term)
     }
@@ -332,14 +341,11 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
         match op {
             Op::Tick => self.tick().map(|()| (Val::NONE, Val::NONE)),
             Op::Sort(l) => self.sort(l).map(|v| (v, Val::NONE)),
-            Op::AsSort(ty) => self
-                .as_sort(ty)?
-                .map(|l| (Val(l.0), Val::NONE))
-                .ok_or_else(|| Fail::NotSort(ty.0).into()),
-            Op::AsPi(ty) => self
-                .as_pi(ty)?
-                .map(|v| (v, Val::NONE))
-                .ok_or_else(|| Fail::Mismatch(ty.0).into()),
+            Op::AsSort(ty) => Ok((
+                Val(self.as_sort(ty)?.ok_or(Fail::NotSort(ty.0))?.0),
+                Val::NONE,
+            )),
+            Op::AsPi(ty) => Ok((self.as_pi(ty)?.ok_or(Fail::Mismatch(ty.0))?, Val::NONE)),
             Op::Domain(ty) => self.domain(ty).map(|v| (v, Val::NONE)),
             Op::Codomain(ty, arg) => self.codomain(ty, arg).map(|v| (v, Val::NONE)),
             Op::Conv(a, b) => self.conv(a, b).map(|r| (Val(u32::from(r)), Val::NONE)),
@@ -348,30 +354,12 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
             Op::Check(t, s, w) => self.check(t, s, w).map(|f| (f.ty, f.value)),
             Op::CheckSort(t, s, w) => self.check_sort(t, s, w).map(|(l, v)| (Val(l.0), v)),
             Op::CheckVal(v, s, e, w) => self.check_goal(v, s, e, w).map(|v| (v, Val::NONE)),
-            Op::CacheOn => {
-                let on = Val(u32::from(self.caches.enabled(0)));
-                let room = Val(u32::from(
-                    self.caches.fits.size() < inner_memo::FITS_INNER_LIMIT,
-                ));
-                Ok((on, room))
-            }
             Op::Recalled(k) => {
                 let f = self.caches.recalled(k);
                 Ok((f.ty, f.value))
             }
             Op::Recall(k, v, ty) => {
                 self.caches.recall(k, v, ty);
-                Ok((Val::NONE, Val::NONE))
-            }
-            Op::FitEq(entry) => {
-                let matched = self.caches.fits.get(entry.key) == Some(entry.val);
-                Ok((Val(u32::from(matched)), Val::NONE))
-            }
-            Op::FitSet(entry) => {
-                if self.caches.enabled(0) && self.caches.fits.size() < inner_memo::FITS_INNER_LIMIT
-                {
-                    self.caches.fits.set(entry.key, entry.val);
-                }
                 Ok((Val::NONE, Val::NONE))
             }
         }
