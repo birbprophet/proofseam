@@ -396,7 +396,8 @@ const pathDeps = (
   for (const [n, raw] of depEntries(pd)) {
     const fw = raw["workspace"] === "true";
     const sp = fw ? wd[n] : raw;
-    if (sp === undefined || !("path" in sp)) continue;
+    if (sp === undefined) return f(n);
+    if (!("path" in sp)) continue;
     const hit = localDep(root, fw ? root : dir, sp["path"]);
     if (hit === undefined) return f(n);
     out.push(hit);
@@ -422,9 +423,13 @@ export const resolveLocalPathDepClosure = (i: {
   const real = Res.try(() => unlinkedPath(i.workspaceRoot));
   if (bad(real)) return f("Workspace");
   const [root, dev] = [real.success, i.excludeCfgTest === true];
-  const wd = wsDeps(
-    subsetWs(readS(root, j(root, "Cargo.toml"), 1_048_576), dev)
-  );
+  const manifest = j(root, "Cargo.toml");
+  const entry = Res.try(() => lst(manifest));
+  if (bad(entry)) return f("Workspace");
+  const text =
+    entry.success === undefined ? undefined : readS(root, manifest, 1_048_576);
+  if (entry.success !== undefined && text === undefined) return f("Workspace");
+  const wd = wsDeps(subsetWs(text, dev));
   const q = [normR(i.crateRoot)];
   const qd = new Set(q);
   for (const rel of q) {

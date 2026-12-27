@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { walkLocalActions } from "@proofseam/core/contract";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
@@ -14,7 +15,11 @@ import { evaluateBoundaryGate } from "./boundary-gate.ts";
 import { readGateInput } from "./cli-shared.ts";
 import { readConfig } from "./config.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
-import { readConfinedFile, readUnlinkedFile } from "./contract-gates.ts";
+import {
+  loadLocalFiles,
+  readConfinedFile,
+  readUnlinkedFile,
+} from "./contract-gates.ts";
 import { inspectEnv } from "./env.ts";
 import { runCli } from "./index.ts";
 import { loadKnownViolations } from "./known-violations.ts";
@@ -193,4 +198,39 @@ it.live(
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   60_000
+);
+
+it.live("root actions allow a fallback only for an absent definition", () =>
+  Effect.gen(function* () {
+    const doc = { jobs: { test: { steps: [{ uses: "./" }] } } };
+    const verdict = yield* exhaustive({
+      axes: {
+        primary: ["missing", "valid", "malformed", "linked", "directory"],
+        alternate: [true, false],
+      } as const,
+      prop: ({ primary, alternate }) =>
+        withConsumer((cwd) =>
+          Effect.sync(() => {
+            const file = path.join(cwd, "action.yml");
+            const definition =
+              'name: "@"\nruns: { using: composite, steps: [] }\n';
+            if (alternate) putFile(cwd)("action.yaml", definition);
+            if (primary === "linked") fs.symlinkSync("action.yaml", file);
+            if (primary === "directory") fs.mkdirSync(file);
+            if (primary === "malformed" || primary === "valid")
+              write(file, definition, primary === "malformed");
+            const files = loadLocalFiles({
+              cwd,
+              workflows: [JSON.stringify(doc)],
+            });
+            const walk = walkLocalActions({ doc, files });
+            const accepted =
+              primary === "valid" || (primary === "missing" && alternate);
+            assert.strictEqual(walk.actions.length, accepted ? 1 : 0);
+            assert.strictEqual(walk.missing.length, accepted ? 0 : 1);
+          })
+        ),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+  })
 );

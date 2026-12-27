@@ -7,11 +7,16 @@ utf8(Value) :-
   ts:expr(Value, _, "string", Encoding, _, _),
   matchesRegex(Encoding, "(?i)^utf-?8$").
 
-lossy_read(Call, "readFileSync") :-
+reader("readFileSync").
+reader("readFile").
+
+lossy_read(Call, Method) :-
+  reader(Method),
   ts:argument(Call, 1, Encoding),
   utf8(Encoding).
 
-lossy_read(Call, "readFileSync") :-
+lossy_read(Call, Method) :-
+  reader(Method),
   ts:argument(Call, 1, Options),
   ts:property(Options, "encoding", Encoding),
   utf8(Encoding).

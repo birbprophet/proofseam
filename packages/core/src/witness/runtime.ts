@@ -111,7 +111,8 @@ const readDriver = (): E.Effect<string, WitnessError> => {
   const emb = embeddedDriver();
   if (emb !== undefined)
     return E.tryPromise({
-      try: () => emb.text(),
+      try: async () =>
+        decodeStrictUtf8(new Uint8Array(await emb.arrayBuffer())),
       catch: (e) => err(String(e)),
     });
   return sync(() => rd(DRIVER));

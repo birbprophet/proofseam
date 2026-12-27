@@ -1,8 +1,48 @@
 {
   "files": [
     {
-      "path": "packages/cli/src/semguard-canary.ts",
+      "path": "packages/cli/src/semguard-sync.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.readFileSync(\"config.json\", \"utf8\");\n"
+    },
+    {
+      "path": "packages/core/src/semguard-dash.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.readFileSync(\"config.json\", \"utf-8\");\n"
+    },
+    {
+      "path": "packages/cli/src/semguard-options.ts",
       "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.readFileSync(\"config.json\", { encoding: \"utf8\" });\n"
+    },
+    {
+      "path": "packages/core/src/semguard-buffer.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.readFileSync(\"config.json\").toString(\"utf-8\");\n"
+    },
+    {
+      "path": "packages/cli/src/semguard-async.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.promises.readFile(\"config.json\", \"utf8\");\n"
+    },
+    {
+      "path": "packages/core/src/semguard-async-options.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.promises.readFile(\"config.json\", { encoding: \"utf-8\" });\n"
+    },
+    {
+      "path": "packages/cli/src/semguard-bytes.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.readFileSync(\"config.json\");\n"
+    },
+    {
+      "path": "packages/core/src/semguard-async-bytes.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.promises.readFile(\"config.json\", { encoding: null });\n"
+    },
+    {
+      "path": "packages/core/src/semguard-strict.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = new TextDecoder(\"utf-8\", { fatal: true }).decode(fs.readFileSync(\"config.json\"));\n"
+    },
+    {
+      "path": "packages/cli/src/semguard-hex.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.readFileSync(\"config.json\").toString(\"hex\");\n"
+    },
+    {
+      "path": "packages/cli/src/semguard-excluded.test.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.readFileSync(\"config.json\", \"utf8\");\n"
     }
   ]
 }

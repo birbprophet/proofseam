@@ -144,9 +144,18 @@ const actionText = (text: string): string =>
 
 const namesOf = (cwd: string, use: C.LocalUse): ReadonlyArray<string> => {
   if (use.kind === "workflow") return [use.path];
-  return use.path === "."
-    ? ["action.yml", "action.yaml"]
-    : listActionFiles(cwd, use.path);
+  if (use.path !== ".") return listActionFiles(cwd, use.path);
+  const names: Array<string> = [];
+  for (const name of ["action.yml", "action.yaml"]) {
+    const inspected = Sh.inspectUnlinkedPath({
+      targetPath: path.join(cwd, name),
+      kind: "file",
+      label: name,
+    });
+    if (R.isFailure(inspected)) return [];
+    if (inspected.success !== undefined) names.push(name);
+  }
+  return names;
 };
 
 export const loadLocalFiles = ({
@@ -175,7 +184,7 @@ export const loadLocalFiles = ({
           names,
           (name) => [name, readConfinedBytes(cwd, name)] as const
         );
-        if (at !== "." && Arr.some(loaded, ([, r]) => R.isFailure(r))) continue;
+        if (Arr.some(loaded, ([, r]) => R.isFailure(r))) continue;
         for (const [name, content] of loaded)
           if (R.isSuccess(content)) {
             files.set(name, actionText(content.success));
