@@ -4,6 +4,13 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { type parseJsSync, parseSourceSync } from "./js-parse.ts";
+import {
+  applyEffectApi,
+  canTriggerObligation,
+  evalYieldValue,
+  hasTapeArgIn,
+  spreadChoiceObject,
+} from "./obligation-helpers.ts";
 import * as X from "./obligation-syntax.ts";
 import {
   type AstNode,
@@ -1390,9 +1397,13 @@ const evaluateProgram = (
   ): Val => {
     const { node } = fn;
     const recursive = stack.includes(node);
-    const hasTapeArg =
-      args !== null && A.some(args, (arg) => isTapeSpec(st, arg));
-    const setupLimit = hasTapeArg ? MAX_SETUP_TAPE_INLINE : MAX_SETUP_INLINE;
+    const setupLimit = hasTapeArgIn({
+      active,
+      args,
+      isTapeSpec: (arg) => isTapeSpec(st, arg),
+    })
+      ? MAX_SETUP_TAPE_INLINE
+      : MAX_SETUP_INLINE;
     const limit = active > 0 ? MAX_INLINE : setupLimit;
     if (recursive || inlined >= limit) {
       if (cannotMutate(st, fn)) return fresh(undefined, true);
@@ -2040,38 +2051,32 @@ const evaluateProgram = (
         ? values.wrapped(body.value)
         : values.api(path);
     }
-    const runEffectBody = (fn: FnVal, self?: Val): Val => {
-      if (stack.includes(fn.node) || inlined >= MAX_INLINE)
-        return unknownCall(st, self === undefined ? [fn] : [self, fn]);
-      const key = `${String(fn.id)}:${String(active > 0)}:${String(quiet > 0)}:${String(self?.id ?? 0)}`;
-      const hit = effRan.get(key);
-      if (hit !== undefined) {
-        applyEffects(st, hit[1]);
-        return values.eff(hit[0]);
-      }
-      const outerInlined = inlined;
-      inlined = 0;
-      const [exits, mine] = scoped(() =>
-        runFunction(deferredState(st, fn.node), fn, [], false, self)
-      );
-      inlined = outerInlined;
-      applyEffects(st, mine);
-      const out = merged(exits, false);
-      const value = out === undefined ? undef : out.value;
-      effRan.set(key, [value, mine]);
-      return values.eff(value);
-    };
-    if (path === "Effect.succeed" && vals.length >= 1) return values.eff(first);
-    if (path === "Effect.sync" && first.tag === "fn")
-      return runEffectBody(first);
-    if (path === "Effect.gen") {
-      const hasSelf = vals.length >= 2 && vals[1]?.tag === "fn";
-      const genFn = hasSelf ? vals[1] : first;
-      const self = hasSelf ? first : undefined;
-      if (genFn !== undefined && genFn.tag === "fn")
-        return runEffectBody(genFn, self);
-      return unknownCall(st, vals);
-    }
+    const effectOut = applyEffectApi({
+      ctx: {
+        active: () => active,
+        quiet: () => quiet,
+        inlined: () => inlined,
+        setInlined: (next) => {
+          inlined = next;
+        },
+        maxInline: MAX_INLINE,
+        stack,
+        undef,
+        effRan,
+        eff: values.eff,
+        unknownCall,
+        applyEffects,
+        deferredState,
+        runFunction,
+        scoped,
+        merged,
+      },
+      st,
+      path,
+      vals,
+      first,
+    });
+    if (effectOut !== undefined) return effectOut;
     if (open) return undefined;
     if (PURE_GLOBALS.has(path) || Str.startsWith("Math.")(path))
       convert(st, ...vals);
@@ -2294,76 +2299,55 @@ const evaluateProgram = (
     return callOpaque(st, target, base, vals);
   };
 
-  const applyObjectProp = (st: State, env: Env, out: Val, p: AstNode): void => {
-    const key = memberKey(st, env, p);
-    const v = evaluate(st, env, p["value"]);
-    const cell = cellOf(st, out);
-    const held = cell.fields.get(key);
-    if (held?.tag === "volatile") cell.fields.set(key, undef);
-    if (p["kind"] === "get" || p["kind"] === "set") {
-      const bodies = held?.tag === "volatile" ? held.bodies : [];
-      if (isComputed(key)) forget(cell, key);
-      cell.fields.set(key, values.volatile([...bodies, v]));
-      cell.traps = new Set([...cell.traps, v]);
-    } else write(st, out, key, v);
-  };
-  const evalObjectProps = (
+  const evalObject = (
     st: State,
     env: Env,
-    props: ReadonlyArray<unknown>,
-    start: number,
-    out: Val
+    node: AstNode,
+    start = 0,
+    out = newObject(st, [], true)
   ): Val => {
+    const props = X.nodesOf(node, "properties");
     for (let i = start; i < props.length; i += 1) {
       const p = props[i];
       if (!X.isNode(p)) continue;
       if (X.typeOf(p) === "SpreadElement") {
         const from = evaluate(st, env, p["argument"]);
-        if (
-          from.tag === "choice" &&
-          from.options.length <= MAX_VARIANTS &&
-          A.every(
-            from.options,
-            (o) => o.tag === "obj" && st.heap.get(o) !== undefined
-          )
-        ) {
+        if (from.tag === "choice") {
           const baseCell = cellOf(st, out);
-          const baseFields: ReadonlyArray<readonly [string, Val]> = [
-            ...baseCell.fields,
-          ];
-          const baseComplete = baseCell.complete;
-          const variants: Array<Val> = [];
-          const states: Array<State> = [];
-          for (const option of from.options) {
-            const s = cloneState(st);
-            const copy = newObject(s, baseFields, baseComplete);
-            copyFields(s, env, copy, option);
-            variants.push(evalObjectProps(s, env, props, i + 1, copy));
-            states.push(s);
-          }
-          const [firstState, ...restStates] = states;
-          if (firstState !== undefined) {
-            let acc = firstState;
-            for (const next of restStates) [acc] = joinStates(acc, next);
-            adopt(st, acc);
-          }
-          return values.either(variants);
+          const branched = spreadChoiceObject({
+            st,
+            from,
+            out,
+            maxVariants: MAX_VARIANTS,
+            baseFields: [...baseCell.fields],
+            baseComplete: baseCell.complete,
+            cloneState,
+            newObject,
+            copyFields: (s, into, src) => copyFields(s, env, into, src),
+            evalRest: (s, copy) => evalObject(s, env, node, i + 1, copy),
+            joinStates,
+            adopt,
+            either: values.either,
+          });
+          if (branched !== undefined) return branched;
         }
         copyFields(st, env, out, from);
         continue;
       }
-      applyObjectProp(st, env, out, p);
+      const key = memberKey(st, env, p);
+      const v = evaluate(st, env, p["value"]);
+      const cell = cellOf(st, out);
+      const held = cell.fields.get(key);
+      if (held?.tag === "volatile") cell.fields.set(key, undef);
+      if (p["kind"] === "get" || p["kind"] === "set") {
+        const bodies = held?.tag === "volatile" ? held.bodies : [];
+        if (isComputed(key)) forget(cell, key);
+        cell.fields.set(key, values.volatile([...bodies, v]));
+        cell.traps = new Set([...cell.traps, v]);
+      } else write(st, out, key, v);
     }
     return out;
   };
-  const evalObject = (st: State, env: Env, node: AstNode): Val =>
-    evalObjectProps(
-      st,
-      env,
-      X.nodesOf(node, "properties"),
-      0,
-      newObject(st, [], true)
-    );
   const evalArray = (st: State, env: Env, node: AstNode): Val => {
     const items = evalItems(st, env, X.nodesOf(node, "elements"));
     return values.either(
@@ -2621,19 +2605,17 @@ const evaluateProgram = (
       case "ClassExpression":
         evalClass(st, env, n);
         return fresh();
-      case "YieldExpression": {
-        const arg = evaluate(st, env, n["argument"]);
-        if (n["delegate"] !== true) return unknownCall(st, [arg]);
-        const opts = values.optionsOf(arg);
-        if (!A.some(opts, (o) => o.tag === "eff"))
-          return unknownCall(st, [arg]);
-        const unwrapped = A.map(opts, (o) =>
-          o.tag === "eff" ? o.value : fresh()
-        );
-        if (A.some(opts, (o) => o.tag !== "eff")) unknownCall(st, [arg]);
-        else invalidate(st, false);
-        return values.either(unwrapped);
-      }
+      case "YieldExpression":
+        return evalYieldValue({
+          delegate: n["delegate"] === true,
+          arg: evaluate(st, env, n["argument"]),
+          st,
+          optionsOf: values.optionsOf,
+          either: values.either,
+          fresh,
+          unknownCall,
+          invalidate,
+        });
       default: {
         const parts = A.map(X.childrenOf(n), (c) => {
           const type = X.typeOf(c);
@@ -3023,8 +3005,7 @@ export const analyzeObligations = (input: {
   } = input;
   if (parsed.errors.length > 0) return [{ kind: "unresolved", offset: 0 }];
   const program: AstNode = { ...parsed.program };
-  return X.hasObligationTrigger(program) &&
-    (X.mentions({ program, names: X.TRIGGERS }) || X.statesTape(program))
+  return canTriggerObligation(program)
     ? evaluateProgram(program, source, workLimit, copiesEagerly)
     : [];
 };
