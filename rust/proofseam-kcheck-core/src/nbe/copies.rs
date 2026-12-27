@@ -35,10 +35,11 @@ const fn skippable(term: &Term) -> bool {
 
 impl Copies {
     pub fn fit(&mut self, _terms: usize) {
-        self.enabled = false;
-        self.start = 0;
+        (self.enabled, self.start) = (false, 0);
         self.near.clear();
+        self.near.shrink_to(1 << 17);
         self.far.clear();
+        self.slots.clear();
     }
 
     #[inline]
@@ -58,11 +59,7 @@ impl Copies {
     pub fn first(&mut self, terms: &[Term], term: TermId) -> TermId {
         if let Some(entry) = self.close(term) {
             let first = split(entry).1 & !COPIED;
-            return if first == VARIABLE {
-                term
-            } else {
-                TermId(first)
-            };
+            return TermId(if first == VARIABLE { term.0 } else { first });
         }
         if !self.enabled {
             return term;

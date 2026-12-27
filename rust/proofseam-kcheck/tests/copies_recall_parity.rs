@@ -183,26 +183,32 @@ fn open_dag_streams_match_across_jobs_and_reject_invalid_defs() -> Result<(), St
                 ],
                 &stream,
             )?;
-            let j8 = run_cli(
-                &[
-                    "--jobs",
-                    "8",
-                    "--allow-axiom",
-                    "A",
-                    "--allow-axiom",
-                    "f",
-                    "--allow-axiom",
-                    "g",
-                    "--allow-axiom",
-                    "p",
-                    "-",
-                ],
-                &stream,
-            )?;
-            assert_eq!(j1.status.code(), Some(expect_code), "{label} {binders} j1");
-            assert_eq!(j1.status.code(), j8.status.code(), "{label} {binders}");
-            assert_eq!(j1.stdout, j8.stdout, "{label} {binders} stdout");
-            assert_eq!(j1.stderr, j8.stderr, "{label} {binders} stderr");
+            for jobs in ["4", "8"] {
+                let other = run_cli(
+                    &[
+                        "--jobs",
+                        jobs,
+                        "--allow-axiom",
+                        "A",
+                        "--allow-axiom",
+                        "f",
+                        "--allow-axiom",
+                        "g",
+                        "--allow-axiom",
+                        "p",
+                        "-",
+                    ],
+                    &stream,
+                )?;
+                assert_eq!(j1.status.code(), Some(expect_code), "{label} {binders} j1");
+                assert_eq!(
+                    j1.status.code(),
+                    other.status.code(),
+                    "{label} {binders} j{jobs}"
+                );
+                assert_eq!(j1.stdout, other.stdout, "{label} {binders} j{jobs} stdout");
+                assert_eq!(j1.stderr, other.stderr, "{label} {binders} j{jobs} stderr");
+            }
         }
     }
     Ok(())
@@ -230,27 +236,33 @@ fn check_limit_parity(stream: &str, flag: &str, values: &[&str]) -> Result<(), S
             ],
             stream,
         )?;
-        let j8 = run_cli(
-            &[
-                "--jobs",
-                "8",
-                flag,
-                value,
-                "--allow-axiom",
-                "A",
-                "--allow-axiom",
-                "f",
-                "--allow-axiom",
-                "g",
-                "--allow-axiom",
-                "p",
-                "-",
-            ],
-            stream,
-        )?;
-        assert_eq!(j1.status.code(), j8.status.code(), "{flag}={value}");
-        assert_eq!(j1.stdout, j8.stdout, "{flag}={value} stdout");
-        assert_eq!(j1.stderr, j8.stderr, "{flag}={value} stderr");
+        for jobs in ["4", "8"] {
+            let other = run_cli(
+                &[
+                    "--jobs",
+                    jobs,
+                    flag,
+                    value,
+                    "--allow-axiom",
+                    "A",
+                    "--allow-axiom",
+                    "f",
+                    "--allow-axiom",
+                    "g",
+                    "--allow-axiom",
+                    "p",
+                    "-",
+                ],
+                stream,
+            )?;
+            assert_eq!(
+                j1.status.code(),
+                other.status.code(),
+                "{flag}={value} j{jobs}"
+            );
+            assert_eq!(j1.stdout, other.stdout, "{flag}={value} j{jobs} stdout");
+            assert_eq!(j1.stderr, other.stderr, "{flag}={value} j{jobs} stderr");
+        }
         if j1.status.success() {
             saw_ok = true;
         } else {
@@ -516,7 +528,7 @@ fn unshared_branch_outline_matches_base_step_limit() -> Result<(), String> {
         out,
         r#"{{"def":{{"name":4,"levelParams":[],"type":2,"value":{lam},"hints":{{"regular":1}},"safety":"safe","all":[4]}}}}"#
     );
-    for jobs in ["1", "8"] {
+    for jobs in ["1", "4", "8"] {
         let res = run_cli(
             &[
                 "--jobs",
