@@ -24,22 +24,24 @@ const encImmutabilityRefusal = S.encodeEffect(
 
 const ObservedList = S.Array(C.ObservedInvariant);
 
-export const readRegularFile = (filePath: string): R.Result<string, string> =>
-  R.flatMap(
-    Sh.verifyUnlinkedPath({
-      targetPath: filePath,
-      kind: "file",
-      label: "File",
+export const readRegularFile = (filePath: string): R.Result<string, string> => {
+  const abs = path.resolve(filePath);
+  const stRes = R.try({
+    try: () => fs.lstatSync(abs, { throwIfNoEntry: false }),
+    catch: () => `Unable to read file: ${filePath}`,
+  });
+  if (R.isFailure(stRes)) return R.fail(stRes.failure);
+  const st = stRes.success;
+  if (st === undefined || st.isSymbolicLink() || !st.isFile())
+    return R.fail(`File is missing or not a regular file: ${filePath}`);
+  return R.flatMap(
+    R.try({
+      try: () => fs.readFileSync(abs),
+      catch: () => `Unable to read file: ${filePath}`,
     }),
-    (abs) =>
-      R.flatMap(
-        R.try({
-          try: () => fs.readFileSync(abs),
-          catch: () => `Unable to read file: ${filePath}`,
-        }),
-        (bytes) => Sh.decodeStrictUtf8({ bytes, label: filePath })
-      )
+    (bytes) => Sh.decodeStrictUtf8({ bytes, label: filePath })
   );
+};
 
 const readConfinedBytes = (
   cwd: string,
