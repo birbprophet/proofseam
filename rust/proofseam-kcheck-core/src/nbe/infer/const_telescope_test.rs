@@ -46,10 +46,12 @@ fn format_level(core: &Core<'_>, id: LevelId, out: &mut String) {
 
 fn format_val(core: &Core<'_>, val: Val, out: &mut String) {
     match core.heap.cell(val) {
-        Cell::App { .. } => {
+        Cell::App { .. } | Cell::AppStep { .. } => {
             out.push('(');
             format_val(core, core.heap.head(val), out);
-            for &arg in core.heap.args(val).iter().rev() {
+            let mut args = Vec::new();
+            core.heap.extend_args(val, &mut args);
+            for arg in args.into_iter().rev() {
                 out.push(' ');
                 format_val(core, arg, out);
             }

@@ -347,6 +347,10 @@ impl<'a> TelHost<'a> for Core<'a> {
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)> {
         self.ready(node, term, scope)
     }
+    fn tel_peel_steps(&mut self, cur: Val) -> (Val, Val, usize) {
+        self.heap
+            .peel_app_steps_chunk(cur, &mut self.args, |v| self.caches.get(Side::Type, v))
+    }
     fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)> {
         match op {
             TelOp::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
@@ -361,6 +365,7 @@ impl<'a> TelHost<'a> for Core<'a> {
             TelOp::Domain(t) => self.domain(t).map(|v| (v, Val::NONE)),
             TelOp::Codomain(t, a) => self.codomain(t, a).map(|v| (v, Val::NONE)),
             TelOp::Walk(n) => self.walk(n).map(|()| (Val::NONE, Val::NONE)),
+            TelOp::Infer(v) => self.infer(v).map(|t| (t, Val::NONE)),
         }
     }
 }

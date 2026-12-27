@@ -37,6 +37,8 @@ const KIND_PI_OF: u32 = 7;
 const KIND_LAM0: u32 = 8;
 const KIND_PI0: u32 = 9;
 const KIND_THUNK0: u32 = 10;
+const KIND_APP_STEP: u32 = 11;
+const FLAT_APP_LIMIT: usize = 16;
 
 static EPOCHS: AtomicU64 = AtomicU64::new(1);
 
@@ -46,6 +48,7 @@ pub use super::table::Val;
 pub enum Cell {
     Void,
     App { start: u32, count: u32 },
+    AppStep { prev: Val, arg: Val, count: u32 },
     Const { name: NameId, levels: u32 },
     Sort(LevelId),
     Local { level: u32, ty: Val },
@@ -357,6 +360,21 @@ impl<'a> Heap<'a> {
 
     #[must_use]
     #[inline]
+    pub fn cell_sort(&self, at: Val) -> Option<LevelId> {
+        match self.cell(at) {
+            Cell::Sort(level) => Some(level),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn is_pi(&self, at: Val) -> bool {
+        matches!(self.cell(at), Cell::Pi { .. } | Cell::PiOf(_))
+    }
+
+    #[must_use]
+    #[inline]
     pub fn cell(&self, at: Val) -> Cell {
         self.slot(at).cell
     }
@@ -427,6 +445,172 @@ impl<'a> Heap<'a> {
         self.args.get(start..end).unwrap_or_default()
     }
 
+    #[must_use]
+    #[inline]
+    pub fn app_arity(&self, at: Val) -> usize {
+        match self.cell(at) {
+            Cell::App { count, .. } | Cell::AppStep { count, .. } => index(count),
+            _ => 0,
+        }
+    }
+
+    #[must_use]
+    pub fn app_field(&self, at: Val, total: usize, past: usize) -> Option<Val> {
+        self.app_arg(at, past)
+            .filter(|_| self.app_arity(at) == total)
+    }
+
+    #[must_use]
+    pub fn app_arg(&self, mut at: Val, mut past: usize) -> Option<Val> {
+        while let Cell::AppStep { prev, arg, .. } = self.cell(at) {
+            if past == 0 {
+                return Some(arg);
+            }
+            past = past.wrapping_sub(1);
+            at = prev;
+        }
+        self.args(at).get(past).copied()
+    }
+
+    pub fn extend_args(&self, mut at: Val, out: &mut Vec<Val>) {
+        while let Cell::AppStep { prev, arg, .. } = self.cell(at) {
+            out.push(arg);
+            at = prev;
+        }
+        out.extend_from_slice(self.args(at));
+    }
+
+    fn extend_args_from(&self, mut at: Val, mut skip: usize, out: &mut Vec<Val>) {
+        while let Cell::AppStep { prev, arg, .. } = self.cell(at) {
+            if skip == 0 {
+                out.push(arg);
+            } else {
+                skip = skip.wrapping_sub(1);
+            }
+            at = prev;
+        }
+        if let Some(slice) = self.args(at).get(skip..) {
+            out.extend_from_slice(slice);
+        }
+    }
+
+    #[must_use]
+    pub fn step_args_opt(&self, at: Val) -> Vec<Val> {
+        let mut out = Vec::new();
+        if matches!(self.cell(at), Cell::AppStep { .. }) {
+            self.extend_args(at, &mut out);
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn arg_in(&self, at: Val, past: usize, buf: &[Val]) -> Option<Val> {
+        if buf.is_empty() {
+            self.args(at).get(past).copied()
+        } else {
+            buf.get(past).copied()
+        }
+    }
+
+    #[must_use]
+    pub fn step_args_pair(&self, a: Val, b: Val) -> (Vec<Val>, Vec<Val>) {
+        let (mut la, mut ra) = (Vec::new(), Vec::new());
+        if matches!(self.cell(a), Cell::AppStep { .. })
+            || matches!(self.cell(b), Cell::AppStep { .. })
+        {
+            self.extend_args(a, &mut la);
+            self.extend_args(b, &mut ra);
+        }
+        (la, ra)
+    }
+
+    #[must_use]
+    pub fn pair_arg_at(
+        &self,
+        a: Val,
+        b: Val,
+        past: usize,
+        la: &[Val],
+        ra: &[Val],
+    ) -> Option<(Val, Val)> {
+        self.arg_in(a, past, la).zip(self.arg_in(b, past, ra))
+    }
+
+    #[must_use]
+    pub fn app_arg_within(&self, mut cur: Val, goal: Val, room: u64) -> (bool, u64) {
+        let (mut past, mut used) = (0_usize, 0_u64);
+        loop {
+            used = used.saturating_add(1);
+            if used > room {
+                return (false, used);
+            }
+            match self.step_app_cursor(&mut cur, &mut past) {
+                None => return (false, used),
+                Some(arg) if arg == goal => return (true, used),
+                Some(_) => {}
+            }
+        }
+    }
+
+    pub fn step_app_cursor(&self, cur: &mut Val, past: &mut usize) -> Option<Val> {
+        match self.cell(*cur) {
+            Cell::AppStep { prev, arg, .. } => {
+                *cur = prev;
+                Some(arg)
+            }
+            Cell::App { .. } => {
+                let arg = self.args(*cur).get(*past).copied()?;
+                *past = past.wrapping_add(1);
+                Some(arg)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn peel_app_steps_chunk(
+        &self,
+        mut cur: Val,
+        out: &mut Vec<Val>,
+        cached: impl Fn(Val) -> Val,
+    ) -> (Val, Val, usize) {
+        let mut walked = 0_usize;
+        while walked < 8
+            && let Cell::AppStep { prev, arg, .. } = self.cell(cur)
+        {
+            walked = walked.wrapping_add(1);
+            out.push(arg);
+            let known = cached(prev);
+            if known != Val::NONE {
+                return (prev, known, walked);
+            }
+            cur = prev;
+        }
+        (cur, Val::NONE, walked)
+    }
+
+    #[must_use]
+    pub fn app_suffix_eq(&self, mut actual: Val, mut past: usize, known: Val) -> bool {
+        if past == 0 {
+            return actual == known;
+        }
+        while past > 0 {
+            match self.cell(actual) {
+                Cell::AppStep { prev, .. } => {
+                    actual = prev;
+                    past = past.wrapping_sub(1);
+                }
+                Cell::App { .. } => {
+                    let Some(rest) = self.args(actual).get(past..) else {
+                        return false;
+                    };
+                    return self.head(known) == self.head(actual) && self.args(known) == rest;
+                }
+                _ => return false,
+            }
+        }
+        actual == known
+    }
+
     #[inline]
     pub fn apply(&mut self, function: Val, args: &[Val]) -> Result<Val, Code> {
         let Some((&first, rest)) = args.split_first() else {
@@ -434,19 +618,25 @@ impl<'a> Heap<'a> {
         };
         let slot = self.slot(function);
         let (cell, head) = (slot.cell, slot.head);
-        if let Cell::App { start, count } = cell {
-            if rest.is_empty()
-                && count == 1
-                && let Some(&prev) = self.args.get(index(start))
-            {
-                return self.intern_app2(head, first, prev);
+        match cell {
+            Cell::AppStep { .. } => self.apply_steps(function, args),
+            Cell::App { start, count } => {
+                if rest.is_empty()
+                    && count == 1
+                    && let Some(&prev) = self.args.get(index(start))
+                {
+                    return self.intern_app2(head, first, prev);
+                }
+                if index(count).saturating_add(args.len()) > FLAT_APP_LIMIT {
+                    return self.apply_over_flat(function, count, args);
+                }
+                self.apply_more(function, args)
             }
-            return self.apply_more(function, args);
-        }
-        match rest {
-            [] => self.intern_app1(function, first),
-            &[second] => self.intern_app2(function, first, second),
-            _ => self.intern_app_n(function, args),
+            _ => match rest {
+                [] => self.intern_app1(function, first),
+                &[second] => self.intern_app2(function, first, second),
+                _ => self.intern_app_n(function, args),
+            },
         }
     }
 
@@ -454,15 +644,42 @@ impl<'a> Heap<'a> {
     pub fn app(&mut self, f: Val, a: Val) -> Result<Val, Code> {
         let slot = self.slot(f);
         let (cell, head) = (slot.cell, slot.head);
-        if let Cell::App { start, count } = cell {
-            if count == 1
-                && let Some(&prev) = self.args.get(index(start))
-            {
-                return self.intern_app2(head, a, prev);
+        match cell {
+            Cell::AppStep { .. } => self.intern_app_step(f, a),
+            Cell::App { start, count } => {
+                if count == 1
+                    && let Some(&prev) = self.args.get(index(start))
+                {
+                    return self.intern_app2(head, a, prev);
+                }
+                if index(count) >= FLAT_APP_LIMIT {
+                    return self.intern_app_step(f, a);
+                }
+                self.apply_more(f, &[a])
             }
-            return self.apply_more(f, &[a]);
+            _ => self.intern_app1(f, a),
         }
-        self.intern_app1(f, a)
+    }
+
+    #[inline]
+    fn apply_steps(&mut self, mut acc: Val, args: &[Val]) -> Result<Val, Code> {
+        for &arg in args.iter().rev() {
+            acc = self.intern_app_step(acc, arg)?;
+        }
+        Ok(acc)
+    }
+
+    #[inline(never)]
+    fn apply_over_flat(&mut self, function: Val, count: u32, args: &[Val]) -> Result<Val, Code> {
+        let own = index(count);
+        if own >= FLAT_APP_LIMIT {
+            return self.apply_steps(function, args);
+        }
+        let need = FLAT_APP_LIMIT.saturating_sub(own);
+        let split = args.len().saturating_sub(need);
+        let (front, fill) = args.split_at(split);
+        let base = self.apply_more(function, fill)?;
+        self.apply_steps(base, front)
     }
 
     #[inline(never)]
@@ -476,19 +693,38 @@ impl<'a> Heap<'a> {
             [] => Ok(head),
             &[a0] => self.intern_app1(head, a0),
             &[a0, a1] => self.intern_app2(head, a0, a1),
-            _ => self.intern_app_n(head, &whole),
+            _ => self.intern_app_flat(head, &whole),
         };
         self.joined = whole;
         made
     }
 
     pub fn prefix(&mut self, at: Val, count: usize) -> Result<Val, Code> {
+        let head = self.head(at);
+        if count == 0 {
+            return Ok(head);
+        }
+        let own_len = self.app_arity(at);
+        if count >= own_len {
+            return Ok(at);
+        }
+        if count >= FLAT_APP_LIMIT {
+            let mut cur = at;
+            let mut drop = own_len.wrapping_sub(count);
+            while drop > 0 {
+                let Cell::AppStep { prev, .. } = self.cell(cur) else {
+                    return Err(Fail::Invalid.into());
+                };
+                cur = prev;
+                drop = drop.wrapping_sub(1);
+            }
+            return Ok(cur);
+        }
         let mut first = core::mem::take(&mut self.joined);
-        let own = self.args(at);
-        let past = own.len().saturating_sub(count);
         first.clear();
-        first.extend_from_slice(own.get(past..).unwrap_or_default());
-        let made = self.apply(self.head(at), &first);
+        let skip = own_len.wrapping_sub(count);
+        self.extend_args_from(at, skip, &mut first);
+        let made = self.apply(head, &first);
         self.joined = first;
         made
     }
@@ -574,6 +810,16 @@ impl<'a> Heap<'a> {
     }
 
     fn intern_app_n(&mut self, head: Val, args: &[Val]) -> Result<Val, Code> {
+        if args.len() > FLAT_APP_LIMIT {
+            let split = args.len().saturating_sub(FLAT_APP_LIMIT);
+            let (front, tail) = args.split_at(split);
+            let base = self.intern_app_flat(head, tail)?;
+            return self.apply_steps(base, front);
+        }
+        self.intern_app_flat(head, args)
+    }
+
+    fn intern_app_flat(&mut self, head: Val, args: &[Val]) -> Result<Val, Code> {
         hit(Event::AppProbe);
         let hash = hash_app_n(head, args);
         let (slots, pool) = (&self.slots, &self.args);
@@ -594,6 +840,39 @@ impl<'a> Heap<'a> {
             Ok(id) => Ok(Val(id)),
             Err(at) => self.new_app_n(at, hash, count, head, args),
         }
+    }
+
+    #[inline]
+    fn intern_app_step(&mut self, prev: Val, arg: Val) -> Result<Val, Code> {
+        hit(Event::AppProbe);
+        let hash = hash_tagged_pair(KIND_APP_STEP, prev.0, arg.0);
+        let slots = &self.slots;
+        let found = self.known.seek(hash, |id| {
+            slots.get(index(id)).is_some_and(|s| {
+                matches!(s.cell, Cell::AppStep { prev: p, arg: a, .. } if p == prev && a == arg)
+            })
+        });
+        match found {
+            Ok(id) => Ok(Val(id)),
+            Err(at) => self.new_app_step(at, hash, prev, arg),
+        }
+    }
+
+    #[inline(never)]
+    fn new_app_step(&mut self, at: usize, hash: u32, prev: Val, arg: Val) -> Result<Val, Code> {
+        hit(Event::AppNew);
+        let prev_slot = self.slot(prev);
+        let (prev_count, head, prev_level) = match prev_slot.cell {
+            Cell::App { count, .. } | Cell::AppStep { count, .. } => {
+                (count, prev_slot.head, prev_slot.level)
+            }
+            _ => return Err(Fail::Invalid.into()),
+        };
+        let count = prev_count.checked_add(1).ok_or(Fail::Nodes)?;
+        let level = prev_level.max(self.level(arg));
+        let id = self.push_slot(Cell::AppStep { prev, arg, count }, level, head)?;
+        self.known.put(at, hash, id);
+        Ok(Val(id))
     }
 
     #[inline(never)]
@@ -665,6 +944,7 @@ impl<'a> Heap<'a> {
             Cell::PiOf(value) => (KIND_PI_OF, value.0, 0, self.level(value)),
             Cell::Void
             | Cell::App { .. }
+            | Cell::AppStep { .. }
             | Cell::Lam { .. }
             | Cell::Pi { .. }
             | Cell::Thunk { .. } => {
@@ -1570,7 +1850,7 @@ pub(super) fn run_partial_eta<'a, E: EtaEnv<'a>>(
     b: Val,
     wanted: usize,
 ) -> Result<bool, Code> {
-    let have = env.heap().args(a).len();
+    let have = env.heap().app_arity(a);
     if have >= wanted {
         return Ok(false);
     }
@@ -1765,7 +2045,9 @@ mod tests {
     use super::super::source::Source;
     use super::super::table::{hash1, pair};
     use super::super::term::{Node, TermId};
-    use super::{Cell, DEEP, Heap, ID_LIMIT, NEAR, Scope, Shape, UNKNOWN, UNOPENED, Val};
+    use super::{
+        Cell, DEEP, FLAT_APP_LIMIT, Heap, ID_LIMIT, NEAR, Scope, Shape, UNKNOWN, UNOPENED, Val,
+    };
     use crate::level::{LevelArena, LevelId, NameId};
     use crate::nat::Nat;
 
@@ -2468,6 +2750,11 @@ mod tests {
             for cell in [
                 Cell::Void,
                 Cell::App { start: 0, count: 1 },
+                Cell::AppStep {
+                    prev: Val::NONE,
+                    arg: Val::NONE,
+                    count: 2,
+                },
                 Cell::Lam { term, env: id },
                 Cell::Pi { term, env: id },
                 Cell::Thunk { term, env: id },
@@ -2638,7 +2925,15 @@ mod tests {
                 }
             }
             assert_eq!(heap.head(direct), func);
-            assert_eq!(heap.args(direct), args.as_slice());
+            let mut collected = Vec::new();
+            heap.extend_args(direct, &mut collected);
+            assert_eq!(collected.as_slice(), args.as_slice());
+            assert_eq!(heap.app_arity(direct), args.len());
+            if arity <= FLAT_APP_LIMIT {
+                assert_eq!(heap.args(direct), args.as_slice());
+            } else {
+                assert!(matches!(heap.cell(direct), Cell::AppStep { .. }));
+            }
             let expected_level = args
                 .iter()
                 .fold(heap.level(func), |acc, &v| acc.max(heap.level(v)));

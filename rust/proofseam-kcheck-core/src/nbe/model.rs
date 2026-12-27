@@ -2050,38 +2050,36 @@ fn deep_lambdas_in_empty_and_nested_scopes_agree_with_the_tree_checker() -> Made
 #[test]
 fn work_on_an_application_costs_a_step_for_each_argument() -> Made<()> {
     let mut session = opened(&library(STYLES[0])?)?;
-    let work = |core: &mut Core<'_>| {
-        for count in [1_usize, 2, 3, 7, 64, 1_000, 20_000] {
-            let paid = |core: &mut Core<'_>, work: &dyn Fn(&mut Core<'_>) -> Result<(), Code>| {
-                core.steps = 0;
-                assert_eq!(work(core), Ok(()), "{count}");
-                core.steps
-            };
-            let ty = core.named(Word::Nat).unwrap_or(Val::NONE);
-            let head = core.heap.local(0, ty).unwrap_or(Val::NONE);
-            let own = core.heap.local(1, ty).unwrap_or(Val::NONE);
-            let at = core.heap.apply(head, &vec![own; count]);
-            let at = at.unwrap_or(Val::NONE);
-            assert_eq!(core.arity(at), count);
-            let least = u64::try_from(count).unwrap_or(u64::MAX);
-            let reduce = |core: &mut Core<'_>| {
-                core.run(at, core.args.len(), Mode::Full, None)
-                    .map(|next| assert_eq!(next.value(), at))
-            };
-            let extend = |core: &mut Core<'_>| {
-                let longer = core.applied(at, own)?;
-                assert_eq!(core.arity(longer), count.saturating_add(1));
-                Ok(())
-            };
-            let quote = |core: &mut Core<'_>| core.quote(at).map(|_| ());
-            assert!(paid(core, &reduce) >= least, "{count}");
-            assert!(paid(core, &extend) >= least, "{count}");
-            assert!(paid(core, &quote) >= least, "{count}");
-        }
-    };
-    let own = &mut session.own.store;
-    let result = session.checker.inside(own, work);
-    result.map_err(|err| format!("{err:?}"))
+    session
+        .checker
+        .inside(&mut session.own.store, |c| {
+            for count in [1_usize, 2, 3, 7, 64, 1_000, 20_000] {
+                let ty = c.named(Word::Nat).unwrap_or(Val::NONE);
+                let [h, o] = [0, 1].map(|l| c.heap.local(l, ty).unwrap_or(Val::NONE));
+                let at = c.heap.apply(h, &vec![o; count]).unwrap_or(Val::NONE);
+                let (least, before) = (u64::try_from(count).unwrap_or(u64::MAX), c.heap.size());
+                c.steps = 0;
+                let ok = c
+                    .applied(at, o)
+                    .is_ok_and(|v| c.arity(v) == count.saturating_add(1));
+                assert!(
+                    ok && if count < 16 {
+                        c.steps >= least
+                    } else {
+                        c.steps == 0 && c.heap.size().saturating_sub(before) <= 1
+                    }
+                );
+                c.steps = 0;
+                assert!(
+                    c.run(at, c.args.len(), Mode::Full, None)
+                        .is_ok_and(|n| n.value() == at)
+                        && c.steps >= least
+                );
+                c.steps = 0;
+                assert!(c.quote(at).is_ok() && c.steps >= least);
+            }
+        })
+        .map_err(|err| format!("{err:?}"))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2296,8 +2294,7 @@ fn walked(
     count: usize,
     budget: Option<u64>,
 ) -> Result<Walked, Code> {
-    core.steps = 0;
-    core.ceiling = core.limits.max_steps;
+    (core.steps, core.ceiling) = (0, core.limits.max_steps);
     core.reset();
     let own = spine(core, count)?;
     let (left, right) = goal(core, walk, &own)?;
@@ -2306,28 +2303,24 @@ fn walked(
     for _ in 0..times {
         term = core.heap.terms.app(term, own.arg)?;
     }
-    let scope = core.heap.bind(&Scope::empty(), left)?;
-    let scope = core.heap.bind(&scope, right)?;
-    let names = [named(core, "K")?, named(core, "K.mk")?];
+    let outer = core.heap.bind(&Scope::empty(), left)?;
+    let scope = core.heap.bind(&outer, right)?;
     let look = core.look(left)?;
     let size = core.heap.size();
-    core.steps = 0;
-    core.ceiling = budget.unwrap_or(core.limits.max_steps);
+    (core.steps, core.ceiling) = (0, budget.unwrap_or(core.limits.max_steps));
     let found = match walk {
         Walk::Evaluate => core.eval(term, &scope).map(|found| found == own.whole),
-        Walk::Extend => {
-            let longer = core.applied(own.whole, right);
-            longer.map(|found| core.arity(found) == count.saturating_add(1))
-        }
+        Walk::Extend => core
+            .applied(own.whole, right)
+            .map(|f| core.arity(f) == count.saturating_add(1)),
         Walk::Infer => core.infer(left).map(|found| found == own.ty),
         Walk::Check | Walk::Fit => core.check(term, &scope, false).map(|_| true),
         Walk::RecursorEta | Walk::Descend => {
-            let found = core.whnf(left, Mode::Full);
-            found.map(|found| core.arity(found) == count)
+            core.whnf(left, Mode::Full).map(|f| core.arity(f) == count)
         }
         Walk::Pick => core.whnf(left, Mode::Full).map(|found| found == right),
         Walk::Search => core.returns(left, &look, right).map(|found| !found),
-        Walk::Family => core.k_applies(left, names[0], names[1], count),
+        Walk::Family => core.k_applies(left, named(core, "K")?, named(core, "K.mk")?, count),
         _ => core.conv(left, right),
     };
     Ok(Walked {
@@ -2341,42 +2334,48 @@ fn walked(
 fn no_path_walks_arguments_it_has_not_paid_for() -> Made<()> {
     for count in [8_usize, 9, 63, 64, 120] {
         let mut session = opened(&wide(count)?)?;
-        let work = |core: &mut Core<'_>| {
-            let least = u64::try_from(count.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
-            for walk in WALKS {
-                let free = walked(core, walk, count, None);
-                let whole = free.map_or(0, |free| free.steps);
-                assert_eq!(free.map(|free| free.found), Ok(Ok(())), "{walk:?} {count}");
-                assert!(whole >= least, "{walk:?} {count} {whole}");
-                assert_eq!(walked(core, walk, count, Some(whole)), free);
-                for budget in (0..least).chain([whole >> 1, whole - 1]) {
-                    let refused = walked(core, walk, count, Some(budget)).unwrap_or(Walked {
-                        found: Ok(()),
-                        steps: 0,
-                        built: 0,
-                    });
-                    let place = format!("{walk:?} {count} {budget} {refused:?}");
-                    assert_eq!(refused.found, Err(Code::BUDGET), "{place}");
-                    let afforded = usize::try_from(budget + 1).unwrap_or(0) << STRIDE_BITS;
-                    assert!(refused.built <= afforded, "{place}");
-                    if matches!(walk, Walk::Search) {
-                        assert_eq!(refused.steps, budget + 1, "{place}");
+        session
+            .checker
+            .inside(&mut session.own.store, |core| {
+                let least = u64::try_from(count.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
+                for walk in WALKS {
+                    let free = walked(core, walk, count, None);
+                    if matches!(walk, Walk::Extend) && count >= 16 {
+                        assert!(
+                            free.is_ok_and(|f| f.found.is_ok() && f.steps == 0 && f.built <= 1)
+                        );
+                        continue;
+                    }
+                    let whole = free.map_or(0, |f| f.steps);
+                    let floor = if matches!(walk, Walk::Fit) && count >= 16 {
+                        1
+                    } else {
+                        least
+                    };
+                    assert!(
+                        free.is_ok_and(|f| f.found.is_ok()) && whole >= floor,
+                        "{walk:?} {count}"
+                    );
+                    assert_eq!(walked(core, walk, count, Some(whole)), free);
+                    for b in (0..floor).chain([whole >> 1, whole - 1]) {
+                        let (r, cap) = (
+                            walked(core, walk, count, Some(b)),
+                            usize::try_from(b + 1).unwrap_or(0) << STRIDE_BITS,
+                        );
+                        assert!(r.is_ok_and(|r| r.found == Err(Code::BUDGET)
+                            && r.built <= cap
+                            && (!matches!(walk, Walk::Search) || r.steps == b + 1)));
                     }
                 }
-            }
-            core.steps = 0;
-            core.ceiling = core.limits.max_steps;
-            let far = spine(core, 50_000).and_then(|own| {
-                let look = core.look(own.whole)?;
-                core.steps = 0;
-                let found = core.returns(own.whole, &look, own.locals[2])?;
-                Ok((found, core.steps))
-            });
-            assert_eq!(far, Ok((false, ALIGN_BUDGET + 1)));
-        };
-        let own = &mut session.own.store;
-        let result = session.checker.inside(own, work);
-        result.map_err(|err| format!("{err:?}"))?;
+                (core.steps, core.ceiling) = (0, core.limits.max_steps);
+                let far = spine(core, 50_000).and_then(|own| {
+                    let look = core.look(own.whole)?;
+                    core.steps = 0;
+                    Ok((core.returns(own.whole, &look, own.locals[2])?, core.steps))
+                });
+                assert_eq!(far, Ok((false, ALIGN_BUDGET + 1)));
+            })
+            .map_err(|err| format!("{err:?}"))?;
     }
     Ok(())
 }

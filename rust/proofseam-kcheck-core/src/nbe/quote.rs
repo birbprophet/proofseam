@@ -188,12 +188,13 @@ impl Core<'_> {
 
     fn quote_cell(&mut self, at: Val) -> Res<TermId> {
         let node = match self.heap.cell(at) {
-            Cell::App { count, .. } => {
+            Cell::App { count, .. } | Cell::AppStep { count, .. } => {
                 let mut term = self.quote(self.heap.head(at))?;
                 self.spend(u64::from(count.saturating_sub(1)))?;
+                let args = self.heap.step_args_opt(at);
                 for past in (0..index(count)).rev() {
-                    let &arg = self.heap.args(at).get(past).ok_or(Fail::Invalid)?;
-                    let arg = self.quote(arg)?;
+                    let arg =
+                        self.quote(self.heap.arg_in(at, past, &args).ok_or(Fail::Invalid)?)?;
                     term = self.heap.terms.app(term, arg)?;
                 }
                 return Ok(term);

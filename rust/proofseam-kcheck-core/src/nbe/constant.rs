@@ -190,6 +190,7 @@ pub(super) enum TelOp<'a> {
     Domain(Val),
     Codomain(Val, Val),
     Walk(usize),
+    Infer(Val),
 }
 
 pub(super) struct TelCheckCtx<'a> {
@@ -225,6 +226,7 @@ pub(super) trait TelHost<'a> {
     fn tel_fixed_set(&mut self, term: TermId, val: Val);
     fn tel_type_get(&self, val: Val) -> Val;
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)>;
+    fn tel_peel_steps(&mut self, cur: Val) -> (Val, Val, usize);
     fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)>;
 }
 
@@ -398,13 +400,13 @@ fn is_prefix_entry<'a, H: TelHost<'a>>(
         return Ok(known == actual);
     }
     let heap = host.tel_heap();
-    let rest = heap.args(actual).len().saturating_sub(past);
-    if heap.head(known) != heap.head(actual) || heap.args(known).len() != rest {
+    let rest = heap.app_arity(actual).saturating_sub(past);
+    if heap.head(known) != heap.head(actual) || heap.app_arity(known) != rest {
         return Ok(false);
     }
     let _ = host.tel_op(TelOp::Walk(rest))?;
     let heap = host.tel_heap();
-    Ok(heap.args(actual).get(past..) == Some(heap.args(known)))
+    Ok(heap.app_suffix_eq(actual, past, known))
 }
 
 fn fits_entry<'a, H: TelHost<'a>>(
@@ -420,7 +422,17 @@ fn fits_entry<'a, H: TelHost<'a>>(
             return is_prefix_entry(host, known, actual, past);
         }
         let node = host.tel_heap().terms.get(term).node;
-        if let Some(&arg) = host.tel_heap().args(actual).get(past) {
+        let step = match host.tel_heap().cell(actual) {
+            Cell::AppStep { prev, arg, .. } => Some((arg, prev, 0)),
+            Cell::App { .. } => host
+                .tel_heap()
+                .args(actual)
+                .get(past)
+                .copied()
+                .map(|arg| (arg, actual, past.wrapping_add(1))),
+            _ => None,
+        };
+        if let Some((arg, next_actual, next_past)) = step {
             let Node::App(f, x) = node else {
                 return Ok(false);
             };
@@ -433,7 +445,7 @@ fn fits_entry<'a, H: TelHost<'a>>(
             if !same {
                 return Ok(false);
             }
-            (term, past) = (f, past.wrapping_add(1));
+            (term, actual, past) = (f, next_actual, next_past);
             continue;
         }
         if past != 0 {
@@ -659,6 +671,32 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
         out.value = const_head_val(host, ctx.head, ctx.name, list, ctx.scope.root())?;
     }
     Ok(Some(out))
+}
+
+pub(super) fn infer_app_entry<'a, H: TelHost<'a>>(host: &mut H, at: Val, base: usize) -> Res<Val> {
+    let (mut cur, mut known) = (at, Val::NONE);
+    while known == Val::NONE && matches!(host.tel_heap().cell(cur), Cell::AppStep { .. }) {
+        let (next, ty, n) = host.tel_peel_steps(cur);
+        if n == 8 {
+            let _ = host.tel_op(TelOp::Walk(8))?;
+        }
+        (cur, known) = (next, ty);
+    }
+    if known != Val::NONE {
+        return host.tel_op(TelOp::ApplyType(known, base)).map(|(v, _)| v);
+    }
+    let (heap, args, _, _) = host.tel_parts();
+    let (count, root) = (heap.app_arity(cur), heap.head(cur));
+    heap.extend_args(cur, args);
+    let _ = host.tel_op(TelOp::Walk(count))?;
+    if let Cell::Const { name, levels } = host.tel_heap().cell(root)
+        && host.tel_enabled(0)
+        && let Some(ty) = apply_const_type_entry(host, name, levels, base)?
+    {
+        return Ok(ty);
+    }
+    let ty = host.tel_op(TelOp::Infer(root))?.0;
+    host.tel_op(TelOp::ApplyType(ty, base)).map(|(v, _)| v)
 }
 
 pub(super) fn apply_const_type_entry<'a, H: TelHost<'a>>(
@@ -1462,7 +1500,7 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
         return Err(fail.into());
     };
     let meta = host.ind_meta(found, name).ok_or(fail)?;
-    if !meta.valid || host.heap_ref().args(ty).len() != meta.params || index(idx) >= meta.fields {
+    if !meta.valid || host.heap_ref().app_arity(ty) != meta.params || index(idx) >= meta.fields {
         return Err(fail.into());
     }
     let strict = meta.guarded && check_prop(host, ty)?;
@@ -1489,7 +1527,7 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
         {
             host.tick_op(TickOp::Tick)?;
             let rev = index(bvar.wrapping_sub(idx));
-            Some(host.heap_ref().args(ty).get(rev).copied().ok_or(fail)?)
+            Some(host.heap_ref().app_arg(ty, rev).ok_or(fail)?)
         } else {
             None
         };
@@ -1524,7 +1562,8 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
         }
         ProjSlot::Hit(entry) => entry,
         ProjSlot::Miss => {
-            let mut vars = host.heap_ref().args(ty).to_vec();
+            let mut vars = Vec::new();
+            host.heap_ref().extend_args(ty, &mut vars);
             vars.reverse();
             ProjEntry {
                 key,

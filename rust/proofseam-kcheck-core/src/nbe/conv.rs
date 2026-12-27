@@ -341,14 +341,11 @@ impl Core<'_> {
 
     pub(super) fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
         let reached = self.attempt(ALIGN_BUDGET, |core| {
-            let mut past = 0_usize;
-            loop {
-                core.tick()?;
-                match core.heap.args(at).get(past) {
-                    None => return Ok(false),
-                    Some(&arg) if arg == goal => break,
-                    Some(_) => past = past.wrapping_add(1),
-                }
+            let room = core.ceiling.saturating_sub(core.steps);
+            let (found, used) = core.heap.app_arg_within(at, goal, room);
+            core.spend(used)?;
+            if !found {
+                return Ok(false);
             }
             let (mut next, mut look) = (at, *look);
             for _ in 0..RETURN_UNFOLDS {
@@ -571,9 +568,12 @@ impl Core<'_> {
         }
         self.walk(count)?;
         let mut skip = self.constant(name).map_or(0, |c| c.skip);
+        let (la, ra) = self.heap.step_args_pair(a, b);
         for at in (0..count).rev() {
-            let (left, right) = (self.heap.args(a).get(at), self.heap.args(b).get(at));
-            let (&left, &right) = left.zip(right).ok_or(Fail::Invalid)?;
+            let (left, right) = self
+                .heap
+                .pair_arg_at(a, b, at, &la, &ra)
+                .ok_or(Fail::Invalid)?;
             let skipped = skip & 1 != 0;
             skip = skip.wrapping_shr(1);
             if !skipped && left != right && !self.conv(left, right)? {

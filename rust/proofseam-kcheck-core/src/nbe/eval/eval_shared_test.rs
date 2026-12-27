@@ -198,13 +198,15 @@ fn val_tree_eq(left: &Core<'_>, a: Val, right: &Core<'_>, b: Val) -> bool {
                 }
                 stack.push((v1, v2));
             }
-            (Cell::App { .. }, Cell::App { .. }) => {
-                let (xs, ys) = (left.heap.args(x), right.heap.args(y));
+            (Cell::App { .. } | Cell::AppStep { .. }, Cell::App { .. } | Cell::AppStep { .. }) => {
+                let (mut xs, mut ys) = (Vec::new(), Vec::new());
+                left.heap.extend_args(x, &mut xs);
+                right.heap.extend_args(y, &mut ys);
                 if xs.len() != ys.len() {
                     return false;
                 }
                 stack.push((left.heap.head(x), right.heap.head(y)));
-                for (&ax, &ay) in xs.iter().zip(ys) {
+                for (ax, ay) in xs.into_iter().zip(ys) {
                     stack.push((ax, ay));
                 }
             }

@@ -106,7 +106,7 @@ impl Core<'_> {
                 return Ok(Next::Head(known));
             }
             match self.heap.cell(head) {
-                Cell::App { count, .. } => {
+                Cell::App { count, .. } | Cell::AppStep { count, .. } => {
                     self.spend(u64::from(count.saturating_sub(1)))?;
                     if origin.is_none() {
                         origin = Some((head, self.args.len()));
@@ -168,7 +168,7 @@ impl Core<'_> {
         }
         let count = self.args.len().wrapping_sub(base);
         let at = match self.heap.cell(head) {
-            Cell::App { .. } if count == 0 => head,
+            Cell::App { .. } | Cell::AppStep { .. } if count == 0 => head,
             Cell::Proj { .. } if (1..=MOST_PASSED).contains(&count) => {
                 let args = self.args.get(base..).unwrap_or_default();
                 self.heap.apply(head, args)?
@@ -375,7 +375,7 @@ impl Core<'_> {
     }
 
     fn unstack(&mut self, at: Val) -> Val {
-        self.args.extend_from_slice(self.heap.args(at));
+        self.heap.extend_args(at, &mut self.args);
         self.heap.head(at)
     }
 
@@ -402,10 +402,11 @@ impl Core<'_> {
         if ctor.induct != name || index(idx) >= ctor.fields {
             return Ok(None);
         }
-        let total = ctor.params.saturating_add(ctor.fields);
-        let args = self.heap.args(subject);
-        let past = ctor.fields.saturating_sub(index(idx)).saturating_sub(1);
-        Ok(args.get(past).copied().filter(|_| args.len() == total))
+        Ok(self.heap.app_field(
+            subject,
+            ctor.params.saturating_add(ctor.fields),
+            ctor.fields.saturating_sub(index(idx)).saturating_sub(1),
+        ))
     }
 
     pub(super) fn as_ctor(&self, at: Val) -> Option<Ctor> {
@@ -442,7 +443,7 @@ impl Core<'_> {
     }
 
     pub(super) fn arity(&self, at: Val) -> usize {
-        self.heap.args(at).len()
+        self.heap.app_arity(at)
     }
 
     fn iota(&mut self, name: NameId, levels: u32, at: u32, base: usize) -> Res<Option<Val>> {
