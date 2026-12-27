@@ -12,8 +12,20 @@ import * as Num from "effect/Number";
 import * as Ord from "effect/Order";
 import * as D from "effect/Record";
 import * as S from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as T from "effect/String";
-import { init, killThreads } from "z3-solver";
+import {
+  init,
+  killThreads,
+  Z3_ast_kind,
+  Z3_ast_print_mode,
+  Z3_error_code,
+  Z3_lbool,
+  Z3_sort_kind,
+  type Z3_context,
+  type Z3_optimize,
+  type Z3LowLevel,
+} from "z3-solver";
 
 import { causeMsg, isRec, STRICT } from "./cli-shared.ts";
 
@@ -25,21 +37,120 @@ declare const Bun:
       readonly embeddedFiles?: ReadonlyArray<EmbeddedFile>;
     }
   | undefined;
-let cachedZ3Wasm: Uint8Array | undefined;
 const loadZ3Wasm = async (): Promise<Uint8Array | undefined> => {
-  if (cachedZ3Wasm !== undefined) return cachedZ3Wasm;
   const files = typeof Bun !== "undefined" ? Bun.embeddedFiles : undefined;
   if (files === undefined) return undefined;
   for (const f of files) {
     if (
       f.name === "z3-built.wasm" ||
       (f.name !== undefined && T.endsWith("/z3-built.wasm")(f.name))
-    ) {
-      cachedZ3Wasm = new Uint8Array(await f.arrayBuffer());
-      return cachedZ3Wasm;
-    }
+    )
+      return new Uint8Array(await f.arrayBuffer());
   }
   return undefined;
+};
+interface Z3Pool {
+  api: Z3LowLevel | undefined;
+  readonly sem: Semaphore.Semaphore;
+}
+const getZ3 = async (
+  pool: Z3Pool,
+  loadApi: () => Promise<Z3LowLevel>
+): Promise<Z3LowLevel> => {
+  if (pool.api !== undefined) return pool.api;
+  const api = await loadApi();
+  pool.api = api;
+  return api;
+};
+const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
+  const wasmBinary = await loadZ3Wasm();
+  return init(wasmBinary === undefined ? {} : { wasmBinary });
+};
+const isFatalZ3Code = (code: Z3_error_code): boolean =>
+  code === Z3_error_code.Z3_MEMOUT_FAIL ||
+  code === Z3_error_code.Z3_INTERNAL_FATAL ||
+  code === Z3_error_code.Z3_DEC_REF_ERROR;
+interface Z3Session<E> {
+  readonly api: Z3LowLevel;
+  readonly ctx: Z3_context;
+  opt: Z3_optimize | undefined;
+  ctxLive: boolean;
+  checkInFlight: boolean;
+  poisoned: boolean;
+  cleanupError: E | undefined;
+}
+const recordCleanupError = <E>(session: Z3Session<E>, error: E): void => {
+  session.poisoned = true;
+  session.cleanupError ??= error;
+};
+const resetZ3 = (pool: Z3Pool, api: Z3LowLevel) =>
+  E.tryPromise({
+    try: () => {
+      if (pool.api === api) pool.api = undefined;
+      return killThreads(api.em);
+    },
+    catch: (e) => err("obstruction", causeMsg(e)),
+  }).pipe(E.orElseSucceed(() => undefined));
+const dropCtxAndReset = (pool: Z3Pool, api: Z3LowLevel, ctx: Z3_context) =>
+  E.try({
+    try: () => api.Z3.del_context(ctx),
+    catch: (e) => err("obstruction", causeMsg(e)),
+  }).pipe(
+    E.orElseSucceed(() => undefined),
+    E.andThen(resetZ3(pool, api))
+  );
+const syncSession = <T, E>(
+  session: Z3Session<E>,
+  fail: (e: unknown) => E,
+  f: () => T
+) =>
+  E.try({
+    try: f,
+    catch: (e) => {
+      session.poisoned = true;
+      return fail(e);
+    },
+  });
+interface CapturedSession<Err> {
+  session: Z3Session<Err> | undefined;
+}
+const isSessionPoisoned = <Err>(session: Z3Session<Err>): boolean =>
+  session.poisoned;
+const checkZ3Error = <Err>(
+  Z3: Z3LowLevel["Z3"],
+  session: Z3Session<Err>,
+  fail: (e: unknown) => Err,
+  poisonAlways = false
+) =>
+  E.gen(function* () {
+    const code = yield* syncSession(session, fail, () =>
+      Z3.get_error_code(session.ctx)
+    );
+    if (code === Z3_error_code.Z3_OK) return;
+    if (poisonAlways || isFatalZ3Code(code)) session.poisoned = true;
+    const msg = yield* syncSession(session, fail, () =>
+      Z3.get_error_msg(session.ctx, code)
+    );
+    return yield* E.fail(fail(msg));
+  });
+const releaseRef = <Err>(
+  session: Z3Session<Err>,
+  fail: (e: unknown) => Err,
+  f: () => void
+) => {
+  if (isSessionPoisoned(session)) return E.void;
+  return E.gen(function* () {
+    yield* syncSession(session, fail, f);
+    yield* checkZ3Error(session.api.Z3, session, fail, true);
+  }).pipe(
+    E.matchEffect({
+      onFailure: (e) =>
+        E.sync(() => {
+          recordCleanupError(session, e);
+        }),
+      onSuccess: () => E.void,
+    })
+  );
 };
 
 const TIMEOUT_ENV = "PROOFSEAM_STATEFUL_DRIFT_TIMEOUT_MS";
@@ -67,46 +178,288 @@ const getTimeout = E.gen(function* () {
     return yield* err("config", `Invalid ${TIMEOUT_ENV}: ${raw}`);
   return n;
 });
-const runZ3 = (
-  smt: string,
-  count: number,
-  timeoutMs: number,
-  fail: (e: unknown) => DriftErr
-) =>
-  E.acquireUseRelease(
-    E.tryPromise({
-      try: async () => {
-        const wasmBinary = await loadZ3Wasm();
-        return init(wasmBinary === undefined ? {} : { wasmBinary });
-      },
-      catch: fail,
-    }),
-    (api) =>
-      E.tryPromise({
-        try: async () => {
-          const z = new api.Context("drift");
-          const opt = new z.Optimize();
-          opt.set("timeout", timeoutMs > 0 ? timeoutMs : 4000);
-          opt.fromString(smt);
-          const status = await opt.check();
-          if (status === "unknown") throw new Error("Z3 unknown");
-          if (status !== "sat") return null;
-          const model = opt.model();
-          return A.makeBy(count, (i) => {
-            const val = model.eval(z.Int.const(`x${i}`), true);
-            if (!z.isIntVal(val))
-              throw new Error(`Z3 returned non-integer for x${i}`);
-            return Number(val.value());
+export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
+  let pool: Z3Pool | undefined;
+  const getPool = (): Z3Pool => {
+    pool ??= { api: undefined, sem: Semaphore.makeUnsafe(1) };
+    return pool;
+  };
+  return <Err>(
+    smt: string,
+    count: number,
+    timeoutMs: number,
+    fail: (e: unknown) => Err
+  ) => {
+    const activePool = getPool();
+    const sync = <T>(f: () => T) => E.try({ try: f, catch: fail });
+    const captured: CapturedSession<Err> = {
+      session: undefined,
+    };
+    const acquire = E.gen(function* () {
+      const api = yield* E.tryPromise({
+        try: () => getZ3(activePool, loadApi),
+        catch: fail,
+      });
+      const { Z3 } = api;
+      const cfg = yield* sync(() => Z3.mk_config()).pipe(
+        E.tapError(() => resetZ3(activePool, api))
+      );
+      let delConfigErr: Err | undefined;
+      const ctx = yield* sync(() => Z3.mk_context_rc(cfg)).pipe(
+        E.ensuring(
+          sync(() => Z3.del_config(cfg)).pipe(
+            E.tapError((e) =>
+              E.sync(() => {
+                delConfigErr ??= e;
+              })
+            ),
+            E.orElseSucceed(() => undefined)
+          )
+        ),
+        E.tapError(() => resetZ3(activePool, api))
+      );
+      if (delConfigErr !== undefined) {
+        yield* dropCtxAndReset(activePool, api, ctx);
+        return yield* E.fail(delConfigErr);
+      }
+      const session: Z3Session<Err> = {
+        api,
+        ctx,
+        opt: undefined,
+        ctxLive: true,
+        checkInFlight: false,
+        poisoned: false,
+        cleanupError: undefined,
+      };
+      const failInit = (s: Z3Session<Err>) =>
+        s.poisoned
+          ? resetZ3(activePool, api)
+          : dropCtxAndReset(activePool, api, ctx);
+      yield* syncSession(session, fail, () =>
+        Z3.set_ast_print_mode(ctx, Z3_ast_print_mode.Z3_PRINT_SMTLIB2_COMPLIANT)
+      ).pipe(
+        E.andThen(checkZ3Error(Z3, session, fail, true)),
+        E.tapError(() => failInit(session))
+      );
+      yield* syncSession(session, fail, () => {
+        const created = Z3.mk_optimize(ctx);
+        Z3.optimize_inc_ref(ctx, created);
+        return created;
+      }).pipe(
+        E.tap((created) =>
+          E.sync(() => {
+            session.opt = created;
+          })
+        ),
+        E.andThen(checkZ3Error(Z3, session, fail, true)),
+        E.tapError(() => failInit(session))
+      );
+      captured.session = session;
+      return session;
+    });
+    const evalIndex = (
+      session: Z3Session<Err>,
+      model: ReturnType<Z3LowLevel["Z3"]["optimize_get_model"]>,
+      intSort: ReturnType<Z3LowLevel["Z3"]["mk_int_sort"]>,
+      i: number
+    ) => {
+      const { Z3 } = session.api;
+      const { ctx } = session;
+      return E.acquireUseRelease(
+        E.gen(function* () {
+          if (session.cleanupError !== undefined)
+            return yield* E.fail(session.cleanupError);
+          return yield* syncSession(session, fail, () => {
+            const ast = Z3.mk_const(
+              ctx,
+              Z3.mk_string_symbol(ctx, `x${i}`),
+              intSort
+            );
+            Z3.inc_ref(ctx, ast);
+            return ast;
           });
-        },
-        catch: fail,
-      }),
-    (api) =>
-      E.tryPromise({
-        try: () => killThreads(api.em),
-        catch: fail,
-      }).pipe(E.orElseSucceed(() => undefined))
-  );
+        }),
+        (ast) =>
+          E.gen(function* () {
+            const val = yield* syncSession(session, fail, () =>
+              Z3.model_eval(ctx, model, ast, true)
+            );
+            yield* checkZ3Error(Z3, session, fail);
+            if (val === null)
+              return yield* E.fail(fail(`Z3 returned non-integer for x${i}`));
+            return yield* E.acquireUseRelease(
+              syncSession(session, fail, () => {
+                Z3.inc_ref(ctx, val);
+                return val;
+              }),
+              (v) =>
+                E.gen(function* () {
+                  const isInt = yield* syncSession(
+                    session,
+                    fail,
+                    () =>
+                      Z3.get_ast_kind(ctx, v) === Z3_ast_kind.Z3_NUMERAL_AST &&
+                      Z3.get_sort_kind(ctx, Z3.get_sort(ctx, v)) ===
+                        Z3_sort_kind.Z3_INT_SORT
+                  );
+                  if (!isInt)
+                    return yield* E.fail(
+                      fail(`Z3 returned non-integer for x${i}`)
+                    );
+                  return yield* syncSession(session, fail, () =>
+                    Number(BigInt(Z3.get_numeral_string(ctx, v)))
+                  );
+                }),
+              (v) => releaseRef(session, fail, () => Z3.dec_ref(ctx, v))
+            );
+          }),
+        (ast) => releaseRef(session, fail, () => Z3.dec_ref(ctx, ast))
+      );
+    };
+    const use = (session: Z3Session<Err>) =>
+      E.gen(function* () {
+        const { api, ctx, opt } = session;
+        if (opt === undefined)
+          return yield* E.fail(fail("Z3 optimize missing"));
+        const { Z3 } = api;
+        yield* E.acquireUseRelease(
+          syncSession(session, fail, () => {
+            const params = Z3.mk_params(ctx);
+            Z3.params_inc_ref(ctx, params);
+            return params;
+          }),
+          (params) =>
+            syncSession(session, fail, () => {
+              Z3.params_set_uint(
+                ctx,
+                params,
+                Z3.mk_string_symbol(ctx, "timeout"),
+                timeoutMs > 0 ? timeoutMs : 4000
+              );
+              Z3.optimize_set_params(ctx, opt, params);
+            }),
+          (params) =>
+            releaseRef(session, fail, () => Z3.params_dec_ref(ctx, params))
+        );
+        if (session.cleanupError !== undefined)
+          return yield* E.fail(session.cleanupError);
+        yield* syncSession(session, fail, () =>
+          Z3.optimize_from_string(ctx, opt, smt)
+        );
+        yield* checkZ3Error(Z3, session, fail);
+        const status = yield* E.tryPromise({
+          try: () => {
+            session.checkInFlight = true;
+            return Z3.optimize_check(ctx, opt, []);
+          },
+          catch: (e) => {
+            session.poisoned = true;
+            return fail(e);
+          },
+        }).pipe(
+          E.tap(() =>
+            E.sync(() => {
+              session.checkInFlight = false;
+            })
+          )
+        );
+        yield* checkZ3Error(Z3, session, fail);
+        if (status === Z3_lbool.Z3_L_UNDEF)
+          return yield* E.fail(fail("Z3 unknown"));
+        if (status !== Z3_lbool.Z3_L_TRUE) return null;
+        return yield* E.acquireUseRelease(
+          E.gen(function* () {
+            const model = yield* syncSession(session, fail, () =>
+              Z3.optimize_get_model(ctx, opt)
+            );
+            yield* checkZ3Error(Z3, session, fail);
+            yield* syncSession(session, fail, () =>
+              Z3.model_inc_ref(ctx, model)
+            );
+            return model;
+          }),
+          (model) =>
+            E.acquireUseRelease(
+              syncSession(session, fail, () => {
+                const sort = Z3.mk_int_sort(ctx);
+                const ast = Z3.sort_to_ast(ctx, sort);
+                Z3.inc_ref(ctx, ast);
+                return { sort, ast };
+              }),
+              (intSort) =>
+                E.gen(function* () {
+                  yield* checkZ3Error(Z3, session, fail);
+                  return yield* E.forEach(
+                    A.makeBy(count, (i) => i),
+                    (i) => evalIndex(session, model, intSort.sort, i),
+                    { concurrency: 1 }
+                  );
+                }),
+              (intSort) =>
+                releaseRef(session, fail, () => Z3.dec_ref(ctx, intSort.ast))
+            ),
+          (model) =>
+            releaseRef(session, fail, () => Z3.model_dec_ref(ctx, model))
+        );
+      });
+    const release = (session: Z3Session<Err>) =>
+      E.gen(function* () {
+        if (session.checkInFlight || isSessionPoisoned(session)) {
+          yield* resetZ3(activePool, session.api);
+          return;
+        }
+        const { Z3 } = session.api;
+        const { opt } = session;
+        if (opt !== undefined) {
+          session.opt = undefined;
+          yield* releaseRef(session, fail, () =>
+            Z3.optimize_dec_ref(session.ctx, opt)
+          );
+        }
+        if (!isSessionPoisoned(session) && session.ctxLive) {
+          yield* checkZ3Error(Z3, session, fail, true).pipe(
+            E.matchEffect({
+              onFailure: (e) =>
+                E.sync(() => {
+                  recordCleanupError(session, e);
+                }),
+              onSuccess: () => E.void,
+            })
+          );
+        }
+        if (isSessionPoisoned(session)) {
+          yield* resetZ3(activePool, session.api);
+          return;
+        }
+        if (session.ctxLive) {
+          session.ctxLive = false;
+          yield* syncSession(session, fail, () =>
+            Z3.del_context(session.ctx)
+          ).pipe(
+            E.matchEffect({
+              onFailure: (e) =>
+                E.sync(() => {
+                  recordCleanupError(session, e);
+                }).pipe(E.andThen(resetZ3(activePool, session.api))),
+              onSuccess: () => E.void,
+            })
+          );
+        }
+      });
+    return activePool.sem.withPermit(
+      E.acquireUseRelease(acquire, use, release).pipe(
+        E.tap(() =>
+          E.suspend(() =>
+            captured.session?.cleanupError !== undefined
+              ? E.fail(captured.session.cleanupError)
+              : E.void
+          )
+        )
+      )
+    );
+  };
+};
+const runZ3 = makeZ3Runner(loadDefaultZ3);
 const solve = E.fnUntraced(function* (
   constraints: string,
   count: number,
