@@ -46,10 +46,27 @@ fn anonymous_name_def_accepted_across_worker_counts() -> Result<(), String> {
 }
 
 #[test]
+fn anonymous_name_inductive_prefix_accepted() -> Result<(), String> {
+    let prefix = ANON_BOOL.lines().take(80).collect::<Vec<_>>().join("\n");
+    let stream = format!("{prefix}\n");
+    for jobs in ["1", "4"] {
+        let out = run_cli(&["--jobs", jobs, "-"], &stream)?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "jobs={jobs} stderr={stderr}");
+        assert!(
+            stdout.contains("inductives=3 ctors=3 recs=3"),
+            "jobs={jobs} stdout={stdout}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn anonymous_name_soundness_bugs_reject_in_kernel() -> Result<(), String> {
     let cases = [
-        ("bool", ANON_BOOL, "incorrect recursor name"),
-        ("nat-ble", ANON_NAT_BLE, "type mismatch"),
+        ("bool", ANON_BOOL, "error: line 101: type mismatch"),
+        ("nat-ble", ANON_NAT_BLE, "error: line 102: type mismatch"),
         ("quot-lift", ANON_QUOT_LIFT, "non-positive occurrence"),
     ];
     for (label, stream, expected) in cases {
