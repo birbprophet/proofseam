@@ -13,7 +13,11 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
-import { parseSourceProgramSync } from "./js-parse.ts";
+import {
+  type JsParseResult,
+  parseSourceSync,
+  resolveJsxFallback,
+} from "./js-parse.ts";
 import {
   hasNondeterminismPotential,
   nondeterminismOffsets,
@@ -431,6 +435,7 @@ interface DiagnosticInput {
   readonly mathPaths?: ReadonlyArray<string> | undefined;
   readonly governedConfigModules?: ReadonlyArray<string> | undefined;
   readonly liveStateCalls?: ReadonlyArray<string> | undefined;
+  readonly parsed?: JsParseResult | undefined;
 }
 
 export const collectFormulaDiagnostics = (
@@ -457,6 +462,7 @@ export const collectFormulaDiagnostics = (
     file: i.filename,
     source: i.source,
     policy,
+    ...(i.parsed === undefined ? {} : { parsed: i.parsed }),
   })) {
     const line = finding.line ?? finding.span?.line ?? 1;
     const exprPart =
@@ -491,8 +497,10 @@ export const collectDiagnostics = (
     seen.add(key);
     out.push(makeFinding(i.filename, line, code));
   };
-  const appendMagic = () => {
-    out.push(...collectFormulaDiagnostics(i));
+  const appendMagic = (parsed?: JsParseResult) => {
+    out.push(
+      ...collectFormulaDiagnostics(parsed === undefined ? i : { ...i, parsed })
+    );
   };
   if (Str.endsWith(".lean")(i.filename)) {
     const scan = scanLeanTokens(i.source);
@@ -511,18 +519,22 @@ export const collectDiagnostics = (
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
     )(out);
   }
-  const recordNd = (
-    parsed: ReturnType<typeof parseSourceProgramSync>,
-    starts: ReadonlyArray<number>
-  ) => {
+  const recordNd = (parsed: JsParseResult, starts: ReadonlyArray<number>) => {
     for (const offset of nondeterminismOffsets(parsed.program))
       record(lineForOffset(starts, offset), "PROOFSEAM_NONDETERMINISM");
   };
   if (JS_RE.test(i.filename)) {
-    const parsed = parseSourceProgramSync({
-      filename: i.filename,
-      source: i.source,
-    });
+    const parsed =
+      i.parsed === undefined
+        ? parseSourceSync({
+            filename: i.filename,
+            source: i.source,
+          })
+        : resolveJsxFallback({
+            filename: i.filename,
+            source: i.source,
+            parsed: i.parsed,
+          });
     let cachedStarts: ReadonlyArray<number> | undefined;
     const startsOf = () => (cachedStarts ??= lineOffsets(i.source));
     const hasEscape = Str.includes("\\")(i.source);
@@ -554,7 +566,7 @@ export const collectDiagnostics = (
         }
       }
     }
-    appendMagic();
+    appendMagic(parsed);
     return A.sort(
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
     )(out);

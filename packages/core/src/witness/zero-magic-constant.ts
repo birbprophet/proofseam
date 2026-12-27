@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as A from "effect/Array";
 import * as R from "effect/Result";
 import * as Str from "effect/String";
@@ -31,6 +30,11 @@ import {
   rustChildren,
   rustGenericRole,
 } from "./ast-walker.ts";
+import {
+  type JsParseResult,
+  parseSourceSync,
+  resolveJsxFallback,
+} from "./js-parse.ts";
 import {
   type Binding,
   type BindingKind,
@@ -385,27 +389,6 @@ const isCanonicalZero = (raw: string, lang: "ts" | "rust"): boolean => {
   );
 };
 
-const tsParserOptions = (
-  filename: string,
-  language: "typescript" | "javascript"
-): ParserOptions => {
-  const lower = Str.toLowerCase(filename);
-  const isTs = language === "typescript";
-  const isJsx = Str.endsWith(".jsx")(lower) || Str.endsWith(".tsx")(lower);
-  const isDts = /\.d\.[cm]?ts$/u.test(lower);
-  const isCjs = Str.endsWith(".cjs")(lower) || Str.endsWith(".cts")(lower);
-  const plugins: Array<ParserPlugin> = ["estree", "decorators-legacy"];
-  if (isJsx) plugins.push("jsx");
-  if (isTs) plugins.push(isDts ? ["typescript", { dts: true }] : "typescript");
-  return {
-    sourceType: isCjs ? "commonjs" : "module",
-    errorRecovery: true,
-    createParenthesizedExpressions: true,
-    attachComment: false,
-    plugins,
-  };
-};
-
 const TS_WRAPPERS = new Set([
   "ParenthesizedExpression",
   "TSAsExpression",
@@ -688,62 +671,28 @@ const analyzeTsSource = (input: {
   readonly source: string;
   readonly language: "typescript" | "javascript";
   readonly policy: C.ResolvedZeroMagicConstantPolicy;
+  readonly parsed?: JsParseResult | undefined;
 }): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const { file, source, language, policy } = input;
   const starts = lineStarts(source);
-  const parseOnce = (filename: string) => {
-    try {
-      const parsed = parse(source, tsParserOptions(filename, language));
-      return { ok: true as const, parsed };
-    } catch (error) {
-      return { ok: false as const, error };
-    }
-  };
-  let attempt = parseOnce(file);
-  if (
-    language === "javascript" &&
-    /\.js$/iu.test(file) &&
-    (!attempt.ok || attempt.parsed.errors.length > 0)
-  ) {
-    const jsxAttempt = parseOnce(`${file}x`);
-    if (jsxAttempt.ok && jsxAttempt.parsed.errors.length === 0)
-      attempt = jsxAttempt;
-  }
-  if (!attempt.ok) {
-    const err = attempt.error;
-    const pos = isRec(err) && typeof err["pos"] === "number" ? err["pos"] : 0;
-    const span = makeSpanFromOffsets(
-      starts,
-      pos,
-      Math.min(source.length, pos + 1)
-    );
-    const msg = err instanceof Error ? err.message : String(err);
-    return [
-      {
-        code: "unparseable-source",
-        file,
-        span,
-        line: span.line,
-        column: span.column,
-        expression: "<syntax-error>",
-        category: "syntax-or-target",
-        message: `Unparseable ${language} source: ${msg}`,
-      },
-    ];
-  }
+  const parsed =
+    input.parsed === undefined
+      ? parseSourceSync({ filename: file, source })
+      : resolveJsxFallback({
+          filename: file,
+          source,
+          parsed: input.parsed,
+        });
+  const attempt = { parsed };
   if (attempt.parsed.errors.length > 0) {
     const first = attempt.parsed.errors[0];
-    const pos =
-      isRec(first) && typeof first["pos"] === "number" ? first["pos"] : 0;
+    const pos = first?.pos ?? 0;
     const span = makeSpanFromOffsets(
       starts,
       pos,
       Math.min(source.length, pos + 1)
     );
-    const msg =
-      first !== undefined && typeof first.message === "string"
-        ? first.message
-        : "syntax error";
+    const msg = first !== undefined ? first.message : "syntax error";
     return [
       {
         code: "unparseable-source",
@@ -763,7 +712,7 @@ const analyzeTsSource = (input: {
   const settled = new Set<unknown>();
   const walked = new Set<unknown>();
   const scopes = new ScopeStack();
-  const program = attempt.parsed.program;
+  const program = parsed.program;
   const mutated = tsMutatedNames(program);
   const isGlobal = (name: string): boolean => scopes.get(name) === undefined;
 
@@ -3646,6 +3595,7 @@ export const analyzeZeroMagicConstantSource = (input: {
   readonly source: string;
   readonly language?: C.ZeroMagicConstantLanguage | undefined;
   readonly policy: C.ResolvedZeroMagicConstantPolicy;
+  readonly parsed?: JsParseResult | undefined;
 }): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const target = C.classifyZeroMagicConstantTarget({
     file: input.file,
@@ -3673,6 +3623,7 @@ export const analyzeZeroMagicConstantSource = (input: {
     source: input.source,
     language: target,
     policy: input.policy,
+    ...(input.parsed === undefined ? {} : { parsed: input.parsed }),
   });
 };
 

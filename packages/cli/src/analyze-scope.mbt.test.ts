@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
+import { planSourceFixes, runAnalyzeReport } from "./analyze.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
 import { AnalyzeReport, runCli } from "./index.ts";
 import { callMcpTool } from "./mcp.ts";
@@ -520,6 +521,166 @@ it.live(
         assert.include(
           shown.output,
           "Scanned 1 file(s) in scope: include lib/calc.ts; exclude app/**"
+        );
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
+  "shared parse reuse preserves planSourceFixes, fails closed on mismatch, and invalidates rewritten files",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const cases = [
+          {
+            name: "pure-eval",
+            source: 'export const two = eval("1 + 1");\n',
+          },
+          {
+            name: "pure-function",
+            source:
+              'export const add = new Function("a", "b", "return a + b");\n',
+          },
+          {
+            name: "jsx-in-js",
+            source: 'export const view = () => <div data={eval("1 + 1")} />;\n',
+          },
+          {
+            name: "broken",
+            source: "export const broken = (;\n",
+          },
+        ] as const;
+        const planVerdict = yield* exhaustive({
+          axes: {
+            ext: [
+              ".ts",
+              ".tsx",
+              ".mts",
+              ".cts",
+              ".js",
+              ".jsx",
+              ".mjs",
+              ".cjs",
+            ] as const,
+            item: cases,
+          },
+          prop: ({ ext, item }) =>
+            Effect.sync(() => {
+              const filename = `src/sample${ext}`;
+              const parsed = W.parseJsSync({ filename, source: item.source });
+              const fresh = planSourceFixes({ filename, source: item.source });
+              const shared = planSourceFixes({
+                filename,
+                source: item.source,
+                parsed,
+              });
+              assert.deepStrictEqual(shared, fresh);
+              if (ext === ".js" && item.name === "jsx-in-js")
+                assert.strictEqual(shared.length, 0);
+            }),
+        });
+        assert.strictEqual(
+          planVerdict._tag,
+          "Passed",
+          JSON.stringify(planVerdict)
+        );
+
+        const evalOne = 'export const x = eval("1");\n';
+        const evalTwo = 'export const x = eval("2");\n';
+        const parsedOne = W.parseJsSync({
+          filename: "src/a.ts",
+          source: evalOne,
+        });
+        const cloned = { ...parsedOne };
+        const jsxSource =
+          'export const view = () => <div data={eval("1 + 1")} />;\n';
+        const jsxFallback = W.parseJsSync({
+          filename: "src/view.jsx",
+          source: jsxSource,
+        });
+        const mismatchVerdict = yield* exhaustive({
+          axes: {
+            mode: ["source", "clone", "jsx-fallback"] as const,
+          },
+          prop: ({ mode }) =>
+            Effect.sync(() => {
+              if (mode === "jsx-fallback") {
+                assert.deepStrictEqual(
+                  planSourceFixes({
+                    filename: "src/view.js",
+                    source: jsxSource,
+                    parsed: jsxFallback,
+                  }),
+                  []
+                );
+                return;
+              }
+              const supplied = mode === "source" ? parsedOne : cloned;
+              const got = planSourceFixes({
+                filename: "src/a.ts",
+                source: evalTwo,
+                parsed: supplied,
+              });
+              assert.deepStrictEqual(
+                got,
+                planSourceFixes({ filename: "src/a.ts", source: evalTwo })
+              );
+              assert.strictEqual(got[0]?.replacement, "(2)");
+            }),
+        });
+        assert.strictEqual(
+          mismatchVerdict._tag,
+          "Passed",
+          JSON.stringify(mismatchVerdict)
+        );
+
+        const modeVerdict = yield* exhaustive({
+          axes: { dryRun: [true, false] as const },
+          prop: ({ dryRun }) =>
+            Effect.gen(function* () {
+              const cwd = fs.mkdtempSync(path.join(dir, "analyze-shared-"));
+              putFile(cwd)(
+                "src/math/fixable.ts",
+                'export const two = eval("1 + 1");\n'
+              );
+              putFile(cwd)(
+                "src/math/magic.ts",
+                "export const fee = (amount: bigint) => (amount * 30n) / 10_000n;\n"
+              );
+              putFile(cwd)("src/app/nondet.ts", LOUD);
+              putFile(cwd)(
+                "src/app/jsx.js",
+                "export const view = () => <div />;\n"
+              );
+              configure(cwd, { mathPaths: ["src/math/**"] });
+              const res = yield* runAnalyzeReport({ cwd, fix: true, dryRun });
+              assert.strictEqual(res.report.appliedFixes, dryRun ? 0 : 1);
+              assert.strictEqual(res.report.fixes.length, 1);
+              if (!dryRun) {
+                assert.isFalse(
+                  Arr.some(
+                    res.report.findings,
+                    (f) =>
+                      f.file === "src/math/fixable.ts" &&
+                      f.code === "PROOFSEAM_UNSAFE_CODE"
+                  )
+                );
+                assert.isTrue(
+                  Arr.some(
+                    res.report.findings,
+                    (f) =>
+                      f.file === "src/math/fixable.ts" &&
+                      f.code === "PROOFSEAM_MAGIC_CONSTANT"
+                  )
+                );
+              }
+            }),
+        });
+        assert.strictEqual(
+          modeVerdict._tag,
+          "Passed",
+          JSON.stringify(modeVerdict)
         );
       })
     ).pipe(Effect.provide(NodeServices.layer)),
