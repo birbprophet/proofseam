@@ -35,6 +35,7 @@ impl CacheEntry {
 const NEAR_VARS: u32 = 31;
 const FAR_BIT: u32 = 1 << NEAR_VARS;
 const FAR_MAX_RANGE: u32 = 4096;
+const FAR_HEADER: usize = 3;
 const CHUNK: usize = WIDE - 2;
 const FAR_SLOTS: usize = 512;
 const FAR_PROBE: usize = 8;
@@ -90,7 +91,7 @@ impl FarTable {
         }
         if start != self.staged.len()
             || start >= len
-            || len > index(FAR_MAX_RANGE).saturating_add(2)
+            || len > index(FAR_MAX_RANGE).saturating_add(FAR_HEADER)
         {
             return;
         }
@@ -411,12 +412,11 @@ fn inline(info: &Term) -> bool {
 }
 
 fn probe(
-    heap: &Heap<'_>,
-    recall: &Recall,
-    pi_cache: &InferPiCache,
+    (heap, recall, pi_cache): (&Heap<'_>, &Recall, &InferPiCache),
     term: TermId,
     info: &Term,
     scope: &Scope,
+    max_level: u32,
     missed: &mut Missed,
 ) -> Probe {
     let root = if inline(info) && info.params() == 0 {
@@ -430,13 +430,13 @@ fn probe(
         let range = heap.terms.range(term, info);
         let len = near
             .saturating_add(index(range.saturating_sub(NEAR_VARS)))
-            .saturating_add(2);
+            .saturating_add(FAR_HEADER);
         if range > FAR_MAX_RANGE || missed.words.saturating_add(len) > FAR_SCRATCH_WORDS {
             return Probe::Skip;
         }
         let values = captures(info, range).map(|idx| heap.peek(scope, idx).0);
         let hash = hash1(values.clone().fold(state, mix));
-        let words = [term.0, root].into_iter().chain(values);
+        let words = [term.0, root, max_level].into_iter().chain(values);
         if let Some(level) = pi_cache.far.find(hash, &words) {
             return Probe::Hit(level);
         }
@@ -617,7 +617,14 @@ fn walk_inner<'a>(
                 } else {
                     body
                 };
-                match probe(heap, recall, pi_cache, first, &info, frame.scope(), missed) {
+                match probe(
+                    (heap, recall, pi_cache),
+                    first,
+                    &info,
+                    frame.scope(),
+                    max_level,
+                    missed,
+                ) {
                     Probe::Hit(level) => return Ok(Step::Hit(level)),
                     Probe::Miss(key) => missed.keys.push((domains.len(), key)),
                     Probe::Skip => {}
@@ -625,6 +632,9 @@ fn walk_inner<'a>(
             }
         }
         let domain = host.eval(ty, frame.scope())?;
+        if memo_on && host.parts().0.is_pi(domain) {
+            host.parts().2.inline_touches.note();
+        }
         domains.push(host.sort_of(domain)?);
         let heap = host.parts().0;
         let info = heap.terms.get(body);

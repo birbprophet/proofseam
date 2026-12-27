@@ -1333,8 +1333,12 @@ fn colliding_far_window_preserves_committed_sorts_across_rollback() -> Res<()> {
     let body = core.make(Node::Sort(zero))?;
     let term = core.make(Node::Pi(dom, body))?;
     for id in 3..=76_543 {
-        let ty = if id == 76_543 { high } else { low };
-        assert_eq!(core.heap.local(id, ty)?, Val(id));
+        let (level, ty) = if id == 76_543 {
+            (11_816, high)
+        } else {
+            (id, low)
+        };
+        assert_eq!(core.heap.local(level, ty)?, Val(id));
     }
     let mut cases = Vec::new();
     for id in [11_816, 76_543, 213, 821, 1221, 1409, 1515, 2512, 2814, 3057] {
@@ -1433,8 +1437,8 @@ fn far_scratch_boundary_model() -> Res<()> {
         for switches in [Switches::ALL, Switches::NONE] {
             let mut core = Core::new(&tables, &library, BIG_LIMITS, switches, true, None);
             let s = core.make(Node::Sort(core.levels.zero()))?;
-            let mut term = core.make(Node::BVar(4070))?;
-            let outer = 4005_u32.saturating_add(extra);
+            let mut term = core.make(Node::BVar(4069))?;
+            let outer = 4004_u32.saturating_add(extra);
             let first = core.make(Node::BVar(outer))?;
             let mut words = 0_u32;
             for i in (0..65).rev() {
@@ -1445,17 +1449,17 @@ fn far_scratch_boundary_model() -> Res<()> {
                 words = words
                     .saturating_add(range.saturating_sub(31))
                     .saturating_add((info.mask & 0x7fff_ffff).count_ones())
-                    .saturating_add(2);
+                    .saturating_add(3);
             }
             assert_eq!(words, 262_135_u32.saturating_add(extra));
             let mut held = 0;
-            for last in [4004, 4005, 4004] {
+            for last in [4003, 4004, 4003] {
                 let scope = sparse_scope(&mut core, 4020, &[outer, last])?;
                 let pi = core.heap.close(Shape::Pi, term, &scope)?;
                 let vars = core.heap.vars_len();
                 let result = core.infer_pi(pi);
                 assert_eq!(core.heap.vars_len(), vars);
-                if last == 4005 {
+                if last == 4004 {
                     assert_eq!(format_sort(&core, result?), "(Sort (s 0))");
                     if switches == Switches::ALL {
                         held = if words > 262_144 { 64 } else { 65 };
@@ -1520,4 +1524,79 @@ fn far_publication_requires_last_fold_and_result_sort() -> Res<()> {
         }
     }
     Ok(())
+}
+
+fn warmed_domain(max_depth: u32, application: bool) -> Res<Val> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    let limits = Limits {
+        max_depth,
+        ..BIG_LIMITS
+    };
+    let mut core = Core::new(&tables, &library, limits, Switches::ALL, true, None);
+    let sort_term = core.make(Node::Sort(core.levels.zero()))?;
+    let bound = core.make(Node::BVar(0))?;
+    let empty = core.heap.scope(0)?;
+    let prop = core.eval(sort_term, &empty)?;
+    let sort = core.infer(prop)?;
+    let (x, base) = if application {
+        let ty = core.make(Node::Pi(sort_term, sort_term))?;
+        let arrow = core.eval(ty, &empty)?;
+        let function_local = core.heap.local(0, arrow)?;
+        let function = core.local_term(function_local)?;
+        (
+            core.make(Node::App(function, bound))?,
+            core.heap.level(function_local),
+        )
+    } else {
+        (core.make(Node::Pi(bound, sort_term))?, 0)
+    };
+    let far = core.make(Node::BVar(130))?;
+    let inner = core.make(Node::Pi(x, far))?;
+    let outer = core.make(Node::Pi(sort_term, inner))?;
+    let nested = core.make(Node::Pi(if application { bound } else { x }, sort_term))?;
+    let final_term = core.make(Node::Pi(nested, sort_term))?;
+    let l0 = core.heap.local(base, prop)?;
+    let l1 = core.heap.local(base.saturating_add(1), prop)?;
+    let first = core.heap.deepen(&empty, l0)?;
+    let x0 = core.eval(x, &first)?;
+    let x_type = core.infer(x0)?;
+    assert_eq!(x_type, if application { prop } else { sort });
+    let mut prefix = empty;
+    for _ in 0..128 {
+        prefix = core.heap.deepen(&prefix, prop)?;
+    }
+    for (last, level) in [(prop, base), (l0, base.saturating_add(1))] {
+        let scope = core.heap.deepen(&prefix, last)?;
+        let pi = core.eval(outer, &scope)?;
+        assert_eq!(core.heap.level(pi), level);
+        assert_eq!(core.infer(pi)?, sort);
+        if !application && last == prop {
+            assert_eq!(core.caches.infer_pi.held(), 1);
+        }
+    }
+    let second = core.heap.deepen(&empty, l1)?;
+    let x1 = core.eval(x, &second)?;
+    let warmed = core.caches.get(Side::Type, x1);
+    let final_scope = if application {
+        core.heap.deepen(&empty, x1)?
+    } else {
+        second
+    };
+    let goal = core.eval(final_term, &final_scope)?;
+    let result = core.infer(goal)?;
+    assert_eq!(warmed, x_type);
+    Ok(result)
+}
+
+#[test]
+fn warmed_pi_domain_preserves_depth_cliff_across_closure_levels() {
+    assert_eq!(warmed_domain(2, false), Ok(Val(2)));
+    assert_eq!(warmed_domain(1, false), Err(Code::DEPTH));
+}
+
+#[test]
+fn warmed_app_domain_preserves_depth_cliff_across_closure_levels() {
+    assert_eq!(warmed_domain(2, true), Ok(Val(2)));
+    assert_eq!(warmed_domain(1, true), Err(Code::DEPTH));
 }
