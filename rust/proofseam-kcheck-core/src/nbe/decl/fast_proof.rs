@@ -540,6 +540,7 @@ struct FastChecker {
     args: Vec<Val>,
     memo: FastMemo,
     goal_memo: FastGoalMemo,
+    fits_noted: Vec<u64>,
 }
 
 impl FastChecker {
@@ -550,6 +551,7 @@ impl FastChecker {
             args: Vec::new(),
             memo: FastMemo::new(),
             goal_memo: FastGoalMemo::new(),
+            fits_noted: Vec::new(),
         }
     }
 
@@ -632,8 +634,8 @@ impl FastChecker {
             return Ok(found.out);
         }
         let use_goal_memo = shared && !want && self.env.fill_key(core, term, &info, &mut key);
+        let mut recalled_key = Key::EMPTY;
         if can_recall {
-            let mut recalled_key = Key::EMPTY;
             from_res(core.heap.key(term, &self.env.scope, &mut recalled_key))?;
             let known = core.caches.recalled(&recalled_key);
             if known.ty != Val::NONE {
@@ -676,6 +678,9 @@ impl FastChecker {
         self.env.restore(core, saved);
         core.leave();
         let out = result?;
+        if can_recall {
+            core.caches.recall(&recalled_key, Val::NONE, expected);
+        }
         if use_goal_memo {
             self.goal_memo.insert(&key, expected);
         }
@@ -764,6 +769,7 @@ impl FastChecker {
         result?;
         if let Some(fk) = fits_key {
             core.caches.fits.set(fk, 1);
+            self.fits_noted.push(fk);
         } else if use_memo {
             self.goal_memo.insert(&key, expected);
         }
@@ -1582,12 +1588,15 @@ fn begin_speculative(caches: &mut Caches) {
     caches.swap_spare();
 }
 
-fn commit_speculative(caches: &mut Caches) {
+fn commit_speculative(caches: &mut Caches, fits_noted: &[u64]) {
     caches.pending = None;
     caches.recall.keep_noted();
     caches.conv.empty();
     caches.fits.empty();
     caches.swap_spare();
+    for &fk in fits_noted {
+        caches.fits.set(fk, 1);
+    }
 }
 
 fn rollback_speculative(caches: &mut Caches) {
@@ -1609,7 +1618,7 @@ pub(super) fn try_accept(core: &mut Core<'_>, ty: TermId, value: TermId) -> bool
         .open_term(ty)
         .is_ok_and(|expected| checker.check_goal(core, value, expected, false).is_ok());
     if accepted {
-        commit_speculative(&mut core.caches);
+        commit_speculative(&mut core.caches, &checker.fits_noted);
         core.fixed.commit_speculative();
     } else {
         rollback_speculative(&mut core.caches);

@@ -1071,3 +1071,117 @@ fn far_telescope_and_nested_lam_let_stay_on_fast_path() -> Made<()> {
     assert!(off_n.is_ok(), "nested lam/let ref failed: {off_n:?}");
     Ok(())
 }
+
+fn run_shared_body_batch(
+    switches: Switches,
+    max_steps: u64,
+    use_let: bool,
+) -> Made<Result<(), KernelError>> {
+    let limits = Limits {
+        max_steps,
+        ..LIMITS
+    };
+    let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let prop = tables.push_export(ExportNode::Sort(zero)).ok_or("prop")?;
+    let pn = tables.intern_name("P").ok_or("P")?;
+    let p0n = tables.intern_name("p0").ok_or("p0")?;
+    let kn = tables.intern_name("k").ok_or("k")?;
+    let tn = tables.intern_name("t").ok_or("t")?;
+    let un = tables.intern_name("u").ok_or("u")?;
+    let el = tables.intern_levels(&[]).ok_or("el")?;
+    let pt = tables.push_export(ExportNode::Const(pn, el)).ok_or("pt")?;
+    let p0 = tables.push_export(ExportNode::Const(p0n, el)).ok_or("p0")?;
+    let kc = tables.push_export(ExportNode::Const(kn, el)).ok_or("kc")?;
+    let bv0 = tables.push_export(ExportNode::BVar(0)).ok_or("bv0")?;
+    let (decl_ty, shared_val, u_val) = if use_let {
+        let lv = tables
+            .push_export(ExportNode::Let(pt, p0, bv0))
+            .ok_or("lv")?;
+        let mut kv = lv;
+        for _ in 0..8_usize {
+            kv = tables.push_export(ExportNode::App(kc, kv)).ok_or("kv")?;
+        }
+        (pt, lv, kv)
+    } else {
+        let pp = tables.push_export(ExportNode::Forall(pt, pt)).ok_or("pp")?;
+        let lam = tables.push_export(ExportNode::Lam(pt, bv0)).ok_or("lam")?;
+        (pp, lam, lam)
+    };
+    let kt = tables
+        .push_export(ExportNode::Forall(decl_ty, decl_ty))
+        .ok_or("kt")?;
+    let mut checker = Checker::new(
+        &mut tables,
+        AxiomPolicy::custom([String::from("P"), String::from("p0"), String::from("k")]),
+        limits,
+        switches,
+        false,
+    )
+    .map_err(|err| format!("{err:?}"))?;
+    let axioms = [
+        ("P", tables.resolve_export(prop).ok_or("pe")?),
+        ("p0", tables.resolve_export(pt).ok_or("p0e")?),
+        ("k", tables.resolve_export(kt).ok_or("ke")?),
+    ]
+    .map(|(name, ty)| Declaration::Axiom {
+        header: DeclarationHeader {
+            name: String::from(name),
+            level_params: Vec::new(),
+            ty,
+        },
+        is_unsafe: false,
+    });
+    if let Err(err) = checker.admit(&mut tables, &axioms) {
+        return Ok(Err(err));
+    }
+    for (name, value, hints) in [
+        (tn, shared_val, None),
+        (un, u_val, Some(ReducibilityHint::Regular(0))),
+    ] {
+        checker
+            .enlist_entry(
+                &mut tables,
+                &Entry {
+                    name,
+                    params: &[],
+                    ty: decl_ty,
+                    value,
+                    hints,
+                },
+            )
+            .map_err(|err| format!("{err:?}"))?;
+    }
+    let mut worker = checker.worker(&tables).map_err(|err| format!("{err:?}"))?;
+    Ok(worker
+        .verify(0..checker.len())
+        .map(|_| ())
+        .map_err(|(_, e)| e))
+}
+
+#[test]
+fn astra_r2_shared_lambda_and_shared_let_preserve_memos_at_tight_steps() -> Made<()> {
+    for use_let in [false, true] {
+        let mut lo = 1_u64;
+        let mut hi = 64_u64;
+        while lo < hi {
+            let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
+            if run_shared_body_batch(FAST_OFF, mid, use_let)?.is_ok() {
+                hi = mid;
+            } else {
+                lo = mid.saturating_add(1);
+            }
+        }
+        let off_res = run_shared_body_batch(FAST_OFF, lo, use_let)?;
+        let on_res = run_shared_body_batch(Switches::ALL, lo, use_let)?;
+        assert!(
+            off_res.is_ok(),
+            "use_let={use_let} base failed at min max_steps={lo}: {off_res:?}"
+        );
+        assert!(
+            on_res.is_ok(),
+            "use_let={use_let} head failed at base min max_steps={lo}: {on_res:?}"
+        );
+    }
+    Ok(())
+}
