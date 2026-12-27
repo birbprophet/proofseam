@@ -52,6 +52,7 @@ pub(super) enum Side {
     Unit,
     Quote,
     Body,
+    Literal,
 }
 
 impl Side {
@@ -66,6 +67,7 @@ impl Side {
             Self::Method => 7,
             Self::Unit => 2,
             Self::Body => 8,
+            Self::Literal => 9,
         }
     }
 
@@ -73,7 +75,7 @@ impl Side {
         match self {
             Self::Type | Self::Body => 0,
             Self::Cheap | Self::Core => 1,
-            Self::Full => 2,
+            Self::Full | Self::Literal => 2,
             Self::Unfold | Self::Method => 3,
             Self::Unit => 6,
             Self::Quote => 7,
@@ -84,7 +86,7 @@ impl Side {
 #[derive(Clone, Debug)]
 pub(super) struct Caches {
     switches: Switches,
-    sides: [Paged; 9],
+    sides: [Paged; 10],
     pub(super) conv: Memo,
     pub(super) fits: Memo,
     pub(super) levels: Memo,
@@ -104,7 +106,7 @@ impl Caches {
     const fn new(on: Switches) -> Self {
         Self {
             switches: on,
-            sides: [const { Paged::new() }; 9],
+            sides: [const { Paged::new() }; 10],
             conv: Memo::new(MEMO_LIMIT, on.has(4)),
             fits: Memo::new(MEMO_LIMIT, on.has(0)),
             levels: Memo::new(MEMO_LIMIT, on.has(5)),
@@ -150,11 +152,11 @@ impl Caches {
 
     #[inline]
     pub(super) fn get(&self, side: Side, at: Val) -> Val {
-        let known = self
+        Val(self
             .sides
             .get(side.at())
-            .and_then(|list| list.get(index(at.0)));
-        Val(known.unwrap_or(0))
+            .and_then(|l| l.get(index(at.0)))
+            .unwrap_or(0))
     }
 
     #[inline]
