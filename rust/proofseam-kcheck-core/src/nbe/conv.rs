@@ -750,12 +750,12 @@ impl<'a> binder_cache::Host<'a> for Core<'a> {
     ) -> (
         &mut Heap<'a>,
         &super::recall::Fixed,
-        &super::table::Memo,
-        &super::table::Memo,
-        bool,
+        (&super::table::Memo, &super::table::Memo),
+        (bool, bool, u64),
     ) {
-        let (on, c) = (self.caches.enabled(4), &self.caches);
-        (&mut self.heap, &self.fixed, &c.rooted, &c.conv, on)
+        let c = &self.caches;
+        let mode = (c.enabled(4), c.pending.is_none(), c.recall.evictions);
+        (&mut self.heap, &self.fixed, (&c.rooted, &c.conv), mode)
     }
     fn tick(&mut self) -> Res<()> {
         Self::tick(self)

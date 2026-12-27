@@ -87,6 +87,13 @@ pub struct Found {
     pub ty: Val,
 }
 
+impl Found {
+    const fn displaced_by(self, new: Self) -> bool {
+        (self.value.0 != 0 && new.value.0 != 0 && self.value.0 != new.value.0)
+            || (self.ty.0 != 0 && new.ty.0 != 0 && self.ty.0 != new.ty.0)
+    }
+}
+
 pub const NOTHING: Found = Found {
     value: Val::NONE,
     ty: Val::NONE,
@@ -392,7 +399,7 @@ impl TinyTable {
     }
 
     #[inline]
-    fn store(&mut self, key: &Key, found: Found, pending: bool) {
+    fn store(&mut self, key: &Key, found: Found, pending: bool) -> bool {
         if self.size < TINY_CAP && (self.stored >= self.size || self.collides(key)) {
             self.grow_for(key);
         }
@@ -400,9 +407,12 @@ impl TinyTable {
         let (Some(entry), Some(words)) =
             (self.entries.get_mut(slot), key.words.first_chunk::<TINY>())
         else {
-            return;
+            return false;
         };
-        if entry.epoch == self.epoch && entry.hash == key.hash && entry.key == *words {
+        let live = entry.epoch == self.epoch;
+        let same = live && entry.hash == key.hash && entry.key == *words;
+        let evicted = live && (!same || entry.found.displaced_by(found));
+        if same {
             if found.value != Val::NONE {
                 entry.found.value = found.value;
             }
@@ -421,6 +431,7 @@ impl TinyTable {
         if pending && let Ok(slot) = u32::try_from(slot) {
             self.noted.push(slot);
         }
+        evicted
     }
 
     #[cold]
@@ -555,8 +566,10 @@ impl<const N: usize> Table<N> {
     }
 
     #[inline]
-    fn store(&mut self, key: &Key, found: Found, pending: bool) {
-        if self.stored >= self.size && self.size < MOST {
+    fn store(&mut self, key: &Key, found: Found, pending: bool) -> bool {
+        let grow = self.stored >= self.size && self.size < MOST;
+        let dropped = grow && !self.noted.is_empty();
+        if grow {
             self.grow();
         }
         let slot = index(key.hash) & self.size.wrapping_sub(1);
@@ -566,9 +579,11 @@ impl<const N: usize> Table<N> {
             self.entries.get_mut(slot),
             key.words.first_chunk::<N>(),
         ) else {
-            return;
+            return dropped;
         };
-        if *meta == want && entry.hash == key.hash && words_eq::<N>(&entry.key, words) {
+        let same = *meta == want && entry.hash == key.hash && words_eq::<N>(&entry.key, words);
+        let evicted = dropped || (*meta != 0 && (!same || entry.found.displaced_by(found)));
+        if same {
             if found.value != Val::NONE {
                 entry.found.value = found.value;
             }
@@ -587,6 +602,7 @@ impl<const N: usize> Table<N> {
         if pending && let Ok(slot) = u32::try_from(slot) {
             self.noted.push(slot);
         }
+        evicted
     }
 
     #[cold]
@@ -692,8 +708,17 @@ impl SoftFar {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct WarmBinders {
+    pub(super) slots: Vec<[u32; 5]>,
+    pub(super) words: Vec<u32>,
+    pub(super) evictions: u64,
+    pub(super) last_outer: Option<u32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Recall {
+    pub(super) evictions: u64,
     tiny: TinyTable,
     near: Table<NEAR>,
     wide: Table<WIDE>,
@@ -715,6 +740,7 @@ impl Recall {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            evictions: 0,
             tiny: TinyTable::new(),
             near: Table::new(),
             wide: Table::new(),
@@ -779,37 +805,41 @@ impl Recall {
             value,
             ty: Val::NONE,
         };
-        if key.used <= TINY {
-            self.soft_tiny.store(key, found, pending);
+        let evicted = if key.used <= TINY {
+            self.soft_tiny.store(key, found, pending)
         } else if key.used <= NEAR {
-            self.soft_near.store(key, found, pending);
+            self.soft_near.store(key, found, pending)
         } else {
-            self.soft_wide.store(key, found, pending);
-        }
+            self.soft_wide.store(key, found, pending)
+        };
+        self.evictions = self.evictions.wrapping_add(u64::from(evicted));
     }
 
     #[inline]
     pub fn store(&mut self, key: &Key, found: Found, pending: bool) {
-        if key.used == 0 {
-            self.store_cell(key.cell, found, pending);
+        let evicted = if key.used == 0 {
+            self.store_cell(key.cell, found, pending)
         } else if key.used <= TINY {
-            self.tiny.store(key, found, pending);
+            self.tiny.store(key, found, pending)
         } else if key.used <= NEAR {
-            self.near.store(key, found, pending);
+            self.near.store(key, found, pending)
         } else {
-            self.wide.store(key, found, pending);
-        }
+            self.wide.store(key, found, pending)
+        };
+        self.evictions = self.evictions.wrapping_add(u64::from(evicted));
     }
 
-    fn store_cell(&mut self, at: Val, found: Found, pending: bool) {
+    fn store_cell(&mut self, at: Val, found: Found, pending: bool) -> bool {
         let old = self.find_cell(at);
         let value = found.value.some().unwrap_or(old.value);
         let ty = found.ty.some().unwrap_or(old.ty);
         let at = u64::from(at.0);
+        let at_cap = self.cells.size() >= MOST.saturating_mul(2);
         self.cells.set(at, pair(value.0, ty.0));
         if pending {
             self.noted.push(at);
         }
+        at_cap || old.displaced_by(found)
     }
 
     #[cfg(test)]
@@ -825,6 +855,17 @@ impl Recall {
     }
 
     pub fn forget_noted(&mut self) {
+        if !self.tiny.noted.is_empty()
+            || !self.near.noted.is_empty()
+            || !self.wide.noted.is_empty()
+            || !self.soft_tiny.noted.is_empty()
+            || !self.soft_near.noted.is_empty()
+            || !self.soft_wide.noted.is_empty()
+            || !self.soft_far.noted.is_empty()
+            || !self.noted.is_empty()
+        {
+            self.evictions = self.evictions.wrapping_add(1);
+        }
         self.tiny.forget_noted();
         self.near.forget_noted();
         self.wide.forget_noted();
@@ -838,6 +879,7 @@ impl Recall {
     }
 
     pub fn clear(&mut self) {
+        self.evictions = self.evictions.wrapping_add(1);
         self.tiny.clear();
         self.near.clear();
         self.wide.clear();
