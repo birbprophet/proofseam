@@ -26,7 +26,7 @@ jobs:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-24.04
+            os: ubuntu-latest
           - target: aarch64-apple-darwin
             os: macos-14
     env:
@@ -108,7 +108,7 @@ jobs:
           name: proofseam-kcheck-${{ matrix.target }}
           path: dist/proofseam-kcheck-${{ matrix.target }}.tar.gz
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
   publish:
     name: Attest and publish GitHub Release
     needs: [build]
