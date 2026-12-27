@@ -892,3 +892,177 @@ fn end_to_end_inductive_admit_matches_reference_and_rejects_bad_results() -> Mad
     );
     Ok(())
 }
+
+#[test]
+fn huge_untrusted_arities_fail_closed_with_truncated_telescope() -> Made<()> {
+    let script = base_script()?;
+    let mut session = Session::open(&script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+    session.run(&script).map_err(|err| format!("{err:?}"))?;
+    let mut out = Ok(());
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            let res: Res<()> = (|| {
+                core.reset();
+                let sort1 = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
+                let sort1_term = core.make(Node::Sort(sort1))?;
+                let before = core.heap.vars_len();
+                for arity in [u32::MAX, u32::MAX.saturating_sub(1), 1_u32 << 28] {
+                    assert_eq!(
+                        telescope_term(core, sort1_term, 0, &[], arity),
+                        Err(Code::from(Fail::Inductive(Reason::TruncatedTelescope)))
+                    );
+                    assert_eq!(core.heap.vars_len(), before);
+                    assert_eq!(
+                        case_telescope(core, sort1_term, 0, &[], arity),
+                        Err(Code::from(Fail::Inductive(Reason::TruncatedTelescope)))
+                    );
+                    assert_eq!(core.heap.vars_len(), before);
+                }
+                Ok(())
+            })();
+            out = res;
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    out.map_err(|code| format!("{code:?}"))?;
+
+    for (num_params, num_indices, num_fields) in
+        [(u32::MAX, 0_u32, 0_u32), (0, u32::MAX, 0), (0, 0, u32::MAX)]
+    {
+        let text = format!(
+            "(data Huge () {num_params} {num_indices} 0 - Type\n\
+             ((Huge.mk {num_fields} Huge))\n\
+             ((Huge.rec (u) n 1 1 ((m (-> Huge (S u))) (h (m Huge.mk)))\n\
+             (! (t Huge) (m t)) ((Huge.mk 0 h)))))"
+        );
+        let huge = Script::parse(&text)?;
+        let mut s = Session::open(&huge, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+        let res = s.run(&huge);
+        assert!(
+            res.is_err(),
+            "expected TruncatedTelescope for ({num_params}, {num_indices}, {num_fields})"
+        );
+    }
+    Ok(())
+}
+
+fn format_single(core: &Core<'_>, term: TermId) -> String {
+    let mut out = String::new();
+    format_term(core, term, &mut out, &mut BTreeSet::new());
+    out
+}
+
+fn check_syntactic_pi_tail(core: &mut Core<'_>, max_steps: u64) -> Res<()> {
+    core.reset();
+    let (_, a_term) = mk_const(core, "A")?;
+    let (_, b_term) = mk_const(core, "B")?;
+    let sort1 = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
+    let sort1_term = core.make(Node::Sort(sort1))?;
+    let let_dom = core.make(Node::Let(sort1_term, a_term, b_term))?;
+    let pi_tail = core.make(Node::Pi(let_dom, sort1_term))?;
+    let pi_after_one = core.make(Node::Pi(a_term, pi_tail))?;
+    let bv0 = core.make(Node::BVar(0))?;
+    let dep_let_dom = core.make(Node::Let(a_term, bv0, b_term))?;
+    let dep_tail = core.make(Node::Pi(dep_let_dom, sort1_term))?;
+    let dep_after_one = core.make(Node::Pi(a_term, dep_tail))?;
+
+    let before = core.heap.vars_len();
+    core.limits.max_steps = max_steps;
+    core.ceiling = max_steps;
+    core.steps = 0;
+    let fast_zero = telescope_term(core, pi_tail, 0, &[], 0);
+    assert_eq!(core.heap.vars_len(), before);
+    core.steps = 0;
+    let ref_zero = telescope_ref(core, pi_tail, 0);
+    assert_eq!(core.heap.vars_len(), before);
+    assert_eq!(fast_zero, ref_zero);
+    let (_, fast_ret) = fast_zero?;
+    assert_eq!(format_single(core, fast_ret), format_single(core, pi_tail));
+
+    core.steps = 0;
+    let fast_case = case_telescope(core, pi_tail, 0, &[], 0);
+    assert_eq!(core.heap.vars_len(), before);
+    core.steps = 0;
+    let ref_case = case_ref_ty(core, pi_tail, &[], 0);
+    assert_eq!(fast_case, ref_case);
+
+    if max_steps > 100 {
+        for ty in [pi_after_one, dep_after_one] {
+            let (fv, fr) = telescope_term(core, ty, 0, &[], 1)?;
+            assert_eq!(core.heap.vars_len(), before);
+            let (rv, rr) = telescope_ref(core, ty, 1)?;
+            assert_eq!(
+                describe_telescope(core, &fv, fr)?,
+                describe_telescope(core, &rv, rr)?
+            );
+            assert!(
+                format_single(core, fr).starts_with("(! (let "),
+                "expected syntactic let inside Pi tail: {}",
+                format_single(core, fr)
+            );
+            let (cfv, cfr) = case_telescope(core, ty, 0, &fv, 0)?;
+            assert_eq!(core.heap.vars_len(), before);
+            let (crv, crr) = case_ref_ty(core, ty, &fv, 0)?;
+            assert_eq!(
+                describe_telescope(core, &cfv, cfr)?,
+                describe_telescope(core, &crv, crr)?
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn syntactic_pi_tail_and_tight_steps_match_reference_without_vars_leak() -> Made<()> {
+    let script = base_script()?;
+    for max_steps in [4_u64, LIMITS.max_steps] {
+        let mut session = Session::open(&script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+        session.run(&script).map_err(|err| format!("{err:?}"))?;
+        let mut out = Ok(());
+        session
+            .checker
+            .inside(&mut session.own.store, |core| {
+                out = check_syntactic_pi_tail(core, max_steps);
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        out.map_err(|code| format!("max_steps={max_steps}: {code:?}"))?;
+    }
+
+    for max_steps in 0_u64..=8 {
+        let mut session = Session::open(&script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+        session.run(&script).map_err(|err| format!("{err:?}"))?;
+        let mut out = Ok(());
+        session
+            .checker
+            .inside(&mut session.own.store, |core| {
+                let res: Res<()> = (|| {
+                    core.reset();
+                    let (_, a_term) = mk_const(core, "A")?;
+                    let (_, b_term) = mk_const(core, "B")?;
+                    let sort1 = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
+                    let sort1_term = core.make(Node::Sort(sort1))?;
+                    let let_dom = core.make(Node::Let(sort1_term, a_term, b_term))?;
+                    let pi_tail = core.make(Node::Pi(let_dom, sort1_term))?;
+                    let pi_val = core.eval(pi_tail, &Scope::empty())?;
+                    let before = core.heap.vars_len();
+                    core.limits.max_steps = max_steps;
+                    core.ceiling = max_steps;
+                    core.steps = 0;
+                    let _ = core.quote(pi_val);
+                    assert_eq!(core.heap.vars_len(), before, "quote leak steps={max_steps}");
+                    core.steps = 0;
+                    let _ = core.eval(let_dom, &Scope::empty());
+                    assert_eq!(
+                        core.heap.vars_len(),
+                        before,
+                        "eval let leak steps={max_steps}"
+                    );
+                    Ok(())
+                })();
+                out = res;
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        out.map_err(|code| format!("leak check max_steps={max_steps}: {code:?}"))?;
+    }
+    Ok(())
+}

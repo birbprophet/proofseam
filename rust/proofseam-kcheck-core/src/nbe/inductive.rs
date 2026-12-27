@@ -650,8 +650,33 @@ fn check_param_val(core: &mut Core<'_>, domain: Val, param: TermId) -> Res<Val> 
 }
 
 enum StepState {
+    Quoted(TermId),
     Done(Val),
     Tail(Val, usize),
+}
+
+fn finish_syntactic(
+    core: &mut Core<'_>,
+    body: TermId,
+    bound: &[TermId],
+    root: u32,
+    scope: &Scope,
+) -> Res<StepState> {
+    if matches!(
+        core.node(body),
+        Node::Pi(..) | Node::Lam(..) | Node::Sort(_)
+    ) {
+        let info = core.heap.terms.get(body);
+        if (bound.is_empty() || core.heap.terms.range(body, info) == 0)
+            && (root == 0 || info.params() == 0)
+        {
+            return Ok(StepState::Quoted(body));
+        }
+        return Ok(StepState::Quoted(instantiate_in_frame(
+            core, body, bound, root,
+        )?));
+    }
+    Ok(StepState::Done(core.eval(body, scope)?))
 }
 
 fn telescope_term(
@@ -662,8 +687,8 @@ fn telescope_term(
     arity: u32,
 ) -> Res<(Vec<TermId>, TermId)> {
     let arity = index(arity);
-    let mut vars = Vec::with_capacity(arity);
-    let mut bound = Vec::with_capacity(prefix.len().saturating_add(arity));
+    let mut vars = Vec::new();
+    let mut bound = Vec::new();
     let saved = core.heap.vars_len();
     let step: Res<StepState> = (|| {
         let mut frame = core.heap.root_frame(root)?;
@@ -699,10 +724,11 @@ fn telescope_term(
             vars.push(var);
             body = inner;
         }
-        Ok(StepState::Done(core.eval(body, frame.scope())?))
+        finish_syntactic(core, body, &bound, root, frame.scope())
     })();
     core.heap.truncate_vars(saved);
     let tail = match step? {
+        StepState::Quoted(quoted) => return Ok((vars, quoted)),
         StepState::Done(tail) => {
             let reduced = core.whnf(tail, Mode::Full)?;
             return Ok((vars, core.quote(reduced)?));
@@ -808,8 +834,8 @@ fn case_telescope(
     fields: u32,
 ) -> Res<(Vec<TermId>, TermId)> {
     let arity = index(fields);
-    let mut vars = Vec::with_capacity(arity);
-    let mut bound = Vec::with_capacity(params.len().saturating_add(arity));
+    let mut vars = Vec::new();
+    let mut bound = Vec::new();
     let saved = core.heap.vars_len();
     let step: Res<StepState> = (|| {
         let mut frame = core.heap.root_frame(root)?;
@@ -843,10 +869,11 @@ fn case_telescope(
             vars.push(var);
             body = inner;
         }
-        Ok(StepState::Done(core.eval(body, frame.scope())?))
+        finish_syntactic(core, body, &bound, root, frame.scope())
     })();
     core.heap.truncate_vars(saved);
     let tail = match step? {
+        StepState::Quoted(quoted) => return Ok((vars, quoted)),
         StepState::Done(tail) => {
             let reduced = core.whnf(tail, Mode::Full)?;
             return Ok((vars, core.quote(reduced)?));

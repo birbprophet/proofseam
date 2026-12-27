@@ -86,12 +86,14 @@ impl Core<'_> {
             Node::Let(_, value, body) => {
                 let base = self.heap.vars_len();
                 self.enter()?;
-                let value = self.eval(value, scope)?;
-                let inner = self.heap.bind(scope, value)?;
-                let result = self.eval(body, &inner)?;
+                let result = (|| {
+                    let value = self.eval(value, scope)?;
+                    let inner = self.heap.bind(scope, value)?;
+                    self.eval(body, &inner)
+                })();
                 self.leave();
                 self.heap.truncate_vars(base);
-                result
+                result?
             }
             Node::Proj { name, idx, value } => {
                 self.enter()?;
@@ -183,17 +185,20 @@ impl Core<'_> {
         {
             self.tick()?;
             let start = self.heap.vars_len();
-            let mut frame = self.heap.frame(head)?;
-            let mut body = term;
-            while self.args.len() > base
-                && let Node::Lam(_, inner) = self.node(body)
-            {
-                let arg = self.args.pop().ok_or(Fail::Invalid)?;
-                self.heap.grow(&mut frame, arg)?;
-                body = inner;
-            }
-            head = self.eval(body, frame.scope())?;
+            let result = (|| {
+                let mut frame = self.heap.frame(head)?;
+                let mut body = term;
+                while self.args.len() > base
+                    && let Node::Lam(_, inner) = self.node(body)
+                {
+                    let arg = self.args.pop().ok_or(Fail::Invalid)?;
+                    self.heap.grow(&mut frame, arg)?;
+                    body = inner;
+                }
+                self.eval(body, frame.scope())
+            })();
             self.heap.truncate_vars(start);
+            head = result?;
         }
         Ok(head)
     }

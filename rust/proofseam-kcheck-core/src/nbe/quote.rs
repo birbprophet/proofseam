@@ -145,9 +145,10 @@ impl Core<'_> {
         self.tick()?;
         self.enter()?;
         let vars = self.heap.vars_len();
-        let result = self.quote_cell(at)?;
+        let result = self.quote_cell(at);
         self.heap.truncate_vars(vars);
         self.leave();
+        let result = result?;
         self.caches.set(Side::Quote, at, Val(result.0));
         Ok(result)
     }
