@@ -1,5 +1,6 @@
 mod arg_probe;
 mod binder_cache;
+mod nat_offset;
 
 use alloc::vec::Vec;
 use arg_probe::ArgProbe;
@@ -562,21 +563,6 @@ impl Core<'_> {
         }
     }
 
-    fn zero(&self, at: Val) -> bool {
-        self.nat_literal(at)
-            .map_or_else(|| self.is_word(at, Word::Zero), Nat::is_zero)
-    }
-
-    fn predecessor(&mut self, at: Val, look: &Look) -> Res<Option<Val>> {
-        if let Some(value) = self.nat_literal(at) {
-            return value.pred().map(|pred| self.nat_value(pred)).transpose();
-        }
-        Ok(self
-            .is(look.name, Word::Succ)
-            .then(|| self.succ_arg(at))
-            .flatten())
-    }
-
     fn offset(&mut self, a: Val, left: &Look, b: Val, right: &Look) -> Res<Option<bool>> {
         let counts = |look: &Look| {
             look.name == NAMELESS
@@ -586,33 +572,7 @@ impl Core<'_> {
         if !self.certified(Word::Nat) || !counts(left) || !counts(right) {
             return Ok(None);
         }
-        if self.zero(a) && self.zero(b) {
-            return Ok(Some(true));
-        }
-        let (mut a, mut b) = (a, b);
-        let (mut left, mut right) = (*left, *right);
-        let mut stripped = false;
-        while !(self.nat_literal(a).is_some() && self.nat_literal(b).is_some()) {
-            let Some(first) = self.predecessor(a, &left)? else {
-                break;
-            };
-            let Some(second) = self.predecessor(b, &right)? else {
-                break;
-            };
-            self.tick()?;
-            a = first;
-            b = second;
-            stripped = true;
-            if a == b {
-                return Ok(Some(true));
-            }
-            left = self.look(a)?;
-            right = self.look(b)?;
-        }
-        if stripped {
-            return self.conv(a, b).map(Some);
-        }
-        Ok(None)
+        nat_offset::run(self, a, b)
     }
 
     fn text_equal(&mut self, literal: Val, other: Val, look: &Look) -> Res<bool> {
@@ -746,6 +706,28 @@ impl Core<'_> {
     }
 }
 
+impl nat_offset::Host for Core<'_> {
+    fn zero(&self, at: Val) -> bool {
+        self.nat_literal(at)
+            .map_or_else(|| self.is_word(at, Word::Zero), Nat::is_zero)
+    }
+    fn nat_literal(&self, at: Val) -> Option<&Nat> {
+        Self::nat_literal(self, at)
+    }
+    fn succ_arg(&self, at: Val) -> Option<Val> {
+        Self::succ_arg(self, at)
+    }
+    fn tick(&mut self) -> Res<()> {
+        Self::tick(self)
+    }
+    fn nat_value(&mut self, value: Nat) -> Res<Val> {
+        Self::nat_value(self, value)
+    }
+    fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
+        Self::conv(self, a, b)
+    }
+}
+
 impl arg_probe::Host for Core<'_> {
     fn parts(&self) -> (&Heap<'_>, u64) {
         (&self.heap, self.ceiling.saturating_sub(self.steps))
@@ -824,3 +806,5 @@ mod conv_dag_test;
 mod conv_eta_test;
 #[cfg(test)]
 mod conv_lazy_delta_test;
+#[cfg(test)]
+mod conv_nat_offset_test;
