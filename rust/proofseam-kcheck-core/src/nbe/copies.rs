@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use super::table::{Paged, hash2, index, pair, split};
+use super::table::{FarMap, OutlineTable, index, pair, ranks, split};
 use super::term::{Node, Term, TermId};
 
 const FAR: u32 = 1 << 31;
@@ -11,61 +11,47 @@ const VARIABLE: u32 = COPIED - 1;
 const PROJECTIONS: u32 = 1 << 30;
 const COPIED: u32 = 1 << 31;
 const DEPTH: u32 = 1 << 6;
-const UNKNOWN: (u64, u64) = (u64::MAX, u64::MAX);
 
 #[derive(Clone, Debug, Default)]
 pub struct Copies {
     enabled: bool,
     start: usize,
     near: Vec<u64>,
-    outlines: Vec<(u64, u64)>,
-    far: Paged,
-    slots: Vec<u64>,
+    far: FarMap,
+    slots: OutlineTable,
 }
 
 #[inline]
-fn ranks(all: u32, left: u32, right: u32) -> u64 {
-    let start = all.trailing_zeros();
-    let run = all.wrapping_shr(start);
-    if run & run.wrapping_add(1) == 0 {
-        return pair(left.wrapping_shr(start), right.wrapping_shr(start));
+const fn skippable(term: &Term) -> bool {
+    if term.closed() || term.mask & FAR != 0 {
+        return true;
     }
-    let (mut left, mut right) = (left.wrapping_shr(start), right.wrapping_shr(start));
-    let mut run = run;
-    loop {
-        let gap = run.trailing_ones();
-        let above = run.wrapping_shr(gap);
-        if above == 0 {
-            return pair(left, right);
-        }
-        let width = above.trailing_zeros();
-        let low = 1_u32.wrapping_shl(gap).wrapping_sub(1);
-        run = run & low | run.wrapping_shr(width) & !low;
-        left = left & low | left.wrapping_shr(width) & !low;
-        right = right & low | right.wrapping_shr(width) & !low;
+    match term.node {
+        Node::Let(..) => true,
+        Node::Proj { idx, .. } => idx >= PROJECTIONS,
+        _ => false,
     }
 }
 
 impl Copies {
-    pub fn fit(&mut self, terms: usize) {
+    pub fn fit(&mut self, _terms: usize) {
         self.enabled = false;
         self.start = 0;
         self.near.clear();
-        self.outlines.clear();
-        self.far.fit(terms);
+        self.far.clear();
     }
 
     #[inline]
     fn close(&self, term: TermId) -> Option<u64> {
-        let at = index(term.0).wrapping_sub(self.start);
-        self.near.get(at).copied()
+        self.near
+            .get(index(term.0).wrapping_sub(self.start))
+            .copied()
     }
 
     #[must_use]
     #[inline]
     pub fn copied(&self, term: TermId) -> bool {
-        self.close(term)
-            .is_some_and(|entry| entry & u64::from(COPIED) != 0)
+        self.close(term).is_some_and(|e| e & u64::from(COPIED) != 0)
     }
 
     #[inline]
@@ -78,23 +64,31 @@ impl Copies {
                 TermId(first)
             };
         }
+        if !self.enabled {
+            return term;
+        }
         TermId(self.distant(terms, term, DEPTH))
     }
 
+    #[inline]
     fn distant(&mut self, terms: &[Term], term: TermId, depth: u32) -> u32 {
-        let known = self.far.get(index(term.0));
-        if let Some(known) = known.and_then(|known| known.checked_sub(1)) {
+        match terms.get(index(term.0)) {
+            Some(info) if !skippable(info) => self.distant_with(terms, term.0, info, depth),
+            _ => term.0,
+        }
+    }
+
+    fn distant_with(&mut self, terms: &[Term], id: u32, info: &Term, depth: u32) -> u32 {
+        if let Some(known) = self.far.get(id) {
             return known;
         }
-        let Some(info) = terms.get(index(term.0)) else {
-            return term.0;
-        };
-        if !self.enabled || depth == 0 || info.closed() || info.mask & FAR != 0 {
-            return term.0;
+        if depth == 0 {
+            return id;
         }
-        let first = self.find(terms, term.0, info, depth.wrapping_sub(1));
-        let first = first.unwrap_or(term.0);
-        self.far.set(index(term.0), first.wrapping_add(1));
+        let first = self
+            .find(terms, id, info, depth.wrapping_sub(1))
+            .unwrap_or(id);
+        self.far.set(id, first);
         first
     }
 
@@ -107,8 +101,10 @@ impl Copies {
         let term = terms.get(index(at.0))?;
         let first = if matches!(term.node, Node::BVar(_)) {
             VARIABLE
+        } else if !self.enabled || skippable(term) {
+            at.0
         } else {
-            self.distant(terms, at, depth)
+            self.distant_with(terms, at.0, term, depth)
         };
         Some((first, term.mask))
     }
@@ -127,70 +123,46 @@ impl Copies {
         };
         let (first, left) = self.child(terms, a, depth)?;
         let (second, right) = self.child(terms, b, depth)?;
-        let marks = ranks(term.mask, left, right.wrapping_shr(binds));
-        Some((pair(first, second), marks | tag))
+        Some((
+            pair(first, second),
+            ranks(term.mask, left, right.wrapping_shr(binds)) | tag,
+        ))
     }
 
     pub fn note(&mut self, terms: &[Term], range: Range<usize>) {
         self.enabled = true;
         self.near.clear();
-        self.outlines.clear();
         self.far.clear();
-        self.slots.clear();
         self.start = range.start;
-        let size = range.len().saturating_mul(2).next_power_of_two();
-        self.slots.resize(size, 0);
+        self.slots.reset(range.len());
         let own = terms.get(range).unwrap_or_default();
         self.near.reserve(own.len());
-        self.outlines.reserve(own.len());
         let Ok(start) = u32::try_from(self.start) else {
             return;
         };
         for (id, term) in (start..).zip(own) {
             let entry = match term.node {
                 Node::BVar(_) => VARIABLE,
-                _ if term.closed() || term.mask & FAR != 0 => id,
+                _ if skippable(term) => id,
                 _ => match self.find(terms, id, term, DEPTH) {
                     None => id,
                     Some(first) => {
-                        let at = index(first).wrapping_sub(self.start);
-                        if let Some(entry) = self.near.get_mut(at) {
-                            *entry |= u64::from(COPIED);
+                        if let Some(e) = self.near.get_mut(index(first).wrapping_sub(self.start)) {
+                            *e |= u64::from(COPIED);
                         }
                         first | COPIED
                     }
                 },
             };
             self.near.push(pair(term.mask, entry));
-            self.outlines.resize(self.near.len(), UNKNOWN);
-        }
-    }
-
-    #[inline]
-    fn outline_of(&mut self, terms: &[Term], id: u32) -> Option<(u64, u64)> {
-        let at = index(id).wrapping_sub(self.start);
-        match self.outlines.get(at) {
-            Some(&outline) if outline != UNKNOWN => Some(outline),
-            _ => self.outline(terms, terms.get(index(id))?, 0),
         }
     }
 
     fn find(&mut self, terms: &[Term], id: u32, term: &Term, depth: u32) -> Option<u32> {
-        let outline = self.outline(terms, term, depth)?;
-        let hash = hash2(outline.0, outline.1);
-        let slot = index(hash) & self.slots.len().wrapping_sub(1);
-        let (tag, known) = split(*self.slots.get(slot)?);
-        if tag == hash
-            && known != 0
-            && known != id
-            && self.outline_of(terms, known) == Some(outline)
-        {
-            return Some(known);
-        }
-        *self.slots.get_mut(slot)? = pair(hash, id);
-        if index(id).wrapping_sub(self.start) == self.outlines.len() {
-            self.outlines.push(outline);
-        }
-        None
+        let (head, tail) = self.outline(terms, term, depth)?;
+        self.slots.probe(id, head, tail)
     }
 }
+
+#[cfg(test)]
+mod copies_test;
