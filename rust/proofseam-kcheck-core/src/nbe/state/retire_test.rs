@@ -21,7 +21,7 @@ fn retire_accounts_for_quote_maps_and_reset_releases_oversized_buffers() {
         None,
     );
     let mut id = 0_u32;
-    while quote_over.quote_map.size() <= MOST_SPARED {
+    while quote_over.quote_map.size() < MOST_SPARED {
         quote_over
             .quote_map
             .note(TermId(id), 1, TermId(id.saturating_add(1)));
@@ -30,31 +30,10 @@ fn retire_accounts_for_quote_maps_and_reset_releases_oversized_buffers() {
             break;
         }
     }
-    assert!(quote_over.quote_map.size() > MOST_SPARED);
+    assert_eq!(quote_over.quote_map.size(), MOST_SPARED);
+    quote_over.import_cache.note(TermId(1), 1, TermId(2));
+    assert!(quote_over.import_cache.size() > 0 && quote_over.import_cache.size() < MOST_SPARED);
     assert!(quote_over.retire().is_none());
-
-    let mut sum_over = Core::new(
-        &tables,
-        &library,
-        Limits::DEFAULT,
-        Switches::ALL,
-        true,
-        None,
-    );
-    let mut sid = 0_u32;
-    while sum_over.quote_map.size() < MOST_SPARED {
-        sum_over
-            .quote_map
-            .note(TermId(sid), 1, TermId(sid.saturating_add(1)));
-        sid = sid.saturating_add(1);
-        if usize::try_from(sid).unwrap_or(0) > target {
-            break;
-        }
-    }
-    assert_eq!(sum_over.quote_map.size(), MOST_SPARED);
-    sum_over.import_cache.note(TermId(1), 1, TermId(2));
-    assert!(sum_over.import_cache.size() > 0 && sum_over.import_cache.size() < MOST_SPARED);
-    assert!(sum_over.retire().is_none());
 
     let mut reset_core = Core::new(
         &tables,
@@ -89,7 +68,7 @@ fn retire_accounts_for_quote_maps_and_reset_releases_oversized_buffers() {
         None,
     );
     let mut nid = 0_u32;
-    while none_core.import_cache.size() <= MOST_SPARED {
+    while none_core.import_cache.size() < MOST_SPARED {
         none_core
             .import_cache
             .note(TermId(nid), 1, TermId(nid.saturating_add(1)));
@@ -98,5 +77,7 @@ fn retire_accounts_for_quote_maps_and_reset_releases_oversized_buffers() {
             break;
         }
     }
+    assert_eq!(none_core.import_cache.size(), MOST_SPARED);
+    none_core.quote_map.note(TermId(1), 1, TermId(2));
     assert!(none_core.retire().is_none());
 }

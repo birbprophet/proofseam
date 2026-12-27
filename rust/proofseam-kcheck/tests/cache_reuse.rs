@@ -706,6 +706,11 @@ fn quote_map_overflow_shared_dag_accepts_under_tight_budget_with_paired_controls
             Some(1),
             "depth={depth} negative control must fail closed"
         );
+        let neg_err = String::from_utf8_lossy(&neg_out.stderr);
+        assert!(
+            neg_err.contains("recursor rule mismatch"),
+            "depth={depth} unexpected negative control error: {neg_err}"
+        );
     }
     Ok(())
 }
