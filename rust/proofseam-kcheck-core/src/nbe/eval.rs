@@ -1,3 +1,5 @@
+mod level_dag;
+
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
@@ -280,22 +282,14 @@ impl Core<'_> {
         if root == 0 {
             return Ok(level);
         }
-        let key = pair(level.0, root);
-        if let Some(known) = self.caches.levels.get(key) {
+        if let Some(known) = self.caches.levels.get(pair(level.0, root)) {
             return Ok(LevelId(split(known).1));
         }
         let (params, list) = self.heap.root_parts(root).ok_or(Fail::Invalid)?;
-        let names = self.library.params(params)?;
-        let cost = u64::try_from(names.len()).unwrap_or(u64::MAX);
-        self.spend(cost)?;
-        let names = self.library.params(params)?;
-        let args = self.heap.terms.levels(list);
-        let value = self
-            .levels
-            .subst_params(level, names, args)
-            .ok_or(Fail::Nodes)?;
-        self.caches.levels.set(key, pair(0, value.0));
-        Ok(value)
+        self.spend(u64::try_from(self.library.params(params)?.len()).unwrap_or(u64::MAX))?;
+        let (names, args) = (self.library.params(params)?, self.heap.terms.levels(list));
+        let req = (level, root, self.caches.enabled(5));
+        level_dag::subst(&mut self.levels, &mut self.caches.levels, req, names, args)
     }
 
     pub(super) fn list_at(&mut self, list: u32, root: u32) -> Res<u32> {
@@ -344,3 +338,6 @@ impl Core<'_> {
         self.root(constant.params, list)
     }
 }
+
+#[cfg(test)]
+mod eval_level_dag_test;
