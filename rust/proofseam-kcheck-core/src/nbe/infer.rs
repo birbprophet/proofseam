@@ -1,12 +1,13 @@
 use alloc::vec::Vec;
 
-use super::constant::{Kind, Traits};
+use super::constant::{
+    Kind, ProjHost, ProjIndMeta, ProjSlot, TickOp, ValOp, make_ind_meta, projected_type_entry,
+};
 use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side};
-use super::table::index;
 use super::tally::{Event, hit};
 use super::term::Node;
-use super::value::{Cell, DEEP, Val};
+use super::value::{Cell, DEEP, Heap, Val};
 use super::words::Word;
 use crate::level::{LevelId, NameId};
 
@@ -172,9 +173,9 @@ impl Core<'_> {
     }
 
     pub(super) fn open_with(&mut self, near: &[Val], ty: Val) -> Res<Val> {
-        let level = near.iter().map(|&at| self.heap.level(at)).max();
-        let level = level.unwrap_or(0).max(self.heap.level(ty));
-        self.heap.local(level, ty)
+        let lvl = near.iter().map(|&at| self.heap.level(at)).max();
+        self.heap
+            .local(lvl.unwrap_or(0).max(self.heap.level(ty)), ty)
     }
 
     pub(super) fn sort_of(&mut self, at: Val) -> Res<LevelId> {
@@ -196,95 +197,86 @@ impl Core<'_> {
     pub(super) fn is_prop(&mut self, ty: Val) -> Res<bool> {
         let sort = self.infer(ty)?;
         self.as_sort(sort)?
-            .map_or(Ok(false), |level| self.level_zero(level))
+            .map_or(Ok(false), |l| self.level_zero(l))
     }
 
-    pub(super) fn projected_type(
-        &mut self,
-        name: NameId,
-        idx: u32,
-        subject: Val,
-        ty: Val,
-    ) -> Res<Val> {
-        self.fault = idx;
-        let fail = Fail::Projection(name, idx);
-        let ty = self.whnf(ty, Mode::Full)?;
-        let (found, levels) = self.head_const(ty).ok_or(fail)?;
-        let info = self.inductive(found).ok_or(fail)?;
-        let (params, guarded) = (info.params, info.traits.has(Traits::GUARDED));
-        let valid = found == name && info.traits.has(Traits::PROJECTIONS);
-        let &[ctor] = info.ctors.as_slice() else {
-            return Err(fail.into());
-        };
-        let Some(Kind::Constructor(shape)) = self.constant(ctor).map(|c| c.kind) else {
-            return Err(fail.into());
-        };
-        if !valid || self.arity(ty) != params || index(idx) >= shape.fields {
-            return Err(fail.into());
-        }
-        let mut at = self.ctor_type(ctor, levels, ty)?;
-        let strict = guarded && self.is_prop(ty)?;
-        let mut field = 0_u32;
-        while field <= idx {
-            at = self.as_pi(at)?.ok_or(fail)?;
-            let Cell::Pi { term, .. } = self.heap.cell(at) else {
-                let dependent = self.uses_bound(at);
-                if strict && (field == idx || dependent) {
-                    let domain = self.domain(at)?;
-                    if !self.is_prop(domain)? {
-                        return Err(fail.into());
-                    }
+    pub(super) fn projected_type(&mut self, n: NameId, i: u32, s: Val, ty: Val) -> Res<Val> {
+        self.fault = i;
+        projected_type_entry(self, n, i, s, ty)
+    }
+}
+
+impl<'a> ProjHost<'a> for Core<'a> {
+    fn heap_and_args(&mut self) -> (&mut Heap<'a>, &mut Vec<Val>) {
+        (&mut self.heap, &mut self.args)
+    }
+    fn heap_ref(&self) -> &Heap<'a> {
+        &self.heap
+    }
+    fn tick_op(&mut self, op: TickOp) -> Res<()> {
+        match op {
+            TickOp::Tick => self.tick(),
+            TickOp::Enter => self.enter(),
+            TickOp::Leave => {
+                self.leave();
+                Ok(())
+            }
+            TickOp::Stride(n) => self.stride(n),
+            TickOp::Put(e) => {
+                if self.caches.enabled(0) {
+                    self.caches.proj.put(e);
                 }
-                if field == idx {
-                    return self.domain(at);
-                }
-                let value = if dependent {
-                    self.projection(name, field, subject)?
-                } else {
-                    Val::NONE
-                };
-                at = self.codomain(at, value)?;
-                field = field.wrapping_add(1);
-                continue;
-            };
-            let vars = self.heap.vars_len();
-            let result = (|| {
-                let mut frame = self.heap.frame(at)?;
-                let mut body = term;
-                while let Node::Pi(dom, inner) = self.node(body) {
-                    let dependent = self.heap.terms.get(inner).uses_bound();
-                    if strict && (field == idx || dependent) {
-                        let domain = self.eval(dom, frame.scope())?;
-                        if !self.is_prop(domain)? {
-                            return Err(fail.into());
-                        }
-                    }
-                    if field == idx {
-                        return self.eval(dom, frame.scope()).map(Ok);
-                    }
-                    let value = if dependent {
-                        self.projection(name, field, subject)?
-                    } else {
-                        Val::NONE
-                    };
-                    self.heap.grow(&mut frame, value)?;
-                    field = field.wrapping_add(1);
-                    body = inner;
-                    if matches!(self.node(body), Node::Pi(..)) {
-                        self.tick()?;
-                    }
-                }
-                self.eval(body, frame.scope()).map(Err)
-            })();
-            self.heap.truncate_vars(vars);
-            match result? {
-                Ok(domain) => return Ok(domain),
-                Err(next) => at = next,
+                Ok(())
             }
         }
-        Err(fail.into())
+    }
+    fn val_op(&mut self, op: ValOp<'_>) -> Res<Val> {
+        match op {
+            ValOp::Eval(t, s) => self.eval(t, s),
+            ValOp::Finish(h, true, b) if matches!(self.heap.cell(h), Cell::Lam { .. }) => {
+                let h = self.beta(h, b)?;
+                self.wrap(h, b)
+            }
+            ValOp::Finish(h, _, b) => self.wrap(h, b),
+            ValOp::MakeConst(n, ls, r) => self
+                .list_at(ls, r)
+                .and_then(|levels| self.heap.make(Cell::Const { name: n, levels })),
+            ValOp::MakeSort(l, r) => self.level_at(l, r).and_then(|level| self.sort(level)),
+            ValOp::Domain(a) => self.domain(a),
+            ValOp::Codomain(a, v) => self.codomain(a, v),
+            ValOp::Whnf(ty) => self.whnf(ty, Mode::Full),
+            ValOp::CtorPi(c, ls, t) => self.ctor_type(c, ls, t),
+            ValOp::IsProp(d) => self.is_prop(d).map(|b| Val(u32::from(b))),
+            ValOp::AsPi(a) => self.as_pi(a).map(|v| v.unwrap_or(Val::NONE)),
+            ValOp::RootFor(c, ls) => self.const_root(c, ls).map(Val),
+        }
+    }
+    fn uses_bound_val(&self, at: Val) -> bool {
+        self.uses_bound(at)
+    }
+    fn ind_meta(&self, found: NameId, name: NameId) -> Option<ProjIndMeta> {
+        let info = self.inductive(found)?;
+        let &[ctor] = info.ctors.as_slice() else {
+            return None;
+        };
+        let Kind::Constructor(s) = self.constant(ctor)?.kind else {
+            return None;
+        };
+        Some(make_ind_meta(info, found, name, ctor, s.fields))
+    }
+    fn cache_take(&mut self, key: u64) -> ProjSlot {
+        if self.caches.enabled(0) {
+            self.caches
+                .proj
+                .take(key)
+                .map_or(ProjSlot::Miss, ProjSlot::Hit)
+        } else {
+            ProjSlot::Disabled
+        }
     }
 }
 
 #[cfg(test)]
 mod infer_frame_test;
+#[cfg(test)]
+mod projected_type_test;
