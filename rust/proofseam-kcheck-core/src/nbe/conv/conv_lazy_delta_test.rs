@@ -177,7 +177,7 @@ fn lazy_delta_ref(core: &mut Core<'_>, a: Val, b: Val) -> Res<Step> {
             }
         }
         if let Some(result) = core.decide(a, b)? {
-            return Ok(Step::Decided(result));
+            return Ok(result);
         }
     }
 }
@@ -237,7 +237,7 @@ fn measure_delta(
             core.lazy_delta(lv, rv)
         };
         let res = match outcome {
-            Ok(Step::Decided(ok)) => Ok(ok),
+            Ok(step @ (Step::Decided(_) | Step::Binders(..))) => core.resolve(step),
             Ok(Step::Stuck(a, b)) => Ok(a == b),
             Err(err) => Err(err),
         };

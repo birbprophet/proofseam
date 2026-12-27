@@ -412,7 +412,9 @@ fn domain_mismatch_and_errors_restore_vars_len() -> Made<()> {
                     core.reset();
                     let (lv, rv) = build_nested_dep_pair(core, depth, mismatch, is_lam)?;
                     let before = core.heap.vars_len();
-                    let res = core.binders(lv, rv).map_err(|err| format!("{err:?}"))?;
+                    let res = core
+                        .resolve(super::Step::Binders(lv, rv))
+                        .map_err(|err| format!("{err:?}"))?;
                     let after = core.heap.vars_len();
                     assert_eq!(
                         after, before,
@@ -438,7 +440,7 @@ fn domain_mismatch_and_errors_restore_vars_len() -> Made<()> {
             core.ceiling = max_steps;
             core.steps = 0;
             let before = core.heap.vars_len();
-            let res = core.binders(lv, rv);
+            let res = core.resolve(super::Step::Binders(lv, rv));
             assert_eq!(core.heap.vars_len(), before, "max_steps={max_steps}");
             assert!(
                 matches!(res, Ok(false) | Err(Code::STEPS)),
@@ -470,7 +472,7 @@ fn domain_mismatch_and_errors_restore_vars_len() -> Made<()> {
                 return Ok(());
             };
             let before = core.heap.vars_len();
-            let res = core.binders(lv, rv);
+            let res = core.resolve(super::Step::Binders(lv, rv));
             assert_eq!(core.heap.vars_len(), before, "nodes delta={delta}");
             assert!(
                 res == Ok(false) || res == Err(Code::from(Fail::Nodes)),

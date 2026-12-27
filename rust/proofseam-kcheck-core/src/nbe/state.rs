@@ -344,8 +344,10 @@ pub struct Core<'a> {
     pub(super) v320: bool,
     pub(super) steps: u64,
     pub(super) ceiling: u64,
+    pub(super) speculating: bool,
     pub(super) wasted: u64,
     pub(super) depth: u32,
+    pub(super) elided_depth: u32,
     pub(super) retreats: u32,
     pub(super) fresh_level: u32,
     pub(super) persist: bool,
@@ -396,8 +398,10 @@ impl<'a> Core<'a> {
             v320,
             steps: 0,
             ceiling: limits.max_steps,
+            speculating: false,
             wasted: 0,
             depth: 0,
+            elided_depth: 0,
             retreats: 0,
             fresh_level: 0,
             persist: on.has(9),
@@ -591,13 +595,24 @@ impl<'a> Core<'a> {
         f: impl FnOnce(&mut Self) -> Res<T>,
     ) -> Res<Option<T>> {
         let (outer, depth) = (self.ceiling, self.depth);
+        if !self.speculating {
+            let Some(logical) = depth.checked_add(self.elided_depth) else {
+                return Ok(None);
+            };
+            if logical > self.limits.max_depth {
+                return Ok(None);
+            }
+            self.depth = logical;
+        }
         let (args, spine, vars) = (self.args.len(), self.spine.len(), self.heap.vars_len());
         self.ceiling = outer.min(self.steps.saturating_add(budget));
+        let speculative = core::mem::replace(&mut self.speculating, true);
         let result = f(self);
+        self.speculating = speculative;
+        self.depth = depth;
         self.ceiling = outer;
         match result {
             Err(Code::BUDGET | Code::DEPTH) if self.steps <= outer => {
-                self.depth = depth;
                 self.args.truncate(args);
                 self.spine.truncate(spine);
                 self.heap.truncate_vars(vars);

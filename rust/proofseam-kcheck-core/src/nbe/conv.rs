@@ -1,10 +1,13 @@
 mod arg_probe;
 mod binder_cache;
+mod look;
+mod memo;
 mod nat_offset;
 mod unit_inductive;
 
 use alloc::vec::Vec;
 use arg_probe::ArgProbe;
+use binder_cache::Outcome;
 
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
@@ -39,53 +42,82 @@ const SUM_UNFOLDS: u32 = 4;
 const NAMELESS: NameId = NameId(u32::MAX);
 
 enum Step {
+    Binders(Val, Val),
     Decided(bool),
     Stuck(Val, Val),
 }
 
 impl Core<'_> {
     pub(super) fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
-        if a == b {
-            return Ok(true);
-        }
-        hit(Event::ConvCall);
-        let key = key(a, b);
-        if let Some(known) = self.caches.conv.get(key) {
-            hit(Event::ConvCached);
-            return Ok(known != 0);
+        if let Some(known) = self.known_pair(a, b) {
+            return Ok(known);
         }
         let start = self.steps;
-        let result = self.nested(|core, _| core.compare(a, b));
-        if result == Err(Code::BUDGET) && self.steps.saturating_sub(start) >= HEAVY_STEPS {
-            let probed = failed_key(a, b);
-            if self.caches.conv.get(probed).is_none() {
-                self.caches.conv.set(probed, HEAVY);
-            }
-        }
-        let equal = result?;
-        self.caches.conv.set(key, u64::from(equal));
-        Ok(equal)
+        let result = self.nested(|core, _| {
+            let step = core.step(a, b)?;
+            core.resolve(step)
+        });
+        self.finish_pair(a, b, start, result);
+        result
     }
 
-    fn decide(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
+    fn decide(&mut self, a: Val, b: Val) -> Res<Option<Step>> {
         if a == b {
-            return Ok(Some(true));
+            return Ok(Some(Step::Decided(true)));
         }
-        match (self.heap.cell(a), self.heap.cell(b)) {
-            (Cell::Sort(left), Cell::Sort(right)) => self.levels_equal(left, right).map(Some),
-            (Cell::Nat(left), Cell::Nat(right)) => self.heap.nats_equal(left, right).map(Some),
+        let equal = match (self.heap.cell(a), self.heap.cell(b)) {
+            (Cell::Sort(left), Cell::Sort(right)) => self.levels_equal(left, right)?,
+            (Cell::Nat(left), Cell::Nat(right)) => self.heap.nats_equal(left, right)?,
             (Cell::Str(left), Cell::Str(right)) | (Cell::Bytes(left), Cell::Bytes(right)) => {
-                Ok(Some(left == right))
+                left == right
             }
             (Cell::Sort(_), Cell::Pi { .. } | Cell::PiOf(_))
-            | (Cell::Pi { .. } | Cell::PiOf(_), Cell::Sort(_)) => Ok(Some(false)),
+            | (Cell::Pi { .. } | Cell::PiOf(_), Cell::Sort(_)) => false,
             (Cell::Pi { .. } | Cell::PiOf(_), Cell::Pi { .. } | Cell::PiOf(_))
-            | (Cell::Lam { .. }, Cell::Lam { .. }) => self.binders(a, b).map(Some),
-            _ => Ok(None),
-        }
+            | (Cell::Lam { .. }, Cell::Lam { .. }) => return Ok(Some(Step::Binders(a, b))),
+            _ => return Ok(None),
+        };
+        Ok(Some(Step::Decided(equal)))
     }
 
-    fn binders(&mut self, a: Val, b: Val) -> Res<bool> {
+    fn resolve(&mut self, mut step: Step) -> Res<bool> {
+        const MAX_MEMO: usize = 4096;
+        let depth = (self.depth, self.elided_depth);
+        let mut seen = Vec::new();
+        let result = (|| loop {
+            let outcome = match step {
+                Step::Decided(result) => return Ok(result),
+                Step::Binders(a, b) => self.binders(a, b)?,
+                Step::Stuck(a, b) => self.late(a, b)?,
+            };
+            let (a, b) = match outcome {
+                Outcome::Decided(result) => return Ok(result),
+                Outcome::Tail(a, b) => (a, b),
+            };
+            if let Some(known) = self.known_pair(a, b) {
+                return Ok(known);
+            }
+            if self.speculating {
+                self.enter()?;
+            } else {
+                self.elided_depth = self.elided_depth.saturating_add(1);
+            }
+            if self.caches.enabled(4) && (self.speculating || seen.len() < MAX_MEMO) {
+                seen.push((a, b, self.steps));
+            }
+            step = self.step(a, b)?;
+        })();
+        (self.depth, self.elided_depth) = depth;
+        if result.is_ok() {
+            seen.truncate(MAX_MEMO);
+        }
+        for (a, b, start) in seen.into_iter().rev() {
+            self.finish_pair(a, b, start, result);
+        }
+        result
+    }
+
+    fn binders(&mut self, a: Val, b: Val) -> Res<Outcome> {
         self.tick()?;
         let (
             Cell::Lam { term: left, .. } | Cell::Pi { term: left, .. },
@@ -94,39 +126,13 @@ impl Core<'_> {
         else {
             let (dom, exp) = (self.domain(a)?, self.domain(b)?);
             if !self.conv(dom, exp)? {
-                return Ok(false);
+                return Ok(Outcome::Decided(false));
             }
             let local = self.open_with(&[a, b], dom)?;
             let (first, second) = (self.codomain(a, local)?, self.codomain(b, local)?);
-            return self.conv(first, second);
+            return Ok(Outcome::Tail(first, second));
         };
         binder_cache::run(self, a, b, left, right)
-    }
-
-    pub(super) fn look(&self, at: Val) -> Res<Look> {
-        let mut look = Look {
-            name: NAMELESS,
-            levels: 0,
-            kind: Kind::Opaque,
-            proof: Proof::Maybe,
-        };
-        match self.heap.cell(self.heap.head(at)) {
-            Cell::Const { name, levels } => {
-                let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
-                look.name = name;
-                look.levels = levels;
-                look.kind = constant.kind;
-                look.proof = constant.proof;
-            }
-            Cell::Sort(_)
-            | Cell::Pi { .. }
-            | Cell::PiOf(_)
-            | Cell::Nat(_)
-            | Cell::Str(_)
-            | Cell::Bytes(_) => look.proof = Proof::Never,
-            _ => {}
-        }
-        Ok(look)
     }
 
     fn irrelevant(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
@@ -155,15 +161,6 @@ impl Core<'_> {
             self.wasted = self.wasted.saturating_add(self.steps.wrapping_sub(start));
         }
         Ok(result)
-    }
-
-    fn is_word(&self, at: Val, word: Word) -> bool {
-        matches!(self.heap.cell(at), Cell::Const { name, .. } if self.is(name, word))
-    }
-
-    fn is_true(&self, at: Val) -> bool {
-        self.certified(Word::Bool)
-            && matches!(self.heap.cell(at), Cell::Const { name, levels: 0 } if self.is(name, Word::True))
     }
 
     fn aligned(&mut self, a: Val, b: Val) -> Res<bool> {
@@ -202,7 +199,7 @@ impl Core<'_> {
         Ok(result.unwrap_or(false))
     }
 
-    fn compare(&mut self, a: Val, b: Val) -> Res<bool> {
+    fn step(&mut self, a: Val, b: Val) -> Res<Step> {
         self.tick()?;
         hit(Event::ConvCompare);
         if let Some(result) = self.decide(a, b)? {
@@ -213,23 +210,23 @@ impl Core<'_> {
             && let Some(result) = self.irrelevant(a, b)?
         {
             hit(Event::ConvProof);
-            return Ok(result);
+            return Ok(Step::Decided(result));
         }
         if self.aligned(a, b)? {
             hit(Event::ConvAligned);
-            return Ok(true);
+            return Ok(Step::Decided(true));
         }
         for (value, goal) in [(a, b), (b, a)] {
             if self.is_true(goal) && self.heap.level(value) == 0 {
                 let value = self.whnf(value, Mode::Full)?;
                 if self.is_true(value) {
-                    return Ok(true);
+                    return Ok(Step::Decided(true));
                 }
             }
         }
         if let Some(result) = self.irrelevant(a, b)? {
             hit(Event::ConvProof);
-            return Ok(result);
+            return Ok(Step::Decided(result));
         }
         let left = self.whnf(a, Mode::Cheap)?;
         let right = self.whnf(b, Mode::Cheap)?;
@@ -239,38 +236,33 @@ impl Core<'_> {
             hit(Event::ConvCheap);
             return Ok(result);
         }
-        let (left, right) = match self.lazy_delta(left, right)? {
-            Step::Decided(result) => {
-                hit(Event::ConvDelta);
-                return Ok(result);
-            }
-            Step::Stuck(left, right) => (left, right),
-        };
+        let result = self.lazy_delta(left, right)?;
+        if !matches!(result, Step::Stuck(..)) {
+            hit(Event::ConvDelta);
+        }
+        Ok(result)
+    }
+
+    fn late(&mut self, left: Val, right: Val) -> Res<Outcome> {
         if self.congruent(left, right)? {
             hit(Event::ConvCongruent);
-            return Ok(true);
+            return Ok(Outcome::Decided(true));
         }
         hit(Event::ConvLate);
         let next = self.whnf(left, Mode::Core)?;
         let other = self.whnf(right, Mode::Core)?;
         if next != left || other != right {
-            return self.conv(next, other);
+            return Ok(Outcome::Tail(next, other));
         }
-        Ok(self.eta(left, right)?
-            || self.eta(right, left)?
-            || self.struct_eta(left, right)?
-            || self.struct_eta(right, left)?
-            || self.partial_eta(left, right)?
-            || self.partial_eta(right, left)?
-            || self.unit_eta(left, right)?)
-    }
-
-    const fn rank(&self, look: &Look) -> Option<u64> {
-        match look.kind {
-            Kind::Definition { rank, .. } => Some(rank),
-            Kind::Theorem { .. } if !self.v320 => Some(0),
-            _ => None,
-        }
+        Ok(Outcome::Decided(
+            self.eta(left, right)?
+                || self.eta(right, left)?
+                || self.struct_eta(left, right)?
+                || self.struct_eta(right, left)?
+                || self.partial_eta(left, right)?
+                || self.partial_eta(right, left)?
+                || self.unit_eta(left, right)?,
+        ))
     }
 
     fn unfold(&mut self, at: Val, look: &Look) -> Res<(Val, Look)> {
@@ -315,10 +307,6 @@ impl Core<'_> {
     #[cfg(test)]
     pub(super) fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
         self.returns_with(&mut ArgProbe::new(), at, look, goal)
-    }
-
-    const fn compares_first(look: &Look) -> bool {
-        matches!(look.kind, Kind::Definition { method, .. } if method != 0)
     }
 
     fn unfold_all(&mut self, at: Val, look: &Look, target: Val, other: &Look) -> Res<(Val, Look)> {
@@ -442,7 +430,7 @@ impl Core<'_> {
                 }
             }
             if let Some(result) = self.decide(a, b)? {
-                return Ok(Step::Decided(result));
+                return Ok(result);
             }
         }
     }
@@ -814,5 +802,7 @@ mod conv_eta_test;
 mod conv_lazy_delta_test;
 #[cfg(test)]
 mod conv_nat_offset_test;
+#[cfg(test)]
+mod conv_piof_test;
 #[cfg(test)]
 mod unit_eta_test;

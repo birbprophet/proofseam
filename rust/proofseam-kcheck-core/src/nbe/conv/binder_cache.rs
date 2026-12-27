@@ -25,9 +25,9 @@ pub(super) trait Host<'a> {
     fn conv(&mut self, a: Val, b: Val) -> Res<bool>;
 }
 
-enum Step {
+pub(super) enum Outcome {
     Decided(bool),
-    Stuck(Val, Val),
+    Tail(Val, Val),
 }
 
 struct Ctx<'a> {
@@ -271,14 +271,14 @@ pub(super) fn run<'a>(
     b: Val,
     mut left: TermId,
     mut right: TermId,
-) -> Res<bool> {
+) -> Res<Outcome> {
     let (heap, _, _, (cache_conv, can_record, mut generation)) = host.parts();
     let start = heap.vars_len();
     let mut staged = Vec::new();
     let mut matched = None;
     let (mut scope, mut frame) = (heap.opened(a)?, heap.opened(b)?);
     let mut level = heap.level(a).max(heap.level(b));
-    let result = (|| -> Res<Step> {
+    let result = (|| -> Res<Outcome> {
         let mut stepped = false;
         loop {
             let (ln, rn) = {
@@ -309,7 +309,7 @@ pub(super) fn run<'a>(
                     probe(&ctx, (left, &scope), (right, &frame), &mut matched)
                 };
                 if let Some(eq) = hit_val {
-                    return Ok(Step::Decided(eq));
+                    return Ok(Outcome::Decided(eq));
                 }
                 let info = host.parts().0.terms.get(left);
                 let rooted = info.params() == 0 || scope.root() == frame.root();
@@ -322,7 +322,7 @@ pub(super) fn run<'a>(
             host.tick()?;
             let (dom, exp) = (host.eval(ty, &scope)?, host.eval(own, &frame)?);
             if !host.conv(dom, exp)? {
-                return Ok(Step::Decided(false));
+                return Ok(Outcome::Decided(false));
             }
             let (heap, _, _, _) = host.parts();
             let used = heap.terms.get(body).uses_bound() || heap.terms.get(inner).uses_bound();
@@ -337,13 +337,13 @@ pub(super) fn run<'a>(
             heap.bind_pair(&mut scope, &mut frame, local)?;
             (left, right) = (body, inner);
         }
-        Ok(Step::Stuck(
+        Ok(Outcome::Tail(
             host.eval(left, &scope)?,
             host.eval(right, &frame)?,
         ))
     })();
-    let completed = matches!(result, Ok(Step::Decided(true)))
-        || matches!(result, Ok(Step::Stuck(first, second)) if first == second);
+    let completed = matches!(result, Ok(Outcome::Decided(true)))
+        || matches!(result, Ok(Outcome::Tail(first, second)) if first == second);
     let (heap, _, _, (_, _, current)) = host.parts();
     if completed && can_record {
         if !staged.is_empty() {
@@ -356,8 +356,5 @@ pub(super) fn run<'a>(
         }
     }
     heap.truncate_vars(start);
-    match result? {
-        Step::Decided(eq) => Ok(eq),
-        Step::Stuck(first, second) => host.conv(first, second),
-    }
+    result
 }
