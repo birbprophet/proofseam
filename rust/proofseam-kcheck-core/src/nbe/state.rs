@@ -10,7 +10,7 @@ use crate::nat::Nat;
 use super::constant::{Constant, Inductive, Kind, Recursor};
 use super::fail::{Code, Fail, Res};
 use super::library::{Certified, Draft, Library, Meter, Own};
-use super::recall::{Found, Key, QuoteMap, Recall};
+use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
 use super::table::{Memo, Paged, index, stacked};
 use super::tables::Tables;
 use super::term::{Node, TermId};
@@ -20,7 +20,7 @@ use super::words::Word;
 const MEMO_LIMIT: usize = 1 << 17;
 const RECENT: usize = 16;
 pub(super) const STRIDE_BITS: u32 = 3;
-const MOST_SPARED: usize = 1 << 13;
+const MOST_SPARED: usize = 1 << 22;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Mode {
@@ -78,52 +78,6 @@ impl Side {
             Self::Unit => 6,
             Self::Quote => 7,
         }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub(super) struct Fixed {
-    base: Paged,
-    scratch: Vec<u32>,
-}
-
-impl Fixed {
-    fn fit(&mut self, terms: usize) {
-        self.base.fit(terms);
-        self.scratch.clear();
-    }
-
-    #[inline]
-    pub(super) fn get(&self, term: TermId) -> Val {
-        if let Some(known) = self.base.get(index(term.0)) {
-            return Val(known);
-        }
-        self.outside(term)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn outside(&self, term: TermId) -> Val {
-        let known = term.scratch_index().and_then(|at| self.scratch.get(at));
-        Val(known.copied().unwrap_or(0))
-    }
-
-    pub(super) fn set(&mut self, term: TermId, value: Val) {
-        let Some(at) = term.scratch_index() else {
-            self.base.set(index(term.0), value.0);
-            return;
-        };
-        if self.scratch.len() <= at {
-            self.scratch.resize(at.saturating_add(1), 0);
-        }
-        if let Some(slot) = self.scratch.get_mut(at) {
-            *slot = value.0;
-        }
-    }
-
-    fn clear(&mut self) {
-        self.base.clear();
-        self.scratch.clear();
     }
 }
 
@@ -218,14 +172,18 @@ impl Caches {
     fn clear(&mut self) {
         self.sides.iter_mut().for_each(Paged::reset_bounded);
         self.forget_numbers();
-        self.conv.clear();
-        self.fits.clear();
-        self.levels.clear();
-        self.lists.clear();
-        self.rooted.clear();
+        for memo in [
+            &mut self.conv,
+            &mut self.fits,
+            &mut self.levels,
+            &mut self.lists,
+            &mut self.rooted,
+            &mut self.spare.0,
+            &mut self.spare.1,
+        ] {
+            memo.clear();
+        }
         self.recall.clear();
-        self.spare.0.clear();
-        self.spare.1.clear();
         self.literal_ok = 0;
         if let Some(pending) = &mut self.pending {
             pending.clear();
@@ -307,6 +265,7 @@ impl Caches {
 
 pub(super) struct Spare {
     heap: value::Spare,
+    levels: Option<LevelArena>,
     caches: Caches,
     fixed: Fixed,
     own: Own,
@@ -322,6 +281,7 @@ impl Spare {
     fn new(on: Switches) -> Self {
         Self {
             heap: value::Spare::default(),
+            levels: None,
             caches: Caches::new(on),
             fixed: Fixed::default(),
             own: Own::default(),
@@ -387,10 +347,17 @@ impl<'a> Core<'a> {
             _ => Box::new(Spare::new(on)),
         };
         let (nodes, terms) = (limits.max_nodes, &tables.terms);
+        let levels = spare.levels.map_or_else(
+            || tables.levels.clone(),
+            |mut l| {
+                l.clone_from(&tables.levels);
+                l
+            },
+        );
         let mut core = Self {
             wear: Wear::Fresh,
             heap: Heap::over(terms, nodes, on.has(5), on.has(8), spare.heap),
-            levels: tables.levels.clone(),
+            levels,
             caches: spare.caches,
             fixed: spare.fixed,
             library,
@@ -433,6 +400,7 @@ impl<'a> Core<'a> {
         }
         Some(Box::new(Spare {
             heap: self.heap.retire(),
+            levels: Some(self.levels),
             caches: self.caches,
             fixed: self.fixed,
             own: self.own,
