@@ -109,7 +109,7 @@ it.live(
               const boundary = evaluateBoundaryGate({
                 cwd: root,
                 roots: [path.relative(root, path.join(cwd, "a.ts"))],
-                seamDependencies: { require: true },
+                seamDependencies: { ["require"]: true },
               });
               assert.strictEqual(
                 Result.isSuccess(boundary) && boundary.success.accepted,

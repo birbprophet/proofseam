@@ -24,7 +24,7 @@ const encImmutabilityRefusal = S.encodeEffect(
 
 const ObservedList = S.Array(C.ObservedInvariant);
 
-export const readRegularFile = (filePath: string): R.Result<string, string> => {
+const readRegularFile = (filePath: string): R.Result<string, string> => {
   const abs = path.resolve(filePath);
   const stRes = R.try({
     try: () => fs.lstatSync(abs, { throwIfNoEntry: false }),
