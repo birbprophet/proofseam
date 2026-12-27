@@ -382,10 +382,14 @@ const buildSb = (
   ro?: SArr
 ): SbCall | null => {
   const [cmd, rSt, rR] = [exe.path, rp(st), r ? rp(r) : ""];
-  const rd0 = [rt.sr, rt.bC, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];
+  const rd0 = [rt.sr, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];
   const rdR = A.dedupe(r && rR ? [...rd0, r, rR] : rd0);
+  const macRdR = A.filter(
+    A.dedupe([...rdR, rt.bC]),
+    (x) => !isBelow({ root: rt.bC, path: x })
+  );
   const gs = A.dedupe(
-    A.flatMap(rdR, (x) => {
+    A.flatMap(macRdR, (x) => {
       const g = j(x, ".git");
       return [g, rp(g)];
     })
@@ -396,7 +400,7 @@ const buildSb = (
     const sb = (xs: readonly string[], k = "subpath") =>
       A.join(A.map(xs, fm(k)), " ");
     const anc = new Set(MAC_ANC);
-    for (const x of A.filter(rdR, p.isAbsolute))
+    for (const x of A.filter(macRdR, p.isAbsolute))
       for (let d = p.dirname(x); d !== "/"; d = p.dirname(d)) anc.add(d);
     const pf = `${MAC_BASE}
 (allow file-read-metadata ${sb([...anc], "literal")})
@@ -405,7 +409,7 @@ const buildSb = (
   (literal "/dev/random") (literal "/dev/zero") (literal "/dev/dtracehelper") (subpath "/usr/lib")
   (subpath "/usr/share") (subpath "/System/Library") (subpath "/System/Cryptexes")
   (subpath "/Library/Apple") (subpath "/private/var/db/dyld")
-  (subpath "/private/etc/localtime") ${sb(rdR)})
+  (subpath "/private/etc/localtime") ${sb(macRdR)})
 ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
 (allow file-write* (subpath "${q(rSt)}"))
 (deny file-map-executable (subpath "${q(rSt)}"))`;
@@ -771,7 +775,15 @@ export const resolveDeps = ({
     ]);
     if (!lr || !li.query) return fallback;
     const m = randomBytes(8).toString("hex");
-    const lc: Call = [rt.q("lake"), ["--offline", "env", drv, "lp", m]];
+    const inCache =
+      isBelow({ root: rt.bC, path: p.resolve(drv) }) ||
+      inPath({ root: rt.bC, x: drv });
+    const drvPath = inCache
+      ? (yield* E.fromResult(readPinnedExec(drv)).pipe(
+          E.catchTag("StagedExecError", identityErr)
+        )).path
+      : drv;
+    const lc: Call = [rt.q("lake"), ["--offline", "env", drvPath, "lp", m]];
     const lakeRo = (base: string, root: string) => {
       const z = rp(j(base, ".lake"));
       const ok =
@@ -785,12 +797,15 @@ export const resolveDeps = ({
     };
     const own0 = li.own;
     const pr = own0?.pkgs ?? [];
-    const ro = own0
-      ? dedupeP([
-          ...A.flatMap(pr, (x) => [x.root, ...lakeRo(x.root, own0.root)]),
-          ...lakeRo(own0.root, own0.root),
-        ])
-      : [];
+    const ro = dedupeP([
+      ...(inCache ? [drvPath] : []),
+      ...(own0
+        ? [
+            ...A.flatMap(pr, (x) => [x.root, ...lakeRo(x.root, own0.root)]),
+            ...lakeRo(own0.root, own0.root),
+          ]
+        : []),
+    ]);
     const lpO = yield* runStagedSb({
       ctx,
       ca: lc,

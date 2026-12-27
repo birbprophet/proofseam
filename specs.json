@@ -7689,6 +7689,18 @@
           "find": "command: i.command,",
           "replace": "command: root,",
           "killedBy": "keeps the verified driver mounted when the host copy is swapped mid-run"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "const rd0 = [rt.sr, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];",
+          "replace": "const rd0 = [rt.sr, rt.bC, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];",
+          "killedBy": "omits driver cache siblings from Linux bwrap mounts under concurrent build churn"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "...(inCache ? [drvPath] : []),",
+          "replace": "",
+          "killedBy": "runs the verified driver through lake resolveDeps without exposing driver cache siblings"
         }
       ]
     },
