@@ -224,7 +224,7 @@ export const consoleLogRoot = (input: {
   return null;
 };
 
-export const hasAnyCoercionHook = (input: {
+export const convertAction = (input: {
   readonly st: State;
   readonly vals: ReadonlyArray<Val>;
   readonly shaped: ReadonlySet<Val>;
@@ -232,8 +232,8 @@ export const hasAnyCoercionHook = (input: {
   readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
   readonly isRoaming: (v: Val) => boolean;
   readonly charge: (work: number) => void;
-}): boolean =>
-  A.some(input.vals, (val) =>
+}): "skip" | "keep-live" | "hook" => {
+  const hasHook = A.some(input.vals, (val) =>
     hasCoercionHook({
       st: input.st,
       val,
@@ -244,6 +244,10 @@ export const hasAnyCoercionHook = (input: {
       mayCoerce: input.mayCoerce,
     })
   );
+  if (hasHook) return "hook";
+  if (!input.mayCoerce && A.every(input.vals, input.isRoaming)) return "skip";
+  return "keep-live";
+};
 
 const hasCoercionHook = (input: {
   readonly st: State;

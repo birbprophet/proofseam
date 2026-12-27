@@ -10,8 +10,8 @@ import {
   canTriggerObligation,
   collectExportedFunctions,
   consoleLogRoot,
+  convertAction,
   evalYieldValue,
-  hasAnyCoercionHook,
   hasAnyCoercionKey,
   hasTapeArgIn,
   isActiveForwardedTape,
@@ -1120,7 +1120,7 @@ const evaluateProgram = (
   const convert = (st: State, ...vals: ReadonlyArray<Val>) => {
     const active = A.filter(vals, (v) => !isInertValue(st, v));
     const savedLive = live;
-    const hasHook = hasAnyCoercionHook({
+    const action = convertAction({
       st,
       vals: active,
       shaped,
@@ -1129,14 +1129,12 @@ const evaluateProgram = (
       isRoaming: values.isRoaming,
       charge,
     });
-    if (!hasHook) {
-      live = savedLive;
-      return;
-    }
+    if (action === "skip") return;
     const prev = st.coercing;
-    if (st.roaming) st.coercing = true;
+    if (action === "hook" && st.roaming) st.coercing = true;
     if (active.length > 0) unknownCall(st, active);
     st.coercing = prev;
+    if (action !== "hook") live = savedLive;
   };
   const memberKey = (st: State, env: Env, member: AstNode): string => {
     const known = X.staticKey(member);
