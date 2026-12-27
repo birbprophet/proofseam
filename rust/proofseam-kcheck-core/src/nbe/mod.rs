@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod budget_oracle;
 mod check;
 mod constant;
 mod conv;
