@@ -1,15 +1,14 @@
 mod level_dag;
+mod shared;
 
 use super::fail::{Fail, Res};
-use super::recall::Key;
+use super::recall::Recall;
 use super::state::{Core, Side};
 use super::table::{pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
-use super::value::{Cell, Scope, Shape, Val};
+use super::value::{Cell, Heap, Scope, Shape, Val};
 use crate::level::{LevelId, NameId};
-
-const LARGE: u32 = 8;
 
 impl Core<'_> {
     #[inline]
@@ -69,12 +68,7 @@ impl Core<'_> {
             _ => Event::EvalLeaf,
         });
         let value = match info.node {
-            Node::App(f, x) => {
-                if info.size() > LARGE && !info.closed() && self.heap.terms.shared(term, info) {
-                    return self.eval_shared(term, f, x, scope);
-                }
-                return self.eval_app(f, x, scope);
-            }
+            Node::App(f, x) => return self.go(term, scope, shared::Op::App(f, x), false),
             Node::Lam(..) => self.heap.close(Shape::Lam, term, scope)?,
             Node::Pi(..) => self.heap.close(Shape::Pi, term, scope)?,
             Node::Const { name, levels } => {
@@ -85,24 +79,9 @@ impl Core<'_> {
                 let level = self.level_at(level, scope.root())?;
                 self.sort(level)?
             }
-            Node::Let(_, value, body) => {
-                let base = self.heap.vars_len();
-                self.enter()?;
-                let result = (|| {
-                    let value = self.eval(value, scope)?;
-                    let inner = self.heap.bind(scope, value)?;
-                    self.eval(body, &inner)
-                })();
-                self.leave();
-                self.heap.truncate_vars(base);
-                result?
-            }
+            Node::Let(_, v, b) => return self.go(term, scope, shared::Op::Let(v, b), true),
             Node::Proj { name, idx, value } => {
-                self.enter()?;
-                let value = self.eval(value, scope);
-                self.leave();
-                let value = value?;
-                self.heap.make(Cell::Proj { name, idx, value })?
+                return self.go(term, scope, shared::Op::Proj(name, idx, value), true);
             }
             Node::Nat(id) => self.heap.make(Cell::Nat(id))?,
             Node::Str(id) => self.heap.make(Cell::Str(id))?,
@@ -116,18 +95,9 @@ impl Core<'_> {
         Ok(value)
     }
 
-    fn eval_shared(&mut self, term: TermId, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
-        hit(Event::EvalShared);
-        let mut key = Key::EMPTY;
-        self.heap.key(term, scope, &mut key)?;
-        let known = self.caches.recalled(&key).value;
-        if known != Val::NONE {
-            hit(Event::EvalSharedHit);
-            return Ok(known);
-        }
-        let value = self.eval_app(f, x, scope)?;
-        self.caches.recall(&key, value, Val::NONE);
-        Ok(value)
+    #[inline]
+    fn go(&mut self, t: TermId, s: &Scope, op: shared::Op, inline: bool) -> Res<Val> {
+        shared::dispatch(self, t, s, op, inline)
     }
 
     #[inline]
@@ -343,5 +313,25 @@ impl Core<'_> {
     }
 }
 
+impl<'a> shared::Host<'a> for Core<'a> {
+    fn parts(&mut self) -> (&mut Heap<'a>, &mut Recall, bool, bool) {
+        let (on, pend) = (self.caches.enabled(7), self.caches.pending.is_some());
+        (&mut self.heap, &mut self.caches.recall, on, pend)
+    }
+    fn req(&mut self, req: shared::Req<'_>) -> Res<Val> {
+        match req {
+            shared::Req::Eval(t, s) => self.eval(t, s),
+            shared::Req::EvalApp(f, x, s) => self.eval_app(f, x, s),
+            shared::Req::Enter => self.enter().map(|()| Val::NONE),
+            shared::Req::Leave => {
+                self.leave();
+                Ok(Val::NONE)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod eval_level_dag_test;
+#[cfg(test)]
+mod eval_shared_test;

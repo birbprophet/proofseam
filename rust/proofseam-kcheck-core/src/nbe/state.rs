@@ -90,7 +90,7 @@ pub(super) struct Caches {
     pub(super) levels: Memo,
     pub(super) lists: Memo,
     pub(super) rooted: Memo,
-    recall: Recall,
+    pub(super) recall: Recall,
     spare: (Memo, Memo),
     pub(super) stuck: Memo,
     recent: Vec<(Val, Nat)>,
