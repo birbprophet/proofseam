@@ -556,6 +556,36 @@ if [ "$view_rc" -ne 0 ]; then
 fi`,
     bad: false,
   },
+  safeNonSpaceVersion404: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[^ ]+ 404([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: false,
+  },
+  safeExactStatusEq404: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_code="$(awk 'NR == 1 { print $2 }' "$api_out")"
+if [ "$api_rc" -eq 0 ] || [ "$status_code" != "404" ]; then
+  exit 1
+fi`,
+    bad: false,
+  },
   safePureAssignWithErrexit: {
     script: `set -euo pipefail
 release_meta="$(gh release view "$TAG" --repo "$REPO")"`,
@@ -578,6 +608,186 @@ gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api
 status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
 if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 500([[:space:]]|$)'; then
   echo "::error::Failed to confirm HTTP 404 status=\${status_line}" >&2
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusAlternation404Or500: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ (404|500)([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusCharClass400Or404: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 40[04]([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusCharClass4500Or404: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ [45]0[04]([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusWildcardDot: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 40.([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusOptionalDigit: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 404?([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusTopLevelAlternation: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)|^HTTP/[0-9.]+ 500([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusMissingTrailingBoundary: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 404'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusMultiPatternGrep: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq -e '^HTTP/[0-9.]+ 404([[:space:]]|$)' -e '^HTTP/[0-9.]+ 500([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusWildcardVersion: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/.* 404([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusMissingStartAnchor: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq 'HTTP/[0-9.]+ 404([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusUnanchoredExact404: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '404'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  statusBashRegexAlternation: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! [[ "$status_line" =~ ^HTTP/[0-9.]+[[:space:]]+(404|500)([[:space:]]|$) ]]; then
   exit 1
 fi`,
     bad: true,
@@ -889,6 +1099,24 @@ it.effect(
               source: kcheck,
               find: "grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'",
               replace: "grep -Eq '^HTTP/[0-9.]+ 500([[:space:]]|$)'",
+              rule: "fail-closed-gh-release-view",
+            },
+            kcheckStatus404Or500: {
+              source: kcheck,
+              find: "grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'",
+              replace: "grep -Eq '^HTTP/[0-9.]+ (404|500)([[:space:]]|$)'",
+              rule: "fail-closed-gh-release-view",
+            },
+            kcheckStatus400Or404: {
+              source: kcheck,
+              find: "grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'",
+              replace: "grep -Eq '^HTTP/[0-9.]+ 40[04]([[:space:]]|$)'",
+              rule: "fail-closed-gh-release-view",
+            },
+            kcheckStatus40Dot: {
+              source: kcheck,
+              find: "grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'",
+              replace: "grep -Eq '^HTTP/[0-9.]+ 40.([[:space:]]|$)'",
               rule: "fail-closed-gh-release-view",
             },
             kcheckWarnInsteadOfExit: {
