@@ -623,14 +623,18 @@ impl<S: Store> StreamState<S> {
         line_no: usize,
     ) -> Result<usize, CheckError> {
         let start = self.store.export_len();
-        let count = self.store.append_run(most, records).ok_or_else(|| {
-            let kept = self.store.export_len().saturating_sub(start);
-            CheckError::parse(line_no.saturating_add(kept), EXPR_LIMIT)
-        })?;
+        let appended = self.store.append_run(most, records);
+        let count = appended.unwrap_or_else(|| self.store.export_len().saturating_sub(start));
         self.free_ids = u32::try_from(count)
             .ok()
             .and_then(|count| self.free_ids.checked_sub(count))
             .ok_or_else(|| CheckError::parse(line_no, ID_LIMIT))?;
+        if appended.is_none() {
+            self.next_expr = Decimal::new(self.store.export_len());
+            let refused = line_no.saturating_add(count);
+            self.admit_id(refused)?;
+            return Err(CheckError::parse(refused, EXPR_LIMIT));
+        }
         Ok(count)
     }
 

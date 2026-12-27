@@ -588,8 +588,7 @@ fn direct_entries_agree_with_the_json_reader() {
     assert!(accepted > 200 && refused > 200, "{accepted} {refused}");
 }
 
-#[test]
-fn a_refused_run_stops_the_stream_at_its_own_record() {
+fn parameter_union_stream(padding: usize) -> String {
     let name = |id: usize| format!("{{\"in\":{id},\"str\":{{\"pre\":0,\"str\":\"x{id}\"}}}}\n");
     let param = |id: usize| format!("{{\"il\":{id},\"param\":{id}}}\n");
     let mut head = format!("{META}\n");
@@ -599,16 +598,25 @@ fn a_refused_run_stops_the_stream_at_its_own_record() {
     for id in 1..=64_usize {
         let _ = writeln!(head, "{{\"ie\":{},\"sort\":{id}}}", id.saturating_sub(1));
     }
-    for id in 64..127_usize {
-        let function = if id == 64 { 0 } else { id.saturating_sub(1) };
-        let arg = id.saturating_sub(63);
+    let start = 64_usize.saturating_add(padding);
+    for id in 64..start {
+        let _ = writeln!(head, r#"{{"app":{{"arg":0,"fn":0}},"ie":{id}}}"#);
+    }
+    for arg in 1..64_usize {
+        let id = start.saturating_add(arg).saturating_sub(1);
+        let function = if arg == 1 { 0 } else { id.saturating_sub(1) };
         let _ = writeln!(
             head,
             "{{\"app\":{{\"arg\":{arg},\"fn\":{function}}},\"ie\":{id}}}"
         );
     }
     let tail = "{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":1,\"type\":0}}\n";
-    let stream = head + tail;
+    head + tail
+}
+
+#[test]
+fn a_refused_run_stops_the_stream_at_its_own_record() {
+    let stream = parameter_union_stream(0);
     let mut refusals = 0_usize;
     for max_nodes in 200..1_600 {
         let mut limits = Limits::DEFAULT;
@@ -624,6 +632,53 @@ fn a_refused_run_stops_the_stream_at_its_own_record() {
         }
     }
     assert!(refusals > 100, "{refusals}");
+}
+
+fn read_generic(bytes: &[u8], state: &mut StreamState<Shared>) -> Result<(), CheckError> {
+    (1..)
+        .zip(bytes.split(|&b| b == b'\n'))
+        .try_for_each(|(line, raw)| handle_bytes(state, line, raw, &mut JsonBuffers::default()))
+}
+
+#[test]
+fn partial_run_refusals_charge_the_same_ids_as_json() {
+    let stream = parameter_union_stream(512);
+    let bytes = stream.as_bytes();
+    for max_nodes in [800, 768, 832] {
+        let limits = Limits {
+            max_nodes,
+            ..Limits::DEFAULT
+        };
+        let snapshot = |delivery| {
+            let mut state = shared(limits);
+            let result = match delivery {
+                None => read_generic(bytes, &mut state),
+                Some((readers, block)) => read_blocks(bytes, &mut state, readers, block),
+            };
+            (
+                state.settle(result),
+                state.store.export_len(),
+                state.free_ids,
+                state.next_expr.snapshot(),
+            )
+        };
+        let expected = snapshot(None);
+        assert!(matches!(&expected.0, Err(err) if err.message == "expression limit exceeded"));
+        if max_nodes == 800 {
+            assert_eq!(
+                expected,
+                (
+                    Err(CheckError::parse(747, "expression limit exceeded")),
+                    617,
+                    54,
+                    crate::json::Decimal::new(617).snapshot(),
+                )
+            );
+        }
+        for mode in [(1, 1 << 18), (3, 4093), (3, 1 << 18)] {
+            assert_eq!(snapshot(Some(mode)), expected, "{max_nodes} {mode:?}");
+        }
+    }
 }
 
 #[test]
@@ -1374,11 +1429,7 @@ fn run_snapshot(bytes: &[u8], split: Option<usize>, parse_only: bool) -> SharedR
     let result = if let Some((first, second)) = split.and_then(|at| bytes.split_at_checked(at)) {
         read_blocks(first.chain(second), &mut state, 1, 0)
     } else {
-        (1..)
-            .zip(bytes.split(|&b| b == b'\n'))
-            .try_for_each(|(line, raw)| {
-                handle_bytes(&mut state, line, raw, &mut JsonBuffers::default())
-            })
+        read_generic(bytes, &mut state)
     };
     (
         state.settle(result),
