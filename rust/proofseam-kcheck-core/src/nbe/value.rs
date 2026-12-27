@@ -14,6 +14,7 @@ const NEAR: u32 = 31;
 const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
 pub(super) const EPOCH: usize = 1 << 19;
+const RETAIN: usize = 1 << 21;
 pub(super) const DEEP: u32 = 128;
 const UNOPENED: u64 = 0;
 
@@ -290,14 +291,14 @@ impl<'a> Heap<'a> {
         self.epoch = EPOCHS.fetch_add(1, Relaxed);
         self.terms.clear_scratch();
         self.slots.clear();
-        self.slots.shrink_to(EPOCH);
+        self.slots.shrink_to(RETAIN);
         self.known.clear();
         self.pool.clear();
-        self.pool.shrink_to(EPOCH << 1);
+        self.pool.shrink_to(RETAIN << 1);
         self.args.clear();
-        self.args.shrink_to(EPOCH << 1);
+        self.args.shrink_to(RETAIN << 1);
         self.vars.clear();
-        self.vars.shrink_to(1 << 14);
+        self.vars.shrink_to(1 << 16);
         self.cached_chain = None;
         self.roots.clear();
         self.known_roots.clear();
@@ -305,7 +306,7 @@ impl<'a> Heap<'a> {
         self.pool.push(0);
         self.roots.push((0, 0));
         self.contexts.clear();
-        self.contexts.shrink_to(1 << 14);
+        self.contexts.shrink_to(1 << 16);
         self.known_contexts.clear();
         self.contexts.push(Context {
             parent: 0,

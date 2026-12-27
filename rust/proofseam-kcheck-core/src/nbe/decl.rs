@@ -33,6 +33,22 @@ fn charge_params(core: &mut Core<'_>, header: &Header) -> Res<()> {
 
 pub(super) fn check_params(core: &mut Core<'_>, header: &Header) -> Res<()> {
     charge_params(core, header)?;
+    if header.params.len() <= 1 {
+        return Ok(());
+    }
+    if header.params.len() <= 16 {
+        for (at, &param) in header.params.iter().enumerate() {
+            if header
+                .params
+                .get(..at)
+                .is_some_and(|prefix| prefix.contains(&param))
+            {
+                core.fault = header.name.0;
+                return Err(Fail::Repeated(param, core.fault).into());
+            }
+        }
+        return Ok(());
+    }
     let mut seen = BTreeSet::new();
     for &param in &header.params {
         if !seen.insert(param) {

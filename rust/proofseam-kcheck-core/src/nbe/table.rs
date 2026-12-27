@@ -4,7 +4,6 @@ use alloc::vec::Vec;
 const EMPTY: u64 = 0;
 const START: usize = 1 << 6;
 const LARGE: usize = 1 << 22;
-const SMALL: usize = 1 << 10;
 const MULTIPLIER: u64 = 0x9e37_79b9_7f4a_7c15;
 const SECOND: u64 = 0xd6e8_feb8_6659_fd93;
 
@@ -61,7 +60,7 @@ pub fn hash2(first: u64, second: u64) -> u32 {
     split(mixed.wrapping_mul(SECOND)).0
 }
 
-const MOST_KEPT: usize = 1 << 20;
+const MOST_KEPT: usize = 1 << 22;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
 
@@ -158,11 +157,11 @@ impl Paged {
 
     pub fn reset_bounded(&mut self) {
         self.clear();
-        let max_pages = PAGE.wrapping_shl(10);
+        let max_pages = PAGE.wrapping_shl(12);
         if self.pages.capacity() > max_pages {
             self.pages.shrink_to(max_pages);
         }
-        let max_places = 1 << 11;
+        let max_places = 1 << 13;
         if self.places.capacity() > max_places {
             self.places.truncate(max_places);
             self.places.shrink_to(max_places);
@@ -170,10 +169,32 @@ impl Paged {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
+struct InternSlot {
+    tag: u32,
+    id: u32,
+    stamp: u32,
+}
+
+impl InternSlot {
+    const EMPTY: Self = Self {
+        tag: 0,
+        id: 0,
+        stamp: 0,
+    };
+}
+
+#[derive(Clone, Debug)]
 pub struct Interner {
-    slots: Vec<u64>,
+    slots: Vec<InternSlot>,
     len: usize,
+    stamp: u32,
+}
+
+impl Default for Interner {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Interner {
@@ -182,29 +203,34 @@ impl Interner {
         Self {
             slots: Vec::new(),
             len: 0,
+            stamp: 1,
         }
     }
 
     #[inline]
     pub fn find(&self, hash: u32, same: impl Fn(u32) -> bool) -> Option<u32> {
+        if self.len == 0 {
+            return None;
+        }
         self.seek(hash, same).ok()
     }
 
     #[inline]
     pub fn seek(&self, hash: u32, same: impl Fn(u32) -> bool) -> Result<u32, usize> {
+        if self.len == 0 {
+            return Err(index(hash) & self.slots.len().wrapping_sub(1));
+        }
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash) & mask;
         loop {
             let Some(&slot) = self.slots.get(at) else {
                 return Err(at);
             };
-            if slot == EMPTY {
+            if slot.stamp != self.stamp {
                 return Err(at);
             }
-            let (tag, next) = split(slot);
-            let id = next.wrapping_sub(1);
-            if tag == hash && same(id) {
-                return Ok(id);
+            if slot.tag == hash && same(slot.id) {
+                return Ok(slot.id);
             }
             at = at.wrapping_add(1) & mask;
         }
@@ -220,7 +246,11 @@ impl Interner {
         self.len = self.len.saturating_add(1);
         if self.len <= self.room() {
             if let Some(slot) = self.slots.get_mut(at) {
-                *slot = pair(hash, id.wrapping_add(1));
+                *slot = InternSlot {
+                    tag: hash,
+                    id,
+                    stamp: self.stamp,
+                };
             }
         } else {
             self.grow(hash, id);
@@ -235,7 +265,11 @@ impl Interner {
     #[cold]
     fn grow(&mut self, hash: u32, id: u32) {
         self.rebuild(self.slots.len().wrapping_mul(2).max(START));
-        self.place(pair(hash, id.wrapping_add(1)));
+        self.place(InternSlot {
+            tag: hash,
+            id,
+            stamp: self.stamp,
+        });
         self.len = self.len.saturating_add(1);
     }
 
@@ -254,10 +288,10 @@ impl Interner {
     }
 
     fn rebuild(&mut self, size: usize) {
-        let old = core::mem::replace(&mut self.slots, vec![EMPTY; size]);
+        let old = core::mem::replace(&mut self.slots, vec![InternSlot::EMPTY; size]);
         self.len = 0;
         for slot in old {
-            if slot != EMPTY {
+            if slot.stamp == self.stamp {
                 self.place(slot);
                 self.len = self.len.saturating_add(1);
             }
@@ -265,11 +299,11 @@ impl Interner {
     }
 
     #[inline]
-    fn place(&mut self, value: u64) {
+    fn place(&mut self, value: InternSlot) {
         let mask = self.slots.len().wrapping_sub(1);
-        let mut at = index(split(value).0) & mask;
+        let mut at = index(value.tag) & mask;
         while let Some(slot) = self.slots.get_mut(at) {
-            if *slot == EMPTY {
+            if slot.stamp != self.stamp {
                 *slot = value;
                 return;
             }
@@ -280,18 +314,44 @@ impl Interner {
     pub fn clear(&mut self) {
         if self.slots.len() > MOST_KEPT {
             self.slots = Vec::new();
-        } else if self.len != 0 {
-            self.slots.fill(EMPTY);
+            self.len = 0;
+            self.stamp = 1;
+            return;
+        }
+        if self.len == 0 {
+            return;
         }
         self.len = 0;
+        if let Some(next) = self.stamp.checked_add(1) {
+            self.stamp = next;
+        } else {
+            self.slots.fill(InternSlot::EMPTY);
+            self.stamp = 1;
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MemoSlot {
+    key: u64,
+    value: u64,
+    stamp: u32,
+}
+
+impl MemoSlot {
+    const EMPTY: Self = Self {
+        key: 0,
+        value: 0,
+        stamp: 0,
+    };
 }
 
 #[derive(Clone, Debug)]
 pub struct Memo {
-    slots: Vec<(u64, u64)>,
+    slots: Vec<MemoSlot>,
     len: usize,
     limit: usize,
+    stamp: u32,
     enabled: bool,
 }
 
@@ -302,6 +362,7 @@ impl Memo {
             slots: Vec::new(),
             len: 0,
             limit,
+            stamp: 1,
             enabled,
         }
     }
@@ -314,15 +375,18 @@ impl Memo {
     #[must_use]
     #[inline]
     pub fn get(&self, key: u64) -> Option<u64> {
+        if self.len == 0 {
+            return None;
+        }
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash1(key)) & mask;
         loop {
-            let &(found, value) = self.slots.get(at)?;
-            if found == key {
-                return Some(value);
-            }
-            if found == EMPTY {
+            let slot = self.slots.get(at)?;
+            if slot.stamp != self.stamp {
                 return None;
+            }
+            if slot.key == key {
+                return Some(slot.value);
             }
             at = at.wrapping_add(1) & mask;
         }
@@ -330,7 +394,10 @@ impl Memo {
 
     #[cfg(test)]
     pub fn held(&self) -> usize {
-        self.slots.iter().filter(|slot| slot.0 != EMPTY).count()
+        self.slots
+            .iter()
+            .filter(|slot| slot.stamp == self.stamp)
+            .count()
     }
 
     pub fn set(&mut self, key: u64, value: u64) {
@@ -340,7 +407,7 @@ impl Memo {
         if self.len.wrapping_mul(2) >= self.slots.len() {
             self.grow();
         }
-        if place(&mut self.slots, key, value) {
+        if place(&mut self.slots, self.stamp, key, value) {
             self.len = self.len.saturating_add(1);
         }
     }
@@ -351,41 +418,137 @@ impl Memo {
             return;
         }
         let size = self.slots.len().wrapping_mul(2).max(START);
-        let old = core::mem::replace(&mut self.slots, vec![(EMPTY, 0); size]);
-        for (key, value) in old {
-            if key != EMPTY {
-                place(&mut self.slots, key, value);
+        let old = core::mem::replace(&mut self.slots, vec![MemoSlot::EMPTY; size]);
+        for slot in old {
+            if slot.stamp == self.stamp {
+                place(&mut self.slots, self.stamp, slot.key, slot.value);
             }
         }
     }
 
     pub fn clear(&mut self) {
-        if self.len != 0 {
-            self.slots.fill((EMPTY, 0));
-            self.len = 0;
+        if self.len == 0 {
+            return;
+        }
+        self.len = 0;
+        if let Some(next) = self.stamp.checked_add(1) {
+            self.stamp = next;
+        } else {
+            self.slots.fill(MemoSlot::EMPTY);
+            self.stamp = 1;
         }
     }
 
     pub fn empty(&mut self) {
-        if self.slots.len() > SMALL {
-            self.slots.clear();
-            self.len = 0;
-        } else {
-            self.clear();
-        }
+        self.clear();
     }
 }
 
-fn place(slots: &mut [(u64, u64)], key: u64, value: u64) -> bool {
+fn place(slots: &mut [MemoSlot], stamp: u32, key: u64, value: u64) -> bool {
     let mask = slots.len().wrapping_sub(1);
     let mut at = index(hash1(key)) & mask;
     while let Some(slot) = slots.get_mut(at) {
-        if slot.0 == key || slot.0 == EMPTY {
-            let fresh = slot.0 == EMPTY;
-            *slot = (key, value);
+        if slot.stamp != stamp || slot.key == key {
+            let fresh = slot.stamp != stamp;
+            *slot = MemoSlot { key, value, stamp };
             return fresh;
         }
         at = at.wrapping_add(1) & mask;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::collections::BTreeMap;
+    use alloc::vec::Vec;
+
+    use super::{Interner, Memo, hash1, index, pair};
+
+    fn xorshift(state: &mut u64) -> u32 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        u32::try_from(*state >> 32).unwrap_or(0)
+    }
+
+    #[test]
+    fn interner_generation_wraparound_matches_model() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut intern = Interner::new();
+        let mut keys: Vec<u64> = Vec::new();
+        let mut model: BTreeMap<u64, u32> = BTreeMap::new();
+        intern.stamp = u32::MAX.wrapping_sub(2);
+        for round in 0..8_u32 {
+            let ops = if round == 2 { 600 } else { 140 };
+            for _ in 0..ops {
+                let key = pair(xorshift(&mut state) & 0xff, xorshift(&mut state) & 0xff);
+                let hash = hash1(key);
+                let got = intern.find(hash, |id| keys.get(index(id)) == Some(&key));
+                assert_eq!(got, model.get(&key).copied(), "round {round} key {key}");
+                if got.is_none() {
+                    let id = u32::try_from(keys.len()).unwrap_or(u32::MAX);
+                    keys.push(key);
+                    intern.add(hash, id);
+                    model.insert(key, id);
+                }
+            }
+            intern.clear();
+            model.clear();
+            keys.clear();
+            for probe in 0..64_u32 {
+                let key = pair(probe, round);
+                assert_eq!(intern.find(hash1(key), |_| true), None);
+            }
+        }
+        assert!(intern.stamp >= 1 && intern.stamp < 16);
+    }
+
+    #[test]
+    fn memo_generation_wraparound_and_empty_match_model() {
+        let mut state = 0xd6e8_feb8_6659_fd93_u64;
+        let mut memo = Memo::new(1 << 10, true);
+        let mut disabled = Memo::new(1 << 10, false);
+        let mut model: BTreeMap<u64, u64> = BTreeMap::new();
+        memo.stamp = u32::MAX.wrapping_sub(2);
+        for round in 0..8_u32 {
+            let count = if round == 3 { 1_200_u32 } else { 200_u32 };
+            let mut cleared_by_limit = false;
+            for step in 0..count {
+                let raw = u64::from(xorshift(&mut state) & 0x7ff);
+                let key = if raw == 0 { 0 } else { raw };
+                let val = pair(round.wrapping_add(1), step.wrapping_add(1));
+                let before = memo.held();
+                memo.set(key, val);
+                disabled.set(key, val);
+                assert_eq!(disabled.get(key), None);
+                if key == 0 {
+                    assert_eq!(memo.get(0), None);
+                    continue;
+                }
+                if memo.held() < before {
+                    model.clear();
+                    cleared_by_limit = true;
+                }
+                model.insert(key, val);
+                assert_eq!(memo.get(key), Some(val));
+            }
+            if !cleared_by_limit {
+                for (&k, &v) in &model {
+                    assert_eq!(memo.get(k), Some(v));
+                }
+            }
+            if round & 1 == 0 {
+                memo.clear();
+            } else {
+                memo.empty();
+            }
+            model.clear();
+            assert_eq!(memo.held(), 0);
+            for probe in 1..256_u64 {
+                assert_eq!(memo.get(probe), None);
+            }
+        }
+        assert!(memo.stamp >= 1 && memo.stamp < 16);
+    }
 }

@@ -1,8 +1,54 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::table::{Memo, Val, hash1, index, pair, split};
+use super::table::{Memo, Paged, Val, hash1, index, pair, split};
 use super::term::TermId;
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Fixed {
+    base: Paged,
+    scratch: Vec<u32>,
+}
+
+impl Fixed {
+    pub(super) fn fit(&mut self, terms: usize) {
+        self.base.fit(terms);
+        self.scratch.clear();
+    }
+
+    #[inline]
+    pub(super) fn get(&self, term: TermId) -> Val {
+        if let Some(known) = self.base.get(index(term.0)) {
+            return Val(known);
+        }
+        self.outside(term)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn outside(&self, term: TermId) -> Val {
+        let known = term.scratch_index().and_then(|at| self.scratch.get(at));
+        Val(known.copied().unwrap_or(0))
+    }
+
+    pub(super) fn set(&mut self, term: TermId, value: Val) {
+        let Some(at) = term.scratch_index() else {
+            self.base.set(index(term.0), value.0);
+            return;
+        };
+        if self.scratch.len() <= at {
+            self.scratch.resize(at.saturating_add(1), 0);
+        }
+        if let Some(slot) = self.scratch.get_mut(at) {
+            *slot = value.0;
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.base.clear();
+        self.scratch.clear();
+    }
+}
 
 const QUOTE_START: usize = 1 << 6;
 
@@ -275,12 +321,6 @@ impl<const N: usize> Table<N> {
         }
         self.stored = 0;
         self.size = 0;
-        if self.entries.len() > (1 << 14) {
-            self.entries = Vec::new();
-            self.hashes = Vec::new();
-            self.epoch = 1;
-            return;
-        }
         if let Some(next) = self.epoch.checked_add(1) {
             self.epoch = next;
         } else {
