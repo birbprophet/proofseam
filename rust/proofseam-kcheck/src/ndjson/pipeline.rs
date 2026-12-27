@@ -15,7 +15,7 @@ use crate::json::{Decimal, JsonBuffers};
 const INITIAL_READ_BUFFER: usize = 1 << 18;
 const MAX_READ_BUFFER: usize = 1 << 21;
 const BATCH_SIZE: usize = 512;
-const BLOCKS_PER_JOB: usize = 3;
+const EXTRA_BLOCKS: usize = 4;
 
 struct Source<R> {
     reader: R,
@@ -44,6 +44,8 @@ impl<R: Read> Source<R> {
         self.seq = self.seq.wrapping_add(1);
         block.fault = None;
         block.bytes.clear();
+        let target = self.carry.len().saturating_add(self.size);
+        block.bytes.reserve(target);
         block.bytes.append(&mut self.carry);
         let size = u64::try_from(self.size).unwrap_or(u64::MAX);
         loop {
@@ -102,14 +104,11 @@ impl<'a, S: Store> Feeder<'a, S> {
                 .unwrap_or(0)
                 .min(self.state.store.room())
                 .min(BATCH_SIZE);
-            if most == 0 {
-                break;
-            }
-            let first = self.state.store.export_len();
-            let mut next_expected = self.state.next_expr;
-            let Some(out) = self.batch.get_mut(..most) else {
+            let Some(out) = self.batch.get_mut(..most).filter(|_| most > 0) else {
                 break;
             };
+            let first = self.state.store.export_len();
+            let mut next_expected = self.state.next_expr;
             let (consumed, count) = decode_run(
                 rest,
                 first,
@@ -371,7 +370,7 @@ pub fn read_blocks<R: Read + Send>(
     let (give, empties) = channel();
     let empties = Mutex::new(empties);
     let (ready, blocks) = channel();
-    for _ in 0..readers.saturating_mul(BLOCKS_PER_JOB) {
+    for _ in 0..readers.saturating_add(EXTRA_BLOCKS) {
         let _ = give.send(Block::default());
     }
     scope(|scope| {

@@ -4,8 +4,8 @@ use std::fmt;
 mod scan;
 
 #[cfg(test)]
-pub use scan::{Application, Binder};
-pub use scan::{Cursor, Decimal, application, binder, number_in, plain_bytes_end};
+pub use scan::application;
+pub use scan::{Cursor, Decimal, app_pair, binder, decode_apps_with, number_in, plain_bytes_end};
 use scan::{short_uint_at, skip_plain};
 
 const MAX_JSON_DEPTH: usize = 64;

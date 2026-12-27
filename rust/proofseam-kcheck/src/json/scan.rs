@@ -1,5 +1,3 @@
-use std::num::NonZeroU64;
-
 const ONES: u64 = 0x0101_0101_0101_0101;
 const HIGH_BITS: u64 = ONES << 7;
 
@@ -235,14 +233,62 @@ impl Decimal {
         };
     }
 
+    #[cfg(test)]
+    pub const fn snapshot(&self) -> (usize, u64, u64, u64, u64, u8) {
+        (
+            self.len,
+            self.first,
+            self.middle,
+            self.kept,
+            self.last,
+            self.left,
+        )
+    }
+
     #[inline]
     pub fn advance(&mut self, value: usize) {
-        if self.left == 0 {
-            self.carry(value);
-        } else {
+        if self.left != 0 {
             self.left = self.left.wrapping_sub(1);
             self.last = self.last.wrapping_add(1 << 40);
+        } else {
+            self.carry_fast(value);
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn carry_fast(&mut self, value: usize) {
+        if self.len >= 16 {
+            let tens_at = self.len.wrapping_sub(4);
+            let tens = u8::try_from(self.last.wrapping_shr(32) & 0xff).unwrap_or(b'9');
+            if tens < b'9' {
+                self.left = 9;
+                self.last = self
+                    .last
+                    .wrapping_sub(9_u64 << 40)
+                    .wrapping_add(1_u64 << 32);
+                if let Some(slot) = self.key.get_mut(tens_at) {
+                    *slot = tens.wrapping_add(1);
+                }
+                return;
+            }
+            if self.len >= 17 {
+                let hundreds_at = self.len.wrapping_sub(5);
+                let hundreds = u8::try_from(self.last.wrapping_shr(24) & 0xff).unwrap_or(b'9');
+                if hundreds < b'9' {
+                    self.left = 9;
+                    self.last = self
+                        .last
+                        .wrapping_sub((9_u64 << 40) | (9_u64 << 32))
+                        .wrapping_add(1_u64 << 24);
+                    if let Some(pair) = self.key.get_mut(hundreds_at..=tens_at) {
+                        pair.copy_from_slice(&[hundreds.wrapping_add(1), b'0']);
+                    }
+                    return;
+                }
+            }
+        }
+        self.carry(value);
     }
 
     #[inline(never)]
@@ -294,6 +340,7 @@ impl Decimal {
 
 const WINDOW: usize = 72;
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Application {
     pub arg: u32,
@@ -314,23 +361,23 @@ fn word_in<const N: usize>(window: &[u8; N], at: usize) -> Option<u64> {
 #[inline]
 pub fn number_in<const N: usize>(window: &[u8; N], at: usize) -> Option<(u32, usize)> {
     let digits = word_in(window, at)? ^ (ONES * 0x30);
-    let [first, second, ..] = digits.to_le_bytes();
-    if first.wrapping_sub(1) > 8 {
-        return (first == 0 && second > 9).then_some((0, 1));
+    let marks = digit_ends(digits);
+    let tz = marks.trailing_zeros();
+    let width = usize::try_from(tz.wrapping_shr(3)).ok()?;
+    if width == 0 || (digits.trailing_zeros() >= 8 && width != 1) {
+        return None;
     }
-    let Some(marks) = NonZeroU64::new(digit_ends(digits)) else {
-        let value = low_half(eight_digits(digits));
+    let shift = 64_u32.wrapping_sub(tz & !7);
+    let mut value = low_half(eight_digits(digits.wrapping_shl(shift)));
+    let mut len = width;
+    if marks == 0 {
         let next = window.get(at.wrapping_add(8))? ^ 0x30;
-        return Some(if next > 9 {
-            (value, 8)
-        } else {
-            (value.wrapping_mul(10).wrapping_add(u32::from(next)), 9)
-        });
-    };
-    let end = marks.trailing_zeros();
-    let value = eight_digits(digits.wrapping_shl(71_u32.wrapping_sub(end)));
-    let width = usize::try_from(end.wrapping_shr(3)).ok()?;
-    Some((low_half(value), width))
+        if next <= 9 {
+            value = value.wrapping_mul(10).wrapping_add(u32::from(next));
+            len = 9;
+        }
+    }
+    Some((value, len))
 }
 
 #[inline]
@@ -340,24 +387,144 @@ const fn low_half(value: u64) -> u32 {
 }
 
 #[inline]
-pub fn application(bytes: &[u8], expected: &Decimal) -> Option<Application> {
+pub fn app_pair(bytes: &[u8], expected: &Decimal) -> (u64, usize) {
     const FUNCTION: u64 = packed(*b"\0\0,\"fn\":");
-    let window = bytes.first_chunk::<WINDOW>()?;
-    let head = (word_in(window, 0)? ^ packed(*b"{\"app\":{"))
-        | (word_in(window, 6)? ^ packed(*b":{\"arg\":"));
+    let Some(window) = bytes.first_chunk::<WINDOW>() else {
+        return (0, 0);
+    };
+    let (Some(w0), Some(w6)) = (word_in(window, 0), word_in(window, 6)) else {
+        return (0, 0);
+    };
+    let head = (w0 ^ packed(*b"{\"app\":{")) | (w6 ^ packed(*b":{\"arg\":"));
     if head != 0 {
-        return None;
+        return (0, 0);
     }
-    let (arg, width) = number_in(window, 14)?;
+    let Some((arg, width)) = number_in(window, 14) else {
+        return (0, 0);
+    };
     let at = width.wrapping_add(14);
-    if word_in(window, at)?.wrapping_shl(16) != FUNCTION {
-        return None;
+    let Some(fn_word) = word_in(window, at) else {
+        return (0, 0);
+    };
+    if fn_word.wrapping_shl(16) != FUNCTION {
+        return (0, 0);
     }
     let at = at.wrapping_add(6);
-    let (function, width) = number_in(window, at)?;
-    let len = expected.ends(window, at.wrapping_add(width))?;
-    Some(Application { arg, function, len })
+    let Some((function, width)) = number_in(window, at) else {
+        return (0, 0);
+    };
+    let Some(len) = expected.ends(window, at.wrapping_add(width)) else {
+        return (0, 0);
+    };
+    ((u64::from(function) << 32) | u64::from(arg), len)
 }
+
+#[inline]
+pub fn decode_apps_with(
+    bytes: &[u8],
+    expected: &mut Decimal,
+    id: &mut usize,
+    limit: &mut u32,
+    max_count: usize,
+    mut emit: impl FnMut([u32; 2]),
+) -> (usize, usize) {
+    const HEAD0: u64 = packed(*b"{\"app\":{");
+    const HEAD6: u64 = packed(*b":{\"arg\":");
+    const FUNCTION: u64 = packed(*b"\0\0,\"fn\":");
+    const BINDER: u32 = 1 << 31;
+    let mut rest = bytes;
+    let mut count = 0_usize;
+    let mut cur_id = *id;
+    let mut cur_limit = *limit;
+    let mut d_len = expected.len;
+    if !(10..=20).contains(&d_len) {
+        return (0, 0);
+    }
+    let mut d_last = expected.last;
+    let mut d_left = expected.left;
+    while count < max_count {
+        let Some(window) = rest.first_chunk::<WINDOW>() else {
+            break;
+        };
+        let (Some(w0), Some(w6)) = (word_in(window, 0), word_in(window, 6)) else {
+            break;
+        };
+        if ((w0 ^ HEAD0) | (w6 ^ HEAD6)) != 0 {
+            break;
+        }
+        let Some((arg, arg_w)) = number_in(window, 14) else {
+            break;
+        };
+        let at = arg_w.wrapping_add(14);
+        let Some(fn_word) = word_in(window, at) else {
+            break;
+        };
+        if fn_word.wrapping_shl(16) != FUNCTION {
+            break;
+        }
+        let at = at.wrapping_add(6);
+        let Some((function, fn_w)) = number_in(window, at) else {
+            break;
+        };
+        if function.max(arg) >= cur_limit {
+            break;
+        }
+        let ie_at = at.wrapping_add(fn_w);
+        let end = ie_at.wrapping_add(d_len);
+        let (Some(ef), Some(em), Some(el)) = (
+            word_in(window, ie_at),
+            word_in(window, ie_at.wrapping_add(MIDDLE)),
+            word_in(window, end.wrapping_sub(8)),
+        ) else {
+            break;
+        };
+        if ((ef ^ expected.first) | ((em ^ expected.middle) & expected.kept) | (el ^ d_last)) != 0 {
+            break;
+        }
+        emit([function, arg]);
+        count = count.wrapping_add(1);
+        rest = rest.get(end..).unwrap_or_default();
+        cur_id = cur_id.wrapping_add(1);
+        cur_limit = cur_limit.saturating_add(1).min(BINDER);
+        if d_left != 0 {
+            d_left = d_left.wrapping_sub(1);
+            d_last = d_last.wrapping_add(1 << 40);
+        } else {
+            expected.last = d_last;
+            expected.left = 0;
+            expected.carry_fast(cur_id);
+            d_len = expected.len;
+            d_last = expected.last;
+            d_left = expected.left;
+            if !(10..=20).contains(&d_len) {
+                break;
+            }
+        }
+    }
+    expected.last = d_last;
+    expected.left = d_left;
+    *id = cur_id;
+    *limit = cur_limit;
+    (bytes.len().wrapping_sub(rest.len()), count)
+}
+
+#[cfg(test)]
+#[inline]
+pub fn application(bytes: &[u8], expected: &Decimal) -> Option<Application> {
+    let (packed_pair, len) = app_pair(bytes, expected);
+    if len == 0 {
+        return None;
+    }
+    let [a0, a1, a2, a3, f0, f1, f2, f3] = packed_pair.to_le_bytes();
+    Some(Application {
+        arg: u32::from_le_bytes([a0, a1, a2, a3]),
+        function: u32::from_le_bytes([f0, f1, f2, f3]),
+        len,
+    })
+}
+
+#[cfg(test)]
+mod apps_test;
 
 const BINDER_WINDOW: usize = 160;
 
