@@ -946,3 +946,65 @@ fn nat_offset_cache_parity_depth_cliff() -> Made<()> {
     )?;
     Ok(())
 }
+
+#[test]
+fn nat_offset_mixed_zero_symmetry_and_stripped_controls() -> Made<()> {
+    let mut script = base_script()?;
+    script.read("\n(def sz () Nat (Nat.succ Nat.zero))\n")?;
+    let zeros = [Term::lit_u64(0), Term::ZeroConst];
+    for k in [0_usize, 1, 2, 16] {
+        for lhs_z in &zeros {
+            for rhs_z in &zeros {
+                let lhs = Term::succ(k, lhs_z.clone());
+                let rhs = Term::succ(k, rhs_z.clone());
+                assert_offset_parity(&format!("mz_{k}"), &script, &lhs, &rhs, Some(true))?;
+                assert_offset_parity(&format!("mz_sym_{k}"), &script, &rhs, &lhs, Some(true))?;
+            }
+        }
+    }
+    let sz_cases = [
+        (
+            "sz_vs_succ0",
+            Term::Def(String::from("sz")),
+            Term::succ(1, Term::lit_u64(0)),
+        ),
+        (
+            "succ0_vs_sz",
+            Term::succ(1, Term::lit_u64(0)),
+            Term::Def(String::from("sz")),
+        ),
+    ];
+    for (label, lhs, rhs) in sz_cases {
+        for switches in [Switches::ALL, Switches::NONE] {
+            let out = measure_pair(&script, switches, TEST_LIMITS, &lhs, &rhs, false, true)?
+                .map_err(|e| format!("{label} {switches:?} err: {e:?}"))?;
+            assert_eq!(out.outcome, Some(true), "{label} {switches:?}");
+        }
+    }
+    let fresh = [
+        ("sz", "(Nat.succ 0)", true),
+        ("(Nat.succ 0)", "sz", true),
+        ("(Nat.succ Nat.zero)", "(Nat.succ 0)", true),
+        ("(Nat.succ 0)", "(Nat.succ Nat.zero)", true),
+        (
+            "(Nat.succ (Nat.succ Nat.zero))",
+            "(Nat.succ (Nat.succ 0))",
+            true,
+        ),
+        (
+            "(Nat.succ (Nat.succ 0))",
+            "(Nat.succ (Nat.succ Nat.zero))",
+            true,
+        ),
+        (&succ_str(16, "Nat.zero"), &succ_str(16, "0"), true),
+        (&succ_str(16, "0"), &succ_str(16, "Nat.zero"), true),
+        ("(Nat.succ Nat.zero)", "(Nat.succ 1)", false),
+        ("(Nat.succ 1)", "(Nat.succ Nat.zero)", false),
+        ("(Nat.succ 5)", "(Nat.succ Nat.zero)", false),
+        ("(Nat.succ Nat.zero)", "(Nat.succ 5)", false),
+    ];
+    for (lhs, rhs, expect_ok) in fresh {
+        check_fresh_eq(&script, lhs, rhs, expect_ok)?;
+    }
+    Ok(())
+}

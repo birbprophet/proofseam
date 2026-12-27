@@ -13,9 +13,9 @@ pub(super) trait Host {
 
 fn offset_lit(host: &mut impl Host, mut cur: Val, lit: Val, swapped: bool) -> Res<Option<bool>> {
     let Some(limit) = host.nat_literal(lit).map(Nat::to_u64) else {
-        return Ok(
-            (host.succ_arg(cur).is_some() || host.nat_literal(cur).is_some()).then_some(false),
-        );
+        let nonzero =
+            !host.zero(cur) && (host.succ_arg(cur).is_some() || host.nat_literal(cur).is_some());
+        return Ok(nonzero.then_some(false));
     };
     let mut count = 0_u64;
     while let Some(next) = host.succ_arg(cur) {
@@ -27,7 +27,8 @@ fn offset_lit(host: &mut impl Host, mut cur: Val, lit: Val, swapped: bool) -> Re
         cur = next;
     }
     if count == 0 {
-        return Ok((limit == Some(0) && host.nat_literal(cur).is_some()).then_some(false));
+        let nonzero = limit == Some(0) && host.nat_literal(cur).is_some_and(|n| !n.is_zero());
+        return Ok(nonzero.then_some(false));
     }
     if limit == Some(count) {
         let zero = host.nat_value(Nat::ZERO)?;
@@ -71,6 +72,9 @@ pub(super) fn run(host: &mut impl Host, mut a: Val, mut b: Val) -> Res<Option<bo
         if a == b {
             return Ok(Some(true));
         }
+    }
+    if host.zero(a) && host.zero(b) {
+        return host.conv(a, b).map(Some);
     }
     let (cur, lit, swapped) = if host.nat_literal(b).is_some() || host.zero(b) {
         (a, b, false)
