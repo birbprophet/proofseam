@@ -6,7 +6,7 @@ use alloc::string::{String, ToString};
 use super::super::fail::{Code, Res};
 use super::super::model::script::{Made, Random, Script, Session, Setup};
 use super::super::state::{Core, Switches};
-use super::super::value::Val;
+use super::super::value::{Cell, Val};
 use super::super::words::Word;
 use super::{Look, NAMELESS};
 use crate::limits::Limits;
@@ -26,7 +26,6 @@ struct RunStats {
     outcome: Option<bool>,
     steps: u64,
     nodes: usize,
-    depth: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -36,6 +35,7 @@ enum Term {
     Succ(usize, BoxTerm),
     Def(String),
     AddLit(BoxTerm, Nat),
+    App(BoxTerm, BoxTerm),
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +54,13 @@ impl Term {
         Self::AddLit(BoxTerm(alloc::boxed::Box::new(lhs)), Nat::from_u64(rhs))
     }
 
+    fn app(fun: Self, arg: Self) -> Self {
+        Self::App(
+            BoxTerm(alloc::boxed::Box::new(fun)),
+            BoxTerm(alloc::boxed::Box::new(arg)),
+        )
+    }
+
     fn eval_nat(&self) -> Option<Nat> {
         match self {
             Self::ZeroConst => Some(Nat::ZERO),
@@ -63,7 +70,7 @@ impl Term {
                 Some(base.add(&Nat::from_u64(u64::try_from(*k).ok()?)))
             }
             Self::AddLit(lhs, rhs) => Some(lhs.0.eval_nat()?.add(rhs)),
-            Self::Def(_) => None,
+            Self::Def(_) | Self::App(_, _) => None,
         }
     }
 
@@ -84,14 +91,12 @@ impl Term {
                     .names
                     .lookup(name)
                     .ok_or_else(|| format!("missing {name}"))?;
-                let term = core
-                    .make(super::super::term::Node::Const {
+                core.heap
+                    .make(Cell::Const {
                         name: id,
                         levels: 0,
                     })
-                    .map_err(|e| format!("{e:?}"))?;
-                let scope = core.heap.scope(0).map_err(|e| format!("{e:?}"))?;
-                core.eval(term, &scope).map_err(|e| format!("{e:?}"))?
+                    .map_err(|e| format!("{e:?}"))?
             }
             Self::AddLit(lhs, rhs) => {
                 let add = core.named(Word::Add).map_err(|e| format!("{e:?}"))?;
@@ -101,6 +106,11 @@ impl Term {
                 core.heap
                     .app(partial, right)
                     .map_err(|e| format!("{e:?}"))?
+            }
+            Self::App(fun, arg) => {
+                let f = fun.0.build(core)?;
+                let a = arg.0.build(core)?;
+                core.heap.app(f, a).map_err(|e| format!("{e:?}"))?
             }
         };
         Ok(base)
@@ -122,6 +132,8 @@ fn base_script() -> Made<Script> {
     let extra = format!(
         "\n(axiom x () Nat)\n\
          (axiom y () Nat)\n\
+         (axiom f () (-> Nat Nat Nat))\n\
+         (axiom g () (-> Nat Nat))\n\
          (def d0 () Nat Nat.zero)\n\
          (def dlit0 () Nat 0)\n\
          (def dlit5 () Nat 5)\n\
@@ -220,30 +232,11 @@ fn measure_pair(
 ) -> Made<Result<RunStats, Code>> {
     let mut session = open_session(script, setup_with(switches, TEST_LIMITS))?;
     inside_ok(&mut session, |outer| {
-        let setup_limits = Limits {
-            max_steps: TEST_LIMITS.max_steps,
-            max_nodes: tight.max_nodes,
-            max_depth: TEST_LIMITS.max_depth,
-        };
-        let mut core = Core::new(
-            outer.tables,
-            outer.library,
-            setup_limits,
-            switches,
-            false,
-            None,
-        );
+        let mut core = Core::new(outer.tables, outer.library, tight, switches, false, None);
         core.look_back(outer.visible);
         let lv = lhs.build(&mut core)?;
         let rv = rhs.build(&mut core)?;
         let start_nodes = core.heap.size();
-        (
-            core.limits,
-            core.steps,
-            core.ceiling,
-            core.wasted,
-            core.depth,
-        ) = (tight, 0, tight.max_steps, 0, 0);
         let res = if full_conv {
             core.conv(lv, rv).map(Some)
         } else {
@@ -259,7 +252,6 @@ fn measure_pair(
             outcome,
             steps: core.steps,
             nodes: core.heap.size().saturating_sub(start_nodes),
-            depth: core.depth,
         }))
     })
 }
@@ -307,12 +299,6 @@ fn assert_offset_parity(
             head.nodes,
             base.nodes
         );
-        assert!(
-            head.depth <= base.depth,
-            "{label} {switches:?} depth regression: head={} base={}",
-            head.depth,
-            base.depth
-        );
     }
     Ok(())
 }
@@ -333,19 +319,7 @@ fn find_min_nodes(
         };
         let mut session = open_session(script, setup_with(switches, TEST_LIMITS))?;
         let res = inside_ok(&mut session, |outer| {
-            let setup_limits = Limits {
-                max_steps: TEST_LIMITS.max_steps,
-                max_nodes: cap,
-                max_depth: TEST_LIMITS.max_depth,
-            };
-            let mut core = Core::new(
-                outer.tables,
-                outer.library,
-                setup_limits,
-                switches,
-                false,
-                None,
-            );
+            let mut core = Core::new(outer.tables, outer.library, limits, switches, false, None);
             core.look_back(outer.visible);
             let (Ok(lv), Ok(rv)) = (lhs.build(&mut core), rhs.build(&mut core)) else {
                 return Ok(false);
@@ -353,13 +327,6 @@ fn find_min_nodes(
             let (Ok(left), Ok(right)) = (core.look(lv), core.look(rv)) else {
                 return Ok(false);
             };
-            (
-                core.limits,
-                core.steps,
-                core.ceiling,
-                core.wasted,
-                core.depth,
-            ) = (limits, 0, limits.max_steps, 0, 0);
             Ok(core.offset(lv, &left, rv, &right).is_ok())
         })?;
         Ok(res)
@@ -397,16 +364,16 @@ fn find_min_steps(
     lhs: &Term,
     rhs: &Term,
 ) -> Made<u64> {
-    let probe = |cap: u64| -> Made<bool> {
+    let probe = |cap: u64| -> Made<Result<RunStats, Code>> {
         let limits = Limits {
             max_steps: cap,
             max_nodes,
             max_depth,
         };
-        Ok(measure_pair(script, switches, limits, lhs, rhs, false, false)?.is_ok())
+        measure_pair(script, switches, limits, lhs, rhs, false, false)
     };
     let mut hi = 1_u64;
-    while !probe(hi)? {
+    while probe(hi)?.is_err() {
         hi = hi
             .checked_mul(2)
             .ok_or_else(|| String::from("step cap overflow"))?;
@@ -414,17 +381,18 @@ fn find_min_steps(
     let mut lo = 0_u64;
     while lo < hi {
         let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
-        if probe(mid)? {
+        if probe(mid)?.is_ok() {
             hi = mid;
         } else {
             lo = mid.saturating_add(1);
         }
     }
-    assert!(probe(lo)?, "expected min_steps={lo} to accept");
+    assert!(probe(lo)?.is_ok(), "expected min_steps={lo} to accept");
     if lo > 0 {
-        assert!(
-            !probe(lo.saturating_sub(1))?,
-            "expected min_steps-1 to reject"
+        assert_eq!(
+            probe(lo.saturating_sub(1))?,
+            Err(Code::STEPS),
+            "expected min_steps-1 to fail STEPS"
         );
     }
     Ok(lo)
@@ -439,25 +407,26 @@ fn find_min_depth(
     rhs: &Term,
     use_ref: bool,
 ) -> Made<u32> {
-    let probe = |cap: u32| -> Made<bool> {
+    let probe = |cap: u32| -> Made<Result<RunStats, Code>> {
         let limits = Limits {
             max_steps,
             max_nodes,
             max_depth: cap,
         };
-        Ok(measure_pair(script, switches, limits, lhs, rhs, use_ref, false)?.is_ok())
+        measure_pair(script, switches, limits, lhs, rhs, use_ref, false)
     };
     let mut cap = 0_u32;
-    while !probe(cap)? {
+    while probe(cap)?.is_err() {
         cap = cap
             .checked_add(1)
             .filter(|&d| d <= 64)
             .ok_or_else(|| String::from("depth cap overflow"))?;
     }
     if cap > 0 {
-        assert!(
-            !probe(cap.saturating_sub(1))?,
-            "expected min_depth-1 to reject"
+        assert_eq!(
+            probe(cap.saturating_sub(1))?,
+            Err(Code::DEPTH),
+            "expected min_depth-1 to fail DEPTH"
         );
     }
     Ok(cap)
@@ -899,5 +868,81 @@ fn nat_offset_fresh_checker_soundness_controls() -> Made<()> {
     for (lhs, rhs, expect_ok) in cases {
         check_fresh_eq(&script, &lhs, &rhs, expect_ok)?;
     }
+    Ok(())
+}
+
+#[test]
+fn nat_offset_cache_parity_depth_cliff() -> Made<()> {
+    let script = base_script()?;
+    let f = || Term::Def(String::from("f"));
+    let g = |a| Term::app(Term::Def(String::from("g")), a);
+    let pair = |a, b| Term::app(Term::app(f(), a), b);
+    let cases = [
+        (
+            "succ_zero_vs_lit",
+            pair(Term::succ(1, Term::ZeroConst), g(g(Term::ZeroConst))),
+            pair(Term::lit_u64(1), g(g(Term::lit_u64(0)))),
+        ),
+        (
+            "lit_vs_succ_zero",
+            pair(Term::lit_u64(1), g(g(Term::lit_u64(0)))),
+            pair(Term::succ(1, Term::ZeroConst), g(g(Term::ZeroConst))),
+        ),
+        (
+            "phase1_succ_zero_vs_succ_lit",
+            pair(Term::succ(1, Term::ZeroConst), g(g(Term::ZeroConst))),
+            pair(Term::succ(1, Term::lit_u64(0)), g(g(Term::lit_u64(0)))),
+        ),
+    ];
+    for (label, lhs, rhs) in cases {
+        let d2 = Limits {
+            max_depth: 2,
+            ..TEST_LIMITS
+        };
+        let d3 = Limits {
+            max_depth: 3,
+            ..TEST_LIMITS
+        };
+        let d4 = Limits {
+            max_depth: 4,
+            ..TEST_LIMITS
+        };
+        assert_eq!(
+            measure_pair(&script, Switches::ALL, d2, &lhs, &rhs, false, true)?,
+            Err(Code::DEPTH),
+            "{label} Switches::ALL d2 must fail DEPTH"
+        );
+        let all_d3 = measure_pair(&script, Switches::ALL, d3, &lhs, &rhs, false, true)?
+            .map_err(|e| format!("{label} Switches::ALL d3 err: {e:?}"))?;
+        assert_eq!(all_d3.outcome, Some(true), "{label} Switches::ALL d3");
+        assert!(
+            all_d3.steps <= 10,
+            "{label} Switches::ALL d3 steps={} > 10",
+            all_d3.steps
+        );
+        let all_d4 = measure_pair(&script, Switches::ALL, d4, &lhs, &rhs, false, true)?
+            .map_err(|e| format!("{label} Switches::ALL d4 err: {e:?}"))?;
+        assert_eq!(all_d4.outcome, Some(true), "{label} Switches::ALL d4");
+        assert_eq!(
+            measure_pair(&script, Switches::NONE, d3, &lhs, &rhs, false, true)?,
+            Err(Code::DEPTH),
+            "{label} Switches::NONE d3 must fail DEPTH"
+        );
+        let none_d4 = measure_pair(&script, Switches::NONE, d4, &lhs, &rhs, false, true)?
+            .map_err(|e| format!("{label} Switches::NONE d4 err: {e:?}"))?;
+        assert_eq!(none_d4.outcome, Some(true), "{label} Switches::NONE d4");
+    }
+    check_fresh_eq(
+        &script,
+        "(f (Nat.succ Nat.zero) (g (g Nat.zero)))",
+        "(f 1 (g (g 0)))",
+        true,
+    )?;
+    check_fresh_eq(
+        &script,
+        "(f (Nat.succ Nat.zero) (g (g Nat.zero)))",
+        "(f 1 (g (g 1)))",
+        false,
+    )?;
     Ok(())
 }

@@ -30,13 +30,10 @@ fn offset_lit(host: &mut impl Host, mut cur: Val, lit: Val, swapped: bool) -> Re
         return Ok((limit == Some(0) && host.nat_literal(cur).is_some()).then_some(false));
     }
     if limit == Some(count) {
-        if host.zero(cur) {
+        let zero = host.nat_value(Nat::ZERO)?;
+        if cur == zero {
             return Ok(Some(true));
         }
-        if host.nat_literal(cur).is_some() {
-            return Ok(Some(false));
-        }
-        let zero = host.nat_value(Nat::ZERO)?;
         return if swapped {
             host.conv(zero, cur)
         } else {
@@ -74,12 +71,6 @@ pub(super) fn run(host: &mut impl Host, mut a: Val, mut b: Val) -> Res<Option<bo
         if a == b {
             return Ok(Some(true));
         }
-    }
-    if host.zero(a) && host.zero(b) {
-        return Ok(Some(true));
-    }
-    if let (Some(x), Some(y)) = (host.nat_literal(a), host.nat_literal(b)) {
-        return Ok(stripped.then_some(x == y));
     }
     let (cur, lit, swapped) = if host.nat_literal(b).is_some() || host.zero(b) {
         (a, b, false)
