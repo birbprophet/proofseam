@@ -1,10 +1,11 @@
+mod binder_cache;
+
 use alloc::vec::Vec;
 
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
 use super::state::{Core, Mode, Side};
 use super::tally::{Event, hit};
-use super::term::Node;
 use super::value::{
     Cell, EtaEnv, Heap, Scope, Val, failed_key, pair_key as key, run_eta, run_partial_eta,
 };
@@ -88,48 +89,15 @@ impl Core<'_> {
             Cell::Lam { term: right, .. } | Cell::Pi { term: right, .. },
         ) = (self.heap.cell(a), self.heap.cell(b))
         else {
-            let domain = self.domain(a)?;
-            let expected = self.domain(b)?;
-            if !self.conv(domain, expected)? {
+            let (dom, exp) = (self.domain(a)?, self.domain(b)?);
+            if !self.conv(dom, exp)? {
                 return Ok(false);
             }
-            let local = self.open_with(&[a, b], domain)?;
-            let first = self.codomain(a, local)?;
-            let second = self.codomain(b, local)?;
+            let local = self.open_with(&[a, b], dom)?;
+            let (first, second) = (self.codomain(a, local)?, self.codomain(b, local)?);
             return self.conv(first, second);
         };
-        let start = self.heap.vars_len();
-        let (mut left, mut right) = (left, right);
-        let mut scope = self.heap.opened(a)?;
-        let mut frame = self.heap.opened(b)?;
-        let mut level = self.heap.level(a).max(self.heap.level(b));
-        while let (Node::Pi(ty, body), Node::Pi(own, inner))
-        | (Node::Lam(ty, body), Node::Lam(own, inner)) = (self.node(left), self.node(right))
-        {
-            self.tick()?;
-            let domain = self.eval(ty, &scope)?;
-            let expected = self.eval(own, &frame)?;
-            if !self.conv(domain, expected)? {
-                return Ok(false);
-            }
-            let used =
-                self.heap.terms.get(body).uses_bound() || self.heap.terms.get(inner).uses_bound();
-            let local = if used {
-                level = level.max(self.heap.level(domain));
-                let local = self.heap.local(level, domain)?;
-                level = level.checked_add(1).ok_or(Fail::Nodes)?;
-                local
-            } else {
-                Val::NONE
-            };
-            self.heap.bind_pair(&mut scope, &mut frame, local)?;
-            left = body;
-            right = inner;
-        }
-        let first = self.eval(left, &scope)?;
-        let second = self.eval(right, &frame)?;
-        self.heap.truncate_vars(start);
-        self.conv(first, second)
+        binder_cache::run(self, a, b, left, right)
     }
 
     pub(super) fn look(&self, at: Val) -> Res<Look> {
@@ -794,6 +762,30 @@ impl Core<'_> {
     }
 }
 
+impl<'a> binder_cache::Host<'a> for Core<'a> {
+    fn parts(
+        &mut self,
+    ) -> (
+        &mut Heap<'a>,
+        &super::recall::Fixed,
+        &super::table::Memo,
+        &super::table::Memo,
+        bool,
+    ) {
+        let (on, c) = (self.caches.enabled(4), &self.caches);
+        (&mut self.heap, &self.fixed, &c.rooted, &c.conv, on)
+    }
+    fn tick(&mut self) -> Res<()> {
+        Self::tick(self)
+    }
+    fn eval(&mut self, term: super::term::TermId, scope: &Scope) -> Res<Val> {
+        Self::eval(self, term, scope)
+    }
+    fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
+        Self::conv(self, a, b)
+    }
+}
+
 impl<'a> EtaEnv<'a> for Core<'a> {
     fn heap(&self) -> &Heap<'a> {
         &self.heap
@@ -830,5 +822,7 @@ impl<'a> EtaEnv<'a> for Core<'a> {
     }
 }
 
+#[cfg(test)]
+mod conv_dag_test;
 #[cfg(test)]
 mod conv_eta_test;

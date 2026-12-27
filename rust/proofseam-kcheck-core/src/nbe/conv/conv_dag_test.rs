@@ -1,0 +1,994 @@
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+use super::super::Checker;
+use super::super::fail::{Code, Fail};
+use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
+use super::super::state::{Core, Switches};
+use super::super::tables::Tables;
+use super::super::term::{Node, TermId};
+use super::super::value::{Cell, Val, pair_key};
+use crate::env::{Declaration, DeclarationHeader, ReducibilityHint, Safety};
+use crate::expr::{ExportNode, ExprId};
+use crate::level::{Level, LevelId};
+use crate::limits::Limits;
+use crate::policy::AxiomPolicy;
+
+const BIG_LIMITS: Limits = Limits {
+    max_depth: 1 << 15,
+    ..LIMITS
+};
+
+const BASE_SCRIPT: &str = "\
+(axiom A () Prop)\n\
+(axiom B () Prop)\n\
+(def D () Prop A)\n\
+(axiom T () Type)\n\
+(axiom P () (-> T Prop))\n\
+(axiom Q () (-> T Prop))\n\
+(def P2 () (-> T Prop) P)\n\
+(axiom x0 () T)\n\
+(axiom x1 () T)\n\
+(axiom a0 () A)\n\
+(def d0 () A a0)\n\
+(axiom b0 () B)\n\
+(axiom U (u) (S u))\n\
+";
+
+fn without(bit: u32) -> Switches {
+    Switches(Switches::ALL.0 & !(1_u32.wrapping_shl(bit)))
+}
+
+fn setup_with(switches: Switches, limits: Limits) -> Setup {
+    Setup {
+        switches,
+        limits,
+        v320: true,
+        resets: false,
+    }
+}
+
+fn base_script() -> Made<Script> {
+    Script::parse(BASE_SCRIPT)
+}
+
+fn open_session(script: &Script, setup: Setup) -> Made<Session> {
+    let mut session = Session::open(script, setup).map_err(|err| format!("{err:?}"))?;
+    session.run(script).map_err(|err| format!("{err:?}"))?;
+    Ok(session)
+}
+
+fn inside_ok<T>(session: &mut Session, f: impl FnOnce(&mut Core<'_>) -> Made<T>) -> Made<T> {
+    let mut out: Option<Made<T>> = None;
+    let own = &mut session.own.store;
+    session
+        .checker
+        .inside(own, |core| {
+            out = Some(f(core));
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    out.ok_or_else(|| String::from("missing inside output"))?
+}
+
+fn const_term(core: &mut Core<'_>, name: &str) -> Made<TermId> {
+    let id = core
+        .names
+        .lookup(name)
+        .ok_or_else(|| format!("missing name {name}"))?;
+    core.make(Node::Const {
+        name: id,
+        levels: 0,
+    })
+    .map_err(|err| format!("{err:?}"))
+}
+
+fn const_term_level(core: &mut Core<'_>, name: &str, lvl: LevelId) -> Made<TermId> {
+    let id = core
+        .names
+        .lookup(name)
+        .ok_or_else(|| format!("missing name {name}"))?;
+    let levels = core
+        .heap
+        .terms
+        .level_list(&[lvl])
+        .map_err(|err| format!("{err:?}"))?;
+    core.make(Node::Const { name: id, levels })
+        .map_err(|err| format!("{err:?}"))
+}
+
+fn eval_top(core: &mut Core<'_>, term: TermId) -> Made<Val> {
+    let scope = core.heap.scope(0).map_err(|err| format!("{err:?}"))?;
+    core.eval(term, &scope).map_err(|err| format!("{err:?}"))
+}
+
+fn build_pi_tower(core: &mut Core<'_>, leaf: TermId, depth: usize) -> Made<TermId> {
+    let mut cur = leaf;
+    for _ in 0..depth {
+        cur = core
+            .make(Node::Pi(cur, cur))
+            .map_err(|err| format!("{err:?}"))?;
+    }
+    Ok(cur)
+}
+
+fn build_pi_spine(
+    core: &mut Core<'_>,
+    dom: TermId,
+    leaf: TermId,
+    depth: usize,
+) -> Made<Vec<TermId>> {
+    let mut out = Vec::with_capacity(depth.saturating_add(1));
+    let mut cur = leaf;
+    out.push(cur);
+    for _ in 0..depth {
+        cur = core
+            .make(Node::Pi(dom, cur))
+            .map_err(|err| format!("{err:?}"))?;
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+fn build_lam_spine(
+    core: &mut Core<'_>,
+    dom: TermId,
+    leaf: TermId,
+    depth: usize,
+) -> Made<Vec<TermId>> {
+    let mut out = Vec::with_capacity(depth.saturating_add(1));
+    let mut cur = leaf;
+    out.push(cur);
+    for _ in 0..depth {
+        cur = core
+            .make(Node::Lam(dom, cur))
+            .map_err(|err| format!("{err:?}"))?;
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+fn run_tower_conv(
+    script: &Script,
+    switches: Switches,
+    depth: usize,
+    valid: bool,
+) -> Made<(bool, u64)> {
+    let mut session = open_session(script, setup_with(switches, BIG_LIMITS))?;
+    inside_ok(&mut session, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let rhs_leaf = const_term(core, if valid { "D" } else { "B" })?;
+        let left_t = build_pi_tower(core, a, depth)?;
+        let right_t = build_pi_tower(core, rhs_leaf, depth)?;
+        let lv = eval_top(core, left_t)?;
+        let rv = eval_top(core, right_t)?;
+        core.steps = 0;
+        let before = core.heap.vars_len();
+        let res = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+        assert_eq!(
+            core.heap.vars_len(),
+            before,
+            "vars leak tower depth={depth}"
+        );
+        Ok((res, core.steps))
+    })
+}
+
+#[test]
+fn shared_pi_tower_matches_none_and_scales_linearly() -> Made<()> {
+    let script = base_script()?;
+    for depth in [4_usize, 8, 12] {
+        let (ok_all, steps_all) = run_tower_conv(&script, Switches::ALL, depth, true)?;
+        let (ok_none, steps_none) = run_tower_conv(&script, Switches::NONE, depth, true)?;
+        let (ok_no4, _) = run_tower_conv(&script, without(4), depth, true)?;
+        let (ok_no7, _) = run_tower_conv(&script, without(7), depth, true)?;
+        assert!(ok_all);
+        assert_eq!(ok_all, ok_none, "depth={depth} none");
+        assert_eq!(ok_all, ok_no4, "depth={depth} no4");
+        assert_eq!(ok_all, ok_no7, "depth={depth} no7");
+        assert!(
+            steps_all < steps_none,
+            "expected cache speedup at depth={depth}: all={steps_all} none={steps_none}"
+        );
+    }
+    let (ok_no7_100, steps_no7_100) = run_tower_conv(&script, without(7), 100, true)?;
+    let (ok_100, steps_100) = run_tower_conv(&script, Switches::ALL, 100, true)?;
+    assert!(ok_no7_100 && ok_100);
+    assert!(
+        steps_100 < steps_no7_100,
+        "expected fixed speedup at 100: all={steps_100} no7={steps_no7_100}"
+    );
+    let (ok_400, steps_400) = run_tower_conv(&script, Switches::ALL, 400, true)?;
+    let (ok_800, steps_800) = run_tower_conv(&script, Switches::ALL, 800, true)?;
+    let (ok_wide, steps_wide) = run_tower_conv(&script, Switches::ALL, 1600, true)?;
+    assert!(ok_400 && ok_800 && ok_wide);
+    assert!(
+        steps_800 <= steps_400.saturating_mul(3),
+        "superlinear 400->800: {steps_400} -> {steps_800}"
+    );
+    assert!(
+        steps_wide <= steps_400.saturating_mul(6),
+        "superlinear 400->1600: {steps_400} -> {steps_wide}"
+    );
+    Ok(())
+}
+
+fn run_spine_order(
+    script: &Script,
+    switches: Switches,
+    depth: usize,
+    is_lam: bool,
+    top_down: bool,
+) -> Made<(bool, u64)> {
+    let mut session = open_session(script, setup_with(switches, BIG_LIMITS))?;
+    inside_ok(&mut session, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let d = const_term(core, "D")?;
+        let (left_terms, right_terms) = if is_lam {
+            let l0 = const_term(core, "a0")?;
+            let r0 = const_term(core, "d0")?;
+            (
+                build_lam_spine(core, a, l0, depth)?,
+                build_lam_spine(core, d, r0, depth)?,
+            )
+        } else {
+            (
+                build_pi_spine(core, a, a, depth)?,
+                build_pi_spine(core, d, d, depth)?,
+            )
+        };
+        let mut left_vals = Vec::with_capacity(left_terms.len());
+        let mut right_vals = Vec::with_capacity(right_terms.len());
+        for &lt in &left_terms {
+            left_vals.push(eval_top(core, lt)?);
+        }
+        for &rt in &right_terms {
+            right_vals.push(eval_top(core, rt)?);
+        }
+        core.steps = 0;
+        let before = core.heap.vars_len();
+        let mut all_ok = true;
+        if top_down {
+            for k in (1..=depth).rev() {
+                let (Some(&lv), Some(&rv)) = (left_vals.get(k), right_vals.get(k)) else {
+                    return Err(String::from("missing val"));
+                };
+                all_ok &= core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+                assert_eq!(core.heap.vars_len(), before);
+            }
+        } else {
+            for k in 1..=depth {
+                let (Some(&lv), Some(&rv)) = (left_vals.get(k), right_vals.get(k)) else {
+                    return Err(String::from("missing val"));
+                };
+                all_ok &= core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+                assert_eq!(core.heap.vars_len(), before);
+            }
+        }
+        Ok((all_ok, core.steps))
+    })
+}
+
+#[test]
+fn shared_pi_and_lam_spine_match_none_and_scale_linearly() -> Made<()> {
+    let script = base_script()?;
+    for is_lam in [false, true] {
+        for top_down in [false, true] {
+            let (ok_all, steps_all) =
+                run_spine_order(&script, Switches::ALL, 200, is_lam, top_down)?;
+            let (ok_none, steps_none) =
+                run_spine_order(&script, Switches::NONE, 200, is_lam, top_down)?;
+            assert!(ok_all);
+            assert_eq!(ok_all, ok_none, "lam={is_lam} td={top_down}");
+            if !top_down {
+                assert!(
+                    steps_all < steps_none,
+                    "lam={is_lam} bu: all={steps_all} none={steps_none}"
+                );
+                let (ok_500, steps_500) =
+                    run_spine_order(&script, Switches::ALL, 500, is_lam, false)?;
+                let (ok_2000, steps_2000) =
+                    run_spine_order(&script, Switches::ALL, 2000, is_lam, false)?;
+                assert!(ok_500 && ok_2000);
+                assert!(
+                    steps_2000 <= steps_500.saturating_mul(8),
+                    "superlinear lam={is_lam} bu: 500={steps_500} 2000={steps_2000}"
+                );
+            }
+        }
+    }
+
+    let mut session = open_session(&script, setup_with(Switches::ALL, BIG_LIMITS))?;
+    let steps_small = inside_ok(&mut session, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let d = const_term(core, "D")?;
+        let tail = build_pi_spine(core, a, a, 100)?;
+        let &last = tail.last().ok_or("empty")?;
+        let lt = core
+            .make(Node::Pi(a, last))
+            .map_err(|err| format!("{err:?}"))?;
+        let rt = core
+            .make(Node::Pi(d, last))
+            .map_err(|err| format!("{err:?}"))?;
+        let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+        core.steps = 0;
+        assert!(core.conv(lv, rv).map_err(|err| format!("{err:?}"))?);
+        Ok(core.steps)
+    })?;
+    let mut big_sess = open_session(&script, setup_with(Switches::ALL, BIG_LIMITS))?;
+    let steps_big = inside_ok(&mut big_sess, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let d = const_term(core, "D")?;
+        let tail = build_pi_spine(core, a, a, 8000)?;
+        let &last = tail.last().ok_or("empty")?;
+        let lt = core
+            .make(Node::Pi(a, last))
+            .map_err(|err| format!("{err:?}"))?;
+        let rt = core
+            .make(Node::Pi(d, last))
+            .map_err(|err| format!("{err:?}"))?;
+        let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+        core.steps = 0;
+        assert!(core.conv(lv, rv).map_err(|err| format!("{err:?}"))?);
+        Ok(core.steps)
+    })?;
+    assert_eq!(steps_small, steps_big, "shared tail should be O(1)");
+    Ok(())
+}
+
+fn build_nested_dep_pair(
+    core: &mut Core<'_>,
+    depth: usize,
+    mismatch_at: Option<usize>,
+    is_lam: bool,
+) -> Made<(Val, Val)> {
+    let t = const_term(core, "T")?;
+    let a = const_term(core, "A")?;
+    let b = const_term(core, "B")?;
+    let p = const_term(core, "P")?;
+    let p2 = const_term(core, "P2")?;
+    let a0 = const_term(core, "a0")?;
+    let d0 = const_term(core, "d0")?;
+    let mut left = if is_lam { a0 } else { a };
+    let mut right = if is_lam { d0 } else { a };
+    for idx in (0..depth).rev() {
+        let (ld, rd) = if idx == 0 {
+            (t, if mismatch_at == Some(0) { a } else { t })
+        } else {
+            let shift = u32::try_from(idx.saturating_sub(1)).map_err(|_| "shift")?;
+            let bv = core
+                .make(Node::BVar(shift))
+                .map_err(|err| format!("{err:?}"))?;
+            let ld = core
+                .make(Node::App(p, bv))
+                .map_err(|err| format!("{err:?}"))?;
+            let rd = if mismatch_at == Some(idx) {
+                b
+            } else {
+                core.make(Node::App(p2, bv))
+                    .map_err(|err| format!("{err:?}"))?
+            };
+            (ld, rd)
+        };
+        left = core
+            .make(if is_lam {
+                Node::Lam(ld, left)
+            } else {
+                Node::Pi(ld, left)
+            })
+            .map_err(|err| format!("{err:?}"))?;
+        right = core
+            .make(if is_lam {
+                Node::Lam(rd, right)
+            } else {
+                Node::Pi(rd, right)
+            })
+            .map_err(|err| format!("{err:?}"))?;
+    }
+    Ok((eval_top(core, left)?, eval_top(core, right)?))
+}
+
+#[test]
+fn domain_mismatch_and_errors_restore_vars_len() -> Made<()> {
+    let script = base_script()?;
+    for is_lam in [false, true] {
+        for depth in [1_usize, 5, 32, 64] {
+            for mismatch in [
+                None,
+                Some(0),
+                Some(1.min(depth.saturating_sub(1))),
+                Some(depth >> 1),
+                Some(depth.saturating_sub(1)),
+            ] {
+                let mut session = open_session(&script, setup_with(Switches::ALL, BIG_LIMITS))?;
+                inside_ok(&mut session, |core| {
+                    core.reset();
+                    let (lv, rv) = build_nested_dep_pair(core, depth, mismatch, is_lam)?;
+                    let before = core.heap.vars_len();
+                    let res = core.binders(lv, rv).map_err(|err| format!("{err:?}"))?;
+                    let after = core.heap.vars_len();
+                    assert_eq!(
+                        after, before,
+                        "vars leaked lam={is_lam} depth={depth} mismatch={mismatch:?}"
+                    );
+                    assert_eq!(
+                        res,
+                        mismatch.is_none(),
+                        "lam={is_lam} depth={depth} mismatch={mismatch:?}"
+                    );
+                    Ok(())
+                })?;
+            }
+        }
+    }
+
+    for max_steps in [1_u64, 2, 3, 5, 10, 20, 40, 80, 160, 320] {
+        let mut session = open_session(&script, setup_with(Switches::ALL, BIG_LIMITS))?;
+        inside_ok(&mut session, |core| {
+            core.reset();
+            let (lv, rv) = build_nested_dep_pair(core, 40, Some(30), false)?;
+            core.limits.max_steps = max_steps;
+            core.ceiling = max_steps;
+            core.steps = 0;
+            let before = core.heap.vars_len();
+            let res = core.binders(lv, rv);
+            assert_eq!(core.heap.vars_len(), before, "max_steps={max_steps}");
+            assert!(
+                matches!(res, Ok(false) | Err(Code::STEPS)),
+                "max_steps={max_steps}: {res:?}"
+            );
+            Ok(())
+        })?;
+    }
+
+    let base_nodes = {
+        let mut session = open_session(&script, setup_with(Switches::ALL, BIG_LIMITS))?;
+        inside_ok(&mut session, |core| {
+            core.reset();
+            let _ = build_nested_dep_pair(core, 40, Some(35), false)?;
+            Ok(core.heap.size())
+        })?
+    };
+    for delta in [1_usize, 4, 16, 40, 80, 160] {
+        let max_nodes =
+            u32::try_from(base_nodes.saturating_add(delta)).unwrap_or(BIG_LIMITS.max_nodes);
+        let limits = Limits {
+            max_nodes,
+            ..BIG_LIMITS
+        };
+        let mut session = open_session(&script, setup_with(Switches::ALL, limits))?;
+        inside_ok(&mut session, |core| {
+            core.reset();
+            let Ok((lv, rv)) = build_nested_dep_pair(core, 40, Some(35), false) else {
+                return Ok(());
+            };
+            let before = core.heap.vars_len();
+            let res = core.binders(lv, rv);
+            assert_eq!(core.heap.vars_len(), before, "nodes delta={delta}");
+            assert!(
+                res == Ok(false) || res == Err(Code::from(Fail::Nodes)),
+                "nodes delta={delta}: {res:?}"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+fn check_pair_fresh(script: &Script, switches: Switches, depth: usize, neg: bool) -> Made<bool> {
+    let mut session = open_session(script, setup_with(switches, BIG_LIMITS))?;
+    inside_ok(&mut session, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let d = const_term(core, if neg { "B" } else { "D" })?;
+        let l = build_pi_tower(core, a, depth)?;
+        let r = build_pi_tower(core, d, depth)?;
+        let (lv, rv) = (eval_top(core, l)?, eval_top(core, r)?);
+        let before = core.heap.vars_len();
+        let res = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+        assert_eq!(core.heap.vars_len(), before);
+        Ok(res)
+    })
+}
+
+fn open_shadowing_script(far: bool, mismatch: bool) -> Made<Script> {
+    let depth = if far { 34_usize } else { 2_usize };
+    let mut text = String::from(BASE_SCRIPT);
+    let mut ty_l = String::new();
+    let mut ty_r = String::new();
+    let mut closes = String::new();
+    for idx in 0..depth {
+        let _ = write!(ty_l, "(! (v{idx} T) ");
+        let _ = write!(ty_r, "(! (v{idx} T) ");
+        closes.push(')');
+    }
+    let lhs_app = "(P v0)";
+    let rhs_app = if mismatch { "(Q v0)" } else { "(P2 v0)" };
+    let _ = write!(ty_l, "(! (w {lhs_app}) {lhs_app}){closes}");
+    let _ = write!(ty_r, "(! (w {rhs_app}) {rhs_app}){closes}");
+    let _ = writeln!(text, "(axiom shL () {ty_l})");
+    let _ = writeln!(text, "(axiom shR () {ty_r})");
+    Script::parse(&text)
+}
+
+fn check_nonzero_root_controls() -> Made<()> {
+    let poly = Script::parse(
+        "(axiom U (u) (S u))\n\
+         (axiom A () Prop)\n\
+         (def P (u) (S u) (-> A (-> A (@ U u))))\n\
+         (axiom f1 () (@ P 1))\n\
+         (axiom f2 () (@ P 2))\n",
+    )?;
+    for (mismatch, expect) in [(true, false), (false, true)] {
+        let mut session = open_session(&poly, setup_with(Switches::ALL, BIG_LIMITS))?;
+        let got = inside_ok(&mut session, |core| {
+            core.reset();
+            let p_id = core.names.lookup("P").ok_or("P")?;
+            let zero = core.levels.zero();
+            let one = core.levels.succ(zero).ok_or("one")?;
+            let two = core.levels.succ(one).ok_or("two")?;
+            let l_list = core
+                .heap
+                .terms
+                .level_list(&[one])
+                .map_err(|err| format!("{err:?}"))?;
+            let r_list = core
+                .heap
+                .terms
+                .level_list(&[if mismatch { two } else { one }])
+                .map_err(|err| format!("{err:?}"))?;
+            let r1 = core
+                .const_root(p_id, l_list)
+                .map_err(|err| format!("{err:?}"))?;
+            let r2 = core
+                .const_root(p_id, r_list)
+                .map_err(|err| format!("{err:?}"))?;
+            assert_ne!(r1, 0);
+            assert_ne!(r2, 0);
+            assert_eq!(r1 != r2, mismatch);
+            let p_params = core.constant(p_id).map_or(0, |c| c.params);
+            let u_name = *core
+                .library
+                .params(p_params)
+                .map_err(|err| format!("{err:?}"))?
+                .first()
+                .ok_or("missing param")?;
+            let u_lvl = core.levels.param(u_name).ok_or("missing level param")?;
+            let u_term = const_term_level(core, "U", u_lvl)?;
+            let a = const_term(core, "A")?;
+            let tail = build_pi_spine(core, a, u_term, 16)?;
+            let &body = tail.last().ok_or("tail")?;
+            let s1 = core.heap.scope(r1).map_err(|err| format!("{err:?}"))?;
+            let s2 = core.heap.scope(r2).map_err(|err| format!("{err:?}"))?;
+            let lv = core.eval(body, &s1).map_err(|err| format!("{err:?}"))?;
+            let rv = core.eval(body, &s2).map_err(|err| format!("{err:?}"))?;
+            let before = core.heap.vars_len();
+            let res = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+            assert_eq!(core.heap.vars_len(), before);
+            Ok(res)
+        })?;
+        assert_eq!(got, expect, "nonzero root mismatch={mismatch}");
+    }
+    Ok(())
+}
+
+fn check_universe_and_kind_controls(script: &Script) -> Made<()> {
+    for (mismatch, expect) in [(true, false), (false, true)] {
+        let mut session = open_session(script, setup_with(Switches::ALL, BIG_LIMITS))?;
+        let got = inside_ok(&mut session, |core| {
+            core.reset();
+            let zero = core.levels.zero();
+            let one = core.levels.succ(zero).ok_or("succ")?;
+            let u0 = const_term_level(core, "U", zero)?;
+            let u1 = const_term_level(core, "U", one)?;
+            let a = const_term(core, "A")?;
+            let l = build_pi_spine(core, a, u0, 40)?;
+            let r = build_pi_spine(core, a, if mismatch { u1 } else { u0 }, 40)?;
+            let (&lt, &rt) = l.last().zip(r.last()).ok_or("empty")?;
+            let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+            let before = core.heap.vars_len();
+            let res = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+            assert_eq!(core.heap.vars_len(), before);
+            Ok(res)
+        })?;
+        assert_eq!(got, expect, "universe root mismatch={mismatch}");
+    }
+    check_nonzero_root_controls()?;
+    for (mismatch, expect) in [(true, false), (false, true)] {
+        let mut session = open_session(script, setup_with(Switches::ALL, BIG_LIMITS))?;
+        let got = inside_ok(&mut session, |core| {
+            core.reset();
+            let a = const_term(core, "A")?;
+            let d = const_term(core, "D")?;
+            let a0 = const_term(core, "a0")?;
+            let pi_leaf = core
+                .make(Node::Pi(a, a))
+                .map_err(|err| format!("{err:?}"))?;
+            let lam_leaf = core
+                .make(Node::Lam(a, a0))
+                .map_err(|err| format!("{err:?}"))?;
+            let lt = core
+                .make(Node::Pi(a, pi_leaf))
+                .map_err(|err| format!("{err:?}"))?;
+            let rt = core
+                .make(Node::Pi(d, if mismatch { lam_leaf } else { pi_leaf }))
+                .map_err(|err| format!("{err:?}"))?;
+            let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+            core.conv(lv, rv).map_err(|err| format!("{err:?}"))
+        })?;
+        assert_eq!(got, expect, "pi vs lam mismatch={mismatch}");
+    }
+    Ok(())
+}
+
+#[test]
+fn adversarial_negative_controls_in_fresh_checkers() -> Made<()> {
+    let script = base_script()?;
+    for (switches, depth) in [
+        (Switches::ALL, 120_usize),
+        (Switches::NONE, 12),
+        (without(4), 12),
+        (without(7), 120),
+    ] {
+        assert!(!check_pair_fresh(&script, switches, depth, true)?);
+        assert!(check_pair_fresh(&script, switches, depth, false)?);
+    }
+    check_universe_and_kind_controls(&script)?;
+
+    for far in [false, true] {
+        for (mismatch, expect) in [(true, false), (false, true)] {
+            let sh = open_shadowing_script(far, mismatch)?;
+            let mut session = open_session(&sh, setup_with(Switches::ALL, BIG_LIMITS))?;
+            let got = inside_ok(&mut session, |core| {
+                core.reset();
+                let l_id = core.names.lookup("shL").ok_or("shL")?;
+                let r_id = core.names.lookup("shR").ok_or("shR")?;
+                let lv = core
+                    .heap
+                    .make(Cell::Const {
+                        name: l_id,
+                        levels: 0,
+                    })
+                    .map_err(|err| format!("{err:?}"))?;
+                let rv = core
+                    .heap
+                    .make(Cell::Const {
+                        name: r_id,
+                        levels: 0,
+                    })
+                    .map_err(|err| format!("{err:?}"))?;
+                let lt = core.infer(lv).map_err(|err| format!("{err:?}"))?;
+                let rt = core.infer(rv).map_err(|err| format!("{err:?}"))?;
+                let before = core.heap.vars_len();
+                let res = core.conv(lt, rt).map_err(|err| format!("{err:?}"))?;
+                assert_eq!(core.heap.vars_len(), before);
+                Ok(res)
+            })?;
+            assert_eq!(got, expect, "shadowing far={far} mismatch={mismatch}");
+        }
+    }
+
+    let mut session = open_session(&script, setup_with(Switches::ALL, BIG_LIMITS))?;
+    inside_ok(&mut session, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let d = const_term(core, "D")?;
+        let b = const_term(core, "B")?;
+        let l_t = build_pi_spine(core, a, a, 80)?;
+        let r_bad = build_pi_spine(core, d, b, 80)?;
+        let r_ok = build_pi_spine(core, d, d, 80)?;
+        let mut l_vals = Vec::new();
+        let mut bad_vals = Vec::new();
+        let mut ok_vals = Vec::new();
+        for &t in &l_t {
+            l_vals.push(eval_top(core, t)?);
+        }
+        for &t in &r_bad {
+            bad_vals.push(eval_top(core, t)?);
+        }
+        for &t in &r_ok {
+            ok_vals.push(eval_top(core, t)?);
+        }
+        let (&lv, &bv, &ov) = (
+            l_vals.last().ok_or("l")?,
+            bad_vals.last().ok_or("b")?,
+            ok_vals.last().ok_or("o")?,
+        );
+        assert!(!core.conv(lv, bv).map_err(|err| format!("{err:?}"))?);
+        assert!(core.conv(lv, ov).map_err(|err| format!("{err:?}"))?);
+        for k in 1..l_vals.len() {
+            let (Some(&li), Some(&bi), Some(&oi)) =
+                (l_vals.get(k), bad_vals.get(k), ok_vals.get(k))
+            else {
+                return Err(String::from("missing val"));
+            };
+            assert!(
+                !core.conv(li, bi).map_err(|err| format!("{err:?}"))?,
+                "expected reject at k={k}"
+            );
+            assert!(
+                core.conv(li, oi).map_err(|err| format!("{err:?}"))?,
+                "expected accept at k={k}"
+            );
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn check_tight_tower_budgets(script: &Script) -> Made<()> {
+    let (min_steps, base_nodes) = {
+        let mut s = open_session(script, setup_with(Switches::ALL, BIG_LIMITS))?;
+        inside_ok(&mut s, |core| {
+            core.reset();
+            let a = const_term(core, "A")?;
+            let d = const_term(core, "D")?;
+            let lt = build_pi_tower(core, a, 80)?;
+            let rt = build_pi_tower(core, d, 80)?;
+            let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+            let nodes = core.heap.size();
+            core.steps = 0;
+            assert!(core.conv(lv, rv).map_err(|err| format!("{err:?}"))?);
+            Ok((core.steps, nodes))
+        })?
+    };
+    let mut s_exact = open_session(script, setup_with(Switches::ALL, BIG_LIMITS))?;
+    inside_ok(&mut s_exact, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let d = const_term(core, "D")?;
+        let lt = build_pi_tower(core, a, 80)?;
+        let rt = build_pi_tower(core, d, 80)?;
+        let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+        core.limits.max_steps = min_steps;
+        core.ceiling = min_steps;
+        core.steps = 0;
+        let before = core.heap.vars_len();
+        assert!(core.conv(lv, rv).map_err(|err| format!("{err:?}"))?);
+        assert_eq!(core.heap.vars_len(), before);
+        Ok(())
+    })?;
+    let mut s_under = open_session(script, setup_with(Switches::ALL, BIG_LIMITS))?;
+    inside_ok(&mut s_under, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let d = const_term(core, "D")?;
+        let lt = build_pi_tower(core, a, 80)?;
+        let rt = build_pi_tower(core, d, 80)?;
+        let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+        core.limits.max_steps = min_steps.saturating_sub(1);
+        core.ceiling = core.limits.max_steps;
+        core.steps = 0;
+        let before = core.heap.vars_len();
+        assert_eq!(core.conv(lv, rv), Err(Code::STEPS));
+        assert_eq!(core.heap.vars_len(), before);
+        Ok(())
+    })?;
+    let tight_limits = Limits {
+        max_nodes: u32::try_from(base_nodes.saturating_add(16)).unwrap_or(BIG_LIMITS.max_nodes),
+        ..BIG_LIMITS
+    };
+    let mut s_nodes = open_session(script, setup_with(Switches::ALL, tight_limits))?;
+    inside_ok(&mut s_nodes, |core| {
+        core.reset();
+        let a = const_term(core, "A")?;
+        let d = const_term(core, "D")?;
+        let lt = build_pi_tower(core, a, 80)?;
+        let rt = build_pi_tower(core, d, 80)?;
+        let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+        let before = core.heap.vars_len();
+        let res = core.conv(lv, rv);
+        assert_eq!(core.heap.vars_len(), before);
+        assert_eq!(res, Ok(true));
+        Ok(())
+    })
+}
+
+fn admit_seven_decl_batch(max_steps: u64, switches: Switches) -> Result<(), String> {
+    let limits = Limits {
+        max_steps,
+        ..BIG_LIMITS
+    };
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let empty_lv = tables.intern_levels(&[]).ok_or("lv")?;
+    let n_a = tables.intern_name("A").ok_or("A")?;
+    let n_d = tables.intern_name("D").ok_or("D")?;
+    let n_e = tables.intern_name("E").ok_or("E")?;
+    let n_f = tables.intern_name("F").ok_or("F")?;
+    let n_x = tables.intern_name("x").ok_or("x")?;
+    let mut push = |node| tables.push_export(node).ok_or("push");
+    let prop = push(ExportNode::Sort(zero))?;
+    let e_a = push(ExportNode::Const(n_a, empty_lv))?;
+    let e_d = push(ExportNode::Const(n_d, empty_lv))?;
+    let e_e = push(ExportNode::Const(n_e, empty_lv))?;
+    let e_f = push(ExportNode::Const(n_f, empty_lv))?;
+    let e_x = push(ExportNode::Const(n_x, empty_lv))?;
+    let e_aa = push(ExportNode::Forall(e_a, e_a))?;
+    let inner_a = push(ExportNode::Forall(e_aa, e_a))?;
+    let ty_x = push(ExportNode::Forall(e_a, inner_a))?;
+    let ty_y = push(ExportNode::Forall(e_d, inner_a))?;
+    let inner_f = push(ExportNode::Forall(e_aa, e_f))?;
+    let ty_z = push(ExportNode::Forall(e_a, inner_f))?;
+    let expr = |tables: &Tables, id| tables.resolve_export(id).unwrap_or(ExprId(0));
+    let header = |name: &str, ty| DeclarationHeader {
+        name: String::from(name),
+        level_params: Vec::new(),
+        ty,
+    };
+    let abbrev = |name: &str, ty, value| Declaration::Definition {
+        header: header(name, ty),
+        value,
+        hints: ReducibilityHint::Abbrev,
+        safety: Safety::Safe,
+        all: alloc::vec![String::from(name)],
+    };
+    let decls = [
+        Declaration::Axiom {
+            header: header("A", expr(&tables, prop)),
+            is_unsafe: false,
+        },
+        abbrev("D", expr(&tables, prop), expr(&tables, e_a)),
+        abbrev("E", expr(&tables, prop), expr(&tables, e_d)),
+        abbrev("F", expr(&tables, prop), expr(&tables, e_e)),
+        Declaration::Axiom {
+            header: header("x", expr(&tables, ty_x)),
+            is_unsafe: false,
+        },
+        abbrev("y", expr(&tables, ty_y), expr(&tables, e_x)),
+        abbrev("z", expr(&tables, ty_z), expr(&tables, e_x)),
+    ];
+    let policy = AxiomPolicy::custom(["A", "x"]);
+    let mut checker =
+        Checker::new(&mut tables, policy, limits, switches, true).map_err(|e| format!("{e:?}"))?;
+    checker
+        .admit(&mut tables, &decls)
+        .map_err(|e| format!("{e:?}"))
+}
+
+#[test]
+fn astra_seven_decl_batch_accepts_at_max_steps_18() -> Made<()> {
+    admit_seven_decl_batch(18, Switches::ALL)?;
+    assert!(admit_seven_decl_batch(17, Switches::ALL).is_err());
+    Ok(())
+}
+
+#[test]
+fn switches_none_never_shortcuts_identical_inner_pi() -> Made<()> {
+    let script = base_script()?;
+    let run = |switches: Switches, depth: usize| -> Made<(bool, u64)> {
+        let mut session = open_session(&script, setup_with(switches, BIG_LIMITS))?;
+        inside_ok(&mut session, |core| {
+            core.reset();
+            let a = const_term(core, "A")?;
+            let d = const_term(core, "D")?;
+            let tail = build_pi_spine(core, a, a, depth)?;
+            let &inner = tail.last().ok_or("tail")?;
+            let lt = core
+                .make(Node::Pi(a, inner))
+                .map_err(|err| format!("{err:?}"))?;
+            let rt = core
+                .make(Node::Pi(d, inner))
+                .map_err(|err| format!("{err:?}"))?;
+            let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+            core.steps = 0;
+            let before = core.heap.vars_len();
+            let ok = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+            assert_eq!(core.heap.vars_len(), before);
+            Ok((ok, core.steps))
+        })
+    };
+    let (tiny_all, _tiny_all_steps) = run(Switches::ALL, 1)?;
+    let (tiny_none, tiny_none_steps) = run(Switches::NONE, 1)?;
+    assert!(tiny_all && tiny_none);
+    let (deep_all, deep_all_steps) = run(Switches::ALL, 40)?;
+    let (deep_none, deep_none_steps) = run(Switches::NONE, 40)?;
+    let (deep_no4, deep_no4_steps) = run(without(4), 40)?;
+    assert!(deep_all && deep_none && deep_no4);
+    assert!(
+        deep_all_steps < deep_none_steps,
+        "all={deep_all_steps} none={deep_none_steps}"
+    );
+    assert!(
+        deep_none_steps > tiny_none_steps.saturating_add(40),
+        "none unexpectedly shortcut: deep={deep_none_steps} tiny={tiny_none_steps}"
+    );
+    assert!(
+        deep_no4_steps > deep_all_steps.saturating_add(35),
+        "no4 unexpectedly shortcut: no4={deep_no4_steps} all={deep_all_steps}"
+    );
+    let _ = (tiny_all, tiny_none);
+    Ok(())
+}
+
+#[test]
+fn caches_conv_eviction_guard_preserves_sentinels_and_random_parity() -> Made<()> {
+    let script = base_script()?;
+    let mut session = open_session(&script, setup_with(Switches::ALL, BIG_LIMITS))?;
+    inside_ok(&mut session, |core| {
+        core.reset();
+        let sentinel_count = 131_069_usize;
+        for idx in 0..sentinel_count {
+            let lo = u32::try_from(idx.saturating_add(1_000_000)).map_err(|_| "lo")?;
+            let hi = lo.saturating_add(1);
+            core.caches.conv.set(pair_key(Val(lo), Val(hi)), 1);
+        }
+        assert_eq!(core.caches.conv.held(), sentinel_count);
+        let a = const_term(core, "A")?;
+        let d = const_term(core, "D")?;
+        let l_terms = build_pi_spine(core, a, a, 2000)?;
+        let r_terms = build_pi_spine(core, d, d, 2000)?;
+        for (&lt, &rt) in l_terms.iter().zip(r_terms.iter()) {
+            let _ = eval_top(core, lt)?;
+            let _ = eval_top(core, rt)?;
+        }
+        let (&lt, &rt) = l_terms.last().zip(r_terms.last()).ok_or("empty")?;
+        let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+        let before = core.heap.vars_len();
+        assert!(core.conv(lv, rv).map_err(|err| format!("{err:?}"))?);
+        assert_eq!(core.heap.vars_len(), before);
+        assert_eq!(
+            core.caches.conv.held(),
+            sentinel_count.saturating_add(2),
+            "intermediate binder entries polluted caches.conv"
+        );
+        for idx in 0..sentinel_count {
+            let lo = u32::try_from(idx.saturating_add(1_000_000)).map_err(|_| "lo")?;
+            let hi = lo.saturating_add(1);
+            assert_eq!(
+                core.caches.conv.get(pair_key(Val(lo), Val(hi))),
+                Some(1),
+                "sentinel evicted at {idx}"
+            );
+        }
+        Ok(())
+    })?;
+
+    let mut rng = Random::new(0xC0B1_0314);
+    for case in 0..24_usize {
+        let depth = 4_usize.saturating_add(rng.below(90));
+        let is_lam = rng.below(2) == 0;
+        let mismatch = if rng.below(2) == 0 {
+            None
+        } else {
+            Some(rng.below(depth))
+        };
+        let mut results = Vec::new();
+        let mut steps_all = 0_u64;
+        let mut steps_none = 0_u64;
+        for switches in [Switches::ALL, Switches::NONE, without(4), without(7)] {
+            let mut s = open_session(&script, setup_with(switches, BIG_LIMITS))?;
+            let (res, steps) = inside_ok(&mut s, |core| {
+                core.reset();
+                let (lv, rv) = build_nested_dep_pair(core, depth, mismatch, is_lam)?;
+                core.steps = 0;
+                let before = core.heap.vars_len();
+                let ok = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+                assert_eq!(core.heap.vars_len(), before);
+                Ok((ok, core.steps))
+            })?;
+            if switches == Switches::ALL {
+                steps_all = steps;
+            }
+            if switches == Switches::NONE {
+                steps_none = steps;
+            }
+            results.push(res);
+        }
+        let expected = mismatch.is_none();
+        assert!(
+            results.iter().all(|&r| r == expected),
+            "case={case} depth={depth} lam={is_lam} mismatch={mismatch:?} got={results:?}"
+        );
+        assert!(
+            steps_all <= steps_none,
+            "case={case}: all={steps_all} > none={steps_none}"
+        );
+    }
+    check_tight_tower_budgets(&script)
+}
