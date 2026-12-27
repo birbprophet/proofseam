@@ -82,7 +82,7 @@ impl Core<'_> {
 
     fn resolve(&mut self, mut step: Step) -> Res<bool> {
         const MAX_MEMO: usize = 4096;
-        let depth = self.depth;
+        let depth = (self.depth, self.elided_depth);
         let mut seen = Vec::new();
         let result = (|| loop {
             let outcome = match step {
@@ -99,13 +99,18 @@ impl Core<'_> {
             }
             if self.speculating {
                 self.enter()?;
+            } else {
+                self.elided_depth = self.elided_depth.saturating_add(1);
             }
-            if self.caches.enabled(4) && seen.len() < MAX_MEMO {
+            if self.caches.enabled(4) && (self.speculating || seen.len() < MAX_MEMO) {
                 seen.push((a, b, self.steps));
             }
             step = self.step(a, b)?;
         })();
-        self.depth = depth;
+        (self.depth, self.elided_depth) = depth;
+        if result.is_ok() {
+            seen.truncate(MAX_MEMO);
+        }
         for (a, b, start) in seen.into_iter().rev() {
             self.finish_pair(a, b, start, result);
         }

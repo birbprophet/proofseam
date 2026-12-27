@@ -183,7 +183,7 @@ fn run<T>(
             c.conv(a, b)
         };
         assert_eq!(before, (c.heap.vars_len(), c.args.len(), c.trail.len()));
-        assert_eq!(c.depth, 0);
+        assert_eq!((c.depth, c.elided_depth), (0, 0));
         if result.is_err() {
             assert_eq!(c.caches.conv.get(key(a, b)), None);
         }
@@ -474,26 +474,38 @@ fn ordinary(c: &mut Core<'_>) -> Res<Pair> {
     ))
 }
 
+fn prefixes(c: &mut Core<'_>, pair: Pair, count: u32) -> Res<Pair> {
+    (0..count).try_fold(pair, |tail, level| prefix(c, tail, level))
+}
+
 #[test]
 fn speculative_depth_preserves_erasing_fallback() -> Res<()> {
     for switches in [Switches::ALL, Switches::NONE] {
-        for (depth, all, none) in [
-            (4, (18, 9), (25, 11)),
-            (8, (38, 21), (53, 27)),
-            (12, (58, 33), (81, 43)),
+        for (count, depth, all, none) in [
+            (0, 4, (18, 9), (25, 11)),
+            (0, 8, (38, 21), (53, 27)),
+            (0, 12, (58, 33), (81, 43)),
+            (1, 4, (14, 6), (22, 7)),
+            (4, 8, (25, 12), (41, 14)),
+            (100, 108, (237, 120), (453, 126)),
         ] {
             fresh(switches, Limits::DEFAULT, |c| {
                 let pair = build(c, 4096, Shape::Lambda)?;
-                let (left, right) = erased(c, pair)?;
+                let tail = erased(c, pair)?;
+                let (left, right) = prefixes(c, tail, count)?;
                 c.limits.max_depth = depth;
                 c.steps = 0;
-                c.limits.max_steps = 512;
-                c.ceiling = 512;
+                c.limits.max_steps = match (count, switches) {
+                    (0, _) => 512,
+                    (_, Switches::ALL) => 256,
+                    _ => 4096,
+                };
+                c.ceiling = c.limits.max_steps;
                 let before = c.heap.size();
                 assert!(c.conv(left, right)?);
                 let expected = if switches == Switches::ALL { all } else { none };
                 assert_eq!((c.steps, c.heap.size().saturating_sub(before)), expected);
-                assert_eq!(c.depth, 0);
+                assert_eq!((c.depth, c.elided_depth), (0, 0));
                 Ok(())
             })?;
         }
@@ -540,11 +552,46 @@ fn speculative_failure_marks_only_expensive_comparisons() -> Res<()> {
 }
 
 #[test]
+fn speculative_failure_markers_survive_beyond_the_success_window() -> Res<()> {
+    for count in [4095, 4096, 4097, 4100] {
+        fresh(Switches::ALL, Limits::DEFAULT, |c| {
+            let args = ordinary(c)?;
+            let tail = erased(c, args)?;
+            let root = prefixes(c, tail, count)?;
+            c.limits.max_depth = 6000;
+            c.steps = 0;
+            assert_eq!(c.attempt(12_000, |c| c.conv(root.0, root.1)), Ok(None));
+            assert_eq!((c.steps, c.depth, c.elided_depth), (12_001, 0, 0));
+            for (left, right) in [root, tail, args] {
+                assert_eq!(c.caches.conv.get(key(left, right)), None);
+                assert_eq!(c.caches.conv.get(failed_key(left, right)), Some(HEAVY));
+            }
+            let spent = c.steps;
+            c.limits.max_steps = spent.saturating_add(64);
+            c.ceiling = c.limits.max_steps;
+            assert!(c.conv(tail.0, tail.1)?);
+            assert_eq!(c.steps.saturating_sub(spent), 4);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
 fn memo_window_keeps_the_outermost_4096_continuations() -> Res<()> {
-    for n in [4096, 4097, 4098, 4100] {
+    for (n, speculative) in [4096, 4097, 4098, 4100]
+        .into_iter()
+        .flat_map(|n| [(n, false), (n, true)])
+    {
         fresh(Switches::ALL, Limits::DEFAULT, |c| {
             let (mut left, mut right) = build(c, n, Shape::Lambda)?;
-            assert_eq!(c.conv(left, right), Ok(true));
+            if speculative {
+                c.limits.max_depth = 6000;
+                assert_eq!(c.attempt(u64::MAX, |c| c.conv(left, right)), Ok(Some(true)));
+            } else {
+                assert_eq!(c.conv(left, right), Ok(true));
+            }
+            assert_eq!((c.depth, c.elided_depth), (0, 0));
             for index in 0..n {
                 let warm = index <= 4096;
                 assert_eq!(c.caches.conv.get(key(left, right)), warm.then_some(1));
@@ -585,6 +632,37 @@ fn nested_attempts_restore_logical_depth_on_every_exit() -> Res<()> {
             c.limits.max_depth = 2;
             assert!(c.conv(deep.0, deep.1)?);
             Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn outer_attempt_charges_elided_depth_once_and_restores_it() -> Res<()> {
+    for elided in [0, 1, 6, 7, 8, u32::MAX] {
+        fresh(Switches::ALL, Limits::DEFAULT, |c| {
+            c.limits.max_depth = 8;
+            c.nested(|c, _| {
+                c.elided_depth = elided;
+                let result = c.attempt(10, |c| {
+                    c.tick()?;
+                    let nested = c.attempt(5, |c| Ok(c.depth))?;
+                    Ok((c.depth, nested))
+                })?;
+                if elided <= 7 {
+                    let expected = elided.saturating_add(1);
+                    assert_eq!(result, Some((expected, Some(expected))));
+                    assert_eq!(c.steps, 1);
+                    assert_eq!(c.attempt::<()>(10, |_| Err(Code::STEPS)), Err(Code::STEPS));
+                } else {
+                    assert_eq!(result, None);
+                    assert_eq!(c.steps, 0);
+                }
+                assert_eq!((c.depth, c.elided_depth, c.speculating), (1, elided, false));
+                assert_eq!(c.ceiling, c.limits.max_steps);
+                c.elided_depth = 0;
+                Ok(())
+            })
         })?;
     }
     Ok(())
