@@ -221,6 +221,16 @@ impl Base {
 }
 
 impl Term {
+    #[cfg(test)]
+    #[must_use]
+    pub(super) const fn for_test(node: Node, mask: u32) -> Self {
+        Self {
+            node,
+            mask,
+            shape: 0,
+        }
+    }
+
     #[must_use]
     pub const fn params(&self) -> u32 {
         (self.shape & !FLAGS).wrapping_shr(SIZE_BITS)
@@ -651,7 +661,7 @@ impl<'a> Terms<'a> {
 
     #[inline]
     pub fn first_copy(&mut self, term: TermId, info: &Term) -> TermId {
-        if info.closed() {
+        if info.closed() || info.uses_far() {
             return term;
         }
         self.copies.first(self.base, term)

@@ -55,14 +55,261 @@ pub fn hash1(key: u64) -> u32 {
 
 #[must_use]
 #[inline]
+pub fn ranks(all: u32, left: u32, right: u32) -> u64 {
+    let start = all.trailing_zeros();
+    let run = all.wrapping_shr(start);
+    if run & run.wrapping_add(1) == 0 {
+        return pair(left.wrapping_shr(start), right.wrapping_shr(start));
+    }
+    let (mut left, mut right) = (left.wrapping_shr(start), right.wrapping_shr(start));
+    let mut run = run;
+    loop {
+        let gap = run.trailing_ones();
+        let above = run.wrapping_shr(gap);
+        if above == 0 {
+            return pair(left, right);
+        }
+        let width = above.trailing_zeros();
+        let low = 1_u32.wrapping_shl(gap).wrapping_sub(1);
+        run = run & low | run.wrapping_shr(width) & !low;
+        left = left & low | left.wrapping_shr(width) & !low;
+        right = right & low | right.wrapping_shr(width) & !low;
+    }
+}
+
+#[must_use]
+#[inline]
 pub fn hash2(first: u64, second: u64) -> u32 {
     let mixed = first.wrapping_mul(MULTIPLIER).rotate_left(23) ^ second;
     split(mixed.wrapping_mul(SECOND)).0
 }
 
 const MOST_KEPT: usize = 1 << 22;
+const FAR_START: usize = 1 << 8;
+const FAR_MOST_KEPT: usize = 1 << 20;
+const SLOTS_MOST_KEPT: usize = 1 << 20;
+const HASH_MULT_32: u32 = 0x9e37_79b1;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
+
+#[derive(Clone, Copy, Debug)]
+struct OutlineSlot {
+    head: u64,
+    tail: u64,
+    id: u32,
+    stamp: u32,
+}
+
+impl OutlineSlot {
+    const EMPTY: Self = Self {
+        head: 0,
+        tail: 0,
+        id: 0,
+        stamp: 0,
+    };
+}
+
+#[derive(Clone, Debug)]
+pub struct OutlineTable {
+    slots: Vec<OutlineSlot>,
+    mask: usize,
+    #[cfg(test)]
+    pub(super) stamp: u32,
+    #[cfg(not(test))]
+    stamp: u32,
+}
+
+impl Default for OutlineTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OutlineTable {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            mask: 0,
+            stamp: 1,
+        }
+    }
+
+    pub fn reset(&mut self, len: usize) {
+        let size = len.saturating_mul(2).next_power_of_two();
+        if self.slots.len() > SLOTS_MOST_KEPT && size <= SLOTS_MOST_KEPT {
+            self.slots = Vec::new();
+            self.stamp = 1;
+        }
+        if self.slots.len() < size {
+            self.slots.resize(size, OutlineSlot::EMPTY);
+        }
+        self.mask = size.wrapping_sub(1);
+        if let Some(next) = self.stamp.checked_add(1) {
+            self.stamp = next;
+        } else {
+            self.slots.fill(OutlineSlot::EMPTY);
+            self.stamp = 1;
+        }
+    }
+
+    #[inline]
+    pub fn probe(&mut self, id: u32, head: u64, tail: u64) -> Option<u32> {
+        let hash = hash2(head, tail);
+        let entry = self.slots.get_mut(index(hash) & self.mask)?;
+        if entry.stamp == self.stamp
+            && entry.id != 0
+            && entry.id != id
+            && entry.head == head
+            && entry.tail == tail
+        {
+            return Some(entry.id);
+        }
+        *entry = OutlineSlot {
+            head,
+            tail,
+            id,
+            stamp: self.stamp,
+        };
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FarSlot {
+    term: u32,
+    first: u32,
+    stamp: u32,
+}
+
+impl FarSlot {
+    const EMPTY: Self = Self {
+        term: 0,
+        first: 0,
+        stamp: 0,
+    };
+}
+
+#[inline]
+const fn hash_id(id: u32) -> u32 {
+    let mixed = id.wrapping_mul(HASH_MULT_32);
+    mixed ^ mixed.wrapping_shr(16)
+}
+
+#[derive(Clone, Debug)]
+pub struct FarMap {
+    slots: Vec<FarSlot>,
+    len: usize,
+    #[cfg(test)]
+    pub(super) stamp: u32,
+    #[cfg(not(test))]
+    stamp: u32,
+}
+
+impl Default for FarMap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FarMap {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+            stamp: 1,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn get(&self, term: u32) -> Option<u32> {
+        if self.len == 0 {
+            return None;
+        }
+        let mask = self.slots.len().wrapping_sub(1);
+        let mut at = index(hash_id(term)) & mask;
+        loop {
+            let slot = self.slots.get(at)?;
+            if slot.stamp != self.stamp {
+                return None;
+            }
+            if slot.term == term {
+                return Some(slot.first);
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    #[inline]
+    pub fn set(&mut self, term: u32, first: u32) {
+        if self.len.wrapping_mul(2) >= self.slots.len() {
+            self.grow();
+        }
+        let mask = self.slots.len().wrapping_sub(1);
+        let mut at = index(hash_id(term)) & mask;
+        while let Some(slot) = self.slots.get_mut(at) {
+            if slot.stamp != self.stamp {
+                *slot = FarSlot {
+                    term,
+                    first,
+                    stamp: self.stamp,
+                };
+                self.len = self.len.saturating_add(1);
+                return;
+            }
+            if slot.term == term {
+                slot.first = first;
+                return;
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    #[cold]
+    fn grow(&mut self) {
+        let size = self.slots.len().wrapping_mul(2).max(FAR_START);
+        let old = core::mem::replace(&mut self.slots, vec![FarSlot::EMPTY; size]);
+        let mask = size.wrapping_sub(1);
+        for slot in old {
+            if slot.stamp == self.stamp {
+                self.place(slot, mask);
+            }
+        }
+    }
+
+    #[inline]
+    fn place(&mut self, value: FarSlot, mask: usize) {
+        let mut at = index(hash_id(value.term)) & mask;
+        while let Some(slot) = self.slots.get_mut(at) {
+            if slot.stamp != self.stamp {
+                *slot = value;
+                return;
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        if self.slots.len() > FAR_MOST_KEPT {
+            self.slots = Vec::new();
+            self.len = 0;
+            self.stamp = 1;
+            return;
+        }
+        if self.len == 0 {
+            return;
+        }
+        self.len = 0;
+        if let Some(next) = self.stamp.checked_add(1) {
+            self.stamp = next;
+        } else {
+            self.slots.fill(FarSlot::EMPTY);
+            self.stamp = 1;
+        }
+    }
+}
 
 pub fn widen(list: &mut Vec<u32>, len: usize) {
     while let Some(missing) = len.checked_sub(list.len()).filter(|&missing| missing != 0) {
