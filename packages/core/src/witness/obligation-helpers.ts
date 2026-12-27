@@ -179,3 +179,82 @@ export const hasTapeArgIn = (input: {
 export const canTriggerObligation = (program: AstNode): boolean =>
   X.hasObligationTrigger(program) &&
   (X.mentions({ program, names: X.TRIGGERS }) || X.statesTape(program));
+
+const CONSOLE_LOG_METHODS = new Set([
+  "log",
+  "warn",
+  "info",
+  "debug",
+  "error",
+  "trace",
+  "dir",
+  "table",
+  "group",
+  "groupCollapsed",
+  "groupEnd",
+  "time",
+  "timeLog",
+  "timeEnd",
+  "count",
+  "countReset",
+  "clear",
+]);
+
+const GLOBAL_ROOTS = new Set(["globalThis", "window", "self"]);
+
+export const consoleLogRoot = (input: {
+  readonly call: AstNode;
+  readonly key: string;
+}): string | null => {
+  if (!CONSOLE_LOG_METHODS.has(input.key)) return null;
+  const callee = X.unwrap(input.call["callee"]);
+  if (!X.isNode(callee) || X.typeOf(callee) !== "MemberExpression") return null;
+  const obj = X.unwrap(callee["object"]);
+  if (!X.isNode(obj)) return null;
+  if (X.typeOf(obj) === "Identifier" && X.textOf(obj, "name") === "console")
+    return "console";
+  if (X.typeOf(obj) === "MemberExpression" && X.staticKey(obj) === "console") {
+    const root = X.unwrap(obj["object"]);
+    if (X.isNode(root) && X.typeOf(root) === "Identifier") {
+      const name = X.textOf(root, "name");
+      if (GLOBAL_ROOTS.has(name)) return name;
+    }
+  }
+  return null;
+};
+
+export const hasCoercionHook = (input: {
+  readonly st: State;
+  readonly val: Val;
+  readonly shaped: ReadonlySet<Val>;
+  readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
+  readonly charge: (work: number) => void;
+}): boolean => {
+  const seen = new Set<Val>();
+  const visit = (v: Val, depth: number): boolean => {
+    if (depth > 8 || seen.has(v)) return false;
+    seen.add(v);
+    input.charge(1);
+    if (v.tag === "obj") {
+      const cell = input.st.heap.get(v);
+      if (
+        cell === undefined ||
+        !cell.complete ||
+        input.shaped.has(v) ||
+        cell.fields.has("toString") ||
+        cell.fields.has("valueOf")
+      )
+        return true;
+      if (!v.isArray) return false;
+      for (const item of cell.fields.values()) {
+        if (visit(item, depth + 1)) return true;
+      }
+      return false;
+    }
+    for (const part of input.sourcesOf(v)) {
+      if (visit(part, depth + 1)) return true;
+    }
+    return false;
+  };
+  return visit(input.val, 0);
+};

@@ -4501,6 +4501,105 @@ checkTape({
     `eval("x"); Date.now();`,
     ["PROOFSEAM_NONDETERMINISM", "PROOFSEAM_UNSAFE_CODE"],
   ],
+  [
+    "effect-yield-swallowed-catch-console-log-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+const e = Effect.succeed((x: number) => {
+  try {
+    assert(x > 0);
+  } catch (err) {
+    console.log(err);
+  }
+});
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* e });
+});`,
+    [VACUOUS],
+  ],
+  [
+    "effect-yield-swallowed-catch-console-log-and-rethrow-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+const e = Effect.succeed((x: number) => {
+  try {
+    assert(x > 0);
+  } catch (err) {
+    console.log(err);
+    throw err;
+  }
+});
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* e });
+});`,
+    [],
+  ],
+  [
+    "effect-yield-finally-return-suppresses-rethrow-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+const e = Effect.succeed((x: number) => {
+  try {
+    assert(x > 0);
+  } catch (err) {
+    throw err;
+  } finally {
+    return true;
+  }
+});
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* e });
+});`,
+    [VACUOUS],
+  ],
+  [
+    "direct-finally-return-suppresses-assert-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => {
+    try {
+      assert(x > 0);
+    } finally {
+      return true;
+    }
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "coercion-valueof-assertion-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => {
+    +{
+      valueOf() {
+        assert(x > 0);
+        return 1;
+      },
+    };
+    return true;
+  },
+});`,
+    [],
+  ],
+  [
+    "shadowed-console-log-throw-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+const console = { log(_err: unknown) { throw new Error("fail"); } };
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => {
+    try {
+      assert(x > 0);
+    } catch (err) {
+      console.log(err);
+    }
+  },
+});`,
+    [],
+  ],
 ];
 
 it.effect(

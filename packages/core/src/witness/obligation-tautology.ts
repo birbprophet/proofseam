@@ -7,7 +7,9 @@ import { type parseJsSync, parseSourceSync } from "./js-parse.ts";
 import {
   applyEffectApi,
   canTriggerObligation,
+  consoleLogRoot,
   evalYieldValue,
+  hasCoercionHook,
   hasTapeArgIn,
   spreadChoiceObject,
 } from "./obligation-helpers.ts";
@@ -1087,7 +1089,18 @@ const evaluateProgram = (
     const active = A.filter(vals, (v) => !isInertValue(st, v));
     const savedLive = live;
     if (active.length > 0) unknownCall(st, active);
-    live = savedLive;
+    if (
+      !A.some(active, (val) =>
+        hasCoercionHook({
+          st,
+          val,
+          shaped,
+          sourcesOf: values.sourcesOf,
+          charge,
+        })
+      )
+    )
+      live = savedLive;
   };
   const memberKey = (st: State, env: Env, member: AstNode): string => {
     const known = X.staticKey(member);
@@ -2302,6 +2315,13 @@ const evaluateProgram = (
     within(() => runWrapper(st, call, items));
     if (target.tag === "choice" && A.some(target.options, mayObligate))
       within(() => record("unresolved", call));
+    const logRoot = consoleLogRoot({ call, key });
+    if (logRoot !== null && lookup(env.scope, logRoot) === undefined) {
+      const savedLive = live;
+      const out = callOpaque(st, target, base, vals);
+      live = savedLive;
+      return out;
+    }
     return callOpaque(st, target, base, vals);
   };
 
@@ -2815,8 +2835,10 @@ const evaluateProgram = (
       const s = cloneState(state);
       if (completes(s, outer, finalizer)) frame.exits.push({ state: s, value });
     }
-    if (!st.dead) exec(st, outer, finalizer);
-    else exec(before, outer, finalizer);
+    const finBefore = live;
+    const finState = st.dead ? before : st;
+    exec(finState, outer, finalizer);
+    if (finState.dead && live === finBefore) live = savedLive;
   };
   const execSwitch = (st: State, env: Env, n: AstNode): void => {
     evaluate(st, env, n["discriminant"]);
