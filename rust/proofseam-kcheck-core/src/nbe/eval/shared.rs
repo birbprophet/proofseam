@@ -157,7 +157,7 @@ fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: O
         false
     };
     sf.buf.truncate(base);
-    if evicted {
+    if evicted && !deep {
         recall.evictions = recall.evictions.wrapping_add(1);
     }
     result

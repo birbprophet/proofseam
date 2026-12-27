@@ -1151,7 +1151,6 @@ impl Recall {
             || !self.soft_near.noted.is_empty()
             || !self.soft_wide.noted.is_empty()
             || !self.soft_far.noted.is_empty()
-            || !self.soft_deep.noted.is_empty()
             || !self.noted.is_empty()
         {
             self.evictions = self.evictions.wrapping_add(1);

@@ -8,7 +8,7 @@ use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made};
 use super::super::state::{Core, Switches};
 use super::super::tables::Tables;
-use super::super::term::TermId;
+use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Scope, Val};
 use super::super::{Checker, Entry};
 use crate::env::{Declaration, DeclarationHeader, InductiveFlags, RecursorRule, ReducibilityHint};
@@ -2222,6 +2222,182 @@ fn mixed_range_deep_overflow_and_collisions_never_regress_legacy_far_cliffs() ->
     verify_mixed_range_isolation(&tables, &library, ty_term, hot, &colds, bind_count)
 }
 
+fn open_warm_tail(core: &mut Core<'_>) -> Res<(TermId, Val)> {
+    let zero = core.levels.zero();
+    let prop = core.make(Node::Sort(zero))?;
+    let mut tail = core.make(Node::BVar(6))?;
+    for _ in 0..5 {
+        tail = core.make(Node::Pi(prop, tail))?;
+    }
+    Ok((tail, core.eval(prop, &Scope::empty())?))
+}
+
+fn compare_warm_tail(
+    core: &mut Core<'_>,
+    tail: TermId,
+    dom: Val,
+    capture: Val,
+    right: u32,
+) -> Res<u64> {
+    let mut scope = Scope::empty();
+    for _ in 0..right {
+        core.heap.extend(&mut scope, dom)?;
+    }
+    core.heap.extend(&mut scope, capture)?;
+    let mut close = |index| {
+        let var = core.make(Node::BVar(index))?;
+        let pi = core.make(Node::Pi(var, tail))?;
+        core.eval(pi, &scope)
+    };
+    let (a, b) = (close(1)?, close(right)?);
+    assert_ne!(a, b);
+    let start = core.steps;
+    assert!(core.conv(a, b)?);
+    Ok(core.steps.saturating_sub(start))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WarmDeepTrace {
+    total_steps: u64,
+    first_a: u64,
+    first_b: u64,
+    recheck_a: u64,
+    gen_before: u64,
+    gen_after: u64,
+    deep_wiped: bool,
+}
+
+fn run_warm_deep_trace(
+    tables: &Tables,
+    library: &Library,
+    ty_term: TermId,
+    colds: &[ExportId],
+    limits: Limits,
+    count: usize,
+    pending_rollback: bool,
+) -> Res<WarmDeepTrace> {
+    let mut core = make_core(tables, library, limits, Switches::ALL);
+    let ty = core.eval(ty_term, &Scope::empty())?;
+    let scope = bind_locals(&mut core, 16_384, ty)?;
+    let (tail, dom) = open_warm_tail(&mut core)?;
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let cap_a = core.sort(zero)?;
+    let cap_b = core.sort(one)?;
+    let first_a = compare_warm_tail(&mut core, tail, dom, cap_a, 2)?;
+    let first_b = compare_warm_tail(&mut core, tail, dom, cap_b, 2)?;
+    let gen_before = core.caches.recall.evictions;
+    let mut deep_wiped = false;
+    if pending_rollback {
+        core.caches.begin_pending();
+        for &cold in colds.iter().take(count) {
+            let cold_term = tables
+                .resolve_export(cold)
+                .map(|expr| TermId(expr.0))
+                .ok_or(Fail::Invalid)?;
+            let _ = core.eval(cold_term, &scope)?;
+        }
+        assert_ne!(core.caches.recall.soft_deep.noted.len(), 0);
+        core.caches.end_pending();
+        assert_eq!(core.caches.recall.soft_deep.held_pending(), 0);
+    } else {
+        let mut prev_words = 0_usize;
+        for &cold in colds.iter().take(count) {
+            let cold_term = tables
+                .resolve_export(cold)
+                .map(|expr| TermId(expr.0))
+                .ok_or(Fail::Invalid)?;
+            let _ = core.eval(cold_term, &scope)?;
+            let cur_words = core.caches.recall.soft_deep.words.len();
+            if cur_words < prev_words {
+                deep_wiped = true;
+            }
+            prev_words = cur_words;
+        }
+    }
+    let gen_after = core.caches.recall.evictions;
+    let recheck_a = compare_warm_tail(&mut core, tail, dom, cap_a, 3)?;
+    Ok(WarmDeepTrace {
+        total_steps: core.steps,
+        first_a,
+        first_b,
+        recheck_a,
+        gen_before,
+        gen_after,
+        deep_wiped,
+    })
+}
+
+#[test]
+fn warm_binders_survive_deep_arena_wipe_and_pending_rollback() -> Made<()> {
+    let (tables, library, prop, _, _, colds) = build_mixed_range_fixture(true, 65)?;
+    let ty_term = term_of(&tables, prop)?;
+    for (count, pending_rollback, want_steps, want_wipe) in [
+        (64_usize, false, 155_u64, false),
+        (65, false, 157, true),
+        (1, true, 29, false),
+    ] {
+        let full = run_warm_deep_trace(
+            &tables,
+            &library,
+            ty_term,
+            &colds,
+            LIMITS,
+            count,
+            pending_rollback,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(
+            (full.first_a, full.first_b, full.recheck_a, full.total_steps),
+            (8, 8, 3, want_steps),
+            "count={count} pending_rollback={pending_rollback}"
+        );
+        assert_eq!(
+            full.gen_after, full.gen_before,
+            "legacy generation advanced on deep-only event: count={count} pending_rollback={pending_rollback}"
+        );
+        assert_eq!(
+            full.deep_wiped, want_wipe,
+            "count={count} pending_rollback={pending_rollback}"
+        );
+        let at_cap = run_warm_deep_trace(
+            &tables,
+            &library,
+            ty_term,
+            &colds,
+            Limits {
+                max_steps: want_steps,
+                ..LIMITS
+            },
+            count,
+            pending_rollback,
+        );
+        assert_eq!(
+            at_cap,
+            Ok(full),
+            "exact cap rejected: count={count} pending_rollback={pending_rollback}"
+        );
+        let below_cap = run_warm_deep_trace(
+            &tables,
+            &library,
+            ty_term,
+            &colds,
+            Limits {
+                max_steps: want_steps.saturating_sub(1),
+                ..LIMITS
+            },
+            count,
+            pending_rollback,
+        );
+        assert_eq!(
+            below_cap,
+            Err(Code::STEPS),
+            "cap - 1 accepted: count={count} pending_rollback={pending_rollback}"
+        );
+    }
+    Ok(())
+}
+
 fn far_key(id: u32, len: usize, twist: u32) -> Vec<u32> {
     (0..len)
         .map(|at| {
@@ -2271,33 +2447,27 @@ fn store_into(
     evicted
 }
 
-fn slot_in_window(hash: u32, home: usize, cap: usize) -> bool {
-    use super::super::recall::FAR_PROBE;
-    use super::super::table::index;
+const MODEL_FAR_START: usize = 1 << 8;
+const MODEL_FAR_PENDING: u32 = 1 << 31;
 
-    let mask = cap.wrapping_sub(1);
-    let window = cap.min(FAR_PROBE);
-    let entry_home = index(hash) & mask;
-    (0..window).any(|off| {
-        let slot = home.wrapping_add(off) & mask;
-        (slot.wrapping_sub(entry_home) & mask) < window
-    })
-}
-
-fn reaches_slot(hash: u32, slot: usize, cap: usize) -> bool {
-    use super::super::recall::FAR_PROBE;
-    use super::super::table::index;
-
-    let mask = cap.wrapping_sub(1);
-    let window = cap.min(FAR_PROBE);
-    let entry_home = index(hash) & mask;
-    (slot.wrapping_sub(entry_home) & mask) < window
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ModelSlot {
+    key_idx: usize,
+    hash: u32,
+    off: usize,
+    len: usize,
+    value: u32,
+    pending: bool,
 }
 
 struct FarModel {
     keys: Vec<(Vec<u32>, u32)>,
+    slots: Vec<Option<ModelSlot>>,
+    noted: Vec<usize>,
     kept: alloc::collections::BTreeMap<usize, u32>,
     pending: alloc::collections::BTreeMap<usize, u32>,
+    words_len: usize,
+    live_len: usize,
     words_cap: usize,
     mark: Option<usize>,
     kept_words: usize,
@@ -2305,14 +2475,21 @@ struct FarModel {
     wipes: usize,
     pending_overflows: usize,
     promotions: usize,
+    committed_evictions: usize,
+    pending_evictions: usize,
+    pending_skips: usize,
 }
 
 impl FarModel {
     const fn new(keys: Vec<(Vec<u32>, u32)>, words_cap: usize) -> Self {
         Self {
             keys,
+            slots: Vec::new(),
+            noted: Vec::new(),
             kept: alloc::collections::BTreeMap::new(),
             pending: alloc::collections::BTreeMap::new(),
+            words_len: 0,
+            live_len: 0,
             words_cap,
             mark: None,
             kept_words: 0,
@@ -2320,10 +2497,17 @@ impl FarModel {
             wipes: 0,
             pending_overflows: 0,
             promotions: 0,
+            committed_evictions: 0,
+            pending_evictions: 0,
+            pending_skips: 0,
         }
     }
 
     fn check_exact(&self, sf: &super::super::recall::SoftFar) {
+        assert_eq!(
+            self.kept.len().saturating_add(self.pending.len()),
+            self.live_len
+        );
         for (at, (key, hash)) in self.keys.iter().enumerate() {
             let got = sf.find(key, *hash);
             let want = self
@@ -2334,12 +2518,12 @@ impl FarModel {
                 .map_or(Val::NONE, Val);
             assert_eq!(got, want, "exact mismatch key={at}");
         }
-        assert_eq!(sf.len, sf.held());
-        assert_eq!(
-            sf.held(),
-            self.kept.len().saturating_add(self.pending.len())
-        );
+        assert_eq!(sf.slots.len(), self.slots.len());
+        assert_eq!(sf.words.len(), self.words_len);
+        assert_eq!(sf.len, self.live_len);
+        assert_eq!(sf.held(), self.live_len);
         assert_eq!(sf.held_pending(), self.pending.len());
+        assert_eq!(sf.noted.len(), self.noted.len());
         assert!(sf.slots.len() <= super::super::recall::FAR_CAP);
         assert!(sf.words.len() <= self.words_cap);
         assert_eq!(sf.buf.len(), 0);
@@ -2361,6 +2545,238 @@ impl FarModel {
         }
     }
 
+    fn rehash(&self, next: usize) -> Option<(Vec<Option<ModelSlot>>, usize)> {
+        use super::super::recall::FAR_PROBE;
+        use super::super::table::index;
+
+        let mut slots = vec![None; next];
+        let mask = next.wrapping_sub(1);
+        let window = next.min(FAR_PROBE);
+        let mut live = 0_usize;
+        for entry in &self.slots {
+            let Some(slot) = *entry else {
+                continue;
+            };
+            if slot.pending {
+                continue;
+            }
+            let home = index(slot.hash) & mask;
+            let at = (0..window)
+                .map(|offset| home.wrapping_add(offset) & mask)
+                .find(|&at| slots.get(at).is_some_and(Option::is_none))?;
+            *slots.get_mut(at)? = Some(slot);
+            live = live.saturating_add(1);
+        }
+        Some((slots, live))
+    }
+
+    fn grow(&mut self) -> bool {
+        use super::super::recall::FAR_CAP;
+
+        let mut next = if self.slots.is_empty() {
+            MODEL_FAR_START
+        } else {
+            self.slots.len().saturating_mul(2)
+        };
+        while next <= FAR_CAP {
+            if let Some((slots, live)) = self.rehash(next) {
+                let dropped = live < self.live_len;
+                self.slots = slots;
+                self.live_len = live;
+                self.noted.clear();
+                self.pending.clear();
+                self.grows = self.grows.saturating_add(1);
+                return dropped;
+            }
+            next = next.saturating_mul(2);
+        }
+        false
+    }
+
+    fn wipe(&mut self) {
+        self.slots.fill(None);
+        self.words_len = 0;
+        self.noted.clear();
+        self.live_len = 0;
+        self.mark = None;
+        self.kept_words = 0;
+        self.kept.clear();
+        self.pending.clear();
+        self.wipes = self.wipes.saturating_add(1);
+    }
+
+    fn predict_update(&mut self, slot_idx: usize, value: u32, pending: bool) -> bool {
+        let Some(Some(entry)) = self.slots.get_mut(slot_idx) else {
+            return false;
+        };
+        if pending && !entry.pending {
+            return false;
+        }
+        let displaced = entry.value != 0 && value != 0 && entry.value != value;
+        entry.value = value;
+        let key_idx = entry.key_idx;
+        let end = entry.off.saturating_add(entry.len);
+        if pending {
+            self.pending.insert(key_idx, value);
+        } else {
+            if entry.pending {
+                entry.pending = false;
+                self.pending.remove(&key_idx);
+                self.promotions = self.promotions.saturating_add(1);
+            }
+            self.kept.insert(key_idx, value);
+            self.kept_words = self.kept_words.max(end);
+        }
+        displaced
+    }
+
+    fn predict_insert(
+        &mut self,
+        target: usize,
+        (at, hash, key_len): (usize, u32, usize),
+        value: u32,
+        pending: bool,
+    ) -> bool {
+        if u32::try_from(self.words_len).is_err() || u32::try_from(target).is_err() {
+            return false;
+        }
+        let Some(slot) = self.slots.get_mut(target) else {
+            return false;
+        };
+        let victim = *slot;
+        let fresh = victim.is_none();
+        if pending && victim.is_some_and(|v| !v.pending) {
+            return false;
+        }
+        if let Some(evicted) = victim {
+            if evicted.pending {
+                self.pending.remove(&evicted.key_idx);
+                self.pending_evictions = self.pending_evictions.saturating_add(1);
+            } else {
+                self.kept.remove(&evicted.key_idx);
+                self.committed_evictions = self.committed_evictions.saturating_add(1);
+            }
+        }
+        if pending && self.mark.is_none() {
+            self.mark = Some(self.words_len);
+        }
+        let off = self.words_len;
+        self.words_len = self.words_len.saturating_add(key_len);
+        *slot = Some(ModelSlot {
+            key_idx: at,
+            hash,
+            off,
+            len: key_len,
+            value,
+            pending,
+        });
+        if fresh {
+            self.live_len = self.live_len.saturating_add(1);
+        }
+        if pending {
+            self.noted.push(target);
+            self.pending.insert(at, value);
+        } else {
+            self.kept_words = self.kept_words.max(self.words_len);
+            self.kept.insert(at, value);
+        }
+        !fresh
+    }
+
+    fn probe_window(
+        &self,
+        at: usize,
+        hash: u32,
+    ) -> (usize, Option<usize>, Option<usize>, Option<usize>) {
+        use super::super::recall::FAR_PROBE;
+        use super::super::table::index;
+
+        let cap = self.slots.len();
+        let mask = cap.wrapping_sub(1);
+        let home = index(hash) & mask;
+        let window = cap.min(FAR_PROBE);
+        let target_key = self.keys.get(at).map(|(key, _)| key.as_slice());
+        let mut free = None;
+        let mut spare = None;
+        for offset in 0..window {
+            let slot_idx = home.wrapping_add(offset) & mask;
+            match self.slots.get(slot_idx).copied().flatten() {
+                None => {
+                    free = free.or(Some(slot_idx));
+                }
+                Some(entry) => {
+                    if entry.pending {
+                        spare = spare.or(Some(slot_idx));
+                    }
+                    if entry.hash == hash
+                        && self.keys.get(entry.key_idx).map(|(k, _)| k.as_slice()) == target_key
+                    {
+                        return (home, free, spare, Some(slot_idx));
+                    }
+                }
+            }
+        }
+        (home, free, spare, None)
+    }
+
+    fn predict_store(&mut self, at: usize, value: u32, pending: bool, forbid_evict: bool) -> bool {
+        use super::super::recall::FAR_CAP;
+
+        if value == 0 {
+            return false;
+        }
+        let Some((key_len, hash)) = self.keys.get(at).map(|(key, hash)| (key.len(), *hash)) else {
+            return false;
+        };
+        let valid_len = u32::try_from(key_len)
+            .is_ok_and(|len| len != 0 && len & MODEL_FAR_PENDING == 0 && key_len <= self.words_cap);
+        if !valid_len {
+            return false;
+        }
+        if !pending {
+            self.mark = None;
+        }
+        let mut evicted = false;
+        if self.words_len.saturating_add(key_len) > self.words_cap {
+            if pending {
+                self.pending_overflows = self.pending_overflows.saturating_add(1);
+                return false;
+            }
+            evicted |= self.live_len != 0;
+            self.wipe();
+        }
+        if self.slots.is_empty()
+            || (self.slots.len() < FAR_CAP
+                && self.live_len.saturating_mul(4) >= self.slots.len().saturating_mul(3))
+        {
+            evicted |= self.grow();
+        }
+        if self.slots.is_empty() {
+            return evicted;
+        }
+        let (home, free, spare, matched) = self.probe_window(at, hash);
+        if let Some(slot_idx) = matched {
+            let displaced = self.predict_update(slot_idx, value, pending);
+            return evicted || displaced;
+        }
+        let target = match (free, spare, pending) {
+            (Some(slot_idx), _, _) | (None, Some(slot_idx), true) => slot_idx,
+            (None, None, true) => {
+                self.pending_skips = self.pending_skips.saturating_add(1);
+                return evicted;
+            }
+            (None, _, false) => home,
+        };
+        if forbid_evict {
+            assert!(
+                self.slots.get(target).is_some_and(Option::is_none),
+                "unexpected slot eviction while forbid_evict=true at target={target}"
+            );
+        }
+        let displaced = self.predict_insert(target, (at, hash, key_len), value, pending);
+        evicted || displaced
+    }
+
     fn apply_store(
         &mut self,
         sf: &mut super::super::recall::SoftFar,
@@ -2369,286 +2785,71 @@ impl FarModel {
         pending: bool,
         forbid_evict: bool,
     ) {
-        use super::super::recall::{FAR_CAP, FAR_PROBE};
-
         let Some((key, hash)) = self.keys.get(at).cloned() else {
             return;
         };
         let pre_kept = self.kept.clone();
-        let had_pending = !self.pending.is_empty();
-        let pre_pending_val = self.pending.get(&at).copied();
-        let prev_cap = sf.slots.len();
-        let prev_words = sf.words.len();
-        let prev_len = sf.len;
-        let will_wipe = !pending && prev_words.saturating_add(key.len()) > self.words_cap;
-        let pending_overflow = pending && prev_words.saturating_add(key.len()) > self.words_cap;
-        let will_grow = !will_wipe
-            && !pending_overflow
-            && (prev_cap == 0
-                || (prev_cap < FAR_CAP
-                    && prev_len.saturating_mul(4) >= prev_cap.saturating_mul(3)));
-
-        let evicted = store_into(sf, &key, hash, Val(value), pending);
-
-        let post_cap = sf.slots.len();
-        let grew = !will_wipe && post_cap > prev_cap;
-        if grew {
-            assert!(
-                will_grow,
-                "unexpected table growth from {prev_cap} to {post_cap}"
-            );
-            self.grows = self.grows.saturating_add(1);
-        }
-
-        if will_wipe {
-            assert_eq!(evicted, prev_len != 0);
-            self.wipes = self.wipes.saturating_add(1);
-            self.kept.clear();
-            self.pending.clear();
-            self.kept.insert(at, value);
-            self.mark = None;
-            self.kept_words = key.len();
-            assert_eq!(sf.words.len(), key.len());
-            assert_eq!(sf.find(&key, hash), Val(value));
-            self.check_exact(sf);
-            return;
-        }
-        if pending_overflow {
-            assert!(!evicted);
-            self.pending_overflows = self.pending_overflows.saturating_add(1);
-            assert_eq!(sf.words.len(), prev_words);
-            assert_eq!(sf.slots.len(), prev_cap);
-            self.check_kept_preserved(sf, &pre_kept);
-            self.check_exact(sf);
-            return;
-        }
-        let dropped_pending = grew && had_pending;
+        let expected_evicted = self.predict_store(at, value, pending, forbid_evict);
+        let got_evicted = store_into(sf, &key, hash, Val(value), pending);
+        assert_eq!(
+            got_evicted, expected_evicted,
+            "evicted mismatch at={at} pending={pending}"
+        );
         if pending {
-            let slot_evicted = self.apply_pending_post(
-                sf,
-                &pre_kept,
-                at,
-                (&key, hash, value),
-                (grew, prev_words, pre_pending_val),
-            );
-            assert_eq!(evicted, dropped_pending || slot_evicted);
-            self.check_exact(sf);
-            return;
+            self.check_kept_preserved(sf, &pre_kept);
         }
-
-        let slot_evicted = self.apply_committed_post(
-            sf,
-            &pre_kept,
-            at,
-            (&key, hash, value),
-            (grew, forbid_evict, prev_words, pre_pending_val),
-        );
-        assert_eq!(evicted, dropped_pending || slot_evicted);
-        let window = post_cap.min(FAR_PROBE);
-        assert!(window > 0);
         self.check_exact(sf);
-    }
-
-    fn apply_pending_post(
-        &mut self,
-        sf: &super::super::recall::SoftFar,
-        pre_kept: &alloc::collections::BTreeMap<usize, u32>,
-        at: usize,
-        (key, hash, value): (&[u32], u32, u32),
-        (grew, prev_words, pre_pending_val): (bool, usize, Option<u32>),
-    ) -> bool {
-        use super::super::recall::FAR_PROBE;
-        use super::super::table::index;
-
-        if grew {
-            self.pending.clear();
-        }
-        self.check_kept_preserved(sf, pre_kept);
-        assert!(
-            sf.words.len() >= prev_words && sf.words.len() <= prev_words.saturating_add(key.len())
-        );
-        if pre_kept.contains_key(&at) {
-            return false;
-        }
-        let post_cap = sf.slots.len();
-        let mask = post_cap.wrapping_sub(1);
-        let window = post_cap.min(FAR_PROBE);
-        let home = index(hash) & mask;
-        let got = sf.find(key, hash);
-        if got == Val::NONE {
-            assert!(!self.pending.contains_key(&at));
-            for off in 0..window {
-                let slot = sf.slots.get(home.wrapping_add(off) & mask);
-                assert!(
-                    slot.is_some_and(|e| (e[2] & !(1 << 31)) != 0 && (e[2] & (1 << 31)) == 0),
-                    "pending store skipped while probe window had free/pending slot"
-                );
-            }
-            return false;
-        }
-        assert_eq!(got, Val(value));
-        let evicted_pending: Vec<usize> = self
-            .pending
-            .keys()
-            .copied()
-            .filter(|&k| {
-                k != at
-                    && self
-                        .keys
-                        .get(k)
-                        .is_some_and(|(kk, kh)| sf.find(kk, *kh) == Val::NONE)
-            })
-            .collect();
-        assert!(evicted_pending.len() <= 1);
-        let displaced = !grew && pre_pending_val.is_some_and(|old| old != value);
-        let evicted_other = !evicted_pending.is_empty();
-        for k in evicted_pending {
-            let kh = self.keys.get(k).map_or(0, |&(_, h)| h);
-            assert!(slot_in_window(kh, home, post_cap));
-            self.pending.remove(&k);
-        }
-        if self.mark.is_none() && sf.words.len() > prev_words {
-            self.mark = Some(prev_words);
-        }
-        self.pending.insert(at, value);
-        displaced || evicted_other
-    }
-
-    fn apply_committed_post(
-        &mut self,
-        sf: &super::super::recall::SoftFar,
-        pre_kept: &alloc::collections::BTreeMap<usize, u32>,
-        at: usize,
-        (key, hash, value): (&[u32], u32, u32),
-        (grew, forbid_evict, prev_words, pre_pending_val): (bool, bool, usize, Option<u32>),
-    ) -> bool {
-        use super::super::recall::FAR_PROBE;
-        use super::super::table::index;
-
-        if grew {
-            self.pending.clear();
-        }
-        self.mark = None;
-        assert_eq!(sf.find(key, hash), Val(value));
-
-        let post_cap = sf.slots.len();
-        let mask = post_cap.wrapping_sub(1);
-        let window = post_cap.min(FAR_PROBE);
-        let home = index(hash) & mask;
-        let missing_kept: Vec<usize> = pre_kept
-            .keys()
-            .copied()
-            .filter(|&k| {
-                k != at
-                    && self
-                        .keys
-                        .get(k)
-                        .is_some_and(|(kk, kh)| sf.find(kk, *kh) == Val::NONE)
-            })
-            .collect();
-        let missing_pending: Vec<usize> = self
-            .pending
-            .keys()
-            .copied()
-            .filter(|&k| {
-                k != at
-                    && self
-                        .keys
-                        .get(k)
-                        .is_some_and(|(kk, kh)| sf.find(kk, *kh) == Val::NONE)
-            })
-            .collect();
-
-        let competitors = pre_kept
-            .keys()
-            .chain(self.pending.keys())
-            .filter(|&&k| {
-                self.keys
-                    .get(k)
-                    .is_some_and(|&(_, kh)| slot_in_window(kh, home, post_cap))
-            })
-            .count();
-        let is_existing = pre_kept.contains_key(&at) || self.pending.contains_key(&at);
-        let can_evict = !is_existing && competitors >= window;
-        let evicted_other = !missing_kept.is_empty() || !missing_pending.is_empty();
-        let pre_val = pre_kept
-            .get(&at)
-            .copied()
-            .or_else(|| (!grew).then_some(pre_pending_val).flatten());
-        let displaced = pre_val.is_some_and(|old| old != value);
-
-        if forbid_evict || !can_evict {
-            assert!(
-                missing_kept.is_empty(),
-                "committed entries dropped without permitted eviction: {missing_kept:?}"
-            );
-            assert!(
-                missing_pending.is_empty(),
-                "pending entries dropped without permitted eviction: {missing_pending:?}"
-            );
-        } else {
-            assert!(
-                missing_kept.len().saturating_add(missing_pending.len()) <= 1,
-                "more than one entry evicted: kept={missing_kept:?} pending={missing_pending:?}"
-            );
-            if let Some(&evicted) = missing_kept.first().or_else(|| missing_pending.first()) {
-                let eh = self.keys.get(evicted).map_or(0, |&(_, h)| h);
-                assert!(reaches_slot(eh, home, post_cap));
-                for off in 0..window {
-                    let slot = sf.slots.get(home.wrapping_add(off) & mask);
-                    assert!(
-                        slot.is_some_and(|e| (e[2] & !(1 << 31)) != 0),
-                        "evicted key despite empty slot in probe window"
-                    );
-                }
-                self.kept.remove(&evicted);
-                self.pending.remove(&evicted);
-            }
-        }
-        if self.pending.remove(&at).is_some() {
-            self.promotions = self.promotions.saturating_add(1);
-        }
-        self.kept.insert(at, value);
-        if sf.words.len() > prev_words || is_existing {
-            self.kept_words = self.kept_words.max(sf.words.len());
-        }
-        evicted_other || displaced
     }
 
     fn apply_rollback(&mut self, recall: &mut super::super::recall::Recall, deep: bool) {
         let pre_kept = self.kept.clone();
-        let pre_words = target_far(recall, deep).words.len();
         let pre_evictions = recall.evictions;
-        let had_noted = !target_far(recall, deep).noted.is_empty();
+        let had_legacy_noted = !deep && !self.noted.is_empty();
+        for slot in self.noted.drain(..) {
+            if let Some(entry) = self.slots.get_mut(slot)
+                && entry.is_some_and(|e| e.pending)
+            {
+                if let Some(evicted) = entry.take() {
+                    self.pending.remove(&evicted.key_idx);
+                }
+                self.live_len = self.live_len.saturating_sub(1);
+            }
+        }
+        assert_eq!(self.pending.len(), 0);
+        if let Some(mark) = self.mark.take()
+            && self.kept_words <= mark
+            && mark <= self.words_len
+        {
+            self.words_len = mark;
+        }
         recall.forget_noted();
         assert_eq!(
             recall.evictions,
-            pre_evictions.wrapping_add(u64::from(had_noted))
+            pre_evictions.wrapping_add(u64::from(had_legacy_noted))
         );
-        self.pending.clear();
         let sf = target_far(recall, deep);
         assert_eq!(sf.held_pending(), 0);
         assert_eq!(sf.noted.len(), 0);
         self.check_kept_preserved(sf, &pre_kept);
-        if let Some(mark) = self.mark.take()
-            && self.kept_words <= mark
-            && mark <= pre_words
-        {
-            assert_eq!(sf.words.len(), mark);
-        } else {
-            assert_eq!(sf.words.len(), pre_words);
-        }
         self.check_exact(sf);
     }
 
     fn apply_clear(&mut self, recall: &mut super::super::recall::Recall, deep: bool) {
         let pre_evictions = recall.evictions;
-        recall.clear();
-        assert_eq!(recall.evictions, pre_evictions.wrapping_add(1));
-        self.kept.clear();
-        self.pending.clear();
+        if deep {
+            self.slots.clear();
+        } else {
+            self.slots.fill(None);
+        }
+        self.words_len = 0;
+        self.noted.clear();
+        self.live_len = 0;
         self.mark = None;
         self.kept_words = 0;
+        self.kept.clear();
+        self.pending.clear();
+        recall.clear();
+        assert_eq!(recall.evictions, pre_evictions.wrapping_add(1));
         assert_eq!(recall.held(), 0);
         let sf = target_far(recall, deep);
         assert!(sf.words.capacity() <= sf.words_kept());
@@ -2813,6 +3014,60 @@ fn verify_interleaved_collision_and_overflow_model(deep: bool) {
     assert!(model.promotions > 0, "deep={deep}");
     assert!(model.wipes > 0, "deep={deep}");
     assert!(model.pending_overflows > 0, "deep={deep}");
+    assert!(model.committed_evictions > 0, "deep={deep}");
+    assert!(model.pending_evictions > 0, "deep={deep}");
+    assert!(model.pending_skips > 0, "deep={deep}");
+}
+
+fn verify_full_window_victim_prediction(deep: bool) {
+    use super::super::recall::Recall;
+
+    let mut recall = Recall::new();
+    let words_cap = target_far(&recall, deep).words_cap();
+    let keys: Vec<(Vec<u32>, u32)> = (1_u32..=10).map(|id| (far_key(id, 483, 0), 0x51)).collect();
+    let mut model = FarModel::new(keys, words_cap);
+
+    for idx in 0_usize..8 {
+        let val = u32::try_from(idx.saturating_add(1)).unwrap_or(1);
+        model.apply_store(target_far_mut(&mut recall, deep), idx, val, false, true);
+    }
+    model.apply_store(target_far_mut(&mut recall, deep), 8, 9, false, false);
+    assert_eq!(model.committed_evictions, 1);
+    assert!(!model.kept.contains_key(&0));
+    assert_eq!(model.kept.get(&1), Some(&2));
+    assert_eq!(model.kept.get(&8), Some(&9));
+
+    model.apply_store(target_far_mut(&mut recall, deep), 9, 10, true, false);
+    assert_eq!(model.pending_skips, 1);
+    assert!(!model.pending.contains_key(&9));
+    model.apply_clear(&mut recall, deep);
+
+    for (idx, pending) in [
+        (0_usize, false),
+        (1, false),
+        (2, false),
+        (3, true),
+        (4, false),
+        (5, false),
+        (6, true),
+        (7, false),
+    ] {
+        let val = u32::try_from(idx.saturating_add(20)).unwrap_or(20);
+        model.apply_store(target_far_mut(&mut recall, deep), idx, val, pending, true);
+    }
+    model.apply_store(target_far_mut(&mut recall, deep), 8, 90, true, false);
+    assert_eq!(model.pending_evictions, 1);
+    assert!(!model.pending.contains_key(&3));
+    assert_eq!(model.pending.get(&6), Some(&26));
+    assert_eq!(model.pending.get(&8), Some(&90));
+
+    model.apply_store(target_far_mut(&mut recall, deep), 9, 100, false, false);
+    assert_eq!(model.committed_evictions, 2);
+    assert!(!model.kept.contains_key(&0));
+    assert_eq!(model.kept.get(&1), Some(&21));
+    assert_eq!(model.kept.get(&9), Some(&100));
+    model.apply_rollback(&mut recall, deep);
+    model.apply_clear(&mut recall, deep);
 }
 
 fn verify_cross_table_isolation() {
@@ -2847,7 +3102,9 @@ fn verify_cross_table_isolation() {
             id % 5 == 0,
         );
     }
+    let gen_before_deep_rollback = recall.evictions;
     recall.forget_noted();
+    assert_eq!(recall.evictions, gen_before_deep_rollback);
     assert_eq!(
         (
             recall.soft_far.slots.as_slice(),
@@ -2884,7 +3141,9 @@ fn verify_cross_table_isolation() {
             id % 5 == 0,
         );
     }
+    let gen_before_far_rollback = recall.evictions;
     recall.forget_noted();
+    assert_eq!(recall.evictions, gen_before_far_rollback.wrapping_add(1));
     assert_eq!(
         (
             recall.soft_deep.slots.as_slice(),
@@ -2911,6 +3170,7 @@ fn verify_cross_table_isolation() {
 #[test]
 fn soft_far_matches_an_exact_model_across_pending_rollback_growth_and_clear() {
     for deep in [false, true] {
+        verify_full_window_victim_prediction(deep);
         verify_lossless_growth_and_rehash_retry(deep);
         verify_interleaved_collision_and_overflow_model(deep);
     }
