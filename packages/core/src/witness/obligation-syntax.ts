@@ -25,6 +25,8 @@ interface MutationIndex {
   readonly sources: ReadonlyMap<string, ReadonlyArray<Source>>;
   readonly accessors: ReadonlySet<string | null>;
   readonly held: ReadonlySet<string | null>;
+  readonly hookKeys: ReadonlySet<string | null>;
+  readonly protoAccess: boolean;
   readonly writes: ReadonlyMap<string, ReadonlyArray<Site>>;
   readonly bare: ReadonlyMap<string, ReadonlyArray<Site>>;
   readonly members: ReadonlyArray<MemberWrite>;
@@ -573,6 +575,40 @@ const bareNames = (n: unknown): ReadonlyArray<string> => {
   return A.flatMap(childrenOf(x), bareNames);
 };
 
+const isPrimitiveLiteral = (n: unknown): boolean => {
+  const x = unwrap(n);
+  if (!isNode(x)) return false;
+  const type = typeOf(x);
+  if (type === "Literal") return x["regex"] === undefined;
+  if (
+    type === "UnaryExpression" &&
+    (x["operator"] === "-" ||
+      x["operator"] === "+" ||
+      x["operator"] === "!" ||
+      x["operator"] === "~" ||
+      x["operator"] === "void")
+  )
+    return isPrimitiveLiteral(x["argument"]);
+  return false;
+};
+const PROTO_IDS = new Set([
+  "RegExp",
+  "getPrototypeOf",
+  "setPrototypeOf",
+  "__proto__",
+  "defineProperty",
+  "defineProperties",
+  "Reflect",
+]);
+const PROTO_MEMBERS = new Set([
+  "__proto__",
+  "constructor",
+  "getPrototypeOf",
+  "setPrototypeOf",
+  "defineProperty",
+  "defineProperties",
+]);
+
 const collectMutations = (program: AstNode): MutationIndex => {
   const writes = new Map<string, Array<Site>>();
   const bare = new Map<string, Array<Site>>();
@@ -580,6 +616,8 @@ const collectMutations = (program: AstNode): MutationIndex => {
   const sources = new Map<string, Array<Source>>();
   const accessors = new Set<string | null>();
   const held = new Set<string | null>();
+  const hookKeys = new Set<string | null>();
+  let protoAccess = false;
   const supply = (pattern: unknown, value: unknown, pos: number) => {
     const detached =
       typeOf(unwrap(pattern)) === "Identifier" && isDetached(value);
@@ -624,11 +662,21 @@ const collectMutations = (program: AstNode): MutationIndex => {
       const op = textOf(n, "operator");
       const copies = op === "=" || op === "||=" || op === "&&=" || op === "??=";
       supply(n["left"], copies ? n["right"] : undefined, site.pos);
+      if (!isPrimitiveLiteral(n["right"]))
+        for (const m of patternMembers(n["left"])) hookKeys.add(staticKey(m));
     }
-    if (type === "Property" || type === "PropertyDefinition")
-      held.add(staticKey(n));
+    if (type === "Property" || type === "PropertyDefinition") {
+      const key = staticKey(n);
+      held.add(key);
+      if (!isPrimitiveLiteral(n["value"])) hookKeys.add(key);
+    }
+    if (type === "MethodDefinition") hookKeys.add(staticKey(n));
     if (type === "ClassDeclaration") supply(n["id"], undefined, site.pos);
     if (n["kind"] === "get" || n["kind"] === "set") accessors.add(staticKey(n));
+    if (type === "Identifier" && PROTO_IDS.has(textOf(n, "name")))
+      protoAccess = true;
+    if (type === "MemberExpression" && PROTO_MEMBERS.has(staticKey(n) ?? ""))
+      protoAccess = true;
     if (type === "AssignmentExpression") target(n["left"]);
     else if (
       type === "UpdateExpression" ||
@@ -644,8 +692,12 @@ const collectMutations = (program: AstNode): MutationIndex => {
     } else if (type === "CallExpression" || type === "NewExpression") {
       put(bare, A.flatMap(nodesOf(n, "arguments"), bareNames), site);
       const callee = unwrap(n["callee"]);
-      if (isNode(callee) && typeOf(callee) === "MemberExpression")
+      if (isNode(callee) && typeOf(callee) === "MemberExpression") {
         put(bare, bareNames(callee["object"]), site);
+        const objName = rootName(callee["object"]);
+        const keyName = staticKey(callee);
+        if (RESHAPERS.has(`${objName}.${keyName ?? ""}`)) hookKeys.add(null);
+      }
     }
     if (isFunction(n)) {
       fnLoops.set(n, loops);
@@ -665,6 +717,8 @@ const collectMutations = (program: AstNode): MutationIndex => {
     sources,
     accessors,
     held,
+    hookKeys,
+    protoAccess,
   };
 };
 
@@ -712,13 +766,16 @@ export const indexMutations = (program: AstNode) => {
   };
   const keysOf = (sites: ReadonlyArray<MemberWrite>) =>
     new Set(A.map(sites, (w) => w.key));
-  const holders = new Set([
-    ...index.held,
-    ...A.map(index.members, (w) => w.key),
-  ]);
+  const memberKeys = keysOf(index.members);
+  const holders = new Set([...index.held, ...memberKeys]);
   const written = new WeakMap<Binding, boolean>();
   return {
     mayHold: (key: string): boolean => holders.has(key) || holders.has(null),
+    mayWriteMember: (key: string): boolean =>
+      memberKeys.has(key) || memberKeys.has(null),
+    mayHookKey: (key: string): boolean =>
+      index.hookKeys.has(key) || index.hookKeys.has(null),
+    mayAccessProto: index.protoAccess,
     hasAccessor: (key: string | null): boolean =>
       index.accessors.size > 0 &&
       (key === null || index.accessors.has(null) || index.accessors.has(key)),

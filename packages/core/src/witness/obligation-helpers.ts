@@ -231,6 +231,7 @@ export const convertAction = (input: {
   readonly vals: ReadonlyArray<Val>;
   readonly shaped: ReadonlySet<Val>;
   readonly mayCoerce: boolean;
+  readonly mayHook?: boolean | undefined;
   readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
   readonly isRoaming: (v: Val) => boolean;
   readonly charge: (work: number) => void;
@@ -245,6 +246,7 @@ export const convertAction = (input: {
       charge: input.charge,
       isRoaming: input.isRoaming,
       mayCoerce: input.mayCoerce,
+      mayHook: input.mayHook,
     });
     if (kind === "hook") return "hook";
     if (kind === "coerce-state") coerceState = true;
@@ -262,6 +264,7 @@ const coercionKind = (input: {
   readonly charge: (work: number) => void;
   readonly isRoaming?: ((v: Val) => boolean) | undefined;
   readonly mayCoerce?: boolean | undefined;
+  readonly mayHook?: boolean | undefined;
 }): "none" | "coerce-state" | "hook" => {
   const seen = new Set<Val>();
   const visit = (v: Val, depth: number): "none" | "coerce-state" | "hook" => {
@@ -304,6 +307,7 @@ const coercionKind = (input: {
       (v.tag === "opaque" || input.isRoaming?.(v) === true)
         ? "coerce-state"
         : "none";
+    if (v.tag === "opaque" && input.mayHook === true) return "hook";
     for (const part of input.sourcesOf(v)) {
       const res = visit(part, depth + 1);
       if (res === "hook") return "hook";
@@ -331,6 +335,18 @@ export const hasAnyCoercionKey = (index: {
 }): boolean =>
   index.hasAccessor(null) || A.some(COERCION_KEYS, (k) => index.mayHold(k));
 
+export const hasCallableCoercionHook = (index: {
+  readonly mayHookKey: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  index.hasAccessor(null) || A.some(COERCION_KEYS, (k) => index.mayHookKey(k));
+
+const isOwnArgumentsScope = (type: string): boolean =>
+  type === "FunctionDeclaration" ||
+  type === "FunctionExpression" ||
+  type === "ObjectMethod" ||
+  type === "ClassMethod";
+
 const usesArguments = (root: AstNode): boolean => {
   const visit = (node: unknown): boolean => {
     if (A.isArray(node)) {
@@ -338,69 +354,227 @@ const usesArguments = (root: AstNode): boolean => {
       return false;
     }
     if (!X.isNode(node)) return false;
-    if (
-      X.typeOf(node) === "Identifier" &&
-      X.textOf(node, "name") === "arguments"
-    )
+    const type = X.typeOf(node);
+    if (node !== root && isOwnArgumentsScope(type))
+      return node["computed"] === true && visit(node["key"]);
+    if (type === "Identifier" && X.textOf(node, "name") === "arguments")
       return true;
+    if (type === "MemberExpression" && node["computed"] !== true)
+      return visit(node["object"]);
+    if (
+      (type === "Property" ||
+        type === "PropertyDefinition" ||
+        type === "MethodDefinition") &&
+      node["computed"] !== true &&
+      node["shorthand"] !== true
+    )
+      return visit(node["value"]);
+    if (
+      type === "LabeledStatement" ||
+      type === "BreakStatement" ||
+      type === "ContinueStatement"
+    )
+      return type === "LabeledStatement" && visit(node["body"]);
+    if (
+      type === "ImportSpecifier" ||
+      type === "ImportDefaultSpecifier" ||
+      type === "ImportNamespaceSpecifier" ||
+      type === "ExportSpecifier"
+    )
+      return false;
     for (const child of X.childrenOf(node)) if (visit(child)) return true;
     return false;
   };
   return visit(root);
 };
 
+const blockLexicalNames = (
+  statements: ReadonlyArray<unknown>
+): ReadonlyArray<string> => {
+  const names: Array<string> = [];
+  for (const raw of statements) {
+    if (!X.isNode(raw)) continue;
+    const type = X.typeOf(raw);
+    if (type === "VariableDeclaration" && raw["kind"] !== "var") {
+      for (const d of X.nodesOf(raw, "declarations"))
+        if (X.isNode(d)) names.push(...X.patternNames(d["id"]));
+    } else if (type === "ClassDeclaration" || type === "FunctionDeclaration") {
+      names.push(...X.patternNames(raw["id"]));
+    }
+  }
+  return names;
+};
+
 const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
   const refs = new Set<string>();
-  const skip = new Set<AstNode>();
-  const visit = (node: AstNode): void => {
+  const extend = (
+    shadowed: ReadonlySet<string>,
+    names: ReadonlyArray<string>
+  ): ReadonlySet<string> => {
+    if (names.length === 0) return shadowed;
+    const next = new Set(shadowed);
+    for (const name of names) if (name !== "") next.add(name);
+    return next;
+  };
+  const visitPattern = (raw: unknown, shadowed: ReadonlySet<string>): void => {
+    if (!X.isNode(raw)) return;
+    const node = X.unwrap(raw);
+    if (!X.isNode(node)) return;
     const type = X.typeOf(node);
+    if (type === "Identifier") return;
+    if (type === "AssignmentPattern") {
+      visitPattern(node["left"], shadowed);
+      visit(node["right"], shadowed);
+      return;
+    }
+    if (type === "RestElement") {
+      visitPattern(node["argument"], shadowed);
+      return;
+    }
+    if (type === "ArrayPattern") {
+      for (const el of X.nodesOf(node, "elements")) visitPattern(el, shadowed);
+      return;
+    }
+    if (type === "ObjectPattern") {
+      for (const prop of X.nodesOf(node, "properties")) {
+        if (!X.isNode(prop)) continue;
+        if (prop["computed"] === true) visit(prop["key"], shadowed);
+        visitPattern(prop["value"] ?? prop["argument"], shadowed);
+      }
+    }
+  };
+  const visit = (
+    raw: unknown,
+    shadowed: ReadonlySet<string>,
+    shadowSelfId = true
+  ): void => {
+    if (A.isArray(raw)) {
+      for (const item of raw) visit(item, shadowed);
+      return;
+    }
+    if (!X.isNode(raw)) return;
+    const node = raw;
+    const type = X.typeOf(node);
+    if (type === "Identifier") {
+      const name = X.textOf(node, "name");
+      if (!shadowed.has(name)) refs.add(name);
+      return;
+    }
     if (type === "MemberExpression" && node["computed"] !== true) {
-      const prop = X.unwrap(node["property"]);
-      if (X.isNode(prop)) skip.add(prop);
-    } else if (
+      visit(node["object"], shadowed);
+      return;
+    }
+    if (
       (type === "Property" ||
         type === "PropertyDefinition" ||
         type === "MethodDefinition") &&
-      node["computed"] !== true
+      node["computed"] !== true &&
+      node["shorthand"] !== true
     ) {
-      const key = X.unwrap(node["key"]);
-      if (X.isNode(key)) skip.add(key);
-    } else if (
+      visit(node["value"], shadowed);
+      return;
+    }
+    if (
       type === "ImportSpecifier" ||
       type === "ImportDefaultSpecifier" ||
       type === "ImportNamespaceSpecifier"
-    ) {
-      const local = X.unwrap(node["local"]);
-      const imp = X.unwrap(node["imported"]);
-      if (X.isNode(local)) skip.add(local);
-      if (X.isNode(imp)) skip.add(imp);
-    } else if (type === "ExportSpecifier") {
-      const exported = X.unwrap(node["exported"]);
-      if (X.isNode(exported)) skip.add(exported);
-    } else if (type === "VariableDeclarator") {
-      const id = X.unwrap(node["id"]);
-      if (X.isNode(id) && X.typeOf(id) === "Identifier") skip.add(id);
-    } else if (
-      type === "FunctionDeclaration" ||
-      type === "FunctionExpression" ||
-      type === "ClassDeclaration" ||
-      type === "ClassExpression"
-    ) {
-      const id = X.unwrap(node["id"]);
-      if (X.isNode(id) && X.typeOf(id) === "Identifier") skip.add(id);
-    } else if (
-      type === "LabeledStatement" ||
-      type === "BreakStatement" ||
-      type === "ContinueStatement"
-    ) {
-      const label = X.unwrap(node["label"]);
-      if (X.isNode(label)) skip.add(label);
-    } else if (type === "Identifier" && !skip.has(node)) {
-      refs.add(X.textOf(node, "name"));
+    )
+      return;
+    if (type === "ExportSpecifier") {
+      visit(node["local"], shadowed);
+      return;
     }
-    for (const child of X.childrenOf(node)) visit(child);
+    if (type === "ExportNamedDeclaration") {
+      const decl = X.unwrap(node["declaration"]);
+      if (X.isNode(decl) && X.typeOf(decl) === "FunctionDeclaration") {
+        visit(decl, shadowed, false);
+      } else if (X.isNode(decl) && X.typeOf(decl) === "VariableDeclaration") {
+        for (const d of X.nodesOf(decl, "declarations")) {
+          if (!X.isNode(d)) continue;
+          visitPattern(d["id"], shadowed);
+          const init = X.unwrap(d["init"]);
+          visit(init, shadowed, !(X.isNode(init) && X.isFunction(init)));
+        }
+      } else {
+        visit(decl, shadowed);
+      }
+      for (const spec of X.nodesOf(node, "specifiers")) visit(spec, shadowed);
+      return;
+    }
+    if (type === "ExportDefaultDeclaration") {
+      const decl = X.unwrap(node["declaration"]);
+      visit(decl, shadowed, !(X.isNode(decl) && X.isFunction(decl)));
+      return;
+    }
+    if (type === "VariableDeclarator") {
+      visitPattern(node["id"], shadowed);
+      visit(node["init"], shadowed);
+      return;
+    }
+    if (X.isFunction(node)) {
+      const selfNames =
+        shadowSelfId && type === "FunctionExpression"
+          ? X.patternNames(node["id"])
+          : [];
+      const inner = extend(shadowed, [
+        ...selfNames,
+        ...A.flatMap(X.nodesOf(node, "params"), X.patternNames),
+        ...(X.isNode(node["body"]) ? X.hoistedVars(node["body"]) : []),
+      ]);
+      for (const p of X.nodesOf(node, "params")) visitPattern(p, inner);
+      visit(node["body"], inner);
+      return;
+    }
+    if (type === "ClassDeclaration" || type === "ClassExpression") {
+      const inner =
+        type === "ClassExpression"
+          ? extend(shadowed, X.patternNames(node["id"]))
+          : shadowed;
+      visit(node["superClass"], inner);
+      visit(node["body"], inner);
+      return;
+    }
+    if (type === "BlockStatement") {
+      const inner = extend(
+        shadowed,
+        blockLexicalNames(X.nodesOf(node, "body"))
+      );
+      for (const stmt of X.nodesOf(node, "body")) visit(stmt, inner);
+      return;
+    }
+    if (type === "CatchClause") {
+      const inner = extend(shadowed, X.patternNames(node["param"]));
+      visitPattern(node["param"], inner);
+      visit(node["body"], inner);
+      return;
+    }
+    if (
+      type === "ForStatement" ||
+      type === "ForInStatement" ||
+      type === "ForOfStatement"
+    ) {
+      const init = type === "ForStatement" ? node["init"] : node["left"];
+      const names: Array<string> = [];
+      if (
+        X.isNode(init) &&
+        X.typeOf(init) === "VariableDeclaration" &&
+        init["kind"] !== "var"
+      ) {
+        for (const d of X.nodesOf(init, "declarations"))
+          if (X.isNode(d)) names.push(...X.patternNames(d["id"]));
+      }
+      const inner = extend(shadowed, names);
+      for (const child of X.childrenOf(node)) visit(child, inner);
+      return;
+    }
+    if (type === "LabeledStatement") {
+      visit(node["body"], shadowed);
+      return;
+    }
+    if (type === "BreakStatement" || type === "ContinueStatement") return;
+    for (const child of X.childrenOf(node)) visit(child, shadowed);
   };
-  visit(program);
+  visit(program, new Set());
   return refs;
 };
 
@@ -597,6 +771,8 @@ export const isPlainRoam = (input: {
 export const isRegexOverridePossible = (input: {
   readonly strange: boolean;
   readonly shapedSize: number;
+  readonly mayWriteMember: (key: string) => boolean;
+  readonly mayAccessProto: boolean;
   readonly mayHold: (key: string) => boolean;
   readonly hasAccessor: (key: string | null) => boolean;
 }): boolean =>
@@ -604,8 +780,9 @@ export const isRegexOverridePossible = (input: {
   input.shapedSize > 0 ||
   input.hasAccessor("exec") ||
   input.hasAccessor("test") ||
-  input.mayHold("exec") ||
-  input.mayHold("test");
+  input.mayWriteMember("exec") ||
+  input.mayWriteMember("test") ||
+  (input.mayAccessProto && (input.mayHold("exec") || input.mayHold("test")));
 
 export const tryRegexLiteralExec = (input: {
   readonly call: AstNode;

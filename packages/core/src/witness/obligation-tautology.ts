@@ -13,6 +13,7 @@ import {
   convertAction,
   evalYieldValue,
   hasAnyCoercionKey,
+  hasCallableCoercionHook,
   hasTapeArgIn,
   isActiveForwardedTape,
   isPlainRoam,
@@ -255,6 +256,7 @@ const evaluateProgram = (
   const index = X.indexMutations(program);
   const exportedFns = collectExportedFunctions(program);
   const mayCoerce = hasAnyCoercionKey(index);
+  const mayHook = hasCallableCoercionHook(index);
   const forwardedParams = new Map<Val, AstNode>();
   let activeExportedFn: AstNode | null = null;
   const findings = new Map<AstNode, ObligationFinding>();
@@ -1120,6 +1122,7 @@ const evaluateProgram = (
       vals: active,
       shaped,
       mayCoerce,
+      mayHook,
       sourcesOf: values.sourcesOf,
       isRoaming: values.isRoaming,
       charge,
@@ -2368,6 +2371,8 @@ const evaluateProgram = (
         mayOverride: isRegexOverridePossible({
           strange,
           shapedSize: shaped.size,
+          mayWriteMember: index.mayWriteMember,
+          mayAccessProto: index.mayAccessProto,
           mayHold: index.mayHold,
           hasAccessor: index.hasAccessor,
         }),

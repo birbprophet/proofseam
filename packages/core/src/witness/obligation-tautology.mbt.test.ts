@@ -5275,6 +5275,242 @@ fc.assert(
 );`,
     [],
   ],
+  [
+    "unrelated-exec-key-does-not-suppress-regex-vacuity",
+    `import * as fc from "fast-check";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    const unrelated = { exec: 1 };
+    /a/.test("a");
+    return true;
+  })
+);`,
+    [VACUOUS],
+  ],
+  [
+    "regex-test-with-define-property-override-valid",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    let y = x;
+    Object.defineProperty(RegExp.prototype, "exec", {
+      value: () => {
+        y = 0;
+        return null;
+      },
+    });
+    /a/.test("a");
+    assert(y === x);
+  })
+);`,
+    [],
+  ],
+  [
+    "regex-test-with-object-assign-override-valid",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    let y = x;
+    Object.assign(RegExp.prototype, {
+      exec: () => {
+        y = 0;
+        return null;
+      },
+    });
+    /a/.test("a");
+    assert(y === x);
+  })
+);`,
+    [],
+  ],
+  [
+    "genuine-valueof-map-coercion-valid",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(
+    fc.integer().map((n) => ({
+      valueOf() {
+        assert(n > 0);
+        return 1;
+      },
+    })),
+    (x) => {
+      +x;
+      return true;
+    }
+  )
+);`,
+    [],
+  ],
+  [
+    "genuine-tostring-map-coercion-valid",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(
+    fc.integer().map((n) => ({
+      toString() {
+        assert(n > 0);
+        return "1";
+      },
+    })),
+    (x) => {
+      String(x);
+      return true;
+    }
+  )
+);`,
+    [],
+  ],
+  [
+    "genuine-toprimitive-map-coercion-valid",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(
+    fc.integer().map((n) => ({
+      [Symbol.toPrimitive]() {
+        assert(n > 0);
+        return 1;
+      },
+    })),
+    (x) => {
+      +x;
+      return true;
+    }
+  )
+);`,
+    [],
+  ],
+  [
+    "genuine-array-join-map-coercion-valid",
+    `import * as fc from "fast-check";
+import { assert } from "@effect/vitest";
+fc.assert(
+  fc.property(
+    fc.integer().map((n) => {
+      const a: any = [1];
+      a.join = () => {
+        assert(n > 0);
+        return "1";
+      };
+      return a;
+    }),
+    (x) => {
+      String(x);
+      return true;
+    }
+  )
+);`,
+    [],
+  ],
+  [
+    "unrelated-join-key-does-not-make-constant-live-add",
+    `import * as fc from "fast-check";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    const a = { join: 1 };
+    x + 1;
+    return true;
+  })
+);`,
+    [VACUOUS],
+  ],
+  [
+    "unrelated-join-key-does-not-make-constant-live-computed",
+    `import * as fc from "fast-check";
+fc.assert(
+  fc.property(fc.integer(), (x) => {
+    const a = { join: 1 };
+    ({})[x];
+    return true;
+  })
+);`,
+    [VACUOUS],
+  ],
+  [
+    "exported-wrapper-shadowed-param-valid",
+    `export function run(o: any) {
+  return checkTape({ ...o });
+}
+function unrelated(run: any) {
+  return run;
+}`,
+    [],
+  ],
+  [
+    "exported-wrapper-shadowed-local-valid",
+    `export function run(o: any) {
+  return checkTape({ ...o });
+}
+function unrelated() {
+  const run = 1;
+  return run;
+}`,
+    [],
+  ],
+  [
+    "exported-wrapper-shadowed-catch-valid",
+    `export function run(o: any) {
+  return checkTape({ ...o });
+}
+try {
+} catch (run) {
+  console.log(run);
+}`,
+    [],
+  ],
+  [
+    "exported-wrapper-arguments-prop-key-valid",
+    `export function run(o: any) {
+  const metadata = { arguments: 0 };
+  return checkTape({ ...o });
+}`,
+    [],
+  ],
+  [
+    "exported-wrapper-arguments-nested-fn-valid",
+    `export function run(o: any) {
+  function inner() {
+    return arguments;
+  }
+  return checkTape({ ...o });
+}`,
+    [],
+  ],
+  [
+    "exported-wrapper-arguments-nested-method-valid",
+    `export function run(o: any) {
+  const obj = {
+    inner() {
+      return arguments;
+    },
+  };
+  return checkTape({ ...o });
+}`,
+    [],
+  ],
+  [
+    "exported-wrapper-arguments-arrow-capture-unresolved",
+    `export function run(o: any) {
+  const inner = () => {
+    arguments[0].prop = () => Effect.void;
+  };
+  inner();
+  return checkTape({ ...o });
+}`,
+    [UNRESOLVED],
+  ],
+  [
+    "exported-wrapper-self-fn-expr-ref-unresolved",
+    `export const foo = function run(o: any) {
+  return o ? run.call(null, { ...o }) : checkTape({ ...o });
+};`,
+    [UNRESOLVED],
+  ],
 ];
 
 it.effect(
