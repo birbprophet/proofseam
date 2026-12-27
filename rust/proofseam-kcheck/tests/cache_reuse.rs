@@ -4,6 +4,13 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, Output, Stdio};
 
+use proofseam_kcheck_core::env::{Declaration, DeclarationHeader, ReducibilityHint, Safety};
+use proofseam_kcheck_core::expr::{ExportNode, Proof};
+use proofseam_kcheck_core::level::Level;
+use proofseam_kcheck_core::limits::Limits;
+use proofseam_kcheck_core::nbe::{Checker, Switches, Tables};
+use proofseam_kcheck_core::policy::AxiomPolicy;
+
 const BIN: &str = env!("CARGO_BIN_EXE_proofseam-kcheck");
 const BYTES320: &str = include_str!("../vectors/bytes320.ndjson");
 const BITWISE320: &str = include_str!("../vectors/bitwise320.ndjson");
@@ -215,6 +222,289 @@ fn tight_step_limits_and_failed_rollbacks_match_across_jobs() -> Result<(), Stri
         assert_eq!(out1.status.code(), out8.status.code(), "bad_at={bad_at}");
         assert_eq!(out1.stdout, out8.stdout, "bad_at={bad_at}");
         assert_eq!(out1.stderr, out8.stderr, "bad_at={bad_at}");
+    }
+    Ok(())
+}
+
+fn build_shared_prefix_args_stream(num_thms: usize) -> String {
+    let meta = FAMILIES.lines().next().unwrap_or_default();
+    let mut out = String::new();
+    let _ = writeln!(out, "{meta}");
+    let _ = writeln!(out, r#"{{"in":1,"str":{{"pre":0,"str":"P"}}}}"#);
+    let _ = writeln!(out, r#"{{"in":2,"str":{{"pre":0,"str":"p"}}}}"#);
+    let _ = writeln!(out, r#"{{"in":3,"str":{{"pre":0,"str":"F"}}}}"#);
+    let _ = writeln!(out, r#"{{"ie":0,"sort":0}}"#);
+    let _ = writeln!(out, r#"{{"ie":1,"const":{{"name":1,"us":[]}}}}"#);
+    let _ = writeln!(out, r#"{{"ie":2,"const":{{"name":2,"us":[]}}}}"#);
+    let mut next_expr = 3_usize;
+    let mut f_ty = 1_usize;
+    for _ in 0..1024 {
+        let id = next_expr;
+        next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{id},"forallE":{{"name":0,"type":1,"body":{f_ty},"binderInfo":"default"}}}}"#
+        );
+        f_ty = id;
+    }
+    let f_const = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{f_const},"const":{{"name":3,"us":[]}}}}"#);
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":2,"levelParams":[],"type":1,"isUnsafe":false}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":3,"levelParams":[],"type":{f_ty},"isUnsafe":false}}}}"#
+    );
+    let mut prefix = f_const;
+    for _ in 0..1023 {
+        let id = next_expr;
+        next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(out, r#"{{"ie":{id},"app":{{"fn":{prefix},"arg":2}}}}"#);
+        prefix = id;
+    }
+    let bv = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{bv},"bvar":0}}"#);
+    let mut prev = 2_usize;
+    let mut next_name = 4_usize;
+    for i in 0..num_thms {
+        let name = next_name;
+        next_name = next_name.saturating_add(1);
+        let _ = writeln!(out, r#"{{"in":{name},"str":{{"pre":0,"str":"t{i}"}}}}"#);
+        let app = next_expr;
+        next_expr = next_expr.saturating_add(1);
+        let let_e = next_expr;
+        next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{app},"app":{{"fn":{prefix},"arg":{prev}}}}}"#
+        );
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{let_e},"letE":{{"name":0,"type":1,"value":{app},"body":{bv},"nondep":false}}}}"#
+        );
+        let _ = writeln!(
+            out,
+            r#"{{"thm":{{"name":{name},"levelParams":[],"type":1,"value":{let_e},"all":[{name}]}}}}"#
+        );
+        let c = next_expr;
+        next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(out, r#"{{"ie":{c},"const":{{"name":{name},"us":[]}}}}"#);
+        prev = c;
+    }
+    out
+}
+
+#[test]
+fn shared_prefix_args_respect_max_nodes_epoch_boundary() -> Result<(), String> {
+    let single = build_shared_prefix_args_stream(2_100);
+    let out_single = run_cli(
+        &[
+            "--jobs",
+            "1",
+            "--max-nodes",
+            "2100000",
+            "--allow-axiom",
+            "P",
+            "--allow-axiom",
+            "p",
+            "--allow-axiom",
+            "F",
+            "-",
+        ],
+        &single,
+    )?;
+    assert_eq!(
+        out_single.status.code(),
+        Some(0),
+        "single-batch j1 failed: {}",
+        String::from_utf8_lossy(&out_single.stderr)
+    );
+
+    let two_batch = build_shared_prefix_args_stream(4_100);
+    let out_j1 = run_cli(
+        &[
+            "--jobs",
+            "1",
+            "--max-nodes",
+            "2100000",
+            "--allow-axiom",
+            "P",
+            "--allow-axiom",
+            "p",
+            "--allow-axiom",
+            "F",
+            "-",
+        ],
+        &two_batch,
+    )?;
+    let out_j8 = run_cli(
+        &[
+            "--jobs",
+            "8",
+            "--max-nodes",
+            "2100000",
+            "--allow-axiom",
+            "P",
+            "--allow-axiom",
+            "p",
+            "--allow-axiom",
+            "F",
+            "-",
+        ],
+        &two_batch,
+    )?;
+    assert_eq!(
+        out_j1.status.code(),
+        Some(0),
+        "two-batch j1 failed: {}",
+        String::from_utf8_lossy(&out_j1.stderr)
+    );
+    assert_eq!(out_j1.status.code(), out_j8.status.code());
+    assert_eq!(out_j1.stdout, out_j8.stdout);
+    assert_eq!(out_j1.stderr, out_j8.stderr);
+    Ok(())
+}
+
+fn decl_header(name: &str, ty: proofseam_kcheck_core::expr::ExprId) -> DeclarationHeader {
+    DeclarationHeader {
+        name: String::from(name),
+        level_params: Vec::new(),
+        ty,
+    }
+}
+
+fn run_core_parity_case(
+    limits: Limits,
+    switches: Switches,
+    decls: usize,
+    inject_bad_at: Option<usize>,
+) -> Result<(), String> {
+    let policy = AxiomPolicy::custom(["P", "p0"].map(String::from));
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let mut checker = Checker::new(&mut tables, policy, limits, switches, false)
+        .map_err(|err| format!("checker new: {err:?}"))?;
+    let zero = tables
+        .push_level(Level::Zero)
+        .ok_or_else(|| String::from("zero level"))?;
+    let empty_us = tables
+        .intern_levels(&[])
+        .ok_or_else(|| String::from("empty levels"))?;
+    let prop_ex = tables
+        .push_export(ExportNode::Sort(zero))
+        .ok_or_else(|| String::from("sort export"))?;
+    let prop = tables
+        .resolve_export(prop_ex)
+        .ok_or_else(|| String::from("sort expr"))?;
+    let prop_name = tables
+        .intern_name("P")
+        .ok_or_else(|| String::from("P name"))?;
+    let prop_ty_ex = tables
+        .push_export(ExportNode::Const(prop_name, empty_us))
+        .ok_or_else(|| String::from("P export"))?;
+    let prop_ty = tables
+        .resolve_export(prop_ty_ex)
+        .ok_or_else(|| String::from("P expr"))?;
+    let proof_name = tables
+        .intern_name("p0")
+        .ok_or_else(|| String::from("p0 name"))?;
+    let proof_ex = tables
+        .push_export(ExportNode::Const(proof_name, empty_us))
+        .ok_or_else(|| String::from("p0 export"))?;
+    let mut prev = tables
+        .resolve_export(proof_ex)
+        .ok_or_else(|| String::from("p0 expr"))?;
+    let axioms = [
+        Declaration::Axiom {
+            header: decl_header("P", prop),
+            is_unsafe: false,
+        },
+        Declaration::Axiom {
+            header: decl_header("p0", prop_ty),
+            is_unsafe: false,
+        },
+    ];
+    checker
+        .enlist(&mut tables, &axioms)
+        .map_err(|err| format!("enlist axioms: {err:?}"))?;
+    for at in 0..decls {
+        let name = format!("c{at}");
+        let name_id = tables
+            .intern_name(&name)
+            .ok_or_else(|| String::from("decl name"))?;
+        let val = if inject_bad_at == Some(at) {
+            prop
+        } else {
+            prev
+        };
+        let decl = if at.trailing_zeros() >= 1 {
+            Declaration::Definition {
+                header: decl_header(&name, prop_ty),
+                value: val,
+                hints: ReducibilityHint::Abbrev,
+                safety: Safety::Safe,
+                all: vec![name.clone()],
+            }
+        } else {
+            Declaration::Theorem {
+                header: decl_header(&name, prop_ty),
+                value: Proof::Term(val),
+                all: vec![name.clone()],
+            }
+        };
+        checker
+            .enlist(&mut tables, &[decl])
+            .map_err(|err| format!("enlist {name}: {err:?}"))?;
+        let c_ex = tables
+            .push_export(ExportNode::Const(name_id, empty_us))
+            .ok_or_else(|| String::from("const export"))?;
+        if inject_bad_at != Some(at) {
+            prev = tables
+                .resolve_export(c_ex)
+                .ok_or_else(|| String::from("const expr"))?;
+        }
+    }
+    let len = checker.len();
+    let mut reused = checker
+        .worker(&tables)
+        .map_err(|err| format!("reused worker: {err:?}"))?;
+    for at in 0..len {
+        let mut fresh = checker
+            .worker(&tables)
+            .map_err(|err| format!("fresh worker: {err:?}"))?;
+        let r = reused.verify(at..at.saturating_add(1)).map(|_| ());
+        let f = fresh.verify(at..at.saturating_add(1)).map(|_| ());
+        assert_eq!(r, f, "item {at} limits={limits:?} switches={switches:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn reused_core_matches_fresh_core_across_valid_rejected_and_tight_budgets() -> Result<(), String> {
+    for switches in [Switches::ALL, Switches::NONE] {
+        run_core_parity_case(Limits::DEFAULT, switches, 40, None)?;
+        run_core_parity_case(Limits::DEFAULT, switches, 40, Some(17))?;
+        for max_steps in [8_u64, 12, 25, 500] {
+            let limits = Limits {
+                max_steps,
+                ..Limits::DEFAULT
+            };
+            run_core_parity_case(limits, switches, 20, None)?;
+        }
+        for max_nodes in [64_u32, 256, 4_096] {
+            let limits = Limits {
+                max_nodes,
+                ..Limits::DEFAULT
+            };
+            run_core_parity_case(limits, switches, 20, None)?;
+        }
     }
     Ok(())
 }
