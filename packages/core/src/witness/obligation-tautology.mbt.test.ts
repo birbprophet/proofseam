@@ -4338,6 +4338,169 @@ export const run = (input: { prop: string }) =>
   rows.some(([fc]) => fc === "a");`,
     [],
   ],
+  [
+    "fc-computed-concat-runner-vacuous",
+    `fc["prop" + "erty"](fc.integer(), () => true);`,
+    [VACUOUS],
+  ],
+  [
+    "fc-computed-template-runner-vacuous",
+    "fc[`property`](fc.integer(), () => true);",
+    [VACUOUS],
+  ],
+  [
+    "destructured-checktape-unresolved",
+    `import * as mbt from "@milkenjoyer/formal/mbt";
+const { checkTape: run } = mbt;
+run(opts);`,
+    [UNRESOLVED],
+  ],
+  [
+    "destructured-fc-property-vacuous",
+    `import fc from "fast-check";
+const { property: p } = fc;
+p(fc.integer(), () => true);`,
+    [VACUOUS],
+  ],
+  [
+    "destructured-fc-computed-property-vacuous",
+    `import fc from "fast-check";
+const { ["prop" + "erty"]: p } = fc;
+p(fc.integer(), () => true);`,
+    [VACUOUS],
+  ],
+  [
+    "effect-yield-discarded-sync-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+const e = Effect.succeed((x: number) => {
+  Effect.sync(() => assert(x > 0));
+  return true;
+});
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* e });
+});`,
+    [VACUOUS],
+  ],
+  [
+    "direct-discarded-sync-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => {
+    Effect.sync(() => assert(x > 0));
+    return true;
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "effect-yield-vacuous-holds-helper",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+const holds = (ok: boolean) => true;
+const e = Effect.succeed((x: number) => {
+  return holds(x > 0);
+});
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* e });
+});`,
+    [VACUOUS],
+  ],
+  [
+    "direct-vacuous-holds-helper",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+const holds = (ok: boolean) => true;
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => {
+    holds(x > 0);
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "effect-yield-swallowed-throw-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+const e = Effect.succeed((x: number) => {
+  try {
+    assert(x > 0);
+  } catch {}
+});
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* e });
+});`,
+    [VACUOUS],
+  ],
+  [
+    "direct-swallowed-throw-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => {
+    try {
+      assert(x > 0);
+    } catch {}
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "direct-rethrow-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => {
+    try {
+      assert(x > 0);
+    } catch (e) {
+      throw e;
+    }
+  },
+});`,
+    [],
+  ],
+  [
+    "conditional-spread-override-swallow-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const flag: boolean;
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => assert(x > 0),
+  ...(flag ? {} : { prop: (x: number) => { try { assert(x > 0); } catch {} } }),
+});`,
+    [VACUOUS],
+  ],
+  [
+    "conditional-spread-override-vacuous-holds",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const flag: boolean;
+const holds = (ok: boolean) => true;
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => assert(x > 0),
+  ...(flag ? {} : { prop: (x: number) => holds(x > 0) }),
+});`,
+    [VACUOUS],
+  ],
+  [
+    "conditional-spread-override-valid-option",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const flag: boolean;
+checkTape({
+  gen: (t: any) => t.int(0, 9),
+  prop: (x: number) => assert(x > 0),
+  ...(flag ? {} : { maxShrinks: 10 }),
+});`,
+    [],
+  ],
+  [
+    "same-line-nondeterminism-before-unsafe",
+    `eval("x"); Date.now();`,
+    ["PROOFSEAM_NONDETERMINISM", "PROOFSEAM_UNSAFE_CODE"],
+  ],
 ];
 
 it.effect(

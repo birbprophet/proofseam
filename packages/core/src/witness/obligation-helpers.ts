@@ -12,6 +12,8 @@ import type {
 export interface EffectApiContext {
   readonly active: () => number;
   readonly quiet: () => number;
+  readonly live: () => number;
+  readonly setLive: (next: number) => void;
   readonly inlined: () => number;
   readonly setInlined: (next: number) => void;
   readonly maxInline: number;
@@ -50,12 +52,14 @@ const runEffect = (
     ctx.applyEffects(st, hit[1]);
     return ctx.eff(hit[0]);
   }
+  const savedLive = ctx.live();
   const outerInlined = ctx.inlined();
   ctx.setInlined(0);
   const [exits, mine] = ctx.scoped(() =>
     ctx.runFunction(ctx.deferredState(st, fn.node), fn, [], false, self)
   );
   ctx.setInlined(outerInlined);
+  ctx.setLive(savedLive);
   ctx.applyEffects(st, mine);
   const out = ctx.merged(exits, false);
   const value = out === undefined ? ctx.undef : out.value;
@@ -121,6 +125,7 @@ export const spreadChoiceObject = (input: {
   readonly maxVariants: number;
   readonly baseFields: ReadonlyArray<readonly [string, Val]>;
   readonly baseComplete: boolean;
+  readonly baseClean: boolean;
   readonly cloneState: (st: State) => State;
   readonly newObject: (
     st: State,
@@ -135,6 +140,7 @@ export const spreadChoiceObject = (input: {
 }): Val | undefined => {
   const { from, st } = input;
   if (
+    !input.baseClean ||
     from.tag !== "choice" ||
     from.options.length > input.maxVariants ||
     !A.every(

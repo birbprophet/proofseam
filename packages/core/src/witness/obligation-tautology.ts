@@ -1085,7 +1085,9 @@ const evaluateProgram = (
   };
   const convert = (st: State, ...vals: ReadonlyArray<Val>) => {
     const active = A.filter(vals, (v) => !isInertValue(st, v));
+    const savedLive = live;
     if (active.length > 0) unknownCall(st, active);
+    live = savedLive;
   };
   const memberKey = (st: State, env: Env, member: AstNode): string => {
     const known = X.staticKey(member);
@@ -2055,6 +2057,10 @@ const evaluateProgram = (
       ctx: {
         active: () => active,
         quiet: () => quiet,
+        live: () => live,
+        setLive: (next) => {
+          live = next;
+        },
         inlined: () => inlined,
         setInlined: (next) => {
           inlined = next;
@@ -2321,6 +2327,14 @@ const evaluateProgram = (
             maxVariants: MAX_VARIANTS,
             baseFields: [...baseCell.fields],
             baseComplete: baseCell.complete,
+            baseClean:
+              baseCell.complete &&
+              baseCell.unsure.size === 0 &&
+              !baseCell.jumbled &&
+              baseCell.traps.size === 0 &&
+              !baseCell.hides &&
+              !baseCell.roams &&
+              !baseCell.escaped,
             cloneState,
             newObject,
             copyFields: (s, into, src) => copyFields(s, env, into, src),
@@ -2782,9 +2796,11 @@ const evaluateProgram = (
       : outer;
     const before = cloneState(st);
     const start = frame.exits.length;
+    const savedLive = live;
     const [, mine] = scoped(() => exec(st, env, body));
     if (X.isNode(body)) havoc(before, body, mine);
     if (X.isNode(handler)) {
+      live = savedLive;
       const caught = cloneState(before);
       const scope = makeScope(env.scope, handler);
       const inner: Env = { scope, frame: env.frame };

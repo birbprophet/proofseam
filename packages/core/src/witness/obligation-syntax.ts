@@ -422,11 +422,14 @@ export const hasObligationTrigger = (program: AstNode): boolean => {
     direct: false,
     fc: false,
     fcMember: false,
+    fcComputed: false,
     genSlot: false,
     propSlot: false,
   };
   const done = () =>
-    s.direct || (s.fc && s.fcMember) || (s.genSlot && s.propSlot);
+    s.direct ||
+    (s.fc && (s.fcMember || s.fcComputed)) ||
+    (s.genSlot && s.propSlot);
   const noteName = (name: string) => {
     if (DIRECT_TRIGGERS.has(name)) s.direct = true;
     else if (name === "fc") s.fc = true;
@@ -460,17 +463,36 @@ export const hasObligationTrigger = (program: AstNode): boolean => {
       }
       return;
     }
+    if (t === "TemplateElement") {
+      const val = node["value"];
+      if (isNode(val) && typeof val["cooked"] === "string") {
+        const cooked = val["cooked"];
+        noteName(cooked);
+        if (cooked === "gen") s.genSlot = true;
+        else if (cooked === "prop") s.propSlot = true;
+      }
+      return;
+    }
     if (t === "Property") {
       const key = staticKey(node);
-      if (key === "gen") s.genSlot = true;
-      else if (key === "prop") s.propSlot = true;
-      if (node["computed"] === true) visit(node["key"], false);
+      if (key !== null) {
+        noteName(key);
+        if (key === "gen") s.genSlot = true;
+        else if (key === "prop") s.propSlot = true;
+      }
+      if (node["computed"] === true) {
+        s.fcComputed = true;
+        visit(node["key"], false);
+      }
       visit(node["value"], false);
       return;
     }
-    if (t === "MemberExpression" && node["computed"] !== true) {
+    if (t === "MemberExpression") {
       visit(node["object"], false);
-      visit(node["property"], true);
+      if (node["computed"] === true) {
+        s.fcComputed = true;
+        visit(node["property"], false);
+      } else visit(node["property"], true);
       return;
     }
     if (t === "AssignmentExpression") {

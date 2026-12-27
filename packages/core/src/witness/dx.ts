@@ -340,7 +340,7 @@ const mayHaveNdText = (s: string): boolean =>
   (CRYPTO_RE.test(s) && CRYPTO_RNG_RE.test(s));
 const mayHaveOblText = (s: string): boolean =>
   DIRECT_OBL_RE.test(s) ||
-  (FC_RE.test(s) && FC_MEMBER_RE.test(s)) ||
+  (FC_RE.test(s) && (FC_MEMBER_RE.test(s) || Str.includes("[")(s))) ||
   (GEN_RE.test(s) && PROP_RE.test(s));
 const SCAN_SKIP_KEYS = new Set([
   "loc",
@@ -531,10 +531,16 @@ export const collectDiagnostics = (
     const mayObl =
       parsed.errors.length > 0 || hasEscape || mayHaveOblText(i.source);
     if (mayUnsafe || mayNd) {
+      const unsafeOffsets: Array<number> = [];
       const hasNd = scanJsProgram(parsed.program, (start) => {
-        record(lineForOffset(startsOf(), start), "PROOFSEAM_UNSAFE_CODE");
+        unsafeOffsets.push(start);
       });
       if (mayNd && hasNd) recordNd(parsed, startsOf());
+      if (unsafeOffsets.length > 0) {
+        const starts = startsOf();
+        for (const start of unsafeOffsets)
+          record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
+      }
     }
     if (mayObl) {
       const obligations = analyzeObligations({
