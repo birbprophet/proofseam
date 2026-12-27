@@ -6,12 +6,13 @@ use alloc::vec::Vec;
 use super::super::decl::Header;
 use super::super::fail::{Code, Fail, Res};
 use super::super::model::script::{Made, Script, Session, Setup, Store};
+use super::super::recall::QuoteMap;
 use super::super::state::{Core, Switches};
 use super::super::table::index;
 use super::super::term::{Node, TermId};
 use super::{
-    Block, CtorDecl, RecDecl, TypeDecl, admit_family, instantiate_in_frame, open_declared_type,
-    telescope_term,
+    Block, CLOSED_CACHE_LIMIT, CtorDecl, RecDecl, TypeDecl, admit_family, instantiate_in_frame,
+    open_declared_type, telescope_term_with,
 };
 use crate::env::{Declaration, InductiveFlags};
 use crate::expr::{ExportId, ExportNode};
@@ -871,11 +872,60 @@ fn build_box_with_shared_closed_binders(
     Ok((shared, tel, doms))
 }
 
-#[test]
-fn closed_and_open_shared_dags_match_reference_and_never_leak_across_roots() -> Made<()> {
-    let script = base_script()?;
-    let mut session = Session::open(&script, ALL_SETUP).map_err(|e| format!("{e:?}"))?;
-    session.run(&script).map_err(|e| format!("{e:?}"))?;
+struct MixedDeepArgs {
+    mixed_tid: TermId,
+    deep_tid: TermId,
+    roots: [u32; 4],
+    sorts: [TermId; 3],
+    vars: [TermId; 2],
+}
+
+fn check_mixed_and_deep_dags(
+    core: &mut Core<'_>,
+    args: &MixedDeepArgs,
+    switches: Switches,
+    closed_cache: &mut QuoteMap,
+) -> Res<()> {
+    for &root in &args.roots {
+        for bound in &[
+            alloc::vec![args.sorts[0]],
+            alloc::vec![args.sorts[1], args.sorts[2]],
+        ] {
+            let actual =
+                instantiate_in_frame(core, args.mixed_tid, bound, root, Some(closed_cache))?;
+            let mut memo = BTreeMap::new();
+            let want = inst_ref(core, args.mixed_tid, bound, root, 0, &mut memo)?;
+            assert_eq!(actual, want, "mixed switches={switches:?} root={root}");
+        }
+    }
+    let mut big_bound = Vec::with_capacity(40);
+    for idx in 0..40_usize {
+        big_bound.push(if idx % 2 == 0 {
+            args.vars[0]
+        } else {
+            args.vars[1]
+        });
+    }
+    let actual_deep = instantiate_in_frame(
+        core,
+        args.deep_tid,
+        &big_bound,
+        args.roots[3],
+        Some(closed_cache),
+    )?;
+    let mut memo = BTreeMap::new();
+    let want_deep = inst_ref(core, args.deep_tid, &big_bound, args.roots[3], 0, &mut memo)?;
+    assert_eq!(actual_deep, want_deep);
+    Ok(())
+}
+
+fn run_shared_dags_for_switches(script: &Script, switches: Switches) -> Made<()> {
+    let setup = Setup {
+        switches,
+        ..ALL_SETUP
+    };
+    let mut session = Session::open(script, setup).map_err(|e| format!("{e:?}"))?;
+    session.run(script).map_err(|e| format!("{e:?}"))?;
     let u_id = intern_name(&mut session, "u")?;
     let v_id = intern_name(&mut session, "v")?;
     let g_name = intern_name(&mut session, "G")?;
@@ -892,81 +942,92 @@ fn closed_and_open_shared_dags_match_reference_and_never_leak_across_roots() -> 
     let sort_one = push_node(&mut session, ExportNode::Sort(l_one))?;
     let sort_two = push_node(&mut session, ExportNode::Sort(l_two))?;
 
-    for switches in [Switches::ALL, Switches::NONE] {
-        let mut out = Ok(());
-        session
-            .checker
-            .inside(&mut session.own.store, |core| {
-                let res: Res<()> = (|| {
-                    core.reset();
-                    core.limits = LIMITS;
-                    core.ceiling = LIMITS.max_steps;
-                    let r_zero = make_root_for(core, "F", &[l_zero, l_one])?;
-                    let r_swap = make_root_for(core, "F", &[l_two, l_zero])?;
-                    let r_poly = make_root_for(core, "F", &[l_u1, l_max])?;
-                    let a_id = core.names.lookup("A").ok_or(Fail::Invalid)?;
-                    let b_id = core.names.lookup("B").ok_or(Fail::Invalid)?;
-                    let a_term = core.make(Node::Const {
-                        name: a_id,
-                        levels: 0,
-                    })?;
-                    let b_term = core.make(Node::Const {
-                        name: b_id,
-                        levels: 0,
-                    })?;
-                    let var_a = core.var(a_term)?;
-                    let var_b = core.var(b_term)?;
-                    let bounds: Vec<Vec<TermId>> =
-                        alloc::vec![alloc::vec![], alloc::vec![var_a], alloc::vec![var_a, var_b],];
-                    let closed_tid = TermId(closed_dag.0);
-                    let mut seen_by_root = Vec::new();
+    let mut out = Ok(());
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            let res: Res<()> = (|| {
+                core.limits = LIMITS;
+                core.ceiling = LIMITS.max_steps;
+                let mut closed_cache = QuoteMap::new(CLOSED_CACHE_LIMIT);
+                let r_zero = make_root_for(core, "F", &[l_zero, l_one])?;
+                let r_swap = make_root_for(core, "F", &[l_two, l_zero])?;
+                let r_poly = make_root_for(core, "F", &[l_u1, l_max])?;
+                let a_id = core.names.lookup("A").ok_or(Fail::Invalid)?;
+                let b_id = core.names.lookup("B").ok_or(Fail::Invalid)?;
+                let a_term = core.make(Node::Const {
+                    name: a_id,
+                    levels: 0,
+                })?;
+                let b_term = core.make(Node::Const {
+                    name: b_id,
+                    levels: 0,
+                })?;
+                let var_a = core.var(a_term)?;
+                let var_b = core.var(b_term)?;
+                let bounds: Vec<Vec<TermId>> =
+                    alloc::vec![alloc::vec![], alloc::vec![var_a], alloc::vec![var_a, var_b],];
+                let closed_tid = TermId(closed_dag.0);
+                let import_before = core.import_cache.held();
+                let mut seen_by_root = Vec::new();
+                for &root in &[r_zero, r_swap, r_poly] {
+                    let mut expected = None;
+                    for bound in &bounds {
+                        let actual = instantiate_in_frame(
+                            core,
+                            closed_tid,
+                            bound,
+                            root,
+                            Some(&mut closed_cache),
+                        )?;
+                        let mut memo = BTreeMap::new();
+                        let want = inst_ref(core, closed_tid, bound, root, 0, &mut memo)?;
+                        assert_eq!(actual, want, "switches={switches:?} root={root}");
+                        assert_eq!(*expected.get_or_insert(actual), actual);
+                    }
+                    seen_by_root.push(expected.ok_or(Fail::Invalid)?);
+                }
+                if switches == Switches::NONE {
+                    assert_eq!(core.import_cache.held(), import_before);
+                    assert_eq!(closed_cache.held(), 0);
+                } else {
+                    assert!(closed_cache.held() > 0);
                     for &root in &[r_zero, r_swap, r_poly] {
-                        let mut expected = None;
-                        for bound in &bounds {
-                            let actual = instantiate_in_frame(core, closed_tid, bound, root)?;
-                            let mut memo = BTreeMap::new();
-                            let want = inst_ref(core, closed_tid, bound, root, 0, &mut memo)?;
-                            assert_eq!(actual, want, "switches={switches:?} root={root}");
-                            assert_eq!(*expected.get_or_insert(actual), actual);
-                        }
-                        seen_by_root.push(expected.ok_or(Fail::Invalid)?);
+                        assert!(closed_cache.find(closed_tid, root).is_some());
+                        assert_eq!(core.import_cache.find(closed_tid, root), None);
+                        assert_eq!(
+                            core.import_cache.find(closed_tid, root.saturating_add(1)),
+                            None
+                        );
                     }
-                    assert_ne!(seen_by_root.first(), seen_by_root.get(1));
-                    assert_ne!(seen_by_root.first(), seen_by_root.get(2));
-                    assert_ne!(seen_by_root.get(1), seen_by_root.get(2));
+                }
+                assert_ne!(seen_by_root.first(), seen_by_root.get(1));
+                assert_ne!(seen_by_root.first(), seen_by_root.get(2));
+                assert_ne!(seen_by_root.get(1), seen_by_root.get(2));
+                let args = MixedDeepArgs {
+                    mixed_tid: TermId(mixed_open.0),
+                    deep_tid: TermId(deep_open.0),
+                    roots: [0, r_zero, r_swap, r_poly],
+                    sorts: [TermId(sort_zero.0), TermId(sort_one.0), TermId(sort_two.0)],
+                    vars: [var_a, var_b],
+                };
+                check_mixed_and_deep_dags(core, &args, switches, &mut closed_cache)?;
+                core.reset();
+                assert_eq!(core.quote_map.held(), 0);
+                assert_eq!(core.import_cache.held(), 0);
+                Ok(())
+            })();
+            out = res;
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    out.map_err(|e| format!("{e:?}"))
+}
 
-                    let mixed_tid = TermId(mixed_open.0);
-                    for &root in &[0, r_zero, r_swap, r_poly] {
-                        for bound in &[
-                            alloc::vec![TermId(sort_zero.0)],
-                            alloc::vec![TermId(sort_one.0), TermId(sort_two.0)],
-                        ] {
-                            let actual = instantiate_in_frame(core, mixed_tid, bound, root)?;
-                            let mut memo = BTreeMap::new();
-                            let want = inst_ref(core, mixed_tid, bound, root, 0, &mut memo)?;
-                            assert_eq!(actual, want, "mixed switches={switches:?} root={root}");
-                        }
-                    }
-
-                    let deep_tid = TermId(deep_open.0);
-                    let mut big_bound = Vec::with_capacity(40);
-                    for idx in 0..40_usize {
-                        big_bound.push(if idx % 2 == 0 { var_a } else { var_b });
-                    }
-                    let actual_deep = instantiate_in_frame(core, deep_tid, &big_bound, r_poly)?;
-                    let mut memo = BTreeMap::new();
-                    let want_deep = inst_ref(core, deep_tid, &big_bound, r_poly, 0, &mut memo)?;
-                    assert_eq!(actual_deep, want_deep);
-
-                    core.reset();
-                    assert_eq!(core.quote_map.held(), 0);
-                    assert_eq!(core.import_cache.held(), 0);
-                    Ok(())
-                })();
-                out = res;
-            })
-            .map_err(|e| format!("{e:?}"))?;
-        out.map_err(|e| format!("{e:?}"))?;
+#[test]
+fn closed_and_open_shared_dags_match_reference_and_never_leak_across_roots() -> Made<()> {
+    let script = base_script()?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        run_shared_dags_for_switches(&script, switches)?;
     }
     Ok(())
 }
@@ -1018,8 +1079,15 @@ fn closed_at_depth_cache_never_collides_with_open_depth_zero() -> Made<()> {
                     let bound = alloc::vec![TermId(s0.0), TermId(s1.0)];
                     for &term_e in &[case_a, case_b, case_c] {
                         for &root in &[0, r_one, r_two] {
+                            let mut closed_cache = QuoteMap::new(CLOSED_CACHE_LIMIT);
                             let tid = TermId(term_e.0);
-                            let got = instantiate_in_frame(core, tid, &bound, root)?;
+                            let got = instantiate_in_frame(
+                                core,
+                                tid,
+                                &bound,
+                                root,
+                                Some(&mut closed_cache),
+                            )?;
                             let mut memo = BTreeMap::new();
                             let want = inst_ref(core, tid, &bound, root, 0, &mut memo)?;
                             assert_eq!(got, want, "switches={switches:?} root={root}");
@@ -1062,11 +1130,12 @@ fn failed_and_aborted_instantiations_never_poison_caches() -> Made<()> {
                 let dag_tid = TermId(dag.0);
                 let loose_tid = TermId(wrapped_loose.0);
 
+                let mut closed_cache = QuoteMap::new(CLOSED_CACHE_LIMIT);
                 core.steps = 0;
                 core.limits.max_steps = 5;
                 core.ceiling = 5;
                 assert_eq!(
-                    instantiate_in_frame(core, dag_tid, &[], r_a),
+                    instantiate_in_frame(core, dag_tid, &[], r_a, Some(&mut closed_cache)),
                     Err(Code::STEPS)
                 );
 
@@ -1075,23 +1144,23 @@ fn failed_and_aborted_instantiations_never_poison_caches() -> Made<()> {
                 core.steps = 0;
                 core.limits.max_depth = 3;
                 assert_eq!(
-                    instantiate_in_frame(core, dag_tid, &[], r_a),
+                    instantiate_in_frame(core, dag_tid, &[], r_a, Some(&mut closed_cache)),
                     Err(Code::DEPTH)
                 );
 
                 core.limits = LIMITS;
                 core.ceiling = LIMITS.max_steps;
                 assert_eq!(
-                    instantiate_in_frame(core, loose_tid, &[], r_a),
+                    instantiate_in_frame(core, loose_tid, &[], r_a, Some(&mut closed_cache)),
                     Err(Fail::Loose.into())
                 );
 
-                let got_a = instantiate_in_frame(core, dag_tid, &[], r_a)?;
+                let got_a = instantiate_in_frame(core, dag_tid, &[], r_a, Some(&mut closed_cache))?;
                 let mut memo_a = BTreeMap::new();
                 let want_a = inst_ref(core, dag_tid, &[], r_a, 0, &mut memo_a)?;
                 assert_eq!(got_a, want_a);
 
-                let got_b = instantiate_in_frame(core, dag_tid, &[], r_b)?;
+                let got_b = instantiate_in_frame(core, dag_tid, &[], r_b, Some(&mut closed_cache))?;
                 let mut memo_b = BTreeMap::new();
                 let want_b = inst_ref(core, dag_tid, &[], r_b, 0, &mut memo_b)?;
                 assert_eq!(got_b, want_b);
@@ -1174,56 +1243,79 @@ fn build_random_pool(
 #[test]
 fn random_dag_differential_against_reference_and_switches_none() -> Made<()> {
     let script = base_script()?;
-    let mut session = Session::open(&script, ALL_SETUP).map_err(|e| format!("{e:?}"))?;
-    session.run(&script).map_err(|e| format!("{e:?}"))?;
-    let u_id = intern_name(&mut session, "u")?;
-    let v_id = intern_name(&mut session, "v")?;
-    let (pool, l_zero, l_one, l_two) = build_random_pool(&mut session, u_id, v_id)?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        let setup = Setup {
+            switches,
+            ..ALL_SETUP
+        };
+        let mut session = Session::open(&script, setup).map_err(|e| format!("{e:?}"))?;
+        session.run(&script).map_err(|e| format!("{e:?}"))?;
+        let u_id = intern_name(&mut session, "u")?;
+        let v_id = intern_name(&mut session, "v")?;
+        let (pool, l_zero, l_one, l_two) = build_random_pool(&mut session, u_id, v_id)?;
 
-    let mut out = Ok(());
-    session
-        .checker
-        .inside(&mut session.own.store, |core| {
-            let res: Res<()> = (|| {
-                core.limits = LIMITS;
-                core.ceiling = LIMITS.max_steps;
-                let r1 = make_root_for(core, "F", &[l_zero, l_one])?;
-                let r2 = make_root_for(core, "F", &[l_two, l_zero])?;
-                let a_id = core.names.lookup("A").ok_or(Fail::Invalid)?;
-                let b_id = core.names.lookup("B").ok_or(Fail::Invalid)?;
-                let a_term = core.make(Node::Const {
-                    name: a_id,
-                    levels: 0,
-                })?;
-                let b_term = core.make(Node::Const {
-                    name: b_id,
-                    levels: 0,
-                })?;
-                let var_a = core.var(a_term)?;
-                let var_b = core.var(b_term)?;
-                let bounds: Vec<Vec<TermId>> = alloc::vec![
-                    alloc::vec![],
-                    alloc::vec![var_a],
-                    alloc::vec![var_a, var_b],
-                    alloc::vec![var_a, var_b, var_a],
-                ];
-                for &expr in &pool {
-                    let tid = TermId(expr.0);
-                    for &root in &[0, r1, r2] {
-                        for bound in &bounds {
-                            let actual = instantiate_in_frame(core, tid, bound, root);
-                            let mut memo = BTreeMap::new();
-                            let expected = inst_ref(core, tid, bound, root, 0, &mut memo);
-                            assert_eq!(actual, expected, "expr={} root={root}", expr.0);
+        let mut out = Ok(());
+        session
+            .checker
+            .inside(&mut session.own.store, |core| {
+                let res: Res<()> = (|| {
+                    core.limits = LIMITS;
+                    core.ceiling = LIMITS.max_steps;
+                    let mut closed_cache = QuoteMap::new(CLOSED_CACHE_LIMIT);
+                    let r1 = make_root_for(core, "F", &[l_zero, l_one])?;
+                    let r2 = make_root_for(core, "F", &[l_two, l_zero])?;
+                    let a_id = core.names.lookup("A").ok_or(Fail::Invalid)?;
+                    let b_id = core.names.lookup("B").ok_or(Fail::Invalid)?;
+                    let a_term = core.make(Node::Const {
+                        name: a_id,
+                        levels: 0,
+                    })?;
+                    let b_term = core.make(Node::Const {
+                        name: b_id,
+                        levels: 0,
+                    })?;
+                    let var_a = core.var(a_term)?;
+                    let var_b = core.var(b_term)?;
+                    let bounds: Vec<Vec<TermId>> = alloc::vec![
+                        alloc::vec![],
+                        alloc::vec![var_a],
+                        alloc::vec![var_a, var_b],
+                        alloc::vec![var_a, var_b, var_a],
+                    ];
+                    let import_before = core.import_cache.held();
+                    for &expr in &pool {
+                        let tid = TermId(expr.0);
+                        for &root in &[0, r1, r2] {
+                            for bound in &bounds {
+                                let actual = instantiate_in_frame(
+                                    core,
+                                    tid,
+                                    bound,
+                                    root,
+                                    Some(&mut closed_cache),
+                                );
+                                let mut memo = BTreeMap::new();
+                                let expected = inst_ref(core, tid, bound, root, 0, &mut memo);
+                                assert_eq!(
+                                    actual, expected,
+                                    "switches={switches:?} expr={} root={root}",
+                                    expr.0
+                                );
+                            }
                         }
                     }
-                }
-                Ok(())
-            })();
-            out = res;
-        })
-        .map_err(|e| format!("{e:?}"))?;
-    out.map_err(|e| format!("{e:?}"))
+                    if switches == Switches::NONE {
+                        assert_eq!(closed_cache.held(), 0);
+                        assert_eq!(core.import_cache.held(), import_before);
+                    }
+                    Ok(())
+                })();
+                out = res;
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        out.map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -1255,10 +1347,17 @@ fn monotone_valid_budget_and_linear_scaling_for_shared_closed_binders() -> Made<
                 core.limits = LIMITS;
                 core.ceiling = LIMITS.max_steps;
                 let root = make_root_for(core, "G", &[l1_all])?;
+                let mut closed_cache = QuoteMap::new(CLOSED_CACHE_LIMIT);
                 let mut results_head = Vec::new();
                 core.steps = 0;
                 for &dom in &doms_all {
-                    results_head.push(instantiate_in_frame(core, TermId(dom.0), &[], root)?);
+                    results_head.push(instantiate_in_frame(
+                        core,
+                        TermId(dom.0),
+                        &[],
+                        root,
+                        Some(&mut closed_cache),
+                    )?);
                 }
                 head_steps = core.steps;
 
@@ -1276,8 +1375,15 @@ fn monotone_valid_budget_and_linear_scaling_for_shared_closed_binders() -> Made<
                     "head_steps={head_steps} origin_steps={origin_steps}"
                 );
 
-                let (vars_head, tail_head) =
-                    telescope_term(core, TermId(tel_all.0), root2, &[], 64)?;
+                let mut tel_cache = QuoteMap::new(CLOSED_CACHE_LIMIT);
+                let (vars_head, tail_head) = telescope_term_with(
+                    core,
+                    TermId(tel_all.0),
+                    root2,
+                    &[],
+                    64,
+                    Some(&mut tel_cache),
+                )?;
                 assert_eq!(vars_head.len(), 64);
                 let _ = tail_head;
                 Ok(())
@@ -1297,10 +1403,10 @@ fn monotone_valid_budget_and_linear_scaling_for_shared_closed_binders() -> Made<
                 core.ceiling = LIMITS.max_steps;
                 let root = make_root_for(core, "G", &[l1_none])?;
                 core.steps = 0;
-                let _ = telescope_term(core, TermId(tel_none.0), root, &[], 64)?;
+                let _ = telescope_term_with(core, TermId(tel_none.0), root, &[], 64, None)?;
                 none_steps = core.steps;
                 let first_dom = doms_none.first().copied().ok_or(Fail::Invalid)?;
-                let got = instantiate_in_frame(core, TermId(first_dom.0), &[], root)?;
+                let got = instantiate_in_frame(core, TermId(first_dom.0), &[], root, None)?;
                 let mut memo = BTreeMap::new();
                 let want = inst_ref(core, TermId(first_dom.0), &[], root, 0, &mut memo)?;
                 assert_eq!(got, want);
@@ -1461,4 +1567,127 @@ fn nested_poly_inductive_accepts_under_origin_minimum_budgets() -> Made<()> {
         })
         .map_err(|e| format!("{e:?}"))?;
     root_res.map_err(|e| format!("{e:?}"))
+}
+
+fn push_balanced_sort_forall(
+    session: &mut Session,
+    level: LevelId,
+    leaves: usize,
+) -> Made<ExportId> {
+    let mut layer = Vec::with_capacity(leaves);
+    for _ in 0..leaves {
+        layer.push(push_node(session, ExportNode::Sort(level))?);
+    }
+    while layer.len() > 1 {
+        let mut next = Vec::with_capacity(layer.len().saturating_add(1).wrapping_shr(1));
+        let mut iter = layer.into_iter();
+        while let Some(left) = iter.next() {
+            if let Some(right) = iter.next() {
+                next.push(push_node(session, ExportNode::Forall(left, right))?);
+            } else {
+                next.push(left);
+            }
+        }
+        layer = next;
+    }
+    layer
+        .into_iter()
+        .next()
+        .ok_or_else(|| String::from("empty balanced tree"))
+}
+
+fn push_ordinary_imports(session: &mut Session, count: usize) -> Made<Vec<ExportId>> {
+    let l0 = push_level(session, Level::Zero)?;
+    let sort0 = push_node(session, ExportNode::Sort(l0))?;
+    let mut cur = sort0;
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        cur = push_node(session, ExportNode::Forall(sort0, cur))?;
+        items.push(cur);
+    }
+    Ok(items)
+}
+
+#[test]
+fn balanced_forall_65508_leaves_does_not_evict_import_cache() -> Made<()> {
+    let script = Script::parse("(axiom H (w u) (-> (S w) (S u)))\n")?;
+    let limits = Limits {
+        max_steps: 295_545,
+        max_depth: 32_768,
+        max_nodes: 2_097_152,
+    };
+    let setup = Setup {
+        switches: Switches::ALL,
+        limits,
+        v320: true,
+        resets: false,
+    };
+    let mut session = Session::open(&script, setup).map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    let u_id = intern_name(&mut session, "u")?;
+    let l_u = push_level(&mut session, Level::Param(u_id))?;
+    let l_zero = push_level(&mut session, Level::Zero)?;
+    let l_one = push_level(&mut session, Level::Succ(l_zero))?;
+    let l_two = push_level(&mut session, Level::Succ(l_one))?;
+    let ordinary = push_ordinary_imports(&mut session, 128)?;
+    let big_dom = push_balanced_sort_forall(&mut session, l_u, 65_508)?;
+
+    let mut out = Ok(());
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            let res: Res<()> = (|| {
+                core.limits = limits;
+                core.ceiling = limits.max_steps;
+                for &expr in &ordinary {
+                    let _ = core.imported(TermId(expr.0))?;
+                }
+                let import_before = core.import_cache.held();
+                assert!(import_before >= 128);
+
+                let root = make_root_for(core, "H", &[l_one, l_two])?;
+                let mut closed_cache = QuoteMap::new(CLOSED_CACHE_LIMIT);
+                core.steps = 0;
+                let first = instantiate_in_frame(
+                    core,
+                    TermId(big_dom.0),
+                    &[],
+                    root,
+                    Some(&mut closed_cache),
+                )?;
+                for _ in 1..8_usize {
+                    let again = instantiate_in_frame(
+                        core,
+                        TermId(big_dom.0),
+                        &[],
+                        root,
+                        Some(&mut closed_cache),
+                    )?;
+                    assert_eq!(again, first);
+                }
+                let inst_steps = core.steps;
+                assert!(
+                    inst_steps <= 295_545,
+                    "inst_steps={inst_steps} exceeded 295_545"
+                );
+                assert_eq!(
+                    core.import_cache.held(),
+                    import_before,
+                    "closed instantiation cache must not pollute or evict core.import_cache"
+                );
+
+                core.steps = 0;
+                for &expr in &ordinary {
+                    let _ = core.imported(TermId(expr.0))?;
+                }
+                assert_eq!(
+                    core.steps, 0,
+                    "ordinary imports must remain cached without eviction"
+                );
+                Ok(())
+            })();
+            out = res;
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    out.map_err(|e| format!("{e:?}"))
 }
