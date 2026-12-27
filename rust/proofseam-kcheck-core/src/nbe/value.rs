@@ -2,9 +2,12 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use super::fail::{Code, Fail};
-use super::recall::Key;
+use super::recall::{Key, WIDE};
 use super::source::Source;
-use super::table::{Interner, hash1, hash2, index, pair};
+use super::table::{
+    CompactInterner, PairL1, PairMap, TaggedPairL1, hash_pair, hash_tagged_pair, hash_triple,
+    hash1, hash2, index, pair,
+};
 use super::tally::{Event, hit};
 use super::term::{self, Term, TermId, Terms};
 use crate::level::{LevelId, NameId};
@@ -17,6 +20,23 @@ pub(super) const EPOCH: usize = 1 << 19;
 const RETAIN: usize = 1 << 21;
 pub(super) const DEEP: u32 = 128;
 const UNOPENED: u64 = 0;
+
+const KNOWN_MOST_KEPT: usize = 1 << 22;
+const CTX_MOST_KEPT: usize = 1 << 16;
+const ROOT_MOST_KEPT: usize = 1 << 14;
+const APP1_L1_CAP: usize = 1 << 13;
+const CELL_L1_CAP: usize = 1 << 12;
+
+const KIND_CONST: u32 = 1;
+const KIND_SORT: u32 = 2;
+const KIND_LOCAL: u32 = 3;
+const KIND_NAT: u32 = 4;
+const KIND_STR: u32 = 5;
+const KIND_BYTES: u32 = 6;
+const KIND_PI_OF: u32 = 7;
+const KIND_LAM0: u32 = 8;
+const KIND_PI0: u32 = 9;
+const KIND_THUNK0: u32 = 10;
 
 static EPOCHS: AtomicU64 = AtomicU64::new(1);
 
@@ -75,6 +95,14 @@ impl Shape {
             Self::Lam => 21,
             Self::Pi => 22,
             Self::Thunk => 23,
+        }
+    }
+
+    const fn close0_kind(self) -> u32 {
+        match self {
+            Self::Lam => KIND_LAM0,
+            Self::Pi => KIND_PI0,
+            Self::Thunk => KIND_THUNK0,
         }
     }
 }
@@ -139,16 +167,18 @@ struct Context {
 pub struct Spare {
     terms: term::Spare,
     slots: Vec<Slot>,
-    known: Interner,
+    known: CompactInterner,
+    app1_l1: PairL1<APP1_L1_CAP>,
+    cell_l1: TaggedPairL1<CELL_L1_CAP>,
     pool: Vec<u32>,
     args: Vec<Val>,
     joined: Vec<Val>,
     vars: Vec<Val>,
     buffer: Vec<u32>,
     roots: Vec<(u32, u32)>,
-    known_roots: Interner,
+    known_roots: PairMap<ROOT_MOST_KEPT>,
     contexts: Vec<Context>,
-    known_contexts: Interner,
+    known_contexts: PairMap<CTX_MOST_KEPT>,
 }
 
 #[derive(Debug)]
@@ -156,40 +186,24 @@ pub struct Heap<'a> {
     epoch: u64,
     pub(super) terms: Terms<'a>,
     slots: Vec<Slot>,
-    known: Interner,
+    known: CompactInterner,
+    app1_l1: PairL1<APP1_L1_CAP>,
+    cell_l1: TaggedPairL1<CELL_L1_CAP>,
     pool: Vec<u32>,
     args: Vec<Val>,
     joined: Vec<Val>,
     vars: Vec<Val>,
     buffer: Vec<u32>,
     roots: Vec<(u32, u32)>,
-    known_roots: Interner,
+    known_roots: PairMap<ROOT_MOST_KEPT>,
     contexts: Vec<Context>,
-    known_contexts: Interner,
+    known_contexts: PairMap<CTX_MOST_KEPT>,
     cached_chain: Option<(usize, u32, u32)>,
     max_nodes: usize,
     share_locals: bool,
 }
 
-fn hash_cell(cell: Cell) -> u32 {
-    let (tag, a, b, c) = match cell {
-        Cell::Void => (0, 0, 0, 0),
-        Cell::App { start, count } => (1, start, count, 0),
-        Cell::Const { name, levels } => (2, name.0, levels, 0),
-        Cell::Sort(level) => (3, level.0, 0, 0),
-        Cell::Local { level, ty } => (4, level, ty.0, 0),
-        Cell::Nat(id) => (5, id, 0, 0),
-        Cell::Str(id) => (6, id, 0, 0),
-        Cell::Bytes(id) => (7, id, 0, 0),
-        Cell::Proj { name, idx, value } => (8, name.0, value.0, idx),
-        Cell::PiOf(lam) => (9, lam.0, 0, 0),
-        Cell::Lam { term, env } | Cell::Pi { term, env } | Cell::Thunk { term, env } => {
-            (10, term.0, env, 0)
-        }
-    };
-    hash2(pair(a, b), pair(c, tag))
-}
-
+#[inline]
 const fn is_deep(range: u32) -> bool {
     range > DEEP
 }
@@ -200,7 +214,7 @@ fn step(state: u64, value: u32) -> u64 {
 }
 
 #[inline]
-fn hash_app(head: Val, args: &[Val]) -> u32 {
+fn hash_app_n(head: Val, args: &[Val]) -> u32 {
     let mut state = u64::from(head.0).wrapping_add(1);
     let (pairs, last) = args.as_chunks();
     for &[a, b] in pairs {
@@ -243,6 +257,8 @@ impl<'a> Heap<'a> {
             terms: Terms::new(source, max_nodes, caches, spare.terms),
             slots: spare.slots,
             known: spare.known,
+            app1_l1: spare.app1_l1,
+            cell_l1: spare.cell_l1,
             pool: spare.pool,
             args: spare.args,
             joined: spare.joined,
@@ -266,6 +282,8 @@ impl<'a> Heap<'a> {
             terms: self.terms.retire(),
             slots: self.slots,
             known: self.known,
+            app1_l1: self.app1_l1,
+            cell_l1: self.cell_l1,
             pool: self.pool,
             args: self.args,
             joined: self.joined,
@@ -292,7 +310,9 @@ impl<'a> Heap<'a> {
         self.terms.clear_scratch();
         self.slots.clear();
         self.slots.shrink_to(RETAIN);
-        self.known.clear();
+        self.known.clear::<KNOWN_MOST_KEPT>();
+        self.app1_l1.clear();
+        self.cell_l1.clear();
         self.pool.clear();
         self.pool.shrink_to(RETAIN << 1);
         self.args.clear();
@@ -362,17 +382,13 @@ impl<'a> Heap<'a> {
         if !self.terms.has_levels(levels) {
             return Err(Fail::Invalid.into());
         }
-        let hash = hash1(pair(params, levels));
-        let roots = &self.roots;
-        if let Some(id) = self
-            .known_roots
-            .find(hash, |id| roots.get(index(id)) == Some(&(params, levels)))
-        {
-            return Ok(id);
-        }
+        let at = match self.known_roots.seek(params, levels) {
+            Ok(id) => return Ok(id),
+            Err(at) => at,
+        };
         let id = u32::try_from(self.roots.len()).map_err(|_| Fail::Nodes)?;
         self.roots.push((params, levels));
-        self.known_roots.add(hash, id);
+        self.known_roots.put(at, params, levels, id);
         Ok(id)
     }
 
@@ -387,14 +403,7 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn insert(
-        &mut self,
-        at: usize,
-        hash: u32,
-        cell: Cell,
-        level: u32,
-        head: Val,
-    ) -> Result<Val, Code> {
+    fn push_slot(&mut self, cell: Cell, level: u32, head: Val) -> Result<u32, Code> {
         if level == VOID.level {
             return Err(Fail::Invalid.into());
         }
@@ -404,8 +413,7 @@ impl<'a> Heap<'a> {
         let id = u32::try_from(self.slots.len()).map_err(|_| Fail::Nodes)?;
         let head = if head == Val::NONE { Val(id) } else { head };
         self.slots.push(Slot { cell, level, head });
-        self.known.put(at, hash, id);
-        Ok(Val(id))
+        Ok(id)
     }
 
     #[must_use]
@@ -421,17 +429,40 @@ impl<'a> Heap<'a> {
 
     #[inline]
     pub fn apply(&mut self, function: Val, args: &[Val]) -> Result<Val, Code> {
-        if args.is_empty() {
+        let Some((&first, rest)) = args.split_first() else {
             return Ok(function);
-        }
-        if matches!(self.cell(function), Cell::App { .. }) {
+        };
+        let slot = self.slot(function);
+        let (cell, head) = (slot.cell, slot.head);
+        if let Cell::App { start, count } = cell {
+            if rest.is_empty()
+                && count == 1
+                && let Some(&prev) = self.args.get(index(start))
+            {
+                return self.intern_app2(head, first, prev);
+            }
             return self.apply_more(function, args);
         }
-        self.intern_app(function, args)
+        match rest {
+            [] => self.intern_app1(function, first),
+            &[second] => self.intern_app2(function, first, second),
+            _ => self.intern_app_n(function, args),
+        }
     }
 
+    #[inline]
     pub fn app(&mut self, f: Val, a: Val) -> Result<Val, Code> {
-        self.apply(f, &[a])
+        let slot = self.slot(f);
+        let (cell, head) = (slot.cell, slot.head);
+        if let Cell::App { start, count } = cell {
+            if count == 1
+                && let Some(&prev) = self.args.get(index(start))
+            {
+                return self.intern_app2(head, a, prev);
+            }
+            return self.apply_more(f, &[a]);
+        }
+        self.intern_app1(f, a)
     }
 
     #[inline(never)]
@@ -440,7 +471,13 @@ impl<'a> Heap<'a> {
         whole.clear();
         whole.extend_from_slice(args);
         whole.extend_from_slice(self.args(function));
-        let made = self.intern_app(self.head(function), &whole);
+        let head = self.head(function);
+        let made = match whole.as_slice() {
+            [] => Ok(head),
+            &[a0] => self.intern_app1(head, a0),
+            &[a0, a1] => self.intern_app2(head, a0, a1),
+            _ => self.intern_app_n(head, &whole),
+        };
         self.joined = whole;
         made
     }
@@ -456,9 +493,89 @@ impl<'a> Heap<'a> {
         made
     }
 
-    fn intern_app(&mut self, head: Val, args: &[Val]) -> Result<Val, Code> {
+    #[inline]
+    fn intern_app1(&mut self, head: Val, arg: Val) -> Result<Val, Code> {
         hit(Event::AppProbe);
-        let hash = hash_app(head, args);
+        let hash = hash_pair(head.0, arg.0);
+        if let Some(id) = self.app1_l1.get(hash, head.0, arg.0) {
+            return Ok(Val(id));
+        }
+        let (slots, pool) = (&self.slots, &self.args);
+        let found = self.known.seek(hash, |id| {
+            let Some(slot) = slots.get(index(id)) else {
+                return false;
+            };
+            let Cell::App { start, count: 1 } = slot.cell else {
+                return false;
+            };
+            slot.head == head && pool.get(index(start)) == Some(&arg)
+        });
+        match found {
+            Ok(id) => {
+                self.app1_l1.set(hash, head.0, arg.0, id);
+                Ok(Val(id))
+            }
+            Err(at) => {
+                let made = self.new_app1(at, hash, head, arg)?;
+                self.app1_l1.set(hash, head.0, arg.0, made.0);
+                Ok(made)
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn new_app1(&mut self, at: usize, hash: u32, head: Val, arg: Val) -> Result<Val, Code> {
+        hit(Event::AppNew);
+        let level = self.level(head).max(self.level(arg));
+        let start = u32::try_from(self.args.len()).map_err(|_| Fail::Nodes)?;
+        if self.args.len().saturating_add(1) > self.max_nodes {
+            return Err(Fail::Nodes.into());
+        }
+        let id = self.push_slot(Cell::App { start, count: 1 }, level, head)?;
+        self.args.push(arg);
+        self.known.put(at, hash, id);
+        Ok(Val(id))
+    }
+
+    #[inline]
+    fn intern_app2(&mut self, head: Val, a0: Val, a1: Val) -> Result<Val, Code> {
+        hit(Event::AppProbe);
+        let hash = hash_triple(head.0, a0.0, a1.0);
+        let (slots, pool) = (&self.slots, &self.args);
+        let found = self.known.seek(hash, |id| {
+            let Some(slot) = slots.get(index(id)) else {
+                return false;
+            };
+            let Cell::App { start, count: 2 } = slot.cell else {
+                return false;
+            };
+            let s = index(start);
+            slot.head == head && pool.get(s..s.wrapping_add(2)) == Some(&[a0, a1])
+        });
+        match found {
+            Ok(id) => Ok(Val(id)),
+            Err(at) => self.new_app2(at, hash, head, a0, a1),
+        }
+    }
+
+    #[inline(never)]
+    fn new_app2(&mut self, at: usize, hash: u32, head: Val, a0: Val, a1: Val) -> Result<Val, Code> {
+        hit(Event::AppNew);
+        let level = self.level(head).max(self.level(a0)).max(self.level(a1));
+        let start = u32::try_from(self.args.len()).map_err(|_| Fail::Nodes)?;
+        if self.args.len().saturating_add(2) > self.max_nodes {
+            return Err(Fail::Nodes.into());
+        }
+        let id = self.push_slot(Cell::App { start, count: 2 }, level, head)?;
+        self.args.push(a0);
+        self.args.push(a1);
+        self.known.put(at, hash, id);
+        Ok(Val(id))
+    }
+
+    fn intern_app_n(&mut self, head: Val, args: &[Val]) -> Result<Val, Code> {
+        hit(Event::AppProbe);
+        let hash = hash_app_n(head, args);
         let (slots, pool) = (&self.slots, &self.args);
         let count = u32::try_from(args.len()).map_err(|_| Fail::Nodes)?;
         let found = self.known.seek(hash, |id| {
@@ -468,27 +585,25 @@ impl<'a> Heap<'a> {
             let Cell::App { start, count: own } = slot.cell else {
                 return false;
             };
-            let start = index(start);
+            let s = index(start);
             slot.head == head
                 && own == count
-                && pool
-                    .get(start..start.wrapping_add(args.len()))
-                    .is_some_and(|own| own.iter().zip(args).all(|(a, b)| a == b))
+                && pool.get(s..s.wrapping_add(args.len())) == Some(args)
         });
         match found {
             Ok(id) => Ok(Val(id)),
-            Err(at) => self.new_app(at, hash, head, args, count),
+            Err(at) => self.new_app_n(at, hash, count, head, args),
         }
     }
 
     #[inline(never)]
-    fn new_app(
+    fn new_app_n(
         &mut self,
         at: usize,
         hash: u32,
+        count: u32,
         head: Val,
         args: &[Val],
-        count: u32,
     ) -> Result<Val, Code> {
         hit(Event::AppNew);
         let mut level = self.level(head);
@@ -499,14 +614,55 @@ impl<'a> Heap<'a> {
         if self.args.len().saturating_add(args.len()) > self.max_nodes {
             return Err(Fail::Nodes.into());
         }
-        let made = self.insert(at, hash, Cell::App { start, count }, level, head)?;
+        let id = self.push_slot(Cell::App { start, count }, level, head)?;
         self.args.extend_from_slice(args);
-        Ok(made)
+        self.known.put(at, hash, id);
+        Ok(Val(id))
     }
 
     pub fn make(&mut self, cell: Cell) -> Result<Val, Code> {
-        let level = match cell {
+        let (kind, a, b, level) = match cell {
             Cell::Local { level, ty } => return self.local(level, ty),
+            Cell::Proj { name, idx, value } => {
+                let level = self.level(value);
+                let hash = hash_triple(name.0, idx, value.0);
+                let slots = &self.slots;
+                let at = match self.known.seek(hash, |id| {
+                    slots.get(index(id)).is_some_and(|s| s.cell == cell)
+                }) {
+                    Ok(id) => return Ok(Val(id)),
+                    Err(at) => at,
+                };
+                let id = self.push_slot(cell, level, Val::NONE)?;
+                self.known.put(at, hash, id);
+                return Ok(Val(id));
+            }
+            Cell::Const { name, levels } => {
+                if !self.terms.has_levels(levels) {
+                    return Err(Fail::Invalid.into());
+                }
+                (KIND_CONST, name.0, levels, 0)
+            }
+            Cell::Sort(level) => (KIND_SORT, level.0, 0, 0),
+            Cell::Nat(id) => {
+                if self.terms.nat_value(id).is_none() {
+                    return Err(Fail::Invalid.into());
+                }
+                (KIND_NAT, id, 0, 0)
+            }
+            Cell::Str(id) => {
+                if self.terms.text(id).is_none() {
+                    return Err(Fail::Invalid.into());
+                }
+                (KIND_STR, id, 0, 0)
+            }
+            Cell::Bytes(id) => {
+                if self.terms.text(id).is_none() {
+                    return Err(Fail::Invalid.into());
+                }
+                (KIND_BYTES, id, 0, 0)
+            }
+            Cell::PiOf(value) => (KIND_PI_OF, value.0, 0, self.level(value)),
             Cell::Void
             | Cell::App { .. }
             | Cell::Lam { .. }
@@ -514,43 +670,53 @@ impl<'a> Heap<'a> {
             | Cell::Thunk { .. } => {
                 return Err(Fail::Invalid.into());
             }
-            Cell::Proj { value, .. } | Cell::PiOf(value) => self.level(value),
-            Cell::Const { levels, .. } => {
-                let known = self.terms.has_levels(levels);
-                known.then_some(0).ok_or(Fail::Invalid)?
-            }
-            Cell::Nat(id) => self.terms.nat_value(id).map(|_| 0).ok_or(Fail::Invalid)?,
-            Cell::Str(id) | Cell::Bytes(id) => {
-                self.terms.text(id).map(|_| 0).ok_or(Fail::Invalid)?
-            }
-            Cell::Sort(_) => 0,
         };
-        let hash = hash_cell(cell);
-        match self.seek_cell(hash, cell) {
-            Ok(id) => Ok(Val(id)),
-            Err(at) => self.insert(at, hash, cell, level, Val::NONE),
+        let hash = hash_tagged_pair(kind, a, b);
+        if let Some(id) = self.cell_l1.get(hash, kind, a, b) {
+            return Ok(Val(id));
         }
-    }
-
-    fn seek_cell(&self, hash: u32, cell: Cell) -> Result<u32, usize> {
-        self.known.seek(hash, |id| {
-            self.slots
-                .get(index(id))
-                .is_some_and(|slot| slot.cell == cell)
-        })
+        let slots = &self.slots;
+        let at = match self.known.seek(hash, |id| {
+            slots.get(index(id)).is_some_and(|s| s.cell == cell)
+        }) {
+            Ok(id) => {
+                self.cell_l1.set(hash, kind, a, b, id);
+                return Ok(Val(id));
+            }
+            Err(at) => at,
+        };
+        let id = self.push_slot(cell, level, Val::NONE)?;
+        self.known.put(at, hash, id);
+        self.cell_l1.set(hash, kind, a, b, id);
+        Ok(Val(id))
     }
 
     pub fn local(&mut self, level: u32, ty: Val) -> Result<Val, Code> {
         self.held(ty)?;
         let cell = Cell::Local { level, ty };
-        let hash = hash_cell(cell);
-        let at = match self.seek_cell(hash, cell) {
-            Ok(id) if self.share_locals => return Ok(Val(id)),
-            Err(at) if self.share_locals => at,
-            _ => self.known.free(hash),
-        };
         let next = level.checked_add(1).ok_or(Fail::Nodes)?;
-        self.insert(at, hash, cell, next, Val::NONE)
+        if !self.share_locals {
+            let id = self.push_slot(cell, next, Val::NONE)?;
+            return Ok(Val(id));
+        }
+        let hash = hash_tagged_pair(KIND_LOCAL, level, ty.0);
+        if let Some(id) = self.cell_l1.get(hash, KIND_LOCAL, level, ty.0) {
+            return Ok(Val(id));
+        }
+        let slots = &self.slots;
+        let at = match self.known.seek(hash, |id| {
+            slots.get(index(id)).is_some_and(|s| s.cell == cell)
+        }) {
+            Ok(id) => {
+                self.cell_l1.set(hash, KIND_LOCAL, level, ty.0, id);
+                return Ok(Val(id));
+            }
+            Err(at) => at,
+        };
+        let id = self.push_slot(cell, next, Val::NONE)?;
+        self.known.put(at, hash, id);
+        self.cell_l1.set(hash, KIND_LOCAL, level, ty.0, id);
+        Ok(Val(id))
     }
 
     #[inline]
@@ -715,13 +881,7 @@ impl<'a> Heap<'a> {
     }
 
     fn link(&mut self, parent: u32, value: Val) -> Result<u32, Code> {
-        let hash = hash1(pair(parent, value.0));
-        let contexts = &self.contexts;
-        match self.known_contexts.seek(hash, |id| {
-            contexts
-                .get(index(id))
-                .is_some_and(|context| context.parent == parent && context.value == value)
-        }) {
+        match self.known_contexts.seek(parent, value.0) {
             Ok(id) => Ok(id),
             Err(at) => {
                 if self.contexts.len() >= self.max_nodes {
@@ -766,7 +926,7 @@ impl<'a> Heap<'a> {
                     value,
                     level,
                 });
-                self.known_contexts.put(at, hash, id);
+                self.known_contexts.put(at, parent, value.0, id);
                 Ok(id)
             }
         }
@@ -949,67 +1109,148 @@ impl<'a> Heap<'a> {
         }
     }
 
-    fn gather(&mut self, info: &Term, range: u32, scope: &Scope) -> (usize, u64) {
+    #[inline]
+    fn gather_near(&self, info: &Term, scope: &Scope, out: &mut [u32; 32]) -> (usize, u64) {
         let root = if info.params() == 0 { 0 } else { scope.root };
-        self.note(0, Val(root));
+        out[0] = root;
         let (mut used, mut state) = (1_usize, u64::from(root));
-        let mut mask = info.mask & !FAR;
-        let first = index(scope.env).wrapping_add(1);
-        let (mut near, mut skipped) = (scope.mask, 0_u32);
-        while mask != 0 {
-            let idx = mask.trailing_zeros();
-            let value = if idx < scope.count {
-                let at = scope.top.wrapping_sub(1).wrapping_sub(index(idx));
-                self.vars.get(at).copied().unwrap_or(Val::NONE)
-            } else if scope.chain != 0 {
-                self.read(scope, idx)
+        let bound = if scope.count >= NEAR {
+            u32::MAX
+        } else {
+            1_u32.wrapping_shl(scope.count).wrapping_sub(1)
+        };
+        let mut local = info.mask & !FAR & bound;
+        let top = scope.top.wrapping_sub(1);
+        while local != 0 {
+            let at = top.wrapping_sub(index(local.trailing_zeros()));
+            let value = self.vars.get(at).copied().unwrap_or(Val::NONE);
+            if let Some(slot) = out.get_mut(used) {
+                *slot = value.0;
+            }
+            used = used.wrapping_add(1);
+            state = step(state, value.0);
+            local &= local.wrapping_sub(1);
+        }
+        let mut outer = info.mask & !FAR & !bound;
+        if outer != 0 {
+            if scope.chain != 0 {
+                while outer != 0 {
+                    let value =
+                        self.peek_env(scope, outer.trailing_zeros().wrapping_sub(scope.count));
+                    if let Some(slot) = out.get_mut(used) {
+                        *slot = value.0;
+                    }
+                    used = used.wrapping_add(1);
+                    state = step(state, value.0);
+                    outer &= outer.wrapping_sub(1);
+                }
             } else {
-                let bit = 1_u32.wrapping_shl(idx.wrapping_sub(scope.count));
-                while near & bit.wrapping_sub(1) != 0 {
-                    near &= near.wrapping_sub(1);
-                    skipped = skipped.wrapping_add(1);
+                let first = index(scope.env).wrapping_add(1);
+                let mut near = scope.mask & !FAR;
+                let mut skipped = 0_u32;
+                let mut wanted = outer.wrapping_shr(scope.count);
+                while wanted != 0 {
+                    let bit = wanted.isolate_lowest_one();
+                    let below = near & bit.wrapping_sub(1);
+                    skipped = skipped.wrapping_add(below.count_ones());
+                    near ^= below;
+                    let value = if near & bit == 0 {
+                        0
+                    } else {
+                        self.pool
+                            .get(first.wrapping_add(index(skipped)))
+                            .copied()
+                            .unwrap_or(0)
+                    };
+                    if let Some(slot) = out.get_mut(used) {
+                        *slot = value;
+                    }
+                    used = used.wrapping_add(1);
+                    state = step(state, value);
+                    wanted ^= bit;
                 }
-                if near & bit == 0 {
-                    Val::NONE
-                } else {
-                    let at = first.wrapping_add(index(skipped));
-                    self.pool.get(at).copied().map_or(Val::NONE, Val)
-                }
-            };
+            }
+        }
+        (used, state)
+    }
+
+    fn gather_far(&mut self, info: &Term, range: u32, scope: &Scope) -> (usize, u64) {
+        let mut stack = [0_u32; 32];
+        let (mut used, mut state) = self.gather_near(info, scope, &mut stack);
+        if self.buffer.len() < used {
+            self.buffer.resize(used, 0);
+        }
+        if let (Some(dst), Some(src)) = (self.buffer.get_mut(..used), stack.get(..used)) {
+            dst.copy_from_slice(src);
+        }
+        for idx in NEAR..range {
+            let value = self.read(scope, idx);
             self.note(used, value);
             used = used.wrapping_add(1);
             state = step(state, value.0);
-            mask &= mask.wrapping_sub(1);
-        }
-        if info.uses_far() {
-            for idx in NEAR..range {
-                let value = self.read(scope, idx);
-                self.note(used, value);
-                used = used.wrapping_add(1);
-                state = step(state, value.0);
-            }
         }
         (used, state)
     }
 
     pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
         let info = self.usable(term, scope)?;
-        let range = self.terms.range(term, &info);
-        let mut level = self.terms.level(term);
-        let term = self.terms.first_copy(term, &info);
-        let (used, state) = if is_deep(range) {
+        let first = self.terms.first_copy(term, &info);
+        self.close_with_info(shape, term, &info, first, scope)
+    }
+
+    fn close_with_info(
+        &mut self,
+        shape: Shape,
+        term: TermId,
+        info: &Term,
+        first: TermId,
+        scope: &Scope,
+    ) -> Result<Val, Code> {
+        let range = self.terms.range(term, info);
+        let level = self.terms.level(term);
+        if !info.uses_far() && info.mask == 0 {
+            let root = if info.params() == 0 { 0 } else { scope.root };
+            return self.intern_close0(shape, first, root, level);
+        }
+        if is_deep(range) {
             let chain = self.chain(range, scope)?;
             let root = if info.params() == 0 { 0 } else { scope.root };
-            self.note(0, Val(root));
-            self.note(1, Val(chain));
-            (2, pair(root, chain))
-        } else {
-            self.gather(&info, range, scope)
-        };
-        let hash = hash2(pair(shape.tag(), term.0), state);
+            let wanted = [root, chain];
+            let state = pair(root, chain);
+            return self.intern_close_span(shape, first, &wanted, state, level, true);
+        }
+        if !info.uses_far() {
+            let mut stack = [0_u32; 32];
+            let (used, state) = self.gather_near(info, scope, &mut stack);
+            let wanted = stack.get(..used).ok_or(Fail::Invalid)?;
+            return self.intern_close_span(shape, first, wanted, state, level, false);
+        }
+        let (used, state) = self.gather_far(info, range, scope);
+        let buffer = core::mem::take(&mut self.buffer);
+        let result = (|| {
+            let wanted = buffer.get(..used).ok_or(Fail::Invalid)?;
+            self.intern_close_span(shape, first, wanted, state, level, false)
+        })();
+        self.buffer = buffer;
+        result
+    }
+
+    #[inline]
+    fn intern_close0(
+        &mut self,
+        shape: Shape,
+        term: TermId,
+        root: u32,
+        level: u32,
+    ) -> Result<Val, Code> {
+        let kind = shape.close0_kind();
+        let l1_hash = hash_tagged_pair(kind, term.0, root);
+        if let Some(id) = self.cell_l1.get(l1_hash, kind, term.0, root) {
+            return Ok(Val(id));
+        }
+        let hash = hash2(pair(shape.tag(), term.0), u64::from(root));
         let (slots, pool) = (&self.slots, &self.pool);
-        let wanted = self.buffer.get(..used).ok_or(Fail::Invalid)?;
-        let found = self.known.seek(hash, |id| {
+        let at = match self.known.seek(hash, |id| {
             let Some(slot) = slots.get(index(id)) else {
                 return false;
             };
@@ -1023,24 +1264,65 @@ impl<'a> Heap<'a> {
                 }
                 _ => return false,
             };
-            pool.get(env..env.wrapping_add(wanted.len()))
-                .is_some_and(|own| own.iter().zip(wanted).all(|(a, b)| a == b))
-        });
-        let at = match found {
-            Ok(id) => return Ok(Val(id)),
+            pool.get(env) == Some(&root)
+        }) {
+            Ok(id) => {
+                self.cell_l1.set(l1_hash, kind, term.0, root, id);
+                return Ok(Val(id));
+            }
             Err(at) => at,
         };
-        let env = if let &[0] = wanted {
+        let env = if root == 0 {
             0
         } else {
             let env = u32::try_from(self.pool.len()).map_err(|_| Fail::Nodes)?;
-            if self.pool.len().saturating_add(wanted.len()) > self.max_nodes {
+            if self.pool.len().saturating_add(1) > self.max_nodes {
                 return Err(Fail::Nodes.into());
             }
-            self.pool.extend_from_slice(wanted);
             env
         };
-        if is_deep(range) {
+        let id = self.push_slot(shape.cell(term, env), level, Val::NONE)?;
+        if root != 0 {
+            self.pool.push(root);
+        }
+        self.known.put(at, hash, id);
+        self.cell_l1.set(l1_hash, kind, term.0, root, id);
+        Ok(Val(id))
+    }
+
+    #[inline]
+    fn intern_close_span(
+        &mut self,
+        shape: Shape,
+        term: TermId,
+        wanted: &[u32],
+        state: u64,
+        base_level: u32,
+        deep: bool,
+    ) -> Result<Val, Code> {
+        let hash = hash2(pair(shape.tag(), term.0), state);
+        let (slots, pool) = (&self.slots, &self.pool);
+        let at = match self.known.seek(hash, |id| {
+            let Some(slot) = slots.get(index(id)) else {
+                return false;
+            };
+            let env = match (slot.cell, shape) {
+                (Cell::Lam { term: own, env }, Shape::Lam)
+                | (Cell::Pi { term: own, env }, Shape::Pi)
+                | (Cell::Thunk { term: own, env }, Shape::Thunk)
+                    if own == term =>
+                {
+                    index(env)
+                }
+                _ => return false,
+            };
+            pool.get(env..env.wrapping_add(wanted.len())) == Some(wanted)
+        }) {
+            Ok(id) => return Ok(Val(id)),
+            Err(at) => at,
+        };
+        let mut level = base_level;
+        if deep {
             level = level.max(wanted.get(1).map_or(u32::MAX, |&at| self.context_level(at)));
         } else {
             for &value in wanted.iter().skip(1) {
@@ -1049,7 +1331,14 @@ impl<'a> Heap<'a> {
                 }
             }
         }
-        self.insert(at, hash, shape.cell(term, env), level, Val::NONE)
+        let env = u32::try_from(self.pool.len()).map_err(|_| Fail::Nodes)?;
+        if self.pool.len().saturating_add(wanted.len()) > self.max_nodes {
+            return Err(Fail::Nodes.into());
+        }
+        let id = self.push_slot(shape.cell(term, env), level, Val::NONE)?;
+        self.pool.extend_from_slice(wanted);
+        self.known.put(at, hash, id);
+        Ok(Val(id))
     }
 
     #[inline]
@@ -1058,7 +1347,7 @@ impl<'a> Heap<'a> {
         let first = self.terms.first_copy(term, &info);
         if !self.fill(&info, first, scope, key) {
             key.used = 0;
-            key.cell = self.close(Shape::Thunk, term, scope)?;
+            key.cell = self.close_with_info(Shape::Thunk, term, &info, first, scope)?;
         }
         Ok(())
     }
@@ -1072,16 +1361,25 @@ impl<'a> Heap<'a> {
         key.words[0] = first.0.wrapping_add(1);
         key.words[1] = root;
         let mut state = pair(first.0, root);
+        let mask = info.mask;
+        if mask == 0 {
+            key.used = 2;
+            key.hash = hash1(state);
+            return true;
+        }
+        if index(mask.count_ones()) > WIDE.saturating_sub(2) {
+            return false;
+        }
         let mut used = 2_usize;
         let bound = if scope.count >= NEAR {
             u32::MAX
         } else {
             1_u32.wrapping_shl(scope.count).wrapping_sub(1)
         };
-        let mut mask = info.mask & bound;
+        let mut local = mask & bound;
         let top = scope.top.wrapping_sub(1);
-        while mask != 0 {
-            let at = top.wrapping_sub(index(mask.trailing_zeros()));
+        while local != 0 {
+            let at = top.wrapping_sub(index(local.trailing_zeros()));
             let (Some(&Val(value)), Some(word)) = (self.vars.get(at), key.words.get_mut(used))
             else {
                 return false;
@@ -1089,9 +1387,9 @@ impl<'a> Heap<'a> {
             *word = value;
             state = step(state, value);
             used = used.wrapping_add(1);
-            mask &= mask.wrapping_sub(1);
+            local &= local.wrapping_sub(1);
         }
-        let outer = info.mask & !bound;
+        let outer = mask & !bound;
         if outer != 0 {
             let Some(end) = self.fill_outer(outer.wrapping_shr(scope.count), scope, key, used)
             else {
@@ -1123,10 +1421,9 @@ impl<'a> Heap<'a> {
         let mut near = scope.mask & !FAR;
         while wanted != 0 {
             let bit = wanted.isolate_lowest_one();
-            while near & bit.wrapping_sub(1) != 0 {
-                near &= near.wrapping_sub(1);
-                at = at.wrapping_add(1);
-            }
+            let below = near & bit.wrapping_sub(1);
+            at = at.wrapping_add(index(below.count_ones()));
+            near ^= below;
             let value = if near & bit == 0 {
                 0
             } else {
@@ -2288,6 +2585,248 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn intern_app_arity_and_apply_more_match_reference_model() -> Result<(), Code> {
+        use alloc::collections::BTreeMap;
+
+        let source = Source::new(NODES);
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let mut model: BTreeMap<(u32, Vec<u32>), Val> = BTreeMap::new();
+        let mut heads = Vec::new();
+        for i in 0..8_u32 {
+            heads.push(heap.make(Cell::Sort(LevelId(i)))?);
+        }
+        let first_head = heads.first().copied().ok_or(Fail::Invalid)?;
+        let mut atoms = Vec::new();
+        for i in 0..24_u32 {
+            atoms.push(heap.local(i, first_head)?);
+        }
+        let mut rng = 0x1234_5678_9abc_def0_u64;
+        let mut next = |bound: usize| -> usize {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            usize::try_from(rng % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
+        };
+        for step in 0..2_000_u32 {
+            let func = heads.get(next(heads.len())).copied().ok_or(Fail::Invalid)?;
+            let arity = match next(10) {
+                0 => 0,
+                1..=3 => 1,
+                4..=6 => 2,
+                7 => 3,
+                8 => 5,
+                _ => 17,
+            };
+            let mut args = Vec::with_capacity(arity);
+            for _ in 0..arity {
+                args.push(atoms.get(next(atoms.len())).copied().ok_or(Fail::Invalid)?);
+            }
+            let direct = heap.apply(func, &args)?;
+            if arity == 0 {
+                assert_eq!(direct, func);
+                continue;
+            }
+            let key = (func.0, args.iter().map(|v| v.0).collect::<Vec<_>>());
+            match model.get(&key).copied() {
+                Some(prev) => assert_eq!(direct, prev, "step {step} arity {arity}"),
+                None => {
+                    model.insert(key, direct);
+                }
+            }
+            assert_eq!(heap.head(direct), func);
+            assert_eq!(heap.args(direct), args.as_slice());
+            let expected_level = args
+                .iter()
+                .fold(heap.level(func), |acc, &v| acc.max(heap.level(v)));
+            assert_eq!(heap.level(direct), expected_level);
+
+            if let &[single] = args.as_slice() {
+                assert_eq!(heap.app(func, single)?, direct);
+            } else {
+                let split = 1 + next(arity - 1);
+                let (front, back) = args.split_at(split);
+                let partial = heap.apply(func, back)?;
+                let chained = if let &[single] = front {
+                    heap.app(partial, single)?
+                } else {
+                    heap.apply(partial, front)?
+                };
+                assert_eq!(chained, direct, "apply_more mismatch at step {step}");
+                assert_eq!(heap.prefix(direct, back.len())?, partial);
+            }
+        }
+
+        let mut tight = Heap::new(&source, 8, true, true);
+        let h = tight.make(Cell::Sort(LevelId(0)))?;
+        let a = tight.local(1, h)?;
+        let b = tight.local(2, h)?;
+        let c = tight.local(3, h)?;
+        let _ = tight.apply(h, &[a, b, c, a, b, c, a, b])?;
+        let before = (tight.slots.len(), tight.args.len(), tight.tables_size());
+        assert_eq!(tight.app(h, a), Err(Fail::Nodes.into()));
+        assert_eq!(tight.apply(h, &[a, b]), Err(Fail::Nodes.into()));
+        assert_eq!(tight.apply(h, &[a, b, c, b]), Err(Fail::Nodes.into()));
+        assert_eq!(
+            (tight.slots.len(), tight.args.len(), tight.tables_size()),
+            before
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn full_heap_slots_refuse_app_arities_atomically() -> Result<(), Code> {
+        let source = Source::new(NODES);
+        let mut slot_tight = Heap::new(&source, 6, true, true);
+        let sh = slot_tight.make(Cell::Sort(LevelId(0)))?;
+        let sa = slot_tight.local(1, sh)?;
+        let sb = slot_tight.local(2, sh)?;
+        let sc = slot_tight.local(3, sh)?;
+        let _ = slot_tight.app(sh, sa)?;
+        let sbefore = (
+            slot_tight.slots.len(),
+            slot_tight.args.len(),
+            slot_tight.tables_size(),
+        );
+        assert_eq!(slot_tight.app(sh, sb), Err(Fail::Nodes.into()));
+        assert_eq!(slot_tight.apply(sh, &[sb, sc]), Err(Fail::Nodes.into()));
+        assert_eq!(slot_tight.apply(sh, &[sb, sc, sa]), Err(Fail::Nodes.into()));
+        assert_eq!(
+            (
+                slot_tight.slots.len(),
+                slot_tight.args.len(),
+                slot_tight.tables_size()
+            ),
+            sbefore
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn key_and_close_agree_across_empty_near_sparse_far_and_deep_scopes() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        for way in 0..5_u32 {
+            let source = Source::new(NODES);
+            let mut heap = Heap::new(&source, NODES, true, true);
+            let (mut scope, _) = filled(&mut heap, 160, way)?;
+            let mut sparse = Scope::empty();
+            for idx in 0..40_u32 {
+                let val = if idx & 3 == 1 {
+                    Val::NONE
+                } else {
+                    heap.local(idx.saturating_add(500), Val::NONE)?
+                };
+                sparse = step(&mut heap, &sparse, val, way, idx)?;
+            }
+            let closed_empty = applied(&mut heap, &levels, &[])?;
+            let closed_empty_val = heap.close(Shape::Thunk, closed_empty, &scope)?;
+            assert_eq!(
+                heap.close(Shape::Thunk, closed_empty, &sparse)?,
+                closed_empty_val
+            );
+            let mut k1 = Key::EMPTY;
+            heap.key(closed_empty, &scope, &mut k1)?;
+            assert_eq!(k1.used, 2);
+            assert_eq!(k1.cell, Val::NONE);
+
+            for vars_list in [
+                &[0_u32][..],
+                &[0, 5, 19],
+                &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+                &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+                &[0, 31],
+                &[0, 15, 32],
+                &[0, 127],
+                &[0, 128, 155],
+            ] {
+                let term = applied(&mut heap, &levels, vars_list)?;
+                let mut k_a = Key::EMPTY;
+                let mut k_b = Key::EMPTY;
+                heap.key(term, &scope, &mut k_a)?;
+                heap.key(term, &scope, &mut k_b)?;
+                assert_eq!(k_a.used, k_b.used);
+                assert_eq!(k_a.hash, k_b.hash);
+                assert_eq!(k_a.cell, k_b.cell);
+                assert_eq!(k_a.words, k_b.words);
+                let expects_fallback = vars_list.len() > 14 || vars_list.iter().any(|&v| v >= NEAR);
+                if expects_fallback {
+                    assert_eq!(k_a.used, 0);
+                    let closed = heap.close(Shape::Thunk, term, &scope)?;
+                    assert_eq!(k_a.cell, closed);
+                } else {
+                    assert_eq!(k_a.used, vars_list.len().saturating_add(2));
+                    assert_eq!(k_a.cell, Val::NONE);
+                }
+            }
+
+            let outer_term = applied(&mut heap, &levels, &[0, 3, 7, 15, 22])?;
+            let outer_lam = heap.close(Shape::Lam, outer_term, &sparse)?;
+            let mut inner = heap.opened(outer_lam)?;
+            let extra = heap.local(999, Val::NONE)?;
+            inner = heap.bind(&inner, extra)?;
+            let mut k_outer = Key::EMPTY;
+            heap.key(outer_term, &inner, &mut k_outer)?;
+            let mut k_check = Key::EMPTY;
+            heap.key(outer_term, &inner, &mut k_check)?;
+            assert_eq!(k_outer.used, k_check.used);
+            assert_eq!(k_outer.hash, k_check.hash);
+            assert_eq!(k_outer.words, k_check.words);
+
+            let prev_val = heap.local(1_000, Val::NONE)?;
+            scope = heap.deepen(&scope, prev_val)?;
+            let deep_term = applied(&mut heap, &levels, &[0, 140])?;
+            let d1 = heap.close(Shape::Pi, deep_term, &scope)?;
+            let d2 = heap.close(Shape::Pi, deep_term, &scope)?;
+            assert_eq!(d1, d2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn proj_cells_dedup_and_respect_epoch_clears() -> Result<(), Code> {
+        let source = Source::new(NODES);
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let base = heap.make(Cell::Sort(LevelId(0)))?;
+        let p1 = heap.make(Cell::Proj {
+            name: NameId(7),
+            idx: 2,
+            value: base,
+        })?;
+        let p2 = heap.make(Cell::Proj {
+            name: NameId(7),
+            idx: 2,
+            value: base,
+        })?;
+        let p3 = heap.make(Cell::Proj {
+            name: NameId(7),
+            idx: 3,
+            value: base,
+        })?;
+        assert_eq!(p1, p2);
+        assert_ne!(p1, p3);
+        let mut tight = Heap::new(&source, 2, true, true);
+        let s = tight.make(Cell::Sort(LevelId(0)))?;
+        assert_eq!(
+            tight.make(Cell::Proj {
+                name: NameId(1),
+                idx: 0,
+                value: s,
+            }),
+            Err(Fail::Nodes.into())
+        );
+        heap.clear();
+        let fresh = heap.make(Cell::Sort(LevelId(0)))?;
+        assert_eq!(
+            heap.make(Cell::Proj {
+                name: NameId(7),
+                idx: 2,
+                value: fresh,
+            })?,
+            Val(2)
+        );
         Ok(())
     }
 }
