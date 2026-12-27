@@ -516,24 +516,41 @@ impl Core<'_> {
 
     fn spines(&mut self, a: Val, b: Val, name: NameId) -> Res<bool> {
         let count = self.arity(a);
-        if count != self.arity(b) {
-            return Ok(false);
+        if a == b || count != self.arity(b) {
+            return Ok(a == b);
         }
         self.walk(count)?;
-        let mut skip = self.constant(name).map_or(0, |c| c.skip);
-        let (la, ra) = self.heap.step_args_pair(a, b);
-        for at in (0..count).rev() {
-            let (left, right) = self
-                .heap
-                .pair_arg_at(a, b, at, &la, &ra)
-                .ok_or(Fail::Invalid)?;
-            let skipped = skip & 1 != 0;
-            skip = skip.wrapping_shr(1);
-            if !skipped && left != right && !self.conv(left, right)? {
+        let skip = self.constant(name).map_or(0, |c| c.skip);
+        let (mut left, mut right, mut peeled) = (a, b, Vec::new());
+        while left != right
+            && let Cell::AppStep { prev: l, arg, .. } = self.heap.cell(left)
+            && let Cell::AppStep { prev, arg: y, .. } = self.heap.cell(right)
+        {
+            if l == prev && peeled.is_empty() {
+                return self.agrees(skip, count.saturating_sub(1), arg, y);
+            }
+            peeled.push((arg, y));
+            (left, right) = (l, prev);
+        }
+        let rest = count.saturating_sub(peeled.len());
+        for (past, at) in (0..rest).rev().zip(0..).filter(|_| left != right) {
+            let x = self.heap.app_arg(left, past).ok_or(Fail::Invalid)?;
+            let y = self.heap.app_arg(right, past).ok_or(Fail::Invalid)?;
+            if !self.agrees(skip, at, x, y)? {
+                return Ok(false);
+            }
+        }
+        for (at, &(x, y)) in (rest..count).zip(peeled.iter().rev()) {
+            if !self.agrees(skip, at, x, y)? {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    fn agrees(&mut self, skip: u64, at: usize, left: Val, right: Val) -> Res<bool> {
+        let bit = u32::try_from(at).ok().and_then(|at| skip.checked_shr(at));
+        Ok(bit.is_some_and(|bit| bit & 1 != 0) || left == right || self.conv(left, right)?)
     }
 
     fn congruent(&mut self, a: Val, b: Val) -> Res<bool> {
@@ -800,6 +817,8 @@ impl<'a> EtaEnv<'a> for Core<'a> {
     }
 }
 
+#[cfg(test)]
+mod app_step_dag_test;
 #[cfg(test)]
 mod conv_dag_test;
 #[cfg(test)]

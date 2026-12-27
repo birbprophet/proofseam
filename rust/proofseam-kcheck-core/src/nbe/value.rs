@@ -498,48 +498,6 @@ impl<'a> Heap<'a> {
     }
 
     #[must_use]
-    pub fn step_args_opt(&self, at: Val) -> Vec<Val> {
-        let mut out = Vec::new();
-        if matches!(self.cell(at), Cell::AppStep { .. }) {
-            self.extend_args(at, &mut out);
-        }
-        out
-    }
-
-    #[must_use]
-    pub fn arg_in(&self, at: Val, past: usize, buf: &[Val]) -> Option<Val> {
-        if buf.is_empty() {
-            self.args(at).get(past).copied()
-        } else {
-            buf.get(past).copied()
-        }
-    }
-
-    #[must_use]
-    pub fn step_args_pair(&self, a: Val, b: Val) -> (Vec<Val>, Vec<Val>) {
-        let (mut la, mut ra) = (Vec::new(), Vec::new());
-        if matches!(self.cell(a), Cell::AppStep { .. })
-            || matches!(self.cell(b), Cell::AppStep { .. })
-        {
-            self.extend_args(a, &mut la);
-            self.extend_args(b, &mut ra);
-        }
-        (la, ra)
-    }
-
-    #[must_use]
-    pub fn pair_arg_at(
-        &self,
-        a: Val,
-        b: Val,
-        past: usize,
-        la: &[Val],
-        ra: &[Val],
-    ) -> Option<(Val, Val)> {
-        self.arg_in(a, past, la).zip(self.arg_in(b, past, ra))
-    }
-
-    #[must_use]
     pub fn app_arg_within(&self, mut cur: Val, goal: Val, room: u64) -> (bool, u64) {
         let (mut past, mut used) = (0_usize, 0_u64);
         loop {

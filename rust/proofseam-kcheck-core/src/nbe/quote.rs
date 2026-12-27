@@ -188,17 +188,7 @@ impl Core<'_> {
 
     fn quote_cell(&mut self, at: Val) -> Res<TermId> {
         let node = match self.heap.cell(at) {
-            Cell::App { count, .. } | Cell::AppStep { count, .. } => {
-                let mut term = self.quote(self.heap.head(at))?;
-                self.spend(u64::from(count.saturating_sub(1)))?;
-                let args = self.heap.step_args_opt(at);
-                for past in (0..index(count)).rev() {
-                    let arg =
-                        self.quote(self.heap.arg_in(at, past, &args).ok_or(Fail::Invalid)?)?;
-                    term = self.heap.terms.app(term, arg)?;
-                }
-                return Ok(term);
-            }
+            Cell::App { .. } | Cell::AppStep { .. } => return self.quote_spine(at),
             Cell::Const { name, levels } => Node::Const { name, levels },
             Cell::Sort(level) => Node::Sort(level),
             Cell::Local { .. } => return self.local_term(at),
@@ -236,6 +226,37 @@ impl Core<'_> {
             Cell::Thunk { .. } | Cell::Void => return Err(Fail::Invalid.into()),
         };
         self.make(node)
+    }
+
+    fn quote_spine(&mut self, at: Val) -> Res<TermId> {
+        let (mut base, mut known, mut steps) = (at, Val::NONE, Vec::new());
+        while known == Val::NONE
+            && let Cell::AppStep { prev, arg, .. } = self.heap.cell(base)
+        {
+            steps.push((base, arg));
+            base = prev;
+            known = self.caches.get(Side::Quote, base);
+        }
+        let (mut term, flat) = if known == Val::NONE {
+            (self.quote(self.heap.head(base))?, self.heap.app_arity(base))
+        } else {
+            (TermId(known.0), 0)
+        };
+        let cost = self.heap.app_arity(at).saturating_sub(1);
+        self.spend(u64::try_from(cost).map_err(|_| Fail::Nodes)?)?;
+        for past in (0..flat).rev() {
+            let arg = self.quote(self.heap.app_arg(base, past).ok_or(Fail::Invalid)?)?;
+            term = self.heap.terms.app(term, arg)?;
+        }
+        if known == Val::NONE && !steps.is_empty() {
+            self.caches.set(Side::Quote, base, Val(term.0));
+        }
+        while let Some((step, arg)) = steps.pop() {
+            let arg = self.quote(arg)?;
+            term = self.heap.terms.app(term, arg)?;
+            self.caches.set(Side::Quote, step, Val(term.0));
+        }
+        Ok(term)
     }
 
     fn quote_binders(
