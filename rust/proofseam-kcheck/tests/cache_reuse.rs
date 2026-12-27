@@ -508,3 +508,230 @@ fn reused_core_matches_fresh_core_across_valid_rejected_and_tight_budgets() -> R
     }
     Ok(())
 }
+
+fn push_balanced_prop_tree(
+    out: &mut String,
+    next_name: &mut usize,
+    next_expr: &mut usize,
+    prefix: &str,
+    leaves: usize,
+    bot_id: usize,
+) -> usize {
+    let mut layer = Vec::with_capacity(leaves);
+    for i in 0..leaves {
+        let nm = *next_name;
+        *next_name = next_name.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"in":{nm},"str":{{"pre":0,"str":"{prefix}{i}"}}}}"#
+        );
+        let _ = writeln!(
+            out,
+            r#"{{"def":{{"name":{nm},"levelParams":[],"type":0,"value":{bot_id},"hints":"abbrev","safety":"safe","all":[{nm}]}}}}"#
+        );
+        let eid = *next_expr;
+        *next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(out, r#"{{"ie":{eid},"const":{{"name":{nm},"us":[]}}}}"#);
+        layer.push(eid);
+    }
+    while layer.len() > 1 {
+        let mut next = Vec::with_capacity(layer.len().saturating_add(1).wrapping_shr(1));
+        let mut iter = layer.into_iter();
+        while let Some(left) = iter.next() {
+            if let Some(right) = iter.next() {
+                let eid = *next_expr;
+                *next_expr = next_expr.saturating_add(1);
+                let _ = writeln!(
+                    out,
+                    r#"{{"ie":{eid},"forallE":{{"name":0,"type":{left},"body":{right},"binderInfo":"default"}}}}"#
+                );
+                next.push(eid);
+            } else {
+                next.push(left);
+            }
+        }
+        layer = next;
+    }
+    layer.into_iter().next().unwrap_or(bot_id)
+}
+
+fn build_quote_map_overflow_inductive(depth: usize, leaves: usize, bad_type: bool) -> String {
+    let meta = FAMILIES.lines().next().unwrap_or_default();
+    let mut out = String::new();
+    let _ = writeln!(out, "{meta}");
+    let _ = writeln!(out, r#"{{"in":1,"str":{{"pre":0,"str":"D"}}}}"#);
+    let _ = writeln!(out, r#"{{"in":2,"str":{{"pre":1,"str":"mk"}}}}"#);
+    let _ = writeln!(out, r#"{{"in":3,"str":{{"pre":1,"str":"rec"}}}}"#);
+    let _ = writeln!(out, r#"{{"in":4,"str":{{"pre":0,"str":"u"}}}}"#);
+    let _ = writeln!(out, r#"{{"il":1,"succ":0}}"#);
+    let _ = writeln!(out, r#"{{"il":2,"param":4}}"#);
+    let _ = writeln!(out, r#"{{"ie":0,"sort":0}}"#);
+    let _ = writeln!(out, r#"{{"ie":1,"sort":1}}"#);
+    let _ = writeln!(out, r#"{{"ie":2,"sort":2}}"#);
+    let _ = writeln!(out, r#"{{"ie":3,"bvar":0}}"#);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":4,"forallE":{{"name":0,"type":0,"body":3,"binderInfo":"default"}}}}"#
+    );
+    let mut next_name = 5_usize;
+    let mut next_expr = 5_usize;
+    let w0 = push_balanced_prop_tree(&mut out, &mut next_name, &mut next_expr, "a", leaves, 4);
+    let w1 = push_balanced_prop_tree(&mut out, &mut next_name, &mut next_expr, "b", leaves, 4);
+    let mut dag = 4_usize;
+    for k in 0..depth {
+        let w = if k & 1 == 0 { w0 } else { w1 };
+        let r = next_expr;
+        next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{r},"forallE":{{"name":0,"type":{w},"body":{dag},"binderInfo":"default"}}}}"#
+        );
+        let n = next_expr;
+        next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{n},"forallE":{{"name":0,"type":{dag},"body":{r},"binderInfo":"default"}}}}"#
+        );
+        dag = n;
+    }
+    let d_const = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{d_const},"const":{{"name":1,"us":[]}}}}"#);
+    let mk_ty = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{mk_ty},"forallE":{{"name":0,"type":{dag},"body":{d_const},"binderInfo":"default"}}}}"#
+    );
+    let motive_ty = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{motive_ty},"forallE":{{"name":0,"type":{d_const},"body":2,"binderInfo":"default"}}}}"#
+    );
+    let mk_const = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{mk_const},"const":{{"name":2,"us":[]}}}}"#);
+    let mk_app = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{mk_app},"app":{{"fn":{mk_const},"arg":3}}}}"#
+    );
+    let bv1 = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{bv1},"bvar":1}}"#);
+    let bv2 = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{bv2},"bvar":2}}"#);
+    let mot_t = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{mot_t},"app":{{"fn":{bv2},"arg":3}}}}"#);
+    let t_pi = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{t_pi},"forallE":{{"name":0,"type":{d_const},"body":{mot_t},"binderInfo":"default"}}}}"#
+    );
+    let mot_mk_x = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{mot_mk_x},"app":{{"fn":{bv1},"arg":{mk_app}}}}}"#
+    );
+    let minor_ty = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{minor_ty},"forallE":{{"name":0,"type":{dag},"body":{mot_mk_x},"binderInfo":"default"}}}}"#
+    );
+    let rec_body = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{rec_body},"forallE":{{"name":0,"type":{minor_ty},"body":{t_pi},"binderInfo":"default"}}}}"#
+    );
+    let rec_ty = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{rec_ty},"forallE":{{"name":0,"type":{motive_ty},"body":{rec_body},"binderInfo":"default"}}}}"#
+    );
+    let min_x = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    if bad_type {
+        let _ = writeln!(out, r#"{{"ie":{min_x},"bvar":0}}"#);
+    } else {
+        let _ = writeln!(out, r#"{{"ie":{min_x},"app":{{"fn":{bv1},"arg":3}}}}"#);
+    }
+    let lam1 = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{lam1},"lam":{{"name":0,"type":{dag},"body":{min_x},"binderInfo":"default"}}}}"#
+    );
+    let lam2 = next_expr;
+    next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{lam2},"lam":{{"name":0,"type":{minor_ty},"body":{lam1},"binderInfo":"default"}}}}"#
+    );
+    let lam3 = next_expr;
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{lam3},"lam":{{"name":0,"type":{motive_ty},"body":{lam2},"binderInfo":"default"}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"inductive":{{"types":[{{"name":1,"levelParams":[],"type":1,"numParams":0,"numIndices":0,"numNested":0,"all":[1],"ctors":[2],"isRec":false,"isReflexive":false,"isUnsafe":false}}],"ctors":[{{"name":2,"levelParams":[],"type":{mk_ty},"induct":1,"cidx":0,"numParams":0,"numFields":1,"isUnsafe":false}}],"recs":[{{"name":3,"levelParams":[4],"type":{rec_ty},"all":[1],"numParams":0,"numIndices":0,"numMotives":1,"numMinors":1,"rules":[{{"ctor":2,"nfields":1,"rhs":{lam3}}}],"k":false,"isUnsafe":false}}]}}}}"#
+    );
+    out
+}
+
+#[test]
+fn quote_map_overflow_shared_dag_accepts_under_tight_budget_with_paired_controls()
+-> Result<(), String> {
+    for depth in [42_usize, 43] {
+        let valid = build_quote_map_overflow_inductive(depth, 40_000, false);
+        let out_j1 = run_cli(
+            &[
+                "--strict-axioms",
+                "--jobs",
+                "1",
+                "--max-steps",
+                "960000",
+                "-",
+            ],
+            &valid,
+        )?;
+        assert_eq!(
+            out_j1.status.code(),
+            Some(0),
+            "depth={depth} j1 failed: {}",
+            String::from_utf8_lossy(&out_j1.stderr)
+        );
+        let out_j8 = run_cli(
+            &[
+                "--strict-axioms",
+                "--jobs",
+                "8",
+                "--max-steps",
+                "960000",
+                "-",
+            ],
+            &valid,
+        )?;
+        assert_eq!(out_j1.status.code(), out_j8.status.code());
+        assert_eq!(out_j1.stdout, out_j8.stdout);
+        assert_eq!(out_j1.stderr, out_j8.stderr);
+
+        let negative = build_quote_map_overflow_inductive(depth, 40_000, true);
+        let neg_out = run_cli(&["--strict-axioms", "--jobs", "1", "-"], &negative)?;
+        assert_eq!(
+            neg_out.status.code(),
+            Some(1),
+            "depth={depth} negative control must fail closed"
+        );
+    }
+    Ok(())
+}

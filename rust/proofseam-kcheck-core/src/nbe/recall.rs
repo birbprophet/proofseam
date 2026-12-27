@@ -51,6 +51,7 @@ impl Fixed {
 }
 
 const QUOTE_START: usize = 1 << 6;
+const QUOTE_MOST_KEPT: usize = 1 << 18;
 
 const START: usize = 1 << 8;
 const MOST: usize = 1 << 18;
@@ -173,6 +174,10 @@ impl QuoteMap {
         }
     }
 
+    pub(super) const fn size(&self) -> usize {
+        self.slots.len()
+    }
+
     pub(super) fn begin(&mut self) {
         if self.len == 0 {
             return;
@@ -187,6 +192,12 @@ impl QuoteMap {
     }
 
     pub(super) fn clear(&mut self) {
+        if self.slots.len() > QUOTE_MOST_KEPT {
+            self.slots = Vec::new();
+            self.len = 0;
+            self.stamp = 1;
+            return;
+        }
         self.begin();
     }
 
@@ -200,7 +211,7 @@ impl QuoteMap {
 
     #[inline]
     pub(super) fn find(&self, term: TermId, place: u32) -> Option<TermId> {
-        if self.len == 0 {
+        if self.len == 0 || self.slots.is_empty() {
             return None;
         }
         let mask = self.slots.len().wrapping_sub(1);
@@ -220,11 +231,25 @@ impl QuoteMap {
 
     #[inline]
     pub(super) fn note(&mut self, term: TermId, place: u32, result: TermId) {
-        if self.len.wrapping_mul(2) >= self.slots.len() {
+        if self.limit == 0 {
+            return;
+        }
+        let cap = self.slots.len();
+        if cap == 0 || (self.len < self.limit && self.len.saturating_mul(2) >= cap) {
             self.grow();
         }
+        let max_fill = self
+            .slots
+            .len()
+            .saturating_sub(self.slots.len().wrapping_shr(2));
         let key = pair(place, term.0);
-        if place_slot(&mut self.slots, self.stamp, key, result.0) {
+        if place_or_evict(
+            &mut self.slots,
+            self.stamp,
+            key,
+            result.0,
+            self.len < max_fill,
+        ) {
             self.len = self.len.saturating_add(1);
         }
     }
@@ -232,10 +257,16 @@ impl QuoteMap {
     #[cold]
     fn grow(&mut self) {
         if self.len >= self.limit && !self.slots.is_empty() {
-            self.begin();
             return;
         }
-        let size = self.slots.len().wrapping_mul(2).max(QUOTE_START);
+        let size = if self.slots.is_empty() {
+            QUOTE_START
+        } else {
+            let Some(next) = self.slots.len().checked_mul(2) else {
+                return;
+            };
+            next
+        };
         let old = core::mem::replace(&mut self.slots, vec![QuoteSlot::EMPTY; size]);
         for slot in old {
             if slot.stamp == self.stamp {
@@ -243,6 +274,38 @@ impl QuoteMap {
             }
         }
     }
+}
+
+fn place_or_evict(
+    slots: &mut [QuoteSlot],
+    stamp: u32,
+    key: u64,
+    value: u32,
+    can_insert: bool,
+) -> bool {
+    let mask = slots.len().wrapping_sub(1);
+    let home = index(hash1(key)) & mask;
+    let mut at = home;
+    while let Some(slot) = slots.get_mut(at) {
+        if slot.stamp == stamp && slot.key == key {
+            slot.value = value;
+            return false;
+        }
+        if slot.stamp != stamp {
+            if can_insert {
+                *slot = QuoteSlot { key, value, stamp };
+                return true;
+            }
+            break;
+        }
+        at = at.wrapping_add(1) & mask;
+    }
+    if let Some(slot) = slots.get_mut(home)
+        && slot.stamp == stamp
+    {
+        *slot = QuoteSlot { key, value, stamp };
+    }
+    false
 }
 
 fn place_slot(slots: &mut [QuoteSlot], stamp: u32, key: u64, value: u32) -> bool {
@@ -720,6 +783,7 @@ mod tests {
 
     use super::{Found, Key, NEAR, NOTHING, Recall, TINY, WIDE};
     use crate::nbe::table::{Val, hash1, pair};
+    use crate::nbe::term::TermId;
 
     fn make_key(used: usize, id: u32, seed: u32) -> Key {
         let mut words = [0_u32; WIDE];
@@ -1024,5 +1088,185 @@ mod tests {
             assert_eq!(table.find(&key).value, Val(round.saturating_add(500)));
         }
         assert!(table.epoch >= 1 && table.epoch < 16);
+    }
+
+    fn verify_quote_map_invariants(map: &super::QuoteMap, model: &BTreeMap<(u32, u32), TermId>) {
+        use alloc::collections::BTreeSet;
+
+        use super::QUOTE_START;
+
+        let len = map.slots.len();
+        if len == 0 {
+            assert_eq!(map.len, 0);
+            assert_eq!(map.held(), 0);
+            return;
+        }
+        assert!(len >= QUOTE_START && len.is_power_of_two());
+        let max_fill = len.saturating_sub(len.wrapping_shr(2));
+        let live = map.held();
+        assert_eq!(map.len, live);
+        assert!(live <= max_fill && max_fill < len);
+
+        let mask = len.wrapping_sub(1);
+        let mut seen = BTreeSet::new();
+        for slot in &map.slots {
+            if slot.stamp != map.stamp {
+                continue;
+            }
+            assert!(seen.insert(slot.key), "duplicate key in QuoteMap");
+            let mut at = super::index(hash1(slot.key)) & mask;
+            let mut steps = 0_usize;
+            loop {
+                assert!(steps < len, "probe failed to terminate");
+                let cur = map.slots.get(at);
+                assert!(cur.is_some());
+                if let Some(cur) = cur {
+                    assert_eq!(cur.stamp, map.stamp, "broken probe chain");
+                    if cur.key == slot.key {
+                        assert_eq!(cur.value, slot.value);
+                        break;
+                    }
+                }
+                at = at.wrapping_add(1) & mask;
+                steps = steps.saturating_add(1);
+            }
+        }
+
+        for (&(term, place), &expected) in model {
+            let key = pair(place, term);
+            let mut at = super::index(hash1(key)) & mask;
+            let mut steps = 0_usize;
+            let mut probe_found = None;
+            loop {
+                assert!(steps < len, "find probe failed to terminate");
+                let Some(cur) = map.slots.get(at) else {
+                    break;
+                };
+                if cur.stamp != map.stamp {
+                    break;
+                }
+                if cur.key == key {
+                    probe_found = Some(TermId(cur.value));
+                    break;
+                }
+                at = at.wrapping_add(1) & mask;
+                steps = steps.saturating_add(1);
+            }
+            let got = map.find(TermId(term), place);
+            assert_eq!(got, probe_found);
+            if let Some(found) = got {
+                assert_eq!(found, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn quote_map_cap_single_slot_eviction_preserves_probe_invariants_and_shrinks() {
+        use super::{QUOTE_MOST_KEPT, QuoteMap};
+
+        let mut zero = QuoteMap::new(0);
+        zero.note(TermId(1), 1, TermId(2));
+        assert_eq!(zero.size(), 0);
+        assert_eq!(zero.held(), 0);
+        assert_eq!(zero.find(TermId(1), 1), None);
+
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || -> u32 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u32::try_from(state >> 32).unwrap_or(0)
+        };
+
+        for limit in [1_usize, 2, 17, 64, 128, 300] {
+            let mut map = QuoteMap::new(limit);
+            let mut model: BTreeMap<(u32, u32), TermId> = BTreeMap::new();
+            let total = limit.saturating_mul(6).saturating_add(120);
+            let mut prev_held = 0_usize;
+            for step in 0..total {
+                let id = if step.trailing_zeros() >= 2 && !model.is_empty() {
+                    let pick = step % model.len();
+                    model.keys().nth(pick).map_or(0, |&(t, _)| t)
+                } else {
+                    next() & 0x7ff
+                };
+                let place = (next() & 3).saturating_add(1);
+                let val = TermId(u32::try_from(step.saturating_add(1)).unwrap_or(1));
+                map.note(TermId(id), place, val);
+                model.insert((id, place), val);
+                let held = map.held();
+                assert!(held >= prev_held, "limit={limit} step={step} wiped table");
+                prev_held = held;
+                if step.trailing_zeros() >= 5 {
+                    verify_quote_map_invariants(&map, &model);
+                }
+            }
+            verify_quote_map_invariants(&map, &model);
+            let cap_fill = map.size().saturating_sub(map.size().wrapping_shr(2));
+            if limit <= 128 {
+                assert_eq!(map.held(), cap_fill);
+            }
+            assert_eq!(map.find(TermId(u32::MAX), u32::MAX), None);
+            map.clear();
+            assert_eq!(map.held(), 0);
+            assert!(map.size() > 0 && map.size() <= QUOTE_MOST_KEPT);
+        }
+
+        let mut collide = QuoteMap::new(64);
+        let mut cmodel: BTreeMap<(u32, u32), TermId> = BTreeMap::new();
+        let target_home = 7_usize;
+        let mut same_home: Vec<(u32, u32)> = Vec::new();
+        for cand in 1_u32..5_000 {
+            let key = pair(1, cand);
+            if super::index(hash1(key)) & 63 == target_home {
+                same_home.push((cand, 1));
+                if same_home.len() == 20 {
+                    break;
+                }
+            }
+        }
+        assert!(same_home.len() >= 16);
+        let mut filler = 10_000_u32;
+        while collide.held() < 48 {
+            let key = pair(2, filler);
+            if super::index(hash1(key)) & 63 != target_home {
+                let val = TermId(filler);
+                collide.note(TermId(filler), 2, val);
+                cmodel.insert((filler, 2), val);
+            }
+            filler = filler.saturating_add(1);
+        }
+        let first_home = same_home.first().copied().unwrap_or((0, 1));
+        collide.note(TermId(first_home.0), first_home.1, TermId(900_001));
+        cmodel.insert(first_home, TermId(900_001));
+        for (idx, &(term, place)) in same_home.iter().enumerate().skip(1) {
+            let val = TermId(900_100_u32.saturating_add(u32::try_from(idx).unwrap_or(0)));
+            collide.note(TermId(term), place, val);
+            cmodel.insert((term, place), val);
+            verify_quote_map_invariants(&collide, &cmodel);
+        }
+
+        let mut shrink_map = QuoteMap::new(QUOTE_MOST_KEPT.saturating_mul(2));
+        let over = u32::try_from(QUOTE_MOST_KEPT.saturating_add(16)).unwrap_or(0);
+        for id in 0..over {
+            shrink_map.note(TermId(id), 1, TermId(id.saturating_add(1)));
+        }
+        assert!(shrink_map.size() > QUOTE_MOST_KEPT);
+        shrink_map.begin();
+        assert_eq!(shrink_map.held(), 0);
+        assert!(shrink_map.size() > QUOTE_MOST_KEPT);
+        shrink_map.clear();
+        assert_eq!(shrink_map.held(), 0);
+        assert_eq!(shrink_map.size(), 0);
+
+        let mut kept_map = QuoteMap::new(QUOTE_MOST_KEPT);
+        for id in 0..1_024_u32 {
+            kept_map.note(TermId(id), 1, TermId(id.saturating_add(1)));
+        }
+        let kept_size = kept_map.size();
+        assert!(kept_size > 0 && kept_size <= QUOTE_MOST_KEPT);
+        kept_map.clear();
+        assert_eq!(kept_map.held(), 0);
+        assert_eq!(kept_map.size(), kept_size);
     }
 }
