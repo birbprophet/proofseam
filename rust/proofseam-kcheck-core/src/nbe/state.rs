@@ -7,6 +7,7 @@ use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::limits::Limits;
 use crate::nat::Nat;
 
+use super::check::inner_memo::Far;
 use super::constant::{Constant, Inductive, Kind, ProjCache, Recursor, TelCache};
 use super::fail::{Code, Fail, Res};
 use super::infer::infer_pi_memo::InferPiCache;
@@ -37,6 +38,10 @@ pub struct Switches(pub u32);
 impl Switches {
     pub const ALL: Self = Self(u32::MAX);
     pub const NONE: Self = Self(0);
+
+    const fn memo(self, bit: u32) -> Memo {
+        Memo::new(MEMO_LIMIT, self.has(bit))
+    }
 
     pub(super) const fn has(self, bit: u32) -> bool {
         self.0.wrapping_shr(bit) & 1 != 0
@@ -81,6 +86,7 @@ pub(super) struct Caches {
     pub(super) conv: Memo,
     pub(super) fits: Memo,
     pub(super) bodies: Memo,
+    pub(super) far: [[Far; 2]; 2],
     pub(super) levels: Memo,
     pub(super) lists: Memo,
     pub(super) rooted: Memo,
@@ -100,20 +106,17 @@ impl Caches {
         Self {
             switches: on,
             sides: [const { Paged::new() }; 10],
-            conv: Memo::new(MEMO_LIMIT, on.has(4)),
-            fits: Memo::new(MEMO_LIMIT, on.has(0)),
-            bodies: Memo::new(MEMO_LIMIT, on.has(0)),
-            levels: Memo::new(MEMO_LIMIT, on.has(5)),
-            lists: Memo::new(MEMO_LIMIT, on.has(5)),
-            rooted: Memo::new(MEMO_LIMIT, on.has(7)),
+            conv: on.memo(4),
+            fits: on.memo(0),
+            bodies: on.memo(0),
+            far: [const { [const { Far::new() }; 2] }; 2],
+            levels: on.memo(5),
+            lists: on.memo(5),
+            rooted: on.memo(7),
             recall: Recall::new(),
             infer_pi: InferPiCache::new(),
-            spare: (
-                Memo::new(MEMO_LIMIT, on.has(4)),
-                Memo::new(MEMO_LIMIT, on.has(0)),
-                Memo::new(MEMO_LIMIT, on.has(0)),
-            ),
-            stuck: Memo::new(MEMO_LIMIT, on.has(2)),
+            spare: (on.memo(4), on.memo(0), on.memo(0)),
+            stuck: on.memo(2),
             recent: Vec::new(),
             proj: ProjCache::new(),
             telescopes: TelCache::new(),
@@ -126,29 +129,23 @@ impl Caches {
         self.switches.has(bit)
     }
 
-    const fn memos(&self) -> [&Memo; 10] {
-        [
-            &self.conv,
-            &self.fits,
-            &self.bodies,
-            &self.levels,
-            &self.lists,
-            &self.rooted,
-            &self.stuck,
-            &self.spare.0,
-            &self.spare.1,
-            &self.spare.2,
-        ]
+    fn memos(&self) -> impl Iterator<Item = &Memo> {
+        let active = [&self.conv, &self.fits, &self.bodies];
+        let other = [&self.levels, &self.lists, &self.rooted, &self.stuck];
+        let (a, b, c) = &self.spare;
+        active.into_iter().chain(other).chain([a, b, c])
     }
 
     fn tables_size(&self) -> usize {
-        self.memos().iter().fold(
-            self.proj
-                .size()
-                .saturating_add(self.telescopes.size())
-                .saturating_add(self.infer_pi.size()),
-            |s, m| s.saturating_add(m.size()),
-        )
+        self.memos()
+            .map(Memo::size)
+            .chain(self.far.iter().flatten().map(Far::size))
+            .chain([
+                self.proj.size(),
+                self.telescopes.size(),
+                self.infer_pi.size(),
+            ])
+            .fold(0, usize::saturating_add)
     }
 
     #[inline]
@@ -186,9 +183,9 @@ impl Caches {
         self.levels.clear();
         self.lists.clear();
         self.rooted.clear();
-        self.spare.0.clear();
-        self.spare.1.clear();
-        self.spare.2.clear();
+        let (a, b, c) = &mut self.spare;
+        [a, b, c].into_iter().for_each(Memo::clear);
+        self.far.iter_mut().flatten().for_each(Far::clear);
         self.recall.clear();
         self.infer_pi.clear();
         self.reset_ephemeral();
@@ -201,11 +198,11 @@ impl Caches {
     pub(super) fn held(&self) -> Vec<usize> {
         let mut held: Vec<usize> = self
             .memos()
-            .into_iter()
             .map(Memo::held)
             .chain(self.sides.iter().map(Paged::held))
             .collect();
         held.extend([
+            self.far.iter().flatten().map(Far::held).sum(),
             self.recent.len(),
             self.recall.held(),
             self.infer_pi.held(),
@@ -253,6 +250,7 @@ impl Caches {
     }
 
     const fn swap_spare(&mut self) {
+        self.far.swap(0, 1);
         core::mem::swap(&mut self.conv, &mut self.spare.0);
         core::mem::swap(&mut self.fits, &mut self.spare.1);
         core::mem::swap(&mut self.bodies, &mut self.spare.2);
@@ -276,6 +274,7 @@ impl Caches {
         for (side, at) in self.pending.take().unwrap_or_default() {
             self.write(side, at, Val::NONE);
         }
+        self.far[0].iter_mut().for_each(Far::clear);
         self.recall.forget_noted();
         self.infer_pi.forget_noted();
         [&mut self.conv, &mut self.fits, &mut self.bodies]

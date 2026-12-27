@@ -1,4 +1,4 @@
-mod inner_memo;
+pub(super) mod inner_memo;
 
 use alloc::vec::Vec;
 
@@ -9,7 +9,7 @@ use super::constant::{
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
-use super::table::{Memo, pair};
+use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Scope, Shape, Val};
@@ -323,14 +323,13 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena) {
         (&mut self.heap, &mut self.levels)
     }
-    fn memo(&mut self, bodies: bool) -> (&mut Memo, bool) {
-        let on = self.caches.enabled(0);
-        let m = if bodies {
-            &mut self.caches.bodies
-        } else {
-            &mut self.caches.fits
-        };
-        (m, on)
+    fn memo(&mut self, bodies: bool) -> Option<inner_memo::Tables<'_, 'a>> {
+        let c = &mut self.caches;
+        if !c.enabled(0) {
+            return None;
+        }
+        let near = if bodies { &mut c.bodies } else { &mut c.fits };
+        Some((&self.heap, near, c.far[0].get_mut(usize::from(bodies))?))
     }
     fn node(&self, term: TermId) -> Node {
         Self::node(self, term)
