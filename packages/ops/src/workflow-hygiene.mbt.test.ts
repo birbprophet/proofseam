@@ -174,6 +174,86 @@ EOF`,
     alwaysBad: false,
     macosBad: false,
   },
+  quotedJsonHeredoc: {
+    script: `cat <<'EOF'
+{"cmd": "grep -P 'example' file.txt"}
+EOF`,
+    alwaysBad: false,
+    macosBad: false,
+  },
+  execBashHeredoc: {
+    script: `bash <<'EOF'
+grep -Pq '\\d+' file.txt
+EOF`,
+    alwaysBad: true,
+    macosBad: true,
+  },
+  execWrittenScriptHeredoc: {
+    script: `cat > "$dir/install.sh" <<'EOF'
+set -euo pipefail
+grep -Pq '\\d+' file.txt
+EOF
+bash "$dir/install.sh"`,
+    alwaysBad: true,
+    macosBad: true,
+  },
+  shebangHeredoc: {
+    script: `cat > "$dir/helper.sh" <<'EOF'
+#!/usr/bin/env bash
+grep -Pq '\\d+' file.txt
+EOF`,
+    alwaysBad: true,
+    macosBad: true,
+  },
+  unquotedHeredocSub: {
+    script: `cat <<EOF
+result=$(grep -P 'foo' file.txt)
+EOF`,
+    alwaysBad: true,
+    macosBad: true,
+  },
+  unquotedHeredocBacktick: {
+    script: "cat <<EOF\nresult=`grep -P 'foo' file.txt`\nEOF",
+    alwaysBad: true,
+    macosBad: true,
+  },
+  unquotedHeredocEscaped: {
+    script: `cat <<EOF
+\\$(grep -P 'foo' file.txt)
+EOF`,
+    alwaysBad: false,
+    macosBad: false,
+  },
+  colorBeforePerlShort: {
+    script: `grep --color -P 'foo' file.txt`,
+    alwaysBad: true,
+    macosBad: true,
+  },
+  colourBeforePerlLong: {
+    script: `grep --colour --perl-regexp 'foo' file.txt`,
+    alwaysBad: true,
+    macosBad: true,
+  },
+  colorBeforeGnuEscape: {
+    script: `grep --color '\\s' file.txt`,
+    alwaysBad: false,
+    macosBad: true,
+  },
+  perlAfterPositional: {
+    script: `grep foo -P file.txt`,
+    alwaysBad: true,
+    macosBad: true,
+  },
+  perlLongAfterPositional: {
+    script: `grep foo --perl-regexp file.txt`,
+    alwaysBad: true,
+    macosBad: true,
+  },
+  dashPAfterDoubleDash: {
+    script: `grep foo -- -P`,
+    alwaysBad: false,
+    macosBad: false,
+  },
   shellComment: {
     script: `# grep -P 'example' file.txt
 echo ok`,
@@ -328,6 +408,56 @@ const SHA_CASES = {
     script: `sha256sum $(ls *.tar.gz) > SHA256SUMS.txt`,
     bad: true,
   },
+  subLsBracketGlob: {
+    script: `sha256sum $(ls pkg-[ab].zip) > SHA256SUMS.txt`,
+    bad: true,
+  },
+  quotedSubLsBracketGlob: {
+    script: `sha256sum "$(ls pkg-[ab].zip)" > SHA256SUMS.txt`,
+    bad: true,
+  },
+  paramRequired: {
+    script: `sha256sum "\${artifact:?}" > SHA256SUMS.txt`,
+    bad: false,
+  },
+  paramRequiredUnquoted: {
+    script: `sha256sum \${artifact:?} > SHA256SUMS.txt`,
+    bad: false,
+  },
+  paramDefault: {
+    script: `sha256sum "\${artifact:-default}" > SHA256SUMS.txt`,
+    bad: false,
+  },
+  paramDefaultGlob: {
+    script: `sha256sum "\${artifact:-*.tar.gz}" > SHA256SUMS.txt`,
+    bad: true,
+  },
+  execBashHeredocGlob: {
+    script: `bash <<'EOF'
+sha256sum *.tar.gz > SHA256SUMS.txt
+EOF`,
+    bad: true,
+  },
+  execWrittenScriptHeredocGlob: {
+    script: `cat > "$dir/install.sh" <<'EOF'
+sha256sum dist/*.tar.gz > SHA256SUMS.txt
+EOF
+bash "$dir/install.sh"`,
+    bad: true,
+  },
+  shebangHeredocGlob: {
+    script: `cat > "$dir/hash.sh" <<'EOF'
+#!/bin/sh
+sha256sum dist/*.tar.gz > SHA256SUMS.txt
+EOF`,
+    bad: true,
+  },
+  unquotedHeredocSubGlob: {
+    script: `cat <<EOF
+$(sha256sum *.tar.gz)
+EOF`,
+    bad: true,
+  },
   checkGlob: {
     script: `sha256sum -c *.sha256`,
     bad: true,
@@ -387,10 +517,115 @@ if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9
 fi`,
     bad: false,
   },
+  safeNeZeroBranch: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -ne 0 ]; then
+  api_rc=0
+  gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+  if [ "$api_rc" -eq 0 ] || ! grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)' "$api_out"; then
+    exit 1
+  fi
+fi`,
+    bad: false,
+  },
+  safeArithNeZero: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if (( view_rc != 0 )); then
+  api_resp="$(gh api -i "repos/\${REPO}/releases/tags/\${TAG}" 2>&1)" || true
+  if ! printf '%s\\n' "$api_resp" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'; then
+    exit 1
+  fi
+fi`,
+    bad: false,
+  },
+  safePositive404WithElseExit: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -ne 0 ]; then
+  api_resp="$(gh api -i "repos/\${REPO}/releases/tags/\${TAG}" 2>&1)" || true
+  if printf '%s\\n' "$api_resp" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'; then
+    echo "confirmed missing"
+  else
+    exit 1
+  fi
+fi`,
+    bad: false,
+  },
+  safePureAssignWithErrexit: {
+    script: `set -euo pipefail
+release_meta="$(gh release view "$TAG" --repo "$REPO")"`,
+    bad: false,
+  },
   safeBareWithErrexit: {
     script: `set -euo pipefail
 gh release view "$TAG" --repo "$REPO"`,
     bad: false,
+  },
+  status500With404Echo: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 500([[:space:]]|$)'; then
+  echo "::error::Failed to confirm HTTP 404 status=\${status_line}" >&2
+  exit 1
+fi`,
+    bad: true,
+  },
+  non404WarnNoExit: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  if [ "$bad" = "1" ]; then
+    exit 1
+  fi
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'; then
+  echo warning
+fi`,
+    bad: true,
+  },
+  unnegated404Check: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -eq 0 ]; then
+  exit 0
+fi
+api_rc=0
+gh api -i "repos/\${REPO}/releases/tags/\${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+status_line="$(head -n 1 "$api_out" | tr -d '\\r')"
+if [ "$api_rc" -eq 0 ] || printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'; then
+  exit 1
+fi`,
+    bad: true,
+  },
+  positive404WithoutElse: {
+    script: `set -euo pipefail
+view_rc=0
+release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
+if [ "$view_rc" -ne 0 ]; then
+  api_resp="$(gh api -i "repos/\${REPO}/releases/tags/\${TAG}" 2>&1)" || true
+  if printf '%s\\n' "$api_resp" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'; then
+    echo "missing"
+  fi
+fi`,
+    bad: true,
   },
   missingApiProbe: {
     script: `set -euo pipefail
@@ -444,6 +679,35 @@ echo "$view_rc"
 view_rc=0
 release_meta="$(gh release view "$TAG" --repo "$REPO")" || view_rc=$?
 echo "continuing"`,
+    bad: true,
+  },
+  pipeCatOrTrue: {
+    script: `gh release view v1 | cat || true`,
+    bad: true,
+  },
+  pipefailCatOrTrue: {
+    script: `set -euo pipefail
+gh release view v1 | cat || true`,
+    bad: true,
+  },
+  pipeNoPipefail: {
+    script: `gh release view v1 | cat`,
+    bad: true,
+  },
+  echoSubSuppression: {
+    script: `set -euo pipefail
+echo "$(gh release view v1)"`,
+    bad: true,
+  },
+  localSubSuppression: {
+    script: `set -euo pipefail
+local meta="$(gh release view v1)"`,
+    bad: true,
+  },
+  unquotedHeredocReleaseView: {
+    script: `cat <<EOF
+$(gh release view v1)
+EOF`,
     bad: true,
   },
   orTrue: {
@@ -584,27 +848,73 @@ it.effect(
             []
           );
 
+          const ready = decodeUtf8(
+            fs.readFileSync(path.join(ROOT, ".github/workflows/ready.yml"))
+          );
+          assert.deepStrictEqual(
+            auditWorkflow({
+              file: ".github/workflows/ready.yml",
+              content: ready,
+            }),
+            []
+          );
+
           const mutations = {
             gnuGrep: {
+              source: kcheck,
               find: "grep -m1 -E '^[[:space:]]*channel[[:space:]]*='",
               replace: "grep -m1 -E '^\\s*channel\\s*='",
               rule: "portable-grep",
             },
             retiredRunner: {
+              source: kcheck,
               find: "os: macos-15",
               replace: "os: macos-14",
               rule: "non-retired-macos-runner",
             },
             wildcardSha: {
+              source: kcheck,
               find: "proofseam-kcheck-aarch64-apple-darwin.tar.gz",
               replace: "*.tar.gz",
               rule: "explicit-sha256sum",
             },
             failOpenReleaseView: {
+              source: kcheck,
               find: 'release_meta="$(gh release view "$TAG" --repo "$REPO" --json isDraft,assets 2>"$err_file")" || view_rc=$?',
               replace:
                 'release_meta="$(gh release view "$TAG" --repo "$REPO" --json isDraft,assets 2>"$err_file")" || true',
               rule: "fail-closed-gh-release-view",
+            },
+            kcheckStatus500: {
+              source: kcheck,
+              find: "grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'",
+              replace: "grep -Eq '^HTTP/[0-9.]+ 500([[:space:]]|$)'",
+              rule: "fail-closed-gh-release-view",
+            },
+            kcheckWarnInsteadOfExit: {
+              source: kcheck,
+              find: 'echo "::error::Failed to confirm HTTP 404 for release ${TAG} (view_err=$(cat "$err_file"), api_rc=${api_rc}, status=${status_line}, api_err=$(cat "$api_err"))" >&2\n            exit 1',
+              replace:
+                'echo "::error::Failed to confirm HTTP 404 for release ${TAG} (view_err=$(cat "$err_file"), api_rc=${api_rc}, status=${status_line}, api_err=$(cat "$api_err"))" >&2\n            echo warning',
+              rule: "fail-closed-gh-release-view",
+            },
+            kcheckDrop404Negation: {
+              source: kcheck,
+              find: `if [ "$api_rc" -eq 0 ] || ! printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'; then`,
+              replace: `if [ "$api_rc" -eq 0 ] || printf '%s\\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'; then`,
+              rule: "fail-closed-gh-release-view",
+            },
+            readyHeredocGrepP: {
+              source: ready,
+              find: `if ! grep -Fxq "$tc" <<< "$("$elan_home/bin/elan" toolchain list)"; then`,
+              replace: `if ! grep -Pq "$tc" <<< "$("$elan_home/bin/elan" toolchain list)"; then`,
+              rule: "portable-grep",
+            },
+            readyHeredocWildcardSha: {
+              source: ready,
+              find: `echo "\${sha}  $tmp/elan.tar.gz" | sha256sum -c -`,
+              replace: `sha256sum $tmp/*.tar.gz`,
+              rule: "explicit-sha256sum",
             },
           } as const;
 
@@ -614,10 +924,10 @@ it.effect(
               Effect.sync(() => {
                 const m = mutations[key];
                 assert.isTrue(
-                  Str.includes(m.find)(kcheck),
+                  Str.includes(m.find)(m.source),
                   `missing anchor for ${key}`
                 );
-                const mutated = Str.replace(m.find, m.replace)(kcheck);
+                const mutated = Str.replace(m.find, m.replace)(m.source);
                 const found = rulesOf(mutated);
                 assert.isTrue(
                   Arr.contains(found, m.rule),

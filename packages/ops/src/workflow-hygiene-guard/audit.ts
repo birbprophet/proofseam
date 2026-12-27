@@ -7,9 +7,10 @@ import type * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
-  parseShellCommands,
-  stripShellCommentsAndHeredocs,
+  parseShellScript,
   type ShellCommand,
+  type ShellPipeline,
+  type ShellStatement,
   type ShellWord,
 } from "./shell.ts";
 
@@ -40,10 +41,13 @@ const RETIRED_MACOS_RE = /^macos-(\d+)(?:\.\d+)?(?:-[a-z0-9-]+)?$/iu;
 const MACOS_LABEL_RE = /^macos(?:-[a-z0-9.-]+)?$/iu;
 const MATRIX_EXPR_RE = /^\$\{\{\s*matrix\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}$/u;
 const RC_CAPTURE_RE = /^([A-Za-z_][A-Za-z0-9_]*)=\$\?$/u;
-const HTTP_404_RE =
-  /HTTP\/\[0-9\.\]\+ 404|HTTP\/[0-9.]+\s+404|status[^\n]*404|404[^\n]*status/iu;
-const NON_ZERO_EXIT_RE =
-  /\b(?:exit|return)\s+(?:[1-9]\d*|"\$[A-Za-z_][A-Za-z0-9_]*"|\$[A-Za-z_][A-Za-z0-9_]*)/u;
+const VAR_ASSIGN_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/su;
+const SIMPLE_VAR_REF_RE =
+  /^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})$/u;
+const POS_INT_RE = /^[1-9]\d*$/u;
+const BRACKET_GLOB_RE = /\[[^\]]+\]/u;
+const HTTP_404_PATTERN_RE = /HTTP[^\n]*404/iu;
+const EXACT_404_PATTERN_RE = /^\^?404\$?$/u;
 const GNU_REGEX_ESCAPES = new Set(["s", "S", "d", "D", "w", "W"]);
 
 const GREP_OPTS_WITH_ARG = new Set([
@@ -68,11 +72,12 @@ const GREP_OPTS_WITH_ARG = new Set([
   "--binary-files",
   "--directories",
   "--devices",
-  "--color",
-  "--colour",
 ]);
 
 const GREP_SHORT_ARG_CHARS = new Set(["e", "f", "m", "A", "B", "C", "d", "D"]);
+
+const escapeRegex = (value: string): string =>
+  Str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")(value);
 
 const isRetiredMacosLabel = (value: string): boolean => {
   const match = RETIRED_MACOS_RE.exec(Str.trim(value));
@@ -159,11 +164,144 @@ const hasGnuEscape = (pattern: string): string | undefined => {
   return undefined;
 };
 
+const extractParamFallback = (body: string): string => {
+  let i = 0;
+  if (body[0] === "#") return "";
+  while (i < body.length) {
+    const ch = body[i] ?? "";
+    if (
+      (ch >= "a" && ch <= "z") ||
+      (ch >= "A" && ch <= "Z") ||
+      (ch >= "0" && ch <= "9") ||
+      ch === "_" ||
+      ch === "@" ||
+      ch === "*"
+    ) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  if (body[i] === "[") {
+    while (i < body.length && body[i] !== "]") i += 1;
+    if (body[i] === "]") i += 1;
+  }
+  const rest = Str.slice(i)(body);
+  if (rest.length === 0) return "";
+  if (
+    Str.startsWith(":-")(rest) ||
+    Str.startsWith(":=")(rest) ||
+    Str.startsWith(":+")(rest)
+  ) {
+    return stripExpansionsForGlob(Str.slice(2)(rest));
+  }
+  if (
+    Str.startsWith("-")(rest) ||
+    Str.startsWith("=")(rest) ||
+    Str.startsWith("+")(rest)
+  ) {
+    return stripExpansionsForGlob(Str.slice(1)(rest));
+  }
+  return "";
+};
+
+const stripExpansionsForGlob = (value: string): string => {
+  let out = "";
+  let i = 0;
+  while (i < value.length) {
+    const ch = value[i] ?? "";
+    if (ch === "$" && value[i + 1] === "{") {
+      if (value[i + 2] === "{") {
+        i += 3;
+        let inSingle = false;
+        while (i < value.length) {
+          const gch = value[i] ?? "";
+          if (inSingle) {
+            if (gch === "'") inSingle = false;
+            i += 1;
+            continue;
+          }
+          if (gch === "'") {
+            inSingle = true;
+            i += 1;
+            continue;
+          }
+          if (gch === "}" && value[i + 1] === "}") {
+            i += 2;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+      const start = i + 2;
+      i += 2;
+      let depth = 1;
+      let inSingle = false;
+      let inDouble = false;
+      while (i < value.length && depth > 0) {
+        const pch = value[i] ?? "";
+        if (inSingle) {
+          if (pch === "'") inSingle = false;
+          i += 1;
+          continue;
+        }
+        if (inDouble) {
+          if (pch === "\\") {
+            i += 2;
+            continue;
+          }
+          if (pch === '"') inDouble = false;
+          i += 1;
+          continue;
+        }
+        if (pch === "\\") {
+          i += 2;
+          continue;
+        }
+        if (pch === "'") {
+          inSingle = true;
+          i += 1;
+          continue;
+        }
+        if (pch === '"') {
+          inDouble = true;
+          i += 1;
+          continue;
+        }
+        if (pch === "$" && value[i + 1] === "{") {
+          depth += 1;
+          i += 2;
+          continue;
+        }
+        if (pch === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            out += extractParamFallback(Str.slice(start, i)(value));
+            i += 1;
+            break;
+          }
+          i += 1;
+          continue;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+};
+
 const hasGlobPattern = (word: ShellWord): boolean => {
   if (word.hasUnquotedGlob) return true;
-  const v = word.value;
-  if (Str.includes("${{")(v)) return false;
-  return Str.includes("*")(v) || Str.includes("?")(v);
+  const stripped = stripExpansionsForGlob(word.value);
+  return (
+    Str.includes("*")(stripped) ||
+    Str.includes("?")(stripped) ||
+    BRACKET_GLOB_RE.test(stripped)
+  );
 };
 
 const collectMatrixStrings = (matrix: JsonRecord): ReadonlyArray<string> => {
@@ -273,41 +411,51 @@ const isMacosCapable = (job: JsonRecord): boolean => {
   return true;
 };
 
-const auditGrepCommand = (input: {
-  readonly file: string;
-  readonly job: string;
-  readonly step: string | undefined;
-  readonly cmd: ShellCommand;
-  readonly macosCapable: boolean;
-}): ReadonlyArray<HygieneFinding> => {
-  const words = unwrapCommandPrefix(input.cmd.words);
-  const name = commandBaseName(words[0]?.value ?? "");
-  if (name !== "grep" && name !== "egrep") return [];
+interface ParsedGrep {
+  readonly isGrep: boolean;
+  readonly perlFlags: ReadonlyArray<string>;
+  readonly fixedStrings: boolean;
+  readonly invertMatch: boolean;
+  readonly patterns: ReadonlyArray<string>;
+  readonly fileArgs: ReadonlyArray<string>;
+}
 
-  const findings: Array<HygieneFinding> = [];
+const parseGrepCommand = (words: ReadonlyArray<ShellWord>): ParsedGrep => {
+  const unwrapped = unwrapCommandPrefix(words);
+  const name = commandBaseName(unwrapped[0]?.value ?? "");
+  if (name !== "grep" && name !== "egrep") {
+    return {
+      isGrep: false,
+      perlFlags: [],
+      fixedStrings: false,
+      invertMatch: false,
+      patterns: [],
+      fileArgs: [],
+    };
+  }
+
+  const perlFlags: Array<string> = [];
   let fixedStrings = false;
+  let invertMatch = false;
   let hasExplicitPattern = false;
+  let sawPositional = false;
   let afterDoubleDash = false;
   const patterns: Array<string> = [];
+  const fileArgs: Array<string> = [];
 
-  for (let i = 1; i < words.length; i += 1) {
-    const w = words[i]?.value ?? "";
+  for (let i = 1; i < unwrapped.length; i += 1) {
+    const w = unwrapped[i]?.value ?? "";
     if (!afterDoubleDash && w === "--") {
       afterDoubleDash = true;
       continue;
     }
     if (!afterDoubleDash && Str.startsWith("--")(w)) {
       if (w === "--perl-regexp") {
-        findings.push({
-          file: input.file,
-          rule: "portable-grep",
-          job: input.job,
-          step: input.step,
-          line: input.cmd.line,
-          message: `non-portable grep flag --perl-regexp`,
-        });
+        perlFlags.push("--perl-regexp");
       } else if (w === "--fixed-strings") {
-        fixedStrings = true;
+        if (!sawPositional) fixedStrings = true;
+      } else if (w === "--invert-match") {
+        invertMatch = true;
       } else if (Str.startsWith("--regexp=")(w)) {
         hasExplicitPattern = true;
         patterns.push(Str.slice("--regexp=".length)(w));
@@ -316,7 +464,7 @@ const auditGrepCommand = (input: {
       } else if (GREP_OPTS_WITH_ARG.has(w)) {
         if (w === "--regexp") {
           hasExplicitPattern = true;
-          const next = words[i + 1]?.value;
+          const next = unwrapped[i + 1]?.value;
           if (next !== undefined) patterns.push(next);
         } else if (w === "--file") {
           hasExplicitPattern = true;
@@ -330,16 +478,11 @@ const auditGrepCommand = (input: {
       while (idx < w.length) {
         const flag = w[idx] ?? "";
         if (flag === "P") {
-          findings.push({
-            file: input.file,
-            rule: "portable-grep",
-            job: input.job,
-            step: input.step,
-            line: input.cmd.line,
-            message: `non-portable grep -P flag`,
-          });
+          perlFlags.push("-P");
         } else if (flag === "F") {
-          fixedStrings = true;
+          if (!sawPositional) fixedStrings = true;
+        } else if (flag === "v") {
+          invertMatch = true;
         } else if (GREP_SHORT_ARG_CHARS.has(flag)) {
           const rest = Str.slice(idx + 1)(w);
           if (flag === "e") {
@@ -347,7 +490,7 @@ const auditGrepCommand = (input: {
             if (rest.length > 0) {
               patterns.push(rest);
             } else {
-              const next = words[i + 1]?.value;
+              const next = unwrapped[i + 1]?.value;
               if (next !== undefined) patterns.push(next);
               i += 1;
             }
@@ -363,15 +506,49 @@ const auditGrepCommand = (input: {
       }
       continue;
     }
+    sawPositional = true;
     if (!hasExplicitPattern) {
       patterns.push(w);
       hasExplicitPattern = true;
+    } else {
+      fileArgs.push(w);
     }
-    break;
   }
 
-  if (input.macosCapable && !fixedStrings) {
-    for (const pattern of patterns) {
+  return {
+    isGrep: true,
+    perlFlags,
+    fixedStrings,
+    invertMatch,
+    patterns,
+    fileArgs,
+  };
+};
+
+const auditGrepCommand = (input: {
+  readonly file: string;
+  readonly job: string;
+  readonly step: string | undefined;
+  readonly cmd: ShellCommand;
+  readonly macosCapable: boolean;
+}): ReadonlyArray<HygieneFinding> => {
+  const parsed = parseGrepCommand(input.cmd.words);
+  if (!parsed.isGrep) return [];
+
+  const findings: Array<HygieneFinding> = [];
+  for (const flag of parsed.perlFlags) {
+    findings.push({
+      file: input.file,
+      rule: "portable-grep",
+      job: input.job,
+      step: input.step,
+      line: input.cmd.line,
+      message: `non-portable grep flag ${flag}`,
+    });
+  }
+
+  if (input.macosCapable && !parsed.fixedStrings) {
+    for (const pattern of parsed.patterns) {
       const escaped = hasGnuEscape(pattern);
       if (escaped !== undefined) {
         findings.push({
@@ -441,181 +618,862 @@ const isGhReleaseView = (words: ReadonlyArray<ShellWord>): boolean => {
   );
 };
 
-const isVarCheckedInScript = (script: string, rcVar: string): boolean => {
-  const escaped = Str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")(rcVar);
-  const re = new RegExp(`\\$(?:${escaped}\\b|\\{${escaped}\\})`, "u");
-  return re.test(script);
+const isGhApiProbe = (words: ReadonlyArray<ShellWord>): boolean => {
+  const base = unwrapCommandPrefix(words);
+  if (base.length < 2) return false;
+  if (commandBaseName(base[0]?.value ?? "") !== "gh") return false;
+  if (base[1]?.value !== "api") return false;
+  return Arr.some(
+    base,
+    (w) =>
+      w.value === "-i" ||
+      w.value === "--include" ||
+      Str.includes("/releases/tags/")(w.value)
+  );
 };
 
-const hasFailClosed404Verification = (
-  cleanedScript: string,
-  commands: ReadonlyArray<ShellCommand>,
-  viewIndex: number,
+const isVarRefTo = (value: string, varName: string): boolean => {
+  const trimmed = Str.trim(value);
+  return trimmed === `$${varName}` || trimmed === `\${${varName}}`;
+};
+
+const isNonZeroExitCommand = (cmd: ShellCommand, rcVar: string): boolean => {
+  if (cmd.isPureAssignment) return false;
+  const base = unwrapCommandPrefix(cmd.words);
+  const head = base[0]?.value ?? "";
+  if (head !== "exit" && head !== "return") return false;
+  const arg = base[1]?.value ?? "";
+  if (POS_INT_RE.test(arg)) return true;
+  if (isVarRefTo(arg, rcVar)) return true;
+  return false;
+};
+
+const isAnyExitCommand = (cmd: ShellCommand): boolean => {
+  if (cmd.isPureAssignment) return false;
+  const base = unwrapCommandPrefix(cmd.words);
+  const head = base[0]?.value ?? "";
+  return head === "exit" || head === "return";
+};
+
+const statementTerminates = (
+  stmt: ShellStatement,
+  nonZeroOnly: boolean,
   rcVar: string
 ): boolean => {
-  const viewLine = commands[viewIndex]?.line ?? 0;
-  const tailLines = Arr.drop(Str.split("\n")(cleanedScript), viewLine);
-  const relevantText = Arr.join(tailLines, "\n");
-  const checksVar = isVarCheckedInScript(relevantText, rcVar);
-  if (!checksVar) return false;
-
-  const hasApiProbe = Arr.some(commands, (c) => {
-    if (c.isPureAssignment || c.line <= viewLine) return false;
-    const base = unwrapCommandPrefix(c.words);
-    if (base.length < 2) return false;
-    if (commandBaseName(base[0]?.value ?? "") !== "gh") return false;
-    if (base[1]?.value !== "api") return false;
-    return Arr.some(
-      base,
-      (w) =>
-        w.value === "-i" ||
-        w.value === "--include" ||
-        Str.includes("/releases/tags/")(w.value)
-    );
-  });
-
-  if (!hasApiProbe) return false;
-  if (!HTTP_404_RE.test(relevantText)) return false;
-  if (!NON_ZERO_EXIT_RE.test(relevantText)) return false;
-  return true;
+  if (stmt.kind === "pipeline") {
+    if (stmt.pipeline.commands.length !== 1) return false;
+    const only = stmt.pipeline.commands[0];
+    if (only === undefined) return false;
+    return nonZeroOnly
+      ? isNonZeroExitCommand(only, rcVar)
+      : isAnyExitCommand(only);
+  }
+  if (stmt.kind === "group") {
+    return blockTerminates(stmt.body, nonZeroOnly, rcVar);
+  }
+  if (stmt.elseBody === undefined) return false;
+  return (
+    Arr.every(stmt.branches, (b) =>
+      blockTerminates(b.body, nonZeroOnly, rcVar)
+    ) && blockTerminates(stmt.elseBody, nonZeroOnly, rcVar)
+  );
 };
 
-const auditGhReleaseView = (input: {
-  readonly file: string;
-  readonly job: string;
-  readonly step: string | undefined;
-  readonly cleanedScript: string;
-  readonly commands: ReadonlyArray<ShellCommand>;
-}): ReadonlyArray<HygieneFinding> => {
-  const findings: Array<HygieneFinding> = [];
+const blockTerminates = (
+  stmts: ReadonlyArray<ShellStatement>,
+  nonZeroOnly: boolean,
+  rcVar: string
+): boolean => {
+  let prevConnector = "";
+  for (const st of stmts) {
+    const conn =
+      st.kind === "pipeline" ? st.pipeline.connectorAfter : st.connectorAfter;
+    const isConditionalChained =
+      prevConnector === "&&" || prevConnector === "||";
+    const isChainedForward = conn === "&&" || conn === "||";
+    if (!isConditionalChained && !isChainedForward) {
+      if (statementTerminates(st, nonZeroOnly, rcVar)) return true;
+    }
+    prevConnector = conn;
+  }
+  return false;
+};
 
-  for (let i = 0; i < input.commands.length; i += 1) {
-    const cmd = input.commands[i];
-    if (
-      cmd === undefined ||
-      cmd.isPureAssignment ||
-      !isGhReleaseView(cmd.words)
-    ) {
+const classifyRcCheck = (
+  condition: ReadonlyArray<ShellStatement>,
+  rcVar: string
+): "eq-zero" | "ne-zero" | undefined => {
+  if (condition.length !== 1) return undefined;
+  const only = condition[0];
+  if (only === undefined || only.kind !== "pipeline") return undefined;
+  if (only.pipeline.commands.length !== 1) return undefined;
+  const cmd = only.pipeline.commands[0];
+  if (cmd === undefined || cmd.isPureAssignment) return undefined;
+  const words = unwrapCommandPrefix(cmd.words);
+  const head = words[0]?.value ?? "";
+  let negated = only.pipeline.negated;
+
+  if (head === "((" && words[2]?.value === "))") {
+    const expr = Str.trim(words[1]?.value ?? "");
+    const varPat = `(?:\\$\\{${escapeRegex(rcVar)}\\}|\\$${escapeRegex(rcVar)}|${escapeRegex(rcVar)})`;
+    const neRe = new RegExp(
+      `^(?:${varPat}\\s*(?:!=|>)\\s*0|0\\s*(?:!=|<)\\s*${varPat}|${varPat})$`,
+      "u"
+    );
+    const eqRe = new RegExp(
+      `^(?:${varPat}\\s*==\\s*0|0\\s*==\\s*${varPat})$`,
+      "u"
+    );
+    if (neRe.test(expr)) return negated ? "eq-zero" : "ne-zero";
+    if (eqRe.test(expr)) return negated ? "ne-zero" : "eq-zero";
+    return undefined;
+  }
+
+  if (head !== "[" && head !== "[[" && head !== "test") return undefined;
+  let inner = Arr.drop(words, 1);
+  if (head === "[" && inner[inner.length - 1]?.value === "]") {
+    inner = Arr.take(inner, inner.length - 1);
+  } else if (head === "[[" && inner[inner.length - 1]?.value === "]]") {
+    inner = Arr.take(inner, inner.length - 1);
+  }
+  while (inner[0]?.value === "!") {
+    negated = !negated;
+    inner = Arr.drop(inner, 1);
+  }
+  if (inner.length !== 3) return undefined;
+  const lhs = inner[0]?.value ?? "";
+  const op = inner[1]?.value ?? "";
+  const rhs = inner[2]?.value ?? "";
+
+  const lhsIsRc = isVarRefTo(lhs, rcVar);
+  const rhsIsRc = isVarRefTo(rhs, rcVar);
+  const lhsIsZero = lhs === "0";
+  const rhsIsZero = rhs === "0";
+
+  if ((lhsIsRc && rhsIsZero) || (rhsIsRc && lhsIsZero)) {
+    if (op === "-eq" || op === "=" || op === "==") {
+      return negated ? "ne-zero" : "eq-zero";
+    }
+    if (op === "-ne" || op === "!=") {
+      return negated ? "eq-zero" : "ne-zero";
+    }
+    if ((op === "-gt" && lhsIsRc) || (op === "-lt" && rhsIsRc)) {
+      return negated ? "eq-zero" : "ne-zero";
+    }
+  }
+  return undefined;
+};
+
+interface ResponseTokens {
+  readonly vars: Set<string>;
+  readonly literals: Set<string>;
+}
+
+const recordResponseTarget = (target: string, tokens: ResponseTokens): void => {
+  const trimmed = Str.trim(target);
+  if (trimmed.length === 0 || trimmed === "/dev/null") return;
+  const match = SIMPLE_VAR_REF_RE.exec(trimmed);
+  if (match !== null) {
+    const name = match[1] ?? match[2] ?? "";
+    if (name.length > 0) tokens.vars.add(name);
+    return;
+  }
+  tokens.literals.add(trimmed);
+};
+
+const textReferencesResponse = (
+  text: string,
+  tokens: ResponseTokens
+): boolean => {
+  for (const v of tokens.vars) {
+    const re = new RegExp(
+      `\\$(?:${escapeRegex(v)}\\b|\\{${escapeRegex(v)}(?:\\}|[:#%/-]))`,
+      "u"
+    );
+    if (re.test(text)) return true;
+  }
+  for (const lit of tokens.literals) {
+    if (Str.includes(lit)(text)) return true;
+  }
+  return false;
+};
+
+const commandReferencesResponse = (
+  cmd: ShellCommand,
+  tokens: ResponseTokens
+): boolean => {
+  if (Arr.some(cmd.words, (w) => textReferencesResponse(w.value, tokens))) {
+    return true;
+  }
+  if (
+    Arr.some(cmd.redirects, (r) => textReferencesResponse(r.target, tokens))
+  ) {
+    return true;
+  }
+  return Arr.some(cmd.subCommands, (sub) =>
+    commandReferencesResponse(sub, tokens)
+  );
+};
+
+const isHttp404Pattern = (
+  pattern: string,
+  referencesStatusVar: boolean
+): boolean => {
+  if (HTTP_404_PATTERN_RE.test(pattern)) return true;
+  if (referencesStatusVar && EXACT_404_PATTERN_RE.test(pattern)) return true;
+  return false;
+};
+
+const hasStatusLikeVar = (tokens: ResponseTokens): boolean => {
+  for (const v of tokens.vars) {
+    const lower = Str.toLowerCase(v);
+    if (Str.includes("status")(lower) || Str.includes("code")(lower)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const classify404Pipeline = (
+  pipeline: ShellPipeline,
+  tokens: ResponseTokens,
+  allowInlineApi: boolean
+): "positive" | "negative" | undefined => {
+  const hasInlineApi =
+    allowInlineApi &&
+    Arr.some(
+      pipeline.commands,
+      (cmd) => !cmd.isPureAssignment && isGhApiProbe(cmd.words)
+    );
+  const refsResponse =
+    hasInlineApi ||
+    Arr.some(pipeline.commands, (cmd) =>
+      commandReferencesResponse(cmd, tokens)
+    );
+  if (!refsResponse) return undefined;
+
+  const statusLike = hasStatusLikeVar(tokens);
+
+  for (const cmd of pipeline.commands) {
+    if (cmd.isPureAssignment) continue;
+    const grep = parseGrepCommand(cmd.words);
+    if (!grep.isGrep) continue;
+    const grepHas404 = Arr.some(grep.patterns, (pat) =>
+      isHttp404Pattern(pat, statusLike)
+    );
+    if (!grepHas404) continue;
+    const inverted = pipeline.negated !== grep.invertMatch;
+    return inverted ? "negative" : "positive";
+  }
+
+  if (pipeline.commands.length === 1) {
+    const cmd = pipeline.commands[0];
+    if (cmd.isPureAssignment) return undefined;
+    const words = unwrapCommandPrefix(cmd.words);
+    const head = words[0]?.value ?? "";
+    let negated = pipeline.negated;
+
+    if (head === "((" && words[2]?.value === "))") {
+      const expr = Str.trim(words[1]?.value ?? "");
+      for (const v of tokens.vars) {
+        const varPat = `(?:\\$\\{${escapeRegex(v)}\\}|\\$${escapeRegex(v)}|${escapeRegex(v)})`;
+        const eqRe = new RegExp(
+          `^(?:${varPat}\\s*==\\s*404|404\\s*==\\s*${varPat})$`,
+          "u"
+        );
+        const neRe = new RegExp(
+          `^(?:${varPat}\\s*!=\\s*404|404\\s*!=\\s*${varPat})$`,
+          "u"
+        );
+        if (eqRe.test(expr)) return negated ? "negative" : "positive";
+        if (neRe.test(expr)) return negated ? "positive" : "negative";
+      }
+      return undefined;
+    }
+
+    if (head === "[" || head === "[[" || head === "test") {
+      let inner = Arr.drop(words, 1);
+      if (head === "[" && inner[inner.length - 1]?.value === "]") {
+        inner = Arr.take(inner, inner.length - 1);
+      } else if (head === "[[" && inner[inner.length - 1]?.value === "]]") {
+        inner = Arr.take(inner, inner.length - 1);
+      }
+      while (inner[0]?.value === "!") {
+        negated = !negated;
+        inner = Arr.drop(inner, 1);
+      }
+      if (inner.length === 3) {
+        const lhs = inner[0]?.value ?? "";
+        const op = inner[1]?.value ?? "";
+        const rhs = inner[2]?.value ?? "";
+        const lhsRef = textReferencesResponse(lhs, tokens);
+        const rhsRef = textReferencesResponse(rhs, tokens);
+        let other: string | undefined = undefined;
+        if (lhsRef) {
+          other = rhs;
+        } else if (rhsRef) {
+          other = lhs;
+        }
+        if (other !== undefined && isHttp404Pattern(other, true)) {
+          if (op === "=" || op === "==" || op === "-eq" || op === "=~") {
+            return negated ? "negative" : "positive";
+          }
+          if (op === "!=" || op === "-ne") {
+            return negated ? "positive" : "negative";
+          }
+        }
+      }
+    }
+  }
+
+  return undefined;
+};
+
+const conditionGuaranteesOnNon404 = (
+  condition: ReadonlyArray<ShellStatement>,
+  tokens: ResponseTokens,
+  allowInlineApi: boolean,
+  targetPolarity: "negative" | "positive"
+): boolean => {
+  const pipelines: Array<ShellPipeline> = [];
+  for (const st of condition) {
+    if (st.kind !== "pipeline") return false;
+    pipelines.push(st.pipeline);
+  }
+  const requiredConnector = targetPolarity === "negative" ? "||" : "&&";
+
+  for (let i = 0; i < pipelines.length; i += 1) {
+    const p = pipelines[i];
+    if (p === undefined) continue;
+    const pol = classify404Pipeline(p, tokens, allowInlineApi);
+    if (pol !== targetPolarity) continue;
+    const prevOk =
+      i === 0 || pipelines[i - 1]?.connectorAfter === requiredConnector;
+    if (!prevOk) continue;
+    let afterOk = true;
+    for (let j = i; j < pipelines.length - 1; j += 1) {
+      if (pipelines[j]?.connectorAfter !== requiredConnector) {
+        afterOk = false;
+        break;
+      }
+    }
+    if (afterOk) return true;
+  }
+  return false;
+};
+
+const statementAssignsVar = (
+  stmt: ShellStatement,
+  varName: string
+): boolean => {
+  if (stmt.kind !== "pipeline") return false;
+  return Arr.some(
+    stmt.pipeline.commands,
+    (cmd) => cmd.isPureAssignment && cmd.assignmentTarget === varName
+  );
+};
+
+const isGhReleaseMutation = (words: ReadonlyArray<ShellWord>): boolean => {
+  const base = unwrapCommandPrefix(words);
+  return (
+    base.length >= 3 &&
+    commandBaseName(base[0]?.value ?? "") === "gh" &&
+    base[1]?.value === "release" &&
+    (base[2]?.value === "create" ||
+      base[2]?.value === "upload" ||
+      base[2]?.value === "edit" ||
+      base[2]?.value === "delete")
+  );
+};
+
+const statementHasReleaseMutation = (stmt: ShellStatement): boolean => {
+  if (stmt.kind === "pipeline") {
+    return Arr.some(
+      stmt.pipeline.commands,
+      (cmd) =>
+        (!cmd.isPureAssignment && isGhReleaseMutation(cmd.words)) ||
+        Arr.some(
+          cmd.subCommands,
+          (sub) => !sub.isPureAssignment && isGhReleaseMutation(sub.words)
+        )
+    );
+  }
+  if (stmt.kind === "group") {
+    return Arr.some(stmt.body, statementHasReleaseMutation);
+  }
+  return (
+    Arr.some(
+      stmt.branches,
+      (b) =>
+        Arr.some(b.condition, statementHasReleaseMutation) ||
+        Arr.some(b.body, statementHasReleaseMutation)
+    ) ||
+    (stmt.elseBody !== undefined &&
+      Arr.some(stmt.elseBody, statementHasReleaseMutation))
+  );
+};
+
+const ASSIGN_BUILTINS = new Set([
+  "local",
+  "export",
+  "readonly",
+  "declare",
+  "typeset",
+]);
+
+const propagateDerivedResponseVars = (
+  cmd: ShellCommand,
+  responseTokens: ResponseTokens
+): void => {
+  let words: ReadonlyArray<ShellWord> = [];
+  if (cmd.isPureAssignment) {
+    words = cmd.words;
+  } else {
+    const unwrapped = unwrapCommandPrefix(cmd.words);
+    if (ASSIGN_BUILTINS.has(commandBaseName(unwrapped[0]?.value ?? ""))) {
+      words = Arr.drop(unwrapped, 1);
+    }
+  }
+  for (const w of words) {
+    const m = VAR_ASSIGN_RE.exec(w.value);
+    if (m !== null) {
+      const target = m[1] ?? "";
+      const rhs = m[2] ?? "";
+      if (
+        target.length > 0 &&
+        (textReferencesResponse(rhs, responseTokens) ||
+          Arr.some(cmd.subCommands, (sub) =>
+            commandReferencesResponse(sub, responseTokens)
+          ))
+      ) {
+        responseTokens.vars.add(target);
+      }
+    }
+  }
+};
+
+const verifyFailureBlockHasFailClosed404 = (
+  failureBlock: ReadonlyArray<ShellStatement>,
+  rcVar: string
+): boolean => {
+  let sawApiProbe = false;
+  const responseTokens: ResponseTokens = {
+    vars: new Set(),
+    literals: new Set(),
+  };
+
+  for (let i = 0; i < failureBlock.length; i += 1) {
+    const st = failureBlock[i];
+    if (st === undefined) continue;
+
+    if (st.kind === "pipeline") {
+      if (statementHasReleaseMutation(st)) return false;
+      for (const cmd of st.pipeline.commands) {
+        if (!cmd.isPureAssignment && isGhApiProbe(cmd.words)) {
+          sawApiProbe = true;
+          for (const redir of cmd.redirects) {
+            if (
+              (redir.operator === ">" ||
+                redir.operator === ">>" ||
+                redir.operator === ">|") &&
+              (redir.fd === "" || redir.fd === "1")
+            ) {
+              recordResponseTarget(redir.target, responseTokens);
+            }
+          }
+        }
+        for (const sub of cmd.subCommands) {
+          if (!sub.isPureAssignment && isGhApiProbe(sub.words)) {
+            sawApiProbe = true;
+            if (sub.assignmentTarget !== undefined) {
+              responseTokens.vars.add(sub.assignmentTarget);
+            }
+            if (cmd.assignmentTarget !== undefined) {
+              responseTokens.vars.add(cmd.assignmentTarget);
+            }
+          }
+        }
+        if (sawApiProbe) {
+          propagateDerivedResponseVars(cmd, responseTokens);
+        }
+      }
+
+      if (
+        st.pipeline.connectorAfter === "||" &&
+        classify404Pipeline(st.pipeline, responseTokens, true) === "positive"
+      ) {
+        const nextStmt = failureBlock[i + 1];
+        if (
+          nextStmt !== undefined &&
+          statementTerminates(nextStmt, true, rcVar)
+        ) {
+          return true;
+        }
+      }
       continue;
     }
 
-    const effectiveConnector = cmd.insideSubstitution
-      ? cmd.outerConnectorAfter
-      : cmd.connectorAfter;
+    if (st.kind === "if") {
+      const firstBranch = st.branches[0];
+      if (firstBranch !== undefined) {
+        if (
+          !Arr.some(firstBranch.condition, statementHasReleaseMutation) &&
+          conditionGuaranteesOnNon404(
+            firstBranch.condition,
+            responseTokens,
+            true,
+            "negative"
+          ) &&
+          blockTerminates(firstBranch.body, true, rcVar)
+        ) {
+          return true;
+        }
+        if (
+          st.branches.length === 1 &&
+          st.elseBody !== undefined &&
+          !Arr.some(firstBranch.condition, statementHasReleaseMutation) &&
+          conditionGuaranteesOnNon404(
+            firstBranch.condition,
+            responseTokens,
+            true,
+            "positive"
+          ) &&
+          blockTerminates(st.elseBody, true, rcVar)
+        ) {
+          return true;
+        }
+      }
+    }
 
-    if (cmd.inConditional || cmd.negated) {
-      findings.push({
+    if (statementHasReleaseMutation(st)) return false;
+  }
+
+  return false;
+};
+
+const hasStructuralFailClosed404 = (
+  stmts: ReadonlyArray<ShellStatement>,
+  stmtIdx: number,
+  rcVar: string
+): boolean => {
+  if (stmtIdx < 0) return false;
+  const afterCapture = Arr.drop(stmts, stmtIdx + 2);
+
+  for (let k = 0; k < afterCapture.length; k += 1) {
+    const st = afterCapture[k];
+    if (st === undefined) continue;
+
+    if (st.kind === "if") {
+      const firstBranch = st.branches[0];
+      if (firstBranch !== undefined) {
+        const kind = classifyRcCheck(firstBranch.condition, rcVar);
+        if (kind === "ne-zero") {
+          if (verifyFailureBlockHasFailClosed404(firstBranch.body, rcVar)) {
+            return true;
+          }
+        } else if (kind === "eq-zero") {
+          if (st.branches.length === 1 && st.elseBody !== undefined) {
+            if (verifyFailureBlockHasFailClosed404(st.elseBody, rcVar)) {
+              return true;
+            }
+          } else if (
+            st.branches.length === 1 &&
+            st.elseBody === undefined &&
+            blockTerminates(firstBranch.body, false, rcVar)
+          ) {
+            if (
+              verifyFailureBlockHasFailClosed404(
+                Arr.drop(afterCapture, k + 1),
+                rcVar
+              )
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+    } else if (
+      st.kind === "pipeline" &&
+      st.pipeline.connectorAfter === "&&" &&
+      classifyRcCheck([st], rcVar) === "eq-zero"
+    ) {
+      const nextSt = afterCapture[k + 1];
+      if (nextSt !== undefined && statementTerminates(nextSt, false, rcVar)) {
+        if (
+          verifyFailureBlockHasFailClosed404(
+            Arr.drop(afterCapture, k + 2),
+            rcVar
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+
+    if (statementHasReleaseMutation(st) || statementAssignsVar(st, rcVar)) {
+      return false;
+    }
+  }
+
+  return false;
+};
+
+const auditSingleGhReleaseView = (input: {
+  readonly file: string;
+  readonly job: string;
+  readonly step: string | undefined;
+  readonly cmd: ShellCommand;
+  readonly stmts: ReadonlyArray<ShellStatement>;
+  readonly stmtIdx: number;
+}): ReadonlyArray<HygieneFinding> => {
+  const { cmd } = input;
+
+  if (cmd.inConditional || cmd.negated) {
+    return [
+      {
         file: input.file,
         rule: "fail-closed-gh-release-view",
         job: input.job,
         step: input.step,
         line: cmd.line,
         message: `fail-open gh release view inside conditional/negation (must capture exit code and verify HTTP 404 before treating release as missing)`,
-      });
-      continue;
-    }
+      },
+    ];
+  }
 
-    if (cmd.connectorAfter === "||") {
-      const next = input.commands[i + 1];
-      const nextText =
-        next !== undefined && next.words.length === 1
-          ? (next.words[0]?.raw ?? "")
-          : "";
-      const rcMatch = RC_CAPTURE_RE.exec(nextText);
-      if (rcMatch === null) {
-        findings.push({
+  if (cmd.insideSubstitution) {
+    if (!cmd.outerIsPureAssignment) {
+      return [
+        {
+          file: input.file,
+          rule: "fail-closed-gh-release-view",
+          job: input.job,
+          step: input.step,
+          line: cmd.line,
+          message: `fail-open gh release view inside non-assignment command substitution suppresses exit status`,
+        },
+      ];
+    }
+    if (!cmd.isFinalInSubstitution) {
+      return [
+        {
+          file: input.file,
+          rule: "fail-closed-gh-release-view",
+          job: input.job,
+          step: input.step,
+          line: cmd.line,
+          message: `fail-open gh release view inside multi-command substitution suppresses exit status`,
+        },
+      ];
+    }
+  }
+
+  if (cmd.inPipeline && !cmd.isLastInPipeline && !cmd.pipefail) {
+    return [
+      {
+        file: input.file,
+        rule: "fail-closed-gh-release-view",
+        job: input.job,
+        step: input.step,
+        line: cmd.line,
+        message: `fail-open piped gh release view without set -o pipefail suppresses exit status`,
+      },
+    ];
+  }
+
+  if (cmd.insideSubstitution) {
+    if (cmd.pipelineConnectorAfter === "||" || cmd.connectorAfter === "||") {
+      return [
+        {
+          file: input.file,
+          rule: "fail-closed-gh-release-view",
+          job: input.job,
+          step: input.step,
+          line: cmd.line,
+          message: `fail-open gh release view || fallback inside command substitution`,
+        },
+      ];
+    }
+    if (cmd.pipelineConnectorAfter === "&&" || cmd.connectorAfter === "&&") {
+      return [
+        {
+          file: input.file,
+          rule: "fail-closed-gh-release-view",
+          job: input.job,
+          step: input.step,
+          line: cmd.line,
+          message: `fail-open gh release view chained with && inside command substitution`,
+        },
+      ];
+    }
+  }
+
+  const effectiveConnector = cmd.insideSubstitution
+    ? cmd.outerConnectorAfter
+    : cmd.pipelineConnectorAfter;
+  const effectiveNextWords = cmd.insideSubstitution
+    ? cmd.outerNextWords
+    : cmd.pipelineNextWords;
+
+  if (effectiveConnector === "||") {
+    const captureRaw =
+      effectiveNextWords.length === 1 ? effectiveNextWords[0] : undefined;
+    const captureMatch =
+      captureRaw !== undefined ? RC_CAPTURE_RE.exec(captureRaw) : null;
+    if (captureMatch === null) {
+      return [
+        {
           file: input.file,
           rule: "fail-closed-gh-release-view",
           job: input.job,
           step: input.step,
           line: cmd.line,
           message: `fail-open gh release view || fallback (must capture exit code into a variable and verify HTTP 404)`,
-        });
-        continue;
-      }
-      const rcVar = rcMatch[1] ?? "";
-      if (
-        !hasFailClosed404Verification(
-          input.cleanedScript,
-          input.commands,
-          i,
-          rcVar
-        )
-      ) {
-        findings.push({
+        },
+      ];
+    }
+    const rcVar = captureMatch[1] ?? "";
+    if (!hasStructuralFailClosed404(input.stmts, input.stmtIdx, rcVar)) {
+      return [
+        {
           file: input.file,
           rule: "fail-closed-gh-release-view",
           job: input.job,
           step: input.step,
           line: cmd.line,
           message: `gh release view captures ${rcVar} without a fail-closed HTTP 404 check (verify HTTP 404 via gh api -i and exit non-zero otherwise)`,
-        });
-      }
-      continue;
+        },
+      ];
     }
+    return [];
+  }
 
-    if (cmd.insideSubstitution && effectiveConnector === "||") {
-      const captureRaw =
-        cmd.outerNextWords.length === 1 ? cmd.outerNextWords[0] : undefined;
-      const captureMatch =
-        captureRaw !== undefined ? RC_CAPTURE_RE.exec(captureRaw) : null;
-      if (captureMatch === null) {
-        findings.push({
-          file: input.file,
-          rule: "fail-closed-gh-release-view",
-          job: input.job,
-          step: input.step,
-          line: cmd.line,
-          message: `fail-open gh release view || fallback (must capture exit code into a variable and verify HTTP 404)`,
-        });
-        continue;
-      }
-      const rcVar = captureMatch[1] ?? "";
-      if (
-        !hasFailClosed404Verification(
-          input.cleanedScript,
-          input.commands,
-          i,
-          rcVar
-        )
-      ) {
-        findings.push({
-          file: input.file,
-          rule: "fail-closed-gh-release-view",
-          job: input.job,
-          step: input.step,
-          line: cmd.line,
-          message: `gh release view captures ${rcVar} without a fail-closed HTTP 404 check (verify HTTP 404 via gh api -i and exit non-zero otherwise)`,
-        });
-      }
-      continue;
-    }
-
-    if (cmd.connectorAfter === "&&" || effectiveConnector === "&&") {
-      findings.push({
+  if (effectiveConnector === "&&") {
+    return [
+      {
         file: input.file,
         rule: "fail-closed-gh-release-view",
         job: input.job,
         step: input.step,
         line: cmd.line,
         message: `fail-open gh release view chained with && (suppresses set -e; capture exit code and verify HTTP 404)`,
-      });
-      continue;
-    }
+      },
+    ];
+  }
 
-    if (!cmd.errexit) {
-      findings.push({
+  if (!cmd.errexit) {
+    return [
+      {
         file: input.file,
         rule: "fail-closed-gh-release-view",
         job: input.job,
         step: input.step,
         line: cmd.line,
         message: `bare gh release view with errexit disabled (set +e) fails open`,
-      });
+      },
+    ];
+  }
+
+  return [];
+};
+
+const auditGhReleaseView = (input: {
+  readonly file: string;
+  readonly job: string;
+  readonly step: string | undefined;
+  readonly statements: ReadonlyArray<ShellStatement>;
+  readonly commands: ReadonlyArray<ShellCommand>;
+}): ReadonlyArray<HygieneFinding> => {
+  const findings: Array<HygieneFinding> = [];
+  const audited = new Set<ShellCommand>();
+
+  const walk = (stmts: ReadonlyArray<ShellStatement>): void => {
+    for (let idx = 0; idx < stmts.length; idx += 1) {
+      const st = stmts[idx];
+      if (st === undefined) continue;
+      if (st.kind === "if") {
+        for (const branch of st.branches) {
+          walk(branch.condition);
+          walk(branch.body);
+        }
+        if (st.elseBody !== undefined) walk(st.elseBody);
+        continue;
+      }
+      if (st.kind === "group") {
+        walk(st.body);
+        continue;
+      }
+      for (const cmd of st.pipeline.commands) {
+        if (!cmd.isPureAssignment && isGhReleaseView(cmd.words)) {
+          audited.add(cmd);
+          for (const f of auditSingleGhReleaseView({
+            file: input.file,
+            job: input.job,
+            step: input.step,
+            cmd,
+            stmts,
+            stmtIdx: idx,
+          })) {
+            findings.push(f);
+          }
+        }
+        for (const sub of cmd.subCommands) {
+          if (!sub.isPureAssignment && isGhReleaseView(sub.words)) {
+            audited.add(sub);
+            for (const f of auditSingleGhReleaseView({
+              file: input.file,
+              job: input.job,
+              step: input.step,
+              cmd: sub,
+              stmts,
+              stmtIdx: idx,
+            })) {
+              findings.push(f);
+            }
+          }
+        }
+      }
+    }
+  };
+
+  walk(input.statements);
+
+  for (const cmd of input.commands) {
+    if (
+      audited.has(cmd) ||
+      cmd.isPureAssignment ||
+      !isGhReleaseView(cmd.words)
+    ) {
+      continue;
+    }
+    for (const f of auditSingleGhReleaseView({
+      file: input.file,
+      job: input.job,
+      step: input.step,
+      cmd,
+      stmts: [],
+      stmtIdx: -1,
+    })) {
+      findings.push(f);
     }
   }
 
   return findings;
+};
+
+const deduplicateFindings = (
+  findings: ReadonlyArray<HygieneFinding>
+): ReadonlyArray<HygieneFinding> => {
+  const seen = new Set<string>();
+  const out: Array<HygieneFinding> = [];
+  for (const f of findings) {
+    const key = `${f.file}|${f.rule}|${f.job ?? ""}|${f.step ?? ""}|${String(f.line ?? "")}|${f.message}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(f);
+    }
+  }
+  return out;
 };
 
 const auditScript = (input: {
@@ -624,11 +1482,14 @@ const auditScript = (input: {
   readonly step: string | undefined;
   readonly script: string;
   readonly macosCapable: boolean;
+  readonly startLine?: number;
 }): ReadonlyArray<HygieneFinding> => {
-  const cleaned = stripShellCommentsAndHeredocs(input.script);
-  const commands = parseShellCommands({ script: input.script });
-  const nonAssign = Arr.filter(commands, (cmd) => !cmd.isPureAssignment);
-  return [
+  const parsed = parseShellScript({
+    script: input.script,
+    startLine: input.startLine ?? 1,
+  });
+  const nonAssign = Arr.filter(parsed.commands, (cmd) => !cmd.isPureAssignment);
+  const directFindings: ReadonlyArray<HygieneFinding> = [
     ...Arr.flatMap(nonAssign, (cmd) =>
       auditGrepCommand({
         file: input.file,
@@ -650,10 +1511,23 @@ const auditScript = (input: {
       file: input.file,
       job: input.job,
       step: input.step,
-      cleanedScript: cleaned,
-      commands,
+      statements: parsed.statements,
+      commands: parsed.commands,
     }),
   ];
+
+  const heredocFindings = Arr.flatMap(parsed.executableHeredocs, (hd) =>
+    auditScript({
+      file: input.file,
+      job: input.job,
+      step: input.step,
+      script: hd.script,
+      macosCapable: input.macosCapable,
+      startLine: hd.startLine,
+    })
+  );
+
+  return deduplicateFindings([...directFindings, ...heredocFindings]);
 };
 
 const auditRunners = (input: {
