@@ -103,6 +103,7 @@ proofseam gate seam-manifest [INPUT] [--input PATH | --manifest PATH] [--base-ma
 proofseam gate decision-lock [INPUT] [--input PATH | --manifest PATH] [--base-manifest PATH] [--replace ID]... [--cwd DIR] [--json]
 proofseam gate planted-fault [INPUT] [--input PATH] [--json]
 proofseam gate zero-magic-constant [INPUT] [--input PATH] [--json]
+proofseam gate refinement-precondition [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
 code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
@@ -121,6 +122,9 @@ planted-fault takes base and head specs.json manifests and optional signed-off w
 refuses a planted fault that was removed, collapsed, or weakened, a removed suite, and a manifest with no faults.
 It runs no mutant: it compares the manifests as supplied, so run the mutants separately.
 zero-magic-constant runs the fail-closed AST formula gate over declared money/risk math paths (TS/JS and Rust).
+refinement-precondition checks formal proof preconditions against concrete runtime entrypoint discharge witnesses,
+failing closed on missing, conditional, partial, unverified, deferred, or unmatched checks; --cwd DIR verifies
+declared source files and guard symbols on disk with strict UTF-8 and symlink-free path checks.
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
@@ -208,6 +212,7 @@ export const GateName = S.Literals([
   "decision-lock",
   "planted-fault",
   "zero-magic-constant",
+  "refinement-precondition",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({

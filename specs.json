@@ -23291,6 +23291,287 @@
         }
       ],
       "timeoutSeconds": 120
+    },
+    "packages/core/src/contract/refinement-precondition-seam.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/refinement-precondition-seam.ts"],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "decodeStrict(\n  RefinementPreconditionInput\n)",
+          "replace": "S.decodeUnknownResult(\n  RefinementPreconditionInput\n)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "(isConfinedPath(p) &&\n        Arr.every(Str.split(\"/\")(p), (part) => PATH_PART.test(part)))",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "requiredChecks: sortStrings(ob.requiredChecks),",
+          "replace": "requiredChecks: ob.requiredChecks,",
+          "killedBy": "accepts fully discharged transitions and preserves canonical digests under permutation"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "dischargedChecks: sortStrings(d.dischargedChecks),",
+          "replace": "dischargedChecks: d.dischargedChecks,",
+          "killedBy": "accepts fully discharged transitions and preserves canonical digests under permutation"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (sources !== undefined && !kit.uniqueBy(sources, (s) => s.path))",
+          "replace": "if (false)",
+          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (input.transitions.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (input.entrypoints.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (transitionMap.has(t.transition))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (obMap.has(ob.id))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!kit.uniqueBy(ob.requiredChecks, (c) => c))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (ob.accounts !== undefined && !kit.uniqueBy(ob.accounts, (a) => a))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "ob.accounts === undefined || new Set(ob.accounts).size < 2",
+          "replace": "false",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (seenEntrypoints.has(ep.entrypoint))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (formal === undefined)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (dischargeMap.has(d.obligationId))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "let pairOk = !duplicateDischargeIds.has(ob.id);",
+          "replace": "let pairOk = true;",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!formal.obligations.has(d.obligationId))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d === undefined)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.kind !== ob.kind)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.status === \"missing\")",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.status === \"conditional\" || !d.unconditional)",
+          "replace": "if (!d.unconditional)",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.status === \"conditional\" || !d.unconditional)",
+          "replace": "if (d.status === \"conditional\")",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.status === \"unverified\")",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!d.checkedAtEntrypoint)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0",
+          "replace": "missingChecks.length > 0 ||\n          missingAccounts.length > 0",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0",
+          "replace": "d.status === \"partial\" ||\n          missingAccounts.length > 0",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0",
+          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!handledTransitions.has(t.record.transition))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (sources !== undefined) verifySources(input, sources, violations);",
+          "replace": "",
+          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "${WORD_END.test(symbol) ? `(?!${IDENT_CHAR})` : \"\"}",
+          "replace": "",
+          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "} else if (ep.symbol !== undefined) {",
+          "replace": "} else if (false) {",
+          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (sp === undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "const parsed = parseStrictJson(raw);\n  if (Result.isFailure(parsed))\n    return refuseRefinementPrecondition(parsed.failure.message);",
+          "replace": "const parsed = Result.try({\n    try: () => JSON.parse(raw),\n    catch: (e) => ({ message: String(e) }),\n  });\n  if (Result.isFailure(parsed))\n    return refuseRefinementPrecondition(parsed.failure.message);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        }
+      ]
+    },
+    "packages/cli/src/refinement-precondition-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract-gates.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "  if (mode.gate === \"refinement-precondition\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateRefinementPreconditionSeamJson(raw.success)\n          : evaluateRefinementPreconditionOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "  if (mode.gate === \"refinement-precondition\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateRefinementPreconditionSeamJson(raw.success)\n          : evaluateRefinementPreconditionOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates refinement preconditions fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "mode.cwd === undefined\n          ? C.evaluateRefinementPreconditionSeamJson(raw.success)",
+          "replace": "true\n          ? C.evaluateRefinementPreconditionSeamJson(raw.success)",
+          "killedBy": "verifies declared source files and guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "C.evaluateRefinementPreconditionSeamJson(raw.success)",
+          "replace": "C.evaluateRefinementPreconditionSeam(JSON.parse(raw.success))",
+          "killedBy": "gates refinement preconditions fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"refinement-precondition\": new Set([\"cwd\"]),",
+          "replace": "\"refinement-precondition\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates refinement preconditions fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"refinement-precondition\",\n",
+          "replace": "",
+          "killedBy": "gates refinement preconditions fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate refinement-precondition [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates refinement preconditions fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|refinement-precondition",
+          "replace": "",
+          "killedBy": "gates refinement preconditions fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseRefinementPrecondition(verifiedCwd.failure);",
+          "replace": "  if (false)\n    return C.refuseRefinementPrecondition(\"\");",
+          "killedBy": "verifies declared source files and guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "  const decoded = C.decodeRefinementPreconditionInputJson(raw);\n  if (R.isFailure(decoded))\n    return C.refuseRefinementPrecondition(decoded.failure);",
+          "replace": "  const decoded = C.decodeRefinementPreconditionInput(JSON.parse(raw));\n  if (R.isFailure(decoded))\n    return C.refuseRefinementPrecondition(decoded.failure.message);",
+          "killedBy": "verifies declared source files and guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "readConfinedFile({ cwd: verifiedCwd.success, file })",
+          "replace": "R.try(() => fs.readFileSync(path.resolve(verifiedCwd.success, file), \"utf8\"))",
+          "killedBy": "verifies declared source files and guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
+        }
+      ]
     }
   }
 }
