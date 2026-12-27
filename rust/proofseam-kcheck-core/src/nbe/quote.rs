@@ -419,7 +419,7 @@ impl Core<'_> {
         self.import_at(term, persist)
     }
 
-    fn import_at(&mut self, term: TermId, persist: bool) -> Res<TermId> {
+    pub(super) fn import_at(&mut self, term: TermId, persist: bool) -> Res<TermId> {
         if !term.is_base() {
             return Ok(term);
         }
@@ -470,26 +470,6 @@ impl Core<'_> {
         Ok(result)
     }
 
-    pub(super) fn declared_type(&mut self, term: TermId) -> Res<TermId> {
-        let (head, args) = self.unwind(term);
-        let Node::Const { name, levels } = self.node(head) else {
-            return Err(Fail::Invalid.into());
-        };
-        let root = self.const_root(name, levels)?;
-        let ty = self.constant(name).ok_or(Fail::Unknown(name))?.ty;
-        let ty = self.imported(ty)?;
-        self.quote_map.begin();
-        let mut ty = self.instantiate_at(ty, None, root, 0)?;
-        for arg in args {
-            ty = self.reduce(ty)?;
-            let Node::Pi(_, body) = self.node(ty) else {
-                return Err(Fail::Invalid.into());
-            };
-            ty = self.instantiated(body, arg)?;
-        }
-        Ok(ty)
-    }
-
     pub(super) fn sort_term(&mut self, term: TermId) -> Res<LevelId> {
         Ok(self.check_sort(term, &TOP, false)?.0)
     }
@@ -500,132 +480,12 @@ impl Core<'_> {
         self.conv(left, right)
     }
 
-    pub(super) fn instantiated(&mut self, body: TermId, value: TermId) -> Res<TermId> {
-        if !self.heap.terms.get(value).closed() {
-            return Err(Fail::Loose.into());
-        }
-        self.quote_map.begin();
-        self.instantiate_at(body, Some(value), 0, 0)
-    }
-
-    fn instantiate_at(
-        &mut self,
-        term: TermId,
-        value: Option<TermId>,
-        root: u32,
-        depth: u32,
-    ) -> Res<TermId> {
-        let info = *self.heap.terms.get(term);
-        if (value.is_none() || self.heap.terms.range(term, &info) <= depth)
-            && (root == 0 || info.params() == 0)
-        {
-            return Ok(term);
-        }
-        let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
-        if let Some(known) = self.quote_map.find(term, next) {
-            return Ok(known);
-        }
-        self.tick()?;
-        self.enter()?;
-        let result = self.instantiate_node(term, info.node, value, root, depth, next)?;
-        self.leave();
-        self.quote_map.note(term, next, result);
-        Ok(result)
-    }
-
-    fn instantiate_node(
-        &mut self,
-        term: TermId,
-        node: Node,
-        value: Option<TermId>,
-        root: u32,
-        depth: u32,
-        next: u32,
-    ) -> Res<TermId> {
-        let keep = !term.is_base();
-        match node {
-            Node::BVar(idx) if idx < depth => self.reuse_or_make(term, node, keep),
-            Node::BVar(idx) if idx == depth => value.ok_or_else(|| Fail::Invalid.into()),
-            Node::BVar(idx) => self.make(Node::BVar(idx.checked_sub(1).ok_or(Fail::Invalid)?)),
-            Node::App(f, x) => {
-                let f2 = self.instantiate_at(f, value, root, depth)?;
-                let x2 = self.instantiate_at(x, value, root, depth)?;
-                if keep && f2 == f && x2 == x {
-                    Ok(term)
-                } else {
-                    self.heap.terms.app(f2, x2)
-                }
-            }
-            Node::Proj {
-                name,
-                idx,
-                value: inner,
-            } => {
-                let inner2 = self.instantiate_at(inner, value, root, depth)?;
-                self.reuse_or_make(
-                    term,
-                    Node::Proj {
-                        name,
-                        idx,
-                        value: inner2,
-                    },
-                    keep && inner2 == inner,
-                )
-            }
-            Node::Lam(ty, body) => {
-                let ty2 = self.instantiate_at(ty, value, root, depth)?;
-                let body2 = self.instantiate_at(body, value, root, next)?;
-                self.reuse_or_make(
-                    term,
-                    Node::Lam(ty2, body2),
-                    keep && ty2 == ty && body2 == body,
-                )
-            }
-            Node::Pi(ty, body) => {
-                let ty2 = self.instantiate_at(ty, value, root, depth)?;
-                let body2 = self.instantiate_at(body, value, root, next)?;
-                self.reuse_or_make(
-                    term,
-                    Node::Pi(ty2, body2),
-                    keep && ty2 == ty && body2 == body,
-                )
-            }
-            Node::Let(ty, bound, body) => {
-                let ty2 = self.instantiate_at(ty, value, root, depth)?;
-                let bound2 = self.instantiate_at(bound, value, root, depth)?;
-                let body2 = self.instantiate_at(body, value, root, next)?;
-                self.reuse_or_make(
-                    term,
-                    Node::Let(ty2, bound2, body2),
-                    keep && ty2 == ty && bound2 == bound && body2 == body,
-                )
-            }
-            Node::Sort(level) => {
-                let level2 = self.level_at(level, root)?;
-                self.reuse_or_make(term, Node::Sort(level2), keep && level2 == level)
-            }
-            Node::Const { name, levels } => {
-                let levels2 = self.list_at(levels, root)?;
-                self.reuse_or_make(
-                    term,
-                    Node::Const {
-                        name,
-                        levels: levels2,
-                    },
-                    keep && levels2 == levels,
-                )
-            }
-            node => self.reuse_or_make(term, node, keep),
-        }
-    }
-
-    fn reuse_or_make(&mut self, term: TermId, node: Node, unchanged: bool) -> Res<TermId> {
-        if unchanged { Ok(term) } else { self.make(node) }
-    }
-
     pub(super) fn var(&mut self, ty: TermId) -> Res<TermId> {
-        let written = ty;
-        let ty = self.open_term(ty)?;
+        let val = self.open_term(ty)?;
+        self.var_val(ty, val)
+    }
+
+    pub(super) fn var_val(&mut self, written: TermId, ty: Val) -> Res<TermId> {
         let level = self.heap.level(ty).max(self.fresh_level);
         let local = self.heap.local(level, ty)?;
         self.var_types.insert(local.0, written);
