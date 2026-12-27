@@ -560,25 +560,60 @@ impl LevelArena {
         }
     }
 
-    fn leq_normalized(&mut self, lhs: LevelId, rhs: LevelId) -> bool {
-        if self.fuel == 0 {
-            self.exhausted = true;
+    fn leq_normalized(&mut self, mut lhs: LevelId, mut rhs: LevelId) -> bool {
+        let mut offset = 0_u32;
+        loop {
+            if !self.burn() {
+                return false;
+            }
+            if lhs == rhs && offset == 0 {
+                return true;
+            }
+            match (self.get(lhs), self.get(rhs)) {
+                (Some(Level::Zero), _) if offset == 0 => return self.burn(),
+                (_, Some(Level::Zero)) if offset > 0 => return false,
+                (Some(Level::Param(left_p)), Some(Level::Param(right_p))) => {
+                    return left_p == right_p && offset == 0;
+                }
+                (Some(Level::Succ(inner)), _) => {
+                    let Some(next) = offset.checked_add(1) else {
+                        return false;
+                    };
+                    lhs = inner;
+                    offset = next;
+                }
+                (_, Some(Level::Succ(inner))) if offset > 0 && offset < u32::MAX => {
+                    rhs = inner;
+                    offset = offset.saturating_sub(1);
+                }
+                (Some(Level::Param(_)), Some(Level::Succ(inner))) if offset == 0 => {
+                    rhs = inner;
+                }
+                (Some(Level::Param(_)), Some(Level::Zero)) | (None, _) | (_, None) => return false,
+                _ => break,
+            }
+        }
+        let Some(mut memo) = self.build_leq_memo(lhs, rhs, offset) else {
             return false;
-        }
-        if lhs == rhs {
-            return self.burn();
-        }
-        let mut memo = self.build_leq_memo(lhs, rhs);
-        self.leq_offset(lhs, 0, 0, &mut memo)
+        };
+        self.leq_offset(lhs, offset, 0, &mut memo)
     }
 
-    fn build_leq_memo(&self, lhs: LevelId, rhs: LevelId) -> LeqMemo {
+    fn build_leq_memo(
+        &mut self,
+        lhs: LevelId,
+        rhs: LevelId,
+        initial_offset: u32,
+    ) -> Option<LeqMemo> {
         let mut rhs_shared = false;
         let mut imax_params = BTreeSet::new();
         let mut leaf_params = BTreeSet::new();
         let mut visited = BTreeSet::new();
         let mut stack = vec![rhs];
         while let Some(cur) = stack.pop() {
+            if !self.burn() {
+                return None;
+            }
             if !visited.insert(cur) {
                 if matches!(
                     self.get(cur),
@@ -589,21 +624,21 @@ impl LevelArena {
                 continue;
             }
             match self.get(cur) {
-                Some(Level::Param(p)) => {
-                    leaf_params.insert(p);
+                Some(Level::Param(param)) => {
+                    leaf_params.insert(param);
                 }
                 Some(Level::Succ(inner)) => {
                     stack.push(inner);
                 }
-                Some(Level::Max(a, b)) => {
-                    stack.push(a);
-                    stack.push(b);
+                Some(Level::Max(left, right)) => {
+                    stack.push(left);
+                    stack.push(right);
                 }
-                Some(Level::IMax(a, b)) => {
-                    if let Some(Level::Param(p)) = self.get(b) {
-                        imax_params.insert(p);
-                        stack.push(a);
-                        stack.push(b);
+                Some(Level::IMax(body, guard)) => {
+                    if let Some(Level::Param(param)) = self.get(guard) {
+                        imax_params.insert(param);
+                        stack.push(body);
+                        stack.push(guard);
                     }
                 }
                 Some(Level::Zero) | None => {}
@@ -613,6 +648,9 @@ impl LevelArena {
         let mut pending = BTreeMap::new();
         pending.insert(rhs, 0_u32);
         while let Some((cur, off)) = pending.pop_last() {
+            if !self.burn() {
+                return None;
+            }
             rhs_direct.insert(cur, off);
             match self.get(cur) {
                 Some(Level::Succ(inner)) => {
@@ -623,8 +661,8 @@ impl LevelArena {
                         }
                     }
                 }
-                Some(Level::Max(a, b)) => {
-                    for child in [a, b] {
+                Some(Level::Max(left, right)) => {
+                    for child in [left, right] {
                         let slot = pending.entry(child).or_insert(off);
                         if off > *slot {
                             *slot = off;
@@ -639,7 +677,7 @@ impl LevelArena {
         let mut memo = LeqMemo {
             rhs,
             rhs_shared,
-            track_leaf_params: false,
+            track_leaf_params: initial_offset > 0,
             imax_params,
             leaf_params,
             rhs_direct,
@@ -651,16 +689,21 @@ impl LevelArena {
             leq_lt: BTreeMap::new(),
             covers_max: BTreeMap::new(),
         };
-        memo.track_leaf_params = self.lhs_has_succ(lhs, &mut memo);
-        memo
+        if !memo.track_leaf_params {
+            memo.track_leaf_params = self.lhs_has_succ(lhs, &mut memo)?;
+        }
+        Some(memo)
     }
 
-    fn lhs_has_succ(&self, id: LevelId, memo: &mut LeqMemo) -> bool {
+    fn lhs_has_succ(&mut self, id: LevelId, memo: &mut LeqMemo) -> Option<bool> {
         if let Some(&has) = memo.lhs_succ.get(&id) {
-            return has;
+            return Some(has);
         }
         let mut stack = vec![(id, false)];
         while let Some((cur, expanded)) = stack.pop() {
+            if !self.burn() {
+                return None;
+            }
             if memo.lhs_succ.contains_key(&cur) {
                 continue;
             }
@@ -675,28 +718,31 @@ impl LevelArena {
                 Level::Succ(_) => {
                     memo.lhs_succ.insert(cur, true);
                 }
-                Level::Max(a, b) | Level::IMax(a, b) => {
+                Level::Max(left, right) | Level::IMax(left, right) => {
                     if expanded {
-                        let has = memo.lhs_succ.get(&a).copied().unwrap_or(false)
-                            || memo.lhs_succ.get(&b).copied().unwrap_or(false);
+                        let has = memo.lhs_succ.get(&left).copied().unwrap_or(false)
+                            || memo.lhs_succ.get(&right).copied().unwrap_or(false);
                         memo.lhs_succ.insert(cur, has);
                     } else {
                         stack.push((cur, true));
-                        stack.push((a, false));
-                        stack.push((b, false));
+                        stack.push((left, false));
+                        stack.push((right, false));
                     }
                 }
             }
         }
-        memo.lhs_succ.get(&id).copied().unwrap_or(false)
+        Some(memo.lhs_succ.get(&id).copied().unwrap_or(false))
     }
 
-    fn lhs_is_well_formed(&self, id: LevelId, memo: &mut LeqMemo) -> bool {
+    fn lhs_is_well_formed(&mut self, id: LevelId, memo: &mut LeqMemo) -> Option<bool> {
         if let Some(&ok) = memo.lhs_valid.get(&id) {
-            return ok;
+            return Some(ok);
         }
         let mut stack = vec![(id, false)];
         while let Some((cur, expanded)) = stack.pop() {
+            if !self.burn() {
+                return None;
+            }
             if memo.lhs_valid.contains_key(&cur) {
                 continue;
             }
@@ -717,33 +763,33 @@ impl LevelArena {
                         stack.push((inner, false));
                     }
                 }
-                Level::Max(a, b) => {
+                Level::Max(left, right) => {
                     if expanded {
-                        let ok = memo.lhs_valid.get(&a).copied().unwrap_or(false)
-                            && memo.lhs_valid.get(&b).copied().unwrap_or(false);
+                        let ok = memo.lhs_valid.get(&left).copied().unwrap_or(false)
+                            && memo.lhs_valid.get(&right).copied().unwrap_or(false);
                         memo.lhs_valid.insert(cur, ok);
                     } else {
                         stack.push((cur, true));
-                        stack.push((a, false));
-                        stack.push((b, false));
+                        stack.push((left, false));
+                        stack.push((right, false));
                     }
                 }
-                Level::IMax(a, b) => {
-                    if !matches!(self.get(b), Some(Level::Param(_))) {
+                Level::IMax(body, guard) => {
+                    if !matches!(self.get(guard), Some(Level::Param(_))) {
                         memo.lhs_valid.insert(cur, false);
                         continue;
                     }
                     if expanded {
-                        let ok = memo.lhs_valid.get(&a).copied().unwrap_or(false);
+                        let ok = memo.lhs_valid.get(&body).copied().unwrap_or(false);
                         memo.lhs_valid.insert(cur, ok);
                     } else {
                         stack.push((cur, true));
-                        stack.push((a, false));
+                        stack.push((body, false));
                     }
                 }
             }
         }
-        memo.lhs_valid.get(&id).copied().unwrap_or(false)
+        Some(memo.lhs_valid.get(&id).copied().unwrap_or(false))
     }
 
     fn leq_offset(&mut self, lhs: LevelId, offset: u32, pos_id: u32, memo: &mut LeqMemo) -> bool {
@@ -753,6 +799,15 @@ impl LevelArena {
         if lhs == memo.rhs && offset == 0 {
             return true;
         }
+        if offset > 0 && !memo.track_leaf_params {
+            let Some(mut full_memo) = self.build_leq_memo(lhs, memo.rhs, offset) else {
+                return false;
+            };
+            full_memo.positive.clone_from(&memo.positive);
+            full_memo.pos_ids.clear();
+            full_memo.pos_ids.insert(full_memo.positive.clone(), 0_u32);
+            return self.leq_offset(lhs, offset, 0, &mut full_memo);
+        }
         if memo
             .rhs_direct
             .get(&lhs)
@@ -761,9 +816,13 @@ impl LevelArena {
                 .get_meta(lhs)
                 .and_then(|meta| offset.checked_add(meta.height))
                 .is_some()
-            && self.lhs_is_well_formed(lhs, memo)
         {
-            return true;
+            let Some(well_formed) = self.lhs_is_well_formed(lhs, memo) else {
+                return false;
+            };
+            if well_formed {
+                return true;
+            }
         }
         matches!(
             self.leq_max_offset(lhs, pos_id, offset, memo),
@@ -780,6 +839,9 @@ impl LevelArena {
     ) -> Option<LeqBound> {
         if !self.burn() {
             return None;
+        }
+        if lhs == memo.rhs {
+            return Some(LeqBound::Exact(0));
         }
         let key = (lhs, pos_id);
         if let Some(&cached) = memo.leq.get(&key) {
@@ -869,29 +931,37 @@ impl LevelArena {
         pos_id: u32,
         memo: &mut LeqMemo,
     ) -> Option<LeqBound> {
-        if !memo.rhs_shared && !memo.track_leaf_params {
-            return Some(if self.covers(memo.rhs, Some(param), 0, &memo.positive) {
-                LeqBound::Exact(0)
+        if !memo.track_leaf_params {
+            return if memo.rhs_shared {
+                let target = self.covers_max_offset(memo.rhs, Some(param), pos_id, memo);
+                if self.exhausted {
+                    return None;
+                }
+                Some(if target.is_some() {
+                    LeqBound::Exact(0)
+                } else {
+                    LeqBound::Impossible
+                })
             } else {
-                LeqBound::Impossible
-            });
+                let ok = self.covers(memo.rhs, Some(param), 0, &memo.positive);
+                if self.exhausted {
+                    return None;
+                }
+                Some(if ok {
+                    LeqBound::Exact(0)
+                } else {
+                    LeqBound::Impossible
+                })
+            };
         }
-        let base = if memo.track_leaf_params {
-            self.covers_max_offset(memo.rhs, None, pos_id, memo)
-        } else {
-            Some(u32::MAX)
-        };
-        if self.exhausted {
-            return None;
-        }
+        let base = self.covers_max_offset(memo.rhs, None, pos_id, memo)?;
         let target = self.covers_max_offset(memo.rhs, Some(param), pos_id, memo);
         if self.exhausted {
             return None;
         }
-        Some(match (base, target) {
-            (Some(base_off), Some(target_off)) => LeqBound::Exact(base_off.min(target_off)),
-            _ => LeqBound::Impossible,
-        })
+        Some(target.map_or(LeqBound::Impossible, |target_off| {
+            LeqBound::Exact(base.min(target_off))
+        }))
     }
 
     fn covers_max_offset(
@@ -1654,11 +1724,13 @@ mod tests {
         arena.refuel(1 << 20);
         assert!(!arena.leq_normalized(lhs_bad, rhs_bad));
         let su = arena.succ(lvl_u).ok_or("su")?;
-        let mut memo = arena.build_leq_memo(lvl_u, su);
+        arena.refuel(1 << 20);
+        let mut memo = arena.build_leq_memo(lvl_u, su, 0).ok_or("memo")?;
         arena.refuel(1 << 20);
         assert!(!arena.leq_offset(lvl_u, u32::MAX, 0, &mut memo));
         let succ_u = arena.succ(lvl_u).ok_or("su2")?;
-        let mut memo_ovf = arena.build_leq_memo(succ_u, succ_u);
+        arena.refuel(1 << 20);
+        let mut memo_ovf = arena.build_leq_memo(succ_u, succ_u, 0).ok_or("memo_ovf")?;
         arena.refuel(1 << 20);
         assert!(!arena.leq_offset(succ_u, u32::MAX, 0, &mut memo_ovf));
         Ok(())
@@ -1766,7 +1838,7 @@ mod tests {
         assert!(arena.leq(ey, em) && !arena.exhausted());
 
         let mut fuel_arena = LevelArena::with_limits(Limits {
-            max_steps: 2,
+            max_steps: 100,
             max_depth: 512,
             max_nodes: 1 << 12,
         });
@@ -1776,7 +1848,8 @@ mod tests {
         let fm1 = fuel_arena.max(fu, fv).ok_or("fm1")?;
         let fm2 = fuel_arena.max(fu, fw).ok_or("fm2")?;
         let f_rhs = fuel_arena.max(fm1, fm2).ok_or("f_rhs")?;
-        let mut f_memo = fuel_arena.build_leq_memo(fw, f_rhs);
+        let mut f_memo = fuel_arena.build_leq_memo(fw, f_rhs, 0).ok_or("f_memo")?;
+        fuel_arena.refuel(2);
         assert!(
             fuel_arena
                 .covers_max_offset(f_rhs, Some(NameId(3)), 0, &mut f_memo)
@@ -1790,13 +1863,144 @@ mod tests {
         );
         assert!(!fuel_arena.exhausted());
         let f_lhs = fuel_arena.max(fw, fu).ok_or("f_lhs")?;
-        let mut f_leq_memo = fuel_arena.build_leq_memo(f_lhs, f_rhs);
+        let mut f_leq_memo = fuel_arena
+            .build_leq_memo(f_lhs, f_rhs, 0)
+            .ok_or("f_leq_memo")?;
         fuel_arena.refuel(2);
         assert!(!fuel_arena.leq_offset(f_lhs, 0, 0, &mut f_leq_memo));
         assert!(fuel_arena.exhausted());
         fuel_arena.refuel(100);
         assert!(fuel_arena.leq_offset(f_lhs, 0, 0, &mut f_leq_memo));
         assert!(!fuel_arena.exhausted());
+        Ok(())
+    }
+
+    #[test]
+    fn nonzero_offset_and_malformed_imax_equality_match_reference() -> Result<(), &'static str> {
+        let mut arena = LevelArena::new();
+        let param_p = arena.param(NameId(1)).ok_or("p")?;
+        let param_q = arena.param(NameId(2)).ok_or("q")?;
+        let succ_p = arena.succ(param_p).ok_or("sp")?;
+        let imax_sp_p = arena.imax(succ_p, param_p).ok_or("im1")?;
+        let imax_sp_q = arena.imax(succ_p, param_q).ok_or("im2")?;
+        let guarded_rhs = arena.max(imax_sp_p, imax_sp_q).ok_or("rhs")?;
+        for offset in 0..=3_u32 {
+            arena.refuel(1 << 16);
+            let expected =
+                ref_leq_offset(&mut arena, param_p, offset, guarded_rhs, &mut Vec::new());
+            arena.refuel(1 << 16);
+            let mut memo_exact = arena
+                .build_leq_memo(param_p, guarded_rhs, offset)
+                .ok_or("memo_exact")?;
+            let actual_exact = arena.leq_offset(param_p, offset, 0, &mut memo_exact);
+            assert_eq!(actual_exact, expected, "exact offset={offset}");
+            assert!(!arena.exhausted());
+            arena.refuel(1 << 16);
+            let mut memo_zero = arena
+                .build_leq_memo(param_p, guarded_rhs, 0)
+                .ok_or("memo_zero")?;
+            let actual_zero = arena.leq_offset(param_p, offset, 0, &mut memo_zero);
+            assert_eq!(actual_zero, expected, "zero-init offset={offset}");
+            assert!(!arena.exhausted());
+        }
+        arena.refuel(1 << 16);
+        assert!(!arena.leq(succ_p, guarded_rhs));
+
+        let zero = arena.zero();
+        let bad = arena.imax(param_p, zero).ok_or("bad")?;
+        let max_bad_zero = arena.max(bad, zero).ok_or("mbz")?;
+        arena.refuel(1 << 16);
+        let expected_bad = ref_leq_offset(&mut arena, max_bad_zero, 0, bad, &mut Vec::new());
+        assert!(expected_bad);
+        arena.refuel(1 << 16);
+        assert!(arena.leq_normalized(max_bad_zero, bad));
+        assert!(!arena.exhausted());
+        let succ_bad = arena.succ(bad).ok_or("sbad")?;
+        let lifted_bad_join = arena.max(succ_bad, zero).ok_or("msbz")?;
+        arena.refuel(1 << 16);
+        assert!(!ref_leq_offset(
+            &mut arena,
+            lifted_bad_join,
+            0,
+            bad,
+            &mut Vec::new()
+        ));
+        arena.refuel(1 << 16);
+        assert!(!arena.leq_normalized(lifted_bad_join, bad));
+        assert!(!arena.exhausted());
+
+        let mut draw = Draw(0x0f5e_7f02);
+        let mut nodes = alloc::vec![param_p, param_q, succ_p, guarded_rhs, bad, max_bad_zero];
+        for _ in 0..24 {
+            let term = draw.term(3);
+            nodes.push(term.build(&mut arena).ok_or("build")?);
+        }
+        for &lhs in &nodes {
+            for &rhs in &nodes {
+                for offset in 0..=2_u32 {
+                    arena.refuel(1 << 16);
+                    let expected = ref_leq_offset(&mut arena, lhs, offset, rhs, &mut Vec::new());
+                    assert!(!arena.exhausted());
+                    arena.refuel(1 << 16);
+                    let mut memo = arena.build_leq_memo(lhs, rhs, offset).ok_or("fuzz_memo")?;
+                    let actual = arena.leq_offset(lhs, offset, 0, &mut memo);
+                    assert!(!arena.exhausted());
+                    assert_eq!(actual, expected, "{lhs:?} +{offset} <= {rhs:?}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn balanced_max_tree_exhausts_fuel_during_prepass() -> Result<(), &'static str> {
+        let mut arena = LevelArena::new();
+        let mut layer = Vec::new();
+        for index in 0..64_u32 {
+            layer.push(
+                arena
+                    .param(NameId(index.saturating_add(1)))
+                    .ok_or("param")?,
+            );
+        }
+        let target = *layer.first().ok_or("target")?;
+        while layer.len() > 1 {
+            let mut next = Vec::new();
+            let mut iter = layer.into_iter();
+            while let Some(left) = iter.next() {
+                if let Some(right) = iter.next() {
+                    next.push(arena.max(left, right).ok_or("join")?);
+                } else {
+                    next.push(left);
+                }
+            }
+            layer = next;
+        }
+        let root = *layer.first().ok_or("root")?;
+        arena.refuel(1);
+        assert!(!arena.leq_normalized(target, root));
+        assert!(arena.exhausted());
+        arena.refuel(5);
+        assert!(!arena.leq_normalized(target, root));
+        assert!(arena.exhausted());
+        arena.refuel(1 << 16);
+        assert!(arena.leq_normalized(target, root));
+        assert!(!arena.exhausted());
+
+        let mut wide_lhs = target;
+        for index in 1..32_u32 {
+            let extra = arena
+                .param(NameId(index.saturating_add(1)))
+                .ok_or("extra")?;
+            wide_lhs = arena.max(wide_lhs, extra).ok_or("wide")?;
+        }
+        let mut memo = {
+            arena.refuel(1 << 16);
+            arena.build_leq_memo(wide_lhs, root, 0).ok_or("wide_memo")?
+        };
+        arena.refuel(2);
+        assert!(arena.lhs_is_well_formed(wide_lhs, &mut memo).is_none());
+        assert!(arena.exhausted());
         Ok(())
     }
 }
