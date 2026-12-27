@@ -1683,14 +1683,23 @@ impl Family<'_> {
     fn rec_names(&self, core: &Core<'_>) -> Res<Vec<NameId>> {
         let names = core.names;
         let first = self.block.types.first().ok_or(Fail::Invalid)?.header.name;
-        let first = String::from(names.get(first).ok_or(Fail::Invalid)?);
+        let first = names.get(first).ok_or(Fail::Invalid)?;
         let mut found = Vec::new();
         for (at, member) in self.members.iter().enumerate() {
             let text = if at < self.block.types.len() {
-                format!("{}.rec", names.get(member.name).ok_or(Fail::Invalid)?)
+                let base = names.get(member.name).ok_or(Fail::Invalid)?;
+                if base.is_empty() {
+                    String::from("rec")
+                } else {
+                    format!("{base}.rec")
+                }
             } else {
                 let extra = at.saturating_sub(self.block.types.len()).saturating_add(1);
-                format!("{first}.rec_{extra}")
+                if first.is_empty() {
+                    format!("rec_{extra}")
+                } else {
+                    format!("{first}.rec_{extra}")
+                }
             };
             found.push(names.lookup(&text).unwrap_or(NameId(u32::MAX)));
         }

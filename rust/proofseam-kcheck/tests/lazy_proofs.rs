@@ -33,7 +33,7 @@ const MALFORMED: [(&str, &str); 7] = [
         "invalid binderInfo",
     ),
     (
-        r#"{"const":{"name":0,"us":[]},"ie":ID}"#,
+        r#"{"const":{"name":99,"us":[]},"ie":ID}"#,
         "out of valid range",
     ),
     (r#"{"ie":ID,"natVal":"07"}"#, "leading zero"),

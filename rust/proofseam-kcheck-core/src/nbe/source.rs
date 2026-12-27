@@ -29,19 +29,10 @@ pub trait Records {
 }
 
 pub fn hash_nat(value: &Nat) -> u32 {
-    let mut state = 0;
-    for &limb in value.as_limbs() {
-        state = hash2(pair(0, state), limb);
-    }
-    state
-}
-
-fn hash_text(value: &str) -> u32 {
-    let mut state = 0;
-    for byte in value.bytes() {
-        state = hash1(pair(state, u32::from(byte)));
-    }
-    state
+    value
+        .as_limbs()
+        .iter()
+        .fold(0, |s, &l| hash2(pair(0, s), l))
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +45,7 @@ pub struct Source {
     strings: Vec<String>,
     known_strings: Interner,
     max_nodes: usize,
+    empty_levels_charged: bool,
 }
 
 impl Source {
@@ -69,6 +61,7 @@ impl Source {
             strings: Vec::new(),
             known_strings: Interner::new(),
             max_nodes: most,
+            empty_levels_charged: false,
         }
     }
 
@@ -181,21 +174,19 @@ impl Source {
         Some(ExportId(id))
     }
 
-    #[inline]
-    fn refer(&mut self, at: TermId) -> bool {
-        self.base.refer(at.0).is_some()
-    }
-
     pub(super) fn shape(&mut self, node: Node) -> Result<Measured, Code> {
         let base = &self.base;
         self.meta.shape(node, |id| base.measured(id.0))
     }
 
     fn keep(&mut self, node: Node) -> Option<ExportId> {
+        let base = &mut self.base;
         let known = match node {
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => self.refer(a) && self.refer(b),
-            Node::Let(a, b, c) => self.refer(a) && self.refer(b) && self.refer(c),
-            Node::Proj { value, .. } => self.refer(value),
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                base.refer(a.0).is_some() && base.refer(b.0).is_some()
+            }
+            Node::Let(a, b, c) => [a, b, c].into_iter().all(|x| base.refer(x.0).is_some()),
+            Node::Proj { value, .. } => base.refer(value.0).is_some(),
             Node::Nat(id) => self.nat_value(id).is_some(),
             Node::Str(id) | Node::Bytes(id) => self.text(id).is_some(),
             _ => true,
@@ -284,20 +275,24 @@ impl Source {
         self.keep(Node::Pi(self.exported(ty.0)?, self.exported(body.0)?))
     }
 
+    fn export_described(&mut self, levels: &LevelArena, node: Node) -> Option<ExportId> {
+        let base = &self.base;
+        let term = self
+            .meta
+            .describe(levels, node, |id| base.measured(id.0))
+            .ok()?;
+        self.export(term)
+    }
+
     pub fn push_export(&mut self, levels: &LevelArena, node: ExportNode) -> Option<ExportId> {
         let node = match node {
             ExportNode::App(function, arg) => return self.push_app(function, arg),
             ExportNode::Lam(ty, body) => return self.push_lam(ty, body),
             ExportNode::Forall(ty, body) => return self.push_forall(ty, body),
             ExportNode::Alias(inner) => return self.alias(inner.0).ok().map(ExportId),
-            ExportNode::Sort(level) => {
-                let term = self.describe(levels, Node::Sort(level)).ok()?;
-                return self.export(term);
-            }
+            ExportNode::Sort(level) => return self.export_described(levels, Node::Sort(level)),
             ExportNode::Const(name, ConstArgsId(args)) => {
-                let node = Node::Const { name, levels: args };
-                let term = self.describe(levels, node).ok()?;
-                return self.export(term);
+                return self.export_described(levels, Node::Const { name, levels: args });
             }
             ExportNode::BVar(idx) => Node::BVar(idx),
             ExportNode::Let(ty, value, body) => Node::Let(
@@ -318,6 +313,10 @@ impl Source {
     }
 
     pub fn intern_levels(&mut self, args: &[LevelId]) -> Option<ConstArgsId> {
+        if args.is_empty() && !self.empty_levels_charged {
+            self.meta.charge(24).ok()?;
+            self.empty_levels_charged = true;
+        }
         self.meta.level_list(args).ok().map(ConstArgsId)
     }
 
@@ -339,7 +338,7 @@ impl Source {
     }
 
     fn string(&mut self, value: &str) -> Result<u32, Code> {
-        let hash = hash_text(value);
+        let hash = value.bytes().fold(0, |s, b| hash1(pair(s, u32::from(b))));
         let strings = &self.strings;
         if let Some(id) = self.known_strings.find(hash, |id| {
             strings.get(index(id)).is_some_and(|s| s == value)
@@ -351,11 +350,6 @@ impl Source {
         self.strings.push(String::from(value));
         self.known_strings.add(hash, id);
         Ok(id)
-    }
-
-    fn describe(&mut self, levels: &LevelArena, node: Node) -> Result<Measured, Code> {
-        let base = &self.base;
-        self.meta.describe(levels, node, |id| base.measured(id.0))
     }
 
     pub fn intern_text(&mut self, text: &str) -> Option<LitId> {

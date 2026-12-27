@@ -409,8 +409,8 @@ impl Checker {
 
     fn enlist_known(&mut self, tables: &Tables, entry: &Entry<'_>) -> Result<(), KernelError> {
         let names = &tables.names;
-        let known = |name: NameId| names.get(name).is_some_and(|text| !text.is_empty());
-        if !known(entry.name) || !entry.params.iter().all(|&name| known(name)) {
+        let param = |name: NameId| names.get(name).is_some_and(|text| !text.is_empty());
+        if names.get(entry.name).is_none() || !entry.params.iter().all(|&name| param(name)) {
             return Err(KernelError::InvalidExpr);
         }
         let term = |id: ExportId| {
@@ -727,7 +727,7 @@ fn term(tables: &Tables, id: ExprId) -> Res<TermId> {
 }
 
 fn header(tables: &mut Tables, header: &DeclarationHeader) -> Res<Header> {
-    if header.name.is_empty() || header.level_params.iter().any(String::is_empty) {
+    if header.level_params.iter().any(String::is_empty) {
         return Err(Fail::Invalid.into());
     }
     let names = &mut tables.names;
