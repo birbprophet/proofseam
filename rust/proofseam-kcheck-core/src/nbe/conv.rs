@@ -1,6 +1,7 @@
 mod arg_probe;
 mod binder_cache;
 mod nat_offset;
+mod unit_walk;
 
 use alloc::vec::Vec;
 use arg_probe::ArgProbe;
@@ -671,55 +672,12 @@ impl Core<'_> {
     }
 
     fn unit_like(&mut self, ty: Val) -> Res<bool> {
-        let known = self.caches.get(Side::Unit, ty);
-        if known != Val::NONE {
-            return Ok(known == Val(2));
+        if let Some(known) = unit_walk::decode(self.caches.get(Side::Unit, ty)) {
+            return Ok(known);
         }
-        let value = self.nested(|core, _| core.unit_step(ty))?;
-        self.caches
-            .set(Side::Unit, ty, Val(if value { 2 } else { 1 }));
+        let value = self.nested(|core, _| unit_walk::run(core, ty))?;
+        self.caches.set(Side::Unit, ty, unit_walk::encode(value));
         Ok(value)
-    }
-
-    fn unit_step(&mut self, ty: Val) -> Res<bool> {
-        self.tick()?;
-        let at = self.whnf(ty, Mode::Full)?;
-        if self.v320 && matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
-            let domain = self.domain(at)?;
-            let local = self.open_with(&[at], domain)?;
-            let inner = self.codomain(at, local)?;
-            return self.unit_like(inner);
-        }
-        let Some((name, levels)) = self.head_const(at) else {
-            return Ok(false);
-        };
-        let Some(info) = self.inductive(name) else {
-            return Ok(false);
-        };
-        let params = info.params;
-        let &[ctor] = info.ctors.as_slice() else {
-            return Ok(false);
-        };
-        if !info.traits.has(Traits::ETA) || self.arity(at) != params {
-            return Ok(false);
-        }
-        let Some(Kind::Constructor(shape)) = self.constant(ctor).map(|c| c.kind) else {
-            return Err(Fail::Invalid.into());
-        };
-        if shape.fields != 0 && !self.v320 {
-            return Ok(false);
-        }
-        let mut tail = self.ctor_type(ctor, levels, at)?;
-        for _ in 0..shape.fields {
-            tail = self.as_pi(tail)?.ok_or(Fail::Invalid)?;
-            let domain = self.domain(tail)?;
-            if !self.is_prop(domain)? && !self.unit_like(domain)? {
-                return Ok(false);
-            }
-            let local = self.open_with(&[tail], domain)?;
-            tail = self.codomain(tail, local)?;
-        }
-        Ok(true)
     }
 }
 
@@ -817,6 +775,45 @@ impl<'a> EtaEnv<'a> for Core<'a> {
     }
 }
 
+impl<'a> unit_walk::Host<'a> for Core<'a> {
+    fn flags(&self) -> (bool, bool) {
+        (self.v320, self.caches.enabled(6))
+    }
+    fn whnf_full(&mut self, at: Val) -> Res<Val> {
+        self.whnf(at, Mode::Full)
+    }
+    fn tag(&self, at: Val) -> Val {
+        self.caches.get(Side::Unit, at)
+    }
+    fn set_tag(&mut self, at: Val, tag: Val) {
+        self.caches.set(Side::Unit, at, tag);
+    }
+    fn leaf(&mut self, at: Val) -> Res<bool> {
+        let Some((name, levels)) = self.head_const(at) else {
+            return Ok(false);
+        };
+        let Some(info) = self.inductive(name) else {
+            return Ok(false);
+        };
+        let &[ctor] = info.ctors.as_slice() else {
+            return Ok(false);
+        };
+        if !info.traits.has(Traits::ETA) || self.arity(at) != info.params {
+            return Ok(false);
+        }
+        let Some(Kind::Constructor(shape)) = self.constant(ctor).map(|c| c.kind) else {
+            return Err(Fail::Invalid.into());
+        };
+        if shape.fields != 0 && !self.v320 {
+            return Ok(false);
+        }
+        let tail = self.ctor_type(ctor, levels, at)?;
+        unit_walk::fields(self, tail, shape.fields, |c, d| {
+            Ok(c.is_prop(d)? || c.unit_like(d)?)
+        })
+    }
+}
+
 #[cfg(test)]
 mod app_step_dag_test;
 #[cfg(test)]
@@ -827,3 +824,5 @@ mod conv_eta_test;
 mod conv_lazy_delta_test;
 #[cfg(test)]
 mod conv_nat_offset_test;
+#[cfg(test)]
+mod unit_eta_test;
