@@ -5,14 +5,11 @@ use super::super::recall::Key;
 use super::super::table::pair;
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
-use super::super::value::{Cell, Heap, Scope, Shape, Val};
+use super::super::value::{Cell, Heap, Scope, Val};
 use crate::level::{LevelArena, LevelId};
 
-const LARGE: u32 = 8;
 const TAG: u32 = 1_u32 << 31;
-const FIT_VAL: u32 = 1;
-const FIT_CLOSED: u32 = 2;
-const FIT_SEEN: u32 = 3;
+const FIT_CLOSED: u64 = 2;
 pub(super) const FITS_INNER_LIMIT: usize = 1 << 18;
 
 enum Inner {
@@ -21,16 +18,16 @@ enum Inner {
     Miss,
 }
 
-enum FitWrite {
-    Closed(u64),
-    Val(u64),
-    Seen(u64),
+#[derive(Clone, Copy)]
+pub(super) struct FitKey {
+    pub(super) key: u64,
+    pub(super) val: u64,
 }
 
 enum FitProbe {
     Skip,
     Hit,
-    Miss(FitWrite),
+    Miss(FitKey),
 }
 
 pub(super) enum Op<'s> {
@@ -49,8 +46,8 @@ pub(super) enum Op<'s> {
     CacheOn,
     Recalled(&'s Key),
     Recall(&'s Key, Val, Val),
-    FitGet(u64),
-    FitSet(u64, u32),
+    FitEq(FitKey),
+    FitSet(FitKey),
 }
 
 pub(super) trait Host<'a> {
@@ -226,8 +223,60 @@ pub(super) fn check_let<'a>(
     Ok((found_ty, found_val))
 }
 
-fn fit_get<'a>(host: &mut impl Host<'a>, key: u64) -> Res<u32> {
-    Ok(host.op(Op::FitGet(key))?.0.0)
+fn build_fit_key(
+    heap: &Heap<'_>,
+    term: TermId,
+    scope: &Scope,
+    goal: TermId,
+    frame: &Scope,
+) -> Option<FitKey> {
+    let tinfo = heap.terms.get(term);
+    let ginfo = heap.terms.get(goal);
+    if !(heap.terms.shared(term, tinfo) || heap.terms.shared(goal, ginfo)) {
+        return None;
+    }
+    if term.0 >= TAG || goal.0 >= TAG {
+        return None;
+    }
+    let root_l = if tinfo.params() == 0 { 0 } else { scope.root() };
+    let root_r = if ginfo.params() == 0 { 0 } else { frame.root() };
+    if tinfo.closed() && ginfo.closed() && root_l == 0 && root_r == 0 {
+        return Some(FitKey {
+            key: pair(term.0 | TAG, goal.0),
+            val: FIT_CLOSED,
+        });
+    }
+    if tinfo.uses_far() || ginfo.uses_far() {
+        return None;
+    }
+    let mut words = [0_u32; 2];
+    let mut used = 0_usize;
+    let mut push = |word: u32| -> Option<()> {
+        *words.get_mut(used)? = word;
+        used = used.saturating_add(1);
+        Some(())
+    };
+    if tinfo.params() != 0 {
+        push(root_l)?;
+    }
+    if ginfo.params() != 0 {
+        push(root_r)?;
+    }
+    let mut mask = tinfo.mask;
+    while mask != 0 {
+        push(heap.peek(scope, mask.trailing_zeros()).0)?;
+        mask &= mask.wrapping_sub(1);
+    }
+    let mut gmask = ginfo.mask;
+    while gmask != 0 {
+        push(heap.peek(frame, gmask.trailing_zeros()).0)?;
+        gmask &= gmask.wrapping_sub(1);
+    }
+    let [w0, w1] = words;
+    Some(FitKey {
+        key: pair(term.0, goal.0 | TAG),
+        val: pair(w0, w1),
+    })
 }
 
 fn probe_fit<'a>(
@@ -236,80 +285,26 @@ fn probe_fit<'a>(
     scope: &Scope,
     goal: TermId,
     frame: &Scope,
-    known_pi: Option<Val>,
 ) -> Res<FitProbe> {
     let (enabled, can_write) = host.op(Op::CacheOn)?;
     if enabled == Val::NONE {
         return Ok(FitProbe::Skip);
     }
-    let (closed_zero, shared_any, large, in_range) = {
-        let (heap, _) = host.parts();
-        let tinfo = heap.terms.get(term);
-        let ginfo = heap.terms.get(goal);
-        let shared_any = heap.terms.shared(term, tinfo) || heap.terms.shared(goal, ginfo);
-        let closed_zero = tinfo.closed()
-            && ginfo.closed()
-            && (tinfo.params() == 0 || scope.root() == 0)
-            && (ginfo.params() == 0 || frame.root() == 0);
-        let large = tinfo.size() > LARGE && ginfo.size() > LARGE;
-        let in_range = term.0 < TAG && goal.0 < TAG;
-        (closed_zero, shared_any, large, in_range)
-    };
-    if !shared_any || !in_range {
+    let Some(entry) = build_fit_key(host.parts().0, term, scope, goal, frame) else {
         return Ok(FitProbe::Skip);
-    }
-    if closed_zero {
-        let key = pair(term.0 | TAG, goal.0);
-        if fit_get(host, key)? == FIT_CLOSED {
-            hit(Event::ExpectFits);
-            return Ok(FitProbe::Hit);
-        }
-        return Ok(if can_write == Val::NONE {
-            FitProbe::Skip
-        } else {
-            FitProbe::Miss(FitWrite::Closed(key))
-        });
-    }
-    if !large {
-        return Ok(FitProbe::Skip);
-    }
-    let seen_key = pair(term.0, goal.0 | TAG);
-    if fit_get(host, seen_key)? != FIT_SEEN {
-        return Ok(if can_write == Val::NONE {
-            FitProbe::Skip
-        } else {
-            FitProbe::Miss(FitWrite::Seen(seen_key))
-        });
-    }
-    let lam = match host.parts().0.close(Shape::Lam, term, scope) {
-        Ok(val) => val,
-        Err(code) if code == Code::from(Fail::Nodes) => return Ok(FitProbe::Skip),
-        Err(err) => return Err(err),
     };
-    let pi = match known_pi {
-        Some(val) => val,
-        None => match host.parts().0.close(Shape::Pi, goal, frame) {
-            Ok(val) => val,
-            Err(code) if code == Code::from(Fail::Nodes) => return Ok(FitProbe::Skip),
-            Err(err) => return Err(err),
-        },
-    };
-    if lam.0 >= TAG || pi.0 >= TAG {
-        return Ok(FitProbe::Skip);
-    }
-    let key = pair(lam.0, pi.0);
-    if fit_get(host, key)? == FIT_VAL {
+    if host.op(Op::FitEq(entry))?.0 != Val::NONE {
         hit(Event::ExpectFits);
         return Ok(FitProbe::Hit);
     }
     Ok(if can_write == Val::NONE {
         FitProbe::Skip
     } else {
-        FitProbe::Miss(FitWrite::Val(key))
+        FitProbe::Miss(entry)
     })
 }
 
-fn commit_fits<'a>(host: &mut impl Host<'a>, missed: &mut Vec<FitWrite>) -> Res<()> {
+fn commit_fits<'a>(host: &mut impl Host<'a>, missed: &mut Vec<FitKey>) -> Res<()> {
     if missed.is_empty() {
         return Ok(());
     }
@@ -317,13 +312,8 @@ fn commit_fits<'a>(host: &mut impl Host<'a>, missed: &mut Vec<FitWrite>) -> Res<
         missed.clear();
         return Ok(());
     }
-    for write in missed.drain(..) {
-        let (key, val) = match write {
-            FitWrite::Closed(key) => (key, FIT_CLOSED),
-            FitWrite::Val(key) => (key, FIT_VAL),
-            FitWrite::Seen(key) => (key, FIT_SEEN),
-        };
-        let _ = host.op(Op::FitSet(key, val))?;
+    for entry in missed.drain(..) {
+        let _ = host.op(Op::FitSet(entry))?;
     }
     Ok(())
 }
@@ -347,7 +337,7 @@ fn check_against_inner<'a>(
     term: TermId,
     scope: &Scope,
     expected: Val,
-    missed: &mut Vec<FitWrite>,
+    missed: &mut Vec<FitKey>,
 ) -> Res<()> {
     let (mut term, mut scope, mut expected) = (term, *scope, expected);
     let mut binders = 0_usize;
@@ -375,19 +365,16 @@ fn check_against_inner<'a>(
         };
         let mut goal = goal;
         let mut frame = host.parts().0.opened(expected)?;
-        let mut first_inner = true;
         while let Node::Lam(ty, body) = host.node(term)
             && let Node::Pi(domain, codomain) = host.node(goal)
         {
             if binders > 0 {
-                let known_pi = first_inner.then_some(expected);
-                match probe_fit(host, term, &scope, goal, &frame, known_pi)? {
+                match probe_fit(host, term, &scope, goal, &frame)? {
                     FitProbe::Hit => return Ok(()),
-                    FitProbe::Miss(write) => missed.push(write),
+                    FitProbe::Miss(entry) => missed.push(entry),
                     FitProbe::Skip => {}
                 }
             }
-            first_inner = false;
             let _ = host.op(Op::Tick)?;
             let used = {
                 let (heap, _) = host.parts();

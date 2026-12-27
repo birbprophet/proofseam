@@ -363,19 +363,14 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
                 self.caches.recall(k, v, ty);
                 Ok((Val::NONE, Val::NONE))
             }
-            Op::FitGet(key) => {
-                let val = self
-                    .caches
-                    .fits
-                    .get(key)
-                    .and_then(|v| u32::try_from(v).ok())
-                    .unwrap_or(0);
-                Ok((Val(val), Val::NONE))
+            Op::FitEq(entry) => {
+                let matched = self.caches.fits.get(entry.key) == Some(entry.val);
+                Ok((Val(u32::from(matched)), Val::NONE))
             }
-            Op::FitSet(key, val) => {
+            Op::FitSet(entry) => {
                 if self.caches.enabled(0) && self.caches.fits.size() < inner_memo::FITS_INNER_LIMIT
                 {
-                    self.caches.fits.set(key, u64::from(val));
+                    self.caches.fits.set(entry.key, entry.val);
                 }
                 Ok((Val::NONE, Val::NONE))
             }

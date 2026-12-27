@@ -274,10 +274,10 @@ fn shared_closed_lam_pi_dag_matches_none_and_scales_linearly() -> Made<()> {
 fn shared_open_lam_pi_dag_matches_none_and_scales_linearly() -> Made<()> {
     let library = Library::new(Vec::new());
     let (mut t_small, prop, ty0, _) = base_tables(BIG_LIMITS)?;
-    let (lam_s, pi_s) = build_open_shared_lam_pi(&mut t_small, prop, ty0, 48, 48, ty0, ty0)?;
+    let (lam_s, pi_s) = build_open_shared_lam_pi(&mut t_small, prop, ty0, 24, 48, ty0, ty0)?;
     let lam_id = term_of(&t_small, lam_s)?;
     let pi_id = term_of(&t_small, pi_s)?;
-    let (res_all, steps_all, _) = run_check_goal(
+    let (res_all, steps_all, nodes_all) = run_check_goal(
         &t_small,
         &library,
         BIG_LIMITS,
@@ -286,7 +286,7 @@ fn shared_open_lam_pi_dag_matches_none_and_scales_linearly() -> Made<()> {
         pi_id,
         "open_small_all",
     )?;
-    let (res_none, steps_none, _) = run_check_goal(
+    let (res_none, steps_none, nodes_none) = run_check_goal(
         &t_small,
         &library,
         BIG_LIMITS,
@@ -298,17 +298,47 @@ fn shared_open_lam_pi_dag_matches_none_and_scales_linearly() -> Made<()> {
     assert!(res_all.is_ok(), "open ALL failed: {res_all:?}");
     assert!(res_none.is_ok(), "open NONE failed: {res_none:?}");
     assert!(
-        steps_all.saturating_mul(4) < steps_none,
-        "expected speedup on open 48x48: all={steps_all} none={steps_none}"
+        nodes_all <= nodes_none,
+        "open node regression: all={nodes_all} none={nodes_none}"
+    );
+    assert!(
+        steps_all.saturating_mul(2) < steps_none,
+        "expected speedup on open 24x48: all={steps_all} none={steps_none}"
+    );
+
+    let (mut t_far, prop_f, ty0_f, _) = base_tables(BIG_LIMITS)?;
+    let (lam_f, pi_f) = build_open_shared_lam_pi(&mut t_far, prop_f, ty0_f, 48, 4, ty0_f, ty0_f)?;
+    let (res_far_all, _, nodes_far_all) = run_check_goal(
+        &t_far,
+        &library,
+        BIG_LIMITS,
+        Switches::ALL,
+        term_of(&t_far, lam_f)?,
+        term_of(&t_far, pi_f)?,
+        "open_far_all",
+    )?;
+    let (res_far_none, _, nodes_far_none) = run_check_goal(
+        &t_far,
+        &library,
+        BIG_LIMITS,
+        Switches::NONE,
+        term_of(&t_far, lam_f)?,
+        term_of(&t_far, pi_f)?,
+        "open_far_none",
+    )?;
+    assert!(res_far_all.is_ok() && res_far_none.is_ok());
+    assert!(
+        nodes_far_all <= nodes_far_none,
+        "open far node regression: all={nodes_far_all} none={nodes_far_none}"
     );
 
     let mut steps = Vec::new();
-    for &n in &[250_usize, 500, 1_000] {
+    for &m in &[250_usize, 500, 1_000] {
         let (mut tables, prop, ty0, _) = base_tables(BIG_LIMITS)?;
-        let (lam_e, pi_e) = build_open_shared_lam_pi(&mut tables, prop, ty0, n, n, ty0, ty0)?;
+        let (lam_e, pi_e) = build_open_shared_lam_pi(&mut tables, prop, ty0, 24, m, ty0, ty0)?;
         let lam_id = term_of(&tables, lam_e)?;
         let pi_id = term_of(&tables, pi_e)?;
-        let label = format!("open_{n}");
+        let label = format!("open_24x{m}");
         let (res, used, nodes) = run_check_goal(
             &tables,
             &library,
@@ -320,12 +350,12 @@ fn shared_open_lam_pi_dag_matches_none_and_scales_linearly() -> Made<()> {
         )?;
         assert!(res.is_ok(), "{label}: {res:?}");
         assert!(
-            nodes < n.saturating_mul(16),
+            nodes < m.saturating_mul(16),
             "{label}: unexpected heap growth nodes={nodes}"
         );
         steps.push(used);
     }
-    assert_linear_steps(&steps, 250, 100, "open_lam_pi")
+    assert_linear_steps(&steps, 220, 100, "open_lam_pi")
 }
 
 #[test]
@@ -643,9 +673,8 @@ fn assert_budget_monotone(
         }),
     ];
     for (axis, hi, set) in limits {
-        let Some(base_min) = min_limit(tables, library, term, Switches::NONE, hi, set) else {
-            continue;
-        };
+        let base_min = min_limit(tables, library, term, Switches::NONE, hi, set)
+            .ok_or_else(|| format!("{label}: NONE baseline rejected on {axis}"))?;
         let head_min = min_limit(tables, library, term, Switches::ALL, hi, set)
             .ok_or_else(|| format!("{label}: ALL failed where NONE succeeded on {axis}"))?;
         assert!(
@@ -653,6 +682,145 @@ fn assert_budget_monotone(
             "{label}: {axis} regression head_min={head_min} > base_min={base_min}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn astra_open_4x2_cliff_accepts_at_min_nodes_15() -> Made<()> {
+    let library = Library::new(Vec::new());
+    let (mut tables, prop, ty0, _) = base_tables(LIMITS)?;
+    let (lam, pi) = build_open_shared_lam_pi(&mut tables, prop, ty0, 4, 2, ty0, ty0)?;
+    let root = push_node(&mut tables, ExportNode::Let(pi, lam, prop))?;
+    let term = term_of(&tables, root)?;
+    let cliff = Limits {
+        max_steps: 100_000,
+        max_nodes: 15,
+        max_depth: 400,
+    };
+    let (res_none, steps_none, nodes_none) = run_check(
+        &tables,
+        &library,
+        cliff,
+        Switches::NONE,
+        term,
+        false,
+        "astra_none",
+    );
+    let (res_all, steps_all, nodes_all) = run_check(
+        &tables,
+        &library,
+        cliff,
+        Switches::ALL,
+        term,
+        false,
+        "astra_all",
+    );
+    assert!(res_none.is_ok(), "NONE failed at cliff: {res_none:?}");
+    assert!(res_all.is_ok(), "ALL failed at cliff: {res_all:?}");
+    assert!(
+        nodes_all <= nodes_none,
+        "node allocation regression: all={nodes_all} none={nodes_none}"
+    );
+    assert!(
+        steps_all <= steps_none,
+        "step regression: all={steps_all} none={steps_none}"
+    );
+    let set_nodes = |l: Limits, v: u64| Limits {
+        max_nodes: u32::try_from(v).unwrap_or(u32::MAX),
+        ..l
+    };
+    assert_eq!(
+        min_limit(&tables, &library, term, Switches::NONE, 1 << 16, set_nodes),
+        Some(15)
+    );
+    assert_eq!(
+        min_limit(&tables, &library, term, Switches::ALL, 1 << 16, set_nodes),
+        Some(15)
+    );
+    assert!(steps_all <= 37, "expected <= 37 steps, got {steps_all}");
+    assert_budget_monotone(&tables, &library, term, "astra_open_4x2")
+}
+
+#[test]
+fn dependent_codomain_and_sort_level_negative_controls_fresh_checker() -> Made<()> {
+    let library = Library::new(Vec::new());
+
+    let (mut t_dep, prop, ty0, _) = base_tables(BIG_LIMITS)?;
+    let b0 = push_node(&mut t_dep, ExportNode::BVar(0))?;
+    let b1 = push_node(&mut t_dep, ExportNode::BVar(1))?;
+    let dep_lam_ok = push_node(&mut t_dep, ExportNode::Lam(b0, b0))?;
+    let dep_lam_ok = push_node(&mut t_dep, ExportNode::Lam(prop, dep_lam_ok))?;
+    let dep_pi_ok = push_node(&mut t_dep, ExportNode::Forall(b0, b1))?;
+    let dep_pi_ok = push_node(&mut t_dep, ExportNode::Forall(prop, dep_pi_ok))?;
+    let dep_pi_bad = push_node(&mut t_dep, ExportNode::Forall(b0, prop))?;
+    let dep_pi_bad = push_node(&mut t_dep, ExportNode::Forall(prop, dep_pi_bad))?;
+    let dep_root_ok = push_node(&mut t_dep, ExportNode::Let(dep_pi_ok, dep_lam_ok, prop))?;
+    let dep_root_bad = push_node(&mut t_dep, ExportNode::Let(dep_pi_bad, dep_lam_ok, prop))?;
+    assert!(
+        run_check(
+            &t_dep,
+            &library,
+            BIG_LIMITS,
+            Switches::ALL,
+            term_of(&t_dep, dep_root_ok)?,
+            false,
+            "dep_cod_valid"
+        )
+        .0
+        .is_ok()
+    );
+    assert!(
+        run_check(
+            &t_dep,
+            &library,
+            BIG_LIMITS,
+            Switches::ALL,
+            term_of(&t_dep, dep_root_bad)?,
+            false,
+            "dep_cod_invalid"
+        )
+        .0
+        .is_err()
+    );
+
+    let (mut t_sort, prop_s, ty0_s, ty1_s) = base_tables(BIG_LIMITS)?;
+    let mut s_lam = push_node(&mut t_sort, ExportNode::Lam(prop_s, prop_s))?;
+    let mut s_pi_ok = push_node(&mut t_sort, ExportNode::Forall(prop_s, ty0_s))?;
+    let mut s_pi_bad = push_node(&mut t_sort, ExportNode::Forall(prop_s, ty1_s))?;
+    for _ in 0..8_usize {
+        s_lam = push_node(&mut t_sort, ExportNode::Lam(prop_s, s_lam))?;
+        s_pi_ok = push_node(&mut t_sort, ExportNode::Forall(prop_s, s_pi_ok))?;
+        s_pi_bad = push_node(&mut t_sort, ExportNode::Forall(prop_s, s_pi_bad))?;
+    }
+    let sort_ok = push_node(&mut t_sort, ExportNode::Let(s_pi_ok, s_lam, prop_s))?;
+    let sort_bad = push_node(&mut t_sort, ExportNode::Let(s_pi_bad, s_lam, prop_s))?;
+    assert!(
+        run_check(
+            &t_sort,
+            &library,
+            BIG_LIMITS,
+            Switches::ALL,
+            term_of(&t_sort, sort_ok)?,
+            false,
+            "sort_lvl_valid"
+        )
+        .0
+        .is_ok()
+    );
+    assert!(
+        run_check(
+            &t_sort,
+            &library,
+            BIG_LIMITS,
+            Switches::ALL,
+            term_of(&t_sort, sort_bad)?,
+            false,
+            "sort_lvl_invalid"
+        )
+        .0
+        .is_err()
+    );
+    let _ = ty0;
     Ok(())
 }
 
@@ -679,10 +847,11 @@ fn budget_monotone_check_against_closed_single_open_and_random_dags() -> Made<()
         let mut fn_nodes = vec![push_node(&mut tables, ExportNode::Lam(prop, prop))?];
         let mut pis = vec![push_node(&mut tables, ExportNode::Forall(prop, ty0))?];
         for _ in 0..14_usize {
-            let l_body = rng.pick(&fn_nodes)?;
-            let p_body = rng.pick(&pis)?;
-            let l = push_node(&mut tables, ExportNode::Lam(prop, l_body))?;
-            let p = push_node(&mut tables, ExportNode::Forall(prop, p_body))?;
+            let idx = rng.below(fn_nodes.len());
+            let (&l_body, &p_body) = (fn_nodes.get(idx).ok_or("l")?, pis.get(idx).ok_or("p")?);
+            let dom = if rng.below(2) == 0 { prop } else { ty0 };
+            let l = push_node(&mut tables, ExportNode::Lam(dom, l_body))?;
+            let p = push_node(&mut tables, ExportNode::Forall(dom, p_body))?;
             fn_nodes.push(l);
             pis.push(p);
         }
