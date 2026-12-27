@@ -1,8 +1,7 @@
 use alloc::vec::Vec;
 
 use super::super::fail::{Fail, Res};
-use super::super::recall::{Found, Key};
-use super::super::state::Caches;
+use super::super::recall::Key;
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Heap, Scope, Shape, Val};
@@ -10,7 +9,7 @@ use crate::level::{LevelArena, LevelId};
 
 enum Inner {
     Skip,
-    Hit(Found),
+    Hit(Val, Val),
     Miss,
 }
 
@@ -22,35 +21,50 @@ pub(super) enum Op<'s> {
     CheckSort(TermId, &'s Scope, bool),
     CheckVal(TermId, &'s Scope, Val),
     Eval(TermId, &'s Scope),
+    CacheOn,
+    Recalled(&'s Key),
+    Recall(&'s Key, Val, Val),
 }
 
 pub(super) trait Host<'a> {
-    fn parts(&mut self) -> (&mut Heap<'a>, &mut Caches, &mut LevelArena);
+    fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena);
     fn node(&self, term: TermId) -> Node;
-    fn enter_binder(
-        &mut self,
-        term: TermId,
-        scope: &Scope,
-        ty: TermId,
-        body: TermId,
-    ) -> Res<(LevelId, Scope)>;
     fn op(&mut self, op: Op<'_>) -> Res<(Val, Val)>;
 }
 
+fn enter_binder<'a>(
+    host: &mut impl Host<'a>,
+    term: TermId,
+    scope: &Scope,
+    ty: TermId,
+    body: TermId,
+) -> Res<(LevelId, Scope)> {
+    let used = host.parts().0.terms.get(body).uses_bound();
+    let (level, domain) = host.op(Op::CheckSort(ty, scope, used))?;
+    let (heap, _) = host.parts();
+    let local = if heap.terms.get(body).uses_bound() {
+        let depth = heap.reach(term, scope)?.max(heap.level(domain));
+        heap.local(depth, domain)?
+    } else {
+        Val::NONE
+    };
+    Ok((LevelId(level.0), heap.deepen(scope, local)?))
+}
+
 fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Key) -> Res<Inner> {
-    let (heap, caches, _) = host.parts();
-    if !caches.enabled(0) {
+    if host.op(Op::CacheOn)?.0 == Val::NONE {
         return Ok(Inner::Skip);
     }
+    let (heap, _) = host.parts();
     let info = heap.terms.get(term);
     if !heap.terms.shared(term, info) {
         return Ok(Inner::Skip);
     }
     heap.key(term, scope, key)?;
-    let known = caches.recalled(key);
-    if known.ty != Val::NONE {
+    let (ty, value) = host.op(Op::Recalled(key))?;
+    if ty != Val::NONE {
         hit(Event::CheckKnown);
-        return Ok(Inner::Hit(known));
+        return Ok(Inner::Hit(ty, value));
     }
     Ok(Inner::Miss)
 }
@@ -64,7 +78,7 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
         if binders > 0 {
             let mut key = Key::EMPTY;
             match probe(host, term, &scope, &mut key)? {
-                Inner::Hit(_) => {
+                Inner::Hit(..) => {
                     hit_tail = true;
                     break;
                 }
@@ -73,7 +87,7 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
             }
         }
         let _ = host.op(Op::Tick)?;
-        (_, scope) = host.enter_binder(term, &scope, ty, body)?;
+        (_, scope) = enter_binder(host, term, &scope, ty, body)?;
         term = body;
         binders = binders.saturating_add(1);
     }
@@ -82,11 +96,15 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
     } else {
         host.op(Op::Check(term, &scope, false))?.0
     };
-    let (heap, caches, _) = host.parts();
+    let mut closed = Vec::with_capacity(missed.len());
+    let (heap, _) = host.parts();
     for (inner, inner_scope, key) in missed {
         let value = heap.close(Shape::Lam, inner, &inner_scope)?;
         let ty = heap.make(Cell::PiOf(value))?;
-        caches.recall(&key, value, ty);
+        closed.push((key, value, ty));
+    }
+    for (key, value, ty) in closed {
+        let _ = host.op(Op::Recall(&key, value, ty))?;
     }
     Ok(if binders == 1 { fixed } else { Val::NONE })
 }
@@ -100,8 +118,8 @@ pub(super) fn check_pi<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope
         if !domains.is_empty() {
             let mut key = Key::EMPTY;
             match probe(host, term, &scope, &mut key)? {
-                Inner::Hit(known) => {
-                    let (found, _) = host.op(Op::AsSort(known.ty))?;
+                Inner::Hit(known_ty, _) => {
+                    let (found, _) = host.op(Op::AsSort(known_ty))?;
                     tail_level = Some(LevelId(found.0));
                     break;
                 }
@@ -111,7 +129,7 @@ pub(super) fn check_pi<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope
         }
         let _ = host.op(Op::Tick)?;
         let level;
-        (level, scope) = host.enter_binder(term, &scope, ty, body)?;
+        (level, scope) = enter_binder(host, term, &scope, ty, body)?;
         domains.push(level);
         term = body;
     }
@@ -120,14 +138,13 @@ pub(super) fn check_pi<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope
         None => LevelId(host.op(Op::CheckSort(term, &scope, false))?.0.0),
     };
     for (idx, &domain) in domains.iter().enumerate().rev() {
-        let (_, _, levels) = host.parts();
+        let (_, levels) = host.parts();
         level = levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
         if missed.last().is_some_and(|&(at, _)| at == idx)
             && let Some((_, key)) = missed.pop()
         {
             let (ty, _) = host.op(Op::Sort(level))?;
-            let (_, caches, _) = host.parts();
-            caches.recall(&key, Val::NONE, ty);
+            let _ = host.op(Op::Recall(&key, Val::NONE, ty))?;
         }
     }
     Ok(level)
@@ -147,12 +164,10 @@ pub(super) fn check_let<'a>(
         if !first {
             let mut key = Key::EMPTY;
             match probe(host, term, &scope, &mut key)? {
-                Inner::Hit(known) => {
-                    let (found_ty, mut found_val) = (known.ty, known.value);
+                Inner::Hit(found_ty, mut found_val) => {
                     if want && found_val == Val::NONE {
                         found_val = host.op(Op::Eval(term, &scope))?.0;
-                        let (_, caches, _) = host.parts();
-                        caches.recall(&key, found_val, Val::NONE);
+                        let _ = host.op(Op::Recall(&key, found_val, Val::NONE))?;
                     }
                     reused = Some((found_ty, found_val));
                     break;
@@ -165,7 +180,7 @@ pub(super) fn check_let<'a>(
         let _ = host.op(Op::Tick)?;
         let (_, expected) = host.op(Op::CheckSort(ty, &scope, true))?;
         let (value, _) = host.op(Op::CheckVal(value, &scope, expected))?;
-        let (heap, _, _) = host.parts();
+        let (heap, _) = host.parts();
         scope = heap.deepen(&scope, value)?;
         term = body;
     }
@@ -173,9 +188,8 @@ pub(super) fn check_let<'a>(
         Some(found) => found,
         None => host.op(Op::Check(term, &scope, want))?,
     };
-    let (_, caches, _) = host.parts();
     for key in missed {
-        caches.recall(&key, found_val, found_ty);
+        let _ = host.op(Op::Recall(&key, found_val, found_ty))?;
     }
     Ok((found_ty, found_val))
 }

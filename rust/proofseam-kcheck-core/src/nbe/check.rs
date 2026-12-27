@@ -2,7 +2,7 @@ mod inner_memo;
 
 use super::fail::{Fail, Res};
 use super::recall::Key;
-use super::state::{Caches, Core, Side};
+use super::state::{Core, Side};
 use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
@@ -82,10 +82,8 @@ impl Core<'_> {
                 let value = self.heap.close(Shape::Pi, term, scope)?;
                 Ok(Typed { ty, value })
             }
-            Node::Let(..) => {
-                let (ty, value) = inner_memo::check_let(self, term, scope, want)?;
-                Ok(Typed { ty, value })
-            }
+            Node::Let(..) => inner_memo::check_let(self, term, scope, want)
+                .map(|(ty, value)| Typed { ty, value }),
             Node::Proj { name, idx, value } => {
                 let subject = self.check(value, scope, true)?;
                 let value = self.projection(name, idx, subject.value)?;
@@ -126,33 +124,6 @@ impl Core<'_> {
         let found = self.check(term, scope, want)?;
         let level = self.as_sort(found.ty)?.ok_or(Fail::NotSort(found.ty.0))?;
         Ok((level, found.value))
-    }
-
-    fn enter_binder(
-        &mut self,
-        term: TermId,
-        scope: &Scope,
-        ty: TermId,
-        body: TermId,
-    ) -> Res<(LevelId, Scope)> {
-        let used = self.heap.terms.get(body).uses_bound();
-        let (level, domain) = self.check_sort(ty, scope, used)?;
-        let local = self.binder_local(term, scope, body, domain)?;
-        Ok((level, self.heap.deepen(scope, local)?))
-    }
-
-    pub(super) fn binder_local(
-        &mut self,
-        term: TermId,
-        scope: &Scope,
-        body: TermId,
-        domain: Val,
-    ) -> Res<Val> {
-        if !self.heap.terms.get(body).uses_bound() {
-            return Ok(Val::NONE);
-        }
-        let depth = self.heap.reach(term, scope)?.max(self.heap.level(domain));
-        self.heap.local(depth, domain)
     }
 
     fn check_app(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
@@ -454,20 +425,11 @@ impl Core<'_> {
 mod check_dag_test;
 
 impl<'a> inner_memo::Host<'a> for Core<'a> {
-    fn parts(&mut self) -> (&mut Heap<'a>, &mut Caches, &mut LevelArena) {
-        (&mut self.heap, &mut self.caches, &mut self.levels)
+    fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena) {
+        (&mut self.heap, &mut self.levels)
     }
     fn node(&self, term: TermId) -> Node {
         Self::node(self, term)
-    }
-    fn enter_binder(
-        &mut self,
-        t: TermId,
-        s: &Scope,
-        ty: TermId,
-        b: TermId,
-    ) -> Res<(LevelId, Scope)> {
-        Self::enter_binder(self, t, s, ty, b)
     }
     fn op(&mut self, op: inner_memo::Op<'_>) -> Res<(Val, Val)> {
         use inner_memo::Op;
@@ -482,6 +444,15 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
             Op::CheckSort(t, s, w) => self.check_sort(t, s, w).map(|(l, v)| (Val(l.0), v)),
             Op::CheckVal(v, s, e) => self.check_goal(v, s, e, true).map(|v| (v, Val::NONE)),
             Op::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
+            Op::CacheOn => Ok((Val(u32::from(self.caches.enabled(0))), Val::NONE)),
+            Op::Recalled(k) => {
+                let f = self.caches.recalled(k);
+                Ok((f.ty, f.value))
+            }
+            Op::Recall(k, v, ty) => {
+                self.caches.recall(k, v, ty);
+                Ok((Val::NONE, Val::NONE))
+            }
         }
     }
 }
