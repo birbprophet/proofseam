@@ -580,10 +580,9 @@ const FAR_START: usize = 1 << 10;
 const FAR_MOST_KEPT: usize = 1 << 15;
 const SLOTS_MOST_KEPT: usize = 1 << 16;
 const ENTRIES_MOST_KEPT: usize = 1 << 15;
-const OUTLINE_EPOCH_SHIFT: u32 = 24;
-const OUTLINE_EPOCH_MAX: u32 = 255;
-const OUTLINE_INDEX_MASK: u32 = (1 << OUTLINE_EPOCH_SHIFT) - 1;
-const OUTLINE_MAX_ENTRIES: usize = (1 << OUTLINE_EPOCH_SHIFT) - 1;
+const OUTLINE_TAG_SHIFT: u32 = 24;
+const OUTLINE_INDEX_MASK: u32 = (1 << OUTLINE_TAG_SHIFT) - 1;
+const OUTLINE_MAX_ENTRIES: usize = (1 << OUTLINE_TAG_SHIFT) - 1;
 const HASH_MULT_32: u32 = 0x9e37_79b1;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
@@ -601,10 +600,10 @@ const _: () = assert!(core::mem::size_of::<OutlineEntry>() == 24);
 
 #[derive(Clone, Debug)]
 pub struct OutlineTable {
+    occupied: Vec<u64>,
     slots: Vec<u32>,
     entries: Vec<OutlineEntry>,
     mask: usize,
-    epoch: u32,
     #[cfg(test)]
     pub(super) stamp: u32,
     #[cfg(not(test))]
@@ -621,10 +620,10 @@ impl OutlineTable {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            occupied: Vec::new(),
             slots: Vec::new(),
             entries: Vec::new(),
             mask: 0,
-            epoch: 1,
             stamp: 1,
         }
     }
@@ -635,18 +634,13 @@ impl OutlineTable {
             self.entries = Vec::new();
         }
         if self.slots.len() > SLOTS_MOST_KEPT {
+            self.occupied = Vec::new();
             self.slots = Vec::new();
             self.mask = 0;
-            self.epoch = 1;
             self.stamp = 1;
             return;
         }
-        if self.epoch >= OUTLINE_EPOCH_MAX {
-            self.slots.fill(0);
-            self.epoch = 1;
-        } else {
-            self.epoch = self.epoch.wrapping_add(1);
-        }
+        self.occupied.fill(0);
     }
 
     pub fn reset(&mut self, len: usize) {
@@ -658,58 +652,66 @@ impl OutlineTable {
         if self.slots.len() > SLOTS_MOST_KEPT
             && (size <= SLOTS_MOST_KEPT || self.slots.len() >= size.saturating_mul(4))
         {
+            self.occupied = Vec::new();
             self.slots = Vec::new();
-            self.epoch = 1;
             self.stamp = 1;
         }
         if self.slots.len() < size {
             self.slots.resize(size, 0);
         }
-        self.mask = size.wrapping_sub(1);
-        let wrapped = if let Some(next) = self.stamp.checked_add(1) {
-            self.stamp = next;
-            false
-        } else {
-            self.stamp = 1;
-            true
-        };
-        if wrapped || self.epoch >= OUTLINE_EPOCH_MAX {
-            self.slots.fill(0);
-            self.epoch = 1;
-        } else {
-            self.epoch = self.epoch.wrapping_add(1);
+        let words = size.wrapping_add(63).wrapping_shr(6);
+        if self.occupied.len() < words {
+            self.occupied.resize(words, 0);
         }
+        if let Some(used) = self.occupied.get_mut(..words) {
+            used.fill(0);
+        }
+        self.mask = size.wrapping_sub(1);
+        self.stamp = self.stamp.checked_add(1).unwrap_or(1);
     }
 
     #[inline]
     pub fn probe(&mut self, id: u32, head: u64, tail: u64) -> Option<u32> {
         let hash = hash2(head, tail);
-        let slot = self.slots.get_mut(index(hash) & self.mask)?;
-        let raw = *slot;
-        if raw.wrapping_shr(OUTLINE_EPOCH_SHIFT) == self.epoch {
+        let slot_idx = index(hash) & self.mask;
+        let tag = hash.wrapping_shr(OUTLINE_TAG_SHIFT);
+        let word_idx = slot_idx.wrapping_shr(6);
+        let bit = 1_u64.wrapping_shl(u32::try_from(slot_idx & 63).unwrap_or(0));
+        let word = self.occupied.get_mut(word_idx)?;
+        if *word & bit != 0 {
+            let slot = self.slots.get_mut(slot_idx)?;
+            let raw = *slot;
             let at = index(raw & OUTLINE_INDEX_MASK);
-            if let Some(entry) = self.entries.get_mut(at) {
-                if entry.id != 0 && entry.id != id && entry.head == head && entry.tail == tail {
-                    return Some(entry.id);
-                }
-                entry.head = head;
-                entry.tail = tail;
-                entry.id = id;
-                return None;
+            let entry = self.entries.get_mut(at)?;
+            if raw.wrapping_shr(OUTLINE_TAG_SHIFT) == tag
+                && entry.id != 0
+                && entry.id != id
+                && entry.head == head
+                && entry.tail == tail
+            {
+                return Some(entry.id);
             }
+            entry.head = head;
+            entry.tail = tail;
+            entry.id = id;
+            *slot = tag.wrapping_shl(OUTLINE_TAG_SHIFT) | (raw & OUTLINE_INDEX_MASK);
+            return None;
         }
         let next = self.entries.len();
         if next >= OUTLINE_MAX_ENTRIES {
             return None;
         }
         let encoded = u32::try_from(next).ok()?;
+        *word |= bit;
         self.entries.push(OutlineEntry {
             head,
             tail,
             id,
             pad: 0,
         });
-        *slot = self.epoch.wrapping_shl(OUTLINE_EPOCH_SHIFT) | encoded;
+        if let Some(slot) = self.slots.get_mut(slot_idx) {
+            *slot = tag.wrapping_shl(OUTLINE_TAG_SHIFT) | encoded;
+        }
         None
     }
 }
