@@ -8,6 +8,7 @@ import {
 import { findAeneasTools } from "@proofseam/core/realize/rust-toolchain";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -466,7 +467,7 @@ const scanItems = (module: string, source: string) =>
           });
         else if (
           node.type === "attribute_item" &&
-          node.text.startsWith("#[derive(")
+          Str.startsWith("#[derive(")(node.text)
         )
           generated.push({ ...origin, names: DERIVED });
         for (const child of node.namedChildren) walk(child, inner);
@@ -811,36 +812,38 @@ const maskLean = (lean: string) => {
   for (let i = 0; i < lean.length;) {
     let end = i + 1;
     const fresh = !/[\w.'!?»]/u.test(lean[i - 1] ?? "");
-    const rest = fresh && /['r]/u.test(lean[i] ?? "") ? lean.slice(i) : "";
+    const rest = fresh && /['r]/u.test(lean[i] ?? "") ? Str.slice(i)(lean) : "";
     const rawString = LEAN_RAW_RE.exec(rest)?.[1];
     const character = LEAN_CHAR_RE.exec(rest)?.[0];
-    if (Str.startsWith("--")(lean.slice(i, i + 2))) {
+    if (Str.startsWith("--")(Str.slice(i, i + 2)(lean))) {
       while (end < lean.length && lean[end] !== "\n") end += 1;
-    } else if (lean.slice(i, i + 2) === "/-") {
+    } else if (Str.slice(i, i + 2)(lean) === "/-") {
       let depth = 1;
       end = i + 2;
       while (end < lean.length && depth > 0) {
-        const pair = lean.slice(end, end + 2);
+        const pair = Str.slice(end, end + 2)(lean);
         if (pair === "/-" || pair === "-/") {
           depth += pair === "/-" ? 1 : -1;
           end += 2;
         } else end += 1;
       }
       if (lean[i + 2] === "-")
-        docs.push({ end, text: Str.trim(lean.slice(i + 3, end - 2)) });
+        docs.push({ end, text: Str.trim(Str.slice(i + 3, end - 2)(lean)) });
     } else if (lean[i] === "«") {
       while (end < lean.length && lean[end] !== "»") end += 1;
       end += 1;
-      const inner = Str.replaceAll(/[^\n]/gu, "«")(lean.slice(i, end - 1));
+      const inner = Str.replaceAll(/[^\n]/gu, "«")(Str.slice(i, end - 1)(lean));
       code += lean[end - 1] === "»" ? `${inner}»` : inner;
       i = end;
       continue;
     } else if (rawString !== undefined) {
-      const close = lean.indexOf(
-        `"${Str.repeat(rawString.length)("#")}`,
-        i + rawString.length + 2
+      const searchStart = i + rawString.length + 2;
+      const closeOffset = Str.indexOf(`"${Str.repeat(rawString.length)("#")}`)(
+        Str.slice(searchStart)(lean)
       );
-      end = close < 0 ? lean.length : close + rawString.length + 1;
+      end = Option.isNone(closeOffset)
+        ? lean.length
+        : searchStart + closeOffset.value + rawString.length + 1;
     } else if (lean[i] === '"') {
       while (end < lean.length && lean[end] !== '"')
         end += lean[end] === "\\" ? 2 : 1;
@@ -852,7 +855,7 @@ const maskLean = (lean: string) => {
       i += 1;
       continue;
     }
-    code += Str.replaceAll(/[^\n]/gu, " ")(lean.slice(i, end));
+    code += Str.replaceAll(/[^\n]/gu, " ")(Str.slice(i, end)(lean));
     i = end;
   }
   return { code, docs };
@@ -866,8 +869,11 @@ const FILE_SECTIONS = [
   "noncomputable section",
 ] as const;
 
-const openingOf = (code: string, at: number, kind: string): string =>
-  Str.trim(`${code.slice(code.lastIndexOf("\n", at) + 1, at)}${kind}`);
+const openingOf = (code: string, at: number, kind: string): string => {
+  const before = Str.slice(0, at)(code);
+  const nl = Option.getOrElse(Str.lastIndexOf("\n")(before), () => -1);
+  return Str.trim(`${Str.slice(nl + 1)(before)}${kind}`);
+};
 
 const isFilePreamble = (stack: ReadonlyArray<LeanScope>): boolean =>
   stack.length === FILE_SECTIONS.length &&
@@ -960,7 +966,7 @@ const readLeanDeclarations = (
     const near = Arr.findLast(docs, (doc) => doc.end <= start);
     const doc =
       near._tag === "Some" &&
-      LEAN_HEAD_RE.test(code.slice(near.value.end, start))
+      LEAN_HEAD_RE.test(Str.slice(near.value.end, start)(code))
         ? near.value.text
         : "";
     const [head, source = ""] = Str.split("\n")(doc);

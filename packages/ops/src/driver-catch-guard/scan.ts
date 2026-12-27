@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
-import * as Num from "effect/Number";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Str from "effect/String";
 
 interface Token {
   readonly text: string;
@@ -73,8 +74,8 @@ const SWALLOWERS: ReadonlySet<string> = new Set([
 ]);
 const INTERPOLATES = /(?:^|[^\p{L}\p{N}_'!?.»])[fms]!$/u;
 const UNSUPPORTED: ReadonlySet<string> = new Set(
-  "Prop Sort StateRefT add_decl_doc assert! assert_not_exists assert_not_imported at axiom bif binder_predicate builtin_cbv_simproc builtin_cbv_simproc_decl builtin_dsimproc builtin_dsimproc_decl builtin_grind_propagator builtin_initialize builtin_simproc builtin_simproc_decl by by? by_elab calc cbv_eval cbv_simproc cbv_simproc_decl class coinductive coinductive_fixpoint dbg_trace debug_assert! declare_bitwise_int_theorems declare_bitwise_uint_theorems declare_command_config_elab declare_command_config_elab_legacy declare_config_elab declare_config_elab_legacy declare_core_config_elab declare_decidable_int_quantifiers declare_decidable_uint_quantifiers declare_eval_bin declare_eval_bin_bitwise declare_eval_bin_bool_pred declare_int_theorems declare_simp_like_tactic declare_sint_simprocs declare_syntax_cat declare_term_config_elab declare_uint_simprocs declare_uint_theorems decreasing_by def_eval_config_item deprecated_module deprecated_syntax docs_to_verso dsimproc dsimproc_decl elab_rules elab_stx_quot eval_prec eval_prio example exists export extends finally forall from generalizing grind_annotated grind_pattern grind_propagator have haveI hiding idbg include include_str inductive_fixpoint inferInstanceAs infix infixl infixr init_grind_norm init_quot initialize leading_parser letI let_delayed let_expr let_fun let_tmp logNamedError logNamedErrorAt logNamedWarning logNamedWarningAt macro macro_rules match_expr max_prec meta mod_cast monotonicity_by namespace nat_lit no_index nofun nomatch noncomputable nonrec norm_cast_add_elim notation omit opaque panic! partial_fixpoint postfix prefix println! protected public recall recall? recommended_spelling register_builtin_option register_error_explanation register_grind_attr register_label_attr register_linter_set register_option register_parser_alias register_simp_attr register_sym_dsimp register_sym_simp register_sym_simp_attr register_tactic_tag register_try?_tactic renaming reportDbgIssue! reportEMatchIssue! reportIssue! reprove run_cmd run_elab run_meta seal section set_library_suggestions set_option show show_panel_widgets show_term show_term_elab simproc simproc_decl sorry suffices syntax tactic_alt tactic_extension tactic_name tactic_tag termination_by termination_by? test_extern theorem throwErrorAt throwNamedError throwNamedErrorAt trailing_parser unif_hint universe unlock_limits unreachable! unseal until using using! variable with_annotate_term with_weak_namespace without_expected_type ∀ ∃ ↦".split(
-    " "
+  Str.split(" ")(
+    "Prop Sort StateRefT add_decl_doc assert! assert_not_exists assert_not_imported at axiom bif binder_predicate builtin_cbv_simproc builtin_cbv_simproc_decl builtin_dsimproc builtin_dsimproc_decl builtin_grind_propagator builtin_initialize builtin_simproc builtin_simproc_decl by by? by_elab calc cbv_eval cbv_simproc cbv_simproc_decl class coinductive coinductive_fixpoint dbg_trace debug_assert! declare_bitwise_int_theorems declare_bitwise_uint_theorems declare_command_config_elab declare_command_config_elab_legacy declare_config_elab declare_config_elab_legacy declare_core_config_elab declare_decidable_int_quantifiers declare_decidable_uint_quantifiers declare_eval_bin declare_eval_bin_bitwise declare_eval_bin_bool_pred declare_int_theorems declare_simp_like_tactic declare_sint_simprocs declare_syntax_cat declare_term_config_elab declare_uint_simprocs declare_uint_theorems decreasing_by def_eval_config_item deprecated_module deprecated_syntax docs_to_verso dsimproc dsimproc_decl elab_rules elab_stx_quot eval_prec eval_prio example exists export extends finally forall from generalizing grind_annotated grind_pattern grind_propagator have haveI hiding idbg include include_str inductive_fixpoint inferInstanceAs infix infixl infixr init_grind_norm init_quot initialize leading_parser letI let_delayed let_expr let_fun let_tmp logNamedError logNamedErrorAt logNamedWarning logNamedWarningAt macro macro_rules match_expr max_prec meta mod_cast monotonicity_by namespace nat_lit no_index nofun nomatch noncomputable nonrec norm_cast_add_elim notation omit opaque panic! partial_fixpoint postfix prefix println! protected public recall recall? recommended_spelling register_builtin_option register_error_explanation register_grind_attr register_label_attr register_linter_set register_option register_parser_alias register_simp_attr register_sym_dsimp register_sym_simp register_sym_simp_attr register_tactic_tag register_try?_tactic renaming reportDbgIssue! reportEMatchIssue! reportIssue! reprove run_cmd run_elab run_meta seal section set_library_suggestions set_option show show_panel_widgets show_term show_term_elab simproc simproc_decl sorry suffices syntax tactic_alt tactic_extension tactic_name tactic_tag termination_by termination_by? test_extern theorem throwErrorAt throwNamedError throwNamedErrorAt trailing_parser unif_hint universe unlock_limits unreachable! unseal until using using! variable with_annotate_term with_weak_namespace without_expected_type ∀ ∃ ↦"
   )
 );
 const CLOSER: ReadonlyMap<string, string> = new Map([
@@ -132,24 +133,24 @@ const STATE_SEARCH = "splitAndRefute";
 const ABORTS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   [
     "die",
-    "def die ( s : String ) : IO α := throw <| IO.userError s".split(" "),
+    Str.split(" ")("def die ( s : String ) : IO α := throw <| IO.userError s"),
   ],
   [
     "unresolved",
     [
-      ..."def unresolved ( what : String ) : Meta.MetaM α := throw <| Exception.error . missing <| . tagged ` runtime.maxHeartbeats m!".split(
-        " "
+      ...Str.split(" ")(
+        "def unresolved ( what : String ) : Meta.MetaM α := throw <| Exception.error . missing <| . tagged ` runtime.maxHeartbeats m!"
       ),
       '"{what} unresolved"',
     ],
   ],
 ]);
-const RESULT_MATCH =
-  "with | . ok ( ( v , _ ) , _ ) => pure v | . error e => die ( ← e.toMessageData.toString )".split(
-    " "
-  );
-const COMMAND_MATCH =
-  "with | . error e => die ( ← e.toMessageData.toString ) |".split(" ");
+const RESULT_MATCH = Str.split(" ")(
+  "with | . ok ( ( v , _ ) , _ ) => pure v | . error e => die ( ← e.toMessageData.toString )"
+);
+const COMMAND_MATCH = Str.split(" ")(
+  "with | . error e => die ( ← e.toMessageData.toString ) |"
+);
 const PATTERN_ENDS: ReadonlySet<string> = new Set([
   "=>",
   ":=",
@@ -157,19 +158,20 @@ const PATTERN_ENDS: ReadonlySet<string> = new Set([
   "|",
   ...STATEMENTS,
 ]);
-const SAME_CHECK =
-  "unless same matches . ok true do throw <| IO.userError".split(" ");
+const SAME_CHECK = Str.split(" ")(
+  "unless same matches . ok true do throw <| IO.userError"
+);
 
 const AUDITED_FORMS: ReadonlyArray<ReadonlyArray<string>> = [
   [
     "elab",
     '"import_state% "',
-    ..."n : ident : term => Term.mkConst ( mkPrivateNameCore ` Lean.Environment n.getId )".split(
-      " "
+    ...Str.split(" ")(
+      "n : ident : term => Term.mkConst ( mkPrivateNameCore ` Lean.Environment n.getId )"
     ),
   ],
-  "private local instance : MonadEnv ( ReaderT Environment IO ) := ⟨ read , fun _ => pure ( ) ⟩".split(
-    " "
+  Str.split(" ")(
+    "private local instance : MonadEnv ( ReaderT Environment IO ) := ⟨ read , fun _ => pure ( ) ⟩"
   ),
   ["open", "Lean"],
   ["open", "Lean", "Elab"],
@@ -273,7 +275,7 @@ const readInterpolated = (source: string, start: number): Lexeme => {
 
 const readString = (source: string, start: number): Lexeme => {
   const read = readInterpolated(source, start);
-  return INTERPOLATES.test(source.slice(Math.max(0, start - 3), start)) ||
+  return INTERPOLATES.test(Str.slice(Math.max(0, start - 3), start)(source)) ||
     read.end === stringEnd(source, start)
     ? read
     : { ...read, end: -1 };
@@ -285,23 +287,29 @@ const matchAt = (re: RegExp, source: string, index: number) => {
 };
 
 const tokenAt = (source: string, index: number): Lexeme => {
-  const rest = source.slice(index, index + 2);
+  const rest = Str.slice(index, index + 2)(source);
   if (REFUSED.test(rest)) return { kind: "symbol", end: -1 };
-  const ch = source.charCodeAt(index);
-  if (ch === 34) return readString(source, index);
-  if (ch === 114) {
+  const ch = source[index];
+  if (ch === '"') return readString(source, index);
+  if (ch === "r") {
     const raw = matchAt(RAW_STRING_Y, source, index);
     if (raw !== null) {
       const close = `"${raw[1] ?? ""}`;
-      const end = source.indexOf(close, index + raw[0].length);
-      return { kind: "string", end: end < 0 ? -1 : end + close.length };
+      const searchStart = index + raw[0].length;
+      const offset = Str.indexOf(close)(Str.slice(searchStart)(source));
+      return {
+        kind: "string",
+        end: Option.isNone(offset)
+          ? -1
+          : searchStart + offset.value + close.length,
+      };
     }
   }
-  if (ch === 39) {
+  if (ch === "'") {
     const char = matchAt(CHAR_Y, source, index);
     if (char !== null) return { kind: "char", end: index + char[0].length };
   }
-  if (Num.between({ minimum: 48, maximum: 57 })(ch)) {
+  if (ch !== undefined && ch >= "0" && ch <= "9") {
     const number = matchAt(NUMBER_Y, source, index)?.[0];
     if (number !== undefined)
       return {
@@ -313,7 +321,9 @@ const tokenAt = (source: string, index: number): Lexeme => {
   if (word !== null) return { kind: "word", end: index + word[0].length };
   const symbol = matchAt(SYMBOL_Y, source, index);
   if (symbol !== null) return { kind: "symbol", end: index + symbol[0].length };
-  const point = String.fromCodePoint(source.codePointAt(index) ?? 0);
+  const point = String.fromCodePoint(
+    Option.getOrElse(Str.codePointAt(index)(source), () => 0)
+  );
   return {
     kind: "symbol",
     end:
@@ -326,12 +336,12 @@ const tokenAt = (source: string, index: number): Lexeme => {
 const moveTo = (source: string, from: Place, index: number): Place => {
   let { line, lineStart, lineAscii } = from;
   for (let at = from.index; at < index; at += 1) {
-    const code = source.charCodeAt(at);
-    if (code === 10) {
+    const ch = source[at];
+    if (ch === "\n") {
       line += 1;
       lineStart = at + 1;
       lineAscii = true;
-    } else if (code >= 0x80) {
+    } else if (ch !== undefined && ch >= "\x80") {
       lineAscii = false;
     }
   }
@@ -344,10 +354,10 @@ const outsideHoles = (
   holes: ReadonlyArray<Span>
 ): string =>
   holes.length === 0
-    ? source.slice(span.start, span.end)
+    ? Str.slice(span.start, span.end)(source)
     : Arr.join(
         Arr.map([...holes, { start: span.end, end: 0 }], ({ start }, nth) =>
-          source.slice(holes[nth - 1]?.end ?? span.start, start)
+          Str.slice(holes[nth - 1]?.end ?? span.start, start)(source)
         ),
         " "
       );
@@ -375,7 +385,7 @@ const lexLean = (
         if (Result.isFailure(lexed)) return lexed;
         inner.push(lexed.success);
       }
-      const text = source.slice(index, end);
+      const text = Str.slice(index, end)(source);
       tokens.push({
         text,
         literal:
@@ -387,7 +397,7 @@ const lexLean = (
         line,
         column: lineAscii
           ? index - lineStart
-          : Array.from(source.slice(lineStart, index)).length,
+          : Array.from(Str.slice(lineStart, index)(source)).length,
       });
       place = moveTo(source, place, end);
     }
@@ -396,7 +406,7 @@ const lexLean = (
 };
 
 const lastName = (text: string): string =>
-  (text.split(".").at(-1) ?? text).replaceAll(/[«»]/gu, "");
+  Str.replaceAll(/[«»]/gu, "")(Str.split(".")(text).at(-1) ?? text);
 
 const matchesAt = (
   tokens: ReadonlyArray<Token>,
@@ -547,7 +557,7 @@ const startsLine = (tokens: ReadonlyArray<Token>, start: number): boolean => {
     at = stepBack(tokens, at);
     if (tokens[at]?.text === ",") listed.push(next);
     if (!isFirstOnLine(tokens, at)) continue;
-    if (tokens[at]?.text.includes(PLACEHOLDER) === true) return false;
+    if (Str.includes(PLACEHOLDER)(tokens[at]?.text ?? "")) return false;
     const indent = tokens[at]?.column ?? 0;
     if (indent < column) break;
     if (indent !== column) continue;
@@ -606,7 +616,7 @@ const hasSibling = (tokens: ReadonlyArray<Token>, at: number): boolean =>
   tokens[zoneEnd(tokens, at + 1, SIBLING_ENDS)]?.text === ",";
 
 const mayBind = (text: string): boolean =>
-  PROTECTED.has(lastName(text)) || text.includes(PLACEHOLDER);
+  PROTECTED.has(lastName(text)) || Str.includes(PLACEHOLDER)(text);
 
 const bindingSites = (tokens: ReadonlyArray<Token>): ReadonlySet<number> => {
   const sites = new Set<number>();
@@ -758,7 +768,7 @@ const checkMention = (
     return `unsupported syntax ${token.text}`;
   if (token.text === "@" && tokens[at + 1]?.text === "[")
     return "unsupported attribute";
-  if (token.text.includes(PLACEHOLDER) && sites.has(at))
+  if (Str.includes(PLACEHOLDER)(token.text) && sites.has(at))
     return "placeholder where a name is bound";
   if (token.kind !== "word") return undefined;
   if (AUDITED.has(token.text) && !isAuditedForm(tokens, at))

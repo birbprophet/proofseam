@@ -10,10 +10,13 @@ import {
   sha256Digest,
 } from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
+
+const encodeJson = S.encodeSync(S.fromJsonString(S.Unknown));
 
 const SPECS_PATH = "specs.json";
 const MAIN_REF = "refs/remotes/origin/main";
@@ -91,7 +94,7 @@ const parseSuites = (input: {
             Result.mapError(
               decodeBreak(edit),
               ({ message }) =>
-                `${place(suite, index)}: ${message}: ${JSON.stringify(edit)}`
+                `${place(suite, index)}: ${message}: ${encodeJson(edit)}`
             )
           )
         )
@@ -156,15 +159,17 @@ const auditAnchors = (input: {
         sources.get(file) ?? readTarget({ root: input.root, file });
       sources.set(file, source);
       const here = place(suite, index);
-      const triple = JSON.stringify({ file, find, replace });
+      const triple = `${String(file.length)}:${file},${String(find.length)}:${find},${String(replace.length)}:${replace}`;
       const earlier = seen.get(triple);
       if (earlier === undefined) seen.set(triple, here);
       const problem = anchorProblem({ edit, source });
+      if (problem === undefined && earlier === undefined) return [];
+      const shown = encodeJson({ file, find, replace });
       return [
-        ...(problem === undefined ? [] : [`${here}: ${problem}: ${triple}`]),
+        ...(problem === undefined ? [] : [`${here}: ${problem}: ${shown}`]),
         ...(earlier === undefined
           ? []
-          : [`${here}: duplicates ${earlier}: ${triple}`]),
+          : [`${here}: duplicates ${earlier}: ${shown}`]),
       ];
     })
   );
@@ -185,11 +190,14 @@ const auditBaseline = (input: {
     const kept = R.has(input.suites, suite) ? input.suites[suite] : undefined;
     if (kept === undefined)
       return [`${suite}: the suite at ${input.commit} is gone`];
-    const index = breaks.findIndex((edit, i) => !sameBreak(edit, kept[i]));
+    const index = Option.getOrElse(
+      Arr.findFirstIndex(breaks, (edit, i) => !sameBreak(edit, kept[i])),
+      () => -1
+    );
     return index < 0
       ? []
       : [
-          `${place(suite, index)}: the triple at ${input.commit} was changed, moved, or deleted: ${JSON.stringify(breaks[index])}, now ${JSON.stringify(kept[index] ?? null)}`,
+          `${place(suite, index)}: the triple at ${input.commit} was changed, moved, or deleted: ${encodeJson(breaks[index])}, now ${encodeJson(kept[index] ?? null)}`,
         ];
   });
 
@@ -273,6 +281,73 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:bfcacd175be11c5b5989b74b26200d4fae87e181063aa180e5adec8f66c5e95f",
   },
+  {
+    suite: "mbt packages/ops/src/kcheck-realize-2.mbt.test.ts",
+    from: 5,
+    to: 6,
+    digest:
+      "sha256:515d98a1ccb0ab79217ed2ee652bc3f47041d44346eea9e7271c7a8885cde674",
+  },
+  {
+    suite: "mbt packages/ops/src/kcheck-realize-3.mbt.test.ts",
+    from: 9,
+    to: 10,
+    digest:
+      "sha256:39945df1698cdb8f025de9fd3500b95a6afa9551090f82fb1e5da3ea1fd07a62",
+  },
+  {
+    suite: "mbt packages/ops/src/kcheck-realize-4.mbt.test.ts",
+    from: 9,
+    to: 10,
+    digest:
+      "sha256:bfb62558b88b7a9fdbc1fd6e2453ffe262b39db865b04957a40f46b7212e9c7f",
+  },
+  {
+    suite: "mbt packages/ops/src/kcheck-realize-5.mbt.test.ts",
+    from: 5,
+    to: 6,
+    digest:
+      "sha256:94d77fd98da6393f644a9cb1adaedeb6ffedf24bb2580ab389a6704dc644ea79",
+  },
+  {
+    suite: "mbt packages/ops/src/kcheck-realize-6.mbt.test.ts",
+    from: 5,
+    to: 6,
+    digest:
+      "sha256:10e20ff9691a1a33bc33b16906995f88e371bdffbfbf36996b9f273037c5583e",
+  },
+  {
+    suite: "mbt packages/ops/src/driver-catch-guard-3.mbt.test.ts",
+    from: 21,
+    to: 22,
+    digest:
+      "sha256:aab36c7d3d5760f3fb131ed7ad4c70f02e57bca6a0f5b78b97a9b9205fe555a8",
+  },
+  {
+    suite: "mbt packages/ops/src/driver-catch-guard-2.mbt.test.ts",
+    ranges: [
+      { from: 0, to: 1 },
+      { from: 15, to: 19 },
+    ],
+    digest:
+      "sha256:c3a072e3540744761660586a9ffc50d9f88670a7c5ec65f45c60037dee8b70bb",
+  },
+  {
+    suite: "mbt packages/ops/src/driver-catch-guard-4.mbt.test.ts",
+    ranges: [
+      { from: 16, to: 17 },
+      { from: 21, to: 22 },
+    ],
+    digest:
+      "sha256:b9e48ba4708bf9cd1071ea44ffee37956283dcee078380cc37c9b86a8d898947",
+  },
+  {
+    suite: "mbt packages/ops/src/eager-import-guard.mbt.test.ts",
+    from: 52,
+    to: 53,
+    digest:
+      "sha256:bb3a8fcffe16c9eda4910152057dc8676dbc04292a67c48ec3106f0485c3ecce",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>
@@ -315,15 +390,17 @@ const retire = (input: {
 }): Suites =>
   R.fromEntries(
     Arr.flatMap(R.toEntries(input.base), ([name, breaks]) => {
-      const approved = input.retirements.find((pin) => {
-        if (pin.suite !== name) return false;
-        const ranges = rangesOf(pin);
-        const end = ranges.at(-1)?.to ?? 0;
-        return (
-          validRanges(ranges, breaks.length) &&
-          breaksDigest(Arr.take(breaks, end)) === pin.digest
-        );
-      });
+      const approved = Option.getOrUndefined(
+        Arr.findFirst(input.retirements, (pin) => {
+          if (pin.suite !== name) return false;
+          const ranges = rangesOf(pin);
+          const end = ranges.at(-1)?.to ?? 0;
+          return (
+            validRanges(ranges, breaks.length) &&
+            breaksDigest(Arr.take(breaks, end)) === pin.digest
+          );
+        })
+      );
       if (approved === undefined) return [[name, breaks] as const];
       const ranges = rangesOf(approved);
       const kept = Arr.filter(

@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
@@ -52,26 +54,37 @@ type Exit = {
 const start = (cmd: string, args: ReadonlyArray<string>, cwd: string) =>
   spawn(cmd, [...args], { cwd, env, timeout, stdio: "pipe" });
 
+class ProcessError extends Schema.TaggedError<
+  ProcessError,
+  { readonly brand: unique symbol }
+>()("ProcessError", {
+  cause: Schema.Unknown,
+}) {}
+
 const finish = (
   child: ReturnType<typeof start>,
   collect = true
 ): Promise<Exit> =>
-  new Promise((resolve, reject) => {
-    let stdout = "";
-    let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-    if (collect)
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-        stdout += chunk;
+  Effect.runPromise(
+    Effect.callback<Exit, ProcessError>((resume) => {
+      let stdout = "";
+      let stderr = "";
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
       });
-    child.stdin.on("error", () => undefined);
-    child.once("error", reject);
-    child.once("close", (code) => {
-      resolve({ code, stdout, stderr });
-    });
-  });
+      if (collect)
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+          stdout += chunk;
+        });
+      child.stdin.on("error", () => undefined);
+      child.once("error", (cause) => {
+        resume(Effect.fail(ProcessError.make({ cause })));
+      });
+      child.once("close", (code) => {
+        resume(Effect.succeed({ code, stdout, stderr }));
+      });
+    })
+  );
 
 const run = async (
   cmd: string,
@@ -253,7 +266,9 @@ const checkRejections = async (targets: ReadonlyArray<Target>) => {
     /^\{"thm":\{"all":\[\d+\],"levelParams":\[\],"name":\d+,"type":(\d+),"value":(\d+)\}\}$/gmu;
   const theorems = Arr.fromIterable(Str.matchAll(payload, theorem));
   const last = theorems.at(-1);
-  const other = theorems.findLast((entry) => entry[1] !== last?.[1]);
+  const other = Option.getOrUndefined(
+    Arr.findLast(theorems, (entry) => entry[1] !== last?.[1])
+  );
   const lastStart = last?.index;
   if (last === undefined || lastStart === undefined || other === undefined)
     throw new Error("sample export has no theorem pair to tamper with");
@@ -261,9 +276,15 @@ const checkRejections = async (targets: ReadonlyArray<Target>) => {
     /"value":\d+/u,
     `"value":${other[2] ?? ""}`
   )(last[0])}${Str.slice(lastStart + last[0].length)(payload)}`;
-  const nameId = payload.match(/^\{"in":\d+,/gmu)?.length ?? 0;
+  const nameId = Option.getOrElse(
+    Str.match(/^\{"in":\d+,/gmu)(payload),
+    () => []
+  ).length;
   const axiom = `${payload}{"in":${String(nameId + 1)},"str":{"pre":0,"str":"forged"}}\n{"axiom":{"isUnsafe":false,"levelParams":[],"name":${String(nameId + 1)},"type":${last[1] ?? ""}}}\n`;
-  const header = Str.slice(0, payload.indexOf("\n") + 1)(payload);
+  const header = Str.slice(
+    0,
+    Option.getOrElse(Str.indexOf("\n")(payload), () => -1) + 1
+  )(payload);
   const cases = [
     ["empty export", "", 1, /empty NDJSON stream/u],
     ["header-only export", header, 0, /too few declarations: decls=0 /u],

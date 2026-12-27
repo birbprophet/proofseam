@@ -1,6 +1,8 @@
 import { parse } from "@babel/parser";
 import * as Arr from "effect/Array";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
+import * as Str from "effect/String";
 
 import { scanLean } from "./scan.ts";
 
@@ -34,7 +36,7 @@ const templateText = (
   node: Readonly<Record<string, unknown>>
 ): string | undefined => {
   const quasis = node["quasis"];
-  if (!Array.isArray(quasis)) return undefined;
+  if (!Arr.isArray(quasis)) return undefined;
   const texts = Arr.map(quasis, cookedText);
   return Arr.every(texts, (text) => text !== undefined)
     ? Arr.join(texts, HOLE)
@@ -48,7 +50,7 @@ const collectFragments = (
   const todo: Array<unknown> = [root];
   while (todo.length > 0) {
     const node = todo.pop();
-    if (Array.isArray(node)) for (const child of node) todo.push(child);
+    if (Arr.isArray(node)) for (const child of node) todo.push(child);
     else if (isRecord(node)) {
       const type = node["type"];
       if (type === "TemplateLiteral") {
@@ -59,7 +61,7 @@ const collectFragments = (
           );
         fragments.push({ line: startLine(node), text });
       }
-      for (const [key, child] of Object.entries(node))
+      for (const [key, child] of Rec.toEntries(node))
         if (key !== "loc") todo.push(child);
     }
   }
@@ -119,7 +121,7 @@ const scanFragment = (
 };
 
 const isProgram = (text: unknown): boolean =>
-  typeof text === "string" && text.includes("\ndef main ");
+  typeof text === "string" && Str.includes("\ndef main ")(text);
 
 export const auditDriver = (input: {
   readonly source: string;
@@ -135,7 +137,7 @@ export const auditDriver = (input: {
     ...Arr.flatMap(DRIVER_EXPORTS, (name) =>
       isProgram(input.composed[name]) ? [] : [`${name} is not a Lean program`]
     ),
-    ...Arr.flatMap(Object.entries(input.composed), ([name, text]) =>
+    ...Arr.flatMap(Rec.toEntries(input.composed), ([name, text]) =>
       typeof text === "string" ? scanFragment(name, { line: 1, text }) : []
     ),
   ];

@@ -1989,12 +1989,6 @@
         },
         {
           "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
-          "find": "Object.keys(value).length === Object.keys(fields).length &&",
-          "replace": "true &&",
-          "killedBy": "refuses every malformed or unresolved LLBC body"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
           "find": "typeof value === \"string\" && pattern.test(value);",
           "replace": "typeof value === \"string\";",
           "killedBy": "refuses every malformed or unresolved LLBC body"
@@ -2022,6 +2016,12 @@
           "find": "fn.arity === arity &&",
           "replace": "true &&",
           "killedBy": "binds every LLBC body to one declared source function"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Rec.keys(value).length === Rec.keys(fields).length &&",
+          "replace": "true &&",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
         }
       ]
     },
@@ -2094,15 +2094,15 @@
           "killedBy": "refuses every malformed or unresolved LLBC body"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
-          "find": "(!Object.hasOwn(value, \"Value\") &&",
-          "replace": "(true &&",
-          "killedBy": "registers shared identifiers only from checked crate positions"
-        },
-        {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
           "find": "child.type === \"parameter\" || child.type === \"self_parameter\"",
           "replace": "child.type === \"parameter\"",
+          "killedBy": "registers shared identifiers only from checked crate positions"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "(!Rec.has(value, \"Value\") &&",
+          "replace": "(true &&",
           "killedBy": "registers shared identifiers only from checked crate positions"
         }
       ]
@@ -2176,16 +2176,16 @@
           "killedBy": "tracks Lean scopes through every open and close"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
-          "find": "!Object.hasOwn(value, \"Deduplicated\") &&",
-          "replace": "true &&",
-          "killedBy": "registers shared identifiers only from checked crate positions"
-        },
-        {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
-          "find": "} else if (lean[i] === \"\u00ab\") {",
+          "find": "} else if (lean[i] === \"«\") {",
           "replace": "} else if (i < 0) {",
           "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "!Rec.has(value, \"Deduplicated\") &&",
+          "replace": "true &&",
+          "killedBy": "registers shared identifiers only from checked crate positions"
         }
       ]
     },
@@ -2235,12 +2235,6 @@
         },
         {
           "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
-          "find": "Array.isArray(value) && Arr.every(value, (item) => shape(item, scope));",
-          "replace": "Array.isArray(value);",
-          "killedBy": "tracks Lean scopes through every open and close"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
           "find": "block(value, { ...scope, loops: scope.loops + 1 }),",
           "replace": "block(value, { ...scope, loops: scope.loops + 2 }),",
           "killedBy": "refuses every malformed or unresolved LLBC body"
@@ -2267,6 +2261,12 @@
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
           "find": "} else if (rawString !== undefined) {",
           "replace": "} else if (rawString !== undefined && i < 0) {",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Arr.isArray(value) && Arr.every(value, (item) => shape(item, scope));",
+          "replace": "Arr.isArray(value);",
           "killedBy": "tracks Lean scopes through every open and close"
         }
       ]
@@ -2317,12 +2317,6 @@
         },
         {
           "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
-          "find": "Array.isArray(value) && value.length > 0 && list(shape)(value, scope);",
-          "replace": "list(shape)(value, scope);",
-          "killedBy": "refuses every malformed or unresolved LLBC body"
-        },
-        {
-          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
           "find": "record({ span, id: index, statements: filled(statement) })",
           "replace": "record({ span, id: index, statements: list(statement) })",
           "killedBy": "refuses every malformed or unresolved LLBC body"
@@ -2350,6 +2344,12 @@
           "find": "} else if (character !== undefined) {",
           "replace": "} else if (character !== undefined && i < 0) {",
           "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Arr.isArray(value) && value.length > 0 && list(shape)(value, scope);",
+          "replace": "list(shape)(value, scope);",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
         }
       ]
     },
@@ -2429,8 +2429,8 @@
         },
         {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
-          "find": "`${inner}\u00bb` : inner;",
-          "replace": "`${inner}\u00ab` : inner;",
+          "find": "`${inner}»` : inner;",
+          "replace": "`${inner}«` : inner;",
           "killedBy": "tracks Lean scopes through every open and close"
         }
       ]
@@ -2511,7 +2511,7 @@
         },
         {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
-          "find": "if (Str.includes(\"\u00ab\")(name)) faults.push(`escaped scope ${word}`);",
+          "find": "if (Str.includes(\"«\")(name)) faults.push(`escaped scope ${word}`);",
           "replace": "",
           "killedBy": "tracks Lean scopes through every open and close"
         }
@@ -3129,8 +3129,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if i \u2265 ambientCount || needed.any (\u00b7.containsFVar x.fvarId!) then",
-          "replace": "if needed.any (\u00b7.containsFVar x.fvarId!) then"
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if needed.any (·.containsFVar x.fvarId!) then"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -3167,8 +3167,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(\u2190 premiseSets all claims) ++ fieldSets do",
-          "replace": "(\u2190 premiseSets all claims) do"
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims) do"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -3177,12 +3177,12 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if i \u2265 ambientCount || needed.any (\u00b7.containsFVar x.fvarId!) then",
-          "replace": "if !(\u2190 Meta.isProp xt) || needed.any (\u00b7.containsFVar x.fvarId!) then"
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if isIdle then (! \u00b7) <$> isKnownInhabited env cSet q (strict := true) else",
+          "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else",
           "replace": "if isIdle then pure false else"
         }
       ]
@@ -3200,7 +3200,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(! \u00b7) <$> isKnownInhabited env cSet q (strict := true) else",
+          "find": "(! ·) <$> isKnownInhabited env cSet q (strict := true) else",
           "replace": "pure true else"
         },
         {
@@ -3215,7 +3215,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let isFalse \u2190 literalFalse q",
+          "find": "let isFalse ← literalFalse q",
           "replace": "let isFalse := false"
         }
       ]
@@ -3233,8 +3233,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if i \u2265 ambientCount || needed.any (\u00b7.containsFVar x.fvarId!) then",
-          "replace": "if i \u2265 ambientCount then"
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if i ≥ ambientCount then"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -3253,8 +3253,8 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(\u2190 premiseSets all claims) ++ fieldSets do",
-          "replace": "(\u2190 premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do"
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do"
         }
       ]
     },
@@ -3271,7 +3271,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "while let some next \u2190 Meta.delta? cur do",
+          "find": "while let some next ← Meta.delta? cur do",
           "replace": "while let some next := (none : Option Expr) do"
         },
         {
@@ -3286,7 +3286,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let vac \u2190 goals.anyM (isVacuous env cSet)",
+          "find": "let vac ← goals.anyM (isVacuous env cSet)",
           "replace": "let vac := false"
         }
       ]
@@ -3319,7 +3319,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let wt \u2190 more.foldlM (fun acc w => Meta.mkAppM \\`And #[acc, w]) wt",
+          "find": "let wt ← more.foldlM (fun acc w => Meta.mkAppM \\`And #[acc, w]) wt",
           "replace": "let wt := wt; let _ := more"
         }
       ]
@@ -3505,7 +3505,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "for ctor in v.ctors do types := (\u2190 find ctor).type :: types",
+          "find": "for ctor in v.ctors do types := (← find ctor).type :: types",
           "replace": "for ctor in v.ctors do discard <| find ctor"
         },
         {
@@ -3935,7 +3935,7 @@
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
-          "find": "let data \u2190 checkOleanFile ms file",
+          "find": "let data ← checkOleanFile ms file",
           "replace": "let data := base"
         },
         {
@@ -4223,7 +4223,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if !(\u2190 isPropDef di.type) then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
+          "find": "if !(← isPropDef di.type) then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
           "replace": "if false then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c"
         },
         {
@@ -4238,17 +4238,17 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if (\u2190 isTrivialConclusion opaqueVal e1) || (\u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial",
-          "replace": "if \u2190 isTrivialConclusion opaqueVal e1 then return .trivial"
+          "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial",
+          "replace": "if ← isTrivialConclusion opaqueVal e1 then return .trivial"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if applied && (\u2190 args.anyM (survives univ)) then return true",
+          "find": "if applied && (← args.anyM (survives univ)) then return true",
           "replace": "if applied then return true"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let r := e.getArg! 2\n    if \u2190 defEqOpaque opaqueVal l r then return true",
+          "find": "let r := e.getArg! 2\n    if ← defEqOpaque opaqueVal l r then return true",
           "replace": "let r := e.getArg! 2\n    if l == r then return true"
         }
       ]
@@ -4270,8 +4270,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if (\u2190 isTrivialConclusion opaqueVal e1) || (\u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed \u2190 reduceOpaque opaqueVal e1",
-          "replace": "if (\u2190 isTrivialConclusion opaqueVal e1) || (\u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed := e1"
+          "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed ← reduceOpaque opaqueVal e1",
+          "replace": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed := e1"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -4280,22 +4280,22 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial",
+          "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial",
           "replace": "if false then return .trivial"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let e \u2190 withHeartbeatCap 400000 (Meta.whnf e)",
-          "replace": "let some e \u2190 tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)\n    | return false"
+          "find": "let e ← withHeartbeatCap 400000 (Meta.whnf e)",
+          "replace": "let some e ← tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)\n    | return false"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \\`Not) e1)) then return .bad",
+          "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \\`Not) e1)) then return .bad",
           "replace": "if false then return .bad"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 defEqOpaque opaqueVal a b then return true",
+          "find": "if ← defEqOpaque opaqueVal a b then return true",
           "replace": "if a == b then return true"
         }
       ]
@@ -4358,8 +4358,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (\u2190 Meta.whnf b).isSort",
-          "replace": "tryCatchRuntimeEx\n    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (\u2190 Meta.whnf b).isSort)\n    (fun _ => return false)"
+          "find": "withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort",
+          "replace": "tryCatchRuntimeEx\n    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort)\n    (fun _ => return false)"
         }
       ]
     },
@@ -5586,7 +5586,7 @@
         },
         {
           "file": "packages/core/src/verifier/types.ts",
-          "find": "(?:_@|\u00ab_@\u00bb)",
+          "find": "(?:_@|«_@»)",
           "replace": "_@",
           "killedBy": "accepts compiler hygiene names in driver rows and still refuses every spoofed delimiter"
         },
@@ -5877,7 +5877,7 @@
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": "(?:true|false)(?![\\p{L}\\p{N}_'!?.\u00ab])",
+          "find": "(?:true|false)(?![\\p{L}\\p{N}_'!?.«])",
           "replace": "(?:true|false)"
         },
         {
@@ -5902,7 +5902,7 @@
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": "/[0-9]+(?![\\p{L}\\p{N}_'!?.\u00ab])/uy",
+          "find": "/[0-9]+(?![\\p{L}\\p{N}_'!?.«])/uy",
           "replace": "/[0-9]+/uy"
         },
         {
@@ -5977,7 +5977,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "return built.any (sameSimpTheorem (\u2190 getEnv) stored)",
+          "find": "return built.any (sameSimpTheorem (← getEnv) stored)",
           "replace": "return !built.isEmpty"
         }
       ]
@@ -6420,8 +6420,8 @@
         },
         {
           "file": "packages/ops/src/fixtures/lake/app/fixture/patterns.lean",
-          "find": "Classical.choice \u27e8\u27e80, Nat.zero_le limit\u27e9\u27e9",
-          "replace": "\u27e80, Nat.zero_le limit\u27e9",
+          "find": "Classical.choice ⟨⟨0, Nat.zero_le limit⟩⟩",
+          "replace": "⟨0, Nat.zero_le limit⟩",
           "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
         },
         {
@@ -7257,8 +7257,8 @@
         },
         {
           "file": "packages/core/src/realize/rust-crate-lean.ts",
-          "find": ".const want []\u27e9, ti.value",
-          "replace": "ti.type\u27e9, ti.value",
+          "find": ".const want []⟩, ti.value",
+          "replace": "ti.type⟩, ti.value",
           "killedBy": "kernel vector audits restate every vector and pin the exact theorem count and axioms"
         },
         {
@@ -8208,23 +8208,23 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if t.isAppOfArity \\`And 2 then\n      return (\u2190 conclusionTypes",
-          "replace": "if false then\n      return (\u2190 conclusionTypes"
+          "find": "if t.isAppOfArity \\`And 2 then\n      return (← conclusionTypes",
+          "replace": "if false then\n      return (← conclusionTypes"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "++ (\u2190 conclusionTypes (t.getArg! 1) s!\"{branch}R\" xs places)",
+          "find": "++ (← conclusionTypes (t.getArg! 1) s!\"{branch}R\" xs places)",
           "replace": ""
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 isKnownInhabited env cSet xt then continue\n          let some i",
+          "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
           "replace": "let some i"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 isKnownInhabited env cSet xt then continue\n          let some i",
-          "replace": "if !(\u2190 Meta.isProp xt) then continue\n          let some i"
+          "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
+          "replace": "if !(← Meta.isProp xt) then continue\n          let some i"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -8254,7 +8254,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "      for xs in \u2190 premiseSets all claims do\n        for x in xs do",
+          "find": "      for xs in ← premiseSets all claims do\n        for x in xs do",
           "replace": "      for xs in [all] do\n        for x in xs do"
         },
         {
@@ -8313,7 +8313,7 @@
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": "(mods.filter (\u00b7 != targetStr)).mapM",
+          "find": "(mods.filter (· != targetStr)).mapM",
           "replace": "(mods.take 0).mapM"
         }
       ],
@@ -8852,7 +8852,7 @@
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": " ++ axioms.map ((\"AXM\", \u00b7))",
+          "find": " ++ axioms.map ((\"AXM\", ·))",
           "replace": "",
           "killedBy": "reports only the expected axioms that a requested theorem depends on"
         }
@@ -8906,7 +8906,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "option == name && digits.toNat?.any (\u00b7 <= cap)",
+          "find": "option == name && digits.toNat?.any (· <= cap)",
           "replace": "option == name"
         }
       ]
@@ -8924,8 +8924,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "option == name && digits.toNat?.any (\u00b7 <= cap)",
-          "replace": "digits.toNat?.any (\u00b7 <= cap)"
+          "find": "option == name && digits.toNat?.any (· <= cap)",
+          "replace": "digits.toNat?.any (· <= cap)"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -9247,7 +9247,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(helpers ++ ind.ctors.map (\u00b7.str \"elim\")).all",
+          "find": "(helpers ++ ind.ctors.map (·.str \"elim\")).all",
           "replace": "helpers.all"
         },
         {
@@ -9477,7 +9477,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "return parts.map (\u00b7.1)",
+          "find": "return parts.map (·.1)",
           "replace": "return #[priv]"
         }
       ]
@@ -9832,7 +9832,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "for ax in \u2190 axiomsOf env memo c do found := found.insert ax",
+          "find": "for ax in ← axiomsOf env memo c do found := found.insert ax",
           "replace": "for ax in ([] : List Name) do found := found.insert ax"
         }
       ],
@@ -15537,7 +15537,7 @@
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "INTERPOLATES.test(source.slice(Math.max(0, start - 3), start)) ||",
+          "find": "INTERPOLATES.test(Str.slice(Math.max(0, start - 3), start)(source)) ||",
           "replace": "true ||",
           "killedBy": "refuses every other way to swallow an exception and every unreadable source"
         }
@@ -15557,13 +15557,7 @@
       "breaks": [
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "INTERPOLATES.test(source.slice(Math.max(0, start - 3), start)) ||",
-          "replace": "",
-          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
-        },
-        {
-          "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "(?:^|[^\\p{L}\\p{N}_'!?.\u00bb])[fms]!$/u",
+          "find": "(?:^|[^\\p{L}\\p{N}_'!?.»])[fms]!$/u",
           "replace": "[fms]!$/u",
           "killedBy": "refuses every other way to swallow an exception and every unreadable source"
         },
@@ -15575,13 +15569,13 @@
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "if (UNSUPPORTED.has(token.text) || /[\u03bb\u03a0\u03a3]/u.test(token.text))",
-          "replace": "if (/[\u03bb\u03a0\u03a3]/u.test(token.text))",
+          "find": "if (UNSUPPORTED.has(token.text) || /[λΠΣ]/u.test(token.text))",
+          "replace": "if (/[λΠΣ]/u.test(token.text))",
           "killedBy": "refuses every other way to swallow an exception and every unreadable source"
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "if (UNSUPPORTED.has(token.text) || /[\u03bb\u03a0\u03a3]/u.test(token.text))",
+          "find": "if (UNSUPPORTED.has(token.text) || /[λΠΣ]/u.test(token.text))",
           "replace": "if (UNSUPPORTED.has(token.text))",
           "killedBy": "refuses every other way to swallow an exception and every unreadable source"
         },
@@ -15647,30 +15641,6 @@
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "token.text.includes(PLACEHOLDER) && sites.has(at)",
-          "replace": "false",
-          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
-        },
-        {
-          "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "PROTECTED.has(lastName(text)) || text.includes(PLACEHOLDER);",
-          "replace": "PROTECTED.has(lastName(text));",
-          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
-        },
-        {
-          "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "PROTECTED.has(lastName(text)) || text.includes(PLACEHOLDER);",
-          "replace": "text.includes(PLACEHOLDER);",
-          "killedBy": "refuses a protected name bound inside any interpolation hole"
-        },
-        {
-          "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "token.text.includes(PLACEHOLDER) && sites.has(at)",
-          "replace": "token.text === PLACEHOLDER && sites.has(at)",
-          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
-        },
-        {
-          "file": "packages/ops/src/driver-catch-guard/scan.ts",
           "find": "token.text === \"where\" && !types.has(at)",
           "replace": "false",
           "killedBy": "refuses parameters in every sibling clause, whatever they are called and wherever the clause stands"
@@ -15686,6 +15656,36 @@
           "find": "token.text === \"|\" && expected.at(-1) === \"}\"",
           "replace": "false",
           "killedBy": "refuses parameters in every sibling clause, whatever they are called and wherever the clause stands"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "INTERPOLATES.test(Str.slice(Math.max(0, start - 3), start)(source)) ||",
+          "replace": "",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "Str.includes(PLACEHOLDER)(token.text) && sites.has(at)",
+          "replace": "false",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "PROTECTED.has(lastName(text)) || Str.includes(PLACEHOLDER)(text);",
+          "replace": "PROTECTED.has(lastName(text));",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "PROTECTED.has(lastName(text)) || Str.includes(PLACEHOLDER)(text);",
+          "replace": "Str.includes(PLACEHOLDER)(text);",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "Str.includes(PLACEHOLDER)(token.text) && sites.has(at)",
+          "replace": "token.text === PLACEHOLDER && sites.has(at)",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
         }
       ]
     },
@@ -15721,8 +15721,8 @@
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "|:=|::|\u2190",
-          "replace": "|:=|\u2190",
+          "find": "|:=|::|←",
+          "replace": "|:=|←",
           "killedBy": "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler"
         },
         {
@@ -15799,12 +15799,6 @@
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "Array.from(source.slice(lineStart, index)).length",
-          "replace": "index - lineStart",
-          "killedBy": "refuses a clause whose indentation a reader and Lean could count differently"
-        },
-        {
-          "file": "packages/ops/src/driver-catch-guard/scan.ts",
           "find": "if (REFUSED.test(rest)) return { kind: \"symbol\", end: -1 };",
           "replace": "",
           "killedBy": "refuses comments and every blank other than a space or a line break"
@@ -15829,7 +15823,13 @@
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "if (tokens[at]?.text.includes(PLACEHOLDER) === true) return false;",
+          "find": "Array.from(Str.slice(lineStart, index)(source)).length",
+          "replace": "index - lineStart",
+          "killedBy": "refuses a clause whose indentation a reader and Lean could count differently"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (Str.includes(PLACEHOLDER)(tokens[at]?.text ?? \"\")) return false;",
           "replace": "",
           "killedBy": "refuses a clause whose indentation a reader and Lean could count differently"
         }
@@ -16646,25 +16646,25 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (nanPolicy === \"forbid\")",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (signedZeroPolicy === \"distinct\")",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (!Number.isFinite(fa) || !Number.isFinite(fb))",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right))\n      return {",
           "replace": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right)) return undefined;\n    if (false)\n      return {",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
@@ -16688,25 +16688,25 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (baseRes.success.mode !== \"exact\")",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (!isExactFieldKey(fieldKey))",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`",
           "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`",
           "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
@@ -16730,25 +16730,25 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "    Rec.has(raw, \"signedZeroPolicy\") &&\n    raw[\"signedZeroPolicy\"] !== undefined &&\n    raw[\"signedZeroPolicy\"] !== \"distinct\"",
           "replace": "    false",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "    Rec.has(raw, \"nanPolicy\") &&\n    raw[\"nanPolicy\"] !== undefined &&\n    raw[\"nanPolicy\"] !== \"forbid\"",
           "replace": "    false",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "      (sz === \"equivalent\" ||\n        np === \"bit-identical\" ||\n        np === \"canonical-equal\") &&\n      reason === undefined",
           "replace": "      false",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    hasRelaxReason && policy.signedZeroPolicy === \"equivalent\"\n      ? \"equivalent\"\n      : \"distinct\";",
           "replace": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    policy.signedZeroPolicy === \"equivalent\" ? \"equivalent\" : \"distinct\";",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
@@ -16760,13 +16760,13 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  return {\n    mode: \"exact\",\n    signedZeroPolicy: \"distinct\",\n    nanPolicy: \"forbid\",\n    infinityPolicy: policy.infinityPolicy ?? \"exact\",\n  };",
           "replace": "  return policy;",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (nanPolicy === \"bit-identical\")",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         }
       ]
     },
@@ -22045,12 +22045,6 @@
         },
         {
           "file": "packages/ops/src/eager-import-guard/analyze.ts",
-          "find": "JSON.stringify([from, at, file, offset, reason])",
-          "replace": "JSON.stringify([from, at, file, reason])",
-          "killedBy": "accepts recorded debt only at its exact count, entry module, file, and site"
-        },
-        {
-          "file": "packages/ops/src/eager-import-guard/analyze.ts",
           "find": "      statement = offsetOf(node);\n",
           "replace": "",
           "killedBy": "accepts recorded debt only at its exact count, entry module, file, and site"
@@ -22078,6 +22072,12 @@
           "find": "!PROOF_FILE.test(entry.name)",
           "replace": "true",
           "killedBy": "runs in the guard lane and fails on an effect or an unreadable file"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "encodeRefusalKey([from, at, file, offset, reason])",
+          "replace": "encodeRefusalKey([from, at, file, reason])",
+          "killedBy": "accepts recorded debt only at its exact count, entry module, file, and site"
         }
       ],
       "timeoutSeconds": 120

@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Rec from "effect/Record";
 
 type Category =
   | "span"
@@ -23,7 +24,7 @@ type Shape = (value: unknown, scope: Scope) => boolean;
 type Fields = Readonly<Record<string, Shape>>;
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+  typeof value === "object" && value !== null && !Arr.isArray(value);
 const isIndex = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
 
@@ -51,33 +52,33 @@ const nullable = (shape: Shape): Shape => either(nothing, shape);
 const list =
   (shape: Shape): Shape =>
   (value, scope) =>
-    Array.isArray(value) && Arr.every(value, (item) => shape(item, scope));
+    Arr.isArray(value) && Arr.every(value, (item) => shape(item, scope));
 const filled =
   (shape: Shape): Shape =>
   (value, scope) =>
-    Array.isArray(value) && value.length > 0 && list(shape)(value, scope);
+    Arr.isArray(value) && value.length > 0 && list(shape)(value, scope);
 const tuple =
   (...shapes: ReadonlyArray<Shape>): Shape =>
   (value, scope) =>
-    Array.isArray(value) &&
+    Arr.isArray(value) &&
     value.length === shapes.length &&
     Arr.every(shapes, (shape, at) => shape(value[at], scope));
 const record =
   (fields: Fields): Shape =>
   (value, scope) =>
     isObject(value) &&
-    Object.keys(value).length === Object.keys(fields).length &&
-    Arr.every(Object.entries(value), ([name, child]) => {
-      const shape = Object.hasOwn(fields, name) ? fields[name] : undefined;
+    Rec.keys(value).length === Rec.keys(fields).length &&
+    Arr.every(Rec.toEntries(value), ([name, child]) => {
+      const shape = Rec.has(fields, name) ? fields[name] : undefined;
       return shape !== undefined && shape(child, scope);
     });
 const variant =
   (cases: Fields): Shape =>
   (value, scope) => {
     if (!isObject(value)) return false;
-    const [tag, ...extra] = Object.keys(value);
+    const [tag, ...extra] = Rec.keys(value);
     if (tag === undefined || extra.length > 0) return false;
-    const shape = Object.hasOwn(cases, tag) ? cases[tag] : undefined;
+    const shape = Rec.has(cases, tag) ? cases[tag] : undefined;
     return shape !== undefined && shape(value[tag], scope);
   };
 const lazy =
@@ -86,18 +87,19 @@ const lazy =
     get()(value, scope);
 const keyed = (key: Shape, value: Shape): Shape => list(record({ key, value }));
 const inert = (value: unknown): boolean =>
-  typeof value !== "object" ||
-  value === null ||
-  (!Object.hasOwn(value, "Value") &&
-    !Object.hasOwn(value, "Deduplicated") &&
-    Arr.every(Object.values(value), inert));
+  Arr.isArray(value)
+    ? Arr.every(value, inert)
+    : !isObject(value) ||
+      (!Rec.has(value, "Value") &&
+        !Rec.has(value, "Deduplicated") &&
+        Arr.every(Rec.values(value), inert));
 const sharedOf = (category: Category): Shape =>
   variant({
     Deduplicated: (value, { shared }) =>
       isIndex(value) && shared[category].has(value),
     Value: (value, scope) => {
       if (!tuple(index, PAYLOADS[category])(value, scope)) return false;
-      const id = Array.isArray(value) ? Number(value[0]) : -1;
+      const id = Arr.isArray(value) ? Number(value[0]) : -1;
       if (scope.shared[category].has(id)) return false;
       scope.shared[category].add(id);
       return true;
@@ -535,7 +537,7 @@ const flatBlock = record({
   kind: word("Regular", "Cleanup", "Terminate"),
 });
 const lengthOf = (value: unknown): number =>
-  Array.isArray(value) ? value.length : 0;
+  Arr.isArray(value) ? value.length : 0;
 const isNumbered = (value: unknown, position: number): boolean =>
   isObject(value) && value["index"] === position;
 const localTable: Shape = (value, scope) =>
@@ -554,7 +556,7 @@ const localTable: Shape = (value, scope) =>
     ),
   })(value, scope) &&
   isObject(value) &&
-  Array.isArray(value["locals"]) &&
+  Arr.isArray(value["locals"]) &&
   Arr.every(value["locals"], isNumbered) &&
   Number(value["arg_count"]) < value["locals"].length;
 const bodyOf =
@@ -592,7 +594,7 @@ const absentBody = either(
   })
 );
 const arityOf = (value: unknown): number => {
-  const [inner] = isObject(value) ? Object.values(value) : [];
+  const [inner] = isObject(value) ? Rec.values(value) : [];
   return isObject(inner) && isObject(inner["locals"])
     ? Number(inner["locals"]["arg_count"])
     : -1;

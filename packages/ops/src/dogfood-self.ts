@@ -27,6 +27,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -135,10 +136,10 @@ export const parseDogfoodArgs = (
       i += 1;
       if (raw === undefined || raw === "")
         return Result.fail("--modules requires a non-empty comma list");
-      const list = raw.split(",");
+      const list = Str.split(",")(raw);
       if (
-        list.some((m) => !LEAN_MODULE_NAME.test(m)) ||
-        new Set(list).size !== list.length
+        new Set(list).size !== list.length ||
+        Arr.some(list, (m) => !LEAN_MODULE_NAME.test(m))
       )
         return Result.fail(`invalid --modules value: ${raw}`);
       modules = list;
@@ -216,6 +217,13 @@ const ProfileScan = Schema.Struct({
   diagnostics: Schema.Array(C.OutsideProfileDiagnostic),
 });
 const Receipts = Schema.Array(C.VerificationReceipt);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeBaseline = Schema.encodeEffect(
+  Schema.fromJsonString(Statements.StatementBaseline, { space: 2 })
+);
+const encodeReceipt = Schema.encodeEffect(
+  Schema.fromJsonString(C.VerificationReceipt)
+);
 
 const cli = (args: ReadonlyArray<string>) =>
   runCli(args).pipe(
@@ -481,9 +489,11 @@ const measureStatements = (modules: ReadonlyArray<string>) =>
   );
 
 const trustedBaseline = Effect.gen(function* () {
-  const raw = yield* orFail(
-    yield* baseFile({ root: ROOT, file: Statements.STATEMENT_BASELINE_PATH })
-  );
+  const baseResult = yield* baseFile({
+    root: ROOT,
+    file: Statements.STATEMENT_BASELINE_PATH,
+  });
+  const raw = yield* orFail(baseResult);
   return raw === undefined
     ? undefined
     : yield* orFail(Statements.decodeStatementBaseline(raw));
@@ -497,11 +507,9 @@ const subsetBaseline = (
     string,
     Statements.StatementBaseline["modules"][string]
   > = {};
-  for (const [name, entry] of Object.entries(baseline.modules))
+  for (const [name, entry] of Rec.toEntries(baseline.modules))
     if (allowed.has(name)) modules[name] = entry;
-  return Object.keys(modules).length === 0
-    ? undefined
-    : { ...baseline, modules };
+  return Rec.keys(modules).length === 0 ? undefined : { ...baseline, modules };
 };
 
 const externalTheoremNames = (
@@ -509,9 +517,9 @@ const externalTheoremNames = (
   allowed: ReadonlySet<string>
 ): ReadonlySet<string> => {
   const names = new Set<string>();
-  for (const [moduleName, entry] of Object.entries(baseline.modules)) {
+  for (const [moduleName, entry] of Rec.toEntries(baseline.modules)) {
     if (allowed.has(moduleName)) continue;
-    for (const theorem of Object.keys(entry.theorems)) names.add(theorem);
+    for (const theorem of Rec.keys(entry.theorems)) names.add(theorem);
   }
   return names;
 };
@@ -589,7 +597,8 @@ const statementStage = (
     );
     const dir = yield* tempDir;
     const file = join(dir, "statements.json");
-    yield* writeFileAtomic(file, JSON.stringify(pair));
+    const pairJson = yield* encodeJson(pair);
+    yield* writeFileAtomic(file, pairJson);
     const gate = yield* cli(["gate", "immutability", file, "--json"]);
     const verdict = yield* Schema.decodeUnknownEffect(
       V.StatementImmutabilityVerdict
@@ -610,9 +619,10 @@ const updateStatements = Effect.gen(function* () {
   const baseline = yield* orFail(
     Statements.nextBaseline({ reports, trusted: yield* trustedBaseline })
   );
+  const baselineJson = yield* encodeBaseline(baseline);
   yield* writeFileAtomic(
     join(ROOT, Statements.STATEMENT_BASELINE_PATH),
-    `${JSON.stringify(baseline, null, 2)}\n`
+    `${baselineJson}\n`
   );
 });
 
@@ -634,12 +644,10 @@ const prepareLakeFiles = (root: string) =>
       const edits: ReadonlyArray<Lake.LakeEdit> = Lake.LAKE_VARIANTS[variant];
       for (const edit of edits) {
         const file = join(dir, edit.file);
-        yield* writeFileAtomic(
-          file,
-          yield* orFail(
-            Lake.applyLakeEdit({ ...edit, source: readFileSync(file, "utf8") })
-          )
+        const edited = yield* orFail(
+          Lake.applyLakeEdit({ ...edit, source: readFileSync(file, "utf8") })
         );
+        yield* writeFileAtomic(file, edited);
       }
     }
   });
@@ -711,7 +719,10 @@ const lakeStage = Effect.gen(function* () {
       const [base] = yield* Schema.decodeEffect(
         Schema.fromJsonString(Receipts)
       )(receipt.output);
-      yield* writeFileAtomic(files.receipt, JSON.stringify(base));
+      if (base === undefined)
+        return yield* fail(`Lake fixture base ${moduleName}: empty receipts`);
+      const baseJson = yield* encodeReceipt(base);
+      yield* writeFileAtomic(files.receipt, baseJson);
       yield* writeFileAtomic(files.statements, statements.output);
       return (variant: string) =>
         verify(variant, moduleName, [
@@ -825,9 +836,11 @@ const program = Effect.gen(function* () {
   if (Option.isNone(gitSha)) return yield* fail("git HEAD unavailable");
   const gitDirty =
     (git({ root: ROOT, args: ["status", "--porcelain"] }) ?? "") !== "";
+  const baseLockResult = yield* baseFile({ root: ROOT, file: LOCK_PATH });
+  const lockBase = yield* orFail(baseLockResult);
   const lock = yield* enforceLock({
     root: ROOT,
-    base: yield* orFail(yield* baseFile({ root: ROOT, file: LOCK_PATH })),
+    base: lockBase,
   });
   const lean = leanBinaryDigest();
   const secret = Seal.newReceiptKey();
@@ -892,7 +905,7 @@ const program = Effect.gen(function* () {
   const markdown = Arr.join(
     [
       "### Proofseam Self-Check",
-      `Commit: \`${gitSha.value.slice(0, 12)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
+      `Commit: \`${Str.slice(0, 12)(gitSha.value)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
       `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
       `Anti-theater receipts: ${Arr.join(
         Arr.map(

@@ -59,6 +59,13 @@ export const lockResult = <A>(result: Result.Result<A, string>) =>
       )
     : Effect.succeed(result.success);
 
+const encodeObserved = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(C.ObservedInvariant))
+);
+const encodeManifest = Schema.encodeEffect(
+  Schema.fromJsonString(C.ContractLockManifest, { space: 2 })
+);
+
 const load = (root: string) =>
   Effect.gen(function* () {
     const read = (file: string) =>
@@ -70,8 +77,9 @@ const load = (root: string) =>
             message: `cannot read ${file}`,
           }),
       });
+    const rawLock = yield* read(LOCK_PATH);
     const manifest = yield* lockResult(
-      C.decodeContractLockManifestJson(yield* read(LOCK_PATH))
+      C.decodeContractLockManifestJson(rawLock)
     );
     const raw = {
       workflow: yield* read(LOCK_SOURCES.workflow),
@@ -97,7 +105,8 @@ const enforceAgainst = (input: {
       observed: join(dir, "observed.json"),
       base: join(dir, "base.json"),
     };
-    yield* writeFileAtomic(files.observed, JSON.stringify(observed));
+    const observedJson = yield* encodeObserved(observed);
+    yield* writeFileAtomic(files.observed, observedJson);
     if (base !== undefined) yield* writeFileAtomic(files.base, base);
     const gate = yield* runCli([
       "gate",
@@ -178,8 +187,6 @@ export const writeLock = ({
     const next = yield* lockResult(
       relock({ ...(yield* load(root)), add, replace })
     );
-    yield* writeFileAtomic(
-      join(root, LOCK_PATH),
-      `${JSON.stringify(next, null, 2)}\n`
-    );
+    const nextJson = yield* encodeManifest(next);
+    yield* writeFileAtomic(join(root, LOCK_PATH), `${nextJson}\n`);
   });

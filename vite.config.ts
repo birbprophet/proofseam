@@ -215,5 +215,8 @@ export default defineConfig({
     "*.rs": "rustfmt",
   },
   fmt: fmt({ ignores }),
-  lint: lint({ ignores }),
+  lint: lint({
+    ignores,
+    scriptFiles: ["packages/ops/src/select-shards.ts"],
+  }),
 });

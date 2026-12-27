@@ -3,6 +3,7 @@ import * as posix from "node:path/posix";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
@@ -98,6 +99,10 @@ const chainOf = (node: AstNode): Chain => {
   return { root, path };
 };
 
+const encodeRefusalKey = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Unknown)
+);
+
 export const auditImports = ({
   sources,
   parseSource = parseProgram,
@@ -109,7 +114,7 @@ export const auditImports = ({
   const refusals = new Map<string, Finding>();
   const refuse = (finding: Finding): void => {
     const { entry: from, statement: at, file, offset, reason } = finding;
-    const key = JSON.stringify([from, at, file, offset, reason]);
+    const key = encodeRefusalKey([from, at, file, offset, reason]);
     if (!refusals.has(key)) refusals.set(key, finding);
   };
   for (const [file, source] of sources) {
