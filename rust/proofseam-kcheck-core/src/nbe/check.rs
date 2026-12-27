@@ -1,5 +1,9 @@
 mod inner_memo;
 
+use super::constant::{
+    FIT_SIZE, TelCache, TelCheckCtx, TelHost, TelOp, check_app_tail_entry, check_const_app_entry,
+    expect_val_entry,
+};
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
@@ -9,9 +13,7 @@ use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Scope, Shape, Val};
 use super::words::Word;
 use crate::expr::is_byte_hex;
-use crate::level::{LevelArena, LevelId};
-
-const FIT_SIZE: u32 = 9;
+use crate::level::{LevelArena, LevelId, NameId};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Typed {
@@ -134,85 +136,52 @@ impl Core<'_> {
 
     fn check_app(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
         let base = self.spine.len();
-        let mut head = term;
-        while let Node::App(f, x) = self.node(head) {
-            self.spine.push(x);
-            self.stride(self.spine.len().wrapping_sub(base))?;
-            head = f;
-        }
-        let node = self.node(head);
-        let (mut value, mut ty) = if let Some(known) = self.ready(node, head, scope) {
-            known
-        } else {
-            let found = self.check(head, scope, want)?;
-            (found.value, found.ty)
-        };
-        let args = self.args.len();
-        while self.spine.len() > base {
-            ty = self.as_pi(ty)?.ok_or(Fail::NotFunction(ty.0))?;
-            let vars = self.heap.vars_len();
-            let Cell::Pi { term, .. } = self.heap.cell(ty) else {
-                let arg = self.spine.pop().ok_or(Fail::Invalid)?;
-                let expected = self.domain(ty)?;
-                let arg = self.check_goal(arg, scope, expected, true)?;
-                ty = self.codomain(ty, arg)?;
-                if want {
-                    self.args.push(arg);
-                }
-                continue;
-            };
-            hit(Event::Telescope);
-            let mut frame = self.heap.frame(ty)?;
-            let mut body = term;
-            while self.spine.len() > base
-                && let Node::Pi(domain, inner) = self.node(body)
+        let result = (|| {
+            let mut head = term;
+            while let Node::App(f, x) = self.node(head) {
+                self.spine.push(x);
+                self.stride(self.spine.len().wrapping_sub(base))?;
+                head = f;
+            }
+            let node = self.node(head);
+            let args = self.args.len();
+            if let Node::Const { name, levels } = node
+                && self.spine.len() > base
+                && self.caches.enabled(0)
+                && let Some(out) = check_const_app_entry(
+                    self,
+                    &TelCheckCtx {
+                        head,
+                        name,
+                        levels,
+                        scope,
+                        want,
+                        base,
+                        args,
+                    },
+                )?
             {
-                hit(Event::TelescopeBinder);
-                let arg = self.spine.pop().ok_or(Fail::Invalid)?;
-                let used = want || self.heap.terms.get(inner).uses_bound();
-                let node = self.node(arg);
-                let found = if matches!(node, Node::Lam(..)) {
-                    let expected = self.eval(domain, frame.scope())?;
-                    self.check_goal(arg, scope, expected, used)?
-                } else if let Some((value, ty)) = self.ready(node, arg, scope) {
-                    self.expect(ty, domain, frame.scope())?;
-                    value
+                return if out.done {
+                    Ok(Typed {
+                        ty: out.ty,
+                        value: out.value,
+                    })
                 } else {
-                    let found = self.check(arg, scope, used)?;
-                    self.expect(found.ty, domain, frame.scope())?;
-                    found.value
+                    check_app_tail_entry(self, out.value, out.ty, scope, want, base, args)
+                        .map(|(ty, value)| Typed { ty, value })
                 };
-                if want {
-                    self.args.push(found);
-                }
-                self.heap.grow(&mut frame, found)?;
-                body = inner;
             }
-            let known = if want && self.spine.len() == base {
-                if let Some(own) = self.args.get_mut(args..) {
-                    own.reverse();
-                }
-                value = self.wrap(value, args)?;
-                self.caches.get(Side::Type, value)
+            let (value, ty) = if let Some(known) = self.ready(node, head, scope) {
+                known
             } else {
-                Val::NONE
+                let found = self.check(head, scope, want)?;
+                (found.value, found.ty)
             };
-            ty = match known.some() {
-                Some(known) => known,
-                None => self.eval(body, frame.scope())?,
-            };
-            self.heap.truncate_vars(vars);
-        }
-        if self.args.len() > args {
-            if let Some(own) = self.args.get_mut(args..) {
-                own.reverse();
-            }
-            value = self.wrap(value, args)?;
-        }
-        Ok(Typed {
-            ty,
-            value: if want { value } else { Val::NONE },
-        })
+            check_app_tail_entry(self, value, ty, scope, want, base, args)
+                .map(|(ty, value)| Typed { ty, value })
+        })();
+        self.spine.truncate(base);
+        result
     }
 
     #[inline]
@@ -237,33 +206,7 @@ impl Core<'_> {
     #[inline]
     fn expect(&mut self, actual: Val, wanted: TermId, scope: &Scope) -> Res<()> {
         hit(Event::Expect);
-        let info = self.heap.terms.get(wanted);
-        let same = if let Node::BVar(idx) = info.node {
-            self.heap.peek(scope, idx) == actual
-        } else if info.closed() {
-            self.eval(wanted, scope)? == actual
-        } else {
-            info.size() <= FIT_SIZE && self.fits(wanted, scope, actual)?
-        };
-        if same {
-            hit(Event::ExpectFits);
-            return Ok(());
-        }
-        self.reconcile(actual, wanted, scope)
-    }
-
-    #[inline(never)]
-    fn reconcile(&mut self, actual: Val, wanted: TermId, scope: &Scope) -> Res<()> {
-        let wanted = self.eval(wanted, scope)?;
-        hit(if actual == wanted {
-            Event::ExpectEvaluated
-        } else {
-            Event::ExpectCompared
-        });
-        if self.conv(actual, wanted)? {
-            return Ok(());
-        }
-        Err(Fail::Mismatch(actual.0).into())
+        expect_val_entry(self, actual, wanted, scope, FIT_SIZE)
     }
 
     pub(super) fn check_goal(
@@ -354,75 +297,68 @@ impl Core<'_> {
         self.check_goal(term, &scope, expected, false)?;
         Ok(())
     }
+}
 
-    #[inline]
-    fn is_prefix(&mut self, known: Val, actual: Val, past: usize) -> Res<bool> {
-        if past == 0 {
-            return Ok(known == actual);
-        }
-        let rest = self.arity(actual).saturating_sub(past);
-        if self.heap.head(known) != self.heap.head(actual) || self.arity(known) != rest {
-            return Ok(false);
-        }
-        self.walk(rest)?;
-        Ok(self.heap.args(actual).get(past..) == Some(self.heap.args(known)))
+impl<'a> TelHost<'a> for Core<'a> {
+    fn tel_parts(
+        &mut self,
+    ) -> (
+        &mut Heap<'a>,
+        &mut Vec<Val>,
+        &mut Vec<TermId>,
+        &mut TelCache,
+    ) {
+        (
+            &mut self.heap,
+            &mut self.args,
+            &mut self.spine,
+            &mut self.caches.telescopes,
+        )
     }
-
-    fn fits(&mut self, term: TermId, scope: &Scope, actual: Val) -> Res<bool> {
-        let (mut term, mut actual, mut past) = (term, actual, 0_usize);
-        loop {
-            let info = self.heap.terms.get(term);
-            let known = self.leaf_of(info, term, scope);
-            if known != Val::NONE {
-                return self.is_prefix(known, actual, past);
-            }
-            let node = info.node;
-            if let Some(&arg) = self.heap.args(actual).get(past) {
-                let Node::App(f, x) = node else {
-                    return Ok(false);
-                };
-                let known = self.leaf(x, scope);
-                let same = if known == Val::NONE {
-                    self.fits(x, scope, arg)?
-                } else {
-                    known == arg
-                };
-                if !same {
-                    return Ok(false);
-                }
-                (term, past) = (f, past.wrapping_add(1));
-                continue;
-            }
-            if past != 0 {
-                (actual, past) = (self.heap.head(actual), 0);
-            }
-            match (node, self.heap.cell(actual)) {
-                (Node::Lam(..), Cell::Lam { .. }) | (Node::Pi(..), Cell::Pi { .. }) => {
-                    return Ok(self.heap.covers(term, scope, actual));
-                }
-                (Node::Const { name, .. }, Cell::Const { name: other, .. }) if name != other => {
-                    return Ok(false);
-                }
-                (Node::Const { .. }, Cell::Const { .. })
-                | (Node::Sort(_), Cell::Sort(_))
-                | (Node::Nat(_), Cell::Nat(_))
-                | (Node::Str(_), Cell::Str(_))
-                | (Node::Bytes(_), Cell::Bytes(_)) => {
-                    return Ok(self.eval(term, scope)? == actual);
-                }
-                (
-                    Node::Proj { name, idx, value },
-                    Cell::Proj {
-                        name: other,
-                        idx: at,
-                        value: inner,
-                    },
-                ) if name == other && idx == at => {
-                    term = value;
-                    actual = inner;
-                }
-                _ => return Ok(false),
-            }
+    fn tel_heap(&self) -> &Heap<'a> {
+        &self.heap
+    }
+    fn tel_cache(&self) -> &TelCache {
+        &self.caches.telescopes
+    }
+    fn tel_lookup(&self, name: NameId) -> Option<(TermId, usize)> {
+        let place = self.library.place(name)?;
+        let c = self
+            .library
+            .constants
+            .get(place)
+            .filter(|_| place < self.visible)?;
+        Some((c.ty, c.arity))
+    }
+    fn tel_enabled(&self, bit: u32) -> bool {
+        self.caches.enabled(bit)
+    }
+    fn tel_fixed_get(&self, term: TermId) -> Val {
+        self.fixed.get(term)
+    }
+    fn tel_fixed_set(&mut self, term: TermId, val: Val) {
+        self.fixed.set(term, val);
+    }
+    fn tel_type_get(&self, val: Val) -> Val {
+        self.caches.get(Side::Type, val)
+    }
+    fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)> {
+        self.ready(node, term, scope)
+    }
+    fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)> {
+        match op {
+            TelOp::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
+            TelOp::ListAt(ls, r) => self.list_at(ls, r).map(|l| (Val(l), Val::NONE)),
+            TelOp::ConstRoot(n, l) => self.const_root(n, l).map(|r| (Val(r), Val::NONE)),
+            TelOp::Check(t, s, u) => self.check(t, s, u).map(|f| (f.value, f.ty)),
+            TelOp::CheckGoal(t, s, e, u) => self.check_goal(t, s, e, u).map(|v| (v, Val::NONE)),
+            TelOp::Conv(a, b) => self.conv(a, b).map(|r| (Val(u32::from(r)), Val::NONE)),
+            TelOp::Wrap(h, b) => self.wrap(h, b).map(|v| (v, Val::NONE)),
+            TelOp::ApplyType(t, b) => self.apply_type(t, b).map(|v| (v, Val::NONE)),
+            TelOp::AsPi(t) => self.as_pi(t).map(|v| (v.unwrap_or(Val::NONE), Val::NONE)),
+            TelOp::Domain(t) => self.domain(t).map(|v| (v, Val::NONE)),
+            TelOp::Codomain(t, a) => self.codomain(t, a).map(|v| (v, Val::NONE)),
+            TelOp::Walk(n) => self.walk(n).map(|()| (Val::NONE, Val::NONE)),
         }
     }
 }

@@ -139,7 +139,10 @@ fn probe_batch(
             }
         }
     }
-    let normalized = last.map(|_| ()).map_err(|c| c.fail(core.fault));
+    let normalized = last.map(|_| ()).map_err(|c| match c.fail(core.fault) {
+        Fail::Mismatch(_) => Fail::Mismatch(0),
+        other => other,
+    });
     (normalized, literal_verified(core, word), first_steps)
 }
 
