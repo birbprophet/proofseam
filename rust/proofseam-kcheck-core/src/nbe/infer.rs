@@ -97,10 +97,19 @@ impl Core<'_> {
     }
 
     pub(super) fn infer_pi(&mut self, at: Val) -> Res<Val> {
-        let mut at = at;
-        let mut domains = Vec::new();
+        let (mut at, mut domains) = (at, Vec::new());
         while matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
-            let Cell::Pi { term, .. } = self.heap.cell(at) else {
+            let target = match self.heap.cell(at) {
+                Cell::Pi { term, .. } => Some((at, term, true)),
+                Cell::PiOf(lam) if self.caches.get(Side::Body, lam) == Val::NONE => {
+                    match self.heap.cell(lam) {
+                        Cell::Lam { term, .. } => Some((lam, term, false)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let Some((target, term, is_pi)) = target else {
                 let domain = self.domain(at)?;
                 domains.push(self.sort_of(domain)?);
                 let local = self.open_with(&[at], domain)?;
@@ -109,31 +118,25 @@ impl Core<'_> {
             };
             let vars = self.heap.vars_len();
             let result = (|| {
-                let mut frame = self.heap.frame(at)?;
-                let mut body = term;
-                let outer_level = self.heap.level(at);
-                let mut pushed = Vec::new();
-                while let Node::Pi(ty, inner) = self.node(body) {
+                let (mut frame, mut body) = (self.heap.frame(target)?, term);
+                let outer = self.heap.level(target);
+                let (mut max_level, mut first) = (outer, true);
+                while let Node::Pi(ty, inner) | Node::Lam(ty, inner) = self.node(body) {
+                    if is_pi != matches!(self.node(body), Node::Pi(..)) {
+                        break;
+                    }
                     let domain = self.eval(ty, frame.scope())?;
                     domains.push(self.sort_of(domain)?);
                     let info = self.heap.terms.get(body);
                     let range = self.heap.terms.range(body, info);
-                    let base = if pushed.is_empty() {
-                        outer_level
+                    let base = if first {
+                        outer
                     } else if range > DEEP {
-                        let need = index(range);
-                        let tail = pushed.len().saturating_sub(need);
-                        let mut level = self.heap.terms.level(body);
-                        if need > pushed.len() {
-                            level = level.max(outer_level);
-                        }
-                        for &lvl in pushed.get(tail..).unwrap_or_default() {
-                            level = level.max(lvl);
-                        }
-                        level
+                        max_level.max(self.heap.terms.level(body))
                     } else {
                         self.heap.reach(body, frame.scope())?
                     };
+                    first = false;
                     let fresh = base.max(self.heap.level(domain));
                     let next_level = fresh.checked_add(1).ok_or(Fail::Nodes)?;
                     let local = if self.heap.terms.get(inner).uses_bound() {
@@ -141,17 +144,25 @@ impl Core<'_> {
                     } else {
                         Val::NONE
                     };
-                    pushed.push(next_level);
+                    max_level = max_level.max(next_level);
                     self.heap.grow(&mut frame, local)?;
                     body = inner;
-                    if matches!(self.node(body), Node::Pi(..)) {
+                    let more = matches!(
+                        (is_pi, self.node(body)),
+                        (true, Node::Pi(..)) | (false, Node::Lam(..))
+                    );
+                    if more {
                         self.tick()?;
+                        if !is_pi {
+                            self.tick()?;
+                        }
                     }
                 }
                 self.eval(body, frame.scope())
             })();
             self.heap.truncate_vars(vars);
-            at = result?;
+            let next = result?;
+            at = if is_pi { next } else { self.infer(next)? };
         }
         let mut level = self.sort_of(at)?;
         for &domain in domains.iter().rev() {
