@@ -1,10 +1,10 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-const ANON_DEF: &str = include_str!("anonymous_names/def.ndjson");
-const ANON_BOOL: &str = include_str!("anonymous_names/bool.ndjson");
-const ANON_NAT_BLE: &str = include_str!("anonymous_names/nat-ble.ndjson");
-const ANON_QUOT_LIFT: &str = include_str!("anonymous_names/quot-lift.ndjson");
+const ANON_DEF: &str = include_str!("../vectors/anonymous-name-def.ndjson");
+const ANON_BOOL: &str = include_str!("../vectors/anonymous-name-bool.ndjson");
+const ANON_NAT_BLE: &str = include_str!("../vectors/anonymous-name-nat-ble.ndjson");
+const ANON_QUOT_LIFT: &str = include_str!("../vectors/anonymous-name-quot-lift.ndjson");
 
 const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.2.0"},"format":{"version":"3.2.0"},"lean":{"version":"4.38.0-rc1","githash":"4b0b4e960f459d46bcc702df65fcda065cba602f"}}}"#;
 
