@@ -75,12 +75,16 @@ interface LoopTarget {
   readonly label: string | null;
   readonly continues: Array<State>;
   readonly outer: LoopTarget | null;
+  breaks: boolean;
+  continued: boolean;
 }
 interface Env {
   readonly scope: Scope;
   readonly frame: Frame;
   readonly loop?: LoopTarget | undefined;
   readonly label?: string | undefined;
+  readonly inFinally?: boolean | undefined;
+  readonly inSwitch?: boolean | undefined;
 }
 type Args = ReadonlyArray<Val> | null;
 
@@ -442,7 +446,7 @@ const evaluateProgram = (
         : undef;
     const erased = base.tag === "opaque" ? base.was : undefined;
     let inherited: Val | undefined;
-    if (key === "length" && cell.grown === true) inherited = undefined;
+    if (key === "length" && (cell.grown ?? 0) > 0) inherited = undefined;
     else if (erased === undefined || cell.former.has(key))
       inherited = cell.former.get(key);
     else inherited = read(st, values.restored(erased), key);
@@ -564,7 +568,7 @@ const evaluateProgram = (
     const former = values.isLost(length)
       ? stored(values.restored(length))
       : undefined;
-    if (isArray) cell.grown = false;
+    if (isArray) cell.grown = 0;
     if (size === undefined) dropFields(cell, isIndex);
     else
       for (const k of cell.fields.keys())
@@ -816,7 +820,7 @@ const evaluateProgram = (
         } else fields.set(k, mergeFields(v, w));
         if (!x.fields.has(k) || !y.fields.has(k)) unsure.add(k);
       }
-      const grown = x.grown === true || y.grown === true;
+      const grown = Math.max(x.grown ?? 0, y.grown ?? 0);
       const patched = x.patched === true || y.patched === true;
       return {
         fields,
@@ -1522,11 +1526,11 @@ const evaluateProgram = (
     const cell = st.heap.get(v);
     if (cell === undefined || !hopeful || cell.former.size === 0) return cell;
     const fields = new Map([...cell.former, ...cell.fields]);
-    if (cell.grown === true && !cell.fields.has("length"))
-      fields.delete("length");
+    const isGrown = (cell.grown ?? 0) > 0;
+    if (isGrown && !cell.fields.has("length")) fields.delete("length");
     return {
       fields,
-      complete: (cell.complete || cell.wasComplete) && cell.grown !== true,
+      complete: (cell.complete || cell.wasComplete) && !isGrown,
       unsure: cell.unsure,
     };
   };
@@ -2352,23 +2356,35 @@ const evaluateProgram = (
       (held === undefined || (held.tag === "opaque" && held.was === undefined))
     );
   };
-  const isLengthGrowingCall = (
+  const arrayLengthDelta = (
+    current: number,
     key: string,
     items: ReadonlyArray<Item>
-  ): boolean => {
-    if (key === "push" || key === "unshift")
-      return A.some(items, (item) => !item.open);
+  ): number => {
+    if (key === "push" || key === "unshift") {
+      const added = A.filter(items, (item) => !item.open).length;
+      return current + added;
+    }
+    if (key === "pop" || key === "shift") return Math.max(0, current - 1);
     if (key === "splice") {
       const [start, count, ...rest] = items;
-      return (
-        start !== undefined &&
-        count !== undefined &&
-        !start.open &&
-        !count.open &&
-        A.some(rest, (item) => !item.open)
-      );
+      if (start === undefined || start.open) return 0;
+      const added =
+        count !== undefined && !count.open
+          ? A.filter(rest, (item) => !item.open).length
+          : 0;
+      if (count === undefined || count.open) return 0;
+      const raw = count.value;
+      if (raw.tag === "lit" && typeof raw.value === "number") {
+        if (raw.value === Number.POSITIVE_INFINITY) return added;
+        const deleted = Number.isFinite(raw.value)
+          ? Math.max(0, Math.trunc(raw.value))
+          : 0;
+        return Math.max(added, current - deleted + added);
+      }
+      return added;
     }
-    return false;
+    return current;
   };
   const callOpaque = (
     st: State,
@@ -2460,11 +2476,21 @@ const evaluateProgram = (
         )
           return arrayOf(st, []);
       }
-      if (safe && isLengthGrowingCall(key, items)) {
-        cellOf(st, base).grown = true;
-        anyGrown = true;
-      } else if (key === "pop" || key === "shift" || key === "splice")
-        cellOf(st, base).grown = false;
+      if (
+        key === "push" ||
+        key === "unshift" ||
+        key === "pop" ||
+        key === "shift" ||
+        key === "splice"
+      ) {
+        const cell = cellOf(st, base);
+        if (safe) {
+          const next = arrayLengthDelta(cell.grown ?? 0, key, items);
+          cell.grown = next;
+          if (next > 0) anyGrown = true;
+        } else if (key === "pop" || key === "shift" || key === "splice")
+          cell.grown = 0;
+      }
     }
     return callOpaque(st, target, base, vals);
   };
@@ -2852,33 +2878,39 @@ const evaluateProgram = (
     if (!anyGrown) return out;
     for (const st of backEdges)
       st.heap.each((v, cell) => {
-        if (cell.grown === true && entry.heap.get(v) !== undefined) out.add(v);
+        if ((cell.grown ?? 0) > 0 && entry.heap.get(v) !== undefined)
+          out.add(v);
       });
     return out;
   };
   const applyGrown = (st: State, grown: ReadonlySet<Val>): void => {
-    for (const v of grown)
-      if (st.heap.get(v) !== undefined) cellOf(st, v).grown = true;
+    for (const v of grown) {
+      if (st.heap.get(v) === undefined) continue;
+      const cell = cellOf(st, v);
+      if ((cell.grown ?? 0) === 0) cell.grown = 1;
+    }
   };
   const isDead = (s: State): boolean => s.dead;
-  const reachesBackEdge = (
+  const loopExitKind = (
     s: State,
     bodyEnv: Env,
     update: unknown,
     test: unknown,
     isDoWhile: boolean,
     isQuiet: boolean
-  ): boolean => {
-    if (isDead(s)) return false;
+  ): "none" | "repeat" | "exit" => {
+    if (isDead(s)) return "none";
     const run = (expr: unknown) =>
       isQuiet
         ? quietly(() => evaluate(s, bodyEnv, expr))
         : evaluate(s, bodyEnv, expr);
     if (X.isNode(update)) run(update);
-    if (isDead(s)) return false;
-    if (isDoWhile && X.isNode(test) && values.truth(run(test)) === false)
-      return false;
-    return true;
+    if (isDead(s)) return "none";
+    if (isDoWhile && X.isNode(test)) {
+      const truth = values.truth(run(test));
+      if (truth === false) return "exit";
+    }
+    return "repeat";
   };
   const coversGrown = (
     all: ReadonlySet<Val>,
@@ -2887,10 +2919,17 @@ const evaluateProgram = (
     for (const v of some) if (!all.has(v)) return false;
     return true;
   };
-  const speculate = (st: State, run: (s: State) => ReadonlyArray<State>) => {
+  const speculate = (
+    st: State,
+    run: (s: State) => {
+      readonly backEdges: ReadonlyArray<State>;
+      readonly fellThrough: boolean;
+      readonly breaks: boolean;
+    }
+  ) => {
     const draft = cloneState(st);
-    const [backEdges, mine] = scoped(() => quietly(() => run(draft)));
-    return [mine, collectGrown(backEdges, st)] as const;
+    const [result, mine] = scoped(() => quietly(() => run(draft)));
+    return [mine, collectGrown(result.backEdges, st)] as const;
   };
   const execLoop = (st: State, outer: Env, n: AstNode): void => {
     const env: Env = { scope: makeScope(outer.scope, n), frame: outer.frame };
@@ -2926,17 +2965,22 @@ const evaluateProgram = (
         return;
       }
     }
-    const once = (s: State): ReadonlyArray<State> => {
+    const once = (s: State) => {
       const continues: Array<State> = [];
+      const target: LoopTarget = {
+        label: outer.label ?? null,
+        continues,
+        outer: outer.loop ?? null,
+        breaks: false,
+        continued: false,
+      };
       const bodyEnv: Env = {
         scope: env.scope,
         frame: env.frame,
         label: undefined,
-        loop: {
-          label: outer.label ?? null,
-          continues,
-          outer: outer.loop ?? null,
-        },
+        inFinally: false,
+        inSwitch: false,
+        loop: target,
       };
       if (isEach && X.typeOf(left) === "VariableDeclaration") {
         for (const name of X.declaredNames([left])) declare(env.scope, name);
@@ -2948,25 +2992,38 @@ const evaluateProgram = (
       exec(s, bodyEnv, body);
       const backEdges: Array<State> = [];
       const isDoWhile = type === "DoWhileStatement";
-      if (reachesBackEdge(s, bodyEnv, update, test, isDoWhile, false))
-        backEdges.push(s);
-      for (const c of continues)
-        if (reachesBackEdge(c, bodyEnv, update, test, isDoWhile, true))
-          backEdges.push(c);
-      return backEdges;
+      const mainExit = loopExitKind(s, bodyEnv, update, test, isDoWhile, false);
+      let fellThrough = mainExit !== "none";
+      if (mainExit === "repeat") backEdges.push(s);
+      for (const c of continues) {
+        const contExit = loopExitKind(
+          c,
+          bodyEnv,
+          update,
+          test,
+          isDoWhile,
+          true
+        );
+        if (contExit !== "none") fellThrough = true;
+        if (contExit === "repeat") backEdges.push(c);
+      }
+      if (continues.length === 0 && target.continued) fellThrough = true;
+      return { backEdges, fellThrough, breaks: target.breaks };
     };
     const guess = cloneState(st);
     havoc(guess, n, NOTHING);
     const exits = env.frame.exits.length;
     let [mine, grown] = speculate(guess, once);
+    let lastExit = { fellThrough: true, breaks: false };
     for (let round = 0; ; round += 1) {
       env.frame.exits.length = exits;
       havoc(st, n, mine);
       if (round === MAX_ROUNDS) exposeEverything(st);
       applyGrown(st, grown);
       const undo = checkpoint();
-      const [backEdges, next] = scoped(() => once(cloneState(st)));
-      const nextGrown = collectGrown(backEdges, st);
+      const [result, next] = scoped(() => once(cloneState(st)));
+      lastExit = result;
+      const nextGrown = collectGrown(result.backEdges, st);
       if (coversGrown(grown, nextGrown)) {
         if (round === MAX_ROUNDS || covers(st, mine, next)) break;
       } else if (round === MAX_ROUNDS) break;
@@ -2983,6 +3040,12 @@ const evaluateProgram = (
           values.truth(quietly(() => evaluate(cloneState(st), env, test))) ===
             true);
     st.dead = endless && X.isNode(body) && !X.breaksOut(body);
+    if (
+      (type === "DoWhileStatement" || endless) &&
+      !lastExit.breaks &&
+      (endless || !lastExit.fellThrough)
+    )
+      st.dead = true;
   };
   const execIf = (st: State, env: Env, n: AstNode): void => {
     const { alternate, consequent, test } = n;
@@ -3018,7 +3081,7 @@ const evaluateProgram = (
     let env: Env = X.leaves(finalizer)
       ? { ...outer, frame: { ...frame, predicate: false } }
       : outer;
-    if (X.isNode(finalizer)) env = { ...env, loop: undefined };
+    if (X.isNode(finalizer)) env = { ...env, inFinally: true };
     const before = cloneState(st);
     const start = frame.exits.length;
     const savedLive = live;
@@ -3047,7 +3110,11 @@ const evaluateProgram = (
   };
   const execSwitch = (st: State, env: Env, n: AstNode): void => {
     evaluate(st, env, n["discriminant"]);
-    const inner: Env = { ...env, scope: makeScope(env.scope, n) };
+    const inner: Env = {
+      ...env,
+      scope: makeScope(env.scope, n),
+      inSwitch: true,
+    };
     runSwitch({
       st,
       node: n,
@@ -3125,18 +3192,27 @@ const evaluateProgram = (
         live += 1;
         st.dead = true;
         return;
-      case "BreakStatement":
+      case "BreakStatement": {
+        const name = X.isNode(n["label"]) ? X.textOf(n["label"], "name") : null;
+        let target = env.loop ?? null;
+        if (name !== null) {
+          while (target !== null && target.label !== name)
+            target = target.outer;
+          if (target !== null) target.breaks = true;
+        } else if (target !== null && env.inSwitch !== true)
+          target.breaks = true;
         st.dead = true;
         return;
+      }
       case "ContinueStatement": {
-        if (anyGrown) {
-          const name = X.isNode(n["label"])
-            ? X.textOf(n["label"], "name")
-            : null;
-          let target = env.loop ?? null;
-          while (target !== null && name !== null && target.label !== name)
-            target = target.outer;
-          if (target !== null) target.continues.push(cloneState(st));
+        const name = X.isNode(n["label"]) ? X.textOf(n["label"], "name") : null;
+        let target = env.loop ?? null;
+        while (target !== null && name !== null && target.label !== name)
+          target = target.outer;
+        if (target !== null) {
+          target.continued = true;
+          if (anyGrown && env.inFinally !== true)
+            target.continues.push(cloneState(st));
         }
         st.dead = true;
         return;

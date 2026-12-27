@@ -6334,6 +6334,174 @@ checkTape({
 });`,
     [UNRESOLVED],
   ],
+  [
+    "loop-roaming-push-nested-do-while-break-outer-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    outer: for (const op of cmds) {
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+      ext(h1());
+      jobs.push(op);
+      do {
+        break outer;
+      } while (false);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-nested-do-while-return-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+      ext(h1());
+      jobs.push(op);
+      do {
+        return;
+      } while (false);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-nested-do-while-throw-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+      ext(h1());
+      jobs.push(op);
+      do {
+        throw 1;
+      } while (false);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-push-pop-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+        jobs.push(op);
+        jobs.pop();
+      } else if (jobs.length > 0) {
+        expect(jobs[0]).toBe(op);
+      }
+    }
+  },
+});`,
+    [],
+  ],
+  [
+    "loop-roaming-push-push-shift-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+        jobs.push(op);
+        jobs.shift();
+      } else if (jobs.length > 0) {
+        expect(jobs[0]).toBe(op);
+      }
+    }
+  },
+});`,
+    [],
+  ],
+  [
+    "loop-roaming-push-push-splice-delete-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+        jobs.push(op);
+        jobs.splice(0, 1);
+      } else if (jobs.length > 0) {
+        expect(jobs[0]).toBe(op);
+      }
+    }
+  },
+});`,
+    [],
+  ],
 ];
 
 const toCode = (kind: W.ObligationFindingKind): string => {
@@ -6366,7 +6534,7 @@ it.effect(
   30_000
 );
 
-const BACK_EDGE_CASES = HELPER_CASES.slice(-10);
+const BACK_EDGE_CASES = HELPER_CASES.slice(-16);
 
 it.effect(
   "enforces loop back-edge and balanced mutation soundness identically under shared and eager state copies",

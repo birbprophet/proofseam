@@ -244,7 +244,7 @@ export interface Cell {
   escaped: boolean;
   former: ReadonlyMap<string, Val>;
   wasComplete: boolean;
-  grown?: boolean;
+  grown?: number;
   patched?: boolean;
   roams: boolean;
   hides: boolean;
