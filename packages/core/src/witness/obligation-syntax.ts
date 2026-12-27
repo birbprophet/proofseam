@@ -118,6 +118,11 @@ const TYPE_KEYS = new Set([
   "typeArguments",
   "implements",
   "loc",
+  "start",
+  "end",
+  "extra",
+  "raw",
+  "range",
 ]);
 
 export const isNode = (v: unknown): v is AstNode =>
@@ -162,11 +167,14 @@ export const childrenOf = (n: AstNode): ReadonlyArray<AstNode> => {
   const known = CHILDREN.get(n);
   if (known !== undefined) return known;
   const children: Array<AstNode> = [];
-  for (const key of Rec.keys(n)) {
-    if (TYPE_KEYS.has(key)) continue;
+  for (const key in n) {
+    if (TYPE_KEYS.has(key) || !Rec.has(n, key)) continue;
     const v = n[key];
     if (A.isArray(v)) {
-      for (const child of v) if (isNode(child)) children.push(child);
+      for (let i = 0; i < v.length; i += 1) {
+        const child = v[i];
+        if (isNode(child)) children.push(child);
+      }
     } else if (isNode(v)) children.push(v);
   }
   CHILDREN.set(n, children);
@@ -393,6 +401,127 @@ export const statesTape = (program: AstNode): boolean =>
   mentions({ program, names: new Set(["gen"]) }) &&
   mentions({ program, names: new Set(["prop"]) });
 
+const FC_MEMBERS = new Set([
+  "property",
+  "asyncProperty",
+  "assert",
+  "check",
+  "pre",
+]);
+const DIRECT_TRIGGERS = new Set([
+  "Verify",
+  "exploreModel",
+  "checkTape",
+  "checkTapeProof",
+  "FastCheck",
+  "fast-check",
+]);
+const TAPE_KEYS = new Set(["gen", "prop"]);
+export const hasObligationTrigger = (program: AstNode): boolean => {
+  const s = {
+    direct: false,
+    fc: false,
+    fcMember: false,
+    fcComputed: false,
+    genSlot: false,
+    propSlot: false,
+  };
+  const done = () =>
+    s.direct ||
+    (s.fc && (s.fcMember || s.fcComputed)) ||
+    (s.genSlot && s.propSlot);
+  const noteName = (name: string) => {
+    if (DIRECT_TRIGGERS.has(name)) s.direct = true;
+    else if (name === "fc") s.fc = true;
+    if (FC_MEMBERS.has(name)) s.fcMember = true;
+  };
+  const visit = (node: unknown, skipIdent: boolean): void => {
+    if (done()) return;
+    if (A.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) visit(node[i], false);
+      return;
+    }
+    if (!isNode(node)) return;
+    const t = node["type"];
+    if (t === "Identifier") {
+      const name = node["name"];
+      if (typeof name === "string") {
+        noteName(name);
+        if (!skipIdent) {
+          if (name === "gen") s.genSlot = true;
+          else if (name === "prop") s.propSlot = true;
+        }
+      }
+      return;
+    }
+    if (t === "Literal") {
+      const val = node["value"];
+      if (typeof val === "string") {
+        noteName(val);
+        if (val === "gen") s.genSlot = true;
+        else if (val === "prop") s.propSlot = true;
+      }
+      return;
+    }
+    if (t === "TemplateElement") {
+      const val = node["value"];
+      if (isNode(val) && typeof val["cooked"] === "string") {
+        const cooked = val["cooked"];
+        noteName(cooked);
+        if (cooked === "gen") s.genSlot = true;
+        else if (cooked === "prop") s.propSlot = true;
+      }
+      return;
+    }
+    if (t === "Property") {
+      const key = staticKey(node);
+      if (key !== null) {
+        noteName(key);
+        if (key === "gen") s.genSlot = true;
+        else if (key === "prop") s.propSlot = true;
+      }
+      if (node["computed"] === true) {
+        s.fcComputed = true;
+        visit(node["key"], false);
+      }
+      visit(node["value"], false);
+      return;
+    }
+    if (t === "MemberExpression") {
+      visit(node["object"], false);
+      if (node["computed"] === true) {
+        s.fcComputed = true;
+        visit(node["property"], false);
+      } else visit(node["property"], true);
+      return;
+    }
+    if (t === "AssignmentExpression") {
+      const left = unwrap(node["left"]);
+      if (
+        isNode(left) &&
+        left["type"] === "MemberExpression" &&
+        left["computed"] !== true
+      ) {
+        const key = staticKey(left);
+        if (key !== null && TAPE_KEYS.has(key)) {
+          if (key === "gen") s.genSlot = true;
+          else s.propSlot = true;
+        }
+        visit(left["object"], false);
+        visit(node["right"], false);
+        return;
+      }
+    }
+    for (const key in node) {
+      if (TYPE_KEYS.has(key) || !Rec.has(node, key)) continue;
+      visit(node[key], false);
+      if (done()) return;
+    }
+  };
+  visit(program, false);
+  return done();
+};
+
 export const patternNames = (pattern: unknown): ReadonlyArray<string> => {
   const p = unwrap(pattern);
   if (!isNode(p)) return [];
@@ -454,8 +583,11 @@ const collectMutations = (program: AstNode): MutationIndex => {
   const supply = (pattern: unknown, value: unknown, pos: number) => {
     const detached =
       typeOf(unwrap(pattern)) === "Identifier" && isDetached(value);
-    for (const name of patternNames(pattern))
-      sources.set(name, [...(sources.get(name) ?? []), { pos, detached }]);
+    for (const name of patternNames(pattern)) {
+      const list = sources.get(name);
+      if (list === undefined) sources.set(name, [{ pos, detached }]);
+      else list.push({ pos, detached });
+    }
   };
   const fnLoops = new Map<AstNode, ReadonlyArray<AstNode>>();
   const fnParents = new Map<AstNode, AstNode | null>();

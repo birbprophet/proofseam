@@ -71,6 +71,8 @@ const literalString = (v: unknown): string | null => {
   if (!isRec(v) || v["type"] !== "Literal") return null;
   return typeof v["value"] === "string" ? v["value"] : null;
 };
+const isMetaKey = (k: string): boolean =>
+  k === "loc" || k === "start" || k === "end" || k === "extra" || k === "raw";
 const walkAst = (
   node: unknown,
   visit: (v: Record<string, unknown>) => void
@@ -81,8 +83,8 @@ const walkAst = (
   }
   if (!isRec(node)) return;
   visit(node);
-  for (const k of Rec.keys(node)) {
-    if (k !== "loc") walkAst(node[k], visit);
+  for (const k in node) {
+    if (!isMetaKey(k) && Rec.has(node, k)) walkAst(node[k], visit);
   }
 };
 
@@ -129,7 +131,7 @@ const buildModule = (
       });
     }
   }
-  if (hasImport) {
+  if (hasImport && Str.includes("(")(source)) {
     walkAst(body, (node) => {
       const type = strProp(node, "type");
       if (type === "ImportExpression") {
@@ -170,16 +172,21 @@ const optionsFor = (filename: string): ParserOptions => {
   return built;
 };
 
-export const parseJsSync = (input: {
-  readonly filename: string;
-  readonly source: string;
-}): JsParseResult => {
+const parseJsInternal = (
+  input: {
+    readonly filename: string;
+    readonly source: string;
+  },
+  withModule: boolean
+): JsParseResult => {
   try {
     const parsed = parse(input.source, optionsFor(input.filename));
     const program: JsProgram = { type: "Program", body: parsed.program.body };
     return {
       errors: A.map(parsed.errors, (e) => ({ message: e.message })),
-      module: buildModule(program.body, input.source),
+      module: withModule
+        ? buildModule(program.body, input.source)
+        : EMPTY_MODULE,
       program,
     };
   } catch (e) {
@@ -191,16 +198,37 @@ export const parseJsSync = (input: {
   }
 };
 
+export const parseJsSync = (input: {
+  readonly filename: string;
+  readonly source: string;
+}): JsParseResult => parseJsInternal(input, true);
+
+const parseSourceWith = (
+  input: {
+    readonly filename: string;
+    readonly source: string;
+  },
+  withModule: boolean
+): JsParseResult => {
+  const parsed = parseJsInternal(input, withModule);
+  if (parsed.errors.length === 0 || !/\.js$/iu.test(input.filename))
+    return parsed;
+  const asJsx = parseJsInternal(
+    { ...input, filename: `${input.filename}x` },
+    withModule
+  );
+  return asJsx.errors.length === 0 ? asJsx : parsed;
+};
+
 export const parseSourceSync = (input: {
   readonly filename: string;
   readonly source: string;
-}): JsParseResult => {
-  const parsed = parseJsSync(input);
-  if (parsed.errors.length === 0 || !/\.js$/iu.test(input.filename))
-    return parsed;
-  const asJsx = parseJsSync({ ...input, filename: `${input.filename}x` });
-  return asJsx.errors.length === 0 ? asJsx : parsed;
-};
+}): JsParseResult => parseSourceWith(input, true);
+
+export const parseSourceProgramSync = (input: {
+  readonly filename: string;
+  readonly source: string;
+}): JsParseResult => parseSourceWith(input, false);
 
 const builtinRows = new Map([
   ["eval", "typescript.code"],
