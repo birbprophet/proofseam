@@ -2,6 +2,7 @@ mod level_dag;
 mod shared;
 
 use super::fail::{Fail, Res};
+use super::recall::Recall;
 use super::state::{Core, Side};
 use super::table::{pair, split};
 use super::tally::{Event, hit};
@@ -96,8 +97,7 @@ impl Core<'_> {
 
     #[inline]
     fn go(&mut self, t: TermId, s: &Scope, op: shared::Op, inline: bool) -> Res<Val> {
-        let on = self.caches.enabled(7);
-        shared::dispatch(self, t, s, op, on, inline)
+        shared::dispatch(self, t, s, op, inline)
     }
 
     #[inline]
@@ -314,21 +314,16 @@ impl Core<'_> {
 }
 
 impl<'a> shared::Host<'a> for Core<'a> {
-    fn heap(&mut self) -> &mut Heap<'a> {
-        &mut self.heap
+    fn parts(&mut self) -> (&mut Heap<'a>, &mut Recall, bool, bool) {
+        let (on, pend) = (self.caches.enabled(7), self.caches.pending.is_some());
+        (&mut self.heap, &mut self.caches.recall, on, pend)
     }
     fn req(&mut self, req: shared::Req<'_>) -> Res<Val> {
-        use shared::Req;
         match req {
-            Req::Recalled(k) => Ok(self.caches.recalled(k).value),
-            Req::Recall(k, v) => {
-                self.caches.recall(k, v, Val::NONE);
-                Ok(Val::NONE)
-            }
-            Req::Eval(t, s) => self.eval(t, s),
-            Req::EvalApp(f, x, s) => self.eval_app(f, x, s),
-            Req::Enter => self.enter().map(|()| Val::NONE),
-            Req::Leave => {
+            shared::Req::Eval(t, s) => self.eval(t, s),
+            shared::Req::EvalApp(f, x, s) => self.eval_app(f, x, s),
+            shared::Req::Enter => self.enter().map(|()| Val::NONE),
+            shared::Req::Leave => {
                 self.leave();
                 Ok(Val::NONE)
             }

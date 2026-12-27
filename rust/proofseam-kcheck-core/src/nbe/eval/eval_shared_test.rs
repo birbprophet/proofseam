@@ -826,7 +826,7 @@ fn build_checker_fixture(is_proj: bool) -> Made<CheckerFixture> {
     })
 }
 
-fn run_checker_round(is_proj: bool, switches: Switches) -> Made<[ErrKind; 2]> {
+fn fresh_checker(is_proj: bool, switches: Switches) -> Made<(CheckerFixture, Checker)> {
     let mut fx = build_checker_fixture(is_proj)?;
     let policy = AxiomPolicy::custom(vec![
         String::from("Elem"),
@@ -863,13 +863,18 @@ fn run_checker_round(is_proj: bool, switches: Switches) -> Made<[ErrKind; 2]> {
             },
         )
         .map_err(|e| format!("{e:?}"))?;
-    let ok_res = checker.admit_entry(
-        &mut fx.tables,
+    Ok((fx, checker))
+}
+
+fn run_checker_round(is_proj: bool, switches: Switches) -> Made<[ErrKind; 2]> {
+    let (mut ok_fx, mut ok_checker) = fresh_checker(is_proj, switches)?;
+    let ok_res = ok_checker.admit_entry(
+        &mut ok_fx.tables,
         &Entry {
-            name: fx.ok_name,
+            name: ok_fx.ok_name,
             params: &[],
-            ty: fx.ok_ty,
-            value: fx.ok_val,
+            ty: ok_fx.ok_ty,
+            value: ok_fx.ok_val,
             hints: Some(ReducibilityHint::Regular(0)),
         },
     );
@@ -877,38 +882,195 @@ fn run_checker_round(is_proj: bool, switches: Switches) -> Made<[ErrKind; 2]> {
         ok_res.is_ok(),
         "is_proj={is_proj} switches={switches:?} err={ok_res:?}"
     );
-    let bad_conv_res = checker.admit_entry(
-        &mut fx.tables,
+
+    let (mut pos_fx, mut pos_checker) = fresh_checker(is_proj, switches)?;
+    let pos_res = pos_checker.admit_entry(
+        &mut pos_fx.tables,
         &Entry {
-            name: fx.bad_conv_name,
+            name: pos_fx.bad_ty_name,
             params: &[],
-            ty: fx.bad_conv_ty,
-            value: fx.ok_val,
-            hints: Some(ReducibilityHint::Regular(0)),
-        },
-    );
-    let bad_ty_res = checker.admit_entry(
-        &mut fx.tables,
-        &Entry {
-            name: fx.bad_ty_name,
-            params: &[],
-            ty: fx.bad_ty,
-            value: fx.lhs_lam,
+            ty: pos_fx.lhs_ty,
+            value: pos_fx.lhs_lam,
             hints: Some(ReducibilityHint::Regular(0)),
         },
     );
     assert!(
-        bad_conv_res.is_err(),
-        "is_proj={is_proj} switches={switches:?}"
+        pos_res.is_ok(),
+        "is_proj={is_proj} switches={switches:?} err={pos_res:?}"
+    );
+
+    let (mut conv_fx, mut conv_checker) = fresh_checker(is_proj, switches)?;
+    let bad_conv_res = conv_checker.admit_entry(
+        &mut conv_fx.tables,
+        &Entry {
+            name: conv_fx.bad_conv_name,
+            params: &[],
+            ty: conv_fx.bad_conv_ty,
+            value: conv_fx.ok_val,
+            hints: Some(ReducibilityHint::Regular(0)),
+        },
     );
     assert!(
-        bad_ty_res.is_err(),
-        "is_proj={is_proj} switches={switches:?}"
+        matches!(
+            bad_conv_res,
+            Err(crate::error::KernelError::TypeMismatch { .. })
+        ),
+        "is_proj={is_proj} switches={switches:?} got={bad_conv_res:?}"
     );
+
+    let (mut ty_fx, mut ty_checker) = fresh_checker(is_proj, switches)?;
+    let bad_ty_res = ty_checker.admit_entry(
+        &mut ty_fx.tables,
+        &Entry {
+            name: ty_fx.bad_ty_name,
+            params: &[],
+            ty: ty_fx.bad_ty,
+            value: ty_fx.lhs_lam,
+            hints: Some(ReducibilityHint::Regular(0)),
+        },
+    );
+    assert!(
+        matches!(
+            bad_ty_res,
+            Err(crate::error::KernelError::TypeMismatch { .. })
+        ),
+        "is_proj={is_proj} switches={switches:?} got={bad_ty_res:?}"
+    );
+
     Ok([
         bad_conv_res.as_ref().err().map(core::mem::discriminant),
         bad_ty_res.as_ref().err().map(core::mem::discriminant),
     ])
+}
+
+fn check_recall_soft_isolation() {
+    use super::super::recall::{Found, Key, Recall, WIDE};
+
+    for used in [2_usize, 4, 8, WIDE] {
+        let mut recall = Recall::new();
+        let (mut w1, mut w2) = ([0_u32; WIDE], [0_u32; WIDE]);
+        (w1[0], w2[0]) = (109, 162);
+        if let Some(s) = w1.get_mut(2) {
+            *s = 3;
+        }
+        if let Some(s) = w2.get_mut(2) {
+            *s = 3;
+        }
+        let hash = 13_432_u32;
+        let k_app = Key {
+            words: w1,
+            hash,
+            used,
+            cell: Val::NONE,
+        };
+        let k_soft = Key {
+            words: w2,
+            hash,
+            used,
+            cell: Val::NONE,
+        };
+        let app_found = Found {
+            value: Val(111),
+            ty: Val(222),
+        };
+        recall.store(&k_app, app_found, false);
+        recall.store_soft(&k_soft, Val(333), true);
+        let got_app = recall.find(&k_app);
+        assert_eq!((got_app.value, got_app.ty), (Val(111), Val(222)));
+        assert_eq!(recall.find_soft(&k_app), Val(111));
+        assert_eq!(recall.find_soft(&k_soft), Val(333));
+        recall.forget_noted();
+        assert_eq!(recall.find_soft(&k_soft), Val::NONE);
+        assert_eq!(recall.find(&k_app).value, Val(111));
+        recall.store_soft(&k_soft, Val(444), false);
+        assert_eq!(recall.find_soft(&k_soft), Val(444));
+        recall.clear();
+        assert_eq!(recall.held(), 0);
+        assert_eq!(recall.find_soft(&k_app), Val::NONE);
+        assert_eq!(recall.find_soft(&k_soft), Val::NONE);
+    }
+}
+
+fn find_colliding_let(
+    tables: &mut Tables,
+    library: &Library,
+    f: ExportId,
+    bv0: ExportId,
+    prop: ExportId,
+    app_base: ExportId,
+    app_term: TermId,
+) -> Made<TermId> {
+    use super::super::recall::Key;
+
+    let prop_term = term_of(tables, prop)?;
+    let mut ka = Key::EMPTY;
+    {
+        let mut core = make_core(tables, library, LIMITS, Switches::ALL);
+        let ty = core
+            .eval(prop_term, &Scope::empty())
+            .map_err(|e| format!("{e:?}"))?;
+        let scope = bind_locals(&mut core, 1, ty).map_err(|e| format!("{e:?}"))?;
+        core.heap
+            .key(app_term, &scope, &mut ka)
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    for _ in 0..2048_usize {
+        let _ = push_node(tables, ExportNode::App(f, bv0))?;
+        let candidate = push_node(tables, ExportNode::Let(prop, app_base, bv0))?;
+        let _ = push_node(tables, ExportNode::App(f, candidate))?;
+        let _ = push_node(tables, ExportNode::App(f, candidate))?;
+        let cand_term = term_of(tables, candidate)?;
+        let mut core = make_core(tables, library, LIMITS, Switches::ALL);
+        let ty = core
+            .eval(prop_term, &Scope::empty())
+            .map_err(|e| format!("{e:?}"))?;
+        let scope = bind_locals(&mut core, 1, ty).map_err(|e| format!("{e:?}"))?;
+        let mut kl = Key::EMPTY;
+        core.heap
+            .key(cand_term, &scope, &mut kl)
+            .map_err(|e| format!("{e:?}"))?;
+        if (ka.hash & 1023) == (kl.hash & 1023) {
+            return Ok(cand_term);
+        }
+    }
+    Err(String::from("failed to find colliding App/Let slot"))
+}
+
+#[test]
+fn isolated_soft_recall_never_evicts_colliding_app_entry() -> Made<()> {
+    check_recall_soft_isolation();
+    let (mut tables, library, comb, _, prop) = setup_base(LIMITS)?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
+    let bv0 = push_node(&mut tables, ExportNode::BVar(0))?;
+    let mut app_base = bv0;
+    for _ in 0..6 {
+        let a = push_node(&mut tables, ExportNode::App(f, app_base))?;
+        app_base = push_node(&mut tables, ExportNode::App(a, bv0))?;
+    }
+    let _ = push_node(&mut tables, ExportNode::App(f, app_base))?;
+    let _ = push_node(&mut tables, ExportNode::App(f, app_base))?;
+    let app_term = term_of(&tables, app_base)?;
+    let let_term = find_colliding_let(&mut tables, &library, f, bv0, prop, app_base, app_term)?;
+
+    let prop_term = term_of(&tables, prop)?;
+    let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
+    let ty = core
+        .eval(prop_term, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+    let scope = bind_locals(&mut core, 1, ty).map_err(|e| format!("{e:?}"))?;
+    let a1 = core.eval(app_term, &scope).map_err(|e| format!("{e:?}"))?;
+    let s_after_a1 = core.steps;
+    let _ = core.eval(let_term, &scope).map_err(|e| format!("{e:?}"))?;
+    let s_before_a2 = core.steps;
+    let a2 = core.eval(app_term, &scope).map_err(|e| format!("{e:?}"))?;
+    let a2_cost = core.steps.saturating_sub(s_before_a2);
+    assert_eq!(a1, a2);
+    assert_eq!(
+        a2_cost, 1,
+        "colliding Let evicted App from TinyTable: a1_steps={s_after_a1} a2_cost={a2_cost}"
+    );
+    Ok(())
 }
 
 #[test]
