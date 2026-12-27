@@ -544,6 +544,7 @@ fn open_family<'a>(core: &mut Core<'_>, block: &'a Block, first: &TypeDecl) -> R
 struct Subst<'a> {
     bound: &'a [TermId],
     root: u32,
+    root_place: Option<u32>,
     persist: bool,
 }
 
@@ -553,6 +554,14 @@ fn open_declared_type(core: &mut Core<'_>, name: NameId, levels: u32) -> Res<(Te
     Ok((ty, root))
 }
 
+const fn root_place(persist: bool, root: u32) -> Option<u32> {
+    if persist && root != 0 {
+        root.checked_add(1)
+    } else {
+        None
+    }
+}
+
 fn instantiate_in_frame(
     core: &mut Core<'_>,
     term: TermId,
@@ -560,13 +569,23 @@ fn instantiate_in_frame(
     root: u32,
 ) -> Res<TermId> {
     let info = *core.heap.terms.get(term);
-    if core.heap.terms.range(term, &info) == 0 && (root == 0 || info.params() == 0) {
+    let closed = info.closed();
+    if closed && (root == 0 || info.params() == 0) {
         return core.imported(term);
+    }
+    let persist = core.caches.enabled(7);
+    let root_place = root_place(persist, root);
+    if closed
+        && let Some(place) = root_place
+        && let Some(known) = core.import_cache.find(term, place)
+    {
+        return Ok(known);
     }
     let subst = Subst {
         bound,
         root,
-        persist: core.caches.enabled(7),
+        root_place,
+        persist,
     };
     core.quote_map.begin();
     instantiate_at(core, term, subst, 0)
@@ -579,7 +598,9 @@ fn reuse_or_make(core: &mut Core<'_>, term: TermId, node: Node, unchanged: bool)
 fn instantiate_at(core: &mut Core<'_>, term: TermId, subst: Subst<'_>, depth: u32) -> Res<TermId> {
     let info = *core.heap.terms.get(term);
     let keep = !term.is_base();
-    if core.heap.terms.range(term, &info) <= depth && (subst.root == 0 || info.params() == 0) {
+    let closed = info.closed();
+    let closed_here = closed || core.heap.terms.range(term, &info) <= depth;
+    if closed_here && (subst.root == 0 || info.params() == 0) {
         if keep {
             return Ok(term);
         }
@@ -587,8 +608,15 @@ fn instantiate_at(core: &mut Core<'_>, term: TermId, subst: Subst<'_>, depth: u3
             return core.import_at(term, true);
         }
     }
+    if closed
+        && let Some(place) = subst.root_place
+        && let Some(known) = core.import_cache.find(term, place)
+    {
+        return Ok(known);
+    }
     let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
-    if let Some(known) = core.quote_map.find(term, next) {
+    let place = if closed_here { 0 } else { next };
+    if let Some(known) = core.quote_map.find(term, place) {
         return Ok(known);
     }
     core.tick()?;
@@ -596,7 +624,10 @@ fn instantiate_at(core: &mut Core<'_>, term: TermId, subst: Subst<'_>, depth: u3
     let result = instantiate_node(core, term, info.node, subst, depth, next);
     core.leave();
     let result = result?;
-    core.quote_map.note(term, next, result);
+    if closed && let Some(place) = subst.root_place {
+        core.import_cache.note(term, place, result);
+    }
+    core.quote_map.note(term, place, result);
     Ok(result)
 }
 
@@ -2056,6 +2087,8 @@ impl Call {
     }
 }
 
+#[cfg(test)]
+mod closed_dag_test;
 #[cfg(test)]
 mod family_discover_test;
 #[cfg(test)]
