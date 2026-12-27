@@ -3,10 +3,11 @@ use alloc::vec::Vec;
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
 use super::state::{Core, Mode, Side};
-use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::Node;
-use super::value::{Cell, Val};
+use super::value::{
+    Cell, EtaEnv, Heap, Scope, Val, failed_key, pair_key as key, run_eta, run_partial_eta,
+};
 use super::words::Word;
 use crate::level::NameId;
 use crate::nat::Nat;
@@ -36,22 +37,6 @@ const NAMELESS: NameId = NameId(u32::MAX);
 enum Step {
     Decided(bool),
     Stuck(Val, Val),
-}
-
-fn key(a: Val, b: Val) -> u64 {
-    if a <= b {
-        pair(a.0, b.0)
-    } else {
-        pair(b.0, a.0)
-    }
-}
-
-fn failed_key(a: Val, b: Val) -> u64 {
-    if a <= b {
-        pair(b.0, a.0)
-    } else {
-        pair(a.0, b.0)
-    }
 }
 
 impl Core<'_> {
@@ -84,7 +69,7 @@ impl Core<'_> {
         }
         match (self.heap.cell(a), self.heap.cell(b)) {
             (Cell::Sort(left), Cell::Sort(right)) => self.levels_equal(left, right).map(Some),
-            (Cell::Nat(left), Cell::Nat(right)) => self.nats_equal(left, right).map(Some),
+            (Cell::Nat(left), Cell::Nat(right)) => self.heap.nats_equal(left, right).map(Some),
             (Cell::Str(left), Cell::Str(right)) | (Cell::Bytes(left), Cell::Bytes(right)) => {
                 Ok(Some(left == right))
             }
@@ -94,13 +79,6 @@ impl Core<'_> {
             | (Cell::Lam { .. }, Cell::Lam { .. }) => self.binders(a, b).map(Some),
             _ => Ok(None),
         }
-    }
-
-    fn nats_equal(&self, left: u32, right: u32) -> Res<bool> {
-        let terms = &self.heap.terms;
-        let first = terms.nat_value(left).ok_or(Fail::Invalid)?;
-        let second = terms.nat_value(right).ok_or(Fail::Invalid)?;
-        Ok(left == right || first == second)
     }
 
     fn binders(&mut self, a: Val, b: Val) -> Res<bool> {
@@ -695,24 +673,7 @@ impl Core<'_> {
     }
 
     fn eta(&mut self, a: Val, b: Val) -> Res<bool> {
-        if !matches!(self.heap.cell(a), Cell::Lam { .. })
-            || matches!(self.heap.cell(b), Cell::Lam { .. })
-        {
-            return Ok(false);
-        }
-        let domain = self.domain(a)?;
-        let other = self.infer(b)?;
-        let Some(other) = self.as_pi(other)? else {
-            return Ok(false);
-        };
-        let expected = self.domain(other)?;
-        if !self.conv(domain, expected)? {
-            return Ok(false);
-        }
-        let local = self.open_with(&[a, b], domain)?;
-        let left = self.codomain(a, local)?;
-        let right = self.applied(b, local)?;
-        self.conv(left, right)
+        run_eta(self, a, b)
     }
 
     fn struct_eta(&mut self, a: Val, b: Val) -> Res<bool> {
@@ -769,22 +730,7 @@ impl Core<'_> {
             }
             _ => return Ok(false),
         };
-        if self.arity(a) >= wanted {
-            return Ok(false);
-        }
-        let ty = self.infer(a)?;
-        let other = self.infer(b)?;
-        if !self.conv(ty, other)? {
-            return Ok(false);
-        }
-        let Some(ty) = self.as_pi(ty)? else {
-            return Ok(false);
-        };
-        let domain = self.domain(ty)?;
-        let local = self.open_with(&[a, b], domain)?;
-        let left = self.applied(a, local)?;
-        let right = self.applied(b, local)?;
-        self.conv(left, right)
+        run_partial_eta(self, a, b, wanted)
     }
 
     fn unit_eta(&mut self, a: Val, b: Val) -> Res<bool> {
@@ -848,3 +794,42 @@ impl Core<'_> {
         Ok(true)
     }
 }
+
+impl<'a> EtaEnv<'a> for Core<'a> {
+    fn heap(&self) -> &Heap<'a> {
+        &self.heap
+    }
+    fn heap_mut(&mut self) -> &mut Heap<'a> {
+        &mut self.heap
+    }
+    fn tick(&mut self) -> Res<()> {
+        Self::tick(self)
+    }
+    fn pay(&mut self, count: usize) -> Res<()> {
+        Self::pay(self, count)
+    }
+    fn infer(&mut self, at: Val) -> Res<Val> {
+        Self::infer(self, at)
+    }
+    fn as_pi(&mut self, at: Val) -> Res<Option<Val>> {
+        Self::as_pi(self, at)
+    }
+    fn eval(&mut self, term: super::term::TermId, scope: &Scope) -> Res<Val> {
+        Self::eval(self, term, scope)
+    }
+    fn domain(&mut self, at: Val) -> Res<Val> {
+        Self::domain(self, at)
+    }
+    fn codomain(&mut self, at: Val, value: Val) -> Res<Val> {
+        Self::codomain(self, at, value)
+    }
+    fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
+        Self::conv(self, a, b)
+    }
+    fn applied(&mut self, target: Val, arg: Val) -> Res<Val> {
+        Self::applied(self, target, arg)
+    }
+}
+
+#[cfg(test)]
+mod conv_eta_test;
