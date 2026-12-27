@@ -57,10 +57,10 @@ export const readUnlinkedFile = (
     : R.fail(`Parent is missing or not a real directory: ${filePath}`);
 };
 
-const readConfinedBytes = (
+const readConfinedBuffer = (
   cwd: string,
   relPath: string
-): R.Result<string, string> => {
+): R.Result<Buffer, string> => {
   const verifiedCwd = Sh.verifyUnlinkedPath({
     targetPath: cwd,
     kind: "directory",
@@ -89,14 +89,16 @@ const readConfinedBytes = (
     if (i < parts.length - 1 && !st.isDirectory())
       return R.fail(`Workflow parent is not a directory: ${relPath}`);
   }
-  return R.flatMap(
-    R.try({
-      try: () => fs.readFileSync(abs),
-      catch: () => `Unable to read workflow file: ${relPath}`,
-    }),
-    (bytes) => Sh.decodeStrictUtf8({ bytes, label: relPath })
-  );
+  return R.try({
+    try: () => fs.readFileSync(abs),
+    catch: () => `Unable to read workflow file: ${relPath}`,
+  });
 };
+
+const readConfinedBytes = (cwd: string, file: string) =>
+  R.flatMap(readConfinedBuffer(cwd, file), (bytes) =>
+    Sh.decodeStrictUtf8({ bytes, label: file })
+  );
 
 export const readConfinedFile = ({
   cwd,
@@ -137,15 +139,17 @@ const listActionFiles = (cwd: string, dir: string): ReadonlyArray<string> => {
   return found;
 };
 
-const actionText = (text: string): string =>
-  Str.startsWith("\0")(text)
-    ? `\0base64:${Buffer.from(text).toString("base64")}`
-    : text;
+const readActionAsset = (cwd: string, file: string) =>
+  R.map(readConfinedBuffer(cwd, file), (bytes) => {
+    const text = Sh.decodeStrictUtf8({ bytes, label: file });
+    return R.isSuccess(text) && !Str.startsWith("\0")(text.success)
+      ? text.success
+      : `\0base64:${bytes.toString("base64")}`;
+  });
 
 const namesOf = (cwd: string, use: C.LocalUse): ReadonlyArray<string> => {
   if (use.kind === "workflow") return [use.path];
   if (use.path !== ".") return listActionFiles(cwd, use.path);
-  const names: Array<string> = [];
   for (const name of ["action.yml", "action.yaml"]) {
     const inspected = Sh.inspectUnlinkedPath({
       targetPath: path.join(cwd, name),
@@ -153,9 +157,9 @@ const namesOf = (cwd: string, use: C.LocalUse): ReadonlyArray<string> => {
       label: name,
     });
     if (R.isFailure(inspected)) return [];
-    if (inspected.success !== undefined) names.push(name);
+    if (inspected.success !== undefined) return [name];
   }
-  return names;
+  return [];
 };
 
 export const loadLocalFiles = ({
@@ -179,15 +183,24 @@ export const loadLocalFiles = ({
         const { kind, path: at } = use;
         if (tried.has(`${kind}:${at}`)) continue;
         tried.add(`${kind}:${at}`);
-        const names = namesOf(cwd, use);
-        const loaded = Arr.map(
-          names,
-          (name) => [name, readConfinedBytes(cwd, name)] as const
-        );
+        const names = new Set(namesOf(cwd, use));
+        const loaded = Arr.map([...names], (name) => {
+          const base = path.posix.basename(name);
+          const manifest =
+            kind === "workflow" ||
+            base === "Dockerfile" ||
+            base === "action.yml" ||
+            (base === "action.yaml" &&
+              !names.has(
+                path.posix.join(path.posix.dirname(name), "action.yml")
+              ));
+          const read = manifest ? readConfinedBytes : readActionAsset;
+          return [name, read(cwd, name)] as const;
+        });
         if (Arr.some(loaded, ([, r]) => R.isFailure(r))) continue;
         for (const [name, content] of loaded)
           if (R.isSuccess(content)) {
-            files.set(name, actionText(content.success));
+            files.set(name, content.success);
             grew = true;
           }
       }

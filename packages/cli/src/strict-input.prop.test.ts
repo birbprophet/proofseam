@@ -206,7 +206,7 @@ it.live("root actions allow a fallback only for an absent definition", () =>
     const verdict = yield* exhaustive({
       axes: {
         primary: ["missing", "valid", "malformed", "linked", "directory"],
-        alternate: [true, false],
+        alternate: ["missing", "valid", "malformed", "linked"],
       } as const,
       prop: ({ primary, alternate }) =>
         withConsumer((cwd) =>
@@ -214,7 +214,14 @@ it.live("root actions allow a fallback only for an absent definition", () =>
             const file = path.join(cwd, "action.yml");
             const definition =
               'name: "@"\nruns: { using: composite, steps: [] }\n';
-            if (alternate) putFile(cwd)("action.yaml", definition);
+            if (alternate === "linked")
+              fs.symlinkSync("absent", path.join(cwd, "action.yaml"));
+            if (alternate === "valid" || alternate === "malformed")
+              write(
+                path.join(cwd, "action.yaml"),
+                definition,
+                alternate === "malformed"
+              );
             if (primary === "linked") fs.symlinkSync("action.yaml", file);
             if (primary === "directory") fs.mkdirSync(file);
             if (primary === "malformed" || primary === "valid")
@@ -225,7 +232,9 @@ it.live("root actions allow a fallback only for an absent definition", () =>
             });
             const walk = walkLocalActions({ doc, files });
             const accepted =
-              primary === "valid" || (primary === "missing" && alternate);
+              primary === "valid" ||
+              (primary === "missing" && alternate === "valid");
+            if (primary === "valid") assert.isUndefined(files["action.yaml"]);
             assert.strictEqual(walk.actions.length, accepted ? 1 : 0);
             assert.strictEqual(walk.missing.length, accepted ? 0 : 1);
           })
@@ -233,4 +242,88 @@ it.live("root actions allow a fallback only for an absent definition", () =>
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
   })
+);
+
+it.live(
+  "directory actions pin byte-faithful assets and strictly decode selected manifests",
+  () =>
+    Effect.gen(function* () {
+      const doc = { jobs: { test: { steps: [{ uses: "./setup" }] } } };
+      const definition = "name: setup\nruns: { using: composite, steps: [] }\n";
+      const verdict = yield* exhaustive({
+        axes: {
+          manifest: ["action.yml", "action.yaml", "Dockerfile"],
+          malformed: [false, true],
+          last: [0xfe, 0xff],
+        } as const,
+        prop: ({ manifest, malformed, last }) =>
+          withConsumer((cwd) =>
+            Effect.sync(() => {
+              const png = Buffer.from([
+                0x89,
+                0x50,
+                0x4e,
+                0x47,
+                13,
+                10,
+                26,
+                10,
+                last,
+              ]);
+              const primary =
+                manifest === "action.yaml" ? "action.yaml" : "action.yml";
+              const put = putFile(cwd);
+              put(`setup/${primary}`, definition);
+              put("setup/Dockerfile", "FROM scratch\n");
+              if (manifest === "Dockerfile")
+                fs.writeFileSync(
+                  path.join(cwd, "setup/action.yaml"),
+                  Buffer.from([0xff])
+                );
+              put("setup/notes", "\0base64:literal");
+              const icon = path.join(cwd, "setup/icon.png");
+              fs.writeFileSync(icon, png);
+              if (malformed)
+                fs.appendFileSync(
+                  path.join(cwd, "setup", manifest),
+                  Buffer.from([0xff])
+                );
+              const files = loadLocalFiles({
+                cwd,
+                workflows: [JSON.stringify(doc)],
+              });
+              const walk = walkLocalActions({ doc, files });
+              if (malformed) {
+                assert.strictEqual(walk.missing.length, 1);
+                assert.isEmpty(walk.actions);
+                return;
+              }
+              const expected = {
+                [`setup/${primary}`]: definition,
+                "setup/Dockerfile": "FROM scratch\n",
+                ...(manifest === "Dockerfile"
+                  ? { "setup/action.yaml": "\0base64:/w==" }
+                  : {}),
+                "setup/notes": "\0base64:AGJhc2U2NDpsaXRlcmFs",
+                "setup/icon.png": `\0base64:${png.toString("base64")}`,
+              };
+              assert.strictEqual(walk.actions.length, 1);
+              assert.deepStrictEqual(files, expected);
+              assert.deepStrictEqual(
+                walk.actions,
+                walkLocalActions({ doc, files: expected }).actions
+              );
+              fs.appendFileSync(icon, Buffer.from([0xff]));
+              const changed = loadLocalFiles({
+                cwd,
+                workflows: [JSON.stringify(doc)],
+              });
+              const changedWalk = walkLocalActions({ doc, files: changed });
+              assert.strictEqual(changedWalk.actions.length, 1);
+              assert.notDeepEqual(walk.actions, changedWalk.actions);
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
 );
