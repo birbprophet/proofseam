@@ -14,7 +14,7 @@ use super::fail::{Code, Fail};
 use super::state::{Core, Mode, STRIDE_BITS, Switches};
 use super::table::index;
 use super::term::Node;
-use super::value::{Cell, Scope, Val};
+use super::value::{Cell, FLAT_APP_LIMIT, Scope, Val};
 use super::words::{WORDS, Word};
 use super::{Checker, Entry, Tables, Verified};
 use crate::check::KernelError;
@@ -2063,7 +2063,7 @@ fn work_on_an_application_costs_a_step_for_each_argument() -> Made<()> {
                     .applied(at, o)
                     .is_ok_and(|v| c.arity(v) == count.saturating_add(1));
                 assert!(
-                    ok && if count < 16 {
+                    ok && if count <= FLAT_APP_LIMIT {
                         c.steps >= least
                     } else {
                         c.steps == 0 && c.heap.size().saturating_sub(before) <= 1
@@ -2340,14 +2340,14 @@ fn no_path_walks_arguments_it_has_not_paid_for() -> Made<()> {
                 let least = u64::try_from(count.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
                 for walk in WALKS {
                     let free = walked(core, walk, count, None);
-                    if matches!(walk, Walk::Extend) && count >= 16 {
+                    if matches!(walk, Walk::Extend) && count > FLAT_APP_LIMIT {
                         assert!(
                             free.is_ok_and(|f| f.found.is_ok() && f.steps == 0 && f.built <= 1)
                         );
                         continue;
                     }
                     let whole = free.map_or(0, |f| f.steps);
-                    let floor = if matches!(walk, Walk::Fit) && count >= 16 {
+                    let floor = if matches!(walk, Walk::Fit) && count >= FLAT_APP_LIMIT {
                         1
                     } else {
                         least

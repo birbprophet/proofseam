@@ -38,7 +38,7 @@ const KIND_LAM0: u32 = 8;
 const KIND_PI0: u32 = 9;
 const KIND_THUNK0: u32 = 10;
 const KIND_APP_STEP: u32 = 11;
-const FLAT_APP_LIMIT: usize = 16;
+pub(super) const FLAT_APP_LIMIT: usize = 64;
 
 static EPOCHS: AtomicU64 = AtomicU64::new(1);
 
@@ -2900,13 +2900,15 @@ mod tests {
         };
         for step in 0..2_000_u32 {
             let func = heads.get(next(heads.len())).copied().ok_or(Fail::Invalid)?;
-            let arity = match next(10) {
+            let arity = match next(12) {
                 0 => 0,
                 1..=3 => 1,
                 4..=6 => 2,
                 7 => 3,
                 8 => 5,
-                _ => 17,
+                9 => 17,
+                10 => 64,
+                _ => 73,
             };
             let mut args = Vec::with_capacity(arity);
             for _ in 0..arity {

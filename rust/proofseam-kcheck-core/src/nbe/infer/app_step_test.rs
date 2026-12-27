@@ -6,11 +6,9 @@ use super::super::fail::{Code, Fail};
 use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
 use super::super::state::{Core, Mode, Side, Switches};
 use super::super::term::Node;
-use super::super::value::{Cell, Scope, Val};
+use super::super::value::{Cell, FLAT_APP_LIMIT, Scope, Val};
 use crate::level::NameId;
 use crate::limits::Limits;
-
-const FLAT_LIMIT: usize = 16;
 
 const fn without(bit: u32) -> Switches {
     Switches(Switches::ALL.0 & !(1_u32.wrapping_shl(bit)))
@@ -116,7 +114,7 @@ fn canonical_app_and_app_step_agree_in_conv_quote_and_infer() -> Made<()> {
                     levels: 0,
                 })?;
                 let mut rng = Random::new(0x5a7e_c0de_1234_9abc);
-                for &arity in &[1_usize, 2, 7, 15, 16, 17, 18, 25, 48] {
+                for &arity in &[1_usize, 2, 7, 16, 17, 25, 63, 64, 65, 66, 96] {
                     let fn_ty_term = build_pi_chain(core, a_ty_term, a_ty_term, arity)?;
                     let fn_ty = core.eval(fn_ty_term, &Scope::empty())?;
                     let head = core.heap.local(0, fn_ty)?;
@@ -134,7 +132,7 @@ fn canonical_app_and_app_step_agree_in_conv_quote_and_infer() -> Made<()> {
                     assert_eq!(direct, incremental);
                     assert_eq!(core.heap.head(direct), head);
                     assert_eq!(core.heap.app_arity(direct), arity);
-                    if arity <= FLAT_LIMIT {
+                    if arity <= FLAT_APP_LIMIT {
                         assert!(matches!(core.heap.cell(direct), Cell::App { .. }));
                         assert_eq!(core.heap.args(direct), args.as_slice());
                     } else {
@@ -147,7 +145,7 @@ fn canonical_app_and_app_step_agree_in_conv_quote_and_infer() -> Made<()> {
                         assert_eq!(core.heap.app_arg(direct, past), Some(expected));
                     }
                     assert_eq!(core.heap.app_arg(direct, arity), None);
-                    for keep in [0_usize, 1, 8, 15, 16, 17, arity] {
+                    for keep in [0_usize, 1, 8, 16, 63, 64, 65, arity] {
                         if keep > arity {
                             continue;
                         }
@@ -209,7 +207,7 @@ fn curried_let_chain_scales_linearly_and_caches_prev_type() -> Made<()> {
                     let typed = core.check(let_chain, &Scope::empty(), true)?;
                     assert_eq!(typed.ty, a_ty);
                     assert_eq!(core.heap.app_arity(typed.value), count);
-                    if count > FLAT_LIMIT {
+                    if count > FLAT_APP_LIMIT {
                         assert!(matches!(core.heap.cell(typed.value), Cell::AppStep { .. }));
                     }
                     let inferred = core.infer(typed.value)?;
@@ -244,7 +242,7 @@ fn curried_let_chain_scales_linearly_and_caches_prev_type() -> Made<()> {
 #[test]
 fn infer_step_reuses_intermediate_type_cache_without_full_replay() -> Made<()> {
     let text = "(axiom A () Type) (axiom a () A)";
-    let count = 80_usize;
+    let count = 128_usize;
     let run = |with_cache: bool, seed_mid: bool| -> Made<(u64, Val)> {
         let switches = if with_cache {
             Switches::ALL
@@ -275,11 +273,12 @@ fn infer_step_reuses_intermediate_type_cache_without_full_replay() -> Made<()> {
                     let mut mid = head;
                     for i in 0..count {
                         cur = core.heap.app(cur, a_val)?;
-                        if i == 59 {
+                        if i == 95 {
                             mid = cur;
                         }
                     }
                     if seed_mid {
+                        assert!(matches!(core.heap.cell(mid), Cell::AppStep { .. }));
                         let mid_ty = core.infer(mid)?;
                         assert_eq!(core.caches.get(Side::Type, mid), mid_ty);
                     }
@@ -339,12 +338,12 @@ fn curried_app_step_negative_controls_reject_in_fresh_checkers() {
                         name: lookup_name(core, "pa2")?,
                         levels: 0,
                     })?;
-                    let count = 28_usize;
-                    let tail_pi = build_pi_chain(core, a_ty, a_ty, 8)?;
+                    let count = 80_usize;
+                    let tail_pi = build_pi_chain(core, a_ty, a_ty, 10)?;
                     let x_ref = core.make(Node::BVar(0))?;
                     let p_x = core.make(Node::App(p_const, x_ref))?;
                     let dep_pi = core.make(Node::Pi(p_x, tail_pi))?;
-                    let full_pi = build_pi_chain(core, a_ty, dep_pi, 19)?;
+                    let full_pi = build_pi_chain(core, a_ty, dep_pi, 69)?;
                     let full_pi_val = core.eval(full_pi, &Scope::empty())?;
                     let f_val = core.heap.local(0, full_pi_val)?;
                     let f_term = core.make(Node::FVar {
@@ -352,11 +351,11 @@ fn curried_app_step_negative_controls_reject_in_fresh_checkers() {
                         level: 0,
                     })?;
                     let mut args = alloc::vec![a_val; count];
-                    if let Some(slot) = args.get_mut(19) {
+                    if let Some(slot) = args.get_mut(69) {
                         *slot = if mode == 3 { pa2 } else { pa };
                     }
                     if mode == 1
-                        && let Some(slot) = args.get_mut(24)
+                        && let Some(slot) = args.get_mut(75)
                     {
                         *slot = b_val;
                     }
@@ -414,7 +413,7 @@ fn conv_spines_detects_single_arg_diff_across_app_and_app_step() -> Made<()> {
                         name: b_name,
                         levels: 0,
                     })?;
-                    let arity = 25_usize;
+                    let arity = 80_usize;
                     let fn_ty_term = build_pi_chain(core, a_ty_term, a_ty_term, arity)?;
                     let fn_ty = core.eval(fn_ty_term, &Scope::empty())?;
                     let head = core.heap.local(0, fn_ty)?;
@@ -436,6 +435,89 @@ fn conv_spines_detects_single_arg_diff_across_app_and_app_step() -> Made<()> {
     };
     assert!(run_cmp(None)?);
     assert!(!run_cmp(Some(3))?);
-    assert!(!run_cmp(Some(22))?);
+    assert!(!run_cmp(Some(70))?);
+    Ok(())
+}
+
+fn batched_wrapper_script(arity: usize, bad_last: bool) -> String {
+    let mut f_ty = String::from("A");
+    for _ in 0..arity {
+        f_ty = format!("(-> A {f_ty})");
+    }
+    let mut target = String::from("A");
+    for _ in 0..40 {
+        target = format!("(I {target})");
+    }
+    let mut call = String::from("f");
+    for idx in 0..arity {
+        let arg = if bad_last && idx == arity.saturating_sub(1) {
+            "b"
+        } else {
+            "a"
+        };
+        call = format!("({call} {arg})");
+    }
+    format!(
+        "(axiom A () Type) (axiom B () Type) (axiom a () A) (axiom b () B) \
+         (axiom f () {f_ty}) \
+         (def I () (-> Type Type) (\\ (X Type) (let y Type (-> X X) X))) \
+         (def t () {target} (let x A {call} x))"
+    )
+}
+
+#[test]
+fn batched_arities_preserve_flat_node_budget_under_normal_caches() -> Made<()> {
+    let run_limits = |text: &str, max_nodes: u32| -> Result<(), String> {
+        let script = Script::parse(text)?;
+        let mut session = Session::open(
+            &script,
+            Setup {
+                switches: Switches::ALL,
+                limits: Limits {
+                    max_steps: 4_000_000,
+                    max_depth: 400,
+                    max_nodes,
+                },
+                ..Setup::PLAIN
+            },
+        )
+        .map_err(|err| format!("open failed: {err:?}"))?;
+        session
+            .run(&script)
+            .map_err(|err| format!("run failed: {err:?}"))
+    };
+    let mut base_min = None;
+    for arity in [16_usize, 17, 18, 25] {
+        let ok_script = batched_wrapper_script(arity, false);
+        run_limits(&ok_script, 92)
+            .map_err(|err| format!("arity={arity} rejected at 92/400/4M: {err}"))?;
+        let mut lo = 1_u32;
+        let mut hi = 92_u32;
+        while lo < hi {
+            let mid = lo.saturating_add(hi.saturating_sub(lo) >> 1);
+            if run_limits(&ok_script, mid).is_ok() {
+                hi = mid;
+            } else {
+                lo = mid.saturating_add(1);
+            }
+        }
+        assert!(lo <= 87, "arity={arity} needed max_nodes={lo} > 87");
+        if let Some(expected) = base_min {
+            assert_eq!(lo, expected, "arity={arity} shifted min max_nodes");
+        } else {
+            base_min = Some(lo);
+        }
+        let bad_script = batched_wrapper_script(arity, true);
+        assert!(
+            run_limits(&bad_script, 92).is_err(),
+            "arity={arity} negative control unexpectedly passed"
+        );
+    }
+    let script_64 = batched_wrapper_script(64, false);
+    run_limits(&script_64, 256).map_err(|err| format!("arity=64 rejected at 256/400/4M: {err}"))?;
+    assert!(
+        run_limits(&batched_wrapper_script(64, true), 256).is_err(),
+        "arity=64 negative control unexpectedly passed"
+    );
     Ok(())
 }
