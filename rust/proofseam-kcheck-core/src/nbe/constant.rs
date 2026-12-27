@@ -1,10 +1,13 @@
+mod proj_cache;
+
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+pub(super) use self::proj_cache::{PROJ_CACHE_VALS, ProjAnchor, ProjCache, ProjEntry};
 use super::fail::{Fail, Res};
 use super::table::{hash1, index, pair};
 use super::term::{Node, TermId, Terms};
-use super::value::{Cell, Heap, Scope, Val};
+use super::value::{Cell, DEEP, Heap, Scope, Val};
 use crate::env::QuotKind;
 use crate::level::{LevelId, NameId};
 
@@ -930,98 +933,8 @@ impl TelCache {
     }
 }
 
-const PROJ_CACHE_SLOTS: usize = 32;
-const PROJ_CACHE_VALS: usize = 1 << 16;
 const SHARED_APP_SIZE: u32 = 8;
-
-#[derive(Clone, Debug)]
-pub(super) struct ProjEntry {
-    key: u64,
-    body: TermId,
-    root: u32,
-    next: u32,
-    strict_ok: u32,
-    strict_fail_dep: Option<u32>,
-    domains: Vec<Val>,
-    vars: Vec<Val>,
-}
-
-impl ProjEntry {
-    const fn vals_len(&self) -> usize {
-        self.domains.len().saturating_add(self.vars.len())
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub(super) struct ProjCache {
-    entries: Vec<ProjEntry>,
-    total_vals: usize,
-}
-
-impl ProjCache {
-    pub(super) const fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            total_vals: 0,
-        }
-    }
-
-    pub(super) fn take(&mut self, key: u64) -> Option<ProjEntry> {
-        let pos = self.entries.iter().position(|entry| entry.key == key)?;
-        let entry = self.entries.remove(pos);
-        self.total_vals = self.total_vals.saturating_sub(entry.vals_len());
-        Some(entry)
-    }
-
-    pub(super) fn put(&mut self, entry: ProjEntry) {
-        let cost = entry.vals_len();
-        if cost > PROJ_CACHE_VALS {
-            return;
-        }
-        if let Some(pos) = self.entries.iter().position(|old| old.key == entry.key) {
-            let keep = self.entries.get(pos).is_none_or(|old| {
-                (entry.next, entry.strict_ok, entry.strict_fail_dep.is_some())
-                    >= (old.next, old.strict_ok, old.strict_fail_dep.is_some())
-            });
-            if !keep {
-                return;
-            }
-            let old = self.entries.remove(pos);
-            self.total_vals = self.total_vals.saturating_sub(old.vals_len());
-        }
-        while self.entries.len() >= PROJ_CACHE_SLOTS
-            || self.total_vals.saturating_add(cost) > PROJ_CACHE_VALS
-        {
-            if self.entries.is_empty() {
-                return;
-            }
-            let old = self.entries.remove(0);
-            self.total_vals = self.total_vals.saturating_sub(old.vals_len());
-        }
-        self.total_vals = self.total_vals.saturating_add(cost);
-        self.entries.push(entry);
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-        self.total_vals = 0;
-    }
-
-    #[cfg(test)]
-    pub(super) const fn held(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub(super) const fn size(&self) -> usize {
-        self.total_vals
-            .saturating_mul(core::mem::size_of::<Val>())
-            .saturating_add(
-                self.entries
-                    .len()
-                    .saturating_mul(core::mem::size_of::<ProjEntry>()),
-            )
-    }
-}
+const ANCHOR_REBASE_GAP: usize = 64;
 
 pub(super) struct ProjIndMeta {
     pub(super) params: usize,
@@ -1109,20 +1022,74 @@ fn eval_closed<'a, H: ProjHost<'a>>(host: &mut H, term: TermId, root: u32) -> Re
     host.val_op(ValOp::Eval(term, &scope))
 }
 
+fn maybe_anchor(
+    heap: &Heap<'_>,
+    node: Node,
+    expected_range: u32,
+    val: Val,
+    len: usize,
+) -> Option<ProjAnchor> {
+    let ((Node::Pi(..), Cell::Pi { term, .. }) | (Node::Lam(..), Cell::Lam { term, .. })) =
+        (node, heap.cell(val))
+    else {
+        return None;
+    };
+    let info = heap.terms.get(term);
+    let extent = heap.terms.range(term, info);
+    if extent <= DEEP || extent != expected_range {
+        return None;
+    }
+    let opened = heap.opened(val).ok()?;
+    Some(ProjAnchor {
+        val,
+        len,
+        extent,
+        root: opened.root(),
+    })
+}
+
+fn update_anchor(
+    anchor: &mut Option<ProjAnchor>,
+    next: ProjAnchor,
+    vars_len: usize,
+    wanted_root: u32,
+) {
+    *anchor = anchor.map_or(Some(next), |old| {
+        let old_base = old.len.saturating_sub(index(old.extent));
+        let new_base = next.len.saturating_sub(index(next.extent));
+        let old_missing = vars_len.saturating_sub(old.len);
+        let root_better = next.root == wanted_root && old.root != wanted_root;
+        let root_worse = next.root != wanted_root && old.root == wanted_root;
+        if root_better || (!root_worse && (new_base <= old_base || old_missing > ANCHOR_REBASE_GAP))
+        {
+            Some(next)
+        } else {
+            Some(old)
+        }
+    });
+}
+
 fn eval_in_vars<'a, H: ProjHost<'a>>(
     host: &mut H,
     term: TermId,
     root: u32,
     vars: &[Val],
+    anchor: &mut Option<ProjAnchor>,
 ) -> Res<Val> {
-    let (node, closed, shared_app) = {
+    let (node, closed, shared_app, range, params) = {
         let terms = &host.heap_ref().terms;
         let info = terms.get(term);
         let shared = matches!(info.node, Node::App(..))
             && info.size() > SHARED_APP_SIZE
             && !info.closed()
             && terms.shared(term, info);
-        (info.node, info.closed(), shared)
+        (
+            info.node,
+            info.closed(),
+            shared,
+            terms.range(term, info),
+            info.params(),
+        )
     };
     if let Node::BVar(idx) = node {
         let at = vars
@@ -1142,7 +1109,7 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
     match node {
         Node::App(f, x) if !shared_app => {
             host.tick_op(TickOp::Tick)?;
-            eval_app_vars(host, f, x, root, vars)
+            eval_app_vars(host, f, x, root, vars, anchor)
         }
         Node::Const { name, levels } => {
             host.tick_op(TickOp::Tick)?;
@@ -1167,12 +1134,41 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
         _ => {
             let saved = host.heap_ref().vars_len();
             let res = (|| {
-                let mut frame = host.heap_ref().root_frame(root)?;
-                for &v in vars {
-                    host.heap_and_args().0.grow(&mut frame, v)?;
+                let use_anchor = anchor.filter(|a| {
+                    a.len <= vars.len()
+                        && (a.root == root || params == 0)
+                        && u64::from(range)
+                            <= u64::from(a.extent).saturating_add(
+                                u64::try_from(vars.len().wrapping_sub(a.len)).unwrap_or(u64::MAX),
+                            )
+                });
+                let scope = if let Some(a) = use_anchor {
+                    let mut scope = host.heap_ref().opened(a.val)?;
+                    for &v in vars.get(a.len..).unwrap_or_default() {
+                        host.heap_and_args().0.extend(&mut scope, v)?;
+                    }
+                    scope
+                } else {
+                    let slice = if range > DEEP {
+                        vars
+                    } else {
+                        let start = vars.len().saturating_sub(index(range));
+                        vars.get(start..).unwrap_or(vars)
+                    };
+                    let mut frame = host.heap_ref().root_frame(root)?;
+                    for &v in slice {
+                        host.heap_and_args().0.grow(&mut frame, v)?;
+                    }
+                    *frame.scope()
+                };
+                let value = host.val_op(ValOp::Eval(term, &scope))?;
+                if range > DEEP
+                    && let Some(next_anchor) =
+                        maybe_anchor(host.heap_ref(), node, range, value, vars.len())
+                {
+                    update_anchor(anchor, next_anchor, vars.len(), root);
                 }
-                let scope = *frame.scope();
-                host.val_op(ValOp::Eval(term, &scope))
+                Ok(value)
             })();
             host.heap_and_args().0.truncate_vars(saved);
             res
@@ -1186,12 +1182,13 @@ fn eval_app_vars<'a, H: ProjHost<'a>>(
     x: TermId,
     root: u32,
     vars: &[Val],
+    anchor: &mut Option<ProjAnchor>,
 ) -> Res<Val> {
     host.tick_op(TickOp::Enter)?;
     let (mut head, mut last, mut base) = (f, x, None);
     let res = (|| {
         loop {
-            let arg = eval_in_vars(host, last, root, vars)?;
+            let arg = eval_in_vars(host, last, root, vars, anchor)?;
             let before = {
                 let (_, args) = host.heap_and_args();
                 let before = args.len();
@@ -1211,7 +1208,7 @@ fn eval_app_vars<'a, H: ProjHost<'a>>(
         }
         let start = base.ok_or(Fail::Invalid)?;
         let redex = matches!(host.heap_ref().terms.node(head), Node::BVar(_));
-        let value = eval_in_vars(host, head, root, vars)?;
+        let value = eval_in_vars(host, head, root, vars, anchor)?;
         host.val_op(ValOp::Finish(value, redex, start))
     })();
     if let Some(start) = base {
@@ -1323,7 +1320,13 @@ fn step_hit<'a, H: ProjHost<'a>>(
             .ok_or(Fail::Invalid)?;
         let prefix_end = params_len.checked_add(idx_usize).ok_or(Fail::Invalid)?;
         let vars_prefix = entry.vars.get(..prefix_end).ok_or(Fail::Invalid)?;
-        let computed = eval_in_vars(host, meta.domain, entry.root, vars_prefix)?;
+        let computed = eval_in_vars(
+            host,
+            meta.domain,
+            entry.root,
+            vars_prefix,
+            &mut entry.anchor,
+        )?;
         if let Some(slot) = entry.domains.get_mut(idx_usize) {
             *slot = computed;
         }
@@ -1387,17 +1390,17 @@ fn step_cached<'a, H: ProjHost<'a>>(
     while entry.next <= idx {
         let field = entry.next;
         let Node::Pi(dom, inner) = host.heap_ref().terms.node(entry.body) else {
-            let at = eval_in_vars(host, entry.body, entry.root, &entry.vars)?;
+            let at = eval_in_vars(host, entry.body, entry.root, &entry.vars, &mut entry.anchor)?;
             return walk_from(host, query, at, field);
         };
         if entry.vals_len() >= PROJ_CACHE_VALS {
-            let at = eval_in_vars(host, entry.body, entry.root, &entry.vars)?;
+            let at = eval_in_vars(host, entry.body, entry.root, &entry.vars, &mut entry.anchor)?;
             return walk_from(host, query, at, field);
         }
         let dependent = host.heap_ref().terms.get(inner).uses_bound();
         let need_domain = field == idx || (strict && dependent);
         let (domain, dom_ticked) = if need_domain {
-            let evaluated = eval_in_vars(host, dom, entry.root, &entry.vars)?;
+            let evaluated = eval_in_vars(host, dom, entry.root, &entry.vars, &mut entry.anchor)?;
             let is_app = matches!(host.heap_ref().terms.node(dom), Node::App(..));
             (evaluated, is_app)
         } else {
@@ -1535,6 +1538,7 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
                 strict_fail_dep: None,
                 domains: Vec::new(),
                 vars,
+                anchor: None,
             }
         }
     };
