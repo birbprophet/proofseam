@@ -1,6 +1,7 @@
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use super::super::fail::{Fail, Res};
 use super::super::recall::{Key, Recall, WIDE};
@@ -73,10 +74,11 @@ impl FarTable {
         (0..FAR_PROBE).map(move |i| home.wrapping_add(i) & FAR_SLOTS.wrapping_sub(1))
     }
 
-    fn find(&self, hash: u32, words: &[u32]) -> Option<LevelId> {
+    fn find(&self, hash: u32, words: &(impl Iterator<Item = u32> + Clone)) -> Option<LevelId> {
         Self::window(hash).find_map(|at| {
             let entry = self.slots.get(at)?.as_ref()?;
-            (entry.key.hash == hash && entry.key.words.as_ref() == words).then_some(entry.level)
+            (entry.key.hash == hash && entry.key.words.iter().copied().eq(words.clone()))
+                .then_some(entry.level)
         })
     }
 
@@ -104,20 +106,29 @@ impl FarTable {
     }
 
     fn publish(&mut self, hash: u32, level: LevelId, pending: bool) {
-        if self.find(hash, &self.staged).is_some() {
+        if self.find(hash, &self.staged.iter().copied()).is_some() {
             return;
         }
-        let key = FarKey {
-            hash,
-            words: self.staged.as_slice().into(),
-        };
         if self.slots.is_empty() {
             self.slots.resize(FAR_SLOTS, None);
         }
-        let at = Self::window(key.hash)
-            .find(|&at| self.slots.get(at).is_some_and(Option::is_none))
-            .unwrap_or_else(|| index(key.hash) & FAR_SLOTS.wrapping_sub(1));
-        if let Some(slot) = self.slots.get_mut(at) {
+        let mut victim = None;
+        let empty = Self::window(hash).find(|&at| {
+            match self.slots.get(at) {
+                Some(None) => return true,
+                Some(Some(entry)) if !pending || entry.pending => {
+                    victim.get_or_insert(at);
+                }
+                _ => {}
+            }
+            false
+        });
+        let at = empty.or(victim);
+        if let Some(slot) = at.and_then(|at| self.slots.get_mut(at)) {
+            let key = FarKey {
+                hash,
+                words: self.staged.as_slice().into(),
+            };
             self.words = self.words.saturating_add(key.words.len());
             if let Some(old) = slot.replace(FarEntry {
                 key,
@@ -148,9 +159,29 @@ impl FarTable {
     }
 }
 
+#[derive(Debug)]
+struct InlineTouches(AtomicU64);
+
+impl Clone for InlineTouches {
+    fn clone(&self) -> Self {
+        Self(AtomicU64::new(self.count()))
+    }
+}
+
+impl InlineTouches {
+    fn count(&self) -> u64 {
+        self.0.load(Relaxed)
+    }
+
+    fn note(&self) {
+        self.0.store(self.count().saturating_add(1), Relaxed);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(in crate::nbe) struct InferPiCache {
     far: FarTable,
+    inline_touches: InlineTouches,
     entries: Vec<CacheEntry>,
     stored: usize,
     noted: Vec<u32>,
@@ -161,6 +192,7 @@ impl InferPiCache {
     pub(in crate::nbe) const fn new() -> Self {
         Self {
             far: FarTable::new(),
+            inline_touches: InlineTouches(AtomicU64::new(0)),
             entries: Vec::new(),
             stored: 0,
             noted: Vec::new(),
@@ -216,6 +248,7 @@ impl InferPiCache {
         let Ok(used) = u32::try_from(key.used) else {
             return;
         };
+        self.inline_touches.note();
         if self.stored >= self.entries.len() && self.entries.len() < CACHE_MOST {
             self.grow();
         }
@@ -315,7 +348,7 @@ enum Target {
 
 enum PiKey {
     Inline(Key),
-    Far(FarKey),
+    Far(FarKey, u64),
 }
 
 enum Probe {
@@ -355,7 +388,7 @@ pub(super) trait Host<'a> {
     fn memo_on(&self) -> bool;
 }
 
-fn captures(info: &Term, range: u32) -> impl Iterator<Item = u32> {
+fn captures(info: &Term, range: u32) -> impl Iterator<Item = u32> + Clone {
     let mut mask = info.mask & !FAR_BIT;
     core::iter::from_fn(move || {
         if mask == 0 {
@@ -369,7 +402,7 @@ fn captures(info: &Term, range: u32) -> impl Iterator<Item = u32> {
 }
 
 #[inline]
-fn mix(state: u64, value: u32) -> u64 {
+pub(super) fn mix(state: u64, value: u32) -> u64 {
     (state.rotate_left(29) ^ u64::from(value)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
@@ -401,23 +434,28 @@ fn probe(
         if range > FAR_MAX_RANGE || missed.words.saturating_add(len) > FAR_SCRATCH_WORDS {
             return Probe::Skip;
         }
-        let mut words = Vec::with_capacity(len);
-        words.extend([term.0, root]);
-        for idx in captures(info, range) {
-            let value = heap.peek(scope, idx).0;
-            words.push(value);
-            state = mix(state, value);
-        }
-        let hash = hash1(state);
+        let values = captures(info, range).map(|idx| heap.peek(scope, idx).0);
+        let hash = hash1(values.clone().fold(state, mix));
+        let words = [term.0, root].into_iter().chain(values);
         if let Some(level) = pi_cache.far.find(hash, &words) {
             return Probe::Hit(level);
         }
+        let touches = pi_cache.inline_touches.count();
+        if touches == u64::MAX {
+            return Probe::Skip;
+        }
         missed.words = missed.words.saturating_add(len);
-        return Probe::Miss(PiKey::Far(FarKey {
-            hash,
-            words: words.into_boxed_slice(),
-        }));
+        let mut owned = Vec::with_capacity(len);
+        owned.extend(words);
+        return Probe::Miss(PiKey::Far(
+            FarKey {
+                hash,
+                words: owned.into_boxed_slice(),
+            },
+            touches,
+        ));
     }
+    pi_cache.inline_touches.note();
     let mut key = Key::EMPTY;
     let [first, env, rest @ ..] = &mut key.words;
     *first = term.0.wrapping_add(1);
@@ -523,7 +561,11 @@ pub(super) fn run<'a>(host: &mut impl Host<'a>, at: Val) -> Res<Val> {
         for (tail_level, key) in folded.ready {
             match key {
                 PiKey::Inline(key) => host.cache_pi_level(&key, tail_level),
-                PiKey::Far(key) => cache_far(host, &key, tail_level),
+                PiKey::Far(key, before) => {
+                    if host.parts().2.inline_touches.count() == before {
+                        cache_far(host, &key, tail_level);
+                    }
+                }
             }
         }
     }

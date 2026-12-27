@@ -9,6 +9,7 @@ use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
 use super::super::recall::{Found, Key};
 use super::super::state::{Core, Side, Switches};
+use super::super::table::{hash1, pair};
 use super::super::tables::Tables;
 use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Scope, Shape, Val};
@@ -984,7 +985,7 @@ fn captured_run(core: &mut Core<'_>, depth: u32, n: u32) -> Res<(Val, u64)> {
     Ok((sort, cold))
 }
 
-fn captured_cliffs(depth: u32, switches: Switches) -> [u64; 3] {
+fn fresh_cliffs(switches: Switches, run: impl Fn(&mut Core<'_>) -> Res<()>) -> [u64; 3] {
     let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
     let library = Library::new(Vec::new());
     [0, 1, 2].map(|kind| {
@@ -996,7 +997,7 @@ fn captured_cliffs(depth: u32, switches: Switches) -> [u64; 3] {
                 _ => limits.max_depth = cap,
             }
             let mut core = Core::new(&tables, &library, limits, switches, true, None);
-            captured_run(&mut core, depth, 64).is_ok()
+            run(&mut core).is_ok()
         };
         let (mut lo, mut hi) = (0_u32, 65_536_u32);
         while lo < hi {
@@ -1025,8 +1026,9 @@ fn captured_cliff_model() {
         (2048, 2049),
     ] {
         let main = [4033, nodes, 1];
-        let all = captured_cliffs(depth, Switches::ALL);
-        let none = captured_cliffs(depth, Switches::NONE);
+        let run = |core: &mut Core<'_>| captured_run(core, depth, 64).map(|_| ());
+        let all = fresh_cliffs(Switches::ALL, run);
+        let none = fresh_cliffs(Switches::NONE, run);
         for ((got, limit), uncached) in all.into_iter().zip(main).zip(none) {
             assert!(
                 got <= limit && got <= uncached,
@@ -1204,9 +1206,318 @@ fn captured_roots_distinguish_sorts_and_reject_the_wrong_goal() -> Made<()> {
             let got = core.infer_pi(pi)?;
             assert!(!core.conv(got, goal)?);
             assert!(core.check_goal(term, &scope, goal, false).is_err());
+            if warm {
+                let captured = core.heap.peek(&scope, 64);
+                core.reset();
+                assert_eq!(core.caches.infer_pi.held(), 0);
+                let root = core.root(params, second.0)?;
+                assert_eq!(root, r1);
+                let dom = core.make(Node::BVar(64))?;
+                let body = core.make(Node::Sort(param))?;
+                assert_eq!(core.make(Node::Pi(dom, body))?, term);
+                assert_eq!(core.sort(one)?, goal);
+                let reused = captured_scope(&mut core, 65, root, None)?;
+                assert_eq!(core.heap.peek(&reused, 64), captured);
+                let pi = core.heap.close(Shape::Pi, term, &reused)?;
+                let result = core.infer_pi(pi)?;
+                assert!(!core.conv(result, goal)?);
+                assert_eq!(core.caches.infer_pi.held(), 1);
+            }
             Ok(())
         })();
         run.map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
+fn mixed_run(core: &mut Core<'_>) -> Res<()> {
+    let zero = core.levels.zero();
+    let s = core.make(Node::Sort(zero))?;
+    let mut t = s;
+    let mut tails = Vec::new();
+    for _ in 1..=4 {
+        t = core.make(Node::Pi(s, t))?;
+        tails.push(t);
+    }
+    let far = core.make(Node::BVar(31))?;
+    let a = core.make(Node::Pi(far, t))?;
+    assert_eq!(a.scratch_index(), Some(6));
+    let scope = captured_scope(core, 32, 0, None)?;
+    let mut next = 7;
+    let mut level = zero;
+    let mut colliders = [s; 4];
+    for (slot, idx) in [(2, 60_u32), (3, 66), (0, 275), (1, 302)] {
+        for i in next..idx.saturating_sub(1) {
+            core.make(Node::BVar(i.saturating_add(100)))?;
+        }
+        level = core.levels.succ(level).ok_or(Fail::Nodes)?;
+        let body = core.make(Node::Sort(level))?;
+        let c = core.make(Node::Pi(s, body))?;
+        assert_eq!(c.scratch_index(), usize::try_from(idx).ok());
+        let mut key = Key::EMPTY;
+        core.heap.key(c, &scope, &mut key)?;
+        let home = key.hash & 255;
+        core.heap
+            .key(*tails.get(slot).ok_or(Fail::Invalid)?, &scope, &mut key)?;
+        assert_eq!(key.hash & 255, home);
+        *colliders.get_mut(slot).ok_or(Fail::Invalid)? = c;
+        next = idx.saturating_add(1);
+    }
+    let [c1, c2, c3, c4] = colliders;
+    for term in [a, c4, a, c3, c2, c1, t] {
+        let pi = core.heap.close(Shape::Pi, term, &scope)?;
+        let sort = core.infer_pi(pi)?;
+        if term == a || term == t {
+            assert_eq!(format_sort(core, sort), "(Sort (s 0))");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_inline_far_cliff_model() {
+    let all = fresh_cliffs(Switches::ALL, mixed_run);
+    let none = fresh_cliffs(Switches::NONE, mixed_run);
+    let main = [16, 303, 1];
+    for ((got, limit), uncached) in all.into_iter().zip(main).zip(none) {
+        assert!(
+            got <= limit && got <= uncached,
+            "all={all:?} main={main:?} none={none:?}"
+        );
+    }
+}
+
+#[test]
+fn nested_inline_probes_exclude_far_parents() -> Res<()> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    for warm in [false, true] {
+        for domain in [false, true] {
+            let mut core = Core::new(&tables, &library, BIG_LIMITS, Switches::ALL, true, None);
+            let scope = captured_scope(&mut core, 32, 0, None)?;
+            let s = core.make(Node::Sort(core.levels.zero()))?;
+            let inline = core.make(Node::Pi(s, s))?;
+            let pi = core.heap.close(Shape::Pi, inline, &scope)?;
+            if warm {
+                core.infer_pi(pi)?;
+            }
+            let node = if domain {
+                Node::Pi(inline, core.make(Node::BVar(32))?)
+            } else {
+                Node::Pi(core.make(Node::BVar(31))?, inline)
+            };
+            let parent = core.make(node)?;
+            let at = core.heap.close(Shape::Pi, parent, &scope)?;
+            let sort = core.infer_pi(at)?;
+            assert_eq!(format_sort(&core, sort), "(Sort (s 0))");
+            assert_eq!(core.caches.infer_pi.held(), 1);
+            let mut key = Key::EMPTY;
+            core.heap.key(inline, &scope, &mut key)?;
+            assert_eq!(core.caches.infer_pi.find(&key), core.heap.cell_sort(sort));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn colliding_far_window_preserves_committed_sorts_across_rollback() -> Res<()> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, BIG_LIMITS, without(7), true, None);
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let two = core.levels.succ(one).ok_or(Fail::Nodes)?;
+    let low = core.sort(one)?;
+    let high = core.sort(two)?;
+    let dom = core.make(Node::BVar(31))?;
+    let body = core.make(Node::Sort(zero))?;
+    let term = core.make(Node::Pi(dom, body))?;
+    for id in 3..=76_543 {
+        let ty = if id == 76_543 { high } else { low };
+        assert_eq!(core.heap.local(id, ty)?, Val(id));
+    }
+    let mut cases = Vec::new();
+    for id in [11_816, 76_543, 213, 821, 1221, 1409, 1515, 2512, 2814, 3057] {
+        let hash = hash1(super::infer_pi_memo::mix(pair(term.0, 0), id));
+        assert_eq!(hash & 511, 324);
+        if matches!(id, 11_816 | 76_543) {
+            assert_eq!(hash, 3_204_678_980);
+        }
+        let mut scope = core.heap.scope(0)?;
+        scope = core.heap.deepen(&scope, Val(id))?;
+        for _ in 0..31 {
+            scope = core.heap.deepen(&scope, Val::NONE)?;
+        }
+        let pi = core.heap.close(Shape::Pi, term, &scope)?;
+        cases.push((pi, if id == 76_543 { high } else { low }));
+    }
+    for count in [7, 8] {
+        core.caches.infer_pi.clear();
+        let (committed, pending) = cases.split_at(count);
+        for &(pi, sort) in committed {
+            assert_eq!(core.infer_pi(pi)?, sort);
+        }
+        assert_eq!(core.caches.infer_pi.held(), count);
+        core.caches.begin_pending();
+        for &(pi, sort) in pending {
+            let before = core.steps;
+            assert_eq!(core.infer_pi(pi)?, sort);
+            assert!(core.steps > before);
+            let cold = core.steps;
+            assert_eq!(core.infer_pi(pi)?, sort);
+            assert_eq!(core.steps == cold, count == 7);
+        }
+        core.caches.end_pending();
+        assert_eq!(core.caches.infer_pi.held(), count);
+        let before = core.steps;
+        for &(pi, sort) in committed {
+            assert_eq!(core.infer_pi(pi)?, sort);
+            assert_eq!(core.steps, before);
+        }
+    }
+    Ok(())
+}
+
+fn sparse_scope(core: &mut Core<'_>, depth: u32, indices: &[u32]) -> Res<Scope> {
+    let prop = core.sort(core.levels.zero())?;
+    let mut scope = core.heap.scope(0)?;
+    for i in (0..depth).rev() {
+        let value = if indices.contains(&i) {
+            prop
+        } else {
+            Val::NONE
+        };
+        scope = core.heap.deepen(&scope, value)?;
+    }
+    Ok(scope)
+}
+
+#[test]
+fn sparse_far_range_model() -> Res<()> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    for range in [4096_u32, 4097] {
+        for switches in [Switches::ALL, Switches::NONE] {
+            let mut core = Core::new(&tables, &library, BIG_LIMITS, switches, true, None);
+            let dom = core.make(Node::BVar(31))?;
+            let body = core.make(Node::BVar(range))?;
+            let term = core.make(Node::Pi(dom, body))?;
+            let last = range.saturating_sub(1);
+            for (a, b) in [
+                (31, last),
+                (32, last),
+                (31, last.saturating_sub(1)),
+                (31, last),
+            ] {
+                let scope = sparse_scope(&mut core, range, &[a, b])?;
+                let pi = core.heap.close(Shape::Pi, term, &scope)?;
+                let result = core.infer_pi(pi);
+                if a == 31 && b == last {
+                    assert_eq!(format_sort(&core, result?), "(Sort (s 0))");
+                } else {
+                    assert_eq!(result, Err(Fail::Loose.into()));
+                }
+                let cached = switches == Switches::ALL && range == 4096;
+                assert_eq!(core.caches.infer_pi.held(), usize::from(cached));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn far_scratch_boundary_model() -> Res<()> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    for extra in 8_u32..=10 {
+        for switches in [Switches::ALL, Switches::NONE] {
+            let mut core = Core::new(&tables, &library, BIG_LIMITS, switches, true, None);
+            let s = core.make(Node::Sort(core.levels.zero()))?;
+            let mut term = core.make(Node::BVar(4070))?;
+            let outer = 4005_u32.saturating_add(extra);
+            let first = core.make(Node::BVar(outer))?;
+            let mut words = 0_u32;
+            for i in (0..65).rev() {
+                term = core.make(Node::Pi(if i == 0 { first } else { s }, term))?;
+                let info = core.heap.terms.get(term);
+                let range = core.heap.terms.range(term, info);
+                assert!((32..=4096).contains(&range));
+                words = words
+                    .saturating_add(range.saturating_sub(31))
+                    .saturating_add((info.mask & 0x7fff_ffff).count_ones())
+                    .saturating_add(2);
+            }
+            assert_eq!(words, 262_135_u32.saturating_add(extra));
+            let mut held = 0;
+            for last in [4004, 4005, 4004] {
+                let scope = sparse_scope(&mut core, 4020, &[outer, last])?;
+                let pi = core.heap.close(Shape::Pi, term, &scope)?;
+                let vars = core.heap.vars_len();
+                let result = core.infer_pi(pi);
+                assert_eq!(core.heap.vars_len(), vars);
+                if last == 4005 {
+                    assert_eq!(format_sort(&core, result?), "(Sort (s 0))");
+                    if switches == Switches::ALL {
+                        held = if words > 262_144 { 64 } else { 65 };
+                    }
+                } else {
+                    assert_eq!(result, Err(Fail::Loose.into()));
+                }
+                assert_eq!(core.caches.infer_pi.held(), held);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn far_publication_requires_last_fold_and_result_sort() -> Res<()> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    for (fuel, full) in [(1, false), (2, true), (2, false)] {
+        let limits = Limits {
+            max_nodes: 64,
+            ..BIG_LIMITS
+        };
+        let mut core = Core::new(&tables, &library, limits, Switches::ALL, true, None);
+        let zero = core.levels.zero();
+        let u = core.levels.param(NameId(1)).ok_or(Fail::Nodes)?;
+        let v = core.levels.param(NameId(2)).ok_or(Fail::Nodes)?;
+        let result = core.levels.mk_imax(u, v).ok_or(Fail::Nodes)?;
+        assert_eq!(core.levels.mk_imax(zero, result), Some(result));
+        let mut scope = core.heap.scope(0)?;
+        for level in [v, u, zero] {
+            let sort = core.sort(level)?;
+            let local = core.heap.local(0, sort)?;
+            scope = core.heap.deepen(&scope, local)?;
+        }
+        for _ in 0..31 {
+            scope = core.heap.deepen(&scope, Val::NONE)?;
+        }
+        let first = core.make(Node::BVar(31))?;
+        let second = core.make(Node::BVar(33))?;
+        let tail = core.make(Node::BVar(35))?;
+        let inner = core.make(Node::Pi(second, tail))?;
+        let term = core.make(Node::Pi(first, inner))?;
+        let pi = core.heap.close(Shape::Pi, term, &scope)?;
+        let mut level = 1_u32;
+        while core.heap.local(level, Val::NONE)?.0 < if full { 63 } else { 62 } {
+            level = level.saturating_add(1);
+        }
+        let vars = core.heap.vars_len();
+        core.levels.refuel(fuel);
+        let inferred = core.infer_pi(pi);
+        assert_eq!(core.heap.vars_len(), vars);
+        assert_eq!(core.levels.exhausted(), fuel == 1);
+        if fuel == 1 || full {
+            assert_eq!(inferred, Err(Fail::Nodes.into()));
+            assert_eq!(core.caches.infer_pi.size(), 0);
+            assert_eq!(core.caches.infer_pi.held(), 0);
+            assert_eq!(core.sort(result).is_err(), full);
+        } else {
+            assert_eq!(core.heap.cell_sort(inferred?), Some(result));
+            assert_eq!(core.caches.infer_pi.held(), 2);
+        }
     }
     Ok(())
 }
