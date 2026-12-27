@@ -1669,7 +1669,7 @@ fn wrap_thm_ty(
     wrap_binders(tables, binders, elem_c, m, false)
 }
 
-fn build_far_checker_fixture(is_proj: bool) -> Made<FarCheckerFixture> {
+fn build_far_checker_fixture(is_proj: bool, binders: u32) -> Made<FarCheckerFixture> {
     let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
     let zero = tables.push_level(Level::Zero).ok_or("zero")?;
     let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
@@ -1694,11 +1694,11 @@ fn build_far_checker_fixture(is_proj: bool) -> Made<FarCheckerFixture> {
     let comb_ty = push_node(&mut tables, ExportNode::Forall(elem_c, pi2))?;
     let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
     let maybe_pair = is_proj.then_some(pair_name);
-    let binders = 32_u32;
-    let body_lhs = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, 31, false)?;
-    let body_ok = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, 33, false)?;
-    let body_bad_env = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, 32, false)?;
-    let body_bad_alt = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, 33, true)?;
+    let (below, above) = (binders.saturating_sub(1), binders.saturating_add(1));
+    let body_lhs = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, below, false)?;
+    let body_ok = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, above, false)?;
+    let body_bad_env = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, binders, false)?;
+    let body_bad_alt = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, above, true)?;
     let lhs_lam = wrap_binders(&mut tables, binders, elem_c, body_lhs, true)?;
     let lhs_ty = wrap_binders(&mut tables, binders, elem_c, elem_c, false)?;
     let bad_ty = wrap_binders(&mut tables, binders, elem_c, sort0, false)?;
@@ -1747,8 +1747,12 @@ fn build_far_checker_fixture(is_proj: bool) -> Made<FarCheckerFixture> {
     })
 }
 
-fn fresh_far_checker(is_proj: bool, switches: Switches) -> Made<(FarCheckerFixture, Checker)> {
-    let mut ffx = build_far_checker_fixture(is_proj)?;
+fn fresh_far_checker(
+    is_proj: bool,
+    switches: Switches,
+    binders: u32,
+) -> Made<(FarCheckerFixture, Checker)> {
+    let mut ffx = build_far_checker_fixture(is_proj, binders)?;
     let policy = AxiomPolicy::custom(vec![
         String::from("Elem"),
         String::from("seed"),
@@ -1789,10 +1793,13 @@ fn fresh_far_checker(is_proj: bool, switches: Switches) -> Made<(FarCheckerFixtu
 
 #[test]
 fn checker_shared_far_let_and_proj_rejects_mismatched_far_env() -> Made<()> {
-    for is_proj in [false, true] {
+    for (is_proj, binders) in [false, true]
+        .into_iter()
+        .flat_map(|p| [32_u32, 513, 1025].map(|b| (p, b)))
+    {
         for switches in [Switches::ALL, Switches::NONE] {
-            let (mut ok_ffx, mut ok_checker) = fresh_far_checker(is_proj, switches)?;
-            assert_eq!(ok_ffx.binders, 32);
+            let (mut ok_ffx, mut ok_checker) = fresh_far_checker(is_proj, switches, binders)?;
+            assert_eq!(ok_ffx.binders, binders);
             let ok_res = ok_checker.admit_entry(
                 &mut ok_ffx.fx.tables,
                 &Entry {
@@ -1805,10 +1812,10 @@ fn checker_shared_far_let_and_proj_rejects_mismatched_far_env() -> Made<()> {
             );
             assert!(
                 ok_res.is_ok(),
-                "is_proj={is_proj} sw={switches:?} err={ok_res:?}"
+                "is_proj={is_proj} binders={binders} sw={switches:?} err={ok_res:?}"
             );
 
-            let (mut bad_ffx, mut bad_checker) = fresh_far_checker(is_proj, switches)?;
+            let (mut bad_ffx, mut bad_checker) = fresh_far_checker(is_proj, switches, binders)?;
             let bad_res = bad_checker.admit_entry(
                 &mut bad_ffx.fx.tables,
                 &Entry {
@@ -1821,10 +1828,10 @@ fn checker_shared_far_let_and_proj_rejects_mismatched_far_env() -> Made<()> {
             );
             assert!(
                 matches!(bad_res, Err(crate::error::KernelError::TypeMismatch { .. })),
-                "far env mismatch accepted! is_proj={is_proj} sw={switches:?} got={bad_res:?}"
+                "far env mismatch accepted! is_proj={is_proj} binders={binders} sw={switches:?} got={bad_res:?}"
             );
 
-            let (mut alt_ffx, mut alt_checker) = fresh_far_checker(is_proj, switches)?;
+            let (mut alt_ffx, mut alt_checker) = fresh_far_checker(is_proj, switches, binders)?;
             let alt_res = alt_checker.admit_entry(
                 &mut alt_ffx.fx.tables,
                 &Entry {
@@ -1837,10 +1844,10 @@ fn checker_shared_far_let_and_proj_rejects_mismatched_far_env() -> Made<()> {
             );
             assert!(
                 matches!(alt_res, Err(crate::error::KernelError::TypeMismatch { .. })),
-                "altered far step-0 accepted! is_proj={is_proj} sw={switches:?} got={alt_res:?}"
+                "altered far step-0 accepted! is_proj={is_proj} binders={binders} sw={switches:?} got={alt_res:?}"
             );
 
-            let (mut ty_ffx, mut ty_checker) = fresh_far_checker(is_proj, switches)?;
+            let (mut ty_ffx, mut ty_checker) = fresh_far_checker(is_proj, switches, binders)?;
             let ty_res = ty_checker.admit_entry(
                 &mut ty_ffx.fx.tables,
                 &Entry {
@@ -1853,9 +1860,257 @@ fn checker_shared_far_let_and_proj_rejects_mismatched_far_env() -> Made<()> {
             );
             assert!(
                 matches!(ty_res, Err(crate::error::KernelError::TypeMismatch { .. })),
-                "is_proj={is_proj} sw={switches:?} got={ty_res:?}"
+                "is_proj={is_proj} binders={binders} sw={switches:?} got={ty_res:?}"
             );
         }
     }
     Ok(())
+}
+
+#[test]
+fn shared_let_and_proj_dags_memoize_past_range_512_up_to_the_far_cap() -> Made<()> {
+    for is_proj in [false, true] {
+        for far in [511_u32, 512, 1023, 4095, 16_383] {
+            check_far_scaling_case(1, Some(far), is_proj)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ranges_past_the_far_cap_fall_back_without_touching_soft_far() -> Made<()> {
+    for is_proj in [false, true] {
+        for (far, memo) in [(16_383_u32, true), (16_384, false), (20_000, false)] {
+            let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
+            let dag = if is_proj {
+                build_proj_dag(&mut tables, comb, struct_name, far, 10)?
+            } else {
+                build_let_dag(&mut tables, comb, prop, far, 10)?
+            };
+            let term = term_of(&tables, dag)?;
+            let prop_term = term_of(&tables, prop)?;
+            let mut runs = Vec::new();
+            for switches in [Switches::ALL, Switches::NONE] {
+                let mut core = make_core(&tables, &library, LIMITS, switches);
+                let ty = core
+                    .eval(prop_term, &Scope::empty())
+                    .map_err(|e| format!("{e:?}"))?;
+                let scope = bind_locals(&mut core, far.saturating_add(1), ty)
+                    .map_err(|e| format!("{e:?}"))?;
+                let (v1, v2, steps) =
+                    eval_twice(&mut core, term, &scope).map_err(|e| format!("{e:?}"))?;
+                assert_eq!(v1, v2);
+                let held = core.caches.recall.soft_far.held();
+                assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
+                runs.push((v1, steps, core.heap.size(), held));
+            }
+            let (Some(&(va, sa, ha, held_all)), Some(&(vn, sn, hn, held_none))) =
+                (runs.first(), runs.get(1))
+            else {
+                return Err(String::from("runs"));
+            };
+            assert_eq!((va, ha, held_none), (vn, hn, 0), "far={far} proj={is_proj}");
+            assert!(sa <= sn, "far={far} proj={is_proj} all={sa} none={sn}");
+            assert_eq!(held_all > 0, memo, "far={far} proj={is_proj}");
+            if memo {
+                assert!(sn > sa.saturating_mul(16), "far={far} proj={is_proj}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn far_cliffs_past_range_512_stay_monotone_under_every_switch() -> Made<()> {
+    for (far, depth, is_proj) in [
+        (511_u32, 3_usize, false),
+        (512, 3, false),
+        (512, 3, true),
+        (1023, 2, false),
+        (1023, 2, true),
+        (16_383, 2, true),
+    ] {
+        let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
+        let dag = build_pure_wide_dag(
+            &mut tables,
+            &WideSpec {
+                comb,
+                ty: prop,
+                free_count: 3,
+                far_var: Some(far),
+                depth,
+                use_proj: is_proj.then_some(struct_name),
+                share_inner_app: false,
+            },
+        )?;
+        let term = term_of(&tables, dag)?;
+        let ty_term = term_of(&tables, prop)?;
+        let bind_count = far.saturating_add(1);
+        for kind in [0_u8, 1, 2] {
+            let cliff =
+                |switches| min_limit(&tables, &library, term, ty_term, bind_count, switches, kind);
+            let none = cliff(Switches::NONE)?;
+            let all = cliff(Switches::ALL)?;
+            let value = cliff(VALUE_ONLY)?;
+            assert!(
+                all <= none && value <= none,
+                "kind={kind} far={far} d={depth} proj={is_proj}: all={all} value={value} none={none}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn far_key(id: u32, len: usize, twist: u32) -> Vec<u32> {
+    (0..len)
+        .map(|at| {
+            let at = u32::try_from(at).unwrap_or(u32::MAX);
+            if at == 0 {
+                id
+            } else if at.trailing_zeros() >= 3 {
+                0
+            } else {
+                id.wrapping_mul(0x9e37).wrapping_add(at).wrapping_add(twist)
+            }
+        })
+        .collect()
+}
+
+fn far_store(
+    recall: &mut super::super::recall::Recall,
+    key: &[u32],
+    hash: u32,
+    value: Val,
+    pending: bool,
+) {
+    let base = recall.soft_far.buf.len();
+    recall.soft_far.buf.extend_from_slice(key);
+    let end = recall.soft_far.buf.len();
+    super::shared::store_far(&mut recall.soft_far, (base, end), hash, value, pending);
+    recall.soft_far.buf.truncate(base);
+}
+
+struct FarModel {
+    keys: Vec<(Vec<u32>, u32)>,
+    kept: alloc::collections::BTreeMap<usize, u32>,
+    pending: alloc::collections::BTreeMap<usize, u32>,
+}
+
+impl FarModel {
+    fn check(&self, recall: &super::super::recall::Recall, guarded: &[(usize, u32)]) {
+        let far = &recall.soft_far;
+        for (at, (key, hash)) in self.keys.iter().enumerate() {
+            let got = far.find(key, *hash);
+            if got == Val::NONE {
+                continue;
+            }
+            let want = self.kept.get(&at).or_else(|| self.pending.get(&at));
+            assert_eq!(Some(&got.0), want, "lossy far hit key={at}");
+        }
+        for &(at, value) in guarded {
+            let Some((key, hash)) = self.keys.get(at) else {
+                continue;
+            };
+            assert_eq!(
+                far.find(key, *hash),
+                Val(value),
+                "committed far key {at} evicted"
+            );
+        }
+        assert_eq!(far.len, far.held());
+        assert!(far.slots.len() <= super::super::recall::FAR_CAP);
+        assert!(far.words.len() <= super::super::recall::FAR_WORDS_CAP);
+    }
+}
+
+#[test]
+fn soft_far_matches_an_exact_model_across_pending_rollback_growth_and_clear() {
+    use super::super::recall::{FAR_BUF_KEPT, FAR_WORDS_KEPT, Recall};
+
+    let lens = [2_usize, 3, 34, 483, 484, 1_026, 4_096, 16_386];
+    let mut keys = Vec::new();
+    for id in 1_u32..=600 {
+        let pick = usize::try_from(id).unwrap_or(0).wrapping_mul(7) % lens.len();
+        let len = lens.get(pick).copied().unwrap_or(2);
+        let len = if id % 5 == 0 { 3 } else { len };
+        let hash = if id % 3 == 0 {
+            0x51
+        } else {
+            id.wrapping_mul(0x2545_f491)
+        };
+        keys.push((far_key(id, len, 0), hash));
+        if id % 4 == 0 {
+            keys.push((far_key(id, len, 1), hash));
+        }
+    }
+    let mut model = FarModel {
+        keys,
+        kept: alloc::collections::BTreeMap::new(),
+        pending: alloc::collections::BTreeMap::new(),
+    };
+    let mut recall = Recall::new();
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        u32::try_from(state >> 32).unwrap_or(0)
+    };
+    let total = model.keys.len();
+    for round in 0_u32..6 {
+        for step in 0_u32..900 {
+            let at = usize::try_from(next()).unwrap_or(0) % total;
+            let Some((key, hash)) = model.keys.get(at).cloned() else {
+                continue;
+            };
+            let value = round
+                .wrapping_mul(10_000)
+                .wrapping_add(step)
+                .wrapping_add(1);
+            far_store(&mut recall, &key, hash, Val(value), false);
+            let found = recall.soft_far.find(&key, hash);
+            model.kept.retain(|&k, _| {
+                model
+                    .keys
+                    .get(k)
+                    .is_some_and(|(kk, kh)| recall.soft_far.find(kk, *kh) != Val::NONE)
+            });
+            if found != Val::NONE {
+                assert_eq!(found, Val(value));
+                model.kept.insert(at, value);
+            }
+            if step % 150 == 149 {
+                let guarded: Vec<(usize, u32)> = model.kept.iter().map(|(&k, &v)| (k, v)).collect();
+                model.check(&recall, &guarded);
+                for inner in 0_u32..120 {
+                    let at = usize::try_from(next()).unwrap_or(0) % total;
+                    let Some((key, hash)) = model.keys.get(at).cloned() else {
+                        continue;
+                    };
+                    let value = 900_000_u32.wrapping_add(inner).wrapping_add(round);
+                    far_store(&mut recall, &key, hash, Val(value), true);
+                    if !model.kept.contains_key(&at) {
+                        model.pending.insert(at, value);
+                    }
+                    model.check(&recall, &guarded);
+                }
+                recall.forget_noted();
+                model.pending.clear();
+                assert_eq!(recall.soft_far.held_pending(), 0);
+                assert_eq!(recall.soft_far.noted.len(), 0);
+                model.check(&recall, &guarded);
+            }
+        }
+        model.check(&recall, &[]);
+        if round % 2 == 1 {
+            recall.clear();
+            model.kept.clear();
+            assert_eq!(recall.held(), 0);
+            for (key, hash) in &model.keys {
+                assert_eq!(recall.soft_far.find(key, *hash), Val::NONE);
+            }
+            assert!(recall.soft_far.words.capacity() <= FAR_WORDS_KEPT);
+            assert!(recall.soft_far.buf.capacity() <= FAR_BUF_KEPT);
+        }
+    }
 }
