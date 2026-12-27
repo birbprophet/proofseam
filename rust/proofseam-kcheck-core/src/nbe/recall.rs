@@ -1,4 +1,3 @@
-use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -56,8 +55,9 @@ const QUOTE_START: usize = 1 << 6;
 const START: usize = 1 << 8;
 const MOST: usize = 1 << 18;
 const TINY: usize = 4;
+const TINY_START: usize = 1 << 10;
+const TINY_PROMOTE: usize = 1 << 12;
 const TINY_CAP: usize = 1 << 14;
-const TINY_MASK: usize = TINY_CAP - 1;
 const NEAR: usize = 8;
 pub const WIDE: usize = 16;
 
@@ -241,38 +241,31 @@ fn place_slot(slots: &mut [QuoteSlot], stamp: u32, key: u64, value: u32) -> bool
 
 #[derive(Clone, Debug)]
 struct TinyTable {
-    entries: Option<Box<[TinyEntry; TINY_CAP]>>,
+    entries: Vec<TinyEntry>,
+    size: usize,
+    stored: usize,
     noted: Vec<u32>,
     epoch: u32,
-    dirty: bool,
 }
 
 impl TinyTable {
     const fn new() -> Self {
         Self {
-            entries: None,
+            entries: Vec::new(),
+            size: 0,
+            stored: 0,
             noted: Vec::new(),
             epoch: 1,
-            dirty: false,
         }
-    }
-
-    #[cold]
-    fn allocate(&mut self) -> Option<&mut [TinyEntry; TINY_CAP]> {
-        if self.entries.is_none() {
-            let boxed = vec![TinyEntry::EMPTY; TINY_CAP].into_boxed_slice();
-            self.entries = Box::<[TinyEntry; TINY_CAP]>::try_from(boxed).ok();
-        }
-        self.entries.as_deref_mut()
     }
 
     #[inline]
     fn find(&self, key: &Key) -> Found {
-        let Some(entries) = self.entries.as_deref() else {
+        if self.size == 0 {
             return NOTHING;
-        };
-        let slot = index(key.hash) & TINY_MASK;
-        match (entries.get(slot), key.words.first_chunk::<TINY>()) {
+        }
+        let slot = index(key.hash) & self.size.wrapping_sub(1);
+        match (self.entries.get(slot), key.words.first_chunk::<TINY>()) {
             (Some(entry), Some(words))
                 if entry.epoch == self.epoch && entry.hash == key.hash && entry.key == *words =>
             {
@@ -283,15 +276,24 @@ impl TinyTable {
     }
 
     #[inline]
-    fn store(&mut self, key: &Key, found: Found, pending: bool) {
-        if self.entries.is_none() {
-            self.allocate();
+    fn collides(&self, key: &Key) -> bool {
+        let slot = index(key.hash) & self.size.wrapping_sub(1);
+        match (self.entries.get(slot), key.words.first_chunk::<TINY>()) {
+            (Some(entry), Some(words)) => {
+                entry.epoch == self.epoch && (entry.hash != key.hash || entry.key != *words)
+            }
+            _ => false,
         }
-        let Some(entries) = self.entries.as_deref_mut() else {
-            return;
-        };
-        let slot = index(key.hash) & TINY_MASK;
-        let (Some(entry), Some(words)) = (entries.get_mut(slot), key.words.first_chunk::<TINY>())
+    }
+
+    #[inline]
+    fn store(&mut self, key: &Key, found: Found, pending: bool) {
+        if self.size < TINY_CAP && (self.stored >= self.size || self.collides(key)) {
+            self.grow_for(key);
+        }
+        let slot = index(key.hash) & self.size.wrapping_sub(1);
+        let (Some(entry), Some(words)) =
+            (self.entries.get_mut(slot), key.words.first_chunk::<TINY>())
         else {
             return;
         };
@@ -309,20 +311,75 @@ impl TinyTable {
                 found,
                 key: *words,
             };
-            self.dirty = true;
+            self.stored = self.stored.saturating_add(1);
         }
         if pending && let Ok(slot) = u32::try_from(slot) {
             self.noted.push(slot);
         }
     }
 
-    fn forget_noted(&mut self) {
-        let Some(entries) = self.entries.as_deref_mut() else {
-            self.noted.clear();
-            return;
+    #[cold]
+    fn grow_for(&mut self, key: &Key) {
+        while self.size < TINY_CAP && (self.stored >= self.size || self.collides(key)) {
+            self.grow();
+        }
+    }
+
+    #[cold]
+    fn grow(&mut self) {
+        let old = self.size;
+        let next = if old == 0 {
+            TINY_START
+        } else if old >= TINY_PROMOTE {
+            TINY_CAP
+        } else {
+            old.wrapping_mul(4).min(TINY_CAP)
         };
+        self.size = next;
+        if self.entries.len() < self.size {
+            self.entries.resize(self.size, TinyEntry::EMPTY);
+        }
+        let mask = self.size.wrapping_sub(1);
+        let epoch = self.epoch;
+        let entries = self.entries.as_slice();
+        self.noted.retain_mut(|slot| {
+            let Some(entry) = entries.get(index(*slot)) else {
+                return false;
+            };
+            if entry.epoch != epoch {
+                return false;
+            }
+            let Ok(mapped) = u32::try_from(index(entry.hash) & mask) else {
+                return false;
+            };
+            *slot = mapped;
+            true
+        });
+        for at in 0..old {
+            let Some((found_epoch, hash)) = self.entries.get(at).map(|own| (own.epoch, own.hash))
+            else {
+                continue;
+            };
+            if found_epoch == epoch {
+                let slot = index(hash) & mask;
+                if slot != at {
+                    self.entries.swap(at, slot);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|own| own.epoch == self.epoch)
+            .count()
+    }
+
+    fn forget_noted(&mut self) {
         for slot in self.noted.drain(..) {
-            if let Some(entry) = entries.get_mut(index(slot)) {
+            if let Some(entry) = self.entries.get_mut(index(slot)) {
                 entry.epoch = 0;
             }
         }
@@ -330,16 +387,15 @@ impl TinyTable {
 
     fn clear(&mut self) {
         self.noted.clear();
-        if !self.dirty {
+        if self.stored == 0 {
             return;
         }
-        self.dirty = false;
+        self.stored = 0;
+        self.size = 0;
         if let Some(next) = self.epoch.checked_add(1) {
             self.epoch = next;
         } else {
-            if let Some(entries) = self.entries.as_deref_mut() {
-                entries.fill(TinyEntry::EMPTY);
-            }
+            self.entries.fill(TinyEntry::EMPTY);
             self.epoch = 1;
         }
     }
@@ -542,12 +598,7 @@ impl Recall {
 
     #[cfg(test)]
     pub fn held(&self) -> usize {
-        let tiny = self.tiny.entries.as_deref().map_or(0, |entries| {
-            entries
-                .iter()
-                .filter(|own| own.epoch == self.tiny.epoch)
-                .count()
-        });
+        let tiny = self.tiny.held();
         let near = self
             .near
             .entries
@@ -801,5 +852,97 @@ mod tests {
             lost += 12_000 - u32::try_from(fresh.held()).unwrap_or(0);
         }
         assert!(lost > 0);
+    }
+
+    #[test]
+    fn tiny_table_promotes_lazily_and_matches_model_across_growth_and_wrap() {
+        use super::{TINY_CAP, TINY_START, TinyTable};
+
+        let mut table = TinyTable::new();
+        assert_eq!(table.entries.len(), 0);
+        let probe = make_key(TINY, 1, 0);
+        assert_eq!(
+            (table.find(&probe).value, table.find(&probe).ty),
+            (Val::NONE, Val::NONE)
+        );
+        assert_eq!(table.entries.len(), 0);
+
+        table.store(
+            &probe,
+            Found {
+                value: Val(42),
+                ty: Val(99),
+            },
+            false,
+        );
+        assert_eq!(table.size, TINY_START);
+        assert_eq!(table.entries.len(), TINY_START);
+        assert_eq!(table.find(&probe).value, Val(42));
+        assert_eq!(table.find(&probe).ty, Val(99));
+
+        let mut model: BTreeMap<u32, Found> = BTreeMap::new();
+        model.insert(
+            1,
+            Found {
+                value: Val(42),
+                ty: Val(99),
+            },
+        );
+        let mut state = 0xd6e8_feb8_6659_fd93_u64;
+        let mut saw_full = false;
+        for step in 2_u32..8_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let key = make_key(TINY, step, 0);
+            let pending = state.trailing_zeros() >= 3;
+            let entry = Found {
+                value: Val(step.saturating_add(10)),
+                ty: Val(step.saturating_add(10_000)),
+            };
+            table.store(&key, entry, pending);
+            if pending {
+                assert_eq!(table.find(&key).value, entry.value);
+                if (state & 16) == 0 {
+                    table.forget_noted();
+                }
+            } else {
+                model.insert(step, entry);
+            }
+            if table.size == TINY_CAP && table.entries.len() == TINY_CAP {
+                saw_full = true;
+            }
+        }
+        assert!(saw_full);
+        table.forget_noted();
+        for (&id, &expected) in &model {
+            let key = make_key(TINY, id, 0);
+            let got = table.find(&key);
+            if got.value != Val::NONE {
+                assert_eq!(got.value, expected.value);
+            }
+            if got.ty != Val::NONE {
+                assert_eq!(got.ty, expected.ty);
+            }
+        }
+        table.epoch = u32::MAX.wrapping_sub(1);
+        for round in 0..5_u32 {
+            table.clear();
+            assert_eq!(table.size, 0);
+            assert_eq!(table.held(), 0);
+            let key = make_key(TINY, round.saturating_add(1), 0);
+            assert_eq!(table.find(&key).value, Val::NONE);
+            table.store(
+                &key,
+                Found {
+                    value: Val(round.saturating_add(500)),
+                    ty: Val::NONE,
+                },
+                false,
+            );
+            assert_eq!(table.size, TINY_START);
+            assert_eq!(table.find(&key).value, Val(round.saturating_add(500)));
+        }
+        assert!(table.epoch >= 1 && table.epoch < 16);
     }
 }
