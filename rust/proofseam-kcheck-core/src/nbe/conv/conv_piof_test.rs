@@ -1,11 +1,13 @@
 use alloc::vec::Vec;
 
+use super::super::constant::Constant;
 use super::super::library::Library;
 use super::super::state::Switches;
 use super::super::tables::Tables;
 use super::super::term::{Node, TermId};
 use super::{
-    Cell, Code, Core, Fail, Mode, Outcome, Res, Scope, Side, Step, Val, binder_cache, key,
+    Cell, Code, Core, Fail, HEAVY, Kind, Mode, NameId, Outcome, Proof, Res, Scope, Side, Step, Val,
+    binder_cache, failed_key, key,
 };
 use crate::limits::Limits;
 
@@ -288,7 +290,7 @@ fn recursive_model_preserves_answers_memos_and_budget_cliffs() -> Res<()> {
 fn telescope_length_does_not_increase_kernel_depth() {
     for shape in [Shape::Lambda, Shape::Alternating, Shape::Reduced] {
         for switches in [Switches::ALL, Switches::NONE] {
-            for n in [512, 2048, 4096] {
+            for n in [512, 2048, 4096, 32_765] {
                 let limits = Limits {
                     max_depth: 2,
                     ..Limits::DEFAULT
@@ -299,7 +301,7 @@ fn telescope_length_does_not_increase_kernel_depth() {
                     Ok((
                         true,
                         if switches == Switches::ALL {
-                            n.try_into().unwrap_or_default()
+                            usize::try_from(n.min(4097)).unwrap_or_default()
                         } else {
                             0
                         }
@@ -421,6 +423,169 @@ fn failed_prefixes_do_not_publish_suffixes_and_success_is_bounded() -> Res<()> {
                 Ok(())
             })?;
         }
+    }
+    Ok(())
+}
+
+fn erased(c: &mut Core<'_>, (first, second): Pair) -> Res<Pair> {
+    let zero = c.levels.zero();
+    let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let prop = c.make(Node::Sort(zero))?;
+    let ty = c.make(Node::Sort(one))?;
+    let arrow = c.make(Node::Pi(ty, ty))?;
+    let value = c.make(Node::Lam(ty, prop))?;
+    let name = NameId(u32::MAX.saturating_sub(1));
+    c.own.by_name.insert(name, c.own.constants.len());
+    c.own.constants.push(Constant {
+        params: 0,
+        arity: 0,
+        ty: arrow,
+        kind: Kind::Definition {
+            value,
+            rank: u64::MAX,
+            native: None,
+            method: 0,
+        },
+        proof: Proof::Never,
+        skip: 0,
+    });
+    let erase = c.heap.make(Cell::Const { name, levels: 0 })?;
+    Ok((
+        c.heap.apply(erase, &[first])?,
+        c.heap.apply(erase, &[second])?,
+    ))
+}
+
+fn ordinary(c: &mut Core<'_>) -> Res<Pair> {
+    let zero = c.levels.zero();
+    let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let prop = c.make(Node::Sort(zero))?;
+    let ty = c.make(Node::Sort(one))?;
+    let var = c.make(Node::BVar(0))?;
+    let mut left = prop;
+    let mut right = c.make(Node::Let(ty, prop, var))?;
+    for _ in 0..4097 {
+        left = c.make(Node::Pi(prop, left))?;
+        right = c.make(Node::Pi(prop, right))?;
+    }
+    Ok((
+        c.eval(left, &Scope::empty())?,
+        c.eval(right, &Scope::empty())?,
+    ))
+}
+
+#[test]
+fn speculative_depth_preserves_erasing_fallback() -> Res<()> {
+    for switches in [Switches::ALL, Switches::NONE] {
+        for (depth, all, none) in [
+            (4, (18, 9), (25, 11)),
+            (8, (38, 21), (53, 27)),
+            (12, (58, 33), (81, 43)),
+        ] {
+            fresh(switches, Limits::DEFAULT, |c| {
+                let pair = build(c, 4096, Shape::Lambda)?;
+                let (left, right) = erased(c, pair)?;
+                c.limits.max_depth = depth;
+                c.steps = 0;
+                c.limits.max_steps = 512;
+                c.ceiling = 512;
+                let before = c.heap.size();
+                assert!(c.conv(left, right)?);
+                let expected = if switches == Switches::ALL { all } else { none };
+                assert_eq!((c.steps, c.heap.size().saturating_sub(before)), expected);
+                assert_eq!(c.depth, 0);
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn speculative_failure_marks_only_expensive_comparisons() -> Res<()> {
+    for switches in [Switches::ALL, Switches::NONE] {
+        for budget in [2046, 2047, 2048, 2049, 3000] {
+            fresh(switches, Limits::DEFAULT, |c| {
+                let args = ordinary(c)?;
+                let tail = erased(c, args)?;
+                let root = prefix(c, tail, 0)?;
+                c.steps = 0;
+                assert_eq!(c.attempt(budget, |c| c.conv(root.0, root.1)), Ok(None));
+                assert_eq!(c.depth, 0);
+                assert_eq!(c.steps, budget.saturating_add(1));
+                let enabled = switches == Switches::ALL;
+                for ((first, second), threshold) in [(root, 2047), (tail, 2049), (args, 2050)] {
+                    assert_eq!(c.caches.conv.get(key(first, second)), None);
+                    assert_eq!(
+                        c.caches.conv.get(failed_key(first, second)),
+                        (enabled && budget >= threshold).then_some(HEAVY)
+                    );
+                }
+                let spent = c.steps;
+                c.limits.max_steps = spent.saturating_add(64);
+                c.ceiling = c.limits.max_steps;
+                let answer = c.conv(tail.0, tail.1);
+                if enabled && budget >= 2049 {
+                    assert_eq!(answer, Ok(true));
+                    assert_eq!(c.steps.saturating_sub(spent), 4);
+                } else {
+                    assert_eq!(answer, Err(Code::STEPS));
+                }
+                assert_eq!(c.depth, 0);
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn memo_window_keeps_the_outermost_4096_continuations() -> Res<()> {
+    for n in [4096, 4097, 4098, 4100] {
+        fresh(Switches::ALL, Limits::DEFAULT, |c| {
+            let (mut left, mut right) = build(c, n, Shape::Lambda)?;
+            assert_eq!(c.conv(left, right), Ok(true));
+            for index in 0..n {
+                let warm = index <= 4096;
+                assert_eq!(c.caches.conv.get(key(left, right)), warm.then_some(1));
+                c.ceiling = c.steps;
+                let result = c.conv(right, left);
+                assert_eq!(result, if warm { Ok(true) } else { Err(Code::BUDGET) });
+                c.ceiling = c.limits.max_steps;
+                let domain = c.domain(left)?;
+                let local = c.open_with(&[left, right], domain)?;
+                left = c.codomain(left, local)?;
+                right = c.codomain(right, local)?;
+            }
+            assert_eq!(left, right);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_attempts_restore_logical_depth_on_every_exit() -> Res<()> {
+    for switches in [Switches::ALL, Switches::NONE] {
+        fresh(switches, Limits::DEFAULT, |c| {
+            let deep = build(c, 32, Shape::Lambda)?;
+            let shallow = build(c, 3, Shape::Alternating)?;
+            c.limits.max_depth = 8;
+            let result = c.attempt(u64::MAX, |c| {
+                assert_eq!(c.attempt(u64::MAX, |c| c.conv(deep.0, deep.1)), Ok(None));
+                assert_eq!(c.depth, 0);
+                assert!(c.conv(shallow.0, shallow.1)?);
+                assert_eq!(c.depth, 0);
+                let result = c.conv(deep.0, deep.1);
+                assert_eq!(c.depth, 0);
+                result
+            });
+            assert_eq!(result, Ok(None));
+            assert_eq!(c.depth, 0);
+            c.limits.max_depth = 2;
+            assert!(c.conv(deep.0, deep.1)?);
+            Ok(())
+        })?;
     }
     Ok(())
 }

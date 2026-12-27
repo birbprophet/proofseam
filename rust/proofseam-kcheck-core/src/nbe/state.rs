@@ -344,6 +344,7 @@ pub struct Core<'a> {
     pub(super) v320: bool,
     pub(super) steps: u64,
     pub(super) ceiling: u64,
+    pub(super) speculating: bool,
     pub(super) wasted: u64,
     pub(super) depth: u32,
     pub(super) retreats: u32,
@@ -396,6 +397,7 @@ impl<'a> Core<'a> {
             v320,
             steps: 0,
             ceiling: limits.max_steps,
+            speculating: false,
             wasted: 0,
             depth: 0,
             retreats: 0,
@@ -593,7 +595,9 @@ impl<'a> Core<'a> {
         let (outer, depth) = (self.ceiling, self.depth);
         let (args, spine, vars) = (self.args.len(), self.spine.len(), self.heap.vars_len());
         self.ceiling = outer.min(self.steps.saturating_add(budget));
+        let speculative = core::mem::replace(&mut self.speculating, true);
         let result = f(self);
+        self.speculating = speculative;
         self.ceiling = outer;
         match result {
             Err(Code::BUDGET | Code::DEPTH) if self.steps <= outer => {

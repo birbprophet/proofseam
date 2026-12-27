@@ -1,6 +1,7 @@
 mod arg_probe;
 mod binder_cache;
 mod look;
+mod memo;
 mod nat_offset;
 mod unit_inductive;
 
@@ -56,25 +57,8 @@ impl Core<'_> {
             let step = core.step(a, b)?;
             core.resolve(step)
         });
-        if result == Err(Code::BUDGET) && self.steps.saturating_sub(start) >= HEAVY_STEPS {
-            let probed = failed_key(a, b);
-            if self.caches.conv.get(probed).is_none() {
-                self.caches.conv.set(probed, HEAVY);
-            }
-        }
-        let equal = result?;
-        self.caches.conv.set(key(a, b), u64::from(equal));
-        Ok(equal)
-    }
-
-    fn known_pair(&self, a: Val, b: Val) -> Option<bool> {
-        if a == b {
-            return Some(true);
-        }
-        hit(Event::ConvCall);
-        let known = self.caches.conv.get(key(a, b))?;
-        hit(Event::ConvCached);
-        Some(known != 0)
+        self.finish_pair(a, b, start, result);
+        result
     }
 
     fn decide(&mut self, a: Val, b: Val) -> Res<Option<Step>> {
@@ -98,29 +82,34 @@ impl Core<'_> {
 
     fn resolve(&mut self, mut step: Step) -> Res<bool> {
         const MAX_MEMO: usize = 4096;
+        let depth = self.depth;
         let mut seen = Vec::new();
-        let equal = loop {
+        let result = (|| loop {
             let outcome = match step {
-                Step::Decided(result) => break result,
+                Step::Decided(result) => return Ok(result),
                 Step::Binders(a, b) => self.binders(a, b)?,
                 Step::Stuck(a, b) => self.late(a, b)?,
             };
             let (a, b) = match outcome {
-                Outcome::Decided(result) => break result,
+                Outcome::Decided(result) => return Ok(result),
                 Outcome::Tail(a, b) => (a, b),
             };
             if let Some(known) = self.known_pair(a, b) {
-                break known;
+                return Ok(known);
+            }
+            if self.speculating {
+                self.enter()?;
             }
             if self.caches.enabled(4) && seen.len() < MAX_MEMO {
-                seen.push(key(a, b));
+                seen.push((a, b, self.steps));
             }
             step = self.step(a, b)?;
-        };
-        for inner in seen.into_iter().rev() {
-            self.caches.conv.set(inner, u64::from(equal));
+        })();
+        self.depth = depth;
+        for (a, b, start) in seen.into_iter().rev() {
+            self.finish_pair(a, b, start, result);
         }
-        Ok(equal)
+        result
     }
 
     fn binders(&mut self, a: Val, b: Val) -> Res<Outcome> {
