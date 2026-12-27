@@ -1,11 +1,12 @@
 use super::super::fail::{Fail, Res};
 use super::super::recall::Fixed;
-use super::super::table::{Memo, pair, split};
+use super::super::table::{Memo, index, pair, split};
 use super::super::tally::{Event, hit};
-use super::super::term::{Node, Term, TermId, Terms};
+use super::super::term::{Node, Term, TermId};
 use super::super::value::{Heap, Scope, Val, pair_key as key};
 
 const LARGE: u32 = 8;
+const MAX_CAPTURE_RANGE: u32 = 256;
 
 pub(super) trait Host<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &Fixed, &Memo, &Memo, bool);
@@ -20,7 +21,7 @@ enum Step {
 }
 
 struct Ctx<'a> {
-    terms: &'a Terms<'a>,
+    heap: &'a Heap<'a>,
     fixed: &'a Fixed,
     rooted: &'a Memo,
     conv: &'a Memo,
@@ -36,21 +37,71 @@ fn closed_val(ctx: &Ctx<'_>, term: TermId, info: &Term, root: u32) -> Option<Val
     val.some()
 }
 
-fn probe(ctx: &Ctx<'_>, left: (TermId, u32), right: (TermId, u32)) -> Option<bool> {
+impl Heap<'_> {
+    fn warmed(&self, term: TermId, info: &Term, scope: &Scope, frame: &Scope) -> bool {
+        let Some((previous, root, values)) = &self.warm_binder else {
+            return false;
+        };
+        if *previous != term || *root != scope.root() {
+            return false;
+        }
+        let same = |idx| {
+            let value = self.peek(scope, idx);
+            value != Val::NONE
+                && value == self.peek(frame, idx)
+                && values.get(index(idx)) == Some(&value)
+        };
+        let mut mask = info.mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros();
+            mask &= mask.wrapping_sub(1);
+            if mask == 0 && info.uses_far() {
+                let range = self.terms.range(term, info);
+                return range <= MAX_CAPTURE_RANGE && (idx..range).all(same);
+            }
+            if !same(idx) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline(never)]
+    fn mark_walk(&mut self, term: TermId, scope: &Scope, frame: &Scope) {
+        let range = self.terms.range(term, self.terms.get(term));
+        if range > MAX_CAPTURE_RANGE {
+            return;
+        }
+        let mut values = [Val::NONE; 256];
+        for (idx, value) in (0..range).zip(&mut values) {
+            let captured = self.peek(scope, idx);
+            if captured == self.peek(frame, idx) {
+                *value = captured;
+            }
+        }
+        self.warm_binder = Some((term, scope.root(), values));
+    }
+}
+
+fn probe(ctx: &Ctx<'_>, left: (TermId, &Scope), right: (TermId, &Scope)) -> Option<bool> {
     if !ctx.cache_conv {
         return None;
     }
-    let (li, ri) = (ctx.terms.get(left.0), ctx.terms.get(right.0));
+    let (li, ri) = (ctx.heap.terms.get(left.0), ctx.heap.terms.get(right.0));
+    let large = li.size() > LARGE && ri.size() > LARGE;
+    if large
+        && left.0 == right.0
+        && (li.params() == 0 || left.1.root() == right.1.root())
+        && (li.closed() || ctx.heap.warmed(left.0, li, left.1, right.1))
+    {
+        return Some(true);
+    }
     if !li.closed() || !ri.closed() {
         return None;
     }
-    let large = li.size() > LARGE && ri.size() > LARGE;
-    if large && left.0 == right.0 && (li.params() == 0 || left.1 == right.1) {
-        return Some(true);
-    }
     let (lv, rv) = (
-        closed_val(ctx, left.0, li, left.1)?,
-        closed_val(ctx, right.0, ri, right.1)?,
+        closed_val(ctx, left.0, li, left.1.root())?,
+        closed_val(ctx, right.0, ri, right.1.root())?,
     );
     if large && lv == rv {
         return Some(true);
@@ -73,6 +124,7 @@ pub(super) fn run<'a>(
     let start = heap.vars_len();
     let (mut scope, mut frame) = (heap.opened(a)?, heap.opened(b)?);
     let mut level = heap.level(a).max(heap.level(b));
+    let mut pending = None;
     let result = (|| -> Res<Step> {
         let mut stepped = false;
         loop {
@@ -90,14 +142,23 @@ pub(super) fn run<'a>(
             if stepped && cache_conv {
                 let hit_val = {
                     let (heap, fixed, rooted, conv, on) = host.parts();
+                    if pending.is_none() && left == right {
+                        let info = heap.terms.get(left);
+                        if !info.closed()
+                            && info.size() > LARGE
+                            && (info.params() == 0 || scope.root() == frame.root())
+                        {
+                            pending = Some((left, scope, frame));
+                        }
+                    }
                     let ctx = Ctx {
-                        terms: &heap.terms,
+                        heap,
                         fixed,
                         rooted,
                         conv,
                         cache_conv: on,
                     };
-                    probe(&ctx, (left, scope.root()), (right, frame.root()))
+                    probe(&ctx, (left, &scope), (right, &frame))
                 };
                 if let Some(eq) = hit_val {
                     return Ok(Step::Decided(eq));
@@ -127,7 +188,16 @@ pub(super) fn run<'a>(
             host.eval(right, &frame)?,
         ))
     })();
-    host.parts().0.truncate_vars(start);
+    let completed = matches!(result, Ok(Step::Decided(true)))
+        || matches!(result, Ok(Step::Stuck(first, second)) if first == second);
+    let heap = host.parts().0;
+    if completed
+        && let Some((term, outer, other)) = pending
+        && term != left
+    {
+        heap.mark_walk(term, &outer, &other);
+    }
+    heap.truncate_vars(start);
     match result? {
         Step::Decided(eq) => Ok(eq),
         Step::Stuck(first, second) => host.conv(first, second),

@@ -202,6 +202,7 @@ pub struct Heap<'a> {
     contexts: Vec<Context>,
     known_contexts: PairMap<CTX_MOST_KEPT>,
     cached_chain: Option<(usize, u32, u32)>,
+    pub(super) warm_binder: Option<(TermId, u32, [Val; 256])>,
     max_nodes: usize,
     share_locals: bool,
 }
@@ -272,6 +273,7 @@ impl<'a> Heap<'a> {
             contexts: spare.contexts,
             known_contexts: spare.known_contexts,
             cached_chain: None,
+            warm_binder: None,
             max_nodes: index(max_nodes.min(ID_LIMIT)),
             share_locals,
         };
@@ -311,6 +313,7 @@ impl<'a> Heap<'a> {
     pub fn clear(&mut self) {
         self.epoch = EPOCHS.fetch_add(1, Relaxed);
         self.terms.clear_scratch();
+        self.warm_binder = None;
         self.slots.clear();
         self.slots.shrink_to(RETAIN);
         self.known.clear::<KNOWN_MOST_KEPT>();
