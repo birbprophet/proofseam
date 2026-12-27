@@ -646,6 +646,53 @@ impl<const N: usize> Table<N> {
 }
 
 #[derive(Clone, Debug)]
+pub(super) struct SoftFar {
+    pub(super) slots: Vec<[u32; 4]>,
+    pub(super) words: Vec<u32>,
+    pub(super) noted: Vec<u32>,
+    pub(super) buf: Vec<u32>,
+    pub(super) len: usize,
+}
+
+impl SoftFar {
+    const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            words: Vec::new(),
+            noted: Vec::new(),
+            buf: Vec::new(),
+            len: 0,
+        }
+    }
+
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.slots.iter().filter(|slot| slot[2] != 0).count()
+    }
+
+    fn forget_noted(&mut self) {
+        for slot in self.noted.drain(..) {
+            if let Some(entry) = self.slots.get_mut(index(slot))
+                && entry[2] != 0
+            {
+                entry[2] = 0;
+                self.len = self.len.saturating_sub(1);
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.noted.clear();
+        self.buf.clear();
+        if self.len != 0 || !self.words.is_empty() {
+            self.slots.fill([0; 4]);
+            self.words.clear();
+            self.len = 0;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Recall {
     tiny: TinyTable,
     near: Table<NEAR>,
@@ -653,6 +700,7 @@ pub struct Recall {
     soft_tiny: TinyTable,
     soft_near: Table<NEAR>,
     soft_wide: Table<WIDE>,
+    pub(super) soft_far: SoftFar,
     cells: Memo,
     noted: Vec<u64>,
 }
@@ -673,6 +721,7 @@ impl Recall {
             soft_tiny: TinyTable::new(),
             soft_near: Table::new(),
             soft_wide: Table::new(),
+            soft_far: SoftFar::new(),
             cells: Memo::new(MOST, true),
             noted: Vec::new(),
         }
@@ -770,7 +819,8 @@ impl Recall {
             .saturating_add(self.near.held())
             .saturating_add(self.soft_near.held())
             .saturating_add(self.wide.held())
-            .saturating_add(self.soft_wide.held());
+            .saturating_add(self.soft_wide.held())
+            .saturating_add(self.soft_far.held());
         tables.saturating_add(self.cells.held())
     }
 
@@ -781,6 +831,7 @@ impl Recall {
         self.soft_tiny.forget_noted();
         self.soft_near.forget_noted();
         self.soft_wide.forget_noted();
+        self.soft_far.forget_noted();
         for at in self.noted.drain(..) {
             self.cells.set(at, 0);
         }
@@ -793,6 +844,7 @@ impl Recall {
         self.soft_tiny.clear();
         self.soft_near.clear();
         self.soft_wide.clear();
+        self.soft_far.clear();
         self.cells.clear();
         self.noted.clear();
     }
@@ -861,6 +913,13 @@ mod tests {
         }
     }
 
+    fn next_u32(state: &mut u64) -> u32 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        u32::try_from(*state >> 32).unwrap_or(0)
+    }
+
     fn run_round(
         recall: &mut Recall,
         model: &mut BTreeMap<(usize, u32), Found>,
@@ -868,37 +927,25 @@ mod tests {
         round: u32,
         count: u32,
     ) {
-        let mut next = || -> u32 {
-            *state ^= *state << 13;
-            *state ^= *state >> 7;
-            *state ^= *state << 17;
-            u32::try_from(*state & u64::from(u32::MAX)).unwrap_or(0)
-        };
+        let mut next = || next_u32(state);
         for step in 0..count {
-            let used = match next() & 3 {
-                0 => 0,
-                1 => TINY,
-                2 => NEAR,
-                _ => WIDE,
-            };
+            let used = [0, TINY, NEAR, WIDE]
+                .get(usize::try_from(next() & 3).unwrap_or(0))
+                .copied()
+                .unwrap_or(WIDE);
             let id = next() & 0x3ff;
             let key = make_key(used, id, 0);
             let pending = next().trailing_zeros() >= 3;
+            let base = round.saturating_mul(10_000).saturating_add(step);
             let val = if next().trailing_zeros() >= 2 {
                 Val::NONE
             } else {
-                Val(round
-                    .saturating_mul(10_000)
-                    .saturating_add(step)
-                    .saturating_add(1))
+                Val(base.saturating_add(1))
             };
             let ty = if (next() & 3) == 1 {
                 Val::NONE
             } else {
-                Val(round
-                    .saturating_mul(10_000)
-                    .saturating_add(step)
-                    .saturating_add(500_000))
+                Val(base.saturating_add(500_000))
             };
             let entry = Found { value: val, ty };
             recall.store(&key, entry, pending);
@@ -967,22 +1014,18 @@ mod tests {
     #[test]
     fn a_cleared_recall_answers_like_a_new_one_whatever_it_held() {
         let mut state = 0x2545_f491_4f6c_dd1d_u64;
-        let mut next = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            u32::try_from(state >> 32).unwrap_or(0)
-        };
+        let mut next = || next_u32(&mut state);
         let mut used = Recall::new();
         let mut lost = 0;
+        let pick_size = |r: u32| {
+            [TINY, NEAR, WIDE]
+                .get(usize::try_from(r % 3).unwrap_or(0))
+                .copied()
+                .unwrap_or(WIDE)
+        };
         for held in [0, 900, 1_100, 5_000, 40, 20_000, 3_000] {
             for _ in 0..held {
-                let size = match next() % 3 {
-                    0 => TINY,
-                    1 => NEAR,
-                    _ => WIDE,
-                };
-                let key = make_key(size, next(), 0);
+                let key = make_key(pick_size(next()), next(), 0);
                 let found = Found {
                     value: Val(next() | 1),
                     ty: Val::NONE,
@@ -992,12 +1035,7 @@ mod tests {
             used.clear();
             let mut fresh = Recall::new();
             for at in 0..6_000 {
-                let size = match next() % 3 {
-                    0 => TINY,
-                    1 => NEAR,
-                    _ => WIDE,
-                };
-                let key = make_key(size, next() & 0xfff, 0);
+                let key = make_key(pick_size(next()), next() & 0xfff, 0);
                 let found = [&used, &fresh].map(|recall| {
                     let found = recall.find(&key);
                     (found.value, found.ty)
@@ -1027,33 +1065,20 @@ mod tests {
         let mut table = TinyTable::new();
         assert_eq!(table.entries.len(), 0);
         let probe = make_key(TINY, 1, 0);
+        let empty = table.find(&probe);
         assert_eq!(
-            (table.find(&probe).value, table.find(&probe).ty),
-            (Val::NONE, Val::NONE)
+            (empty.value, empty.ty, table.entries.len()),
+            (Val::NONE, Val::NONE, 0)
         );
-        assert_eq!(table.entries.len(), 0);
-
-        table.store(
-            &probe,
-            Found {
-                value: Val(42),
-                ty: Val(99),
-            },
-            false,
-        );
-        assert_eq!(table.size, TINY_START);
-        assert_eq!(table.entries.len(), TINY_START);
-        assert_eq!(table.find(&probe).value, Val(42));
-        assert_eq!(table.find(&probe).ty, Val(99));
-
-        let mut model: BTreeMap<u32, Found> = BTreeMap::new();
-        model.insert(
-            1,
-            Found {
-                value: Val(42),
-                ty: Val(99),
-            },
-        );
+        let seed = Found {
+            value: Val(42),
+            ty: Val(99),
+        };
+        table.store(&probe, seed, false);
+        let hit = table.find(&probe);
+        assert_eq!((table.size, table.entries.len()), (TINY_START, TINY_START));
+        assert_eq!((hit.value, hit.ty), (Val(42), Val(99)));
+        let mut model: BTreeMap<u32, Found> = BTreeMap::from([(1, seed)]);
         let mut state = 0xd6e8_feb8_6659_fd93_u64;
         let mut saw_full = false;
         for step in 2_u32..8_000 {
@@ -1112,66 +1137,45 @@ mod tests {
         assert!(table.epoch >= 1 && table.epoch < 16);
     }
 
-    fn verify_quote_map_invariants(map: &super::QuoteMap, model: &BTreeMap<(u32, u32), TermId>) {
-        use alloc::collections::BTreeSet;
+    fn quote_probe(map: &super::QuoteMap, key: u64) -> Option<TermId> {
+        let len = map.slots.len();
+        let mask = len.wrapping_sub(1);
+        let home = super::index(hash1(key)) & mask;
+        for offset in 0..len.min(super::MAX_QUOTE_PROBE) {
+            let cur = map.slots.get(home.wrapping_add(offset) & mask)?;
+            if cur.stamp != map.stamp {
+                return None;
+            }
+            if cur.key == key {
+                return Some(TermId(cur.value));
+            }
+        }
+        None
+    }
 
-        use super::{MAX_QUOTE_CAP, MAX_QUOTE_PROBE, QUOTE_START};
+    fn verify_quote_map_invariants(map: &super::QuoteMap, model: &BTreeMap<(u32, u32), TermId>) {
+        use super::{MAX_QUOTE_CAP, QUOTE_START};
+        use alloc::collections::BTreeSet;
 
         let len = map.slots.len();
         if len == 0 {
-            assert_eq!(map.len, 0);
-            assert_eq!(map.held(), 0);
+            assert_eq!((map.len, map.held()), (0, 0));
             return;
         }
         assert!((QUOTE_START..=MAX_QUOTE_CAP).contains(&len) && len.is_power_of_two());
         let live = map.held();
-        assert_eq!(map.len, live);
-        assert!(live <= len);
-
-        let mask = len.wrapping_sub(1);
-        let window = len.min(MAX_QUOTE_PROBE);
+        assert!(map.len == live && live <= len);
         let mut seen = BTreeSet::new();
         for slot in &map.slots {
             if slot.stamp != map.stamp {
                 continue;
             }
             assert!(seen.insert(slot.key), "duplicate key in QuoteMap");
-            let home = super::index(hash1(slot.key)) & mask;
-            let mut found = false;
-            for offset in 0..window {
-                let at = home.wrapping_add(offset) & mask;
-                let Some(cur) = map.slots.get(at) else {
-                    break;
-                };
-                assert_eq!(cur.stamp, map.stamp, "broken probe chain");
-                if cur.key == slot.key {
-                    assert_eq!(cur.value, slot.value);
-                    found = true;
-                    break;
-                }
-            }
-            assert!(found, "live key outside bounded probe window");
+            assert_eq!(quote_probe(map, slot.key), Some(TermId(slot.value)));
         }
-
         for (&(term, place), &expected) in model {
-            let key = pair(place, term);
-            let home = super::index(hash1(key)) & mask;
-            let mut probe_found = None;
-            for offset in 0..window {
-                let at = home.wrapping_add(offset) & mask;
-                let Some(cur) = map.slots.get(at) else {
-                    break;
-                };
-                if cur.stamp != map.stamp {
-                    break;
-                }
-                if cur.key == key {
-                    probe_found = Some(TermId(cur.value));
-                    break;
-                }
-            }
             let got = map.find(TermId(term), place);
-            assert_eq!(got, probe_found);
+            assert_eq!(got, quote_probe(map, pair(place, term)));
             if let Some(found) = got {
                 assert_eq!(found, expected);
             }
@@ -1196,12 +1200,7 @@ mod tests {
         assert_eq!(max_clamped.held(), 0);
 
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut next = || -> u32 {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            u32::try_from(state >> 32).unwrap_or(0)
-        };
+        let mut next = || next_u32(&mut state);
 
         for limit in [1_usize, 2, 17, 64, 128, 300] {
             let mut map = QuoteMap::new(limit);
@@ -1249,9 +1248,7 @@ mod tests {
         assert_eq!(shrink_map.held(), 0);
         assert!(shrink_map.size() > QUOTE_MOST_KEPT);
         shrink_map.clear();
-        assert_eq!(shrink_map.held(), 0);
-        assert_eq!(shrink_map.size(), 0);
-
+        assert_eq!((shrink_map.held(), shrink_map.size()), (0, 0));
         let mut kept_map = QuoteMap::new(QUOTE_MOST_KEPT);
         for id in 0..1_024_u32 {
             kept_map.note(TermId(id), 1, TermId(id.saturating_add(1)));
@@ -1259,8 +1256,7 @@ mod tests {
         let kept_size = kept_map.size();
         assert!(kept_size > 0 && kept_size <= QUOTE_MOST_KEPT);
         kept_map.clear();
-        assert_eq!(kept_map.held(), 0);
-        assert_eq!(kept_map.size(), kept_size);
+        assert_eq!((kept_map.held(), kept_map.size()), (0, kept_size));
     }
 
     fn verify_collision_ring_at_cap_64() {
@@ -1303,8 +1299,7 @@ mod tests {
             let val = TermId(900_100_u32.saturating_add(u32::try_from(idx).unwrap_or(0)));
             collide.note(TermId(term), place, val);
             cmodel.insert((term, place), val);
-            assert_eq!(collide.size(), 64);
-            assert_eq!(collide.held(), 64);
+            assert_eq!((collide.size(), collide.held()), (64, 64));
             assert_eq!(collide.find(TermId(term), place), Some(val));
             verify_quote_map_invariants(&collide, &cmodel);
         }
@@ -1323,47 +1318,48 @@ mod tests {
             model.insert((id, 1), val);
             id = id.saturating_add(1);
         }
-        assert_eq!(map.size(), 128);
-        assert_eq!(map.held(), 96);
-
+        assert_eq!((map.size(), map.held()), (128, 96));
         let mut empty_home_inserted = 0_usize;
         while map.held() < 128 && id < 20_000 {
-            let key = pair(1, id);
-            let home = super::index(hash1(key)) & 127;
+            let home = super::index(hash1(pair(1, id))) & 127;
             let was_empty = map.slots.get(home).is_some_and(|s| s.stamp != map.stamp);
             let before = map.held();
             let val = TermId(id.saturating_add(10_000));
             map.note(TermId(id), 1, val);
             model.insert((id, 1), val);
             if was_empty {
-                assert_eq!(map.held(), before.saturating_add(1));
-                assert_eq!(map.find(TermId(id), 1), Some(val));
+                assert_eq!(
+                    (map.held(), map.find(TermId(id), 1)),
+                    (before.saturating_add(1), Some(val))
+                );
                 empty_home_inserted = empty_home_inserted.saturating_add(1);
             }
             id = id.saturating_add(1);
         }
-        assert!(empty_home_inserted > 0);
-        assert_eq!(map.size(), 128);
-        assert_eq!(map.held(), 128);
+        assert!(empty_home_inserted > 0 && map.size() == 128 && map.held() == 128);
         verify_quote_map_invariants(&map, &model);
-
         let mut big = QuoteMap::new(1 << 22);
         let leaves = 3_145_729_u32;
         for leaf in 0..leaves {
             big.note(TermId(leaf), 1, TermId(leaf.saturating_add(1)));
         }
-        assert_eq!(big.size(), 1 << 22);
-        assert_eq!(big.len, usize::try_from(leaves).unwrap_or(0));
-
+        assert_eq!(
+            (big.size(), big.len),
+            (1 << 22, usize::try_from(leaves).unwrap_or(0))
+        );
         let shared_start = leaves.saturating_add(100);
         for off in 0..64_u32 {
-            let term = TermId(shared_start.saturating_add(off));
-            let val = TermId(10_000_000_u32.saturating_add(off));
-            big.note(term, 1, val);
+            big.note(
+                TermId(shared_start.saturating_add(off)),
+                1,
+                TermId(10_000_000_u32.saturating_add(off)),
+            );
         }
         for off in 0..64_u32 {
-            let term = TermId(shared_start.saturating_add(off));
-            let val = TermId(10_000_000_u32.saturating_add(off));
+            let (term, val) = (
+                TermId(shared_start.saturating_add(off)),
+                TermId(10_000_000_u32.saturating_add(off)),
+            );
             assert_eq!(
                 big.find(term, 1),
                 Some(val),
@@ -1371,7 +1367,6 @@ mod tests {
             );
         }
         big.clear();
-        assert_eq!(big.size(), 0);
-        assert_eq!(big.held(), 0);
+        assert_eq!((big.size(), big.held()), (0, 0));
     }
 }

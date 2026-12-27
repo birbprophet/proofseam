@@ -1084,3 +1084,778 @@ fn checker_shared_open_let_and_proj_rejects_ill_typed_and_non_convertible() -> M
     }
     Ok(())
 }
+
+fn build_pure_wide_dag(tables: &mut Tables, spec: &WideSpec) -> Made<ExportId> {
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f = push_node(tables, ExportNode::Const(spec.comb, empty))?;
+    let bv0 = push_node(tables, ExportNode::BVar(0))?;
+    let mut seed = bv0;
+    for idx in 1..spec.free_count {
+        let bv = push_node(tables, ExportNode::BVar(idx))?;
+        let a = push_node(tables, ExportNode::App(f, seed))?;
+        seed = push_node(tables, ExportNode::App(a, bv))?;
+    }
+    if let Some(far) = spec.far_var {
+        let bv = push_node(tables, ExportNode::BVar(far))?;
+        let a = push_node(tables, ExportNode::App(f, seed))?;
+        seed = push_node(tables, ExportNode::App(a, bv))?;
+    }
+    let mut cur = if let Some(struct_name) = spec.use_proj {
+        push_node(tables, ExportNode::Proj(struct_name, 0, seed))?
+    } else {
+        push_node(tables, ExportNode::Let(spec.ty, seed, bv0))?
+    };
+    for _ in 0..spec.depth {
+        let a = push_node(tables, ExportNode::App(f, cur))?;
+        let b = push_node(tables, ExportNode::App(a, cur))?;
+        cur = if let Some(struct_name) = spec.use_proj {
+            push_node(tables, ExportNode::Proj(struct_name, 0, b))?
+        } else {
+            push_node(tables, ExportNode::Let(spec.ty, b, bv0))?
+        };
+    }
+    Ok(cur)
+}
+
+fn check_far_scaling_case(free_count: u32, far_var: Option<u32>, is_proj: bool) -> Made<()> {
+    let bind_count = far_var.map_or(free_count, |f| f.saturating_add(1));
+    let mut steps_all = Vec::new();
+    for depth in [1_usize, 4, 8, 12, 14, 18, 22] {
+        let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
+        let dag = if let Some(far) = far_var {
+            if is_proj {
+                build_proj_dag(&mut tables, comb, struct_name, far, depth)?
+            } else {
+                build_let_dag(&mut tables, comb, prop, far, depth)?
+            }
+        } else {
+            build_pure_wide_dag(
+                &mut tables,
+                &WideSpec {
+                    comb,
+                    ty: prop,
+                    free_count,
+                    far_var: None,
+                    depth,
+                    use_proj: is_proj.then_some(struct_name),
+                    share_inner_app: false,
+                },
+            )?
+        };
+        let term = term_of(&tables, dag)?;
+        let prop_term = term_of(&tables, prop)?;
+        let mut core_all = make_core(&tables, &library, LIMITS, Switches::ALL);
+        let ty_all = core_all
+            .eval(prop_term, &Scope::empty())
+            .map_err(|e| format!("{e:?}"))?;
+        let scope_all =
+            bind_locals(&mut core_all, bind_count, ty_all).map_err(|e| format!("{e:?}"))?;
+        let (v1, v2, s_all) =
+            eval_twice(&mut core_all, term, &scope_all).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(v1, v2);
+        steps_all.push((depth, s_all));
+
+        if depth <= 14 {
+            let mut core_none = make_core(&tables, &library, LIMITS, Switches::NONE);
+            let ty_none = core_none
+                .eval(prop_term, &Scope::empty())
+                .map_err(|e| format!("{e:?}"))?;
+            let scope_none =
+                bind_locals(&mut core_none, bind_count, ty_none).map_err(|e| format!("{e:?}"))?;
+            let (n1, n2, s_none) =
+                eval_twice(&mut core_none, term, &scope_none).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(n1, n2);
+            assert_eq!(
+                v1, n1,
+                "free={free_count} far={far_var:?} proj={is_proj} d={depth}"
+            );
+            assert_eq!(
+                core_all.heap.size(),
+                core_none.heap.size(),
+                "extra Core.heap alloc free={free_count} far={far_var:?} proj={is_proj} d={depth}"
+            );
+            assert!(s_all <= s_none, "s_all={s_all} > s_none={s_none}");
+            if depth == 14 {
+                assert!(
+                    s_none > s_all.saturating_mul(200),
+                    "expected exponential gap at d=14: free={free_count} far={far_var:?} proj={is_proj} all={s_all} none={s_none}"
+                );
+            }
+        }
+    }
+    let s14 = steps_all
+        .iter()
+        .find(|&&(d, _)| d == 14)
+        .map(|&(_, s)| s)
+        .ok_or("s14")?;
+    let s22 = steps_all
+        .iter()
+        .find(|&&(d, _)| d == 22)
+        .map(|&(_, s)| s)
+        .ok_or("s22")?;
+    assert!(
+        s22 < s14.saturating_mul(3),
+        "expected O(d) scaling for free={free_count} far={far_var:?} proj={is_proj}: s14={s14} s22={s22}"
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_far_and_wide_let_and_proj_dags_match_none_and_scale_linearly() -> Made<()> {
+    for is_proj in [false, true] {
+        for (free_count, far_var) in [(1, Some(31)), (1, Some(64)), (16, None)] {
+            check_far_scaling_case(free_count, far_var, is_proj)?;
+        }
+    }
+    Ok(())
+}
+
+fn build_far_poly_target(
+    tables: &mut Tables,
+    comb: NameId,
+    struct_name: NameId,
+    u: NameId,
+    far_var: Option<u32>,
+    free_count: u32,
+    is_proj: bool,
+) -> Made<(ExportId, ExportId)> {
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let pu = tables.push_level(Level::Param(u)).ok_or("pu")?;
+    let sort_u = push_node(tables, ExportNode::Sort(pu))?;
+    let sort_0 = push_node(tables, ExportNode::Sort(zero))?;
+    let args_u = tables.intern_levels(&[pu]).ok_or("args_u")?;
+    let f = push_node(tables, ExportNode::Const(comb, args_u))?;
+    let bv0 = push_node(tables, ExportNode::BVar(0))?;
+    let mut seed = push_node(tables, ExportNode::App(f, bv0))?;
+    seed = push_node(tables, ExportNode::App(seed, sort_u))?;
+    for idx in 1..free_count {
+        let bv = push_node(tables, ExportNode::BVar(idx))?;
+        let a = push_node(tables, ExportNode::App(f, seed))?;
+        seed = push_node(tables, ExportNode::App(a, bv))?;
+    }
+    if let Some(far) = far_var {
+        let bv = push_node(tables, ExportNode::BVar(far))?;
+        let a = push_node(tables, ExportNode::App(f, seed))?;
+        seed = push_node(tables, ExportNode::App(a, bv))?;
+    }
+    let mut cur = seed;
+    for _ in 0..4 {
+        let a = push_node(tables, ExportNode::App(f, cur))?;
+        let b = push_node(tables, ExportNode::App(a, bv0))?;
+        cur = if is_proj {
+            push_node(tables, ExportNode::Proj(struct_name, 0, b))?
+        } else {
+            push_node(tables, ExportNode::Let(sort_0, b, bv0))?
+        };
+    }
+    Ok((cur, sort_0))
+}
+
+fn eval_with_env(
+    core: &mut Core<'_>,
+    target: TermId,
+    root: u32,
+    ty: Val,
+    levels: &[u32],
+) -> Res<Val> {
+    let mut scope = core.heap.scope(root)?;
+    for &lvl in levels {
+        let local = core.heap.local(lvl, ty)?;
+        scope = core.heap.bind(&scope, local)?;
+    }
+    core.eval(target, &scope)
+}
+
+#[test]
+fn distinct_far_and_wide_contexts_and_roots_never_alias_in_let_or_proj() -> Made<()> {
+    for is_proj in [false, true] {
+        for (free_count, far_var, flip_idx) in [(1, Some(31), 0), (1, Some(64), 0), (16, None, 0)] {
+            let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
+            let comb = tables.intern_name("comb").ok_or("comb")?;
+            let struct_name = tables.intern_name("Pair").ok_or("Pair")?;
+            let u = tables.intern_name("u").ok_or("u")?;
+            let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+            let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+            let two = tables.push_level(Level::Succ(one)).ok_or("two")?;
+            let (dag, sort_0) = build_far_poly_target(
+                &mut tables,
+                comb,
+                struct_name,
+                u,
+                far_var,
+                free_count,
+                is_proj,
+            )?;
+            let target = term_of(&tables, dag)?;
+            let s0_id = term_of(&tables, sort_0)?;
+            let mut library = Library::new(Vec::new());
+            let params_id = library.note_params(&[u]).map_err(|e| format!("{e:?}"))?;
+            let list_one = tables.intern_levels(&[one]).ok_or("list_one")?;
+            let list_two = tables.intern_levels(&[two]).ok_or("list_two")?;
+            let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
+            let mut plain = make_core(&tables, &library, LIMITS, Switches::NONE);
+            let ty_a = core
+                .eval(s0_id, &Scope::empty())
+                .map_err(|e| format!("{e:?}"))?;
+            let ty_b = plain
+                .eval(s0_id, &Scope::empty())
+                .map_err(|e| format!("{e:?}"))?;
+            let roots_a = [
+                core.root(params_id, list_one.0)
+                    .map_err(|e| format!("{e:?}"))?,
+                core.root(params_id, list_two.0)
+                    .map_err(|e| format!("{e:?}"))?,
+            ];
+            let roots_b = [
+                plain
+                    .root(params_id, list_one.0)
+                    .map_err(|e| format!("{e:?}"))?,
+                plain
+                    .root(params_id, list_two.0)
+                    .map_err(|e| format!("{e:?}"))?,
+            ];
+            let bind_count =
+                usize::try_from(far_var.map_or(free_count, |f| f.saturating_add(1))).unwrap_or(0);
+            let mut seen = Vec::new();
+            let base: Vec<u32> = (0..u32::try_from(bind_count).unwrap_or(0)).collect();
+            let mut flip_near = base.clone();
+            if let Some(s) = flip_near.last_mut() {
+                *s = 999;
+            }
+            let mut flip_high = base.clone();
+            if let Some(s) = flip_high.get_mut(flip_idx) {
+                *s = 888;
+            }
+            for (&ra, &rb) in roots_a.iter().zip(&roots_b) {
+                for env in [&base, &flip_near, &flip_high] {
+                    let va = eval_with_env(&mut core, target, ra, ty_a, env)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let vb = eval_with_env(&mut plain, target, rb, ty_b, env)
+                        .map_err(|e| format!("{e:?}"))?;
+                    assert!(val_tree_eq(&core, va, &plain, vb));
+                    assert!(
+                        !seen.contains(&va),
+                        "aliased context in is_proj={is_proj} far={far_var:?}"
+                    );
+                    seen.push(va);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn monotone_budget_parity_for_randomized_far_and_wide_let_proj() -> Made<()> {
+    let mut state = 0x5f37_59df_9e37_79b9_u64;
+    let mut next = || -> u32 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        u32::try_from(state >> 32).unwrap_or(0)
+    };
+    let far_choices: [Option<u32>; 5] = [None, Some(31), Some(32), Some(64), Some(129)];
+    let mut cases: Vec<(u32, Option<u32>, usize, bool)> = vec![
+        (1, Some(600), 2, false),
+        (1, Some(600), 2, true),
+        (15, None, 3, false),
+        (15, None, 3, true),
+    ];
+    for _ in 0..16_usize {
+        let far_var = far_choices
+            .get(usize::try_from(next() % 5).unwrap_or(0))
+            .copied()
+            .flatten();
+        let free_count = if far_var.is_some() {
+            (next() % 12).saturating_add(1)
+        } else {
+            (next() % 6).saturating_add(15)
+        };
+        let depth = usize::try_from((next() % 5).saturating_add(1)).unwrap_or(1);
+        let is_proj = (next() & 1) != 0;
+        cases.push((free_count, far_var, depth, is_proj));
+    }
+    for (free_count, far_var, depth, is_proj) in cases {
+        let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
+        let dag = build_pure_wide_dag(
+            &mut tables,
+            &WideSpec {
+                comb,
+                ty: prop,
+                free_count,
+                far_var,
+                depth,
+                use_proj: is_proj.then_some(struct_name),
+                share_inner_app: false,
+            },
+        )?;
+        let term = term_of(&tables, dag)?;
+        let ty_term = term_of(&tables, prop)?;
+        let bind_count = far_var.map_or(free_count, |f| f.saturating_add(1));
+        for kind in [0_u8, 1, 2] {
+            let min_none = min_limit(
+                &tables,
+                &library,
+                term,
+                ty_term,
+                bind_count,
+                Switches::NONE,
+                kind,
+            )?;
+            let min_all = min_limit(
+                &tables,
+                &library,
+                term,
+                ty_term,
+                bind_count,
+                Switches::ALL,
+                kind,
+            )?;
+            assert!(
+                min_all <= min_none,
+                "budget regression kind={kind} free={free_count} far={far_var:?} d={depth} proj={is_proj}: all={min_all} > none={min_none}"
+            );
+            let min_val = min_limit(
+                &tables, &library, term, ty_term, bind_count, VALUE_ONLY, kind,
+            )?;
+            assert!(
+                min_val <= min_none,
+                "value-only regression kind={kind} free={free_count} far={far_var:?} d={depth} proj={is_proj}: val={min_val} > none={min_none}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn isolated_soft_far_never_evicts_cells_or_inline_app_entries() -> Made<()> {
+    use super::super::recall::{Found, Key, Recall, WIDE};
+    use super::super::table::{hash1, pair};
+
+    let mut recall = Recall::new();
+    let k_cell = Key {
+        words: [0; WIDE],
+        hash: 0,
+        used: 0,
+        cell: Val(77),
+    };
+    let cell_found = Found {
+        value: Val(101),
+        ty: Val(202),
+    };
+    recall.store(&k_cell, cell_found, false);
+    let mut inline_keys = Vec::new();
+    for (idx, used) in [2_usize, 4, 8, WIDE].into_iter().enumerate() {
+        let mut words = [0_u32; WIDE];
+        words[0] = u32::try_from(idx.saturating_add(10)).unwrap_or(10);
+        let key = Key {
+            words,
+            hash: hash1(pair(words[0], 99)),
+            used,
+            cell: Val::NONE,
+        };
+        let found = Found {
+            value: Val(300_u32.saturating_add(u32::try_from(idx).unwrap_or(0))),
+            ty: Val(400_u32.saturating_add(u32::try_from(idx).unwrap_or(0))),
+        };
+        recall.store(&key, found, false);
+        inline_keys.push((key, found));
+    }
+    for i in 0_u32..5_000 {
+        let base = recall.soft_far.buf.len();
+        for w in 0_u32..60 {
+            recall
+                .soft_far
+                .buf
+                .push(i.wrapping_mul(131).wrapping_add(w));
+        }
+        let end = recall.soft_far.buf.len();
+        let hash = hash1(pair(i.wrapping_add(1), 555));
+        let pending = i.trailing_zeros() >= 3;
+        super::shared::store_far(
+            &mut recall.soft_far,
+            (base, end),
+            hash,
+            Val(i.saturating_add(10_000)),
+            pending,
+        );
+        recall.soft_far.buf.truncate(base);
+    }
+    recall.forget_noted();
+    let got_cell = recall.find(&k_cell);
+    assert_eq!(
+        (got_cell.value, got_cell.ty),
+        (cell_found.value, cell_found.ty)
+    );
+    for (key, expected) in &inline_keys {
+        let got = recall.find(key);
+        assert_eq!((got.value, got.ty), (expected.value, expected.ty));
+    }
+    recall.clear();
+    assert_eq!(recall.held(), 0);
+    assert_eq!(recall.find(&k_cell).value, Val::NONE);
+
+    let (mut tables, library, comb, _, prop) = setup_base(LIMITS)?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
+    let bv0 = push_node(&mut tables, ExportNode::BVar(0))?;
+    let mut app_base = bv0;
+    for _ in 0..6 {
+        let a = push_node(&mut tables, ExportNode::App(f, app_base))?;
+        app_base = push_node(&mut tables, ExportNode::App(a, bv0))?;
+    }
+    let _ = push_node(&mut tables, ExportNode::App(f, app_base))?;
+    let _ = push_node(&mut tables, ExportNode::App(f, app_base))?;
+    let far_let = build_let_dag(&mut tables, comb, prop, 31, 10)?;
+    let app_term = term_of(&tables, app_base)?;
+    let far_term = term_of(&tables, far_let)?;
+    let prop_term = term_of(&tables, prop)?;
+    let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
+    let ty = core
+        .eval(prop_term, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+    let scope = bind_locals(&mut core, 32, ty).map_err(|e| format!("{e:?}"))?;
+    let a1 = core.eval(app_term, &scope).map_err(|e| format!("{e:?}"))?;
+    let _ = core.eval(far_term, &scope).map_err(|e| format!("{e:?}"))?;
+    let s_before = core.steps;
+    let a2 = core.eval(app_term, &scope).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(a1, a2);
+    assert_eq!(core.steps.saturating_sub(s_before), 1);
+    Ok(())
+}
+
+#[test]
+fn adversarial_far_let_and_proj_errors_and_stale_scope() -> Made<()> {
+    for is_proj in [false, true] {
+        for (free_count, far_var) in [(1, Some(31)), (1, Some(64)), (16, None)] {
+            let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
+            let dag = build_wide_let_dag(
+                &mut tables,
+                &WideSpec {
+                    comb,
+                    ty: prop,
+                    free_count,
+                    far_var,
+                    depth: 6,
+                    use_proj: is_proj.then_some(struct_name),
+                    share_inner_app: false,
+                },
+            )?;
+            let term = term_of(&tables, dag)?;
+            let prop_term = term_of(&tables, prop)?;
+            let bind_count = far_var.map_or(free_count, |f| f.saturating_add(1));
+            for fail_limits in [
+                Limits {
+                    max_steps: 4,
+                    ..LIMITS
+                },
+                Limits {
+                    max_depth: 3,
+                    ..LIMITS
+                },
+                Limits {
+                    max_nodes: 40,
+                    ..LIMITS
+                },
+            ] {
+                let mut ca = make_core(&tables, &library, fail_limits, Switches::ALL);
+                let mut cn = make_core(&tables, &library, fail_limits, Switches::NONE);
+                let (Ok(ta), Ok(tn)) = (
+                    ca.eval(prop_term, &Scope::empty()),
+                    cn.eval(prop_term, &Scope::empty()),
+                ) else {
+                    continue;
+                };
+                let (Ok(sa), Ok(sn)) = (
+                    bind_locals(&mut ca, bind_count, ta),
+                    bind_locals(&mut cn, bind_count, tn),
+                ) else {
+                    continue;
+                };
+                let (d0, a0, v0) = (ca.depth, ca.args.len(), ca.heap.vars_len());
+                assert_eq!(ca.eval(term, &sa), cn.eval(term, &sn));
+                assert_eq!(
+                    (
+                        ca.depth,
+                        ca.args.len(),
+                        ca.heap.vars_len(),
+                        ca.caches.recall.soft_far.buf.len()
+                    ),
+                    (d0, a0, v0, 0)
+                );
+            }
+            let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
+            let stale_ty = core
+                .eval(prop_term, &Scope::empty())
+                .map_err(|e| format!("{e:?}"))?;
+            let stale_scope =
+                bind_locals(&mut core, bind_count, stale_ty).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(
+                core.eval(term, &Scope::empty()),
+                Err(Code::from(Fail::Loose))
+            );
+            assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
+            core.heap.clear();
+            let err = core.eval(term, &stale_scope);
+            assert_eq!(err, Err(Code::from(Fail::Invalid)));
+            assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
+        }
+    }
+    Ok(())
+}
+
+struct FarCheckerFixture {
+    fx: CheckerFixture,
+    bad_alt_ty: ExportId,
+    binders: u32,
+}
+
+fn build_far_side(
+    tables: &mut Tables,
+    f: ExportId,
+    elem_c: ExportId,
+    seed_c: ExportId,
+    pair_name: Option<NameId>,
+    free_var: u32,
+    alter: bool,
+) -> Made<ExportId> {
+    let mut cur = push_node(tables, ExportNode::BVar(free_var))?;
+    for step in 0..8_usize {
+        let a = push_node(tables, ExportNode::App(f, cur))?;
+        let b = push_node(tables, ExportNode::App(a, cur))?;
+        cur = if let Some(name) = pair_name {
+            let idx = u32::from(alter && step == 0);
+            push_node(tables, ExportNode::Proj(name, idx, b))?
+        } else {
+            let bv0 = push_node(tables, ExportNode::BVar(0))?;
+            let inner = if alter && step == 0 {
+                push_node(tables, ExportNode::App(a, seed_c))?
+            } else {
+                b
+            };
+            push_node(tables, ExportNode::Let(elem_c, inner, bv0))?
+        };
+    }
+    Ok(cur)
+}
+
+fn wrap_binders(
+    tables: &mut Tables,
+    count: u32,
+    ty: ExportId,
+    mut inner: ExportId,
+    is_lam: bool,
+) -> Made<ExportId> {
+    for _ in 0..count {
+        inner = if is_lam {
+            push_node(tables, ExportNode::Lam(ty, inner))?
+        } else {
+            push_node(tables, ExportNode::Forall(ty, inner))?
+        };
+    }
+    Ok(inner)
+}
+
+fn wrap_thm_ty(
+    tables: &mut Tables,
+    binders: u32,
+    elem_c: ExportId,
+    pred_ty: ExportId,
+    p_lhs: ExportId,
+    p_rhs: ExportId,
+) -> Made<ExportId> {
+    let t = push_node(tables, ExportNode::Forall(p_lhs, p_rhs))?;
+    let m = push_node(tables, ExportNode::Forall(pred_ty, t))?;
+    wrap_binders(tables, binders, elem_c, m, false)
+}
+
+fn build_far_checker_fixture(is_proj: bool) -> Made<FarCheckerFixture> {
+    let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+    let sort0 = push_node(&mut tables, ExportNode::Sort(zero))?;
+    let sort1 = push_node(&mut tables, ExportNode::Sort(one))?;
+    let elem = tables.intern_name("Elem").ok_or("Elem")?;
+    let seed = tables.intern_name("seed").ok_or("seed")?;
+    let comb = tables.intern_name("comb").ok_or("comb")?;
+    let pair_name = tables.intern_name("Pair").ok_or("Pair")?;
+    let lhs_name = tables.intern_name("lhs").ok_or("lhs")?;
+    let ok_name = tables.intern_name("ok").ok_or("ok")?;
+    let bad_conv_name = tables.intern_name("bad_conv").ok_or("bad_conv")?;
+    let bad_ty_name = tables.intern_name("bad_ty").ok_or("bad_ty")?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+
+    let elem_c = push_node(&mut tables, ExportNode::Const(elem, empty))?;
+    let seed_c = push_node(&mut tables, ExportNode::Const(seed, empty))?;
+    let pair_c = push_node(&mut tables, ExportNode::Const(pair_name, empty))?;
+    let pair_list = pair_decls(&mut tables, elem_c)?;
+    let comb_ret = if is_proj { pair_c } else { elem_c };
+    let pi2 = push_node(&mut tables, ExportNode::Forall(elem_c, comb_ret))?;
+    let comb_ty = push_node(&mut tables, ExportNode::Forall(elem_c, pi2))?;
+    let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
+    let maybe_pair = is_proj.then_some(pair_name);
+    let binders = 32_u32;
+    let body_lhs = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, 31, false)?;
+    let body_ok = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, 33, false)?;
+    let body_bad_env = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, 32, false)?;
+    let body_bad_alt = build_far_side(&mut tables, f, elem_c, seed_c, maybe_pair, 33, true)?;
+    let lhs_lam = wrap_binders(&mut tables, binders, elem_c, body_lhs, true)?;
+    let lhs_ty = wrap_binders(&mut tables, binders, elem_c, elem_c, false)?;
+    let bad_ty = wrap_binders(&mut tables, binders, elem_c, sort0, false)?;
+    let lhs_c = push_node(&mut tables, ExportNode::Const(lhs_name, empty))?;
+    let mut lhs_applied = lhs_c;
+    for i in (0..binders).rev() {
+        let bv = push_node(&mut tables, ExportNode::BVar(i.saturating_add(1)))?;
+        lhs_applied = push_node(&mut tables, ExportNode::App(lhs_applied, bv))?;
+    }
+    let pred_ty = push_node(&mut tables, ExportNode::Forall(elem_c, sort1))?;
+    let bv0 = push_node(&mut tables, ExportNode::BVar(0))?;
+    let bv1 = push_node(&mut tables, ExportNode::BVar(1))?;
+    let p_lhs = push_node(&mut tables, ExportNode::App(bv0, lhs_applied))?;
+    let p_rhs = push_node(&mut tables, ExportNode::App(bv1, body_bad_env))?;
+    let p_alt = push_node(&mut tables, ExportNode::App(bv1, body_bad_alt))?;
+    let p_ok = push_node(&mut tables, ExportNode::App(bv1, body_ok))?;
+    let ok_ty = wrap_thm_ty(&mut tables, binders, elem_c, pred_ty, p_lhs, p_ok)?;
+    let bad_conv_ty = wrap_thm_ty(&mut tables, binders, elem_c, pred_ty, p_lhs, p_rhs)?;
+    let bad_alt_ty = wrap_thm_ty(&mut tables, binders, elem_c, pred_ty, p_lhs, p_alt)?;
+    let h = push_node(&mut tables, ExportNode::Lam(p_lhs, bv0))?;
+    let p = push_node(&mut tables, ExportNode::Lam(pred_ty, h))?;
+    let ok_val = wrap_binders(&mut tables, binders, elem_c, p, true)?;
+    let axioms = [
+        ("Elem", expr_of(&tables, sort1)?),
+        ("seed", expr_of(&tables, elem_c)?),
+        ("comb", expr_of(&tables, comb_ty)?),
+    ];
+    Ok(FarCheckerFixture {
+        fx: CheckerFixture {
+            tables,
+            pair_list,
+            axioms,
+            lhs_name,
+            lhs_ty,
+            lhs_lam,
+            ok_name,
+            ok_ty,
+            ok_val,
+            bad_conv_name,
+            bad_conv_ty,
+            bad_ty_name,
+            bad_ty,
+        },
+        bad_alt_ty,
+        binders,
+    })
+}
+
+fn fresh_far_checker(is_proj: bool, switches: Switches) -> Made<(FarCheckerFixture, Checker)> {
+    let mut ffx = build_far_checker_fixture(is_proj)?;
+    let policy = AxiomPolicy::custom(vec![
+        String::from("Elem"),
+        String::from("seed"),
+        String::from("comb"),
+    ]);
+    let mut checker = Checker::new(&mut ffx.fx.tables, policy, LIMITS, switches, true)
+        .map_err(|e| format!("{e:?}"))?;
+    for (i, &(name, ty)) in ffx.fx.axioms.iter().enumerate() {
+        if i == 2 {
+            checker
+                .admit(&mut ffx.fx.tables, &ffx.fx.pair_list)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        checker
+            .admit(
+                &mut ffx.fx.tables,
+                &[Declaration::Axiom {
+                    header: header(name, ty),
+                    is_unsafe: false,
+                }],
+            )
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    checker
+        .admit_entry(
+            &mut ffx.fx.tables,
+            &Entry {
+                name: ffx.fx.lhs_name,
+                params: &[],
+                ty: ffx.fx.lhs_ty,
+                value: ffx.fx.lhs_lam,
+                hints: Some(ReducibilityHint::Regular(0)),
+            },
+        )
+        .map_err(|e| format!("{e:?}"))?;
+    Ok((ffx, checker))
+}
+
+#[test]
+fn checker_shared_far_let_and_proj_rejects_mismatched_far_env() -> Made<()> {
+    for is_proj in [false, true] {
+        for switches in [Switches::ALL, Switches::NONE] {
+            let (mut ok_ffx, mut ok_checker) = fresh_far_checker(is_proj, switches)?;
+            assert_eq!(ok_ffx.binders, 32);
+            let ok_res = ok_checker.admit_entry(
+                &mut ok_ffx.fx.tables,
+                &Entry {
+                    name: ok_ffx.fx.ok_name,
+                    params: &[],
+                    ty: ok_ffx.fx.ok_ty,
+                    value: ok_ffx.fx.ok_val,
+                    hints: Some(ReducibilityHint::Regular(0)),
+                },
+            );
+            assert!(
+                ok_res.is_ok(),
+                "is_proj={is_proj} sw={switches:?} err={ok_res:?}"
+            );
+
+            let (mut bad_ffx, mut bad_checker) = fresh_far_checker(is_proj, switches)?;
+            let bad_res = bad_checker.admit_entry(
+                &mut bad_ffx.fx.tables,
+                &Entry {
+                    name: bad_ffx.fx.bad_conv_name,
+                    params: &[],
+                    ty: bad_ffx.fx.bad_conv_ty,
+                    value: bad_ffx.fx.ok_val,
+                    hints: Some(ReducibilityHint::Regular(0)),
+                },
+            );
+            assert!(
+                matches!(bad_res, Err(crate::error::KernelError::TypeMismatch { .. })),
+                "far env mismatch accepted! is_proj={is_proj} sw={switches:?} got={bad_res:?}"
+            );
+
+            let (mut alt_ffx, mut alt_checker) = fresh_far_checker(is_proj, switches)?;
+            let alt_res = alt_checker.admit_entry(
+                &mut alt_ffx.fx.tables,
+                &Entry {
+                    name: alt_ffx.fx.bad_conv_name,
+                    params: &[],
+                    ty: alt_ffx.bad_alt_ty,
+                    value: alt_ffx.fx.ok_val,
+                    hints: Some(ReducibilityHint::Regular(0)),
+                },
+            );
+            assert!(
+                matches!(alt_res, Err(crate::error::KernelError::TypeMismatch { .. })),
+                "altered far step-0 accepted! is_proj={is_proj} sw={switches:?} got={alt_res:?}"
+            );
+
+            let (mut ty_ffx, mut ty_checker) = fresh_far_checker(is_proj, switches)?;
+            let ty_res = ty_checker.admit_entry(
+                &mut ty_ffx.fx.tables,
+                &Entry {
+                    name: ty_ffx.fx.bad_ty_name,
+                    params: &[],
+                    ty: ty_ffx.fx.bad_ty,
+                    value: ty_ffx.fx.lhs_lam,
+                    hints: Some(ReducibilityHint::Regular(0)),
+                },
+            );
+            assert!(
+                matches!(ty_res, Err(crate::error::KernelError::TypeMismatch { .. })),
+                "is_proj={is_proj} sw={switches:?} got={ty_res:?}"
+            );
+        }
+    }
+    Ok(())
+}
