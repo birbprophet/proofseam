@@ -9,6 +9,7 @@ use super::super::value::{Cell, Heap, Scope, Val};
 use crate::level::{LevelArena, LevelId};
 
 const TAG: u32 = 1_u32 << 31;
+const FIT_BODY_CLOSED: u64 = 1;
 const FIT_CLOSED: u64 = 2;
 pub(super) const FITS_INNER_LIMIT: usize = 1 << 18;
 
@@ -101,8 +102,19 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
     let (mut term, mut scope) = (term, *scope);
     let mut binders = 0_usize;
     let mut hit_tail = false;
+    let mut missed = Vec::new();
     while let Node::Lam(ty, body) = host.node(term) {
         if binders > 0 {
+            match probe_memo(host, Event::CheckKnown, |heap| {
+                build_body_key(heap, term, &scope)
+            })? {
+                FitProbe::Hit => {
+                    hit_tail = true;
+                    break;
+                }
+                FitProbe::Miss(entry) => missed.push(entry),
+                FitProbe::Skip => {}
+            }
             let mut key = Key::EMPTY;
             if matches!(probe(host, term, &scope, &mut key)?, Inner::Hit(..)) {
                 hit_tail = true;
@@ -119,6 +131,7 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
     } else {
         host.op(Op::Check(term, &scope, false))?.0
     };
+    commit_fits(host, &mut missed)?;
     Ok(if binders == 1 { fixed } else { Val::NONE })
 }
 
@@ -279,6 +292,65 @@ fn build_fit_key(
     })
 }
 
+fn build_body_key(heap: &Heap<'_>, term: TermId, scope: &Scope) -> Option<FitKey> {
+    let tinfo = heap.terms.get(term);
+    if !heap.terms.shared(term, tinfo) || term.0 >= TAG || tinfo.uses_far() {
+        return None;
+    }
+    let root = if tinfo.params() == 0 { 0 } else { scope.root() };
+    if root >= TAG {
+        return None;
+    }
+    let key = pair(term.0 | TAG, root | TAG);
+    if tinfo.closed() {
+        return Some(FitKey {
+            key,
+            val: FIT_BODY_CLOSED,
+        });
+    }
+    let mut words = [0_u32; 2];
+    let mut used = 0_usize;
+    let mut mask = tinfo.mask;
+    while mask != 0 {
+        let slot = words.get_mut(used)?;
+        let value = heap.peek(scope, mask.trailing_zeros());
+        if value == Val::NONE {
+            return None;
+        }
+        *slot = value.0;
+        used = used.saturating_add(1);
+        mask &= mask.wrapping_sub(1);
+    }
+    let [w0, w1] = words;
+    Some(FitKey {
+        key,
+        val: pair(w0, w1),
+    })
+}
+
+fn probe_memo<'a>(
+    host: &mut impl Host<'a>,
+    event: Event,
+    make: impl FnOnce(&Heap<'_>) -> Option<FitKey>,
+) -> Res<FitProbe> {
+    let (enabled, can_write) = host.op(Op::CacheOn)?;
+    if enabled == Val::NONE {
+        return Ok(FitProbe::Skip);
+    }
+    let Some(entry) = make(host.parts().0) else {
+        return Ok(FitProbe::Skip);
+    };
+    if host.op(Op::FitEq(entry))?.0 != Val::NONE {
+        hit(event);
+        return Ok(FitProbe::Hit);
+    }
+    Ok(if can_write == Val::NONE {
+        FitProbe::Skip
+    } else {
+        FitProbe::Miss(entry)
+    })
+}
+
 fn probe_fit<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
@@ -286,21 +358,8 @@ fn probe_fit<'a>(
     goal: TermId,
     frame: &Scope,
 ) -> Res<FitProbe> {
-    let (enabled, can_write) = host.op(Op::CacheOn)?;
-    if enabled == Val::NONE {
-        return Ok(FitProbe::Skip);
-    }
-    let Some(entry) = build_fit_key(host.parts().0, term, scope, goal, frame) else {
-        return Ok(FitProbe::Skip);
-    };
-    if host.op(Op::FitEq(entry))?.0 != Val::NONE {
-        hit(Event::ExpectFits);
-        return Ok(FitProbe::Hit);
-    }
-    Ok(if can_write == Val::NONE {
-        FitProbe::Skip
-    } else {
-        FitProbe::Miss(entry)
+    probe_memo(host, Event::ExpectFits, |heap| {
+        build_fit_key(heap, term, scope, goal, frame)
     })
 }
 
