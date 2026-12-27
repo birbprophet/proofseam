@@ -203,6 +203,8 @@ pub struct Heap<'a> {
     known_contexts: PairMap<CTX_MOST_KEPT>,
     cached_chain: Option<(usize, u32, u32)>,
     pub(super) warm_binder: Option<(TermId, u32, [Val; 256])>,
+    pub(super) skips: Vec<(u32, u32)>,
+    pub(super) spines: Vec<(TermId, TermId, Vec<TermId>)>,
     max_nodes: usize,
     share_locals: bool,
 }
@@ -274,6 +276,8 @@ impl<'a> Heap<'a> {
             known_contexts: spare.known_contexts,
             cached_chain: None,
             warm_binder: None,
+            skips: Vec::new(),
+            spines: Vec::new(),
             max_nodes: index(max_nodes.min(ID_LIMIT)),
             share_locals,
         };
@@ -314,6 +318,8 @@ impl<'a> Heap<'a> {
         self.epoch = EPOCHS.fetch_add(1, Relaxed);
         self.terms.clear_scratch();
         self.warm_binder = None;
+        self.skips.clear();
+        self.spines.clear();
         self.slots.clear();
         self.slots.shrink_to(RETAIN);
         self.known.clear::<KNOWN_MOST_KEPT>();
@@ -464,15 +470,51 @@ impl<'a> Heap<'a> {
     }
 
     #[must_use]
-    pub fn app_arg(&self, mut at: Val, mut past: usize) -> Option<Val> {
-        while let Cell::AppStep { prev, arg, .. } = self.cell(at) {
-            if past == 0 {
-                return Some(arg);
-            }
-            past = past.wrapping_sub(1);
-            at = prev;
+    pub fn app_arg(&self, at: Val, past: usize) -> Option<Val> {
+        let goal = self.app_arity(at).checked_sub(past)?;
+        let cur = self.ancestor(at, goal);
+        match self.cell(cur) {
+            Cell::AppStep { arg, .. } => Some(arg),
+            _ => self
+                .args(cur)
+                .get(self.app_arity(cur).checked_sub(goal)?)
+                .copied(),
         }
-        self.args(at).get(past).copied()
+    }
+
+    fn ancestor(&self, mut cur: Val, goal: usize) -> Val {
+        while let Cell::AppStep { prev, count, .. } = self.cell(cur)
+            && index(count) > goal
+        {
+            let jump = self.skip(cur);
+            cur = if self.app_arity(jump) >= goal {
+                jump
+            } else {
+                prev
+            };
+        }
+        cur
+    }
+
+    fn skip(&self, at: Val) -> Val {
+        let Cell::AppStep { prev, .. } = self.cell(at) else {
+            return at;
+        };
+        let found = self.skips.binary_search_by_key(&at.0, |&(id, _)| id).ok();
+        found
+            .and_then(|slot| self.skips.get(slot))
+            .map_or(prev, |&(_, jump)| Val(jump))
+    }
+
+    fn leap(&self, prev: Val) -> Val {
+        let near = self.skip(prev);
+        let far = self.skip(near);
+        let (p, n) = (self.app_arity(prev), self.app_arity(near));
+        if p.saturating_sub(n) == n.saturating_sub(self.app_arity(far)) {
+            far
+        } else {
+            prev
+        }
     }
 
     pub fn extend_args(&self, mut at: Val, out: &mut Vec<Val>) {
@@ -670,14 +712,9 @@ impl<'a> Heap<'a> {
             return Ok(at);
         }
         if count >= FLAT_APP_LIMIT {
-            let mut cur = at;
-            let mut drop = own_len.wrapping_sub(count);
-            while drop > 0 {
-                let Cell::AppStep { prev, .. } = self.cell(cur) else {
-                    return Err(Fail::Invalid.into());
-                };
-                cur = prev;
-                drop = drop.wrapping_sub(1);
+            let cur = self.ancestor(at, count);
+            if self.app_arity(cur) != count {
+                return Err(Fail::Invalid.into());
             }
             return Ok(cur);
         }
@@ -831,7 +868,9 @@ impl<'a> Heap<'a> {
         };
         let count = prev_count.checked_add(1).ok_or(Fail::Nodes)?;
         let level = prev_level.max(self.level(arg));
+        let jump = self.leap(prev);
         let id = self.push_slot(Cell::AppStep { prev, arg, count }, level, head)?;
+        self.skips.push((id, jump.0));
         self.known.put(at, hash, id);
         Ok(Val(id))
     }
