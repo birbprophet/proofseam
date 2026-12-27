@@ -2,10 +2,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use super::{
-    Application, Binder, Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue,
-    application, binder, parse_json,
-};
+use super::scan::{Application, Binder, application};
+use super::{Cursor, Decimal, JsonBuffers, JsonError, JsonObject, JsonValue, binder, parse_json};
 
 type Parsed<T> = Result<T, &'static str>;
 const fn check(ok: bool, err: &'static str) -> Parsed<()> {
