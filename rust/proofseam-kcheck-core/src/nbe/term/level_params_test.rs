@@ -519,3 +519,86 @@ fn stacked_meta_over_holes_forget_and_boundaries_fail_closed() -> Result<(), Cod
     assert!(tiny_meta.level_cache.own_len() <= 4);
     Ok(())
 }
+
+fn balanced_max(arena: &mut LevelArena, leaves: &[LevelId]) -> Result<LevelId, Code> {
+    let mut layer = leaves.to_vec();
+    while layer.len() > 1 {
+        let mut next = Vec::with_capacity(layer.len().div_ceil(2));
+        let mut iter = layer.into_iter();
+        while let Some(lhs) = iter.next() {
+            if let Some(rhs) = iter.next() {
+                next.push(arena.max(lhs, rhs).ok_or(Fail::Nodes)?);
+            } else {
+                next.push(lhs);
+            }
+        }
+        layer = next;
+    }
+    layer.pop().ok_or_else(|| Fail::Invalid.into())
+}
+
+#[test]
+fn fallback_deduplicates_shared_large_sets_incrementally() -> Result<(), Code> {
+    const COUNT: u32 = 512;
+    let mut arena = LevelArena::with_limits(Limits {
+        max_nodes: 100_000,
+        max_depth: 1024,
+        max_steps: 100_000,
+    });
+    let mut base_leaves = Vec::new();
+    for i in 0..COUNT {
+        base_leaves.push(
+            arena
+                .param(NameId(i.saturating_add(1)))
+                .ok_or(Fail::Nodes)?,
+        );
+    }
+    let shared_root = balanced_max(&mut arena, &base_leaves)?;
+    let mut derived = Vec::new();
+    for i in 0..COUNT {
+        let extra = arena
+            .param(NameId(COUNT.saturating_add(i).saturating_add(1)))
+            .ok_or(Fail::Nodes)?;
+        derived.push(arena.max(shared_root, extra).ok_or(Fail::Nodes)?);
+    }
+    let forward_tree = balanced_max(&mut arena, &derived)?;
+    let mut reversed = derived.clone();
+    reversed.reverse();
+    let reverse_tree = balanced_max(&mut arena, &reversed)?;
+    let fresh_a = arena.param(NameId(10_001)).ok_or(Fail::Nodes)?;
+    let fresh_b = arena.param(NameId(10_002)).ok_or(Fail::Nodes)?;
+    let fresh_pair = arena.max(fresh_a, fresh_b).ok_or(Fail::Nodes)?;
+    let fallback_root = arena.max(reverse_tree, fresh_pair).ok_or(Fail::Nodes)?;
+
+    let max_nodes = 16_384;
+    let max_payload = 64 * 1024 * 1024;
+    let mut meta = Meta::new(max_nodes, max_payload);
+    let mut model = OwnRef::new(max_nodes, max_payload);
+    assert_eq!(
+        meta.level_params(&arena, shared_root),
+        model.level_params(&arena, shared_root)
+    );
+    for &lvl in &derived {
+        assert_eq!(
+            meta.level_params(&arena, lvl),
+            model.level_params(&arena, lvl)
+        );
+    }
+    assert_eq!(
+        meta.level_params(&arena, forward_tree),
+        model.level_params(&arena, forward_tree)
+    );
+    let got = meta.level_params(&arena, fallback_root)?;
+    let exp = model.level_params(&arena, fallback_root)?;
+    assert_eq!(got, exp);
+    assert_eq!(meta.sets.get(got), model.sets.get(exp));
+    let expected_len = usize::try_from(COUNT.saturating_mul(2).saturating_add(2)).unwrap_or(0);
+    assert_eq!(meta.sets.get(got).map(<[_]>::len), Some(expected_len));
+    assert_meta_parity(&meta, &model);
+    let (inter_sets, inter_names) = meta.level_cache.inter_stats();
+    assert!(
+        inter_sets <= 4096 && inter_names <= 65_536,
+        "{inter_sets} {inter_names}"
+    );
+    Ok(())
+}

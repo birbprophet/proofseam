@@ -21,7 +21,7 @@ const LEVEL_CACHE_KEEP: usize = 1 << 16;
 const INTER_KEEP_SETS: usize = 1024;
 const INTER_KEEP_NAMES: usize = 16_384;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum ParamRef {
     Set(u32),
     One(NameId),
@@ -383,31 +383,37 @@ fn collect_uncached(
 ) -> Result<Resolved, Code> {
     let mut todo = vec![root];
     let mut seen = BTreeSet::new();
-    let mut collected = Vec::new();
+    let mut seen_refs = BTreeSet::new();
+    let mut collected = BTreeSet::new();
     let mut one = [NameId(0)];
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;
         }
         if let Some(hit) = lookup(at, cache, local) {
-            let slice = slice_of(hit, &mut one, sets, cache.below_inter, &cache.inter)
-                .ok_or(Fail::Invalid)?;
-            collected.extend_from_slice(slice);
+            if seen_refs.insert(hit) {
+                let slice = slice_of(hit, &mut one, sets, cache.below_inter, &cache.inter)
+                    .ok_or(Fail::Invalid)?;
+                collected.extend(slice.iter().copied());
+            }
             continue;
         }
         match arena.get(at).ok_or(Fail::Invalid)? {
             Level::Zero => {}
             Level::Succ(inner) => todo.push(inner),
             Level::Max(a, b) | Level::IMax(a, b) => todo.extend([a, b]),
-            Level::Param(name) => collected.push(name),
+            Level::Param(name) => {
+                collected.insert(name);
+            }
         }
     }
-    collected.sort_unstable();
-    collected.dedup();
-    Ok(match collected.as_slice() {
-        [] => Resolved::Set(0),
-        &[only] => Resolved::One(only),
-        _ => Resolved::Owned(collected),
+    Ok(match collected.len() {
+        0 => Resolved::Set(0),
+        1 => collected
+            .into_iter()
+            .next()
+            .map_or(Resolved::Set(0), Resolved::One),
+        _ => Resolved::Owned(collected.into_iter().collect()),
     })
 }
 
