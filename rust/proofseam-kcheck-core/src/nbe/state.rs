@@ -137,13 +137,15 @@ impl Caches {
     }
 
     fn tables_size(&self) -> usize {
-        self.memos().fold(
-            self.proj
-                .size()
-                .saturating_add(self.telescopes.size())
-                .saturating_add(self.infer_pi.size()),
-            |s, m| s.saturating_add(m.size()),
-        )
+        self.memos()
+            .map(Memo::size)
+            .chain(self.far.iter().flatten().map(Far::size))
+            .chain([
+                self.proj.size(),
+                self.telescopes.size(),
+                self.infer_pi.size(),
+            ])
+            .fold(0, usize::saturating_add)
     }
 
     #[inline]

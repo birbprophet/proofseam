@@ -1582,6 +1582,56 @@ impl<'a> Heap<'a> {
         Ok(Val(id))
     }
 
+    pub(super) fn known_thunk(&self, term: TermId, first: TermId, scope: &Scope) -> Option<Val> {
+        let info = self.usable(term, scope).ok()?;
+        let range = self.terms.range(term, &info);
+        let mut words = [0; 32];
+        let (used, state, end) = if is_deep(range) {
+            let root = if info.params() == 0 { 0 } else { scope.root };
+            let (mut chain, count) = if scope.env == 0 && scope.context != UNKNOWN {
+                (scope.context, 0)
+            } else if scope.env == 0 && range <= scope.count {
+                (0, scope.count)
+            } else if scope.chain != 0 && range <= scope.count.saturating_add(scope.extent) {
+                (scope.chain, scope.count)
+            } else {
+                (0, range)
+            };
+            for idx in (0..count).rev() {
+                chain = self
+                    .known_contexts
+                    .seek(chain, self.read(scope, idx).0)
+                    .ok()?;
+            }
+            words[0] = root;
+            words[1] = chain;
+            (2, pair(root, chain), NEAR)
+        } else {
+            let (used, state) = self.gather_near(&info, scope, &mut words);
+            (used, state, range)
+        };
+        let far = (NEAR..end).map(|idx| self.read(scope, idx).0);
+        let hash = hash2(
+            pair(Shape::Thunk.tag(), first.0),
+            far.clone().fold(state, step),
+        );
+        let len = used.checked_add(far.len())?;
+        let wanted = words.get(..used)?.iter().copied().chain(far);
+        self.known
+            .seek(hash, |id| {
+                let Cell::Thunk { term: own, env } = self.cell(Val(id)) else {
+                    return false;
+                };
+                own == first
+                    && self
+                        .pool
+                        .get(index(env)..index(env).saturating_add(len))
+                        .is_some_and(|span| span.iter().copied().eq(wanted.clone()))
+            })
+            .ok()
+            .map(Val)
+    }
+
     #[inline]
     pub fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
         let info = self.usable(term, scope)?;

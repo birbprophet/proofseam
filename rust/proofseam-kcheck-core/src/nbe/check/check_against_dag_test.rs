@@ -3,14 +3,14 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::super::fail::Res;
+use super::super::fail::{Fail, Res};
 use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made, Random};
 use super::super::state::{Core, Switches};
 use super::super::tables::Tables;
 use super::super::term::TermId;
 use super::super::value::{Scope, Val};
-use super::inner_memo::FITS_INNER_LIMIT;
+use super::inner_memo::{self, FITS_INNER_LIMIT, Far, MAX_KEY};
 use crate::expr::{ExportId, ExportNode};
 use crate::level::Level;
 use crate::limits::Limits;
@@ -868,6 +868,19 @@ fn budget_monotone_check_against_closed_single_open_and_random_dags() -> Made<()
     Ok(())
 }
 
+fn inner_steps(core: &mut Core<'_>, lam: TermId, scope: &Scope, goal: Option<Val>) -> Res<u64> {
+    let before = core.steps;
+    if let Some(expected) = goal {
+        inner_memo::check_against(core, lam, scope, expected)?;
+    } else {
+        let vars = core.heap.vars_len();
+        let result = inner_memo::check_body(core, lam, scope);
+        core.heap.truncate_vars(vars);
+        result?;
+    }
+    Ok(core.steps.saturating_sub(before))
+}
+
 struct Tails {
     tables: Tables,
     prop: TermId,
@@ -934,6 +947,42 @@ impl Tails {
         Ok(scope)
     }
 
+    fn rollback(&self, core: &mut Core<'_>, body: bool) -> Res<()> {
+        let &(lam, pi) = self.wrappers.first().ok_or(Fail::Invalid)?;
+        let original = self.scope(core, None)?;
+        let prop = core.eval(self.prop, &TOP)?;
+        let local = core.heap.local(0, prop)?;
+        let speculative = core.heap.bind(&original, local)?;
+        let replay = |core: &mut Core<'_>, scope: &Scope| -> Res<bool> {
+            let goal = if body {
+                None
+            } else {
+                Some(core.eval(pi, scope)?)
+            };
+            Ok(inner_steps(core, lam, scope, goal)? == 1)
+        };
+        let held = |core: &Core<'_>| core.caches.far[0].each_ref().map(Far::held);
+        let one = if body { [0, 1] } else { [1, 0] };
+        assert_eq!(held(core), one);
+        core.caches.begin_pending();
+        assert_eq!(held(core), [0, 0]);
+        assert!(!replay(core, &speculative)?);
+        assert_eq!(held(core), one);
+        assert!(replay(core, &speculative)?);
+        let retained = core.caches.far[0].each_ref().map(Far::size);
+        assert!(retained.iter().any(|&bytes| bytes > 0));
+        core.caches.end_pending();
+        assert_eq!(held(core), one);
+        assert!(core.caches.far[1].iter().all(|m| m.held() == 0));
+        assert_eq!(core.caches.far[1].each_ref().map(Far::size), retained);
+        assert!(replay(core, &original)?);
+        assert_eq!(held(core), one);
+        assert!(!replay(core, &speculative)?);
+        assert_eq!(held(core), one.map(|v| v.saturating_mul(2)));
+        assert!(replay(core, &speculative)?);
+        Ok(())
+    }
+
     fn run(&self, core: &mut Core<'_>, body: bool) -> Res<()> {
         let scope = self.scope(core, None)?;
         for &(lam, pi) in &self.wrappers {
@@ -949,53 +998,93 @@ impl Tails {
         }
         Ok(())
     }
+}
 
-    fn cliffs(&self, lib: &Library, body: bool, switches: Switches) -> Made<[u64; 3]> {
-        let mut out = [0; 3];
-        let setters: [LimitSetter; 3] = [
-            |l, v| Limits { max_steps: v, ..l },
-            |l, v| Limits {
-                max_nodes: u32::try_from(v).unwrap_or(u32::MAX),
-                ..l
-            },
-            |l, v| Limits {
-                max_depth: u32::try_from(v).unwrap_or(u32::MAX),
-                ..l
-            },
-        ];
-        for (min, set) in out.iter_mut().zip(setters) {
-            let accepts = |v| {
-                let mut core =
-                    Core::new(&self.tables, lib, set(BIG_LIMITS, v), switches, true, None);
-                self.run(&mut core, body).is_ok()
-            };
-            let (mut lo, mut hi) = (0_u64, 1_u64 << 16);
-            if !accepts(hi) {
-                return Err(String::from("wide upper bound"));
-            }
-            while lo < hi {
-                let mid = lo.midpoint(hi);
-                if accepts(mid) {
-                    hi = mid;
-                } else {
-                    lo = mid.saturating_add(1);
-                }
-            }
-            assert!(accepts(lo) && !accepts(lo.saturating_sub(1)));
-            *min = lo;
+fn cliffs(
+    tables: &Tables,
+    lib: &Library,
+    switches: Switches,
+    run: impl Fn(&mut Core<'_>) -> Res<()>,
+) -> Made<[u64; 3]> {
+    let mut out = [0; 3];
+    let setters: [LimitSetter; 3] = [
+        |l, v| Limits { max_steps: v, ..l },
+        |l, v| Limits {
+            max_nodes: u32::try_from(v).unwrap_or(u32::MAX),
+            ..l
+        },
+        |l, v| Limits {
+            max_depth: u32::try_from(v).unwrap_or(u32::MAX),
+            ..l
+        },
+    ];
+    for ((min, set), reason) in
+        out.iter_mut()
+            .zip(setters)
+            .zip([Fail::Steps, Fail::Nodes, Fail::Depth])
+    {
+        let check = |v| {
+            let mut core = Core::new(tables, lib, set(BIG_LIMITS, v), switches, true, None);
+            run(&mut core).map_err(|code| code.fail(core.fault))
+        };
+        let (mut lo, mut hi) = (0_u64, 1_u64 << 16);
+        if check(hi).is_err() {
+            return Err(String::from("wide upper bound"));
         }
-        Ok(out)
+        while lo < hi {
+            let mid = lo.midpoint(hi);
+            if check(mid).is_ok() {
+                hi = mid;
+            } else {
+                lo = mid.saturating_add(1);
+            }
+        }
+        assert_eq!(check(lo), Ok(()));
+        assert_eq!(check(lo.saturating_sub(1)), Err(reason));
+        *min = lo;
     }
+    Ok(out)
+}
+
+fn recalled_tail_cliffs(lib: &Library) -> Made<()> {
+    for (n, main) in [(1_u32, [50, 37, 3]), (8, [79, 111, 3]), (16, [112, 343, 3])] {
+        let (mut tables, prop, ty, ty1) = base_tables(BIG_LIMITS)?;
+        let mut tail = push_node(&mut tables, ExportNode::BVar(32_u32.saturating_add(n)))?;
+        for _ in 0..n {
+            tail = push_node(&mut tables, ExportNode::Lam(ty, tail))?;
+        }
+        let mut applied = tail;
+        for _ in 0..n {
+            applied = push_node(&mut tables, ExportNode::App(applied, prop))?;
+        }
+        let body = push_node(&mut tables, ExportNode::Lam(prop, tail))?;
+        let mut root = push_node(&mut tables, ExportNode::Let(applied, prop, body))?;
+        for _ in 0..33 {
+            root = push_node(&mut tables, ExportNode::Let(ty1, ty, root))?;
+        }
+        let term = term_of(&tables, root)?;
+        let run = |core: &mut Core<'_>| core.check(term, &TOP, false).map(|_| ());
+        let all = cliffs(&tables, lib, Switches::ALL, run)?;
+        let none = cliffs(&tables, lib, Switches::NONE, run)?;
+        for ((head, uncached), base) in all.into_iter().zip(none).zip(main) {
+            assert!(
+                head <= base && head <= uncached,
+                "n={n} all={all:?} none={none:?} main={main:?}"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[test]
 fn wide_tail_cliffs() -> Made<()> {
     let lib = Library::new(Vec::new());
+    recalled_tail_cliffs(&lib)?;
     for far in [false, true] {
         let dag = Tails::new(16, far)?;
         for body in [false, true] {
-            let all = dag.cliffs(&lib, body, Switches::ALL)?;
-            let none = dag.cliffs(&lib, body, Switches::NONE)?;
+            let all = cliffs(&dag.tables, &lib, Switches::ALL, |c| dag.run(c, body))?;
+            let none = cliffs(&dag.tables, &lib, Switches::NONE, |c| dag.run(c, body))?;
             assert_eq!(all, [53, if far { 881 } else { 81 }, 2]);
             let baseline = match (far, body) {
                 (false, _) => [293, 81, 2],
@@ -1029,12 +1118,8 @@ fn wide_tail_steps_and_cache_lifecycle_match_uncached_checks() -> Made<()> {
                             .map_err(|e| format!("{far} {body} {n} {switches:?}: {e:?}"))
                     };
                     run(&mut core)?;
-                    let count = |core: &Core<'_>| {
-                        core.caches.far[0]
-                            .iter()
-                            .map(super::inner_memo::Far::held)
-                            .sum::<usize>()
-                    };
+                    let count =
+                        |core: &Core<'_>| core.caches.far[0].iter().map(Far::held).sum::<usize>();
                     if switches == Switches::NONE {
                         slow.push(core.steps);
                         assert_eq!(count(&core), 0);
@@ -1044,13 +1129,8 @@ fn wide_tail_steps_and_cache_lifecycle_match_uncached_checks() -> Made<()> {
                         fast.push(core.steps);
                         assert_eq!(count(&core), 1);
                         let steps = core.steps;
-                        core.caches.begin_pending();
-                        assert_eq!(count(&core), 0);
-                        run(&mut core)?;
-                        assert_eq!(count(&core), 1);
-                        core.caches.end_pending();
-                        assert_eq!(count(&core), 1);
-                        assert!(core.caches.far[1].iter().all(|m| m.held() == 0));
+                        dag.rollback(&mut core, body)
+                            .map_err(|e| format!("{e:?}"))?;
                         core.reset();
                         assert_eq!(count(&core), 0);
                         let before = core.steps;
@@ -1068,6 +1148,31 @@ fn wide_tail_steps_and_cache_lifecycle_match_uncached_checks() -> Made<()> {
         }
     }
     Ok(())
+}
+
+fn reject_twice(core: &mut Core<'_>, term: TermId, scope: &Scope, goal: Option<Val>, reason: Fail) {
+    let before = snap(core);
+    let held = |c: &Core<'_>| c.caches.far[0].each_ref().map(Far::held);
+    let initial = held(core);
+    let mut previous = None;
+    for _ in 0..2 {
+        let result = match goal {
+            Some(expected) => core.check_goal(term, scope, expected, false),
+            None => core.check(term, scope, false).map(|typed| typed.value),
+        };
+        let failure = result.err().map(|code| code.fail(core.fault));
+        assert_eq!(
+            failure.as_ref().map(core::mem::discriminant),
+            Some(core::mem::discriminant(&reason)),
+            "expected {reason:?}, got {failure:?}"
+        );
+        if previous.is_some() {
+            assert_eq!(previous, failure);
+        }
+        previous = failure;
+        assert_eq!(held(core), initial);
+        assert_clean(core, before, "wide rejection");
+    }
 }
 
 #[test]
@@ -1094,29 +1199,97 @@ fn wide_tail_each_capture_is_required_on_warm_and_fresh_checkers() -> Made<()> {
                     let bad = dag
                         .scope(&mut core, Some(idx))
                         .map_err(|e| format!("{e:?}"))?;
-                    let before = snap(&core);
-                    let held = core.caches.far[0]
-                        .iter()
-                        .map(super::inner_memo::Far::held)
-                        .sum::<usize>();
                     if body {
-                        assert!(core.check(lam, &bad, false).is_err());
+                        reject_twice(&mut core, lam, &bad, None, Fail::NotSort(0));
                     } else {
                         let expected = core.eval(pi, &good).map_err(|e| format!("{e:?}"))?;
-                        assert!(core.check_goal(lam, &bad, expected, false).is_err());
+                        reject_twice(&mut core, lam, &bad, Some(expected), Fail::NotSort(0));
                         let wrong = core.eval(pi, &bad).map_err(|e| format!("{e:?}"))?;
-                        assert!(core.check_goal(lam, &good, wrong, false).is_err());
+                        reject_twice(&mut core, lam, &good, Some(wrong), Fail::Mismatch(0));
                     }
-                    assert_clean(&core, before, "wide invalid capture");
-                    assert_eq!(
-                        core.caches.far[0]
-                            .iter()
-                            .map(super::inner_memo::Far::held)
-                            .sum::<usize>(),
-                        held
-                    );
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+fn key_boundaries(lib: &Library) -> Made<()> {
+    let limit = u32::try_from(MAX_KEY).map_err(|e| format!("{e:?}"))?;
+    for body in [false, true] {
+        for extra in [0, 1] {
+            let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
+            let headers = if body { 2 } else { 4 };
+            let index = limit
+                .saturating_add(extra)
+                .saturating_sub(headers)
+                .saturating_add(30);
+            let capture = push_node(&mut tables, ExportNode::BVar(index))?;
+            let tail = push_node(&mut tables, ExportNode::Lam(capture, prop))?;
+            let _ = push_node(&mut tables, ExportNode::Lam(ty, tail))?;
+            let lam = push_node(&mut tables, ExportNode::Lam(prop, tail))?;
+            let goal = push_node(&mut tables, ExportNode::Forall(prop, ty))?;
+            let pi = push_node(&mut tables, ExportNode::Forall(prop, goal))?;
+            let (lam, pi) = (term_of(&tables, lam)?, term_of(&tables, pi)?);
+            let (prop, tail) = (term_of(&tables, prop)?, term_of(&tables, tail)?);
+            for switches in [Switches::ALL, Switches::NONE] {
+                let mut core = Core::new(&tables, lib, BIG_LIMITS, switches, true, None);
+                let exercise = |core: &mut Core<'_>| -> Res<()> {
+                    let value = core.eval(prop, &TOP)?;
+                    let mut scope = TOP;
+                    for _ in 0..index {
+                        core.heap.extend(&mut scope, value)?;
+                    }
+                    let goal = if body {
+                        None
+                    } else {
+                        Some(core.eval(pi, &scope)?)
+                    };
+                    let run = |core: &mut Core<'_>| inner_steps(core, lam, &scope, goal);
+                    let cached = switches == Switches::ALL && extra == 0;
+                    assert!(run(core)? >= 2);
+                    assert_eq!(run(core)? == 1, cached, "{body} {extra} {switches:?}");
+                    let held = core.caches.far[0].each_ref().map(Far::held);
+                    assert_eq!(
+                        held,
+                        [usize::from(cached && !body), usize::from(cached && body)]
+                    );
+                    if body && extra == 1 {
+                        let frame = core.heap.deepen(&scope, Val::NONE)?;
+                        core.check(tail, &frame, false)?;
+                        assert_eq!(run(core)? == 1, switches == Switches::ALL);
+                    }
+                    Ok(())
+                };
+                exercise(&mut core).map_err(|e| format!("{e:?}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn binder_boundaries(lib: &Library) -> Made<()> {
+    for (n, outer, used) in [(2047_u32, 1, false), (2048, 1, true), (2048, 0, true)] {
+        let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
+        let mut tail = push_node(&mut tables, ExportNode::BVar(n.saturating_add(outer)))?;
+        for _ in 0..n {
+            tail = push_node(&mut tables, ExportNode::Lam(prop, tail))?;
+        }
+        let _ = push_node(&mut tables, ExportNode::Lam(ty, tail))?;
+        let wrapper = push_node(&mut tables, ExportNode::Lam(prop, tail))?;
+        let (tail, wrapper) = (term_of(&tables, tail)?, term_of(&tables, wrapper)?);
+        for switches in [Switches::ALL, Switches::NONE] {
+            let mut core = Core::new(&tables, lib, BIG_LIMITS, switches, true, None);
+            assert_eq!(
+                inner_memo::bound(&mut core, tail, true, false),
+                used || switches == Switches::NONE
+            );
+            let value = core
+                .eval(term_of(&tables, prop)?, &TOP)
+                .map_err(|e| format!("{e:?}"))?;
+            let scope = core.heap.bind(&TOP, value).map_err(|e| format!("{e:?}"))?;
+            core.check(wrapper, &scope, false)
+                .map_err(|e| format!("{e:?}"))?;
         }
     }
     Ok(())
@@ -1125,6 +1298,8 @@ fn wide_tail_each_capture_is_required_on_warm_and_fresh_checkers() -> Made<()> {
 #[test]
 fn wide_probe_and_saturation_preserve_heap_and_near_entries() -> Made<()> {
     let lib = Library::new(Vec::new());
+    key_boundaries(&lib)?;
+    binder_boundaries(&lib)?;
     for far in [false, true] {
         let dag = Tails::new(8, far)?;
         let &(lam, pi) = dag.wrappers.first().ok_or("wrapper")?;
@@ -1142,9 +1317,9 @@ fn wide_probe_and_saturation_preserve_heap_and_near_entries() -> Made<()> {
                 let expected = core.eval(pi, &scope)?;
                 let size = core.heap.size();
                 for _ in 0..2 {
-                    super::inner_memo::check_against(core, lam, &scope, expected)?;
+                    inner_memo::check_against(core, lam, &scope, expected)?;
                     let base = core.heap.vars_len();
-                    super::inner_memo::check_body(core, lam, &scope)?;
+                    inner_memo::check_body(core, lam, &scope)?;
                     core.heap.truncate_vars(base);
                     assert_eq!(core.heap.size(), size);
                 }
@@ -1223,13 +1398,17 @@ fn wide_roots_domains_bodies_and_codomains_are_independent() -> Made<()> {
                 .map_err(|e| format!("{e:?}"))?;
             assert!(core.caches.far[0].iter().all(|m| m.held() == 1));
         }
-        for (term, scope) in [(lam, wrong), (bad_domain, good), (bad_body, good)] {
-            assert!(core.check_goal(term, &scope, expected, false).is_err());
-            assert!(core.check(term, &scope, false).is_err());
+        for (term, scope, reason) in [
+            (lam, wrong, Fail::Mismatch(0)),
+            (bad_domain, good, Fail::NotFunction(0)),
+            (bad_body, good, Fail::NotFunction(0)),
+        ] {
+            reject_twice(&mut core, term, &scope, Some(expected), reason);
+            reject_twice(&mut core, term, &scope, None, reason);
         }
         for (goal, scope) in [(pi, wrong), (bad_result, good), (wrong_domain, good)] {
             let value = core.eval(goal, &scope).map_err(|e| format!("{e:?}"))?;
-            assert!(core.check_goal(lam, &good, value, false).is_err());
+            reject_twice(&mut core, lam, &good, Some(value), Fail::Mismatch(0));
         }
     }
     Ok(())

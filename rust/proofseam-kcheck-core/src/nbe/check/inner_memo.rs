@@ -22,7 +22,7 @@ enum Inner {
 const SLOTS: usize = 4096;
 const MAX_WORDS: usize = 1 << 18;
 const MAX_BUFFER: usize = 1 << 16;
-const MAX_KEY: usize = 1024;
+pub(super) const MAX_KEY: usize = 1024;
 const WINDOW: usize = 8;
 
 pub(super) type Tables<'s, 'a> = (&'s Heap<'a>, &'s mut Memo, &'s mut Far);
@@ -56,6 +56,14 @@ impl Far {
         self.words.clear();
         self.buf.clear();
         self.unused = [None; 2];
+    }
+
+    pub(in crate::nbe) const fn size(&self) -> usize {
+        self.slots
+            .capacity()
+            .saturating_mul(size_of::<(u32, u32)>())
+            .saturating_add(self.words.capacity().saturating_mul(size_of::<u32>()))
+            .saturating_add(self.buf.capacity().saturating_mul(size_of::<u32>()))
     }
 
     #[cfg(test)]
@@ -226,7 +234,7 @@ fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
     true
 }
 
-fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, goal: bool) -> bool {
+pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, goal: bool) -> bool {
     let info = host.parts().0.terms.get(term);
     if !info.uses_bound() || info.mask & 2 == 0 || info.size() < 31 || !term.is_base() {
         return info.uses_bound();
@@ -279,11 +287,6 @@ fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Ke
     if !heap.terms.shared(term, info) {
         return Ok(Inner::Skip);
     }
-    if matches!(info.node, Node::Lam(..))
-        && (info.uses_far() || index(info.mask.count_ones()) > WIDE.saturating_sub(2))
-    {
-        return Ok(Inner::Skip);
-    }
     match heap.key(term, scope, key) {
         Ok(()) => {}
         Err(code) if code == Code::from(Fail::Nodes) => return Ok(Inner::Skip),
@@ -303,6 +306,43 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
     })
 }
 
+fn probe_body<'a>(
+    host: &mut impl Host<'a>,
+    term: TermId,
+    scope: &Scope,
+    missed: &mut Vec<FitKey>,
+) -> Res<bool> {
+    let Some((heap, _, _)) = host.memo(true) else {
+        return Ok(false);
+    };
+    let info = heap.terms.get(term);
+    if !heap.terms.shared(term, info) {
+        return Ok(false);
+    }
+    let wide = info.uses_far() || index(info.mask.count_ones()) > WIDE.saturating_sub(2);
+    if wide {
+        let info = *info;
+        let (heap, _) = host.parts();
+        let first = heap.terms.first_copy(term, &info);
+        if let Some(cell) = heap.known_thunk(term, first, scope)
+            && host.op(Op::Recalled(&Key { cell, ..Key::EMPTY }))?.0 != Val::NONE
+        {
+            hit(Event::CheckKnown);
+            return Ok(true);
+        }
+    }
+    match probe_memo(host, term, scope, None) {
+        FitProbe::Hit => {
+            hit(Event::CheckKnown);
+            return Ok(true);
+        }
+        FitProbe::Miss(entry) => missed.push(entry),
+        FitProbe::Skip => {}
+    }
+    let mut key = Key::EMPTY;
+    Ok(!wide && matches!(probe(host, term, scope, &mut key)?, Inner::Hit(..)))
+}
+
 fn check_body_inner<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
@@ -313,21 +353,9 @@ fn check_body_inner<'a>(
     let mut binders = 0_usize;
     let mut hit_tail = false;
     while let Node::Lam(ty, body) = host.node(term) {
-        if binders > 0 {
-            match probe_memo(host, term, &scope, None) {
-                FitProbe::Hit => {
-                    hit(Event::CheckKnown);
-                    hit_tail = true;
-                    break;
-                }
-                FitProbe::Miss(entry) => missed.push(entry),
-                FitProbe::Skip => {}
-            }
-            let mut key = Key::EMPTY;
-            if matches!(probe(host, term, &scope, &mut key)?, Inner::Hit(..)) {
-                hit_tail = true;
-                break;
-            }
+        if binders > 0 && probe_body(host, term, &scope, missed)? {
+            hit_tail = true;
+            break;
         }
         let _ = host.op(Op::Tick)?;
         (_, scope) = enter_binder(host, term, &scope, ty, body)?;
