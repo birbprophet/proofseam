@@ -13,13 +13,13 @@ const NEAR_VARS: u32 = 31;
 const NEAR_MASK: u32 = u32::MAX.wrapping_shr(1);
 const WARM_START: usize = 1 << 10;
 const WARM_SLOTS: usize = 1 << 15;
-const WARM_WORDS: usize = 1 << 20;
+pub(super) const WARM_WORDS: usize = 1 << 20;
 const WARM_RUN: usize = 1 << 12;
 const WARM_PROBE: usize = 8;
-const WIDEST: usize = 1 << 9;
+type Slot = [u32; 5];
 
 pub(super) trait Host<'a> {
-    fn parts(&mut self) -> (&mut Heap<'a>, &Fixed, &Memo, &Memo, bool);
+    fn parts(&mut self) -> (&mut Heap<'a>, &Fixed, (&Memo, &Memo), (bool, bool));
     fn tick(&mut self) -> Res<()>;
     fn eval(&mut self, term: TermId, scope: &Scope) -> Res<Val>;
     fn conv(&mut self, a: Val, b: Val) -> Res<bool>;
@@ -35,7 +35,7 @@ struct Ctx<'a> {
     fixed: &'a Fixed,
     rooted: &'a Memo,
     conv: &'a Memo,
-    cache_conv: bool,
+    level: u32,
 }
 
 fn closed_val(ctx: &Ctx<'_>, term: TermId, info: &Term, root: u32) -> Option<Val> {
@@ -56,13 +56,17 @@ fn window(len: usize, start: usize) -> impl Iterator<Item = usize> {
     (0..len.min(WARM_PROBE)).map(move |offset| start.wrapping_add(offset) & mask)
 }
 
-fn grow(slots: &mut Vec<[u32; 4]>) {
+fn grow(slots: &mut Vec<Slot>) {
     let size = slots.len().saturating_mul(2).clamp(WARM_START, WARM_SLOTS);
-    let old = core::mem::replace(slots, alloc::vec![[0; 4]; size]);
-    for entry @ [term, root, _, len] in old {
-        let free = window(size, home(term, root))
-            .find(|&at| slots.get(at).is_some_and(|slot| slot[3] == 0));
-        if let Some(slot) = free.filter(|_| len != 0).and_then(|at| slots.get_mut(at)) {
+    let old = core::mem::replace(slots, alloc::vec![[0; 5]; size]);
+    let mask = old.len().wrapping_sub(1);
+    for (at, entry @ [term, root, _, _, len]) in old.into_iter().enumerate() {
+        if len == 0 {
+            continue;
+        }
+        let start = home(term, root);
+        let offset = at.wrapping_sub(start) & mask;
+        if let Some(slot) = slots.get_mut(start.wrapping_add(offset) & size.wrapping_sub(1)) {
             *slot = entry;
         }
     }
@@ -93,12 +97,14 @@ impl Heap<'_> {
         (value != Val::NONE && value == self.peek(frame, idx)).then_some(value.0)
     }
 
-    fn warmed(&self, term: TermId, info: &Term, scope: &Scope, frame: &Scope) -> bool {
+    fn warmed(&self, term: TermId, info: &Term, scope: &Scope, frame: &Scope, level: u32) -> bool {
         let (slots, words) = &self.warm_binders;
         let root = scope.root();
         let mut held = window(slots.len(), home(term.0, root))
             .filter_map(|at| slots.get(at))
-            .filter(|&&[seen, owner, _, len]| len != 0 && seen == term.0 && owner == root)
+            .filter(|&&[seen, owner, incoming, _, len]| {
+                len != 0 && seen == term.0 && owner == root && incoming == level
+            })
             .peekable();
         if held.peek().is_none() {
             return false;
@@ -106,7 +112,7 @@ impl Heap<'_> {
         let Some(refs) = self.captured(term, info) else {
             return false;
         };
-        held.any(|&[_, _, start, len]| {
+        held.any(|&[_, _, _, start, len]| {
             let start = index(start);
             words
                 .get(start..start.saturating_add(index(len)))
@@ -119,52 +125,57 @@ impl Heap<'_> {
         })
     }
 
-    fn settle(&mut self, staged: &[(TermId, Scope, Scope)]) {
+    fn capture<'b>(
+        &self,
+        term: TermId,
+        scope: &Scope,
+        frame: &Scope,
+        buf: &'b mut [u32],
+    ) -> Option<&'b [u32]> {
+        let refs = self.captured(term, self.terms.get(term))?;
+        let mut count = 0;
+        for idx in refs {
+            *buf.get_mut(count)? = self.same(scope, frame, idx)?;
+            count = count.saturating_add(1);
+        }
+        buf.get(..count).filter(|words| !words.is_empty())
+    }
+
+    #[inline(never)]
+    fn settle(&mut self, staged: &[(TermId, Scope, Scope, u32)]) {
         let mut budget = WARM_RUN;
-        for (term, scope, frame) in staged {
-            budget = budget.saturating_sub(self.remember(*term, scope, frame));
-            if budget == 0 {
+        let mut outer = true;
+        let mut buf = [0; 256];
+        for &(term, scope, frame, level) in staged {
+            let Some(fresh) = self.capture(term, &scope, &frame, &mut buf) else {
+                continue;
+            };
+            if fresh.len() > budget {
                 break;
             }
-        }
-    }
-
-    fn remember(&mut self, term: TermId, scope: &Scope, frame: &Scope) -> usize {
-        let info = *self.terms.get(term);
-        let Some(refs) = self.captured(term, &info) else {
-            return 1;
-        };
-        let mut words = core::mem::take(&mut self.warm_binders.1);
-        if words.len().saturating_add(WIDEST) > WARM_WORDS {
-            words.clear();
-            self.warm_binders.0.clear();
-        }
-        let start = words.len();
-        for idx in refs {
-            let Some(word) = self.same(scope, frame, idx) else {
-                words.truncate(start);
-                self.warm_binders.1 = words;
-                return 1;
+            budget = budget.saturating_sub(fresh.len());
+            let (slots, words) = &mut self.warm_binders;
+            if words.len().saturating_add(fresh.len()) > WARM_WORDS {
+                if !outer {
+                    break;
+                }
+                words.clear();
+                slots.clear();
+            }
+            let (Ok(start), Ok(len)) = (u32::try_from(words.len()), u32::try_from(fresh.len()))
+            else {
+                break;
             };
-            words.push(word);
+            if self.place([term.0, scope.root(), level, start, len], fresh, outer) {
+                self.warm_binders.1.extend_from_slice(fresh);
+            }
+            outer = false;
         }
-        let count = words.len().wrapping_sub(start);
-        let fresh = words.get(start..).unwrap_or_default();
-        let entry = u32::try_from(start)
-            .ok()
-            .zip(u32::try_from(count).ok().filter(|&count| count != 0))
-            .map(|(from, len)| [term.0, scope.root(), from, len]);
-        let kept = entry.is_some_and(|entry| self.place(entry, &words, fresh));
-        if !kept {
-            words.truncate(start);
-        }
-        self.warm_binders.1 = words;
-        count.max(1)
     }
 
-    fn place(&mut self, entry: [u32; 4], words: &[u32], fresh: &[u32]) -> bool {
-        let slots = &mut self.warm_binders.0;
-        let [term, root, _, _] = entry;
+    fn place(&mut self, entry: Slot, fresh: &[u32], outer: bool) -> bool {
+        let (slots, words) = &mut self.warm_binders;
+        let [term, root, level, _, _] = entry;
         loop {
             if slots.is_empty() {
                 grow(slots);
@@ -172,7 +183,7 @@ impl Heap<'_> {
             let start = home(term, root);
             let mut free = None;
             for at in window(slots.len(), start) {
-                let Some(&[seen, owner, from, len]) = slots.get(at) else {
+                let Some(&[seen, owner, incoming, from, len]) = slots.get(at) else {
                     continue;
                 };
                 if len == 0 {
@@ -181,13 +192,13 @@ impl Heap<'_> {
                 }
                 let from = index(from);
                 let stored = words.get(from..from.saturating_add(index(len)));
-                if seen == term && owner == root && stored == Some(fresh) {
+                if seen == term && owner == root && incoming == level && stored == Some(fresh) {
                     return false;
                 }
             }
             let full = slots.len() >= WARM_SLOTS;
             let mask = slots.len().wrapping_sub(1);
-            let target = free.or_else(|| full.then_some(start & mask));
+            let target = free.or_else(|| (full && outer).then_some(start & mask));
             if let Some(slot) = target.and_then(|at| slots.get_mut(at)) {
                 *slot = entry;
                 return true;
@@ -201,15 +212,12 @@ impl Heap<'_> {
 }
 
 fn probe(ctx: &Ctx<'_>, left: (TermId, &Scope), right: (TermId, &Scope)) -> Option<bool> {
-    if !ctx.cache_conv {
-        return None;
-    }
     let (li, ri) = (ctx.heap.terms.get(left.0), ctx.heap.terms.get(right.0));
     let large = li.size() > LARGE && ri.size() > LARGE;
     if large
         && left.0 == right.0
         && (li.params() == 0 || left.1.root() == right.1.root())
-        && (li.closed() || ctx.heap.warmed(left.0, li, left.1, right.1))
+        && (li.closed() || ctx.heap.warmed(left.0, li, left.1, right.1, ctx.level))
     {
         return Some(true);
     }
@@ -237,7 +245,7 @@ pub(super) fn run<'a>(
     mut left: TermId,
     mut right: TermId,
 ) -> Res<bool> {
-    let (heap, _, _, _, cache_conv) = host.parts();
+    let (heap, _, _, (cache_conv, can_record)) = host.parts();
     let start = heap.vars_len();
     let mut staged = Vec::new();
     let (mut scope, mut frame) = (heap.opened(a)?, heap.opened(b)?);
@@ -246,7 +254,7 @@ pub(super) fn run<'a>(
         let mut stepped = false;
         loop {
             let (ln, rn) = {
-                let (heap, _, _, _, _) = host.parts();
+                let (heap, _, _, _) = host.parts();
                 (heap.terms.node(left), heap.terms.node(right))
             };
             let ((ty, body), (own, inner)) = match (ln, rn) {
@@ -258,13 +266,13 @@ pub(super) fn run<'a>(
             };
             if stepped && cache_conv {
                 let hit_val = {
-                    let (heap, fixed, rooted, conv, on) = host.parts();
+                    let (heap, fixed, (rooted, conv), _) = host.parts();
                     let ctx = Ctx {
                         heap,
                         fixed,
                         rooted,
                         conv,
-                        cache_conv: on,
+                        level,
                     };
                     probe(&ctx, (left, &scope), (right, &frame))
                 };
@@ -274,8 +282,8 @@ pub(super) fn run<'a>(
                 let info = host.parts().0.terms.get(left);
                 let rooted = info.params() == 0 || scope.root() == frame.root();
                 let open = !info.closed() && info.size() > LARGE;
-                if left == right && rooted && open && staged.len() < WARM_RUN {
-                    staged.push((left, scope, frame));
+                if can_record && left == right && rooted && open && staged.len() < WARM_RUN {
+                    staged.push((left, scope, frame, level));
                 }
             }
             stepped = true;
@@ -284,7 +292,7 @@ pub(super) fn run<'a>(
             if !host.conv(dom, exp)? {
                 return Ok(Step::Decided(false));
             }
-            let (heap, _, _, _, _) = host.parts();
+            let (heap, _, _, _) = host.parts();
             let used = heap.terms.get(body).uses_bound() || heap.terms.get(inner).uses_bound();
             let local = if used {
                 level = level.max(heap.level(dom));
@@ -305,7 +313,7 @@ pub(super) fn run<'a>(
     let completed = matches!(result, Ok(Step::Decided(true)))
         || matches!(result, Ok(Step::Stuck(first, second)) if first == second);
     let heap = host.parts().0;
-    if completed {
+    if completed && !staged.is_empty() {
         heap.settle(&staged);
     }
     heap.truncate_vars(start);

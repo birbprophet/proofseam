@@ -202,7 +202,7 @@ pub struct Heap<'a> {
     contexts: Vec<Context>,
     known_contexts: PairMap<CTX_MOST_KEPT>,
     cached_chain: Option<(usize, u32, u32)>,
-    pub(super) warm_binders: (Vec<[u32; 4]>, Vec<u32>),
+    pub(super) warm_binders: (Vec<[u32; 5]>, Vec<u32>),
     pub(super) skips: Vec<(u32, u32)>,
     pub(super) spines: Vec<(TermId, TermId, Vec<TermId>)>,
     max_nodes: usize,

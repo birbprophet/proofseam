@@ -1337,6 +1337,7 @@ fn changed_open_function_capture_preserves_later_beta_warmup() {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Warmth {
     Warm,
+    OneSlot,
     Cold,
 }
 
@@ -1436,6 +1437,13 @@ impl TailMix {
             assert_eq!(core.heap.vars_len(), before.0);
             if !result? {
                 return Ok((false, spent));
+            }
+            if warmth == Warmth::OneSlot {
+                for slot in &mut core.heap.warm_binders.0 {
+                    if slot.first() != Some(&tail.0) {
+                        *slot = Default::default();
+                    }
+                }
             }
             spent.push((
                 core.steps.saturating_sub(before.2),
@@ -1581,8 +1589,11 @@ fn nested_open_chains_hit_outer_to_inner_and_inner_to_outer() -> Res<()> {
     let mut core = Core::new(&tables, &library, BIG_LIMITS, Switches::ALL, true, None);
     let warmed = chain_spent(&mut core, 64, &[0, 1], Warmth::Warm)?;
     assert_ne!(core.heap.warm_binders.0.len(), 0);
+    assert_ne!(core.heap.warm_binders.1.capacity(), 0);
     core.reset();
     assert_eq!(core.heap.warm_binders, (Vec::new(), Vec::new()));
+    assert_eq!(core.heap.warm_binders.0.capacity(), 0);
+    assert_eq!(core.heap.warm_binders.1.capacity(), 0);
     let cleared = chain_spent(&mut core, 64, &[1], Warmth::Warm)?;
     let mut fresh = Core::new(&tables, &library, BIG_LIMITS, Switches::ALL, true, None);
     assert_eq!(cleared, chain_spent(&mut fresh, 64, &[1], Warmth::Warm)?);
@@ -1639,8 +1650,10 @@ fn least(high: u64, mut passes: impl FnMut(u64) -> bool) -> u64 {
             low = mid.saturating_add(1);
         }
     }
-    assert!(high == 0 || !passes(high.saturating_sub(1)));
-    assert!(passes(high.saturating_add(1)) && passes(high.saturating_mul(2)));
+    for limit in high.saturating_sub(4)..=high.saturating_add(4) {
+        assert_eq!(passes(limit), limit >= high, "{limit} around {high}");
+    }
+    assert!(passes(high.saturating_mul(2)));
     high
 }
 
@@ -1658,6 +1671,7 @@ fn multi_tail_budget_cliffs_are_monotone_in_fresh_checkers() -> Res<()> {
             let mut cliffs = Vec::new();
             for (switches, warmth) in [
                 (Switches::ALL, Warmth::Warm),
+                (Switches::ALL, Warmth::OneSlot),
                 (Switches::ALL, Warmth::Cold),
                 (Switches::NONE, Warmth::Cold),
             ] {
@@ -1685,13 +1699,254 @@ fn multi_tail_budget_cliffs_are_monotone_in_fresh_checkers() -> Res<()> {
                 });
                 cliffs.push((steps, nodes, depth));
             }
-            let [warm, cold, none] = cliffs.as_slice() else {
+            let [warm, single, cold, none] = cliffs.as_slice() else {
                 return Err(Fail::Nodes.into());
             };
+            assert!(
+                warm.0 < single.0 && single.0 <= cold.0,
+                "{mix:?} {cliffs:?}"
+            );
+            assert!(
+                warm.1 <= single.1 && warm.2 <= single.2,
+                "{mix:?} {cliffs:?}"
+            );
             assert!(warm.0 < cold.0 && cold.0 <= none.0, "{mix:?} {cliffs:?}");
             assert!(warm.1 <= cold.1 && warm.1 <= none.1, "{mix:?} {cliffs:?}");
             assert!(warm.2 <= cold.2 && warm.2 <= none.2, "{mix:?} {cliffs:?}");
         }
     }
+    Ok(())
+}
+
+fn compare_tail(core: &mut Core<'_>, tail: TermId, dom: Val, capture: Val, right: u32) -> Res<u64> {
+    let mut scope = Scope::empty();
+    for _ in 0..right {
+        core.heap.extend(&mut scope, dom)?;
+    }
+    core.heap.extend(&mut scope, capture)?;
+    let mut close = |index| {
+        let var = core.make(Node::BVar(index))?;
+        let pi = core.make(Node::Pi(var, tail))?;
+        core.eval(pi, &scope)
+    };
+    let (a, b) = (close(1)?, close(right)?);
+    assert_ne!(a, b);
+    let start = core.steps;
+    assert!(core.conv(a, b)?);
+    Ok(core.steps.saturating_sub(start))
+}
+
+fn recalled_local(core: &mut Core<'_>, term: TermId, local: Val) -> Res<Val> {
+    let scope = core.heap.bind(&Scope::empty(), local)?;
+    let mut key = super::super::recall::Key::EMPTY;
+    core.heap.key(term, &scope, &mut key)?;
+    Ok(core.caches.recall.find_soft(&key))
+}
+
+fn shared_let_trace(limits: Limits, pending: bool) -> Res<(u64, u64)> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, limits, Switches::ALL, true, None);
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let two = core.levels.succ(one).ok_or(Fail::Nodes)?;
+    let prop = core.make(Node::Sort(zero))?;
+    let ty = core.make(Node::Sort(one))?;
+    let sort = core.make(Node::Sort(two))?;
+    let var = core.make(Node::BVar(0))?;
+    let outer = core.make(Node::BVar(4))?;
+    let annotation = core.make(Node::Let(sort, ty, var))?;
+    let d = core.make(Node::Let(annotation, var, var))?;
+    let inner = core.make(Node::Pi(d, outer))?;
+    let shared = core.make(Node::Pi(ty, inner))?;
+    let u = core.make(Node::Pi(prop, shared))?;
+    let v = core.make(Node::Pi(ty, shared))?;
+    let prop_val = core.sort(zero)?;
+    let type_val = core.sort(one)?;
+    if pending {
+        core.caches.begin_pending();
+    }
+    let first = compare_tail(&mut core, u, prop_val, prop_val, 2)?;
+    let local = core.heap.local(0, type_val)?;
+    assert_eq!(recalled_local(&mut core, d, local)?, local);
+    if pending {
+        core.caches.end_pending();
+        assert_eq!(core.heap.warm_binders, (Vec::new(), Vec::new()));
+        assert_eq!(recalled_local(&mut core, d, local)?, Val::NONE);
+    }
+    let dom = if pending { prop_val } else { local };
+    let second = compare_tail(&mut core, v, dom, prop_val, 2)?;
+    let target = core.heap.local(core.heap.level(dom), type_val)?;
+    assert_eq!(recalled_local(&mut core, d, target)?, target);
+    let scope = core.heap.bind(&Scope::empty(), target)?;
+    let mut nested = |term| {
+        let domain = core.make(Node::Pi(term, prop))?;
+        let pi = core.make(Node::Pi(domain, prop))?;
+        core.eval(pi, &scope)
+    };
+    let (left, right) = (nested(d)?, nested(var)?);
+    assert!(core.conv(left, right)?);
+    Ok((first, second))
+}
+
+fn check_one_slot_trace(
+    run: impl Fn(Limits) -> Res<(u64, u64)>,
+    (steps, nodes, depth): (u64, u32, u32),
+    cost: (u64, u64),
+) {
+    for max_steps in steps.saturating_sub(3)..=steps.saturating_add(3) {
+        let result = run(Limits {
+            max_steps,
+            ..BIG_LIMITS
+        });
+        assert_eq!(
+            result,
+            if max_steps < steps {
+                Err(Code::STEPS)
+            } else {
+                Ok(cost)
+            }
+        );
+    }
+    for max_nodes in nodes.saturating_sub(3)..=nodes.saturating_add(3) {
+        let result = run(Limits {
+            max_nodes,
+            ..BIG_LIMITS
+        });
+        assert_eq!(
+            result,
+            if max_nodes < nodes {
+                Err(Fail::Nodes.into())
+            } else {
+                Ok(cost)
+            }
+        );
+    }
+    for max_depth in 0..=depth.saturating_add(3) {
+        let result = run(Limits {
+            max_depth,
+            ..BIG_LIMITS
+        });
+        assert_eq!(
+            result,
+            if max_depth < depth {
+                Err(Code::DEPTH)
+            } else {
+                Ok(cost)
+            }
+        );
+    }
+}
+
+#[test]
+fn shared_let_warmup_matches_one_slot_across_levels_and_rollback() {
+    for pending in [true, false] {
+        check_one_slot_trace(
+            |limits| shared_let_trace(limits, pending),
+            (33, 21, 2),
+            (10, 8),
+        );
+    }
+}
+
+fn open_pair(core: &mut Core<'_>) -> Res<(TermId, Val)> {
+    let zero = core.levels.zero();
+    let prop = core.make(Node::Sort(zero))?;
+    let mut tail = core.make(Node::BVar(6))?;
+    for _ in 0..5 {
+        tail = core.make(Node::Pi(prop, tail))?;
+    }
+    Ok((tail, core.eval(prop, &Scope::empty())?))
+}
+
+fn rollover_trace(limits: Limits, used: usize) -> Res<(u64, u64)> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, limits, Switches::ALL, true, None);
+    let (tail, dom) = open_pair(&mut core)?;
+    core.heap.warm_binders.1.resize(used, 0);
+    let first = compare_tail(&mut core, tail, dom, dom, 2)?;
+    let second = compare_tail(&mut core, tail, dom, dom, 3)?;
+    let limit = super::binder_cache::WARM_WORDS;
+    let start = if used == limit { 0 } else { used };
+    assert_eq!(
+        core.heap.warm_binders.1.len(),
+        start.saturating_add(2).min(limit)
+    );
+    Ok((first, second))
+}
+
+#[test]
+fn outer_tail_matches_one_slot_across_pool_rollover() {
+    let limit = super::binder_cache::WARM_WORDS;
+    let threshold = limit.saturating_sub(1 << 9);
+    for used in [
+        threshold.saturating_sub(1),
+        threshold,
+        threshold.saturating_add(1),
+        limit.saturating_sub(2),
+        limit.saturating_sub(1),
+        limit,
+    ] {
+        check_one_slot_trace(|limits| rollover_trace(limits, used), (16, 13, 1), (8, 3));
+    }
+}
+
+#[test]
+fn committed_outer_hits_survive_growth_and_pending_misses() -> Res<()> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, BIG_LIMITS, Switches::ALL, true, None);
+    let (tail, dom) = open_pair(&mut core)?;
+    let mut level = core.levels.zero();
+    let mut captures = Vec::new();
+    for _ in 0..10 {
+        let capture = core.sort(level)?;
+        captures.push(capture);
+        assert_eq!(compare_tail(&mut core, tail, dom, capture, 2)?, 8);
+        assert_eq!(compare_tail(&mut core, tail, dom, capture, 3)?, 3);
+        level = core.levels.succ(level).ok_or(Fail::Nodes)?;
+    }
+    assert_eq!(core.heap.warm_binders.0.len(), 1 << 15);
+    let before = core.heap.warm_binders.clone();
+    let fresh = core.sort(level)?;
+    core.caches.begin_pending();
+    for &capture in captures.iter().skip(1).take(7) {
+        assert_eq!(compare_tail(&mut core, tail, dom, capture, 4)?, 3);
+    }
+    assert_eq!(compare_tail(&mut core, tail, dom, fresh, 4)?, 8);
+    core.caches.end_pending();
+    assert_eq!(core.heap.warm_binders, before);
+    assert_eq!(compare_tail(&mut core, tail, dom, fresh, 4)?, 8);
+    assert_eq!(compare_tail(&mut core, tail, dom, fresh, 5)?, 3);
+    Ok(())
+}
+
+#[test]
+fn mismatched_erased_captures_never_roll_over_a_full_pool() -> Res<()> {
+    let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, BIG_LIMITS, Switches::ALL, true, None);
+    let (tail, dom) = open_pair(&mut core)?;
+    assert_eq!(compare_tail(&mut core, tail, dom, dom, 2)?, 8);
+    let limit = super::binder_cache::WARM_WORDS;
+    core.heap.warm_binders.1.resize(limit, 0);
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let other = core.sort(one)?;
+    let prop = core.make(Node::Sort(zero))?;
+    let var = core.make(Node::BVar(2))?;
+    let erased = core.make(Node::Let(var, prop, prop))?;
+    let inner = core.make(Node::Pi(prop, erased))?;
+    let term = core.make(Node::Pi(prop, inner))?;
+    let mut close = |value| {
+        let scope = core.heap.bind(&Scope::empty(), value)?;
+        core.eval(term, &scope)
+    };
+    let (a, b) = (close(dom)?, close(other)?);
+    assert_ne!(a, b);
+    assert!(core.conv(a, b)?);
+    assert_eq!(core.heap.warm_binders.1.len(), limit);
+    assert_eq!(compare_tail(&mut core, tail, dom, dom, 3)?, 3);
     Ok(())
 }
