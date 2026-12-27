@@ -63,8 +63,8 @@ A time-of-check to time-of-use (TOCTOU) swap replaces an executable after it is 
 - Every other setup failure is reported as a spawn failure, never as the command's exit code: a bind that fails after the release, a view that is not ready within 10 seconds, a `bwrap` whose exit was not seen, a malformed or contradictory status report, or relaunches that ran out. A finished command's exit code is accepted only when the status report confirms the same code.
 - `/proc/<pid>/root` is the exception to the private view being out of reach: until setup ends, a process of the same user can change the view through it. Such processes are trusted, because they can also enter the sandbox's namespaces and change a sealed view.
 - An invocation started without its descriptor fails, and a `bwrap` that cannot stage executables fails the `strict` preflight.
-- Compiled Lean drivers are pinned when they are built, so a cached driver that is swapped later is refused.
-- The witness re-resolves `lean` and `lake` for each run, and refuses a changed `lake` instead of continuing with fallback dependencies.
+- Compiled Lean drivers are pinned when they are built, so a cached driver that is swapped later is refused. Each verifier driver compiles into its own per-driver directory rather than a shared cache directory.
+- The witness re-resolves `lean` and `lake` for each run, and refuses a changed `lake` instead of continuing with fallback dependencies. On Linux under `bwrap`, the witness sandbox omits `~/.cache/proofseam-witness` from read-only directory binds because the pinned driver is mounted directly through `--ro-bind-data`, avoiding both sibling exposure and sibling-deletion races against concurrent driver-build locks and scratch directories.
 - The realize runner pins a tool when its toolchain is probed, or else at first use. Trace commands are resolved again at each launch, from the same read that is staged, so a rebuilt program runs. On Linux a missing or unusable `/usr/bin/bwrap` fails the command; there is no unstaged fallback.
 
 **Still trusted on Linux under `bwrap`:**

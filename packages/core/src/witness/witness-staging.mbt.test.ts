@@ -1,10 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { ChildProcess } from "effect/process";
 import * as Result from "effect/Result";
 import * as Sem from "effect/Semaphore";
 import * as Str from "effect/String";
@@ -311,6 +313,63 @@ it.live(
           ),
       });
       assert.strictEqual(verdict.runs, 3);
+    }),
+  60_000
+);
+
+const CACHE_CHURN = `const fs = require("node:fs");
+const base = process.argv[1];
+const isDir = process.argv[2] === "build";
+const targets = Array.from({ length: 4 }, (_, n) =>
+  base + (isDir ? "/b-churn-" + n : "/drv-churn-" + n + ".lock")
+);
+for (;;) {
+  for (const t of targets) {
+    if (isDir) fs.mkdirSync(t);
+    else fs.writeFileSync(t, "");
+  }
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+  for (const t of targets) fs.rmSync(t, { recursive: true, force: true });
+}`;
+
+it.live(
+  "omits driver cache siblings from Linux bwrap mounts under concurrent build churn",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { kind: ["lock", "build"] as const, leg: LEGS },
+        prop: ({ kind, leg }) =>
+          withHome((root) =>
+            withLeg(
+              leg,
+              Effect.gen(function* () {
+                if (leg !== "staged") return;
+                const ready = yield* setup(root);
+                write(
+                  path.join(ready.bin, "driver"),
+                  '#!/bin/sh\nif [ -e "${0%/*}/sibling" ]; then echo leaked; else echo hidden; fi\n'
+                );
+                const driver = yield* W.ensureBin(ready.rt);
+                write(path.join(ready.rt.bC, "sibling"), "x", 0o644);
+                yield* ChildProcess.make(
+                  process.execPath,
+                  ["-e", CACHE_CHURN, ready.rt.bC, kind],
+                  {
+                    stdin: "ignore",
+                    stdout: "ignore",
+                    stderr: "ignore",
+                    forceKillAfter: "150 millis",
+                  }
+                );
+                for (const _ of Arr.range(1, 8)) {
+                  const out = yield* run(ready, driver);
+                  assert.strictEqual(Str.trim(out), "hidden", kind);
+                }
+              }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+            )
+          ),
+      });
+      assert.strictEqual(verdict.runs, 2 * LEGS.length);
     }),
   60_000
 );
