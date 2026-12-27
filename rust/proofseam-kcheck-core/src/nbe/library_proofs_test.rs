@@ -234,26 +234,32 @@ fn proof_irrelevance_requires_a_prop_domain_in_fresh_checkers() -> Result<()> {
              (axiom P () (-> (@ C {level}) Prop)) (axiom h () (P a)) (thm test () (P b) h)"
         ))?;
         for v320 in [false, true] {
-            let check = |switches| {
-                let mut session = Session::open(
-                    &script,
-                    Setup {
-                        switches,
-                        v320,
-                        ..Setup::PLAIN
-                    },
-                )?;
-                session.run(&script)
-            };
-            let result = check(Switches::ALL);
-            assert_eq!(result, check(Switches::NONE));
-            if proof {
-                assert_eq!(result, Ok(()));
-            } else {
-                assert!(
-                    matches!(result, Err(KernelError::TypeMismatch { .. })),
-                    "{result:?}"
-                );
+            let (theorem, prefix) = script.items.split_last().ok_or("theorem")?;
+            for switches in [Switches::ALL, Switches::NONE] {
+                let check = || {
+                    let mut session = Session::open(
+                        &script,
+                        Setup {
+                            switches,
+                            v320,
+                            ..Setup::PLAIN
+                        },
+                    )?;
+                    for item in prefix {
+                        assert_eq!(session.admit(item), Ok(()));
+                    }
+                    session.admit(theorem)
+                };
+                let result = check();
+                assert_eq!(result, check());
+                if proof {
+                    assert_eq!(result, Ok(()));
+                } else {
+                    assert!(
+                        matches!(result, Err(KernelError::TypeMismatch { .. })),
+                        "{result:?}"
+                    );
+                }
             }
         }
     }
