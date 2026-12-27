@@ -384,7 +384,10 @@ const buildSb = (
   const [cmd, rSt, rR] = [exe.path, rp(st), r ? rp(r) : ""];
   const rd0 = [rt.sr, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];
   const rdR = A.dedupe(r && rR ? [...rd0, r, rR] : rd0);
-  const macRdR = A.dedupe([...rdR, rt.bC]);
+  const macRdR = A.filter(
+    A.dedupe([...rdR, rt.bC]),
+    (x) => !isBelow({ root: rt.bC, path: x })
+  );
   const gs = A.dedupe(
     A.flatMap(macRdR, (x) => {
       const g = j(x, ".git");
@@ -772,7 +775,15 @@ export const resolveDeps = ({
     ]);
     if (!lr || !li.query) return fallback;
     const m = randomBytes(8).toString("hex");
-    const lc: Call = [rt.q("lake"), ["--offline", "env", drv, "lp", m]];
+    const inCache =
+      isBelow({ root: rt.bC, path: p.resolve(drv) }) ||
+      inPath({ root: rt.bC, x: drv });
+    const drvPath = inCache
+      ? (yield* E.fromResult(readPinnedExec(drv)).pipe(
+          E.catchTag("StagedExecError", identityErr)
+        )).path
+      : drv;
+    const lc: Call = [rt.q("lake"), ["--offline", "env", drvPath, "lp", m]];
     const lakeRo = (base: string, root: string) => {
       const z = rp(j(base, ".lake"));
       const ok =
@@ -786,12 +797,15 @@ export const resolveDeps = ({
     };
     const own0 = li.own;
     const pr = own0?.pkgs ?? [];
-    const ro = own0
-      ? dedupeP([
-          ...A.flatMap(pr, (x) => [x.root, ...lakeRo(x.root, own0.root)]),
-          ...lakeRo(own0.root, own0.root),
-        ])
-      : [];
+    const ro = dedupeP([
+      ...(inCache ? [drvPath] : []),
+      ...(own0
+        ? [
+            ...A.flatMap(pr, (x) => [x.root, ...lakeRo(x.root, own0.root)]),
+            ...lakeRo(own0.root, own0.root),
+          ]
+        : []),
+    ]);
     const lpO = yield* runStagedSb({
       ctx,
       ca: lc,
