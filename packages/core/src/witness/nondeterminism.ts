@@ -100,6 +100,7 @@ const moduleChains = (specifier: unknown): Chains => {
   return name === undefined ? [] : [[name]];
 };
 
+const META_KEYS = new Set(["loc", "start", "end", "extra", "raw", "range"]);
 const collectNodes = (
   root: unknown,
   isClosed: (node: Node) => boolean = () => false
@@ -107,13 +108,15 @@ const collectNodes = (
   const out: Array<Node> = [];
   const walk = (v: unknown): void => {
     if (A.isArray(v)) {
-      for (const child of v) walk(child);
+      for (let i = 0; i < v.length; i += 1) walk(v[i]);
       return;
     }
     if (!isNode(v) || v["declare"] === true) return;
     if (typeof v["type"] === "string") out.push(v);
     if (isClosed(v)) return;
-    for (const [, child] of Rec.toEntries(v)) walk(child);
+    for (const key in v) {
+      if (!META_KEYS.has(key) && Rec.has(v, key)) walk(v[key]);
+    }
   };
   walk(root);
   return out;
@@ -251,9 +254,11 @@ const shadowedRegions = (node: Node): ReadonlyArray<unknown> => {
 const shadowedLoaders = (nodes: ReadonlyArray<Node>): ReadonlySet<Node> =>
   new Set(
     A.filter(
-      A.flatMap(A.flatMap(nodes, shadowedRegions), (region) =>
-        collectNodes(region)
-      ),
+      A.some(nodes, isLoaderName)
+        ? A.flatMap(A.flatMap(nodes, shadowedRegions), (region) =>
+            collectNodes(region)
+          )
+        : [],
       isLoaderName
     )
   );
@@ -482,10 +487,40 @@ const writtenMembers = (nodes: ReadonlyArray<Node>): ReadonlySet<Node> => {
 const offsetOf = (node: Node): number =>
   typeof node["start"] === "number" ? node["start"] : 0;
 
+export const hasNondeterminismPotential = (
+  nodes: ReadonlySet<string>
+): boolean =>
+  nodes.has("Date") ||
+  (nodes.has("Math") && nodes.has("random")) ||
+  ((nodes.has("performance") ||
+    nodes.has("perf_hooks") ||
+    nodes.has("node:perf_hooks")) &&
+    nodes.has("now")) ||
+  ((nodes.has("process") || nodes.has("node:process")) &&
+    nodes.has("hrtime")) ||
+  ((nodes.has("crypto") || nodes.has("node:crypto")) &&
+    (nodes.has("randomUUID") || nodes.has("getRandomValues")));
+
 export const nondeterminismOffsets = (
   program: unknown
 ): ReadonlyArray<number> => {
   const nodes = collectNodes(program);
+  const seen = new Set<string>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    if (n === undefined) continue;
+    const t = n["type"];
+    if (t === "Identifier" && typeof n["name"] === "string")
+      seen.add(n["name"]);
+    else if (t === "Literal" && typeof n["value"] === "string")
+      seen.add(n["value"]);
+    else if (t === "TemplateElement") {
+      const val = n["value"];
+      if (isNode(val) && typeof val["cooked"] === "string")
+        seen.add(val["cooked"]);
+    }
+  }
+  if (!hasNondeterminismPotential(seen)) return [];
   const shadowed = shadowedLoaders(nodes);
   const resolve = makeResolver(aliasesOf(nodes, shadowed), shadowed);
   const written = writtenMembers(nodes);

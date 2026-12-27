@@ -4149,3 +4149,217 @@ const k = ${captured ? "m.r" : "target"}; ${Str.replace("#", from)(copy)}`;
     }),
   30_000
 );
+
+const HELPER_CASES: ReadonlyArray<
+  readonly [string, string, ReadonlyArray<Code>]
+> = [
+  [
+    "spread-depth-3-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import { compute } from "./impl.ts";
+const a = (o: any) => checkTape({ maxShrinks: 40, ...o });
+const b = (o: any) => a({ runs: 20, ...o });
+const c = (o: any) => b(o);
+c({ gen: (t: any) => t.int(0, 9), prop: (x: any) => { assert(compute(x) !== x); } });`,
+    [],
+  ],
+  [
+    "spread-choice-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import { compute, flag } from "./impl.ts";
+const opts = flag
+  ? { gen: (t: any) => t.int(0, 9), prop: (x: any) => { assert(compute(x) !== x); } }
+  : { gen: (t: any) => t.int(1, 5), prop: (x: any) => { assert(compute(x) > 0); } };
+checkTape({ maxShrinks: 40, ...opts });`,
+    [],
+  ],
+  [
+    "spread-choice-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import { compute, flag } from "./impl.ts";
+const opts = flag
+  ? { gen: (t: any) => t.int(0, 9), prop: (x: any) => { assert(compute(x) !== x); } }
+  : { gen: (t: any) => t.int(1, 5), prop: (x: any) => { assert(x === x); } };
+checkTape({ maxShrinks: 40, ...opts });`,
+    [VACUOUS],
+  ],
+  [
+    "spread-imported-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import { compute, opts } from "./impl.ts";
+checkTape({ gen: (t: any) => t.int(0, 9), prop: (x: any) => { assert(compute(x) !== x); }, ...opts });`,
+    [UNRESOLVED],
+  ],
+  [
+    "spread-exported-helper-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+export const runTape = (options: any) => checkTape({ maxShrinks: 40, ...options });`,
+    [UNRESOLVED],
+  ],
+  [
+    "effect-gen-prop-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+import { compute } from "./impl.ts";
+const makeSweeps = Effect.gen(function* () {
+  return (x: number) => { assert(compute(x) !== x); };
+});
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* makeSweeps });
+});`,
+    [],
+  ],
+  [
+    "effect-gen-const-prop-and-spread-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+import { compute } from "./impl.ts";
+const opts = { maxShrinks: 40, runs: 20 };
+const makeSweeps = (scale: number) => Effect.succeed((x: number) => { assert(compute(x) !== scale); });
+Effect.gen(function* () {
+  const prop = yield* makeSweeps(2);
+  yield* checkTape({ ...opts, gen: (t: any) => t.int(0, 9), prop });
+});`,
+    [],
+  ],
+  [
+    "effect-sync-prop-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+import { compute } from "./impl.ts";
+const makeSweeps = Effect.sync(() => (x: number) => { assert(compute(x) !== x); });
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* makeSweeps });
+});`,
+    [],
+  ],
+  [
+    "effect-gen-prop-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+const makeVacuous = Effect.gen(function* () {
+  return (x: number) => { assert(x === x); };
+});
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* makeVacuous });
+});`,
+    [VACUOUS],
+  ],
+  [
+    "effect-succeed-prop-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+const makeVacuous = Effect.succeed(() => true);
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* makeVacuous });
+});`,
+    [VACUOUS],
+  ],
+  [
+    "effect-choice-prop-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+import { compute, flag } from "./impl.ts";
+const makeMaybe = flag
+  ? Effect.succeed((x: number) => { assert(compute(x) !== x); })
+  : Effect.succeed((x: number) => { assert(x === x); });
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* makeMaybe });
+});`,
+    [VACUOUS],
+  ],
+  [
+    "effect-imported-prop-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+import { makeSweeps } from "./impl.ts";
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* makeSweeps });
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "effect-choice-imported-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as Effect from "effect/Effect";
+import { compute, flag, makeSweeps } from "./impl.ts";
+const makeMaybe = flag
+  ? Effect.succeed((x: number) => { assert(compute(x) !== x); })
+  : makeSweeps;
+Effect.gen(function* () {
+  yield* checkTape({ gen: (t: any) => t.int(0, 9), prop: yield* makeMaybe });
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "holds-wrapper-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import { compute } from "./impl.ts";
+const holds = (ok: boolean) => { if (!ok) throw new Error("fail"); };
+checkTape({ gen: (t: any) => t.int(0, 9), prop: (x: number) => { holds(compute(x) !== x); } });`,
+    [],
+  ],
+  [
+    "holds-wrapper-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+const holds = (ok: boolean) => { if (!ok) throw new Error("fail"); };
+checkTape({ gen: (t: any) => t.int(0, 9), prop: (x: number) => { holds(x === x); } });`,
+    [VACUOUS],
+  ],
+  [
+    "expect-wrapper-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import { expect } from "vitest";
+import { compute } from "./impl.ts";
+const expectEq = (a: number, b: number) => expect(a).toBe(b);
+checkTape({ gen: (t: any) => t.int(0, 9), prop: (x: number) => { expectEq(compute(x), x); } });`,
+    [],
+  ],
+  [
+    "expect-wrapper-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+import { expect } from "vitest";
+const expectEq = (a: number, b: number) => expect(a).toBe(b);
+checkTape({ gen: (t: any) => t.int(0, 9), prop: (x: number) => { expectEq(x, x); } });`,
+    [CIRCULAR],
+  ],
+  [
+    "effect-gen-and-prop-non-obligation",
+    `import * as Effect from "effect/Effect";
+export const run = (input: { prop: string }) =>
+  Effect.gen(function* () {
+    return input.prop;
+  });`,
+    [],
+  ],
+  [
+    "local-fc-binding-non-obligation",
+    `export const find = (rows: ReadonlyArray<readonly [string]>) =>
+  rows.some(([fc]) => fc === "a");`,
+    [],
+  ],
+];
+
+it.effect(
+  "resolves sound MBT helper patterns while still catching vacuous and unresolved obligations",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { index: Arr.makeBy(HELPER_CASES.length, (i) => i) },
+        prop: ({ index }) =>
+          Effect.sync(() => {
+            const [name, source, expected] = Arr.getUnsafe(
+              HELPER_CASES,
+              Number(index)
+            );
+            const actual = Arr.map(
+              W.collectDiagnostics({ filename: `${name}.mbt.test.ts`, source }),
+              (f) => f.code
+            );
+            assert.deepStrictEqual(actual, expected, name);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);

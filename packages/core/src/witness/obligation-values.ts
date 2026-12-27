@@ -52,6 +52,11 @@ export type Val =
       readonly body: Val;
     }
   | {
+      readonly tag: "eff";
+      readonly id: number;
+      readonly value: Val;
+    }
+  | {
       readonly tag: "expect";
       readonly id: number;
       readonly node: AstNode | undefined;
@@ -493,6 +498,7 @@ export const makeValues = (charge: (work: number) => void) => {
     scope,
   });
   const wrapped = (body: Val): Val => ({ tag: "wrapped", id: id(), body });
+  const eff = (value: Val): Val => ({ tag: "eff", id: id(), value });
   const expectation = (
     subject: Val,
     node: AstNode | undefined,
@@ -542,6 +548,7 @@ export const makeValues = (charge: (work: number) => void) => {
     v.tag === "obj" ||
     v.tag === "fn" ||
     v.tag === "wrapped" ||
+    v.tag === "eff" ||
     v.tag === "api";
   const isSame = (a: Val, b: Val): boolean =>
     a === b ||
@@ -574,7 +581,8 @@ export const makeValues = (charge: (work: number) => void) => {
       Arr.every(options, (o) => isSame(restored(o), restored(lost.value)));
     return fresh(agreed ? lost.value : undefined, Arr.some(options, isRoaming));
   };
-  const isIdentity = (v: Val): boolean => v.tag === "obj" || v.tag === "fn";
+  const isIdentity = (v: Val): boolean =>
+    v.tag === "obj" || v.tag === "fn" || v.tag === "eff";
   const isMutable = (v: Val): boolean => v.tag === "choice" || isIdentity(v);
   const nullish = (v: Val): boolean | undefined => {
     if (v.tag === "lit") return v.value === null || v.value === undefined;
@@ -766,6 +774,7 @@ export const makeValues = (charge: (work: number) => void) => {
     volatile,
     closure,
     wrapped,
+    eff,
     expectation,
     either,
     optionsOf,

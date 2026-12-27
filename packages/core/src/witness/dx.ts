@@ -13,8 +13,11 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
-import { parseSourceSync } from "./js-parse.ts";
-import { nondeterminismOffsets } from "./nondeterminism.ts";
+import { parseSourceProgramSync } from "./js-parse.ts";
+import {
+  hasNondeterminismPotential,
+  nondeterminismOffsets,
+} from "./nondeterminism.ts";
 import {
   analyzeObligations,
   type ObligationFindingKind,
@@ -313,17 +316,80 @@ const lineForOffset = (starts: ReadonlyArray<number>, offset: number) => {
   }
   return Math.max(1, hi + 1);
 };
-const walkAst = (
-  node: unknown,
-  visit: (n: Record<string, unknown>) => void
-): void => {
-  if (A.isArray(node)) {
-    for (const child of node) walkAst(child, visit);
-    return;
-  }
-  if (!isRec(node)) return;
-  visit(node);
-  for (const key of Rec.keys(node)) walkAst(node[key], visit);
+const UNSAFE_TEXT_RE = /\b(?:eval|Function)\b/u;
+const DATE_RE = /\bDate\b/u;
+const MATH_RE = /\bMath\b/u;
+const RANDOM_RE = /\brandom\b/u;
+const PERF_RE = /\b(?:performance|perf_hooks)\b/u;
+const NOW_RE = /\bnow\b/u;
+const PROCESS_RE = /\bprocess\b/u;
+const HRTIME_RE = /\bhrtime\b/u;
+const CRYPTO_RE = /\bcrypto\b/u;
+const CRYPTO_RNG_RE = /\b(?:randomUUID|getRandomValues)\b/u;
+const DIRECT_OBL_RE =
+  /\b(?:Verify|exploreModel|checkTape|checkTapeProof|FastCheck|fast-check)\b/u;
+const FC_RE = /\bfc\b/u;
+const FC_MEMBER_RE = /\b(?:property|asyncProperty|assert|check|pre)\b/u;
+const GEN_RE = /\bgen\b/u;
+const PROP_RE = /\bprop\b/u;
+const mayHaveNdText = (s: string): boolean =>
+  DATE_RE.test(s) ||
+  (MATH_RE.test(s) && RANDOM_RE.test(s)) ||
+  (PERF_RE.test(s) && NOW_RE.test(s)) ||
+  (PROCESS_RE.test(s) && HRTIME_RE.test(s)) ||
+  (CRYPTO_RE.test(s) && CRYPTO_RNG_RE.test(s));
+const mayHaveOblText = (s: string): boolean =>
+  DIRECT_OBL_RE.test(s) ||
+  (FC_RE.test(s) && FC_MEMBER_RE.test(s)) ||
+  (GEN_RE.test(s) && PROP_RE.test(s));
+const SCAN_SKIP_KEYS = new Set([
+  "loc",
+  "start",
+  "end",
+  "extra",
+  "raw",
+  "range",
+]);
+const scanJsProgram = (
+  root: unknown,
+  onUnsafe: (offset: number) => void
+): boolean => {
+  const seen = new Set<string>();
+  const walk = (node: unknown): void => {
+    if (A.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) walk(node[i]);
+      return;
+    }
+    if (!isRec(node)) return;
+    const type = node["type"];
+    if (type === "Identifier" && typeof node["name"] === "string")
+      seen.add(node["name"]);
+    else if (type === "Literal" && typeof node["value"] === "string")
+      seen.add(node["value"]);
+    else if (type === "TemplateElement") {
+      const val = node["value"];
+      if (isRec(val) && typeof val["cooked"] === "string")
+        seen.add(val["cooked"]);
+    } else if (type === "CallExpression") {
+      const raw = memberChain(node["callee"]);
+      const chain = raw ? stripGlobal(raw) : null;
+      if (chain) {
+        const name = A.join(chain, ".");
+        if (name === "eval" || name === "Function")
+          onUnsafe(typeof node["start"] === "number" ? node["start"] : 0);
+      }
+    } else if (type === "NewExpression") {
+      const raw = memberChain(node["callee"]);
+      const chain = raw ? stripGlobal(raw) : null;
+      if (chain && A.join(chain, ".") === "Function")
+        onUnsafe(typeof node["start"] === "number" ? node["start"] : 0);
+    }
+    for (const key in node) {
+      if (!SCAN_SKIP_KEYS.has(key) && Rec.has(node, key)) walk(node[key]);
+    }
+  };
+  walk(root);
+  return hasNondeterminismPotential(seen);
 };
 const stripGlobal = (chain: ReadonlyArray<string>) =>
   chain[0] === "globalThis" || chain[0] === "window" || chain[0] === "self"
@@ -445,33 +511,42 @@ export const collectDiagnostics = (
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
     )(out);
   }
-  if (JS_RE.test(i.filename)) {
-    const parsed = parseSourceSync({ filename: i.filename, source: i.source });
-    const starts = lineOffsets(i.source);
+  const recordNd = (
+    parsed: ReturnType<typeof parseSourceProgramSync>,
+    starts: ReadonlyArray<number>
+  ) => {
     for (const offset of nondeterminismOffsets(parsed.program))
       record(lineForOffset(starts, offset), "PROOFSEAM_NONDETERMINISM");
-    walkAst(parsed.program, (node) => {
-      const start = typeof node["start"] === "number" ? node["start"] : 0;
-      const type = node["type"];
-      if (type === "CallExpression") {
-        const raw = memberChain(node["callee"]);
-        const chain = raw ? stripGlobal(raw) : null;
-        if (!chain) return;
-        const name = A.join(chain, ".");
-        if (name === "eval" || name === "Function")
-          record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
-      } else if (type === "NewExpression") {
-        const raw = memberChain(node["callee"]);
-        const chain = raw ? stripGlobal(raw) : null;
-        if (chain && A.join(chain, ".") === "Function")
-          record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
-      }
-    });
-    for (const { kind, offset } of analyzeObligations({
-      parsed,
+  };
+  if (JS_RE.test(i.filename)) {
+    const parsed = parseSourceProgramSync({
+      filename: i.filename,
       source: i.source,
-    }))
-      record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
+    });
+    let cachedStarts: ReadonlyArray<number> | undefined;
+    const startsOf = () => (cachedStarts ??= lineOffsets(i.source));
+    const hasEscape = Str.includes("\\")(i.source);
+    const mayUnsafe = hasEscape || UNSAFE_TEXT_RE.test(i.source);
+    const mayNd = hasEscape || mayHaveNdText(i.source);
+    const mayObl =
+      parsed.errors.length > 0 || hasEscape || mayHaveOblText(i.source);
+    if (mayUnsafe || mayNd) {
+      const hasNd = scanJsProgram(parsed.program, (start) => {
+        record(lineForOffset(startsOf(), start), "PROOFSEAM_UNSAFE_CODE");
+      });
+      if (mayNd && hasNd) recordNd(parsed, startsOf());
+    }
+    if (mayObl) {
+      const obligations = analyzeObligations({
+        parsed,
+        source: i.source,
+      });
+      if (obligations.length > 0) {
+        const starts = startsOf();
+        for (const { kind, offset } of obligations)
+          record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
+      }
+    }
     appendMagic();
     return A.sort(
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
