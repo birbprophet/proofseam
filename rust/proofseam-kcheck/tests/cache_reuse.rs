@@ -555,14 +555,73 @@ fn push_balanced_prop_tree(
     layer.into_iter().next().unwrap_or(bot_id)
 }
 
+fn emit_alternating_dag(
+    out: &mut String,
+    next_name: &mut usize,
+    next_expr: &mut usize,
+    depth: usize,
+    leaves: usize,
+) -> usize {
+    let w0 = push_balanced_prop_tree(out, next_name, next_expr, "a", leaves, 4);
+    let w1 = push_balanced_prop_tree(out, next_name, next_expr, "b", leaves, 4);
+    let mut dag = 4_usize;
+    for k in 0..depth {
+        let w = if k & 1 == 0 { w0 } else { w1 };
+        let r = *next_expr;
+        *next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{r},"forallE":{{"name":0,"type":{w},"body":{dag},"binderInfo":"default"}}}}"#
+        );
+        let n = *next_expr;
+        *next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{n},"forallE":{{"name":0,"type":{dag},"body":{r},"binderInfo":"default"}}}}"#
+        );
+        dag = n;
+    }
+    dag
+}
+
+fn push_expr(out: &mut String, next_expr: &mut usize, body: &str) -> usize {
+    let id = *next_expr;
+    *next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{id},{body}}}"#);
+    id
+}
+
+fn push_app(out: &mut String, next_expr: &mut usize, fn_id: usize, arg_id: usize) -> usize {
+    push_expr(
+        out,
+        next_expr,
+        &format!(r#""app":{{"fn":{fn_id},"arg":{arg_id}}}"#),
+    )
+}
+
+fn push_pi(out: &mut String, next_expr: &mut usize, ty: usize, body: usize) -> usize {
+    push_expr(
+        out,
+        next_expr,
+        &format!(r#""forallE":{{"name":0,"type":{ty},"body":{body},"binderInfo":"default"}}"#),
+    )
+}
+
+fn push_lam(out: &mut String, next_expr: &mut usize, ty: usize, body: usize) -> usize {
+    push_expr(
+        out,
+        next_expr,
+        &format!(r#""lam":{{"name":0,"type":{ty},"body":{body},"binderInfo":"default"}}"#),
+    )
+}
+
 fn build_quote_map_overflow_inductive(depth: usize, leaves: usize, bad_type: bool) -> String {
     let meta = FAMILIES.lines().next().unwrap_or_default();
     let mut out = String::new();
     let _ = writeln!(out, "{meta}");
-    let _ = writeln!(out, r#"{{"in":1,"str":{{"pre":0,"str":"D"}}}}"#);
-    let _ = writeln!(out, r#"{{"in":2,"str":{{"pre":1,"str":"mk"}}}}"#);
-    let _ = writeln!(out, r#"{{"in":3,"str":{{"pre":1,"str":"rec"}}}}"#);
-    let _ = writeln!(out, r#"{{"in":4,"str":{{"pre":0,"str":"u"}}}}"#);
+    for (id, pre, name) in [(1, 0, "D"), (2, 1, "mk"), (3, 1, "rec"), (4, 0, "u")] {
+        let _ = writeln!(out, r#"{{"in":{id},"str":{{"pre":{pre},"str":"{name}"}}}}"#);
+    }
     let _ = writeln!(out, r#"{{"il":1,"succ":0}}"#);
     let _ = writeln!(out, r#"{{"il":2,"param":4}}"#);
     let _ = writeln!(out, r#"{{"ie":0,"sort":0}}"#);
@@ -573,114 +632,29 @@ fn build_quote_map_overflow_inductive(depth: usize, leaves: usize, bad_type: boo
         out,
         r#"{{"ie":4,"forallE":{{"name":0,"type":0,"body":3,"binderInfo":"default"}}}}"#
     );
-    let mut next_name = 5_usize;
-    let mut next_expr = 5_usize;
-    let w0 = push_balanced_prop_tree(&mut out, &mut next_name, &mut next_expr, "a", leaves, 4);
-    let w1 = push_balanced_prop_tree(&mut out, &mut next_name, &mut next_expr, "b", leaves, 4);
-    let mut dag = 4_usize;
-    for k in 0..depth {
-        let w = if k & 1 == 0 { w0 } else { w1 };
-        let r = next_expr;
-        next_expr = next_expr.saturating_add(1);
-        let _ = writeln!(
-            out,
-            r#"{{"ie":{r},"forallE":{{"name":0,"type":{w},"body":{dag},"binderInfo":"default"}}}}"#
-        );
-        let n = next_expr;
-        next_expr = next_expr.saturating_add(1);
-        let _ = writeln!(
-            out,
-            r#"{{"ie":{n},"forallE":{{"name":0,"type":{dag},"body":{r},"binderInfo":"default"}}}}"#
-        );
-        dag = n;
-    }
-    let d_const = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(out, r#"{{"ie":{d_const},"const":{{"name":1,"us":[]}}}}"#);
-    let mk_ty = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{mk_ty},"forallE":{{"name":0,"type":{dag},"body":{d_const},"binderInfo":"default"}}}}"#
-    );
-    let motive_ty = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{motive_ty},"forallE":{{"name":0,"type":{d_const},"body":2,"binderInfo":"default"}}}}"#
-    );
-    let mk_const = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(out, r#"{{"ie":{mk_const},"const":{{"name":2,"us":[]}}}}"#);
-    let mk_app = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{mk_app},"app":{{"fn":{mk_const},"arg":3}}}}"#
-    );
-    let bv1 = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(out, r#"{{"ie":{bv1},"bvar":1}}"#);
-    let bv2 = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(out, r#"{{"ie":{bv2},"bvar":2}}"#);
-    let mot_t = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(out, r#"{{"ie":{mot_t},"app":{{"fn":{bv2},"arg":3}}}}"#);
-    let t_pi = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{t_pi},"forallE":{{"name":0,"type":{d_const},"body":{mot_t},"binderInfo":"default"}}}}"#
-    );
-    let mot_mk_x = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{mot_mk_x},"app":{{"fn":{bv1},"arg":{mk_app}}}}}"#
-    );
-    let minor_ty = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{minor_ty},"forallE":{{"name":0,"type":{dag},"body":{mot_mk_x},"binderInfo":"default"}}}}"#
-    );
-    let rec_body = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{rec_body},"forallE":{{"name":0,"type":{minor_ty},"body":{t_pi},"binderInfo":"default"}}}}"#
-    );
-    let rec_ty = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{rec_ty},"forallE":{{"name":0,"type":{motive_ty},"body":{rec_body},"binderInfo":"default"}}}}"#
-    );
-    let min_x = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    if bad_type {
-        let _ = writeln!(out, r#"{{"ie":{min_x},"bvar":0}}"#);
+    let (mut next_name, mut next_expr) = (5_usize, 5_usize);
+    let dag = emit_alternating_dag(&mut out, &mut next_name, &mut next_expr, depth, leaves);
+    let d_const = push_expr(&mut out, &mut next_expr, r#""const":{"name":1,"us":[]}"#);
+    let mk_ty = push_pi(&mut out, &mut next_expr, dag, d_const);
+    let motive_ty = push_pi(&mut out, &mut next_expr, d_const, 2);
+    let mk_const = push_expr(&mut out, &mut next_expr, r#""const":{"name":2,"us":[]}"#);
+    let mk_app = push_app(&mut out, &mut next_expr, mk_const, 3);
+    let bv1 = push_expr(&mut out, &mut next_expr, r#""bvar":1"#);
+    let bv2 = push_expr(&mut out, &mut next_expr, r#""bvar":2"#);
+    let mot_t = push_app(&mut out, &mut next_expr, bv2, 3);
+    let t_pi = push_pi(&mut out, &mut next_expr, d_const, mot_t);
+    let mot_mk_x = push_app(&mut out, &mut next_expr, bv1, mk_app);
+    let minor_ty = push_pi(&mut out, &mut next_expr, dag, mot_mk_x);
+    let rec_body = push_pi(&mut out, &mut next_expr, minor_ty, t_pi);
+    let rec_ty = push_pi(&mut out, &mut next_expr, motive_ty, rec_body);
+    let min_x = if bad_type {
+        push_expr(&mut out, &mut next_expr, r#""bvar":0"#)
     } else {
-        let _ = writeln!(out, r#"{{"ie":{min_x},"app":{{"fn":{bv1},"arg":3}}}}"#);
-    }
-    let lam1 = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{lam1},"lam":{{"name":0,"type":{dag},"body":{min_x},"binderInfo":"default"}}}}"#
-    );
-    let lam2 = next_expr;
-    next_expr = next_expr.saturating_add(1);
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{lam2},"lam":{{"name":0,"type":{minor_ty},"body":{lam1},"binderInfo":"default"}}}}"#
-    );
-    let lam3 = next_expr;
-    let _ = writeln!(
-        out,
-        r#"{{"ie":{lam3},"lam":{{"name":0,"type":{motive_ty},"body":{lam2},"binderInfo":"default"}}}}"#
-    );
+        push_app(&mut out, &mut next_expr, bv1, 3)
+    };
+    let lam1 = push_lam(&mut out, &mut next_expr, dag, min_x);
+    let lam2 = push_lam(&mut out, &mut next_expr, minor_ty, lam1);
+    let lam3 = push_lam(&mut out, &mut next_expr, motive_ty, lam2);
     let _ = writeln!(
         out,
         r#"{{"inductive":{{"types":[{{"name":1,"levelParams":[],"type":1,"numParams":0,"numIndices":0,"numNested":0,"all":[1],"ctors":[2],"isRec":false,"isReflexive":false,"isUnsafe":false}}],"ctors":[{{"name":2,"levelParams":[],"type":{mk_ty},"induct":1,"cidx":0,"numParams":0,"numFields":1,"isUnsafe":false}}],"recs":[{{"name":3,"levelParams":[4],"type":{rec_ty},"all":[1],"numParams":0,"numIndices":0,"numMotives":1,"numMinors":1,"rules":[{{"ctor":2,"nfields":1,"rhs":{lam3}}}],"k":false,"isUnsafe":false}}]}}}}"#
