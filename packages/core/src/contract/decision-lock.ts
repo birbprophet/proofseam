@@ -43,15 +43,108 @@ export const DecisionId = NE.check(
 );
 export type DecisionId = typeof DecisionId.Type;
 
-const ISSUE_REF = String.raw`(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[1-9][0-9]*`;
-const COMMIT_REF = String.raw`[0-9a-f]{40}|[0-9a-f]{64}`;
-const GITHUB_REF = String.raw`https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:(?:issues|pull|discussions)/[1-9][0-9]*(?:#[A-Za-z0-9_-]+)?|commit/[0-9a-f]{40})`;
+const GH_SEG = String.raw`(?!\.{1,2}(?:$|\/|#))[A-Za-z0-9_.-]+`;
+const POS_INT = String.raw`[1-9][0-9]*`;
+const SHORT_ISSUE_RE = new RegExp(
+  `^(?:(${GH_SEG})/(${GH_SEG}))?#(${POS_INT})$`,
+  "u"
+);
+const COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+const GITHUB_ISSUE_URL_RE = new RegExp(
+  `^https://github\\.com/(${GH_SEG})/(${GH_SEG})/issues/(${POS_INT})(?:#(issuecomment-${POS_INT}))?$`,
+  "u"
+);
+const GITHUB_PULL_URL_RE = new RegExp(
+  `^https://github\\.com/(${GH_SEG})/(${GH_SEG})/pull/(${POS_INT})(?:#((?:issuecomment-|discussion_r|pullrequestreview-)${POS_INT}))?$`,
+  "u"
+);
+const GITHUB_DISCUSSION_URL_RE = new RegExp(
+  `^https://github\\.com/(${GH_SEG})/(${GH_SEG})/discussions/(${POS_INT})(?:#(discussioncomment-${POS_INT}))?$`,
+  "u"
+);
+const GITHUB_COMMIT_URL_RE = new RegExp(
+  `^https://github\\.com/(${GH_SEG})/(${GH_SEG})/commit/([0-9a-f]{40})$`,
+  "u"
+);
+
+type ParsedApproval =
+  | { readonly kind: "commit"; readonly sha: string }
+  | {
+      readonly kind: "thread";
+      readonly repo: string | undefined;
+      readonly number: string;
+      readonly fragment: string | undefined;
+    }
+  | {
+      readonly kind: "discussion";
+      readonly repo: string;
+      readonly number: string;
+      readonly fragment: string | undefined;
+    };
+
+const parseApprovalRef = (r: string): ParsedApproval | undefined => {
+  if (COMMIT_SHA_RE.test(r)) return { kind: "commit", sha: r };
+  const commitUrl = GITHUB_COMMIT_URL_RE.exec(r);
+  if (commitUrl?.[3] !== undefined)
+    return { kind: "commit", sha: commitUrl[3] };
+  const short = SHORT_ISSUE_RE.exec(r);
+  if (short?.[3] !== undefined)
+    return {
+      kind: "thread",
+      repo:
+        short[1] !== undefined && short[2] !== undefined
+          ? Str.toLowerCase(`${short[1]}/${short[2]}`)
+          : undefined,
+      number: short[3],
+      fragment: undefined,
+    };
+  const thread = GITHUB_ISSUE_URL_RE.exec(r) ?? GITHUB_PULL_URL_RE.exec(r);
+  if (
+    thread?.[1] !== undefined &&
+    thread[2] !== undefined &&
+    thread[3] !== undefined
+  )
+    return {
+      kind: "thread",
+      repo: Str.toLowerCase(`${thread[1]}/${thread[2]}`),
+      number: thread[3],
+      fragment: thread[4],
+    };
+  const disc = GITHUB_DISCUSSION_URL_RE.exec(r);
+  if (disc?.[1] !== undefined && disc[2] !== undefined && disc[3] !== undefined)
+    return {
+      kind: "discussion",
+      repo: Str.toLowerCase(`${disc[1]}/${disc[2]}`),
+      number: disc[3],
+      fragment: disc[4],
+    };
+  return undefined;
+};
+
+const isRenewedApproval = (wasRef: string, nowRef: string): boolean => {
+  const was = parseApprovalRef(wasRef);
+  const now = parseApprovalRef(nowRef);
+  if (was === undefined || now === undefined) return false;
+  if (was.kind !== now.kind) return true;
+  if (was.kind === "commit" && now.kind === "commit")
+    return was.sha !== now.sha;
+  if (was.kind === "thread" && now.kind === "thread") {
+    const sameRepo =
+      was.repo === undefined || now.repo === undefined || was.repo === now.repo;
+    if (!sameRepo || was.number !== now.number) return true;
+    return now.fragment !== undefined && now.fragment !== was.fragment;
+  }
+  if (was.kind === "discussion" && now.kind === "discussion") {
+    if (was.repo !== now.repo || was.number !== now.number) return true;
+    return now.fragment !== undefined && now.fragment !== was.fragment;
+  }
+  return false;
+};
+
 export const OwnerApprovalRef = NE.check(
   S.makeFilter(
     (r: string) =>
-      new RegExp(`^(?:${ISSUE_REF}|${COMMIT_REF}|${GITHUB_REF})$`, "u").test(
-        r
-      ) ||
+      parseApprovalRef(r) !== undefined ||
       "ownerApprovalRef must be an issue, pull request, discussion, or full commit reference"
   )
 );
@@ -350,7 +443,7 @@ const checkRatchet = (
     if (drift.length === 0) continue;
     if (replace.has(was.id)) {
       used.push(was.id);
-      if (now.ownerApprovalRef === was.ownerApprovalRef)
+      if (!isRenewedApproval(was.ownerApprovalRef, now.ownerApprovalRef))
         push({
           code: "approval-not-renewed",
           entry: was.id,
@@ -373,13 +466,14 @@ const checkRatchet = (
   return used;
 };
 
-const WORD_START = /^[A-Za-z0-9_$]/u;
-const WORD_END = /[A-Za-z0-9_$]$/u;
+const IDENT_CHAR = String.raw`[\p{ID_Continue}$_]`;
+const WORD_START = new RegExp(`^${IDENT_CHAR}`, "u");
+const WORD_END = new RegExp(`${IDENT_CHAR}$`, "u");
 const SYNTAX = /[\\^$.*+?()[\]{}|/]/gu;
 
 const anchorPattern = (symbol: string): RegExp =>
   new RegExp(
-    `${WORD_START.test(symbol) ? "(?<![A-Za-z0-9_$])" : ""}${Str.replace(SYNTAX, "\\$&")(symbol)}${WORD_END.test(symbol) ? "(?![A-Za-z0-9_$])" : ""}`,
+    `${WORD_START.test(symbol) ? `(?<!${IDENT_CHAR})` : ""}${Str.replace(SYNTAX, "\\$&")(symbol)}${WORD_END.test(symbol) ? `(?!${IDENT_CHAR})` : ""}`,
     "u"
   );
 

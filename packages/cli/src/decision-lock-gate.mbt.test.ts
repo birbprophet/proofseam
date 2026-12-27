@@ -336,3 +336,171 @@ it.effect(
     ).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );
+
+const corruptByte = (text: string, marker: string): Buffer => {
+  const bytes = Buffer.from(text, "utf8");
+  const idx = bytes.indexOf(marker);
+  if (idx < 0) throw new TypeError(`missing marker ${marker}`);
+  bytes[idx] = 0xff;
+  return bytes;
+};
+
+it.effect(
+  "refuses symlinked ancestors, malformed UTF-8 bytes, Unicode-renamed anchors, and approval renewal bypasses",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const real = path.join(dir, "real");
+        const link = path.join(dir, "link");
+        const baseUrl = "https://github.com/o/r/issues/1";
+        const checkoutEntry = (
+          ref: string,
+          status: C.DecisionStatus
+        ): Entry => ({
+          id: "checkout",
+          status,
+          summary: "Checkout stays live",
+          ownerApprovalRef: ref,
+          predicateAnchor: {
+            kind: "export",
+            path: "src/checkout.ts",
+            symbol: "checkout",
+          },
+        });
+        const validManifest = JSON.stringify(
+          manifestOf([checkoutEntry(baseUrl, "active")])
+        );
+        const retiredManifest = (ref: string) =>
+          JSON.stringify(manifestOf([checkoutEntry(ref, "retired")]));
+
+        const setup = () => {
+          for (const name of fs.readdirSync(dir))
+            fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+          putFile(real)("src/checkout.ts", "export const checkout = 1;\n");
+          putFile(real)("sub/head.json", validManifest);
+          putFile(real)("sub/base.json", validManifest);
+          fs.symlinkSync(real, link);
+        };
+
+        const scenarios = [
+          "clean",
+          "symlinkedInputAncestor",
+          "symlinkedBaseAncestor",
+          "symlinkedCwd",
+          "symlinkedCwdRetiredOnly",
+          "unicodeRenamedAnchor",
+          "malformedUtf8InputManifest",
+          "malformedUtf8BaseManifest",
+          "malformedUtf8AnchorSource",
+          "junkFragmentRenewal",
+          "upperOwnerRepoRenewal",
+          "trailingSlashRenewal",
+        ] as const;
+
+        const verdict = yield* exhaustive({
+          axes: { scenario: scenarios },
+          prop: ({ scenario }) =>
+            Effect.gen(function* () {
+              setup();
+              let input = path.join(real, "sub/head.json");
+              let base = path.join(real, "sub/base.json");
+              let cwd = real;
+              let replace: ReadonlyArray<string> = [];
+              if (scenario === "symlinkedInputAncestor")
+                input = path.join(link, "sub/head.json");
+              else if (scenario === "symlinkedBaseAncestor")
+                base = path.join(link, "sub/base.json");
+              else if (scenario === "symlinkedCwd") cwd = link;
+              else if (scenario === "symlinkedCwdRetiredOnly") {
+                const retired = retiredManifest(
+                  "https://github.com/o/r/issues/2"
+                );
+                putFile(real)("sub/head.json", retired);
+                putFile(real)("sub/base.json", retired);
+                cwd = link;
+              } else if (scenario === "unicodeRenamedAnchor")
+                putFile(real)(
+                  "src/checkout.ts",
+                  "export const checkoutπ = 1;\n"
+                );
+              else if (scenario === "malformedUtf8InputManifest")
+                fs.writeFileSync(input, corruptByte(validManifest, "stays"));
+              else if (scenario === "malformedUtf8BaseManifest")
+                fs.writeFileSync(base, corruptByte(validManifest, "stays"));
+              else if (scenario === "malformedUtf8AnchorSource")
+                fs.writeFileSync(
+                  path.join(real, "src/checkout.ts"),
+                  corruptByte(
+                    "export const checkout = 1;\nexport const ok = 2;\n",
+                    "ok"
+                  )
+                );
+              else if (scenario === "junkFragmentRenewal") {
+                putFile(real)(
+                  "sub/head.json",
+                  retiredManifest(`${baseUrl}#junk`)
+                );
+                replace = ["checkout"];
+              } else if (scenario === "upperOwnerRepoRenewal") {
+                putFile(real)(
+                  "sub/head.json",
+                  retiredManifest("https://github.com/O/R/issues/1")
+                );
+                replace = ["checkout"];
+              } else if (scenario === "trailingSlashRenewal") {
+                putFile(real)("sub/head.json", retiredManifest(`${baseUrl}/`));
+                replace = ["checkout"];
+              }
+              const result = yield* runCli([
+                "gate",
+                "decision-lock",
+                input,
+                "--base-manifest",
+                base,
+                ...Arr.flatMap(replace, (id) => ["--replace", id]),
+                "--cwd",
+                cwd,
+                "--json",
+              ]);
+              const expectPass = scenario === "clean";
+              assert.strictEqual(
+                result.exitCode,
+                expectPass ? 0 : 1,
+                `${scenario}: ${result.output}`
+              );
+              assert.strictEqual(result.gate?.ok, expectPass, scenario);
+              if (
+                scenario === "symlinkedInputAncestor" ||
+                scenario === "malformedUtf8InputManifest"
+              ) {
+                assert.strictEqual(result.gate?.error?.code, "io", scenario);
+                return;
+              }
+              const judged = yield* S.decodeUnknownEffect(
+                C.DecisionLockVerdict
+              )(result.gate?.verdict);
+              if (expectPass) {
+                assert.isTrue(judged.accepted, scenario);
+                return;
+              }
+              assert.isFalse(judged.accepted, scenario);
+              let expectedCode: Code = "invalid-input";
+              if (
+                scenario === "unicodeRenamedAnchor" ||
+                scenario === "malformedUtf8AnchorSource"
+              )
+                expectedCode = "anchor-detached";
+              else if (scenario === "upperOwnerRepoRenewal")
+                expectedCode = "approval-not-renewed";
+              assert.sameMembers(
+                Arr.dedupe(Arr.map(judged.violations, (v) => v.code)),
+                [expectedCode],
+                scenario
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);

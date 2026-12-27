@@ -2,6 +2,7 @@ import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as R from "effect/Result";
 
+import * as Sh from "./cli-shared.ts";
 import { readConfinedFile, readUnlinkedFile } from "./contract-gates.ts";
 
 export const evaluateDecisionLockOnDisk = ({
@@ -15,6 +16,13 @@ export const evaluateDecisionLockOnDisk = ({
   readonly baseManifestPath: string | undefined;
   readonly replace: ReadonlyArray<string>;
 }): C.DecisionLockVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseDecisionLock(verifiedCwd.failure);
   const manifest = C.decodeDecisionLockManifestJson(raw);
   if (R.isFailure(manifest)) return C.refuseDecisionLock(manifest.failure);
   const base =
@@ -34,7 +42,10 @@ export const evaluateDecisionLockOnDisk = ({
       C.decisionLockSourcePaths(manifest.success),
       (file): C.DecisionLockSource => ({
         path: file,
-        content: R.getOrElse(readConfinedFile({ cwd, file }), () => null),
+        content: R.getOrElse(
+          readConfinedFile({ cwd: verifiedCwd.success, file }),
+          () => null
+        ),
       })
     ),
   });

@@ -496,30 +496,103 @@ export const validateCliTokens = (av: ReadonlyArray<string>) => {
   return E.succeed(out);
 };
 
+const UTF8_DECODER = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: true,
+});
+
+export const decodeStrictUtf8 = (i: {
+  readonly bytes: Uint8Array;
+  readonly label: string;
+}): R.Result<string, string> =>
+  R.try({
+    try: () => UTF8_DECODER.decode(i.bytes),
+    catch: () => `Invalid UTF-8 encoding: ${i.label}`,
+  });
+
+export const verifyUnlinkedPath = (i: {
+  readonly targetPath: string;
+  readonly kind: "file" | "directory";
+  readonly label: string;
+}): R.Result<string, string> => {
+  const { targetPath, kind, label } = i;
+  const abs = path.resolve(targetPath);
+  const { root } = path.parse(abs);
+  const rest = T.slice(root.length)(abs);
+  const parts =
+    rest === "" ? [] : A.filter(T.split(path.sep)(rest), (part) => part !== "");
+  let cur = root;
+  if (parts.length === 0) {
+    const stRes = R.try({
+      try: () => fs.lstatSync(cur, { throwIfNoEntry: false }),
+      catch: () => `Unable to inspect ${label}: ${targetPath}`,
+    });
+    if (R.isFailure(stRes)) return R.fail(stRes.failure);
+    const st = stRes.success;
+    if (st === undefined || st.isSymbolicLink())
+      return R.fail(
+        `${label} is missing or traverses a symlink: ${targetPath}`
+      );
+    if (kind === "file" ? !st.isFile() : !st.isDirectory())
+      return R.fail(
+        `${label} is not a ${kind === "file" ? "regular file" : "directory"}: ${targetPath}`
+      );
+    return R.succeed(abs);
+  }
+  for (let idx = 0; idx < parts.length; idx += 1) {
+    cur = path.join(cur, parts[idx] ?? "");
+    const stRes = R.try({
+      try: () => fs.lstatSync(cur, { throwIfNoEntry: false }),
+      catch: () => `Unable to inspect ${label}: ${targetPath}`,
+    });
+    if (R.isFailure(stRes)) return R.fail(stRes.failure);
+    const st = stRes.success;
+    if (st === undefined) return R.fail(`${label} is missing: ${targetPath}`);
+    if (st.isSymbolicLink())
+      return R.fail(`${label} traverses a symlink: ${targetPath}`);
+    const isLeaf = idx === parts.length - 1;
+    if (!isLeaf && !st.isDirectory())
+      return R.fail(`${label} parent is not a directory: ${targetPath}`);
+    if (isLeaf && (kind === "file" ? !st.isFile() : !st.isDirectory()))
+      return R.fail(
+        `${label} is not a ${kind === "file" ? "regular file" : "directory"}: ${targetPath}`
+      );
+  }
+  const realRes = R.try({
+    try: () => fs.realpathSync.native(abs),
+    catch: () => `Unable to resolve ${label}: ${targetPath}`,
+  });
+  if (R.isFailure(realRes)) return R.fail(realRes.failure);
+  if (realRes.success !== abs)
+    return R.fail(`${label} traverses a symlink: ${targetPath}`);
+  return R.succeed(abs);
+};
+
 export const readGateInput = E.fnUntraced(function* (
   input: string | undefined
 ) {
   const stdin = input === undefined || input === "-";
-  const unreadable = `Input unreadable: ${stdin ? "stdin" : input}`;
+  const label = stdin ? "stdin" : input;
+  const unreadable = `Input unreadable: ${label}`;
   const read = (target: number | string) =>
     E.result(
       E.try({
-        try: () => fs.readFileSync(target, "utf8"),
+        try: () => fs.readFileSync(target),
         catch: () => unreadable,
       })
     );
-  if (stdin) return yield* read(0);
-  const file = path.resolve(input);
-  const st = yield* E.result(
-    E.try({
-      try: () => fs.lstatSync(file, { throwIfNoEntry: false }),
-      catch: () => unreadable,
-    })
-  );
-  if (R.isFailure(st)) return R.fail(st.failure);
-  if (st.success === undefined || !st.success.isFile())
-    return R.fail(`Input is not a regular file: ${input}`);
-  return yield* read(file);
+  if (stdin) {
+    const raw = yield* read(0);
+    return R.flatMap(raw, (bytes) => decodeStrictUtf8({ bytes, label }));
+  }
+  const verified = verifyUnlinkedPath({
+    targetPath: input,
+    kind: "file",
+    label: "Input",
+  });
+  if (R.isFailure(verified)) return verified;
+  const raw = yield* read(verified.success);
+  return R.flatMap(raw, (bytes) => decodeStrictUtf8({ bytes, label }));
 });
 
 export const cliTerminalLayer = Layer.merge(

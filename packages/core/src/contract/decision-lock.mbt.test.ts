@@ -42,6 +42,8 @@ const DETACHED = [
   () => "export const unrelated = 0;\n",
   (symbol: string) => `export const ${symbol}Extra = 1;\n`,
   (symbol: string) => `export const x${symbol} = 1;\n`,
+  (symbol: string) => `export const ${symbol}π = 1;\n`,
+  (symbol: string) => `export const π${symbol} = 1;\n`,
 ] as const;
 
 const nonEmpty = <T>(xs: ReadonlyArray<T>) => {
@@ -381,6 +383,24 @@ const DOCUMENTS: ReadonlyArray<readonly [string, boolean, () => unknown]> = [
       )(),
   ],
   [
+    "pullReviewUrl",
+    true,
+    () => withApproval("https://github.com/o/r/pull/1#pullrequestreview-42")(),
+  ],
+  [
+    "pullDiffCommentUrl",
+    true,
+    () => withApproval("https://github.com/o/r/pull/1#discussion_r99")(),
+  ],
+  [
+    "discussionCommentUrl",
+    true,
+    () =>
+      withApproval(
+        "https://github.com/o/r/discussions/5#discussioncomment-7"
+      )(),
+  ],
+  [
     "commitUrl",
     true,
     () =>
@@ -388,6 +408,29 @@ const DOCUMENTS: ReadonlyArray<readonly [string, boolean, () => unknown]> = [
         "https://github.com/o/r/commit/0123456789abcdef0123456789abcdef01234567"
       )(),
   ],
+  [
+    "junkFragmentApproval",
+    false,
+    withApproval("https://github.com/o/r/issues/1#junk"),
+  ],
+  [
+    "zeroFragmentApproval",
+    false,
+    withApproval("https://github.com/o/r/issues/1#issuecomment-0"),
+  ],
+  [
+    "pullFragmentOnIssue",
+    false,
+    withApproval("https://github.com/o/r/issues/1#discussion_r1"),
+  ],
+  [
+    "trailingSlashApproval",
+    false,
+    withApproval("https://github.com/o/r/issues/1/"),
+  ],
+  ["queryApproval", false, withApproval("https://github.com/o/r/issues/1?x=1")],
+  ["upperHostApproval", false, withApproval("https://GitHub.com/o/r/issues/1")],
+  ["dotOwnerApproval", false, withApproval("https://github.com/../r/issues/1")],
   [
     "duplicateId",
     false,
@@ -520,5 +563,162 @@ it.effect(
           ["policy-field-unbound", "decision-1", "policyField"],
         ])
       );
+    })
+);
+
+it.effect(
+  "canonical approval identity blocks renewal bypasses and Unicode identifier boundaries block renamed symbols",
+  () =>
+    Effect.gen(function* () {
+      const baseEntry = (ref: string): Entry => ({
+        id: "checkout",
+        status: "active",
+        summary: "Checkout stays live",
+        ownerApprovalRef: ref,
+        predicateAnchor: {
+          kind: "export",
+          path: "src/checkout.ts",
+          symbol: "checkout",
+        },
+      });
+      const renewal = yield* exhaustive({
+        axes: {
+          pair: [
+            [
+              "junkFragment",
+              "https://github.com/o/r/issues/1",
+              "https://github.com/o/r/issues/1#junk",
+              "invalid-input",
+            ],
+            [
+              "trailingSlash",
+              "https://github.com/o/r/issues/1",
+              "https://github.com/o/r/issues/1/",
+              "invalid-input",
+            ],
+            [
+              "queryString",
+              "https://github.com/o/r/issues/1",
+              "https://github.com/o/r/issues/1?a=1",
+              "invalid-input",
+            ],
+            [
+              "upperHost",
+              "https://github.com/o/r/issues/1",
+              "https://GitHub.com/o/r/issues/1",
+              "invalid-input",
+            ],
+            [
+              "upperOwnerRepo",
+              "https://github.com/o/r/issues/1",
+              "https://github.com/O/R/issues/1",
+              "approval-not-renewed",
+            ],
+            [
+              "issueToPull",
+              "https://github.com/o/r/issues/1",
+              "https://github.com/o/r/pull/1",
+              "approval-not-renewed",
+            ],
+            [
+              "urlToShort",
+              "https://github.com/o/r/issues/1",
+              "o/r#1",
+              "approval-not-renewed",
+            ],
+            [
+              "shortToUrl",
+              "#1",
+              "https://github.com/o/r/issues/1",
+              "approval-not-renewed",
+            ],
+            [
+              "strippedComment",
+              "https://github.com/o/r/issues/1#issuecomment-5",
+              "https://github.com/o/r/issues/1",
+              "approval-not-renewed",
+            ],
+            [
+              "sameCommentUpperRepo",
+              "https://github.com/o/r/issues/1#issuecomment-5",
+              "https://github.com/O/R/pull/1#issuecomment-5",
+              "approval-not-renewed",
+            ],
+            [
+              "commitShaToUrl",
+              "0123456789abcdef0123456789abcdef01234567",
+              "https://github.com/o/r/commit/0123456789abcdef0123456789abcdef01234567",
+              "approval-not-renewed",
+            ],
+            [
+              "newIssue",
+              "https://github.com/o/r/issues/1",
+              "https://github.com/o/r/issues/2",
+              "accepted",
+            ],
+            [
+              "newComment",
+              "https://github.com/o/r/issues/1",
+              "https://github.com/o/r/issues/1#issuecomment-5",
+              "accepted",
+            ],
+            [
+              "laterComment",
+              "https://github.com/o/r/issues/1#issuecomment-5",
+              "https://github.com/o/r/issues/1#issuecomment-9",
+              "accepted",
+            ],
+          ] as const,
+        },
+        prop: ({ pair: [name, wasRef, nowRef, expected] }) =>
+          Effect.sync(() => {
+            const v = C.evaluateDecisionLock({
+              manifest: manifestOf([
+                { ...baseEntry(nowRef), status: "retired" },
+              ]),
+              baseManifest: manifestOf([baseEntry(wasRef)]),
+              replace: ["checkout"],
+              sources: [],
+            });
+            if (expected === "accepted") {
+              assert.isTrue(v.accepted, name);
+              return;
+            }
+            assert.isFalse(v.accepted, name);
+            assert.deepStrictEqual(
+              Arr.map(v.violations, (f) => f.code),
+              [expected],
+              name
+            );
+          }),
+      });
+      assert.strictEqual(renewal._tag, "Passed", JSON.stringify(renewal));
+
+      const boundary = yield* exhaustive({
+        axes: {
+          sample: [
+            ["exact", "export const checkout = 1;\n", true],
+            ["unicodeSuffix", "export const checkoutπ = 1;\n", false],
+            ["unicodePrefix", "export const πcheckout = 1;\n", false],
+            ["zwjSuffix", "export const checkout\u200d = 1;\n", false],
+            ["combiningMark", "export const checkout\u0301 = 1;\n", false],
+          ] as const,
+        },
+        prop: ({ sample: [name, content, accepted] }) =>
+          Effect.sync(() => {
+            const v = C.evaluateDecisionLock({
+              manifest: manifestOf([baseEntry("#1")]),
+              sources: [{ path: "src/checkout.ts", content }],
+            });
+            assert.strictEqual(v.accepted, accepted, name);
+            if (!accepted)
+              assert.deepStrictEqual(
+                Arr.map(v.violations, (f) => f.code),
+                ["anchor-detached"],
+                name
+              );
+          }),
+      });
+      assert.strictEqual(boundary._tag, "Passed", JSON.stringify(boundary));
     })
 );
