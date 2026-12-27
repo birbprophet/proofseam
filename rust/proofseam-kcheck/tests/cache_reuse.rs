@@ -508,3 +508,209 @@ fn reused_core_matches_fresh_core_across_valid_rejected_and_tight_budgets() -> R
     }
     Ok(())
 }
+
+fn push_balanced_prop_tree(
+    out: &mut String,
+    next_name: &mut usize,
+    next_expr: &mut usize,
+    prefix: &str,
+    leaves: usize,
+    bot_id: usize,
+) -> usize {
+    let mut layer = Vec::with_capacity(leaves);
+    for i in 0..leaves {
+        let nm = *next_name;
+        *next_name = next_name.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"in":{nm},"str":{{"pre":0,"str":"{prefix}{i}"}}}}"#
+        );
+        let _ = writeln!(
+            out,
+            r#"{{"def":{{"name":{nm},"levelParams":[],"type":0,"value":{bot_id},"hints":"abbrev","safety":"safe","all":[{nm}]}}}}"#
+        );
+        let eid = *next_expr;
+        *next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(out, r#"{{"ie":{eid},"const":{{"name":{nm},"us":[]}}}}"#);
+        layer.push(eid);
+    }
+    while layer.len() > 1 {
+        let mut next = Vec::with_capacity(layer.len().saturating_add(1).wrapping_shr(1));
+        let mut iter = layer.into_iter();
+        while let Some(left) = iter.next() {
+            if let Some(right) = iter.next() {
+                let eid = *next_expr;
+                *next_expr = next_expr.saturating_add(1);
+                let _ = writeln!(
+                    out,
+                    r#"{{"ie":{eid},"forallE":{{"name":0,"type":{left},"body":{right},"binderInfo":"default"}}}}"#
+                );
+                next.push(eid);
+            } else {
+                next.push(left);
+            }
+        }
+        layer = next;
+    }
+    layer.into_iter().next().unwrap_or(bot_id)
+}
+
+fn emit_alternating_dag(
+    out: &mut String,
+    next_name: &mut usize,
+    next_expr: &mut usize,
+    depth: usize,
+    leaves: usize,
+) -> usize {
+    let w0 = push_balanced_prop_tree(out, next_name, next_expr, "a", leaves, 4);
+    let w1 = push_balanced_prop_tree(out, next_name, next_expr, "b", leaves, 4);
+    let mut dag = 4_usize;
+    for k in 0..depth {
+        let w = if k & 1 == 0 { w0 } else { w1 };
+        let r = *next_expr;
+        *next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{r},"forallE":{{"name":0,"type":{w},"body":{dag},"binderInfo":"default"}}}}"#
+        );
+        let n = *next_expr;
+        *next_expr = next_expr.saturating_add(1);
+        let _ = writeln!(
+            out,
+            r#"{{"ie":{n},"forallE":{{"name":0,"type":{dag},"body":{r},"binderInfo":"default"}}}}"#
+        );
+        dag = n;
+    }
+    dag
+}
+
+fn push_expr(out: &mut String, next_expr: &mut usize, body: &str) -> usize {
+    let id = *next_expr;
+    *next_expr = next_expr.saturating_add(1);
+    let _ = writeln!(out, r#"{{"ie":{id},{body}}}"#);
+    id
+}
+
+fn push_app(out: &mut String, next_expr: &mut usize, fn_id: usize, arg_id: usize) -> usize {
+    push_expr(
+        out,
+        next_expr,
+        &format!(r#""app":{{"fn":{fn_id},"arg":{arg_id}}}"#),
+    )
+}
+
+fn push_pi(out: &mut String, next_expr: &mut usize, ty: usize, body: usize) -> usize {
+    push_expr(
+        out,
+        next_expr,
+        &format!(r#""forallE":{{"name":0,"type":{ty},"body":{body},"binderInfo":"default"}}"#),
+    )
+}
+
+fn push_lam(out: &mut String, next_expr: &mut usize, ty: usize, body: usize) -> usize {
+    push_expr(
+        out,
+        next_expr,
+        &format!(r#""lam":{{"name":0,"type":{ty},"body":{body},"binderInfo":"default"}}"#),
+    )
+}
+
+fn build_quote_map_overflow_inductive(depth: usize, leaves: usize, bad_type: bool) -> String {
+    let meta = FAMILIES.lines().next().unwrap_or_default();
+    let mut out = String::new();
+    let _ = writeln!(out, "{meta}");
+    for (id, pre, name) in [(1, 0, "D"), (2, 1, "mk"), (3, 1, "rec"), (4, 0, "u")] {
+        let _ = writeln!(out, r#"{{"in":{id},"str":{{"pre":{pre},"str":"{name}"}}}}"#);
+    }
+    let _ = writeln!(out, r#"{{"il":1,"succ":0}}"#);
+    let _ = writeln!(out, r#"{{"il":2,"param":4}}"#);
+    let _ = writeln!(out, r#"{{"ie":0,"sort":0}}"#);
+    let _ = writeln!(out, r#"{{"ie":1,"sort":1}}"#);
+    let _ = writeln!(out, r#"{{"ie":2,"sort":2}}"#);
+    let _ = writeln!(out, r#"{{"ie":3,"bvar":0}}"#);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":4,"forallE":{{"name":0,"type":0,"body":3,"binderInfo":"default"}}}}"#
+    );
+    let (mut next_name, mut next_expr) = (5_usize, 5_usize);
+    let dag = emit_alternating_dag(&mut out, &mut next_name, &mut next_expr, depth, leaves);
+    let d_const = push_expr(&mut out, &mut next_expr, r#""const":{"name":1,"us":[]}"#);
+    let mk_ty = push_pi(&mut out, &mut next_expr, dag, d_const);
+    let motive_ty = push_pi(&mut out, &mut next_expr, d_const, 2);
+    let mk_const = push_expr(&mut out, &mut next_expr, r#""const":{"name":2,"us":[]}"#);
+    let mk_app = push_app(&mut out, &mut next_expr, mk_const, 3);
+    let bv1 = push_expr(&mut out, &mut next_expr, r#""bvar":1"#);
+    let bv2 = push_expr(&mut out, &mut next_expr, r#""bvar":2"#);
+    let mot_t = push_app(&mut out, &mut next_expr, bv2, 3);
+    let t_pi = push_pi(&mut out, &mut next_expr, d_const, mot_t);
+    let mot_mk_x = push_app(&mut out, &mut next_expr, bv1, mk_app);
+    let minor_ty = push_pi(&mut out, &mut next_expr, dag, mot_mk_x);
+    let rec_body = push_pi(&mut out, &mut next_expr, minor_ty, t_pi);
+    let rec_ty = push_pi(&mut out, &mut next_expr, motive_ty, rec_body);
+    let min_x = if bad_type {
+        push_expr(&mut out, &mut next_expr, r#""bvar":0"#)
+    } else {
+        push_app(&mut out, &mut next_expr, bv1, 3)
+    };
+    let lam1 = push_lam(&mut out, &mut next_expr, dag, min_x);
+    let lam2 = push_lam(&mut out, &mut next_expr, minor_ty, lam1);
+    let lam3 = push_lam(&mut out, &mut next_expr, motive_ty, lam2);
+    let _ = writeln!(
+        out,
+        r#"{{"inductive":{{"types":[{{"name":1,"levelParams":[],"type":1,"numParams":0,"numIndices":0,"numNested":0,"all":[1],"ctors":[2],"isRec":false,"isReflexive":false,"isUnsafe":false}}],"ctors":[{{"name":2,"levelParams":[],"type":{mk_ty},"induct":1,"cidx":0,"numParams":0,"numFields":1,"isUnsafe":false}}],"recs":[{{"name":3,"levelParams":[4],"type":{rec_ty},"all":[1],"numParams":0,"numIndices":0,"numMotives":1,"numMinors":1,"rules":[{{"ctor":2,"nfields":1,"rhs":{lam3}}}],"k":false,"isUnsafe":false}}]}}}}"#
+    );
+    out
+}
+
+#[test]
+fn quote_map_overflow_shared_dag_accepts_under_tight_budget_with_paired_controls()
+-> Result<(), String> {
+    for depth in [42_usize, 43] {
+        let valid = build_quote_map_overflow_inductive(depth, 40_000, false);
+        let out_j1 = run_cli(
+            &[
+                "--strict-axioms",
+                "--jobs",
+                "1",
+                "--max-steps",
+                "960000",
+                "-",
+            ],
+            &valid,
+        )?;
+        assert_eq!(
+            out_j1.status.code(),
+            Some(0),
+            "depth={depth} j1 failed: {}",
+            String::from_utf8_lossy(&out_j1.stderr)
+        );
+        let out_j8 = run_cli(
+            &[
+                "--strict-axioms",
+                "--jobs",
+                "8",
+                "--max-steps",
+                "960000",
+                "-",
+            ],
+            &valid,
+        )?;
+        assert_eq!(out_j1.status.code(), out_j8.status.code());
+        assert_eq!(out_j1.stdout, out_j8.stdout);
+        assert_eq!(out_j1.stderr, out_j8.stderr);
+
+        let negative = build_quote_map_overflow_inductive(depth, 40_000, true);
+        let neg_out = run_cli(&["--strict-axioms", "--jobs", "1", "-"], &negative)?;
+        assert_eq!(
+            neg_out.status.code(),
+            Some(1),
+            "depth={depth} negative control must fail closed"
+        );
+        let neg_err = String::from_utf8_lossy(&neg_out.stderr);
+        assert!(
+            neg_err.contains("recursor rule mismatch"),
+            "depth={depth} unexpected negative control error: {neg_err}"
+        );
+    }
+    Ok(())
+}

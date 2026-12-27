@@ -91,7 +91,7 @@ struct Member {
     cases: Vec<Case>,
 }
 
-const CLOSED_CACHE_LIMIT: usize = 1 << 17;
+const CLOSED_CACHE_LIMIT: usize = 1 << 22;
 
 struct Family<'a> {
     block: &'a Block,

@@ -18,6 +18,7 @@ use super::value::{self, Cell, EPOCH, Heap, Val};
 use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
+const QUOTE_MAP_LIMIT: usize = 1 << 22;
 const RECENT: usize = 16;
 pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 22;
@@ -179,17 +180,13 @@ impl Caches {
     fn clear(&mut self) {
         self.sides.iter_mut().for_each(Paged::reset_bounded);
         self.forget_numbers();
-        for memo in [
-            &mut self.conv,
-            &mut self.fits,
-            &mut self.levels,
-            &mut self.lists,
-            &mut self.rooted,
-            &mut self.spare.0,
-            &mut self.spare.1,
-        ] {
-            memo.clear();
-        }
+        self.conv.clear();
+        self.fits.clear();
+        self.levels.clear();
+        self.lists.clear();
+        self.rooted.clear();
+        self.spare.0.clear();
+        self.spare.1.clear();
         self.recall.clear();
         self.proj.clear();
         self.telescopes.clear();
@@ -304,8 +301,8 @@ impl Spare {
             trail: Vec::new(),
             spine: Vec::new(),
             list_buffer: Vec::new(),
-            quote_map: QuoteMap::new(MEMO_LIMIT),
-            import_cache: QuoteMap::new(MEMO_LIMIT),
+            quote_map: QuoteMap::new(QUOTE_MAP_LIMIT),
+            import_cache: QuoteMap::new(QUOTE_MAP_LIMIT),
         }
     }
 }
@@ -406,10 +403,9 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn retire(self) -> Option<Box<Spare>> {
-        let size = self
-            .heap
-            .tables_size()
-            .saturating_add(self.caches.tables_size());
+        let (a, b) = (self.heap.tables_size(), self.caches.tables_size());
+        let (c, d) = (self.quote_map.size(), self.import_cache.size());
+        let size = a.saturating_add(b).saturating_add(c).saturating_add(d);
         if self.caches.pending.is_some() || size > MOST_SPARED {
             return None;
         }
@@ -694,3 +690,6 @@ impl<'a> Core<'a> {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod retire_test;
