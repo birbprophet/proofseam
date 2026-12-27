@@ -1,9 +1,8 @@
-use alloc::vec;
 use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::{Found, Key, Recall, SoftFar, WIDE};
-use super::super::table::{hash1, index, pair};
+use super::super::table::{hash1, pair};
 use super::super::tally::{Event, hit};
 use super::super::term::{Term, TermId};
 use super::super::value::{Cell, Heap, Scope, Val};
@@ -12,13 +11,10 @@ use crate::level::NameId;
 const LARGE: u32 = 8;
 const FAR_BIT: u32 = 1 << 31;
 const NEAR_VARS: u32 = 31;
-const FAR_START: usize = 1 << 8;
-const FAR_CAP: usize = 1 << 12;
-const FAR_WORDS_CAP: usize = 1 << 18;
 const FAR_MAX_RANGE: u32 = 512;
 const FAR_MAX_KEY: usize = 512;
-const FAR_BUF_CAP: usize = 1 << 16;
-const FAR_PROBE: usize = 8;
+const DEEP_MAX_RANGE: u32 = 1 << 14;
+const DEEP_MAX_KEY: usize = (1 << 14) + 2;
 
 #[derive(Clone, Copy)]
 pub(super) enum Op {
@@ -55,6 +51,21 @@ const fn mix(state: u64, value: u64) -> u64 {
     (state.rotate_left(29) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
+#[inline]
+fn needed_far_key(info: &Term, range: u32) -> Option<usize> {
+    let near_mask = info.mask & !FAR_BIT;
+    let far_count = if info.uses_far() {
+        range.saturating_sub(NEAR_VARS)
+    } else {
+        0
+    };
+    Some(
+        2_usize
+            .saturating_add(usize::try_from(near_mask.count_ones()).ok()?)
+            .saturating_add(usize::try_from(far_count).ok()?),
+    )
+}
+
 fn fill_far_key(
     heap: &Heap<'_>,
     first: TermId,
@@ -62,21 +73,9 @@ fn fill_far_key(
     range: u32,
     scope: &Scope,
     buf: &mut Vec<u32>,
-) -> Option<u32> {
+) -> u32 {
     let near_mask = info.mask & !FAR_BIT;
-    let far_count = if info.uses_far() {
-        range.saturating_sub(NEAR_VARS)
-    } else {
-        0
-    };
-    let needed = 2_usize
-        .saturating_add(usize::try_from(near_mask.count_ones()).ok()?)
-        .saturating_add(usize::try_from(far_count).ok()?);
-    if needed > FAR_MAX_KEY || buf.len().saturating_add(needed) > FAR_BUF_CAP {
-        return None;
-    }
     let root = if info.params() == 0 { 0 } else { scope.root() };
-    buf.reserve(needed);
     buf.push(first.0);
     buf.push(root);
     let mut state = pair(first.0, root);
@@ -94,79 +93,7 @@ fn fill_far_key(
             state = mix(state, u64::from(value));
         }
     }
-    Some(hash1(state))
-}
-
-fn find_far(sf: &SoftFar, key: &[u32], hash: u32) -> Val {
-    let cap = sf.slots.len();
-    if sf.len == 0 || cap == 0 {
-        return Val::NONE;
-    }
-    let mask = cap.wrapping_sub(1);
-    let home = index(hash) & mask;
-    for offset in 0..cap.min(FAR_PROBE) {
-        let Some(&[slot_hash, off, len, val]) = sf.slots.get(home.wrapping_add(offset) & mask)
-        else {
-            break;
-        };
-        if len == 0 || slot_hash != hash {
-            continue;
-        }
-        let start = index(off);
-        let end = start.saturating_add(index(len));
-        if sf.words.get(start..end) == Some(key) {
-            return Val(val);
-        }
-    }
-    Val::NONE
-}
-
-#[cold]
-fn grow_far_slots(slots: &mut Vec<[u32; 4]>, noted: &mut Vec<u32>, len: &mut usize) {
-    for slot in noted.drain(..) {
-        if let Some(entry) = slots.get_mut(index(slot))
-            && entry[2] != 0
-        {
-            entry[2] = 0;
-            *len = len.saturating_sub(1);
-        }
-    }
-    let next = if slots.is_empty() {
-        FAR_START
-    } else {
-        let Some(doubled) = slots.len().checked_mul(2) else {
-            return;
-        };
-        if doubled > FAR_CAP {
-            return;
-        }
-        doubled
-    };
-    let old = core::mem::replace(slots, vec![[0; 4]; next]);
-    let mask = next.wrapping_sub(1);
-    let window = next.min(FAR_PROBE);
-    let mut live = 0_usize;
-    for slot in old {
-        if slot[2] == 0 {
-            continue;
-        }
-        let home = index(slot[0]) & mask;
-        let mut placed = false;
-        for offset in 0..window {
-            if let Some(dst) = slots.get_mut(home.wrapping_add(offset) & mask)
-                && dst[2] == 0
-            {
-                *dst = slot;
-                live = live.saturating_add(1);
-                placed = true;
-                break;
-            }
-        }
-        if !placed && let Some(dst) = slots.get_mut(home) {
-            *dst = slot;
-        }
-    }
-    *len = live;
+    hash1(state)
 }
 
 pub(super) fn store_far(
@@ -175,115 +102,64 @@ pub(super) fn store_far(
     hash: u32,
     value: Val,
     pending: bool,
-) {
-    if value == Val::NONE {
-        return;
-    }
-    let Some(key) = sf.buf.get(span.0..span.1) else {
-        return;
-    };
-    let Ok(key_len) = u32::try_from(key.len()) else {
-        return;
-    };
-    if sf.words.len().saturating_add(key.len()) > FAR_WORDS_CAP {
-        sf.slots.fill([0; 4]);
-        sf.words.clear();
-        sf.noted.clear();
-        sf.len = 0;
-    }
-    if sf.slots.is_empty()
-        || (sf.slots.len() < FAR_CAP
-            && sf.len.saturating_mul(4) >= sf.slots.len().saturating_mul(3))
-    {
-        grow_far_slots(&mut sf.slots, &mut sf.noted, &mut sf.len);
-    }
-    let cap = sf.slots.len();
-    if cap == 0 {
-        return;
-    }
-    let mask = cap.wrapping_sub(1);
-    let home = index(hash) & mask;
-    let mut free = None;
-    for offset in 0..cap.min(FAR_PROBE) {
-        let at = home.wrapping_add(offset) & mask;
-        let Some(entry) = sf.slots.get_mut(at) else {
-            break;
-        };
-        if entry[2] == 0 {
-            if free.is_none() {
-                free = Some(at);
-            }
-            continue;
-        }
-        if entry[0] == hash && entry[2] == key_len {
-            let start = index(entry[1]);
-            let end = start.saturating_add(index(entry[2]));
-            if sf.words.get(start..end) == Some(key) {
-                entry[3] = value.0;
-                if pending && let Ok(slot) = u32::try_from(at) {
-                    sf.noted.push(slot);
-                }
-                return;
-            }
-        }
-    }
-    let Ok(off) = u32::try_from(sf.words.len()) else {
-        return;
-    };
-    let (target, fresh) = free.map_or((home, false), |at| (at, true));
-    let Some(dst) = sf.slots.get_mut(target) else {
-        return;
-    };
-    sf.words.extend_from_slice(key);
-    *dst = [hash, off, key_len, value.0];
-    if fresh {
-        sf.len = sf.len.saturating_add(1);
-    }
-    if pending && let Ok(slot) = u32::try_from(target) {
-        sf.noted.push(slot);
-    }
+) -> bool {
+    sf.store(span, hash, value, pending)
 }
 
 fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: Op) -> Res<Val> {
     hit(Event::EvalShared);
-    let (base, end, hash) = {
+    let (deep, base, end, hash) = {
         let (heap, recall, _, _) = host.parts();
         let info = *heap.terms.get(term);
         let range = heap.terms.range(term, &info);
-        if range > FAR_MAX_RANGE {
+        if range > DEEP_MAX_RANGE {
             return run(host, scope, op);
         }
         heap.reach(term, scope)?;
-        let first = heap.terms.first_copy(term, &info);
-        let base = recall.soft_far.buf.len();
-        let Some(hash) = fill_far_key(heap, first, &info, range, scope, &mut recall.soft_far.buf)
-        else {
-            recall.soft_far.buf.truncate(base);
+        let Some(needed) = needed_far_key(&info, range) else {
             return run(host, scope, op);
         };
-        let end = recall.soft_far.buf.len();
-        let known = recall
-            .soft_far
+        let deep = range > FAR_MAX_RANGE || needed > FAR_MAX_KEY;
+        let (sf, max_key) = if deep {
+            (&mut recall.soft_deep, DEEP_MAX_KEY)
+        } else {
+            (&mut recall.soft_far, FAR_MAX_KEY)
+        };
+        if needed > max_key || sf.buf.len().saturating_add(needed) > sf.buf_cap() {
+            return run(host, scope, op);
+        }
+        let first = heap.terms.first_copy(term, &info);
+        let base = sf.buf.len();
+        sf.buf.reserve(needed);
+        let hash = fill_far_key(heap, first, &info, range, scope, &mut sf.buf);
+        let end = sf.buf.len();
+        let known = sf
             .buf
             .get(base..end)
-            .map_or(Val::NONE, |key| find_far(&recall.soft_far, key, hash));
+            .map_or(Val::NONE, |key| sf.find(key, hash));
         if known != Val::NONE {
-            recall.soft_far.buf.truncate(base);
+            sf.buf.truncate(base);
             hit(Event::EvalSharedHit);
             return Ok(known);
         }
-        (base, end, hash)
+        (deep, base, end, hash)
     };
     let result = run(host, scope, op);
     let (_, recall, on, pending) = host.parts();
-    if on && let Ok(value) = result {
-        let live = recall.soft_far.len;
-        store_far(&mut recall.soft_far, (base, end), hash, value, pending);
-        if live != 0 && recall.soft_far.len <= live {
-            recall.evictions = recall.evictions.wrapping_add(1);
-        }
+    let sf = if deep {
+        &mut recall.soft_deep
+    } else {
+        &mut recall.soft_far
+    };
+    let evicted = if on && let Ok(value) = result {
+        store_far(sf, (base, end), hash, value, pending)
+    } else {
+        false
+    };
+    sf.buf.truncate(base);
+    if evicted && !deep {
+        recall.evictions = recall.evictions.wrapping_add(1);
     }
-    recall.soft_far.buf.truncate(base);
     result
 }
 
