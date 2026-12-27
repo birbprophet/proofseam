@@ -1633,21 +1633,6 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    pub fn inline_key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> bool {
-        if self.live(scope).is_err() {
-            return false;
-        }
-        let Some(&info) = self.terms.known(term) else {
-            return false;
-        };
-        if info.uses_far() || index(info.mask.count_ones()) > WIDE.saturating_sub(2) {
-            return false;
-        }
-        let first = self.terms.first_copy(term, &info);
-        self.fill(&info, first, scope, key)
-    }
-
-    #[inline]
     fn fill(&self, info: &Term, first: TermId, scope: &Scope, key: &mut Key) -> bool {
         if info.mask & FAR != 0 {
             return false;

@@ -1,7 +1,7 @@
 mod arg_probe;
 mod binder_cache;
 mod nat_offset;
-pub(super) mod unit_walk;
+mod unit_inductive;
 
 use alloc::vec::Vec;
 use arg_probe::ArgProbe;
@@ -672,11 +672,40 @@ impl Core<'_> {
     }
 
     fn unit_like(&mut self, ty: Val) -> Res<bool> {
-        if let Some(known) = unit_walk::cached(self, ty) {
-            return Ok(known);
+        let known = self.caches.get(Side::Unit, ty);
+        if known != Val::NONE {
+            return Ok(known == Val(2));
         }
-        let value = self.nested(|core, _| unit_walk::run(core, ty))?;
-        self.caches.set(Side::Unit, ty, unit_walk::encode(value));
+        let value = self.nested(|core, _| core.unit_step(ty))?;
+        self.caches
+            .set(Side::Unit, ty, Val(if value { 2 } else { 1 }));
+        Ok(value)
+    }
+
+    fn unit_step(&mut self, mut cur: Val) -> Res<bool> {
+        const MAX_MEMO: usize = 4096;
+        let mut seen = Vec::new();
+        let value = loop {
+            self.tick()?;
+            let at = self.whnf(cur, Mode::Full)?;
+            if !self.v320 || !matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
+                break self.unit_inductive(at)?;
+            }
+            let domain = self.domain(at)?;
+            let local = self.open_with(&[at], domain)?;
+            cur = self.codomain(at, local)?;
+            let known = self.caches.get(Side::Unit, cur);
+            if known != Val::NONE {
+                break known == Val(2);
+            }
+            if self.caches.enabled(6) && seen.len() < MAX_MEMO {
+                seen.push(cur);
+            }
+        };
+        for inner in seen.into_iter().rev() {
+            self.caches
+                .set(Side::Unit, inner, Val(if value { 2 } else { 1 }));
+        }
         Ok(value)
     }
 }
@@ -772,46 +801,6 @@ impl<'a> EtaEnv<'a> for Core<'a> {
     }
     fn applied(&mut self, target: Val, arg: Val) -> Res<Val> {
         Self::applied(self, target, arg)
-    }
-}
-
-impl<'a> unit_walk::Host<'a> for Core<'a> {
-    fn flags(&self) -> (bool, bool, bool) {
-        (self.v320, self.caches.enabled(6), self.caches.enabled(7))
-    }
-    fn whnf_full(&mut self, at: Val) -> Res<Val> {
-        self.whnf(at, Mode::Full)
-    }
-    fn stores(&mut self) -> (&mut Heap<'a>, unit_walk::Stores<'_>) {
-        (&mut self.heap, self.caches.unit_stores(&self.fixed))
-    }
-    fn tag(&self, at: Val) -> Val {
-        self.caches.get(Side::Unit, at)
-    }
-    fn mark(&mut self, seen: &[Val], keys: &[super::recall::Key], value: bool) {
-        self.caches.mark_unit(seen, keys, value);
-    }
-    fn leaf(&mut self, at: Val) -> Res<bool> {
-        let Some((levels, ctor)) = self.head_const(at).and_then(|(name, levels)| {
-            let info = self.inductive(name)?;
-            let &[ctor] = info.ctors.as_slice() else {
-                return None;
-            };
-            (info.traits.has(Traits::ETA) && self.arity(at) == info.params)
-                .then_some((levels, ctor))
-        }) else {
-            return Ok(false);
-        };
-        let Some(Kind::Constructor(shape)) = self.constant(ctor).map(|c| c.kind) else {
-            return Err(Fail::Invalid.into());
-        };
-        if shape.fields != 0 && !self.v320 {
-            return Ok(false);
-        }
-        let tail = self.ctor_type(ctor, levels, at)?;
-        unit_walk::fields(self, tail, shape.fields, |c, d| {
-            Ok(c.is_prop(d)? || c.unit_like(d)?)
-        })
     }
 }
 

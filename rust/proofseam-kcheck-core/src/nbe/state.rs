@@ -8,7 +8,6 @@ use crate::limits::Limits;
 use crate::nat::Nat;
 
 use super::constant::{Constant, Inductive, Kind, ProjCache, Recursor, TelCache};
-use super::conv::unit_walk::UnitPiCache;
 use super::fail::{Code, Fail, Res};
 use super::infer::infer_pi_memo::InferPiCache;
 use super::library::{Certified, Draft, Library, Meter, Own};
@@ -87,7 +86,6 @@ pub(super) struct Caches {
     pub(super) rooted: Memo,
     pub(super) recall: Recall,
     pub(super) infer_pi: InferPiCache,
-    pub(super) unit_pi: UnitPiCache,
     spare: (Memo, Memo, Memo),
     pub(super) stuck: Memo,
     recent: Vec<(Val, Nat)>,
@@ -110,7 +108,6 @@ impl Caches {
             rooted: Memo::new(MEMO_LIMIT, on.has(7)),
             recall: Recall::new(),
             infer_pi: InferPiCache::new(),
-            unit_pi: UnitPiCache::new(),
             spare: (
                 Memo::new(MEMO_LIMIT, on.has(4)),
                 Memo::new(MEMO_LIMIT, on.has(0)),
@@ -149,8 +146,7 @@ impl Caches {
             self.proj
                 .size()
                 .saturating_add(self.telescopes.size())
-                .saturating_add(self.infer_pi.size())
-                .saturating_add(self.unit_pi.size()),
+                .saturating_add(self.infer_pi.size()),
             |s, m| s.saturating_add(m.size()),
         )
     }
@@ -175,33 +171,6 @@ impl Caches {
         self.write(side, at, value);
     }
 
-    #[inline]
-    pub(super) const fn unit_stores<'b>(
-        &'b self,
-        fixed: &'b Fixed,
-    ) -> super::conv::unit_walk::Stores<'b> {
-        super::conv::unit_walk::Stores {
-            fixed,
-            rooted: &self.rooted,
-            recall: &self.recall,
-            unit_pi: &self.unit_pi,
-        }
-    }
-
-    pub(super) fn mark_unit(&mut self, seen: &[Val], keys: &[Key], value: bool) {
-        if !self.enabled(6) {
-            return;
-        }
-        let tag = super::conv::unit_walk::encode(value);
-        for &at in seen {
-            self.set(Side::Unit, at, tag);
-        }
-        let pending = self.pending.is_some();
-        for key in keys {
-            self.unit_pi.store(key, value, pending);
-        }
-    }
-
     fn write(&mut self, side: Side, at: Val, value: Val) {
         if let Some(list) = self.sides.get_mut(side.meta().0) {
             list.set_growing(index(at.0), value.0);
@@ -222,7 +191,6 @@ impl Caches {
         self.spare.2.clear();
         self.recall.clear();
         self.infer_pi.clear();
-        self.unit_pi.clear();
         self.reset_ephemeral();
         if let Some(pending) = &mut self.pending {
             pending.clear();
@@ -241,7 +209,6 @@ impl Caches {
             self.recent.len(),
             self.recall.held(),
             self.infer_pi.held(),
-            self.unit_pi.held(),
             self.proj.held(),
             self.telescopes.held(),
             index(self.literal_ok.count_ones()),
@@ -311,7 +278,6 @@ impl Caches {
         }
         self.recall.forget_noted();
         self.infer_pi.forget_noted();
-        self.unit_pi.forget_noted();
         [&mut self.conv, &mut self.fits, &mut self.bodies]
             .into_iter()
             .for_each(Memo::empty);
