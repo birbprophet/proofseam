@@ -1,4 +1,4 @@
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -11,7 +11,7 @@ use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Scope, Shape};
 use super::super::words::Word;
 use super::{
-    Reason, binder, call_telescope, call_telescope_val, case_telescope, fvar_val, mentions,
+    Reason, binder, call_telescope, call_telescope_val, case_telescope, fvar_val, mentions_cached,
     telescope_term, telescope_val,
 };
 use crate::level::NameId;
@@ -157,7 +157,7 @@ fn call_ref(core: &mut Core<'_>, domain: TermId, pending: &[NameId]) -> Res<(Vec
     let mut binders = Vec::new();
     let mut ty = core.reduce(domain)?;
     while let Node::Pi(dom, body) = core.node(ty) {
-        if mentions(core, dom, pending)? {
+        if mentions_cached(core, dom, pending, &mut BTreeMap::new())? {
             return Err(Fail::Inductive(Reason::NonPositiveOccurrenceInDomainOrIndex).into());
         }
         let var = binder(core, dom)?;
@@ -381,7 +381,8 @@ fn differential_telescope_and_call_match_eager_reference_past_deep() -> Made<()>
                         assert_eq!(core.heap.vars_len(), 0);
                         let mut case_desc = describe_telescope(core, &case_vars, case_ret)?;
                         fast_desc.append(&mut case_desc);
-                        let (call_vars, call_ret) = call_telescope(core, ty, &[b_id])?;
+                        let (call_vars, call_ret) =
+                            call_telescope(core, ty, &[b_id], &mut BTreeMap::new())?;
                         assert_eq!(core.heap.vars_len(), 0);
                         fast_call = describe_telescope(core, &call_vars, call_ret)?;
                         vars_after.0 = core.heap.vars_len();
@@ -489,7 +490,8 @@ fn reduced_pi_and_pi_of_fallbacks_preserve_exact_semantics() -> Made<()> {
 
                 let call_tail = core.app(call_alias, a_term)?;
                 let call_ty = core.make(Node::Pi(a_term, call_tail))?;
-                let (call_vars, call_ret) = call_telescope(core, call_ty, &[b_id])?;
+                let (call_vars, call_ret) =
+                    call_telescope(core, call_ty, &[b_id], &mut BTreeMap::new())?;
                 assert_eq!(core.heap.vars_len(), 0);
                 assert_eq!(call_vars.len(), 2);
                 let c1 = *call_vars.get(1).ok_or(Fail::Invalid)?;
@@ -513,7 +515,8 @@ fn reduced_pi_and_pi_of_fallbacks_preserve_exact_semantics() -> Made<()> {
                 );
                 assert_eq!(pi_ret, sort1_term);
 
-                let (c_vars, c_ret) = call_telescope_val(core, pi_of, Vec::new(), &[b_id])?;
+                let (c_vars, c_ret) =
+                    call_telescope_val(core, pi_of, Vec::new(), &[b_id], &mut BTreeMap::new())?;
                 assert_eq!(core.heap.vars_len(), 0);
                 assert_eq!(c_vars.len(), 2);
                 assert_eq!(c_ret, sort1_term);
@@ -542,7 +545,7 @@ fn assert_negative_controls(core: &mut Core<'_>) -> Res<()> {
     let call_ty = core.make(Node::Pi(dead_let, b_term))?;
     let before = core.heap.vars_len();
     assert_eq!(
-        call_telescope(core, call_ty, &[b_id]),
+        call_telescope(core, call_ty, &[b_id], &mut BTreeMap::new()),
         Err(Code::from(Fail::Inductive(
             Reason::NonPositiveOccurrenceInDomainOrIndex
         )))
@@ -631,7 +634,7 @@ fn assert_deep_negative_controls(
         neg_deep = core.make(Node::Pi(d, neg_deep))?;
     }
     assert_eq!(
-        call_telescope(core, neg_deep, &[b_id]),
+        call_telescope(core, neg_deep, &[b_id], &mut BTreeMap::new()),
         Err(Code::from(Fail::Inductive(
             Reason::NonPositiveOccurrenceInDomainOrIndex
         )))
@@ -688,7 +691,7 @@ fn measure_step_budget(script: &Script, count: usize, arity: u32, label: &str) -
                         let _ = case_telescope(core, ty, 0, &vars, 0)?;
                     }
                     _ => {
-                        let _ = call_telescope(core, ty, &[b_id])?;
+                        let _ = call_telescope(core, ty, &[b_id], &mut BTreeMap::new())?;
                     }
                 }
                 steps = core.steps;
@@ -735,7 +738,7 @@ fn check_step_budget(
                 let got = match label {
                     "tel" => telescope_term(core, ty, 0, &[], arity).map(|_| ()),
                     "case" => case_telescope(core, ty, 0, &vars, 0).map(|_| ()),
-                    _ => call_telescope(core, ty, &[b_id]).map(|_| ()),
+                    _ => call_telescope(core, ty, &[b_id], &mut BTreeMap::new()).map(|_| ()),
                 };
                 assert_eq!(
                     core.heap.vars_len(),
