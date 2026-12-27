@@ -6,12 +6,13 @@ use super::fail::{Code, Fail, Res};
 use super::model::script::{LIMITS, Level, Made, Random, Script, Session, Setup, Shape};
 use super::recall::{Key, QuoteMap, WIDE};
 use super::state::{Core, Side, Switches};
-use super::table::{Memo, pair};
+use super::table::{Memo, index, pair};
 use super::term::{Node, TermId};
 use super::value::{Cell, Scope, Val};
 use super::words::Word;
 use crate::error::KernelError;
 use crate::expr::{ExportId, ExprId};
+use crate::level::LevelId;
 use crate::limits::Limits;
 use crate::nat::Nat;
 
@@ -128,37 +129,57 @@ enum Domain {
     Quote,
 }
 
-struct SentinelCheck(Domain);
+struct SentinelCheck {
+    domain: Domain,
+    slots: u32,
+    quotes: u32,
+}
 
 impl SentinelCheck {
     const MEMOS: u32 = (1 << 17) - 1;
-    const SLOTS: u32 = 1 << 8;
+    const CELLS: u32 = 1 << 18;
 
-    fn siblings(&self, core: &mut Core<'_>, mut visit: impl FnMut(&mut Memo, u64)) {
+    const fn new(domain: Domain, grown: bool) -> Self {
+        Self {
+            domain,
+            slots: match (grown, domain) {
+                (false, _) => 1 << 8,
+                (true, Domain::Goal | Domain::InferPi) => 1 << 18,
+                (true, _) => 1 << 12,
+            },
+            quotes: if grown { 2048 } else { 64 },
+        }
+    }
+
+    fn siblings(&self, core: &mut Core<'_>, mut visit: impl FnMut(&mut Memo, u32)) {
         let caches = &mut core.caches;
         for (owner, table, tag) in [
             (Domain::Conv, &mut caches.conv, 1),
             (Domain::Goal, &mut caches.fits, 2),
             (Domain::Body, &mut caches.bodies, 3),
         ] {
-            if self.0 != owner {
+            if self.domain != owner {
                 visit(table, tag);
             }
         }
     }
 
-    const fn near(slot: u32) -> Key {
+    const fn tagged(tag: u32, slot: u32) -> u32 {
+        tag.wrapping_shl(24) | slot
+    }
+
+    const fn key(tag: u32, slot: u32) -> Key {
         Key {
-            words: [u32::MAX; WIDE],
+            words: [Self::tagged(tag, slot); WIDE],
             used: 5,
-            hash: slot,
+            hash: slot.wrapping_mul(0x9e37_79b9),
             cell: Val::NONE,
         }
     }
 
     const fn cell(slot: u32) -> Key {
         Key {
-            cell: Val(u32::MAX.wrapping_sub(slot)),
+            cell: Val(Self::tagged(4, slot)),
             ..Key::EMPTY
         }
     }
@@ -166,77 +187,120 @@ impl SentinelCheck {
     fn fill(&self, core: &mut Core<'_>) {
         self.siblings(core, |memo, tag| {
             for slot in 0..Self::MEMOS {
-                memo.set(pair(u32::MAX, slot), tag);
+                memo.set(pair(!tag, slot), pair(tag, slot));
             }
-            assert_eq!(memo.held(), super::table::index(Self::MEMOS));
+            assert_eq!(memo.held(), index(Self::MEMOS));
         });
-        for slot in 0..Self::SLOTS {
-            let key = Self::near(slot);
-            core.caches.recall(&key, Val(11), Val(12));
-            if self.0 != Domain::InferPi {
-                core.caches.infer_pi.store(&key, core.levels.zero(), false);
+        for slot in 0..self.slots {
+            core.caches.recall(
+                &Self::key(5, slot),
+                Val(Self::tagged(6, slot)),
+                Val(Self::tagged(7, slot)),
+            );
+            if self.domain != Domain::InferPi {
+                core.caches.infer_pi.store(
+                    &Self::key(8, slot),
+                    LevelId(Self::tagged(9, slot)),
+                    false,
+                );
             }
-            core.caches
-                .set(Side::Quote, Val(4096_u32.wrapping_add(slot)), Val(13));
         }
-        for slot in 1..=1 << 18 {
-            core.caches.recall(&Self::cell(slot), Val(14), Val(15));
+        if self.domain != Domain::InferPi {
+            assert_eq!(core.caches.infer_pi.held(), index(self.slots));
         }
-        core.quote_map = QuoteMap::new(64);
-        for slot in 0..64 {
-            core.quote_map.note(TermId(slot), u32::MAX, TermId(16));
+        for slot in 0..Self::CELLS {
+            core.caches.recall(
+                &Self::cell(slot.wrapping_mul(2)),
+                Val(Self::tagged(10, slot)),
+                Val(Self::tagged(11, slot)),
+            );
         }
-        assert_eq!(core.quote_map.held(), 64);
-        assert_eq!(core.caches.recall.held(), (1 << 18) + 256);
+        assert_eq!(
+            core.caches.recall.held(),
+            index(Self::CELLS.saturating_add(self.slots))
+        );
+        core.quote_map = QuoteMap::new(if self.quotes == 64 { 64 } else { 4096 });
+        for slot in 0..self.quotes {
+            core.caches.set(
+                Side::Quote,
+                Val(4096_u32.wrapping_add(slot.wrapping_mul(2))),
+                Val(Self::tagged(12, slot)),
+            );
+            core.quote_map
+                .note(TermId(slot), u32::MAX, TermId(Self::tagged(13, slot)));
+        }
+        assert_eq!(core.quote_map.held(), index(self.quotes));
     }
 
     fn verify(&self, core: &mut Core<'_>) {
         self.siblings(core, |memo, tag| {
             assert!(
-                memo.held() >= super::table::index(Self::MEMOS),
+                memo.held() >= index(Self::MEMOS),
                 "{:?} changed memo {tag}",
-                self.0
+                self.domain
             );
             for slot in 0..Self::MEMOS {
                 assert_eq!(
-                    memo.get(pair(u32::MAX, slot)),
-                    Some(tag),
+                    memo.get(pair(!tag, slot)),
+                    Some(pair(tag, slot)),
                     "{:?} evicted {tag}/{slot}",
-                    self.0
+                    self.domain
                 );
             }
+            assert_eq!(memo.get(pair(!tag, Self::MEMOS)), None);
         });
-        for slot in 0..Self::SLOTS {
-            let key = Self::near(slot);
-            let found = core.caches.recalled(&key);
-            assert_eq!((found.value, found.ty), (Val(11), Val(12)), "near {slot}");
-            if self.0 != Domain::InferPi {
+        for slot in 0..self.slots {
+            let near = Self::key(5, slot);
+            let pi = Self::key(8, slot);
+            let found = core.caches.recalled(&near);
+            assert_eq!(
+                (found.value, found.ty),
+                (Val(Self::tagged(6, slot)), Val(Self::tagged(7, slot))),
+                "near {slot}"
+            );
+            let absent = core.caches.recalled(&pi);
+            assert_eq!(
+                (absent.value, absent.ty),
+                (Val::NONE, Val::NONE),
+                "near collision {slot}"
+            );
+            assert_eq!(
+                core.caches.infer_pi.find(&near),
+                None,
+                "infer_pi collision {slot}"
+            );
+            if self.domain != Domain::InferPi {
                 assert_eq!(
-                    core.caches.infer_pi.find(&key),
-                    Some(core.levels.zero()),
+                    core.caches.infer_pi.find(&pi),
+                    Some(LevelId(Self::tagged(9, slot))),
                     "infer_pi {slot}"
                 );
             }
-            assert_eq!(
-                core.caches
-                    .get(Side::Quote, Val(4096_u32.wrapping_add(slot))),
-                Val(13)
-            );
         }
-        for slot in 1..=1 << 18 {
-            let found = core.caches.recalled(&Self::cell(slot));
+        for slot in 0..Self::CELLS {
+            let key = slot.wrapping_mul(2);
+            let found = core.caches.recalled(&Self::cell(key));
             assert_eq!(
                 (found.value, found.ty),
-                (Val(14), Val(15)),
+                (Val(Self::tagged(10, slot)), Val(Self::tagged(11, slot))),
                 "recalled {slot}"
             );
+            let absent = core.caches.recalled(&Self::cell(key | 1));
+            assert_eq!((absent.value, absent.ty), (Val::NONE, Val::NONE));
         }
-        if self.0 != Domain::Quote {
-            for slot in 0..64 {
+        for slot in 0..self.quotes {
+            let key = 4096_u32.wrapping_add(slot.wrapping_mul(2));
+            assert_eq!(
+                core.caches.get(Side::Quote, Val(key)),
+                Val(Self::tagged(12, slot))
+            );
+            assert_eq!(core.caches.get(Side::Quote, Val(key | 1)), Val::NONE);
+            if self.domain != Domain::Quote {
                 assert_eq!(
                     core.quote_map.find(TermId(slot), u32::MAX),
-                    Some(TermId(16))
+                    Some(TermId(Self::tagged(13, slot)))
                 );
+                assert_eq!(core.quote_map.find(TermId(slot), u32::MAX - 1), None);
             }
         }
     }
@@ -262,8 +326,8 @@ fn exercise(
     tally.record(&cliffs);
     tally.control(label, |on| work(&mut fresh(LIMITS, on), true));
     tally.require(1, 1);
-    let sentinels = SentinelCheck(domain);
     for bad in [false, true] {
+        let sentinels = SentinelCheck::new(domain, !bad);
         let mut core = fresh(if bad { LIMITS } else { cliffs.all }, Switches::ALL);
         sentinels.fill(&mut core);
         assert_eq!(
