@@ -9,6 +9,7 @@ use crate::nat::Nat;
 
 use super::constant::{Constant, Inductive, Kind, ProjCache, Recursor, TelCache};
 use super::fail::{Code, Fail, Res};
+use super::infer::infer_pi_memo::InferPiCache;
 use super::library::{Certified, Draft, Library, Meter, Own};
 use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
 use super::table::{Memo, Paged, index, stacked};
@@ -84,6 +85,7 @@ pub(super) struct Caches {
     pub(super) lists: Memo,
     pub(super) rooted: Memo,
     pub(super) recall: Recall,
+    pub(super) infer_pi: InferPiCache,
     spare: (Memo, Memo, Memo),
     pub(super) stuck: Memo,
     recent: Vec<(Val, Nat)>,
@@ -105,6 +107,7 @@ impl Caches {
             lists: Memo::new(MEMO_LIMIT, on.has(5)),
             rooted: Memo::new(MEMO_LIMIT, on.has(7)),
             recall: Recall::new(),
+            infer_pi: InferPiCache::new(),
             spare: (
                 Memo::new(MEMO_LIMIT, on.has(4)),
                 Memo::new(MEMO_LIMIT, on.has(0)),
@@ -140,7 +143,10 @@ impl Caches {
 
     fn tables_size(&self) -> usize {
         self.memos().iter().fold(
-            self.proj.size().saturating_add(self.telescopes.size()),
+            self.proj
+                .size()
+                .saturating_add(self.telescopes.size())
+                .saturating_add(self.infer_pi.size()),
             |s, m| s.saturating_add(m.size()),
         )
     }
@@ -184,6 +190,7 @@ impl Caches {
         self.spare.1.clear();
         self.spare.2.clear();
         self.recall.clear();
+        self.infer_pi.clear();
         self.reset_ephemeral();
         if let Some(pending) = &mut self.pending {
             pending.clear();
@@ -201,6 +208,7 @@ impl Caches {
         held.extend([
             self.recent.len(),
             self.recall.held(),
+            self.infer_pi.held(),
             self.proj.held(),
             self.telescopes.held(),
             index(self.literal_ok.count_ones()),
@@ -269,6 +277,7 @@ impl Caches {
             self.write(side, at, Val::NONE);
         }
         self.recall.forget_noted();
+        self.infer_pi.forget_noted();
         [&mut self.conv, &mut self.fits, &mut self.bodies]
             .into_iter()
             .for_each(Memo::empty);

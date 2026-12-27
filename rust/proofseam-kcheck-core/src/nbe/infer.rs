@@ -1,4 +1,4 @@
-mod infer_pi_memo;
+pub(super) mod infer_pi_memo;
 
 use alloc::vec::Vec;
 
@@ -109,20 +109,9 @@ impl Core<'_> {
         self.heap.local(lvl.max(self.heap.level(ty)), ty)
     }
 
-    fn sort_of_val(&mut self, at: Val) -> Res<(LevelId, Val)> {
-        let ty = self.infer(at)?;
-        let level = self.as_sort(ty)?.ok_or(Fail::NotSort(at.0))?;
-        let sort_val = if self.heap.cell_sort(ty) == Some(level) {
-            ty
-        } else {
-            Val::NONE
-        };
-        Ok((level, sort_val))
-    }
-
-    #[cfg(test)]
     pub(super) fn sort_of(&mut self, at: Val) -> Res<LevelId> {
-        self.sort_of_val(at).map(|(level, _)| level)
+        let ty = self.infer(at)?;
+        self.as_sort(ty)?.ok_or_else(|| Fail::NotSort(at.0).into())
     }
 
     pub(super) fn as_sort(&mut self, ty: Val) -> Res<Option<LevelId>> {
@@ -215,8 +204,8 @@ impl<'a> ProjHost<'a> for Core<'a> {
 }
 
 impl<'a> infer_pi_memo::Host<'a> for Core<'a> {
-    fn parts(&mut self) -> (&mut Heap<'a>, &Recall) {
-        (&mut self.heap, &self.caches.recall)
+    fn parts(&mut self) -> (&mut Heap<'a>, &Recall, &infer_pi_memo::InferPiCache) {
+        (&mut self.heap, &self.caches.recall, &self.caches.infer_pi)
     }
     fn tick(&mut self) -> Res<()> {
         Self::tick(self)
@@ -245,14 +234,18 @@ impl<'a> infer_pi_memo::Host<'a> for Core<'a> {
     fn sort(&mut self, level: LevelId) -> Res<Val> {
         Self::sort(self, level)
     }
-    fn sort_of_val(&mut self, at: Val) -> Res<(LevelId, Val)> {
-        Self::sort_of_val(self, at)
+    fn sort_of(&mut self, at: Val) -> Res<LevelId> {
+        Self::sort_of(self, at)
     }
     fn levels_mut(&mut self) -> &mut LevelArena {
         &mut self.levels
     }
-    fn recall_ty(&mut self, key: &Key, ty: Val) {
-        self.caches.recall(key, Val::NONE, ty);
+    fn cache_pi_level(&mut self, key: &Key, level: LevelId) {
+        if self.caches.enabled(0) {
+            self.caches
+                .infer_pi
+                .store(key, level, self.caches.pending.is_some());
+        }
     }
     fn memo_on(&self) -> bool {
         self.caches.enabled(0)

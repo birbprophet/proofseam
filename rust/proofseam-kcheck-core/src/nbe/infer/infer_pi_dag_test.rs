@@ -231,13 +231,13 @@ fn open_and_run(script: &Script, switches: Switches, limits: Limits) -> Made<Ses
 fn closed_shared_pi_telescope_scales_linearly_and_matches_ref() -> Made<()> {
     let script = base_script()?;
     let count = 200_usize;
-    let measure = |switches: Switches, use_ref: bool| -> Made<(Vec<String>, u64, usize)> {
+    let measure = |switches: Switches, use_ref: bool| -> Made<(Vec<String>, u64, usize, usize)> {
         let mut s = open_and_run(&script, switches, BIG_LIMITS)?;
-        let mut out: Made<(Vec<String>, u64, usize)> = Err("uninitialized".into());
+        let mut out: Made<(Vec<String>, u64, usize, usize)> = Err("uninitialized".into());
         s.checker
             .inside(&mut s.own.store, |core| {
                 core.reset();
-                let res = (|| -> Res<(Vec<String>, u64, usize)> {
+                let res = (|| -> Res<(Vec<String>, u64, usize, usize)> {
                     let (top, scope) = build_closed_telescope(core, count, false)?;
                     let vals = close_pi_chain(core, top, &scope, count)?;
                     core.steps = 0;
@@ -254,23 +254,31 @@ fn closed_shared_pi_telescope_scales_linearly_and_matches_ref() -> Made<()> {
                         }
                         results.push(format_sort(core, sort));
                     }
-                    Ok((results, core.steps, core.caches.recall.held()))
+                    Ok((
+                        results,
+                        core.steps,
+                        core.caches.recall.held(),
+                        core.caches.infer_pi.held(),
+                    ))
                 })();
                 out = res.map_err(|e| format!("{e:?}"));
             })
             .map_err(|e| format!("{e:?}"))?;
         out
     };
-    let (res_ref, steps_ref, _) = measure(Switches::NONE, true)?;
-    let (res_none, steps_none, held_none) = measure(Switches::NONE, false)?;
-    let (res_no0, _, held_no0) = measure(without(0), false)?;
-    let (res_all, steps_all, held_all) = measure(Switches::ALL, false)?;
+    let (res_ref, steps_ref, _, _) = measure(Switches::NONE, true)?;
+    let (res_none, steps_none, recall_none, pi_none) = measure(Switches::NONE, false)?;
+    let (res_no0, _, recall_no0, pi_no0) = measure(without(0), false)?;
+    let (res_all, steps_all, recall_all, pi_all) = measure(Switches::ALL, false)?;
     assert_eq!(res_all, res_ref);
     assert_eq!(res_none, res_ref);
     assert_eq!(res_no0, res_ref);
-    assert_eq!(held_none, 0);
-    assert_eq!(held_no0, 0);
-    assert!(held_all > 0, "expected recall entries under ALL");
+    assert_eq!(recall_none, 0);
+    assert_eq!(recall_no0, 0);
+    assert_eq!(recall_all, 0, "infer_pi must never write Recall");
+    assert_eq!(pi_none, 0);
+    assert_eq!(pi_no0, 0);
+    assert!(pi_all > 0, "expected InferPiCache entries under ALL");
     assert!(
         steps_all.saturating_mul(10) < steps_none,
         "expected linear speedup: all={steps_all} none={steps_none} ref={steps_ref}"
@@ -312,59 +320,43 @@ fn run_diamond_case(s: &mut Session) -> Made<(String, u64)> {
     Ok(out)
 }
 
-fn run_piof_case(s: &mut Session) -> Made<(String, usize)> {
-    let mut out = (String::new(), 0_usize);
+fn run_piof_case(s: &mut Session) -> Made<(String, usize, usize)> {
+    let mut out: Made<(String, usize, usize)> = Err("uninitialized".into());
     s.checker
         .inside(&mut s.own.store, |core| {
             core.reset();
-            let Ok(a_term) = make_const_term(core, "A", 0) else {
-                return;
-            };
-            let Ok(p_term) = make_const_term(core, "P", 0) else {
-                return;
-            };
-            let Ok(b_term) = make_const_term(core, "B", 0) else {
-                return;
-            };
-            let mut body = b_term;
-            for idx in (1..12_usize).rev() {
-                let shift = u32::try_from(idx.saturating_sub(1)).unwrap_or(0);
-                let Ok(bv) = core.make(Node::BVar(shift)) else {
-                    return;
-                };
-                let Ok(dom) = core.make(Node::App(p_term, bv)) else {
-                    return;
-                };
-                let Ok(next) = core.make(Node::Lam(dom, body)) else {
-                    return;
-                };
-                body = next;
-            }
-            let Ok(lam_term) = core.make(Node::Lam(a_term, body)) else {
-                return;
-            };
-            let Ok(scope) = core.heap.scope(0) else {
-                return;
-            };
-            let Ok(lam) = core.eval(lam_term, &scope) else {
-                return;
-            };
-            let Ok(pi_of) = core.heap.make(Cell::PiOf(lam)) else {
-                return;
-            };
-            let before_recall = core.caches.recall.held();
-            let before_vars = core.heap.vars_len();
-            let Ok(sort) = core.infer_pi(pi_of) else {
-                return;
-            };
-            assert_eq!(core.heap.vars_len(), before_vars);
-            out = (
-                format_sort(core, sort),
-                core.caches.recall.held().saturating_sub(before_recall),
-            );
+            let res = (|| -> Res<(String, usize, usize)> {
+                let a_term = make_const_term(core, "A", 0)?;
+                let p_term = make_const_term(core, "P", 0)?;
+                let b_term = make_const_term(core, "B", 0)?;
+                let mut body = b_term;
+                for idx in (1..12_usize).rev() {
+                    let shift = u32::try_from(idx.saturating_sub(1)).unwrap_or(0);
+                    let bv = core.make(Node::BVar(shift))?;
+                    let dom = core.make(Node::App(p_term, bv))?;
+                    body = core.make(Node::Lam(dom, body))?;
+                }
+                let lam_term = core.make(Node::Lam(a_term, body))?;
+                let scope = core.heap.scope(0)?;
+                let lam = core.eval(lam_term, &scope)?;
+                let pi_of = core.heap.make(Cell::PiOf(lam))?;
+                let before_recall = core.caches.recall.held();
+                let before_pi = core.caches.infer_pi.held();
+                let before_vars = core.heap.vars_len();
+                let sort = core.infer_pi(pi_of)?;
+                if core.heap.vars_len() != before_vars {
+                    return Err(Fail::Invalid.into());
+                }
+                Ok((
+                    format_sort(core, sort),
+                    core.caches.recall.held().saturating_sub(before_recall),
+                    core.caches.infer_pi.held().saturating_sub(before_pi),
+                ))
+            })();
+            out = res.map_err(|e| format!("{e:?}"));
         })
         .map_err(|e| format!("{e:?}"))?;
-    Ok(out)
+    out
 }
 
 #[test]
@@ -414,9 +406,10 @@ fn diamond_and_open_and_multi_closure_and_piof_match_ref() -> Made<()> {
             "open mismatch for free={free_vars} tail={tail_len}"
         );
     }
-    let (piof_sort, piof_added) = run_piof_case(&mut s_all)?;
+    let (piof_sort, piof_recall_added, piof_pi_added) = run_piof_case(&mut s_all)?;
     assert_eq!(piof_sort, "(Sort (s 0))");
-    assert_eq!(piof_added, 0, "PiOf(lam) must never write recall");
+    assert_eq!(piof_recall_added, 0, "PiOf(lam) must never write recall");
+    assert_eq!(piof_pi_added, 0, "PiOf(lam) must never write infer_pi");
     Ok(())
 }
 
@@ -432,18 +425,22 @@ fn pending_rollback_and_error_unwinding_leave_recall_and_vars_clean() -> Made<()
                 let (top, scope) = build_closed_telescope(core, 40, false)?;
                 let val = core.heap.close(Shape::Pi, top, &scope)?;
                 let before_recall = core.caches.recall.held();
+                let before_pi = core.caches.infer_pi.held();
                 let before_vars = core.heap.vars_len();
                 core.caches.begin_pending();
                 let ok = core.infer_pi(val);
                 if ok.is_err()
                     || core.heap.vars_len() != before_vars
-                    || core.caches.recall.held() <= before_recall
+                    || core.caches.recall.held() != before_recall
+                    || core.caches.infer_pi.held() <= before_pi
                 {
                     core.caches.end_pending();
                     return Err(Fail::Invalid.into());
                 }
                 core.caches.end_pending();
-                if core.caches.recall.held() != before_recall {
+                if core.caches.recall.held() != before_recall
+                    || core.caches.infer_pi.held() != before_pi
+                {
                     return Err(Fail::Invalid.into());
                 }
                 let a_term = make_const_term(core, "A", 0)?;
@@ -454,10 +451,12 @@ fn pending_rollback_and_error_unwinding_leave_recall_and_vars_clean() -> Made<()
                 }
                 let bad_val = core.heap.close(Shape::Pi, bad, &scope)?;
                 let before_bad_recall = core.caches.recall.held();
+                let before_bad_pi = core.caches.infer_pi.held();
                 let err = core.infer_pi(bad_val);
                 if err.is_ok()
                     || core.heap.vars_len() != before_vars
                     || core.caches.recall.held() != before_bad_recall
+                    || core.caches.infer_pi.held() != before_bad_pi
                 {
                     return Err(Fail::Invalid.into());
                 }
@@ -470,6 +469,7 @@ fn pending_rollback_and_error_unwinding_leave_recall_and_vars_clean() -> Made<()
                 if step_err.is_ok()
                     || core.heap.vars_len() != before_vars
                     || core.caches.recall.held() != before_bad_recall
+                    || core.caches.infer_pi.held() != before_bad_pi
                 {
                     return Err(Fail::Invalid.into());
                 }
@@ -481,51 +481,210 @@ fn pending_rollback_and_error_unwinding_leave_recall_and_vars_clean() -> Made<()
     out
 }
 
+struct CrossShare {
+    steps1: u64,
+    recall_added: usize,
+    recall_only_infer: usize,
+    pi_only_infer: usize,
+    check_ty1: String,
+    infer_ty1: String,
+    infer_ty2: String,
+    check_ty2: String,
+}
+
 #[test]
 fn check_pi_and_infer_pi_cross_share_recall_and_copies() -> Made<()> {
     let script = base_script()?;
     let mut s = open_and_run(&script, Switches::ALL, BIG_LIMITS)?;
-    let mut out: Made<(u64, u64, String, String, String, String)> = Err("uninitialized".into());
+    let mut out: Made<CrossShare> = Err("uninitialized".into());
     s.checker
         .inside(&mut s.own.store, |core| {
             core.reset();
-            let res = (|| -> Res<(u64, u64, String, String, String, String)> {
+            let res = (|| -> Res<CrossShare> {
                 let (top, scope) = build_closed_telescope(core, 80, false)?;
                 let checked = core.check(top, &scope, false)?;
+                let recall_after_check = core.caches.recall.held();
                 let val = core.heap.close(Shape::Pi, top, &scope)?;
                 core.steps = 0;
                 let inferred = core.infer_pi(val)?;
                 let steps1 = core.steps;
-                let (s1, s2) = (format_sort(core, inferred), format_sort(core, checked.ty));
+                let recall_after_infer = core.caches.recall.held();
+                let (infer_ty1, check_ty1) =
+                    (format_sort(core, inferred), format_sort(core, checked.ty));
                 core.reset();
                 let (top2, scope2) = build_closed_telescope(core, 80, false)?;
                 let val2 = core.heap.close(Shape::Pi, top2, &scope2)?;
                 let inferred2 = core.infer_pi(val2)?;
-                core.steps = 0;
+                let recall_only_infer = core.caches.recall.held();
+                let pi_only_infer = core.caches.infer_pi.held();
                 let checked2 = core.check(top2, &scope2, false)?;
-                let steps2 = core.steps;
-                Ok((
+                Ok(CrossShare {
                     steps1,
-                    steps2,
-                    s1,
-                    s2,
-                    format_sort(core, inferred2),
-                    format_sort(core, checked2.ty),
+                    recall_added: recall_after_infer.saturating_sub(recall_after_check),
+                    recall_only_infer,
+                    pi_only_infer,
+                    check_ty1,
+                    infer_ty1,
+                    infer_ty2: format_sort(core, inferred2),
+                    check_ty2: format_sort(core, checked2.ty),
+                })
+            })();
+            out = res.map_err(|e| format!("{e:?}"));
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    let share = out?;
+    assert_eq!(share.infer_ty1, share.check_ty1);
+    assert_eq!(share.infer_ty2, share.check_ty2);
+    assert_eq!(share.recall_added, 0, "infer_pi must never write recall");
+    assert_eq!(
+        share.recall_only_infer, 0,
+        "infer_pi alone must leave recall empty"
+    );
+    assert!(
+        share.pi_only_infer > 0,
+        "infer_pi must populate InferPiCache"
+    );
+    assert!(
+        share.steps1 <= 4,
+        "expected immediate read-only recall hit from check_pi, got {} steps",
+        share.steps1
+    );
+    Ok(())
+}
+
+#[test]
+fn astra_p0_infer_pi_never_poisons_check_recall() -> Made<()> {
+    let script = Script::parse(
+        "(axiom A () Type)\n\
+         (axiom P () (-> A Type))\n",
+    )?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        let mut s = open_and_run(&script, switches, BIG_LIMITS)?;
+        let mut out: Made<(bool, bool, usize)> = Err("uninitialized".into());
+        s.checker
+            .inside(&mut s.own.store, |core| {
+                core.reset();
+                let res = (|| -> Res<(bool, bool, usize)> {
+                    let a_term = make_const_term(core, "A", 0)?;
+                    let p_term = make_const_term(core, "P", 0)?;
+                    let bad_app = core.make(Node::App(p_term, a_term))?;
+                    let t_term = core.make(Node::Pi(a_term, bad_app))?;
+                    let outer_term = core.make(Node::Pi(a_term, t_term))?;
+                    let scope = core.heap.scope(0)?;
+                    let outer_val = core.heap.close(Shape::Pi, outer_term, &scope)?;
+                    let infer_ok = core.infer_pi(outer_val).is_ok();
+                    let recall_held = core.caches.recall.held();
+                    let check_ok = core.check(t_term, &scope, false).is_ok();
+                    Ok((infer_ok, check_ok, recall_held))
+                })();
+                out = res.map_err(|e| format!("{e:?}"));
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        let (infer_ok, check_ok, recall_held) = out?;
+        assert!(
+            infer_ok,
+            "expected infer_pi to return Sort for {switches:?}"
+        );
+        assert_eq!(recall_held, 0, "infer_pi must never write recall");
+        assert!(
+            !check_ok,
+            "check(T) must reject ill-typed (P A) even after infer_pi under {switches:?}"
+        );
+    }
+    let mut fresh = open_and_run(&script, Switches::ALL, BIG_LIMITS)?;
+    let mut fresh_ok = true;
+    fresh
+        .checker
+        .inside(&mut fresh.own.store, |core| {
+            core.reset();
+            let res = (|| -> Res<bool> {
+                let a_term = make_const_term(core, "A", 0)?;
+                let p_term = make_const_term(core, "P", 0)?;
+                let bad_app = core.make(Node::App(p_term, a_term))?;
+                let t_term = core.make(Node::Pi(a_term, bad_app))?;
+                let scope = core.heap.scope(0)?;
+                Ok(core.check(t_term, &scope, false).is_ok())
+            })();
+            fresh_ok = res.unwrap_or(true);
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(!fresh_ok, "fresh checker must reject ill-typed T");
+    Ok(())
+}
+
+#[test]
+fn astra_p1_infer_pi_never_evicts_recall_near() -> Made<()> {
+    let script = Script::parse("(axiom K () (-> Type Type Type Type))\n")?;
+    let mut s = open_and_run(&script, Switches::ALL, BIG_LIMITS)?;
+    let mut out: Made<(u64, u64, usize, usize, usize)> = Err("uninitialized".into());
+    s.checker
+        .inside(&mut s.own.store, |core| {
+            core.reset();
+            let res = (|| -> Res<(u64, u64, usize, usize, usize)> {
+                let k_term = make_const_term(core, "K", 0)?;
+                let z = core.levels.zero();
+                let s1 = core.levels.succ(z).ok_or(Fail::Nodes)?;
+                let type0_val = core.heap.make(Cell::Sort(s1))?;
+                let type0 = core.make(Node::Sort(s1))?;
+                let mut scope = core.heap.scope(0)?;
+                for i in 0..324_u32 {
+                    let local = core.heap.local(i, type0_val)?;
+                    scope = core.heap.deepen(&scope, local)?;
+                }
+                let bv0 = core.make(Node::BVar(0))?;
+                let bv1 = core.make(Node::BVar(1))?;
+                let bv2 = core.make(Node::BVar(2))?;
+                let app1 = core.make(Node::App(k_term, bv0))?;
+                let app2 = core.make(Node::App(app1, bv1))?;
+                let app3 = core.make(Node::App(app2, bv2))?;
+                let _ = core.check(app3, &scope, false)?;
+                core.steps = 0;
+                let _ = core.check(app3, &scope, false)?;
+                let warm_steps = core.steps;
+                let recall_before = core.caches.recall.held();
+                let mut tail = type0;
+                for height in 0..320_u32 {
+                    let arg0 = core.make(Node::BVar(height))?;
+                    let arg1 = core.make(Node::BVar(height.saturating_add(1)))?;
+                    let arg2 = core.make(Node::BVar(height.saturating_add(2)))?;
+                    let d1 = core.make(Node::App(k_term, arg0))?;
+                    let d2 = core.make(Node::App(d1, arg1))?;
+                    let d3 = core.make(Node::App(d2, arg2))?;
+                    tail = core.make(Node::Pi(d3, tail))?;
+                }
+                let pi_val = core.heap.close(Shape::Pi, tail, &scope)?;
+                let _ = core.infer_pi(pi_val)?;
+                let recall_after = core.caches.recall.held();
+                let pi_held = core.caches.infer_pi.held();
+                core.steps = 0;
+                let saved = core.limits.max_steps;
+                core.limits.max_steps = 120;
+                core.ceiling = 120;
+                let _ = core.check(app3, &scope, false)?;
+                core.limits.max_steps = saved;
+                core.ceiling = saved;
+                let recheck_steps = core.steps;
+                Ok((
+                    warm_steps,
+                    recheck_steps,
+                    recall_before,
+                    recall_after,
+                    pi_held,
                 ))
             })();
             out = res.map_err(|e| format!("{e:?}"));
         })
         .map_err(|e| format!("{e:?}"))?;
-    let (steps1, steps2, s1, s2, s3, s4) = out?;
-    assert_eq!(s1, s2);
-    assert_eq!(s3, s4);
-    assert!(
-        steps1 <= 4,
-        "expected immediate recall hit from check_pi, got {steps1} steps"
+    let (warm_steps, recheck_steps, recall_before, recall_after, pi_held) = out?;
+    assert!(recall_before > 0, "expected Recall::near entry for app3");
+    assert_eq!(
+        recall_after, recall_before,
+        "infer_pi must never write to or evict Recall::near"
     );
+    assert!(pi_held > 0, "expected InferPiCache entries");
     assert!(
-        steps2 <= 4,
-        "expected immediate recall hit from infer_pi, got {steps2} steps"
+        recheck_steps <= 120 && recheck_steps == warm_steps,
+        "Recall::near entry evicted: warm={warm_steps} recheck={recheck_steps}"
     );
     Ok(())
 }
@@ -696,59 +855,51 @@ fn randomized_differential_and_fresh_negative_controls() -> Made<()> {
     let mut s_no0 = open_and_run(&script, without(0), LIMITS)?;
     let mut s_no7 = open_and_run(&script, without(7), LIMITS)?;
 
+    let mut valid_rounds = 0_usize;
+    let mut tampered_rounds = 0_usize;
     for round in 0..64_usize {
         let len = 4_usize.saturating_add(rng.below(32));
         let seed = u64::try_from(rng.below(1_000_000)).unwrap_or(0);
-        let bad = if round % 8 == 7 {
+        let bad = if round.checked_rem(8) == Some(7) {
             Some(rng.below(len))
         } else {
             None
         };
         let run_case = |s: &mut Session, use_ref: bool| -> Made<Result<String, Code>> {
-            let mut out = Err(Code::from(Fail::Invalid));
+            let mut out: Made<Result<String, Code>> = Err("uninitialized".into());
             s.checker
                 .inside(&mut s.own.store, |core| {
                     core.reset();
-                    let mut local_rng = Random::new(seed);
-                    let Ok(a) = make_const_term(core, "A", 0) else {
-                        return;
-                    };
-                    let Ok(b) = make_const_term(core, "B", 0) else {
-                        return;
-                    };
-                    let Ok(x0) = make_const_term(core, "x0", 0) else {
-                        return;
-                    };
-                    let z = core.levels.zero();
-                    let s1 = core.levels.succ(z).unwrap_or(z);
-                    let Ok(t0) = core.make(Node::Sort(z)) else {
-                        return;
-                    };
-                    let Ok(t1) = core.make(Node::Sort(s1)) else {
-                        return;
-                    };
-                    let mut pool = vec![t0, t1, a, b];
-                    for idx in 0..len {
-                        let dom = if bad == Some(idx) {
-                            x0
-                        } else {
-                            let pick = local_rng.below(pool.len());
-                            pool.get(pick).copied().unwrap_or(a)
-                        };
-                        let body = pool.last().copied().unwrap_or(t0);
-                        let Ok(pi) = core.make(Node::Pi(dom, body)) else {
+                    let build_res = (|| -> Res<Val> {
+                        let mut local_rng = Random::new(seed);
+                        let a = make_const_term(core, "A", 0)?;
+                        let b = make_const_term(core, "B", 0)?;
+                        let x0 = make_const_term(core, "x0", 0)?;
+                        let z = core.levels.zero();
+                        let s1 = core.levels.succ(z).ok_or(Fail::Nodes)?;
+                        let t0 = core.make(Node::Sort(z))?;
+                        let t1 = core.make(Node::Sort(s1))?;
+                        let mut pool = vec![t0, t1, a, b];
+                        for idx in 0..len {
+                            let dom = if bad == Some(idx) {
+                                x0
+                            } else {
+                                let pick = local_rng.below(pool.len());
+                                pool.get(pick).copied().unwrap_or(a)
+                            };
+                            let body = pool.last().copied().unwrap_or(t0);
+                            pool.push(core.make(Node::Pi(dom, body))?);
+                        }
+                        let scope = core.heap.scope(0)?;
+                        let top = pool.last().copied().ok_or(Fail::Invalid)?;
+                        core.heap.close(Shape::Pi, top, &scope)
+                    })();
+                    let val = match build_res {
+                        Ok(val) => val,
+                        Err(err) => {
+                            out = Err(format!("build failed round={round}: {err:?}"));
                             return;
-                        };
-                        pool.push(pi);
-                    }
-                    let Ok(scope) = core.heap.scope(0) else {
-                        return;
-                    };
-                    let Some(&top) = pool.last() else {
-                        return;
-                    };
-                    let Ok(val) = core.heap.close(Shape::Pi, top, &scope) else {
-                        return;
+                        }
                     };
                     let before_vars = core.heap.vars_len();
                     let res = if use_ref {
@@ -757,10 +908,10 @@ fn randomized_differential_and_fresh_negative_controls() -> Made<()> {
                         core.infer_pi(val)
                     };
                     assert_eq!(core.heap.vars_len(), before_vars);
-                    out = res.map(|v| format_sort(core, v));
+                    out = Ok(res.map(|v| format_sort(core, v)));
                 })
                 .map_err(|e| format!("{e:?}"))?;
-            Ok(out)
+            out
         };
         let expected = run_case(&mut s_none, true)?;
         let got_all = run_case(&mut s_all, false)?;
@@ -770,11 +921,15 @@ fn randomized_differential_and_fresh_negative_controls() -> Made<()> {
         assert_eq!(got_no0.is_ok(), expected.is_ok(), "round={round}");
         assert_eq!(got_no7.is_ok(), expected.is_ok(), "round={round}");
         if let Ok(ref exp) = expected {
+            valid_rounds = valid_rounds.saturating_add(1);
             assert_eq!(got_all.as_ref().ok(), Some(exp), "round={round}");
             assert_eq!(got_no0.as_ref().ok(), Some(exp), "round={round}");
             assert_eq!(got_no7.as_ref().ok(), Some(exp), "round={round}");
+        } else {
+            tampered_rounds = tampered_rounds.saturating_add(1);
         }
         if bad.is_some() {
+            assert!(expected.is_err(), "tampered round={round} must fail");
             let mut fresh = open_and_run(&script, Switches::ALL, LIMITS)?;
             let got_fresh = run_case(&mut fresh, false)?;
             assert!(
@@ -783,5 +938,7 @@ fn randomized_differential_and_fresh_negative_controls() -> Made<()> {
             );
         }
     }
+    assert_eq!(valid_rounds, 56);
+    assert_eq!(tampered_rounds, 8);
     Ok(())
 }
