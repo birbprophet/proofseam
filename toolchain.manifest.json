@@ -31,6 +31,11 @@
         "cmd": "bun",
         "args": ["run", "packages/ops/src/specs-anchor-guard.ts"]
       },
+      {
+        "name": "workflow-hygiene",
+        "cmd": "bun",
+        "args": ["run", "packages/ops/src/workflow-hygiene-guard.ts"]
+      },
       { "name": "web-check", "cmd": "vp", "args": ["run", "web:check"] },
       { "name": "web-build", "cmd": "vp", "args": ["run", "web:build"] },
       { "name": "web-test", "cmd": "vp", "args": ["run", "web:test"] }
