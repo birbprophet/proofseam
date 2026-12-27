@@ -14,6 +14,7 @@ import {
   AllowedNoStdDep,
   digestOf,
 } from "../contract/index.ts";
+import { readUtf8Strict } from "../strict-utf8.ts";
 import {
   linkedComponent,
   lst,
@@ -218,7 +219,7 @@ const readIn = (root: string, p: string, lbl: string, max: number): Read => {
       return rj(`File changed during audit: ${lbl}`);
     return fst.size > max
       ? rj(`File exceeds byte limit: ${lbl}`)
-      : { _tag: "Ok", text: fs.readFileSync(fd, "utf8") };
+      : { _tag: "Ok", text: readUtf8Strict(fd) };
   });
   return Res.isFailure(Res.try(() => fs.closeSync(fd)))
     ? bad

@@ -19,7 +19,12 @@ import {
   type TextEdit,
 } from "./analyze-fixes.ts";
 import * as B from "./boundary-gate.ts";
-import { causeMsg, isDir } from "./cli-shared.ts";
+import {
+  causeMsg,
+  isDir,
+  readUtf8Strict,
+  requireUnlinkedPath,
+} from "./cli-shared.ts";
 import { readConfig } from "./config.ts";
 
 export { AnalyzeFix, applyTextEdits, planSourceFixes };
@@ -422,7 +427,9 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     yield* resolveAnalyzeCliMode(opts);
   const rawCwd = path.resolve(opts.cwd);
   if (!isDir(rawCwd)) return yield* fail("io", `Not a directory: ${rawCwd}`);
-  const root = yield* io(() => fs.realpathSync.native(rawCwd));
+  const root = yield* io(() =>
+    requireUnlinkedPath({ targetPath: rawCwd, kind: "directory" })
+  );
   const basePath = path.resolve(root, BASE);
   const { scope, math } = yield* resolveScope(root, opts);
   const { files, mathAliases } = yield* collectFiles(
@@ -440,7 +447,10 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   const src = new Map<string, string>();
   yield* io(() => {
     for (const f of files)
-      src.set(f.rel, fs.readFileSync(path.resolve(root, f.rel), "utf8"));
+      src.set(
+        f.rel,
+        readUtf8Strict(fs.realpathSync.native(path.resolve(root, f.rel)))
+      );
   });
   const parsedCache = new Map<string, ReturnType<typeof W.parseJsSync>>();
   const parsedFor = (rel: string, source: string) => {
@@ -508,7 +518,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   const aliased = yield* io(() =>
     A.map(mathAliases, (f) => ({
       filename: f.rel,
-      source: fs.readFileSync(f.real, "utf8"),
+      source: readUtf8Strict(f.real),
     }))
   );
   const raw = [
@@ -526,7 +536,9 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     ),
   ];
   const findings = A.map(raw, (f) => enrich(f, fxLines));
-  const hasBase = fs.existsSync(basePath);
+  const hasBase = yield* io(
+    () => fs.lstatSync(basePath, { throwIfNoEntry: false }) !== undefined
+  );
   const done = (
     ok: boolean,
     baseline: AnalyzeBaselineSummary,
@@ -588,7 +600,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
         baseSum(act, false, false, 0),
         `Baseline not found: ${basePath}`
       );
-    const rawBase = yield* io(() => fs.readFileSync(basePath, "utf8"));
+    const rawBase = yield* io(() => readUtf8Strict(basePath));
     const b = yield* decBase(rawBase).pipe(
       E.mapError((e) => fail("schema", `Invalid baseline: ${String(e)}`))
     );

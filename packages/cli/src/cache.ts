@@ -347,7 +347,7 @@ const readNoFollow = (p: string): R.Result<ReadRes, MerkleCacheStoreError> => {
   const raw = tryFs(() => {
     fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     return fs.fstatSync(fd).isFile()
-      ? { _tag: "Ok" as const, text: fs.readFileSync(fd, "utf8") }
+      ? { _tag: "Ok" as const, text: Sh.readUtf8Strict(fd) }
       : {
           _tag: "Unsafe" as const,
           message: `Cache entry is not a regular file: ${p}`,

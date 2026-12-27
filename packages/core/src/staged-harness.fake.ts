@@ -9,6 +9,7 @@ import * as Schedule from "effect/Schedule";
 import * as Str from "effect/String";
 
 import type { PackedStage, StagePlan } from "./staged-exec.ts";
+import { readUtf8Strict } from "./strict-utf8.ts";
 
 export type Leg = "staged" | "direct" | "refused";
 export const LEGS: ReadonlyArray<Leg> =
@@ -60,18 +61,18 @@ export const SWAP_KEYS = ["rename", "in-place", "symlink", "parent"] as const;
 export const FAULTS = {
   intact: { apply: () => {}, code: undefined },
   "identical-replacement": {
-    apply: (f: string) => renameOver(f, fs.readFileSync(f, "utf8")),
+    apply: (f: string) => renameOver(f, readUtf8Strict(f)),
     code: undefined,
   },
   "rename-swap": {
-    apply: (f: string) => renameOver(f, `${fs.readFileSync(f, "utf8")}\n`),
+    apply: (f: string) => renameOver(f, `${readUtf8Strict(f)}\n`),
     code: "changed",
   },
   "in-place-same-size": {
     apply: (f: string) =>
       fs.writeFileSync(
         f,
-        Str.replaceAll(ORIGINAL, TAMPERED)(fs.readFileSync(f, "utf8"))
+        Str.replaceAll(ORIGINAL, TAMPERED)(readUtf8Strict(f))
       ),
     code: "changed",
   },

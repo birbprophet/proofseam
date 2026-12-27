@@ -16,6 +16,7 @@ import {
   RustCrateIdent,
   sha256Digest,
 } from "../contract/index.ts";
+import { readUtf8Strict, unlinkedPath } from "../strict-utf8.ts";
 import { lst, OPEN_FLAGS, within } from "./proc.ts";
 import { codeDiag, type CrateDiagnostic } from "./rust-diagnostics.ts";
 import { resolveInsideWorkspace as inWs } from "./rust-guard.ts";
@@ -358,9 +359,7 @@ const readS = (root: string, p: string, maxBytes = 262_144): OptS => {
   try {
     fd = fs.openSync(p, OPEN_FLAGS);
     const s = fs.fstatSync(fd);
-    return s.isFile() && s.size <= maxBytes
-      ? fs.readFileSync(fd, "utf8")
-      : undefined;
+    return s.isFile() && s.size <= maxBytes ? readUtf8Strict(fd) : undefined;
   } catch {
     return undefined;
   } finally {
@@ -397,7 +396,8 @@ const pathDeps = (
   for (const [n, raw] of depEntries(pd)) {
     const fw = raw["workspace"] === "true";
     const sp = fw ? wd[n] : raw;
-    if (sp === undefined || !("path" in sp)) continue;
+    if (sp === undefined) return f(n);
+    if (!("path" in sp)) continue;
     const hit = localDep(root, fw ? root : dir, sp["path"]);
     if (hit === undefined) return f(n);
     out.push(hit);
@@ -420,12 +420,16 @@ export const resolveLocalPathDepClosure = (i: {
   readonly crateRoot: string;
   readonly excludeCfgTest?: boolean | undefined;
 }): Res.Result<SArr, string> => {
-  const real = Res.try(() => fs.realpathSync(i.workspaceRoot));
+  const real = Res.try(() => unlinkedPath(i.workspaceRoot));
   if (bad(real)) return f("Workspace");
   const [root, dev] = [real.success, i.excludeCfgTest === true];
-  const wd = wsDeps(
-    subsetWs(readS(root, j(root, "Cargo.toml"), 1_048_576), dev)
-  );
+  const manifest = j(root, "Cargo.toml");
+  const entry = Res.try(() => lst(manifest));
+  if (bad(entry)) return f("Workspace");
+  const text =
+    entry.success === undefined ? undefined : readS(root, manifest, 1_048_576);
+  if (entry.success !== undefined && text === undefined) return f("Workspace");
+  const wd = wsDeps(subsetWs(text, dev));
   const q = [normR(i.crateRoot)];
   const qd = new Set(q);
   for (const rel of q) {

@@ -47,6 +47,7 @@ import {
   type StagedExecError,
   stageInput,
 } from "../staged-exec.ts";
+import { decodeStrictUtf8 } from "../strict-utf8.ts";
 import {
   type Call,
   dedupeP,
@@ -110,7 +111,8 @@ const readDriver = (): E.Effect<string, WitnessError> => {
   const emb = embeddedDriver();
   if (emb !== undefined)
     return E.tryPromise({
-      try: () => emb.text(),
+      try: async () =>
+        decodeStrictUtf8(new Uint8Array(await emb.arrayBuffer())),
       catch: (e) => err(String(e)),
     });
   return sync(() => rd(DRIVER));
@@ -295,7 +297,14 @@ const exec = (
               );
             chunks.push(chunk);
             return E.void;
-          }).pipe(E.map(() => Buffer.concat(chunks).toString("utf8")));
+          }).pipe(
+            E.flatMap(() =>
+              E.try({
+                try: () => decodeStrictUtf8(Buffer.concat(chunks)),
+                catch: () => err(`Invalid UTF-8 in ${phase} output`),
+              })
+            )
+          );
         });
       const work = E.all(
         [read(handle.stdout), read(handle.stderr), handle.exitStatus],

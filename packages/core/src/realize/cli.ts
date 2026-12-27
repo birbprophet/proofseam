@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
@@ -14,6 +13,7 @@ import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { readUtf8Strict } from "../strict-utf8.ts";
 import {
   auditRustCrate,
   CrateAuditReport,
@@ -183,7 +183,7 @@ export interface CliResult {
 
 const readText = (file: string, what: string) =>
   E.try({
-    try: () => fs.readFileSync(file, "utf8"),
+    try: () => readUtf8Strict(file),
     catch: () => fail("io", `${what} unreadable: ${file}`),
   });
 const writeOut = (file: string, data: string) =>

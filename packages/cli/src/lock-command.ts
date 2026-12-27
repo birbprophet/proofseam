@@ -15,7 +15,7 @@ import {
   loadLocalFiles,
   readConfinedFile,
   readObserved,
-  readRegularFile,
+  readUnlinkedFile,
 } from "./contract-gates.ts";
 
 const WORKFLOWS = ".github/workflows";
@@ -63,7 +63,7 @@ const orFail =
 
 const readManifest = (file: string) =>
   R.mapError(
-    R.flatMap(readRegularFile(file), C.decodeContractLockManifestJson),
+    R.flatMap(readUnlinkedFile(file), C.decodeContractLockManifestJson),
     (message) => `${file}: ${message}`
   );
 
@@ -74,7 +74,14 @@ const workflowId = (file: string) =>
 
 const discover = (cwd: string): R.Result<ReadonlyArray<string>, string> =>
   R.mapBoth(
-    R.try(() => fs.readdirSync(path.join(cwd, WORKFLOWS))),
+    R.try(() =>
+      fs.readdirSync(
+        Sh.requireUnlinkedPath({
+          targetPath: path.join(cwd, WORKFLOWS),
+          kind: "directory",
+        })
+      )
+    ),
     {
       onFailure: () => `cannot list ${WORKFLOWS} in ${cwd}`,
       onSuccess: (names) =>
@@ -90,9 +97,18 @@ const writeManifest = (file: string, text: string): R.Result<void, string> => {
   return R.try({
     try: () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      const existing = fs.lstatSync(file, { throwIfNoEntry: false });
-      if (existing !== undefined && !existing.isFile())
-        throw new Error("not a regular file");
+      Sh.requireUnlinkedPath({
+        targetPath: path.dirname(file),
+        kind: "directory",
+      });
+      R.getOrThrowWith(
+        Sh.inspectUnlinkedPath({
+          targetPath: file,
+          kind: "file",
+          label: "Manifest",
+        }),
+        (message) => new Error(message)
+      );
       const fd = fs.openSync(temporary, "wx", 0o644);
       const bytes = Buffer.from(text, "utf8");
       for (let done = 0; done < bytes.length;)
@@ -317,6 +333,13 @@ export const executeLock = (cfg: LockCliInput) =>
     if (cfg.check && cfg.update)
       return yield* usage("Use either --check or --update, not both");
     const cwd = path.resolve(O.getOrElse(cfg.cwd, () => "."));
+    yield* orFail("io")(
+      Sh.verifyUnlinkedPath({
+        targetPath: cwd,
+        kind: "directory",
+        label: "Working directory",
+      })
+    );
     const file = O.match(cfg.manifest, {
       onNone: () => path.join(cwd, DEFAULT_LOCK),
       onSome: (given) => path.resolve(given),
@@ -326,6 +349,13 @@ export const executeLock = (cfg: LockCliInput) =>
       return yield* usage("--base-manifest requires --check");
     if (!cfg.update && (cfg.replace.length > 0 || O.isSome(cfg.observed)))
       return yield* usage("--replace and --observed require --update");
+    yield* orFail("io")(
+      Sh.inspectUnlinkedPath({
+        targetPath: path.dirname(file),
+        kind: "directory",
+        label: "Manifest parent",
+      })
+    );
     const exists = fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
     if (!cfg.update && exists)
       return yield* usage(`${file} already exists; use --update or --check`);

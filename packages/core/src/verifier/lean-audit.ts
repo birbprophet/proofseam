@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import * as P from "node:path";
 
 import * as Arr from "effect/Array";
@@ -20,6 +20,7 @@ import {
   probeMemGuard,
   spawnOk,
 } from "../mem.ts";
+import { readUtf8Strict, unlinkedPath } from "../strict-utf8.ts";
 import { forbiddenDigests } from "./forbidden-decls.ts";
 import { OLEAN_INSPECTOR } from "./lean-driver.ts";
 import {
@@ -188,9 +189,9 @@ export const scanClosure = ({
   for (const a of c.expectedAxioms ?? [])
     if (!CONST_RE.test(a) || badAx(a) || /^_private(?:\.|$)/.test(a))
       fail({ msg: `Invalid axiom: ${a}` });
-  const realProj = realpathSync(dir);
+  const realProj = unlinkedPath(dir);
   const realIn = (p: string, l: string) => {
-    const rp = realpathSync(p);
+    const rp = unlinkedPath(p);
     const r = P.relative(realProj, rp);
     if (r === "" || P.isAbsolute(r) || Str.startsWith("..")(r))
       impErr(`${l} escapes projectDir`);
@@ -219,7 +220,7 @@ export const scanClosure = ({
     visiting.add(m);
     let wave = 0;
     const realMod = realIn(modFile({ d: realProj, m }), m);
-    const text = readFileSync(realMod, "utf8");
+    const text = readUtf8Strict(realMod);
     digests.push(hexHash(`mod:${m}\0${text}`));
     for (const imp of headerImports(text, realMod)) {
       if (imp === "Std") stdRoot = true;

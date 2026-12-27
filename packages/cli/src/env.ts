@@ -77,17 +77,15 @@ const exeSuffix = process.platform === "win32" ? ".exe" : "";
 export const shellQuote = (value: string): string =>
   `'${T.replaceAll("'", "'\\''")(value)}'`;
 
-const readTextIfFile = (file: string): string | null => {
-  const st = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (st === undefined || !st.isFile()) return null;
-  const res = R.try(() => fs.readFileSync(file, "utf8"));
-  return R.isSuccess(res) ? res.success : null;
-};
+const readTextIfFile = E.fnUntraced(function* (cwd: string, rel: string) {
+  if (!(yield* Sh.regularFile({ cwd, rel }))) return null;
+  return yield* E.try({
+    try: () => Sh.readUtf8Strict(path.join(cwd, rel)),
+    catch: (e) => Sh.fail({ code: "io", message: Sh.causeMsg(e) }),
+  });
+});
 
-const readLeanToolchain = (
-  cwd: string
-): { readonly toolchain: string; readonly elanBinDir: string } => {
-  const raw = readTextIfFile(path.join(cwd, "lean", "lean-toolchain"));
+const readLeanToolchain = (raw: string | null) => {
   const first =
     raw === null
       ? undefined
@@ -105,8 +103,7 @@ const readLeanToolchain = (
   };
 };
 
-const readRustToolchain = (cwd: string): string | null => {
-  const raw = readTextIfFile(path.join(cwd, "rust-toolchain.toml"));
+const readRustToolchain = (raw: string | null): string | null => {
   if (raw === null) return null;
   const parsed = W.parseToml(raw);
   if (R.isFailure(parsed)) return null;
@@ -154,8 +151,13 @@ const readEnvOr = (name: string, fallback: string) =>
   );
 
 export const inspectEnv = E.fnUntraced(function* (cwd: string) {
-  const leanPin = readLeanToolchain(cwd);
-  const rustToolchain = readRustToolchain(cwd);
+  const leanText = yield* readTextIfFile(
+    cwd,
+    path.join("lean", "lean-toolchain")
+  );
+  const rustText = yield* readTextIfFile(cwd, "rust-toolchain.toml");
+  const leanPin = readLeanToolchain(leanText);
+  const rustToolchain = readRustToolchain(rustText);
   const defaultElan = path.join(os.homedir(), ".elan");
   const defaultCargo = path.join(os.homedir(), ".cargo");
   const elanRaw = yield* readEnvOr("ELAN_HOME", defaultElan);
@@ -243,7 +245,7 @@ export const executeEnv = (cfg: {
         code: "io",
         message: `Not a directory: ${rawCwd}`,
       });
-    const report = yield* inspectEnv(fs.realpathSync(rawCwd));
+    const report = yield* inspectEnv(rawCwd);
     const output = cfg.json
       ? yield* encEnv(report).pipe(
           E.mapError((e) => Sh.fail({ code: "encode", message: String(e) }))

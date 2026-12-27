@@ -12,6 +12,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { readUtf8Strict, unlinkedPath } from "../strict-utf8.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
 import {
   type JsParseResult,
@@ -607,6 +608,7 @@ const AnalyzeErrorCode = S.Literals([
   "invalid-operation",
   "conflicting-operation",
   "invalid-scope",
+  "io",
 ]);
 type AnalyzeErrorCode = typeof AnalyzeErrorCode.Type;
 export class AnalyzeError extends S.TaggedError<
@@ -723,6 +725,11 @@ export const decodeSourceScope = ({ include, exclude }: C.SourceScope) =>
       scopeError(`Invalid include or exclude glob: ${e.message}`)
     )
   );
+const analyzeIo = <X>(read: () => X) =>
+  E.try({
+    try: read,
+    catch: (e) => AnalyzeError.make({ code: "io", message: String(e) }),
+  });
 export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   o: RunAnalyzeInput
 ) {
@@ -730,7 +737,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   const scope = yield* decodeSourceScope(o);
   const root = p.resolve(o.cwd);
   const bf = p.resolve(root, "proofseam-baseline.json");
-  const rootReal = fs.realpathSync.native(root);
+  const rootReal = yield* analyzeIo(() => unlinkedPath(root));
   const rootPre = Str.endsWith(p.sep)(rootReal)
     ? rootReal
     : `${rootReal}${p.sep}`;
@@ -778,15 +785,17 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
         files.push(toDisp(nextRel));
     }
   };
-  walk(root, "", rootReal);
+  yield* analyzeIo(() => walk(root, "", rootReal));
   const refusal = C.sourceScopeRefusal({ scope, files });
   if (refusal !== undefined) return yield* scopeError(refusal);
   const scanned = A.filter(files, (file) => C.isInSourceScope({ scope, file }));
-  const fs0 = A.flatMap(A.sort(Order.String)(scanned), (file) =>
-    collectDiagnostics({
-      source: fs.readFileSync(p.resolve(root, file), "utf8"),
-      filename: file,
-    })
+  const fs0 = yield* analyzeIo(() =>
+    A.flatMap(A.sort(Order.String)(scanned), (file) =>
+      collectDiagnostics({
+        source: readUtf8Strict(fs.realpathSync.native(p.resolve(root, file))),
+        filename: file,
+      })
+    )
   );
   const done = (message: string, exitCode: number) => {
     const analysis: AnalysisReport = {
@@ -804,8 +813,11 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       analysis,
     };
   };
+  const hasB = yield* analyzeIo(
+    () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined
+  );
   if (operation === "init") {
-    if (fs.existsSync(bf)) return done(`Baseline exists: ${bf}`, 2);
+    if (hasB) return done(`Baseline exists: ${bf}`, 2);
     const m = yield* E.fromResult(
       C.makeBaselineManifest(
         A.map(fs0, (f) => ({ file: f.file, codes: [f.code] as const }))
@@ -814,11 +826,11 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     yield* wr(bf, `${yield* encB(m)}\n`);
     return done(`Wrote ${bf} (${String(m.entries.length)}).`, 0);
   }
-  const hasB = fs.existsSync(bf);
   if (operation === "update" || (operation === "check" && hasB)) {
     if (!hasB) return done(`Baseline not found: ${bf}`, 2);
+    const baseline = yield* analyzeIo(() => readUtf8Strict(bf));
     const r = C.ratchetBaseline({
-      baseline: yield* decB(fs.readFileSync(bf, "utf8")),
+      baseline: yield* decB(baseline),
       findings: fs0,
       scope,
       separator: p.sep,

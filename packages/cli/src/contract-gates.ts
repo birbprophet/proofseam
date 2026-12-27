@@ -24,7 +24,7 @@ const encImmutabilityRefusal = S.encodeEffect(
 
 const ObservedList = S.Array(C.ObservedInvariant);
 
-export const readRegularFile = (filePath: string): R.Result<string, string> => {
+const readRegularFile = (filePath: string): R.Result<string, string> => {
   const abs = path.resolve(filePath);
   const stRes = R.try({
     try: () => fs.lstatSync(abs, { throwIfNoEntry: false }),
@@ -43,7 +43,21 @@ export const readRegularFile = (filePath: string): R.Result<string, string> => {
   );
 };
 
-const readConfinedBytes = (
+export const readUnlinkedFile = (
+  filePath: string
+): R.Result<string, string> => {
+  const abs = path.resolve(filePath);
+  const parent = Sh.verifyUnlinkedPath({
+    targetPath: path.dirname(abs),
+    kind: "directory",
+    label: "Parent",
+  });
+  return R.isSuccess(parent)
+    ? readRegularFile(abs)
+    : R.fail(`Parent is missing or not a real directory: ${filePath}`);
+};
+
+const readConfinedBuffer = (
   cwd: string,
   relPath: string
 ): R.Result<Buffer, string> => {
@@ -81,19 +95,31 @@ const readConfinedBytes = (
   });
 };
 
+const readConfinedBytes = (cwd: string, file: string) =>
+  R.flatMap(readConfinedBuffer(cwd, file), (bytes) =>
+    Sh.decodeStrictUtf8({ bytes, label: file })
+  );
+
 export const readConfinedFile = ({
   cwd,
   file,
 }: {
   readonly cwd: string;
   readonly file: string;
-}): R.Result<string, string> =>
-  R.flatMap(readConfinedBytes(cwd, file), (bytes) =>
-    Sh.decodeStrictUtf8({ bytes, label: file })
-  );
+}): R.Result<string, string> => readConfinedBytes(cwd, file);
 
 const MAX_ACTION_FILES = 5000;
 const listActionFiles = (cwd: string, dir: string): ReadonlyArray<string> => {
+  const directory = Sh.verifyUnlinkedPath({
+    targetPath: path.resolve(cwd, dir),
+    kind: "directory",
+    label: "Action",
+  });
+  if (
+    R.isFailure(directory) ||
+    Sh.insideCwd({ cwd, file: directory.success }) === undefined
+  )
+    return [];
   const found: Array<string> = [];
   const queue = [dir];
   for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
@@ -113,18 +139,27 @@ const listActionFiles = (cwd: string, dir: string): ReadonlyArray<string> => {
   return found;
 };
 
-const faithfulText = (bytes: Buffer): string => {
-  const text = bytes.toString("utf8");
-  return !Str.startsWith("\0")(text) && Buffer.from(text, "utf8").equals(bytes)
-    ? text
-    : `\0base64:${bytes.toString("base64")}`;
-};
+const readActionAsset = (cwd: string, file: string) =>
+  R.map(readConfinedBuffer(cwd, file), (bytes) => {
+    const text = Sh.decodeStrictUtf8({ bytes, label: file });
+    return R.isSuccess(text) && !Str.startsWith("\0")(text.success)
+      ? text.success
+      : `\0base64:${bytes.toString("base64")}`;
+  });
 
 const namesOf = (cwd: string, use: C.LocalUse): ReadonlyArray<string> => {
   if (use.kind === "workflow") return [use.path];
-  return use.path === "."
-    ? ["action.yml", "action.yaml"]
-    : listActionFiles(cwd, use.path);
+  if (use.path !== ".") return listActionFiles(cwd, use.path);
+  for (const name of ["action.yml", "action.yaml"]) {
+    const inspected = Sh.inspectUnlinkedPath({
+      targetPath: path.join(cwd, name),
+      kind: "file",
+      label: name,
+    });
+    if (R.isFailure(inspected)) return [];
+    if (inspected.success !== undefined) return [name];
+  }
+  return [];
 };
 
 export const loadLocalFiles = ({
@@ -148,15 +183,24 @@ export const loadLocalFiles = ({
         const { kind, path: at } = use;
         if (tried.has(`${kind}:${at}`)) continue;
         tried.add(`${kind}:${at}`);
-        const names = namesOf(cwd, use);
-        const loaded = Arr.map(
-          names,
-          (name) => [name, readConfinedBytes(cwd, name)] as const
-        );
-        if (at !== "." && Arr.some(loaded, ([, r]) => R.isFailure(r))) continue;
-        for (const [name, bytes] of loaded)
-          if (R.isSuccess(bytes)) {
-            files.set(name, faithfulText(bytes.success));
+        const names = new Set(namesOf(cwd, use));
+        const loaded = Arr.map([...names], (name) => {
+          const base = path.posix.basename(name);
+          const manifest =
+            kind === "workflow" ||
+            base === "Dockerfile" ||
+            base === "action.yml" ||
+            (base === "action.yaml" &&
+              !names.has(
+                path.posix.join(path.posix.dirname(name), "action.yml")
+              ));
+          const read = manifest ? readConfinedBytes : readActionAsset;
+          return [name, read(cwd, name)] as const;
+        });
+        if (Arr.some(loaded, ([, r]) => R.isFailure(r))) continue;
+        for (const [name, content] of loaded)
+          if (R.isSuccess(content)) {
+            files.set(name, content.success);
             grew = true;
           }
       }
@@ -172,6 +216,17 @@ export const evaluateLockOnDisk = ({
   readonly cwd: string;
   readonly input: C.ContractLockGateInput;
 }): C.ContractLockVerdict => {
+  const checked = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(checked))
+    return makeContractFailVerdict(
+      "invalid-manifest",
+      "<cwd>",
+      checked.failure
+    );
   const workflows = new Map(Rec.toEntries(input.workflows ?? {}));
   for (const rule of input.manifest.workflows) {
     if (workflows.has(rule.path)) continue;
@@ -200,7 +255,7 @@ export const readObserved = (
   ReadonlyArray<C.ObservedInvariant>,
   readonly [C.ContractLockViolationCode, string]
 > => {
-  const raw = readRegularFile(file);
+  const raw = readUnlinkedFile(file);
   if (R.isFailure(raw))
     return R.fail(["locked-invariant-missing", raw.failure]);
   const json = C.parseStrictJson(raw.success);
@@ -388,7 +443,7 @@ export const executeImmutabilityGate = (source: ImmutabilitySource) =>
     if (R.isFailure(pinRes))
       return yield* finishStructuredGate("immutability", false, pinRes.failure);
 
-    const bRaw = readRegularFile(basePath);
+    const bRaw = readUnlinkedFile(basePath);
     if (R.isFailure(bRaw)) {
       const verdict = makeImmutabilityFailVerdict(
         "missing-receipt",
@@ -397,7 +452,7 @@ export const executeImmutabilityGate = (source: ImmutabilitySource) =>
       );
       return yield* finishStructuredGate("immutability", false, verdict);
     }
-    const hRaw = readRegularFile(headPath);
+    const hRaw = readUnlinkedFile(headPath);
     if (R.isFailure(hRaw)) {
       const verdict = makeImmutabilityFailVerdict(
         "missing-receipt",
@@ -409,7 +464,7 @@ export const executeImmutabilityGate = (source: ImmutabilitySource) =>
 
     let baseStatementsJson: string | undefined;
     if (baseStmtPath !== undefined) {
-      const r = readRegularFile(baseStmtPath);
+      const r = readUnlinkedFile(baseStmtPath);
       if (R.isFailure(r)) {
         const verdict = makeImmutabilityFailVerdict(
           "missing-receipt",
@@ -423,7 +478,7 @@ export const executeImmutabilityGate = (source: ImmutabilitySource) =>
 
     let headStatementsJson: string | undefined;
     if (headStmtPath !== undefined) {
-      const r = readRegularFile(headStmtPath);
+      const r = readUnlinkedFile(headStmtPath);
       if (R.isFailure(r)) {
         const verdict = makeImmutabilityFailVerdict(
           "missing-receipt",
@@ -467,7 +522,7 @@ export const verifyAgainstBaseReceipt = (input: {
     if (R.isFailure(pinRes)) {
       verdict = pinRes.failure;
     } else {
-      const bRaw = readRegularFile(input.baseReceiptPath);
+      const bRaw = readUnlinkedFile(input.baseReceiptPath);
       if (R.isFailure(bRaw)) {
         verdict = makeImmutabilityFailVerdict(
           "missing-receipt",
@@ -478,7 +533,7 @@ export const verifyAgainstBaseReceipt = (input: {
         let baseStatementsJson: string | undefined;
         let stmtErr: string | undefined;
         if (input.baseStatementsPath !== undefined) {
-          const sRaw = readRegularFile(input.baseStatementsPath);
+          const sRaw = readUnlinkedFile(input.baseStatementsPath);
           if (R.isFailure(sRaw)) stmtErr = sRaw.failure;
           else baseStatementsJson = sRaw.success;
         }
@@ -598,7 +653,7 @@ export const executeContractLockGate = ({
       return yield* finishStructuredGate("contract-lock", false, verdict);
     }
 
-    const mRaw = readRegularFile(manifestPath);
+    const mRaw = readUnlinkedFile(manifestPath);
     if (R.isFailure(mRaw)) {
       const verdict = makeContractFailVerdict(
         "invalid-manifest",
@@ -619,7 +674,7 @@ export const executeContractLockGate = ({
 
     let baseManifest: C.ContractLockManifest | undefined;
     if (baseManifestPath !== undefined) {
-      const bmRaw = readRegularFile(baseManifestPath);
+      const bmRaw = readUnlinkedFile(baseManifestPath);
       if (R.isFailure(bmRaw)) {
         const verdict = makeContractFailVerdict(
           "invalid-manifest",
@@ -666,20 +721,6 @@ export const executeContractLockGate = ({
     );
   });
 
-export const readUnlinkedFile = (
-  filePath: string
-): R.Result<string, string> => {
-  const abs = path.resolve(filePath);
-  const parent = Sh.verifyUnlinkedPath({
-    targetPath: path.dirname(abs),
-    kind: "directory",
-    label: "Parent",
-  });
-  return R.isSuccess(parent)
-    ? readRegularFile(abs)
-    : R.fail(`Parent is missing or not a real directory: ${filePath}`);
-};
-
 export const evaluateSeamManifestOnDisk = ({
   cwd,
   raw,
@@ -689,6 +730,12 @@ export const evaluateSeamManifestOnDisk = ({
   readonly raw: string;
   readonly baseManifestPath: string | undefined;
 }): C.SeamRatchetVerdict => {
+  const checked = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(checked)) return C.refuseSeamRatchet(checked.failure);
   const request = C.decodeSeamRatchetRequestJson(raw);
   if (R.isFailure(request)) return C.refuseSeamRatchet(request.failure);
   if (baseManifestPath !== undefined) {

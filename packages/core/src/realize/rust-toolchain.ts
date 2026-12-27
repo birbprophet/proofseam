@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
@@ -11,6 +11,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { readUtf8Strict } from "../strict-utf8.ts";
 import { ProcExecError, runProcAsync, runProcSafe } from "./proc.ts";
 import {
   elanBin,
@@ -137,8 +138,8 @@ const sidecar = <T>(
   lbl: string,
   parse: (t: string) => T | undefined
 ): { readonly value?: T; readonly error?: string } => {
-  if (!existsSync(p)) return {};
-  const raw = R.try(() => readFileSync(p, "utf8"));
+  if (lstatSync(p, { throwIfNoEntry: false }) === undefined) return {};
+  const raw = R.try(() => readUtf8Strict(p));
   if (R.isFailure(raw)) return { error: `Unreadable ${lbl} at ${p}` };
   const value = parse(raw.success);
   return value === undefined

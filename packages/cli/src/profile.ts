@@ -104,7 +104,7 @@ export const scanProfile = (target: string) =>
             );
           return;
         }
-        const source = fs.readFileSync(file, "utf8");
+        const source = Sh.readUtf8Strict(file);
         const classify = Match.value(language).pipe(
           Match.when("rust", () => classifyRustProfile),
           Match.when("typescript", () => classifyTsProfile),
@@ -113,6 +113,10 @@ export const scanProfile = (target: string) =>
         for (const diagnostic of classify(source, file))
           diagnostics.push(diagnostic);
       };
+      Sh.requireUnlinkedPath({
+        targetPath: target,
+        kind: fs.lstatSync(target).isDirectory() ? "directory" : "file",
+      });
       scan(target);
       return diagnostics;
     },

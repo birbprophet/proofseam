@@ -1,10 +1,4 @@
-import {
-  accessSync,
-  constants,
-  readdirSync,
-  readFileSync,
-  statSync,
-} from "node:fs";
+import { accessSync, constants, readdirSync, statSync } from "node:fs";
 
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
@@ -15,6 +9,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
+
+import { readUtf8Strict } from "./strict-utf8.ts";
 
 type Spawner = CPS.ChildProcessSpawner["Service"];
 type Env = Readonly<Record<string, string>>;
@@ -198,25 +194,45 @@ export const parsePsRows = (out: string): Array<ProcRow> => {
   return rows;
 };
 export const parseProcStatus = (text: string) => {
-  const pid = toInt(/^Pid:\s+(\d+)/m.exec(text)?.[1]);
-  const ppid = toInt(/^PPid:\s+(\d+)/m.exec(text)?.[1]);
-  const rss = /^VmRSS:\s+(\d+)\s+kB/m.exec(text)?.[1];
-  if (pid < 0 || ppid < 0) return undefined;
-  const row: ProcRow = [pid, ppid, rss === undefined ? 0 : toInt(rss)];
+  const pid = toInt(/^Pid:[ \t]+(\d+)$/m.exec(text)?.[1]);
+  const ppid = toInt(/^PPid:[ \t]+(\d+)$/m.exec(text)?.[1]);
+  const rss = /^VmRSS:/m.test(text)
+    ? toInt(/^VmRSS:[ \t]+(\d+)[ \t]+kB$/m.exec(text)?.[1])
+    : 0;
+  if (pid < 0 || ppid < 0 || rss < 0) return undefined;
+  const row: ProcRow = [pid, ppid, rss];
   return row;
 };
-const procRows = () => {
-  const rows: Array<ProcRow> = [];
-  for (const d of readdirSync("/proc")) {
-    if (!/^\d+$/.test(d)) continue;
-    const read = Result.try(() => readFileSync(`/proc/${d}/status`, "utf8"));
-    const r = Result.isSuccess(read)
-      ? parseProcStatus(read.success)
-      : undefined;
-    if (r !== undefined) rows.push(r);
-  }
-  return rows;
-};
+const snapshotError = (cause: unknown) =>
+  MemCapError.make({ message: `Cannot read process memory: ${String(cause)}` });
+export const readProcRows = (root: string) =>
+  Effect.try({
+    try: () => {
+      const rows: Array<ProcRow> = [];
+      for (const d of readdirSync(root)) {
+        if (!/^\d+$/.test(d)) continue;
+        const file = `${root}/${d}/status`;
+        let text: string;
+        try {
+          text = readUtf8Strict(file);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            "code" in error &&
+            (error.code === "ENOENT" || error.code === "ESRCH")
+          )
+            continue;
+          throw error;
+        }
+        const row = parseProcStatus(text);
+        if (row === undefined || row[0] !== Number(d))
+          throw new Error(`Malformed status: ${file}`);
+        rows.push(row);
+      }
+      return rows;
+    },
+    catch: snapshotError,
+  });
 const psRows = (s: Spawner) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -234,16 +250,10 @@ const psRows = (s: Spawner) =>
       return parsePsRows(out);
     })
   ).pipe(Effect.timeout(Duration.seconds(5)));
-const readRows = (
-  s: Spawner,
-  platform: NodeJS.Platform
-): Effect.Effect<ReadonlyArray<ProcRow>> =>
-  Effect.orElseSucceed(
-    platform === "linux"
-      ? Effect.try({ try: procRows, catch: String })
-      : Effect.mapError(psRows(s), String),
-    (): ReadonlyArray<ProcRow> => []
-  );
+const readRows = (s: Spawner, platform: NodeJS.Platform) =>
+  platform === "linux"
+    ? readProcRows("/proc")
+    : Effect.mapError(psRows(s), snapshotError);
 
 const signalAll = (pids: ReadonlyArray<number>, sig: NodeJS.Signals) => {
   for (const p of pids)
@@ -256,7 +266,7 @@ interface KillStep {
   readonly hit: Set<number>;
   readonly left: number;
 }
-const stopTree = (k: KillStep): Effect.Effect<void> =>
+const stopTree = (k: KillStep): Effect.Effect<void, MemCapError> =>
   k.left <= 0
     ? Effect.void
     : Effect.flatMap(readRows(k.spawner, k.platform), (rows) => {
@@ -272,7 +282,7 @@ interface KillSeed {
   readonly platform: NodeJS.Platform;
   readonly seed: ReadonlyArray<number>;
 }
-const killTree = (w: KillSeed): Effect.Effect<void> => {
+const killTree = (w: KillSeed): Effect.Effect<void, MemCapError> => {
   const hit = new Set<number>(w.seed);
   const step = { ...w, hit, left: KILL_ROUNDS };
   return Effect.ensuring(

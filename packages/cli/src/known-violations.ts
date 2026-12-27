@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
@@ -7,7 +6,7 @@ import * as A from "effect/Array";
 import * as R from "effect/Result";
 import * as T from "effect/String";
 
-import { decJson, encJson, isRec } from "./cli-shared.ts";
+import { decJson, encJson, isRec, readUtf8Strict } from "./cli-shared.ts";
 
 type Err = { readonly code: "io" | "schema"; readonly message: string };
 type Finding = { readonly key: string; readonly witnessHash: C.Sha256Digest };
@@ -49,7 +48,7 @@ export const loadKnownViolations = (i: {
   readonly baseDir?: string | undefined;
 }): Res<C.KnownViolationsManifest> => {
   const raw = R.try({
-    try: () => fs.readFileSync(path.resolve(i.baseDir ?? ".", i.file), "utf8"),
+    try: () => readUtf8Strict(path.resolve(i.baseDir ?? ".", i.file)),
     catch: () => undefined,
   });
   if (R.isFailure(raw))
