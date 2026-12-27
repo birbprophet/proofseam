@@ -55,7 +55,7 @@ const QUOTE_START: usize = 1 << 6;
 const START: usize = 1 << 8;
 const MOST: usize = 1 << 18;
 const TINY: usize = 4;
-const TINY_START: usize = 1 << 8;
+const TINY_START: usize = 1 << 10;
 const TINY_PROMOTE: usize = 1 << 12;
 const TINY_CAP: usize = 1 << 14;
 const NEAR: usize = 8;
@@ -276,9 +276,20 @@ impl TinyTable {
     }
 
     #[inline]
+    fn collides(&self, key: &Key) -> bool {
+        let slot = index(key.hash) & self.size.wrapping_sub(1);
+        match (self.entries.get(slot), key.words.first_chunk::<TINY>()) {
+            (Some(entry), Some(words)) => {
+                entry.epoch == self.epoch && (entry.hash != key.hash || entry.key != *words)
+            }
+            _ => false,
+        }
+    }
+
+    #[inline]
     fn store(&mut self, key: &Key, found: Found, pending: bool) {
-        if self.stored >= self.size && self.size < TINY_CAP {
-            self.grow();
+        if self.size < TINY_CAP && (self.stored >= self.size || self.collides(key)) {
+            self.grow_for(key);
         }
         let slot = index(key.hash) & self.size.wrapping_sub(1);
         let (Some(entry), Some(words)) =
@@ -308,8 +319,14 @@ impl TinyTable {
     }
 
     #[cold]
+    fn grow_for(&mut self, key: &Key) {
+        while self.size < TINY_CAP && (self.stored >= self.size || self.collides(key)) {
+            self.grow();
+        }
+    }
+
+    #[cold]
     fn grow(&mut self) {
-        self.forget_noted();
         let old = self.size;
         let next = if old == 0 {
             TINY_START
@@ -323,11 +340,27 @@ impl TinyTable {
             self.entries.resize(self.size, TinyEntry::EMPTY);
         }
         let mask = self.size.wrapping_sub(1);
+        let epoch = self.epoch;
+        let entries = self.entries.as_slice();
+        self.noted.retain_mut(|slot| {
+            let Some(entry) = entries.get(index(*slot)) else {
+                return false;
+            };
+            if entry.epoch != epoch {
+                return false;
+            }
+            let Ok(mapped) = u32::try_from(index(entry.hash) & mask) else {
+                return false;
+            };
+            *slot = mapped;
+            true
+        });
         for at in 0..old {
-            let Some((epoch, hash)) = self.entries.get(at).map(|own| (own.epoch, own.hash)) else {
+            let Some((found_epoch, hash)) = self.entries.get(at).map(|own| (own.epoch, own.hash))
+            else {
                 continue;
             };
-            if epoch == self.epoch {
+            if found_epoch == epoch {
                 let slot = index(hash) & mask;
                 if slot != at {
                     self.entries.swap(at, slot);

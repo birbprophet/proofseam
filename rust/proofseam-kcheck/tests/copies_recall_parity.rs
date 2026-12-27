@@ -556,6 +556,95 @@ fn unshared_branch_outline_matches_base_step_limit() -> Result<(), String> {
 }
 
 #[test]
+fn shared_tiny_recall_chain_matches_base_step_limit() -> Result<(), String> {
+    let mut out = String::new();
+    let _ = writeln!(out, "{META}");
+    let _ = writeln!(out, r#"{{"il":1,"succ":0}}"#);
+    for (id, name) in [(1, "A"), (2, "f"), (3, "g"), (4, "d")] {
+        let _ = writeln!(out, r#"{{"in":{id},"str":{{"pre":0,"str":"{name}"}}}}"#);
+    }
+    let _ = writeln!(out, r#"{{"ie":0,"sort":1}}"#);
+    let _ = writeln!(out, r#"{{"ie":1,"const":{{"name":1,"us":[]}}}}"#);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":2,"forallE":{{"name":0,"type":1,"body":1,"binderInfo":"default"}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"ie":3,"forallE":{{"name":0,"type":1,"body":2,"binderInfo":"default"}}}}"#
+    );
+    let _ = writeln!(out, r#"{{"ie":4,"const":{{"name":2,"us":[]}}}}"#);
+    let _ = writeln!(out, r#"{{"ie":5,"const":{{"name":3,"us":[]}}}}"#);
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":2,"levelParams":[],"type":2,"isUnsafe":false}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":3,"levelParams":[],"type":3,"isUnsafe":false}}}}"#
+    );
+    let _ = writeln!(out, r#"{{"ie":6,"bvar":0}}"#);
+    let mut ne = 7_usize;
+    let mut xs = Vec::with_capacity(201);
+    xs.push(6_usize);
+    for _ in 0..200 {
+        let prev = xs.last().copied().unwrap_or(6);
+        let id = ne;
+        ne = ne.saturating_add(1);
+        let _ = writeln!(out, r#"{{"ie":{id},"app":{{"fn":4,"arg":{prev}}}}}"#);
+        xs.push(id);
+    }
+    let mut y = 6_usize;
+    for &x in xs.iter().skip(1) {
+        let g_x = ne;
+        ne = ne.saturating_add(1);
+        let next_y = ne;
+        ne = ne.saturating_add(1);
+        let _ = writeln!(out, r#"{{"ie":{g_x},"app":{{"fn":5,"arg":{x}}}}}"#);
+        let _ = writeln!(out, r#"{{"ie":{next_y},"app":{{"fn":{g_x},"arg":{y}}}}}"#);
+        y = next_y;
+    }
+    let lam = ne;
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{lam},"lam":{{"name":0,"type":1,"body":{y},"binderInfo":"default"}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"def":{{"name":4,"levelParams":[],"type":2,"value":{lam},"hints":{{"regular":1}},"safety":"safe","all":[4]}}}}"#
+    );
+    for jobs in ["1", "4", "8"] {
+        let ok = run_cli(
+            &[
+                "--jobs",
+                jobs,
+                "--max-steps",
+                "410",
+                "--allow-axiom",
+                "A",
+                "--allow-axiom",
+                "f",
+                "--allow-axiom",
+                "g",
+                "-",
+            ],
+            &out,
+        )?;
+        assert_eq!(
+            ok.status.code(),
+            Some(0),
+            "jobs={jobs} stderr={}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn copies_and_recall_switches_match_reference_oracle() -> Result<(), String> {
     let switch_sets = [
         Switches::NONE,
