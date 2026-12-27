@@ -75,6 +75,80 @@ fn line_id(line: &[u8]) -> Option<usize> {
     })
 }
 
+#[inline]
+fn next_pair(
+    bytes: &[u8],
+    at: usize,
+    expected: &Decimal,
+    id: usize,
+    names: usize,
+) -> Option<([u32; 2], usize, usize)> {
+    let rest = bytes.get(at..)?;
+    match rest.get(2)? {
+        b'a' => {
+            let found = application(rest, expected)?;
+            let (left, right) = (found.function, found.arg);
+            let limit = u32::try_from(id).map_or(BINDER, |n| n.min(BINDER));
+            (left.max(right) < limit).then_some(([left, right], 0, found.len))
+        }
+        b'f' | b'i' => {
+            let found = binder(rest, expected, id)?;
+            let limit = u32::try_from(id).map_or(BINDER, |n| n.min(BINDER));
+            let name = usize::try_from(found.name).ok()?.checked_add(1)?;
+            if found.ty.max(found.body) >= limit || name > names {
+                return None;
+            }
+            let forall = if found.is_forall { BINDER } else { 0 };
+            let pair = [found.ty | BINDER, found.body | forall];
+            Some((pair, name, found.len))
+        }
+        _ => None,
+    }
+}
+
+pub fn decode_run(
+    bytes: &[u8],
+    first: usize,
+    names: usize,
+    expected: &mut Decimal,
+    out: &mut [[u32; 2]],
+) -> (usize, usize) {
+    let mut at = 0_usize;
+    let mut id = first;
+    let mut count = 0_usize;
+    let mut next_expected = *expected;
+    for slot in out {
+        let Some(rest) = bytes.get(at..) else {
+            break;
+        };
+        if rest.get(2) == Some(&b'a') {
+            let Some(found) = application(rest, &next_expected) else {
+                break;
+            };
+            let limit = u32::try_from(id).map_or(BINDER, |n| n.min(BINDER));
+            if found.function.max(found.arg) >= limit {
+                break;
+            }
+            *slot = [found.function, found.arg];
+            count = count.wrapping_add(1);
+            at = at.wrapping_add(found.len);
+            id = id.wrapping_add(1);
+            next_expected.advance(id);
+            continue;
+        }
+        let Some((pair, _, len)) = next_pair(bytes, at, &next_expected, id, names) else {
+            break;
+        };
+        *slot = pair;
+        count = count.wrapping_add(1);
+        at = at.wrapping_add(len);
+        id = id.wrapping_add(1);
+        next_expected.advance(id);
+    }
+    *expected = next_expected;
+    (at, count)
+}
+
 impl Block {
     pub fn decode(&mut self) {
         self.pieces.clear();
@@ -85,7 +159,9 @@ impl Block {
             let first = id;
             let from = self.nodes.len();
             let mut names = 0;
-            while let Some((pair, name, len)) = self.next_pair(at, &expected, id) {
+            while let Some((pair, name, len)) =
+                next_pair(&self.bytes, at, &expected, id, usize::MAX)
+            {
                 names = names.max(name);
                 self.nodes.push(pair);
                 at = at.wrapping_add(len);
@@ -136,32 +212,4 @@ impl Block {
             }
         }
     }
-
-    #[inline]
-    fn next_pair(
-        &self,
-        at: usize,
-        expected: &Decimal,
-        id: usize,
-    ) -> Option<([u32; 2], usize, usize)> {
-        let rest = self.bytes.get(at..)?;
-        if let Some(found) = application(rest, expected) {
-            let (left, right) = (found.function, found.arg);
-            let known = below(left.max(right), id) && left < BINDER;
-            return known.then_some(([left, right], 0, found.len));
-        }
-        let found = binder(rest, expected, id)?;
-        if !below(found.ty.max(found.body), id) || found.ty.max(found.body) >= BINDER {
-            return None;
-        }
-        let forall = if found.is_forall { BINDER } else { 0 };
-        let pair = [found.ty | BINDER, found.body | forall];
-        let name = usize::try_from(found.name).ok()?.checked_add(1)?;
-        Some((pair, name, found.len))
-    }
-}
-
-#[inline]
-fn below(child: u32, id: usize) -> bool {
-    usize::try_from(child).is_ok_and(|child| child < id)
 }
