@@ -84,6 +84,497 @@ pub fn hash2(first: u64, second: u64) -> u32 {
     split(mixed.wrapping_mul(SECOND)).0
 }
 
+#[must_use]
+#[inline]
+pub fn hash_pair(a: u32, b: u32) -> u32 {
+    split(
+        u64::from(a)
+            .wrapping_mul(MULTIPLIER)
+            .wrapping_add(u64::from(b))
+            .wrapping_mul(SECOND),
+    )
+    .0
+}
+
+#[must_use]
+#[inline]
+pub fn hash_tagged_pair(kind: u32, a: u32, b: u32) -> u32 {
+    hash_pair(a ^ kind.wrapping_mul(HASH_MULT_32), b)
+}
+
+#[must_use]
+#[inline]
+pub fn hash_triple(a: u32, b: u32, c: u32) -> u32 {
+    let first = u64::from(a)
+        .wrapping_mul(MULTIPLIER)
+        .wrapping_add(u64::from(b));
+    let second = u64::from(c).wrapping_mul(SECOND).rotate_left(23) ^ first;
+    split(second.wrapping_mul(MULTIPLIER)).0
+}
+
+const fn map_room(size: usize, large: usize) -> usize {
+    if size > large {
+        size.saturating_sub(size.wrapping_shr(2))
+    } else {
+        size.wrapping_shr(1)
+    }
+}
+
+const PAIR_LARGE: usize = 1 << 21;
+const TAG_STEP: u32 = 1 << 4;
+const COMPACT_LARGE: usize = 1 << 22;
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+struct TagId {
+    tag: u32,
+    id: u32,
+}
+
+impl TagId {
+    const EMPTY: Self = Self { tag: 0, id: 0 };
+}
+
+const _: () = assert!(core::mem::size_of::<TagId>() == 8);
+
+#[derive(Clone, Debug)]
+pub struct CompactInterner {
+    entries: Vec<TagId>,
+    gens: Vec<u8>,
+    len: usize,
+    #[cfg(test)]
+    pub(super) epoch: u8,
+    #[cfg(not(test))]
+    epoch: u8,
+}
+
+impl Default for CompactInterner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CompactInterner {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            gens: Vec::new(),
+            len: 0,
+            epoch: 1,
+        }
+    }
+
+    #[must_use]
+    pub const fn size(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
+    pub fn seek(&self, hash: u32, same: impl Fn(u32) -> bool) -> Result<u32, usize> {
+        let gens = self.gens.as_slice();
+        if self.len == 0 || gens.is_empty() {
+            return Err(index(hash) & gens.len().wrapping_sub(1));
+        }
+        let epoch = self.epoch;
+        let mask = gens.len().wrapping_sub(1);
+        let mut at = index(hash) & mask;
+        loop {
+            let Some(&g) = gens.get(at) else {
+                return Err(at);
+            };
+            if g != epoch {
+                return Err(at);
+            }
+            if let Some(&entry) = self.entries.get(at)
+                && entry.tag == hash
+                && same(entry.id)
+            {
+                return Ok(entry.id);
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    #[inline]
+    pub fn put(&mut self, at: usize, hash: u32, id: u32) {
+        self.len = self.len.saturating_add(1);
+        if self.len <= map_room(self.entries.len(), COMPACT_LARGE) {
+            if let (Some(entry_slot), Some(gen_slot)) =
+                (self.entries.get_mut(at), self.gens.get_mut(at))
+            {
+                *entry_slot = TagId { tag: hash, id };
+                *gen_slot = self.epoch;
+            }
+        } else {
+            self.grow(hash, id);
+        }
+    }
+
+    #[cold]
+    fn grow(&mut self, hash: u32, id: u32) {
+        let size = self.entries.len().wrapping_mul(2).max(START);
+        let old_entries = core::mem::replace(&mut self.entries, vec![TagId::EMPTY; size]);
+        let old_gens = core::mem::replace(&mut self.gens, vec![0; size]);
+        let epoch = self.epoch;
+        for (old_entry, old_g) in old_entries.into_iter().zip(old_gens) {
+            if old_g == epoch {
+                self.place(old_entry);
+            }
+        }
+        self.place(TagId { tag: hash, id });
+    }
+
+    #[inline]
+    fn place(&mut self, value: TagId) {
+        let epoch = self.epoch;
+        let mask = self.gens.len().wrapping_sub(1);
+        let mut at = index(value.tag) & mask;
+        while let Some(&g) = self.gens.get(at) {
+            if g != epoch {
+                if let (Some(entry_slot), Some(gen_slot)) =
+                    (self.entries.get_mut(at), self.gens.get_mut(at))
+                {
+                    *entry_slot = value;
+                    *gen_slot = epoch;
+                }
+                return;
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    pub fn clear<const MOST_KEPT: usize>(&mut self) {
+        if self.entries.len() > MOST_KEPT {
+            self.entries = Vec::new();
+            self.gens = Vec::new();
+            self.len = 0;
+            self.epoch = 1;
+            return;
+        }
+        if self.len == 0 {
+            return;
+        }
+        self.len = 0;
+        if let Some(next) = self.epoch.checked_add(1) {
+            self.epoch = next;
+        } else {
+            self.gens.fill(0);
+            self.epoch = 1;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PairL1<const CAP: usize> {
+    slots: Vec<PairSlot>,
+    dirty: bool,
+    #[cfg(test)]
+    pub(super) stamp: u32,
+    #[cfg(not(test))]
+    stamp: u32,
+}
+
+impl<const CAP: usize> Default for PairL1<CAP> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const CAP: usize> PairL1<CAP> {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            dirty: false,
+            stamp: 1,
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, hash: u32, a: u32, b: u32) -> Option<u32> {
+        let slots = self.slots.as_slice();
+        if !self.dirty || slots.is_empty() {
+            return None;
+        }
+        let slot = slots.get(index(hash) & CAP.wrapping_sub(1))?;
+        if slot.stamp == self.stamp && slot.a == a && slot.b == b {
+            Some(slot.id)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set(&mut self, hash: u32, a: u32, b: u32, id: u32) {
+        if self.slots.is_empty() {
+            self.allocate();
+        }
+        if let Some(slot) = self.slots.get_mut(index(hash) & CAP.wrapping_sub(1)) {
+            *slot = PairSlot {
+                a,
+                b,
+                id,
+                stamp: self.stamp,
+            };
+            self.dirty = true;
+        }
+    }
+
+    #[cold]
+    fn allocate(&mut self) {
+        self.slots.resize(CAP, PairSlot::EMPTY);
+    }
+
+    pub fn clear(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        if let Some(next) = self.stamp.checked_add(1) {
+            self.stamp = next;
+        } else {
+            self.slots.fill(PairSlot::EMPTY);
+            self.stamp = 1;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TaggedPairL1<const CAP: usize> {
+    slots: Vec<TaggedPairSlot>,
+    dirty: bool,
+    #[cfg(test)]
+    pub(super) tag_base: u32,
+    #[cfg(not(test))]
+    tag_base: u32,
+}
+
+impl<const CAP: usize> Default for TaggedPairL1<CAP> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const CAP: usize> TaggedPairL1<CAP> {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            dirty: false,
+            tag_base: TAG_STEP,
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, hash: u32, kind: u32, a: u32, b: u32) -> Option<u32> {
+        let slots = self.slots.as_slice();
+        if !self.dirty || slots.is_empty() {
+            return None;
+        }
+        let wanted = self.tag_base | kind;
+        let slot = slots.get(index(hash) & CAP.wrapping_sub(1))?;
+        if slot.tag == wanted && slot.a == a && slot.b == b {
+            Some(slot.id)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn set(&mut self, hash: u32, kind: u32, a: u32, b: u32, id: u32) {
+        if self.slots.is_empty() {
+            self.allocate();
+        }
+        let tag = self.tag_base | kind;
+        if let Some(slot) = self.slots.get_mut(index(hash) & CAP.wrapping_sub(1)) {
+            *slot = TaggedPairSlot { a, b, id, tag };
+            self.dirty = true;
+        }
+    }
+
+    #[cold]
+    fn allocate(&mut self) {
+        self.slots.resize(CAP, TaggedPairSlot::EMPTY);
+    }
+
+    pub fn clear(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        if let Some(next) = self.tag_base.checked_add(TAG_STEP) {
+            self.tag_base = next;
+        } else {
+            self.slots.fill(TaggedPairSlot::EMPTY);
+            self.tag_base = TAG_STEP;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+struct PairSlot {
+    a: u32,
+    b: u32,
+    id: u32,
+    stamp: u32,
+}
+
+impl PairSlot {
+    const EMPTY: Self = Self {
+        a: 0,
+        b: 0,
+        id: 0,
+        stamp: 0,
+    };
+}
+
+const _: () = assert!(core::mem::size_of::<PairSlot>() == 16);
+
+#[derive(Clone, Debug)]
+pub struct PairMap<const MOST_KEPT: usize> {
+    slots: Vec<PairSlot>,
+    len: usize,
+    #[cfg(test)]
+    pub(super) stamp: u32,
+    #[cfg(not(test))]
+    stamp: u32,
+}
+
+impl<const MOST_KEPT: usize> Default for PairMap<MOST_KEPT> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+            stamp: 1,
+        }
+    }
+
+    #[must_use]
+    pub const fn size(&self) -> usize {
+        self.slots.len()
+    }
+
+    #[inline]
+    pub fn seek(&self, a: u32, b: u32) -> Result<u32, usize> {
+        let slots = self.slots.as_slice();
+        if self.len == 0 || slots.is_empty() {
+            return Err(index(hash_pair(a, b)) & slots.len().wrapping_sub(1));
+        }
+        let mask = slots.len().wrapping_sub(1);
+        let mut at = index(hash_pair(a, b)) & mask;
+        loop {
+            let Some(&slot) = slots.get(at) else {
+                return Err(at);
+            };
+            if slot.stamp != self.stamp {
+                return Err(at);
+            }
+            if slot.a == a && slot.b == b {
+                return Ok(slot.id);
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    #[inline]
+    pub fn put(&mut self, at: usize, a: u32, b: u32, id: u32) {
+        self.len = self.len.saturating_add(1);
+        if self.len <= map_room(self.slots.len(), PAIR_LARGE) {
+            if let Some(slot) = self.slots.get_mut(at) {
+                *slot = PairSlot {
+                    a,
+                    b,
+                    id,
+                    stamp: self.stamp,
+                };
+            }
+        } else {
+            self.grow(a, b, id);
+        }
+    }
+
+    #[cold]
+    fn grow(&mut self, a: u32, b: u32, id: u32) {
+        let size = self.slots.len().wrapping_mul(2).max(START);
+        let old = core::mem::replace(&mut self.slots, vec![PairSlot::EMPTY; size]);
+        self.len = 0;
+        for slot in old {
+            if slot.stamp == self.stamp {
+                self.place(slot);
+                self.len = self.len.saturating_add(1);
+            }
+        }
+        self.place(PairSlot {
+            a,
+            b,
+            id,
+            stamp: self.stamp,
+        });
+        self.len = self.len.saturating_add(1);
+    }
+
+    #[inline]
+    fn place(&mut self, value: PairSlot) {
+        let mask = self.slots.len().wrapping_sub(1);
+        let mut at = index(hash_pair(value.a, value.b)) & mask;
+        while let Some(slot) = self.slots.get_mut(at) {
+            if slot.stamp != self.stamp {
+                *slot = value;
+                return;
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        if self.slots.len() > MOST_KEPT {
+            self.slots = Vec::new();
+            self.len = 0;
+            self.stamp = 1;
+            return;
+        }
+        if self.len == 0 {
+            return;
+        }
+        self.len = 0;
+        if let Some(next) = self.stamp.checked_add(1) {
+            self.stamp = next;
+        } else {
+            self.slots.fill(PairSlot::EMPTY);
+            self.stamp = 1;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+struct TaggedPairSlot {
+    a: u32,
+    b: u32,
+    id: u32,
+    tag: u32,
+}
+
+impl TaggedPairSlot {
+    const EMPTY: Self = Self {
+        a: 0,
+        b: 0,
+        id: 0,
+        tag: 0,
+    };
+}
+
+const _: () = assert!(core::mem::size_of::<TaggedPairSlot>() == 16);
+
 const MOST_KEPT: usize = 1 << 22;
 const FAR_START: usize = 1 << 8;
 const FAR_MOST_KEPT: usize = 1 << 20;
@@ -797,5 +1288,97 @@ mod tests {
             }
         }
         assert!(memo.stamp >= 1 && memo.stamp < 16);
+    }
+
+    #[test]
+    fn compact_interner_pair_map_and_l1_caches_wrap_without_stale_leaks() {
+        use super::{CompactInterner, PairL1, PairMap, TAG_STEP, TaggedPairL1};
+
+        let mut state = 0x94d0_49bb_1331_11eb_u64;
+        let mut compact = CompactInterner::new();
+        let mut compact_keys: Vec<u64> = Vec::new();
+        let mut compact_model: BTreeMap<u64, u32> = BTreeMap::new();
+        compact.epoch = u8::MAX.wrapping_sub(2);
+
+        let mut pair_map: PairMap<256> = PairMap::new();
+        let mut pair_model: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+        pair_map.stamp = u32::MAX.wrapping_sub(2);
+
+        let mut app_l1: PairL1<64> = PairL1::new();
+        app_l1.stamp = u32::MAX.wrapping_sub(2);
+
+        let mut cell_l1: TaggedPairL1<64> = TaggedPairL1::new();
+        cell_l1.tag_base = (!(TAG_STEP - 1)).wrapping_sub(TAG_STEP.wrapping_mul(2));
+
+        for round in 0..8_u32 {
+            let ops = if round == 2 { 512_u32 } else { 128_u32 };
+            for step in 0..ops {
+                let a = xorshift(&mut state) & 0x3f;
+                let b = xorshift(&mut state) & 0x3f;
+                let kind = (xorshift(&mut state) % 10).wrapping_add(1);
+                let id = round
+                    .wrapping_mul(10_000)
+                    .wrapping_add(step)
+                    .wrapping_add(1);
+
+                let ckey = pair(a, b);
+                let chash = hash1(ckey);
+                let got_compact =
+                    compact.seek(chash, |idx| compact_keys.get(index(idx)) == Some(&ckey));
+                assert_eq!(got_compact.ok(), compact_model.get(&ckey).copied());
+                if let Err(at) = got_compact {
+                    let cid = u32::try_from(compact_keys.len()).unwrap_or(u32::MAX);
+                    compact_keys.push(ckey);
+                    compact.put(at, chash, cid);
+                    compact_model.insert(ckey, cid);
+                }
+
+                let got_pair = pair_map.seek(a, b);
+                assert_eq!(got_pair.ok(), pair_model.get(&(a, b)).copied());
+                if let Err(at) = got_pair {
+                    pair_map.put(at, a, b, id);
+                    pair_model.insert((a, b), id);
+                }
+
+                let ah = super::hash_pair(a, b);
+                if let Some(hit) = app_l1.get(ah, a, b) {
+                    assert_eq!(Some(hit), pair_model.get(&(a, b)).copied());
+                } else if let Some(&expected) = pair_model.get(&(a, b)) {
+                    app_l1.set(ah, a, b, expected);
+                    assert_eq!(app_l1.get(ah, a, b), Some(expected));
+                }
+
+                let th = super::hash_tagged_pair(kind, a, b);
+                cell_l1.set(th, kind, a, b, id);
+                assert_eq!(cell_l1.get(th, kind, a, b), Some(id));
+                let other_kind = if kind == 10 { 1 } else { kind.wrapping_add(1) };
+                if let Some(other) = cell_l1.get(th, other_kind, a, b) {
+                    assert_ne!(other, id);
+                }
+            }
+            compact.clear::<256>();
+            compact_keys.clear();
+            compact_model.clear();
+            pair_map.clear();
+            pair_model.clear();
+            app_l1.clear();
+            cell_l1.clear();
+            for probe in 0..32_u32 {
+                assert!(compact.seek(hash1(pair(probe, round)), |_| true).is_err());
+                assert!(pair_map.seek(probe, round).is_err());
+                assert_eq!(
+                    app_l1.get(super::hash_pair(probe, round), probe, round),
+                    None
+                );
+                assert_eq!(
+                    cell_l1.get(super::hash_tagged_pair(1, probe, round), 1, probe, round),
+                    None
+                );
+            }
+        }
+        assert!(compact.epoch >= 1 && compact.epoch < 16);
+        assert!(pair_map.stamp >= 1 && pair_map.stamp < 16);
+        assert!(app_l1.stamp >= 1 && app_l1.stamp < 16);
+        assert!(cell_l1.tag_base >= TAG_STEP && cell_l1.tag_base < TAG_STEP.wrapping_mul(16));
     }
 }
