@@ -591,6 +591,62 @@ fn check_pi_parity(script: &Script, case: PiCase) -> Made<()> {
     Ok(())
 }
 
+fn check_good_dep_prop(unlimited: u64) -> Made<()> {
+    let dep_prop_tys = vec![String::from("HP"), String::from("(R f0)")];
+    let dep_prop = struct_script("GoodDepProp", "", &dep_prop_tys, "Prop", true)?;
+    let mut exact = None;
+    for limit in 1_u64..=40 {
+        let mut s = Session::open(&dep_prop, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+        s.run(&dep_prop).map_err(|err| format!("{err:?}"))?;
+        let mut ok = false;
+        s.checker
+            .inside(&mut s.own.store, |core| {
+                core.reset();
+                core.limits.max_steps = limit;
+                core.ceiling = limit;
+                core.steps = 0;
+                if let (Ok(name), Ok(ty)) = (
+                    core.names.lookup("GoodDepProp").ok_or(Fail::Invalid),
+                    lookup_const(core, "GoodDepProp").map(|(_, v)| v),
+                ) && let Ok(subj) = lookup_const(core, "s").map(|(_, v)| v)
+                {
+                    ok = core.projected_type(name, 1, subj, ty).is_ok();
+                }
+            })
+            .map_err(|err| format!("{err:?}"))?;
+        if ok {
+            exact = Some(limit);
+            break;
+        }
+    }
+    let threshold = exact.ok_or("GoodDepProp idx=1 never succeeded within 40 steps")?;
+    assert!(
+        threshold <= 15,
+        "GoodDepProp threshold regressed: {threshold}"
+    );
+    for limit in [
+        1_u64,
+        5,
+        threshold.saturating_sub(1),
+        threshold,
+        14,
+        15,
+        16,
+        40,
+        unlimited,
+    ] {
+        let expect = if limit >= 15 {
+            Expect::Ok
+        } else if limit >= threshold {
+            Expect::Any
+        } else {
+            Expect::Steps
+        };
+        check_proj_parity(&dep_prop, "GoodDepProp", &[1], limit, expect)?;
+    }
+    Ok(())
+}
+
 fn check_proj_cases(unlimited: u64) -> Made<()> {
     for count in [16_usize, 32, 64, 120] {
         let last = u32::try_from(count).map_err(|_| "count")?;
@@ -634,16 +690,7 @@ fn check_proj_cases(unlimited: u64) -> Made<()> {
     let prop_ok = struct_script("GoodProp", "", &prop_ok_tys, "Prop", true)?;
     check_proj_parity(&prop_ok, "GoodProp", &[0, 1, 12, 23], unlimited, Expect::Ok)?;
 
-    let dep_prop_tys = vec![String::from("HP"), String::from("(R f0)")];
-    let dep_prop = struct_script("GoodDepProp", "", &dep_prop_tys, "Prop", true)?;
-    for limit in [1_u64, 5, 10, 13, 14, 15, 16, 40, unlimited] {
-        let expect = if limit >= 15 {
-            Expect::Ok
-        } else {
-            Expect::Steps
-        };
-        check_proj_parity(&dep_prop, "GoodDepProp", &[1], limit, expect)?;
-    }
+    check_good_dep_prop(unlimited)?;
 
     let mut bad_prop_tys = vec![String::from("HP"); 20];
     if let Some(slot) = bad_prop_tys.get_mut(19) {
@@ -667,7 +714,33 @@ fn check_proj_cases(unlimited: u64) -> Made<()> {
 }
 
 fn check_deep_pi_cases(pi_script: &Script, no_share: Setup, unlimited: u64) -> Made<()> {
-    for (max_steps, expect_steps) in [(256_u64, true), (unlimited, false)] {
+    let mut exact = 0_u64;
+    let mut probe = Session::open(pi_script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+    probe.run(pi_script).map_err(|err| format!("{err:?}"))?;
+    probe
+        .checker
+        .inside(&mut probe.own.store, |core| {
+            core.reset();
+            core.limits.max_steps = unlimited;
+            core.ceiling = unlimited;
+            core.steps = 0;
+            if let Ok(term) = build_pi_chain(core, 150, 419, None) {
+                core.steps = 0;
+                if core.infer_pi(term).is_ok() {
+                    exact = core.steps;
+                }
+            }
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    assert!(
+        exact > 1 && exact <= 256,
+        "expected step cost in (1, 256] for count=150 seed=419, got {exact}"
+    );
+    for (max_steps, expect_steps) in [
+        (exact.saturating_sub(1), true),
+        (exact, false),
+        (unlimited, false),
+    ] {
         let case = PiCase {
             count: 150,
             seed: 419,
@@ -695,7 +768,11 @@ fn check_deep_pi_cases(pi_script: &Script, no_share: Setup, unlimited: u64) -> M
                     }
                 })
                 .map_err(|err| format!("{err:?}"))?;
-            assert_eq!(got, Err(Code::STEPS), "count=150 seed=419 max_steps=256");
+            assert_eq!(
+                got,
+                Err(Code::STEPS),
+                "count=150 seed=419 max_steps={max_steps}"
+            );
         }
     }
     for count in [130_usize, 150, 180] {

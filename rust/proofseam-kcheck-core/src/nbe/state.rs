@@ -7,7 +7,7 @@ use crate::level::{LevelArena, LevelId, NameId, NameTable};
 use crate::limits::Limits;
 use crate::nat::Nat;
 
-use super::constant::{Constant, Inductive, Kind, ProjCache, Recursor};
+use super::constant::{Constant, Inductive, Kind, ProjCache, Recursor, TelCache};
 use super::fail::{Code, Fail, Res};
 use super::library::{Certified, Draft, Library, Meter, Own};
 use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
@@ -95,6 +95,7 @@ pub(super) struct Caches {
     pub(super) stuck: Memo,
     recent: Vec<(Val, Nat)>,
     pub(super) proj: ProjCache,
+    pub(super) telescopes: TelCache,
     pub(super) pending: Option<Vec<(Side, Val)>>,
     pub(super) literal_ok: u8,
 }
@@ -117,6 +118,7 @@ impl Caches {
             stuck: Memo::new(MEMO_LIMIT, on.has(2)),
             recent: Vec::new(),
             proj: ProjCache::new(),
+            telescopes: TelCache::new(),
             pending: None,
             literal_ok: 0,
         }
@@ -140,9 +142,10 @@ impl Caches {
     }
 
     fn tables_size(&self) -> usize {
-        self.memos()
-            .iter()
-            .fold(self.proj.size(), |s, m| s.saturating_add(m.size()))
+        self.memos().iter().fold(
+            self.proj.size().saturating_add(self.telescopes.size()),
+            |s, m| s.saturating_add(m.size()),
+        )
     }
 
     #[inline]
@@ -187,6 +190,7 @@ impl Caches {
         }
         self.recall.clear();
         self.proj.clear();
+        self.telescopes.clear();
         self.literal_ok = 0;
         if let Some(pending) = &mut self.pending {
             pending.clear();
@@ -202,6 +206,7 @@ impl Caches {
             self.recent.len(),
             self.recall.held(),
             self.proj.held(),
+            self.telescopes.held(),
             index(self.literal_ok.count_ones()),
         ]);
         held
@@ -251,6 +256,7 @@ impl Caches {
     pub(super) fn begin_pending(&mut self) {
         self.literal_ok = 0;
         self.proj.clear();
+        self.telescopes.clear();
         self.pending = Some(Vec::new());
         self.swap_spare();
     }
@@ -258,6 +264,7 @@ impl Caches {
     pub(super) fn end_pending(&mut self) {
         self.literal_ok = 0;
         self.proj.clear();
+        self.telescopes.clear();
         self.forget_numbers();
         for (side, at) in self.pending.take().unwrap_or_default() {
             self.write(side, at, Val::NONE);

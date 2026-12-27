@@ -99,8 +99,9 @@ impl Core<'_> {
             }
             Node::Proj { name, idx, value } => {
                 self.enter()?;
-                let value = self.eval(value, scope)?;
+                let value = self.eval(value, scope);
                 self.leave();
+                let value = value?;
                 self.heap.make(Cell::Proj { name, idx, value })?
             }
             Node::Nat(id) => self.heap.make(Cell::Nat(id))?,
@@ -148,36 +149,39 @@ impl Core<'_> {
     fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
         self.enter()?;
         let base = self.args.len();
-        let (mut head, mut last) = (f, x);
-        let info = loop {
-            let own = self.heap.terms.get(last);
-            let mut arg = self.leaf_of(own, last, scope);
-            if arg == Val::NONE {
-                arg = if own.closed() {
-                    self.eval_closed(last, scope)?
-                } else {
-                    self.eval_node(last, scope)?
-                };
+        let result = (|| {
+            let (mut head, mut last) = (f, x);
+            let info = loop {
+                let own = self.heap.terms.get(last);
+                let mut arg = self.leaf_of(own, last, scope);
+                if arg == Val::NONE {
+                    arg = if own.closed() {
+                        self.eval_closed(last, scope)?
+                    } else {
+                        self.eval_node(last, scope)?
+                    };
+                }
+                self.args.push(arg);
+                self.stride(self.args.len().wrapping_sub(base))?;
+                let info = self.heap.terms.get(head);
+                match info.node {
+                    Node::App(f, x) if !info.closed() => (head, last) = (f, x),
+                    _ => break info,
+                }
+            };
+            let redex = matches!(info.node, Node::BVar(_));
+            let mut value = self.leaf_of(info, head, scope);
+            if value == Val::NONE {
+                value = self.eval_branch(head, scope)?;
             }
-            self.args.push(arg);
-            self.stride(self.args.len().wrapping_sub(base))?;
-            let info = self.heap.terms.get(head);
-            match info.node {
-                Node::App(f, x) if !info.closed() => (head, last) = (f, x),
-                _ => break info,
+            if redex && matches!(self.heap.cell(value), Cell::Lam { .. }) {
+                value = self.beta(value, base)?;
             }
-        };
-        let redex = matches!(info.node, Node::BVar(_));
-        let mut value = self.leaf_of(info, head, scope);
-        if value == Val::NONE {
-            value = self.eval_branch(head, scope)?;
-        }
-        if redex && matches!(self.heap.cell(value), Cell::Lam { .. }) {
-            value = self.beta(value, base)?;
-        }
-        value = self.wrap(value, base)?;
+            self.wrap(value, base)
+        })();
+        self.args.truncate(base);
         self.leave();
-        Ok(value)
+        result
     }
 
     pub(super) fn beta(&mut self, function: Val, base: usize) -> Res<Val> {

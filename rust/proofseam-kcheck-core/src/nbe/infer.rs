@@ -1,7 +1,8 @@
 use alloc::vec::Vec;
 
 use super::constant::{
-    Kind, ProjHost, ProjIndMeta, ProjSlot, TickOp, ValOp, make_ind_meta, projected_type_entry,
+    Kind, ProjHost, ProjIndMeta, ProjSlot, TickOp, ValOp, apply_const_type_entry, make_ind_meta,
+    projected_type_entry,
 };
 use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side};
@@ -31,6 +32,12 @@ impl Core<'_> {
         match self.heap.cell(at) {
             Cell::App { .. } => {
                 let head = self.spread(at)?;
+                if let Cell::Const { name, levels } = self.heap.cell(head)
+                    && self.caches.enabled(0)
+                    && let Some(ty) = apply_const_type_entry(self, name, levels, base)?
+                {
+                    return Ok(ty);
+                }
                 let ty = self.infer(head)?;
                 self.apply_type(ty, base)
             }
@@ -276,6 +283,8 @@ impl<'a> ProjHost<'a> for Core<'a> {
     }
 }
 
+#[cfg(test)]
+mod const_telescope_test;
 #[cfg(test)]
 mod infer_frame_test;
 #[cfg(test)]
