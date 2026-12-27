@@ -15,11 +15,11 @@
       "@effect/tsgo": "0.79.0",
       "@effect/ui-opentui": "4.2.1",
       "@effect/vitest": "4.2.1",
-      "@milkenjoyer/ci-runtime": "0.24.0",
+      "@milkenjoyer/ci-runtime": "0.25.0",
       "@milkenjoyer/formal": "0.20.0",
-      "@milkenjoyer/lint": "0.24.2",
-      "@milkenjoyer/standard": "0.35.1",
-      "@milkenjoyer/toolchain": "0.84.0",
+      "@milkenjoyer/lint": "0.24.3",
+      "@milkenjoyer/standard": "0.36.0",
+      "@milkenjoyer/toolchain": "0.85.0",
       "@types/bun": "1.5.0",
       "@types/node": "26.6.12",
       "effect": "4.2.1",
@@ -77,6 +77,7 @@
   "overrides": {
     "@effect/platform-bun": "4.2.1",
     "@effect/platform-node": "4.2.1",
+    "@milkenjoyer/formal": "0.20.0",
     "effect": "4.2.1",
     "effect-oxlint": "0.5.1"
   },
