@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use super::constant::{
-    Kind, ProjHost, ProjIndMeta, ProjSlot, TickOp, ValOp, apply_const_type_entry, make_ind_meta,
+    Kind, ProjHost, ProjIndMeta, ProjSlot, TickOp, ValOp, infer_app_entry, make_ind_meta,
     projected_type_entry,
 };
 use super::fail::{Fail, Res};
@@ -17,8 +17,7 @@ impl Core<'_> {
         if let Cell::Local { ty, .. } = self.heap.cell(at) {
             return Ok(ty);
         }
-        let known = self.caches.get(Side::Type, at);
-        if known != Val::NONE {
+        if let Some(known) = self.caches.get(Side::Type, at).some() {
             return Ok(known);
         }
         let ty = self.nested(|core, base| core.infer_step(at, base))?;
@@ -30,17 +29,7 @@ impl Core<'_> {
         hit(Event::Infer);
         self.tick()?;
         match self.heap.cell(at) {
-            Cell::App { .. } => {
-                let head = self.spread(at)?;
-                if let Cell::Const { name, levels } = self.heap.cell(head)
-                    && self.caches.enabled(0)
-                    && let Some(ty) = apply_const_type_entry(self, name, levels, base)?
-                {
-                    return Ok(ty);
-                }
-                let ty = self.infer(head)?;
-                self.apply_type(ty, base)
-            }
+            Cell::App { .. } | Cell::AppStep { .. } => infer_app_entry(self, at, base),
             Cell::Const { name, levels } => {
                 let root = self.const_root(name, levels)?;
                 let ty = self.constant(name).ok_or(Fail::Unknown(name))?.ty;
@@ -97,11 +86,11 @@ impl Core<'_> {
     }
 
     pub(super) fn as_pi(&mut self, at: Val) -> Res<Option<Val>> {
-        if matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
-            return Ok(Some(at));
+        let mut at = at;
+        if !self.heap.is_pi(at) {
+            at = self.whnf(at, Mode::Full)?;
         }
-        let at = self.whnf(at, Mode::Full)?;
-        Ok(matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)).then_some(at))
+        Ok(self.heap.is_pi(at).then_some(at))
     }
 
     pub(super) fn infer_pi(&mut self, at: Val) -> Res<Val> {
@@ -180,9 +169,12 @@ impl Core<'_> {
     }
 
     pub(super) fn open_with(&mut self, near: &[Val], ty: Val) -> Res<Val> {
-        let lvl = near.iter().map(|&at| self.heap.level(at)).max();
-        self.heap
-            .local(lvl.unwrap_or(0).max(self.heap.level(ty)), ty)
+        let lvl = near
+            .iter()
+            .map(|&at| self.heap.level(at))
+            .max()
+            .unwrap_or(0);
+        self.heap.local(lvl.max(self.heap.level(ty)), ty)
     }
 
     pub(super) fn sort_of(&mut self, at: Val) -> Res<LevelId> {
@@ -191,14 +183,11 @@ impl Core<'_> {
     }
 
     pub(super) fn as_sort(&mut self, ty: Val) -> Res<Option<LevelId>> {
-        if let Cell::Sort(level) = self.heap.cell(ty) {
-            return Ok(Some(level));
+        let mut ty = ty;
+        if self.heap.cell_sort(ty).is_none() {
+            ty = self.whnf(ty, Mode::Full)?;
         }
-        let ty = self.whnf(ty, Mode::Full)?;
-        Ok(match self.heap.cell(ty) {
-            Cell::Sort(level) => Some(level),
-            _ => None,
-        })
+        Ok(self.heap.cell_sort(ty))
     }
 
     pub(super) fn is_prop(&mut self, ty: Val) -> Res<bool> {
@@ -272,17 +261,18 @@ impl<'a> ProjHost<'a> for Core<'a> {
         Some(make_ind_meta(info, found, name, ctor, s.fields))
     }
     fn cache_take(&mut self, key: u64) -> ProjSlot {
-        if self.caches.enabled(0) {
-            self.caches
-                .proj
-                .take(key)
-                .map_or(ProjSlot::Miss, ProjSlot::Hit)
-        } else {
-            ProjSlot::Disabled
+        if !self.caches.enabled(0) {
+            return ProjSlot::Disabled;
         }
+        self.caches
+            .proj
+            .take(key)
+            .map_or(ProjSlot::Miss, ProjSlot::Hit)
     }
 }
 
+#[cfg(test)]
+mod app_step_test;
 #[cfg(test)]
 mod const_telescope_test;
 #[cfg(test)]
