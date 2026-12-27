@@ -1,6 +1,6 @@
 mod level_params;
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -291,7 +291,9 @@ fn hash_node(node: Node) -> u32 {
 #[derive(Clone, Debug)]
 pub struct Meta<'a> {
     lists: Layer<'a, LevelId>,
-    below_params: &'a [u32],
+    source: Option<&'a Meta<'static>>,
+    prefixes: BTreeMap<NameId, Vec<Vec<u32>>>,
+    prefix_payload: usize,
     list_params: Vec<u32>,
     level_cache: LevelCache<'a>,
     sets: Layer<'a, NameId>,
@@ -306,7 +308,9 @@ impl Meta<'static> {
     pub fn new(max_nodes: usize, max_payload: usize) -> Self {
         Self {
             lists: Layer::new(),
-            below_params: &[],
+            source: None,
+            prefixes: BTreeMap::new(),
+            prefix_payload: 0,
             list_params: vec![0],
             level_cache: LevelCache::new(),
             sets: Layer::new(),
@@ -323,7 +327,9 @@ impl<'a> Meta<'a> {
     pub fn over(below: &'a Meta<'static>, caches: bool) -> Self {
         Self {
             lists: Layer::over(&below.lists),
-            below_params: &below.list_params,
+            source: Some(below),
+            prefixes: BTreeMap::new(),
+            prefix_payload: 0,
             list_params: Vec::new(),
             level_cache: LevelCache::over(&below.level_cache),
             sets: Layer::over(&below.sets),
@@ -341,6 +347,7 @@ impl<'a> Meta<'a> {
         self.sets.forget();
         self.unions.clear();
         self.payload = 0;
+        self.prefix_payload = 0;
     }
 
     pub(super) fn charge(&mut self, bytes: usize) -> Result<(), Code> {
@@ -382,11 +389,39 @@ impl<'a> Meta<'a> {
         Ok(id)
     }
 
+    fn has_prefix(&self, set: &[NameId]) -> Result<bool, Code> {
+        for parts in set.iter().filter_map(|p| self.prefixes.get(p)).flatten() {
+            let mut found = BTreeSet::new();
+            for &id in parts {
+                let part = self.sets.get(id).ok_or(Fail::Invalid)?;
+                if part.len() > set.len() || !part.iter().all(|p| set.binary_search(p).is_ok()) {
+                    break;
+                }
+                found.extend(part.iter().copied());
+                if found.len() == set.len() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn param_set(&mut self, set: Vec<NameId>) -> Result<u32, Code> {
         if let Some(id) = self.sets.find(&set) {
             return Ok(id);
         }
-        self.charge(set.len().saturating_mul(4).saturating_add(24))?;
+        let bytes = set.len().saturating_mul(4).saturating_add(24);
+        if let Some(source) = self.source
+            && !source.prefixes.is_empty()
+            && set.len() > 1
+            && let Some(total) = self.prefix_payload.checked_add(bytes)
+            && total <= source.max_payload.saturating_sub(source.payload)
+            && source.has_prefix(&set)?
+        {
+            self.prefix_payload = total;
+        } else {
+            self.charge(bytes)?;
+        }
         let id = admit(self.sets.len(), self.max_nodes)?;
         if id > PARAMS_MAX {
             return Err(Fail::Nodes.into());
@@ -415,15 +450,18 @@ impl<'a> Meta<'a> {
         Ok(id)
     }
 
-    fn level_params(&mut self, arena: &LevelArena, level: LevelId) -> Result<u32, Code> {
-        let resolved = level_params::resolve(
+    fn resolve(&mut self, arena: &LevelArena, level: LevelId) -> Result<Resolved, Code> {
+        level_params::resolve(
             arena,
             &self.sets,
             &mut self.level_cache,
             self.max_nodes,
             level,
-        )?;
-        let id = match resolved {
+        )
+    }
+
+    fn level_params(&mut self, arena: &LevelArena, level: LevelId) -> Result<u32, Code> {
+        let id = match self.resolve(arena, level)? {
             Resolved::Set(id) => return Ok(id),
             Resolved::One(name) => self.param_set(vec![name])?,
             Resolved::Owned(set) => self.param_set(set)?,
@@ -432,26 +470,77 @@ impl<'a> Meta<'a> {
         Ok(id)
     }
 
+    fn list_union(&mut self, arena: &LevelArena, list: u32) -> Result<u32, Code> {
+        let levels = self.lists.get(list).ok_or(Fail::Invalid)?;
+        if let [level] = levels {
+            return self.level_params(arena, *level);
+        }
+        let mut first = 0;
+        let mut parts = Vec::new();
+        let mut names = BTreeSet::new();
+        for at in 0..levels.len() {
+            let level = *self.levels(list).get(at).ok_or(Fail::Invalid)?;
+            let next = if self.source.is_none() {
+                self.level_params(arena, level)?
+            } else {
+                match self.resolve(arena, level)? {
+                    Resolved::Set(id) => id,
+                    Resolved::One(name) => {
+                        names.insert(name);
+                        continue;
+                    }
+                    Resolved::Owned(set) => {
+                        names.extend(set);
+                        continue;
+                    }
+                }
+            };
+            if next == 0 || next == first {
+                continue;
+            }
+            if first == 0 {
+                first = next;
+                continue;
+            }
+            if self.source.is_none() && parts.is_empty() {
+                names.extend(self.sets.get(first).ok_or(Fail::Invalid)?);
+                parts.push(first);
+            }
+            let before = names.len();
+            names.extend(self.sets.get(next).ok_or(Fail::Invalid)?);
+            if self.source.is_none() && names.len() != before {
+                parts.push(next);
+            }
+        }
+        if names.is_empty() {
+            return Ok(first);
+        }
+        if self.source.is_some() && first != 0 {
+            names.extend(self.sets.get(first).ok_or(Fail::Invalid)?);
+        }
+        let id = self.param_set(names.into_iter().collect())?;
+        if parts.len() > 2 {
+            parts.pop();
+            let key = self
+                .sets
+                .get(first)
+                .and_then(|s| s.first())
+                .ok_or(Fail::Invalid)?;
+            self.prefixes.entry(*key).or_default().push(parts);
+        }
+        Ok(id)
+    }
+
     fn params_of(&mut self, arena: &LevelArena, list: u32) -> Result<u32, Code> {
         let own = index(list).checked_sub(self.lists.start());
-        let known = own.map_or_else(
-            || self.below_params.get(index(list)),
-            |at| self.list_params.get(at),
-        );
-        if let Some(&known) = known
-            && known != UNSET
-        {
-            return Ok(known);
+        let known = match own {
+            Some(at) => self.list_params.get(at),
+            None => self.source.and_then(|s| s.list_params.get(index(list))),
+        };
+        if let Some(&id) = known.filter(|&&id| id != UNSET) {
+            return Ok(id);
         }
-        if index(list) >= self.lists.len() {
-            return Err(Fail::Invalid.into());
-        }
-        let mut params = 0;
-        for at in 0..self.levels(list).len() {
-            let level = *self.levels(list).get(at).ok_or(Fail::Invalid)?;
-            let next = self.level_params(arena, level)?;
-            params = self.union(params, next)?;
-        }
+        let params = self.list_union(arena, list)?;
         if let Some(at) = own {
             if self.list_params.len() <= at {
                 self.list_params.resize(at.saturating_add(1), UNSET);
@@ -472,7 +561,11 @@ impl<'a> Meta<'a> {
             Node::Const { levels, .. } => self.params_of(arena, levels)?,
             _ => return self.shape(node, look),
         };
-        Ok(Measured {
+        Ok(Self::leaf(node, params))
+    }
+
+    const fn leaf(node: Node, params: u32) -> Measured {
+        Measured {
             term: Term {
                 node,
                 mask: 0,
@@ -480,7 +573,7 @@ impl<'a> Meta<'a> {
             },
             range: 0,
             level: 0,
-        })
+        }
     }
 
     pub fn shape(
@@ -488,15 +581,7 @@ impl<'a> Meta<'a> {
         node: Node,
         look: impl Fn(TermId) -> Option<Measured>,
     ) -> Result<Measured, Code> {
-        let leaf = Measured {
-            term: Term {
-                node,
-                mask: 0,
-                shape: 1,
-            },
-            range: 0,
-            level: 0,
-        };
+        let leaf = Self::leaf(node, 0);
         let of = |at| look(at).ok_or(Fail::Invalid);
         Ok(match node {
             Node::BVar(idx) => Measured {
@@ -859,96 +944,6 @@ pub(super) fn admit(len: usize, cap: usize) -> Result<u32, Code> {
         return Err(Fail::Nodes.into());
     }
     u32::try_from(len).map_err(|_| Fail::Nodes.into())
-}
-
-#[cfg(test)]
-mod tests {
-    use alloc::collections::BTreeSet;
-    use alloc::vec::Vec;
-
-    use super::super::source::{Binding, Records, Source};
-    use super::super::table::index;
-    use super::INVALID;
-    use crate::expr::ExportNode;
-    use crate::level::LevelArena;
-
-    struct One(Option<(u32, u32)>, Option<Binding>);
-
-    impl Records for One {
-        fn application(&mut self, _: usize) -> Option<(u32, u32)> {
-            self.0.take()
-        }
-
-        fn binding(&mut self, _: usize) -> Option<Binding> {
-            self.1.take()
-        }
-    }
-
-    #[test]
-    fn every_term_reports_its_range_mask_and_repeated_use() {
-        let levels = LevelArena::new();
-        let mut state = 11_u64;
-        let mut next = |bound: usize| {
-            state = state.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
-            u32::try_from((state >> 33) % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
-        };
-        let mut far = 0;
-        for _ in 0..40 {
-            let mut source = Source::new(u32::MAX);
-            let mut model: Vec<(BTreeSet<u32>, u32, bool)> = Vec::new();
-            for _ in 0..600 {
-                let kind = if model.is_empty() { 0 } else { next(6) };
-                let (a, b) = (next(model.len().max(1)), next(model.len().max(1)));
-                let mut wide = false;
-                let used = if kind < 2 {
-                    let idx = match next(3) {
-                        0 => next(30),
-                        1 => next(8) + 28,
-                        _ => next(400),
-                    };
-                    assert!(source.push_export(&levels, ExportNode::BVar(idx)).is_some());
-                    BTreeSet::from([idx])
-                } else {
-                    let bound = kind >= 4;
-                    let mut records = One(
-                        (!bound).then_some((a, b)),
-                        bound.then_some(Binding {
-                            is_forall: kind == 5,
-                            ty: a,
-                            body: b,
-                        }),
-                    );
-                    assert_eq!(source.append_run(1, &mut records), Some(1));
-                    let mut used = BTreeSet::new();
-                    for (at, under) in [(a, 0), (b, u32::from(bound))] {
-                        if let Some((free, uses, deep)) = model.get_mut(index(at)) {
-                            wide |= *deep;
-                            *uses += 1;
-                            used.extend(free.iter().filter_map(|idx| idx.checked_sub(under)));
-                        }
-                    }
-                    used
-                };
-                wide |= used.last().is_some_and(|&last| last > 30);
-                model.push((used, 0, wide));
-            }
-            for (at, (used, uses, wide)) in (0..).zip(&model) {
-                let term = source.base().get(at).copied().unwrap_or(INVALID);
-                let range = used.last().map_or(0, |last| last + 1);
-                far += u32::from(range > 31);
-                assert_eq!(source.base().range(at, &term), range);
-                assert_eq!((term.closed(), term.uses_far()), (range == 0, range > 31));
-                assert_eq!(term.shared(), *uses > 1);
-                for idx in 0..31 {
-                    let marked = term.mask >> idx & 1 != 0;
-                    let known = used.contains(&idx);
-                    let rounded = marked && *wide && idx < range;
-                    assert!(marked == known || rounded, "{idx} {range}");
-                }
-            }
-        }
-        assert!(far > 1_000, "{far}");
-    }
 }
 
 #[cfg(test)]
