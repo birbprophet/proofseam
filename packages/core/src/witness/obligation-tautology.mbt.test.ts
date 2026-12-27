@@ -5511,6 +5511,563 @@ try {
 };`,
     [UNRESOLVED],
   ],
+  [
+    "loop-mutated-array-push-after-roaming-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<{ readonly id: number }> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push({ id: op });
+      } else if ((op === 1 || op === 2) && jobs.length > 0) {
+        expect(jobs[0]?.id).toBe(0);
+      }
+      if (jobs.length > 0) expect(jobs[0]?.id).toBe(0);
+    }
+  },
+});`,
+    [],
+  ],
+  [
+    "loop-mutated-array-unshift-after-roaming-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.unshift(op);
+      } else if (op === 1 && jobs.length > 0) {
+        expect(jobs[0]).toBe(0);
+      }
+    }
+  },
+});`,
+    [],
+  ],
+  [
+    "loop-mutated-array-splice-insert-after-roaming-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.splice(0, 0, op);
+      } else if (op === 1 && jobs.length > 0) {
+        expect(jobs[0]).toBe(0);
+      }
+    }
+  },
+});`,
+    [],
+  ],
+  [
+    "loop-mutated-array-push-in-helper-after-roaming-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    const record = (v: number) => {
+      jobs.push(v);
+    };
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        record(op);
+      } else if (op === 1 && jobs.length > 0) {
+        expect(jobs[0]).toBe(0);
+      }
+    }
+  },
+});`,
+    [],
+  ],
+  [
+    "empty-array-length-guard-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: () => {
+    const jobs: Array<number> = [];
+    if (jobs.length > 0) expect(jobs[0]).toBe(1);
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "loop-unmutated-array-length-guard-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+    }
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "loop-unreachable-push-length-guard-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (false) jobs.push(op);
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+    }
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "loop-shadowed-jobs-push-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        const jobs: Array<number> = [];
+        jobs.push(op);
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+    }
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "loop-non-mutating-map-filter-length-guard-vacuous",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      const a = jobs.filter((x) => x > 0);
+      const b = jobs.map((x) => x + op);
+      if (jobs.length > 0) expect(a.length + b.length).toBe(1);
+    }
+  },
+});`,
+    [VACUOUS],
+  ],
+  [
+    "loop-roaming-unmutated-array-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) ext(h1());
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-unreachable-push-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) ext(h1());
+      if (false) jobs.push(op);
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-shadowed-jobs-push-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        const jobs: Array<number> = [];
+        jobs.push(op);
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-zero-args-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push();
+      } else if (op === 1 && jobs.length > 0) {
+        expect(jobs[0]).toBe(0);
+      }
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-open-spread-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(...cmds);
+      } else if (op === 1 && jobs.length > 0) {
+        expect(jobs[0]).toBe(0);
+      }
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-splice-delete-only-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.splice(0, 1);
+      } else if (op === 1 && jobs.length > 0) {
+        expect(jobs[0]).toBe(0);
+      }
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-splice-spread-start-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.splice(...(cmds as [number, number]), 1);
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(0);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-then-length-reset-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      jobs.push(op);
+      jobs.length = 0;
+      ext(h1());
+      if (jobs.length > 0) expect(jobs[0]).toBe(0);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-overridden-push-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    jobs.push = () => 0;
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(0);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-object-assign-literal-push-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    Object.assign(jobs, { push: () => 0 });
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(0);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-object-assign-unknown-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>, patch: any) => {
+    const jobs: Array<number> = [];
+    Object.assign(jobs, patch);
+    jobs.length = 0;
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(0);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-proto-tamper-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    Object.defineProperty(jobs, "push", { value: () => 0 });
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(0);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-length-accessor-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+const decoy = { get length() { return 0; } };
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    ext(decoy);
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(0);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-pop-shift-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.pop();
+        jobs.shift();
+      }
+      if (jobs.length > 0) expect(jobs[0]).toBe(0);
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
 ];
 
 it.effect(

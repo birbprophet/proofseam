@@ -30,6 +30,7 @@ import {
   type AstNode,
   type Binding,
   type Cell,
+  clearFormerLength,
   type ComparisonKind,
   type Effects,
   type FnVal,
@@ -555,6 +556,7 @@ const evaluateProgram = (
     const former = values.isLost(length)
       ? stored(values.restored(length))
       : undefined;
+    if (isArray && size !== undefined) cell.grown = false;
     if (size === undefined) dropFields(cell, isIndex);
     else
       for (const k of cell.fields.keys())
@@ -806,7 +808,9 @@ const evaluateProgram = (
         } else fields.set(k, mergeFields(v, w));
         if (!x.fields.has(k) || !y.fields.has(k)) unsure.add(k);
       }
-      return {
+      const grown = x.grown === true || y.grown === true;
+      const patched = x.patched === true || y.patched === true;
+      const merged: Cell = {
         fields,
         complete: x.complete && y.complete,
         escaped: x.escaped || y.escaped,
@@ -815,7 +819,9 @@ const evaluateProgram = (
           y.former,
           () => new Map([...x.former, ...y.former])
         ),
-        wasComplete: x.wasComplete || y.wasComplete,
+        wasComplete: !grown && (x.wasComplete || y.wasComplete),
+        grown,
+        patched,
         roams: x.roams || y.roams || (dropped && local),
         hides,
         traps: union(x.traps, y.traps, () => new Set([...x.traps, ...y.traps])),
@@ -825,6 +831,8 @@ const evaluateProgram = (
           A.filter([...x.memos], ([k, v]) => y.memos.get(k) === v)
         ),
       };
+      if (grown) clearFormerLength(merged);
+      return merged;
     };
     const mergeFields = (v: Val, w: Val): Val =>
       v !== w && (v.tag === "volatile" || w.tag === "volatile")
@@ -1429,12 +1437,15 @@ const evaluateProgram = (
       const lost =
         seen.fields === then.fields
           ? []
-          : A.filter([...then.fields], ([k, value]) =>
-              erased(seen.fields.get(k), value)
+          : A.filter(
+              [...then.fields],
+              ([k, value]) =>
+                erased(seen.fields.get(k), value) &&
+                !(seen.grown === true && k === "length")
             );
       if (lost.length === 0 && (seen.wasComplete || !then.complete)) return;
       const now = cellOf(after, v);
-      now.wasComplete ||= then.complete;
+      now.wasComplete ||= then.complete && seen.grown !== true;
       if (lost.length === 0) return;
       for (const [k] of lost) now.fields.delete(k);
       now.former = new Map([...now.former, ...lost]);
@@ -2193,6 +2204,7 @@ const evaluateProgram = (
     if (from.tag !== "obj" || held === undefined) {
       write(st, into, null, fresh(undefined, mayAct(from)));
       hide(cellOf(st, into), from);
+      if (into.tag === "obj" && into.isArray) cellOf(st, into).patched = true;
       return;
     }
     let cell = held;
@@ -2218,6 +2230,7 @@ const evaluateProgram = (
       const current = cellOf(st, into);
       current.roams = target.roams;
       current.hides ||= target.hides;
+      if (into.tag === "obj" && into.isArray) current.patched = true;
     }
     const effects = () => {
       refresh();
@@ -2312,6 +2325,45 @@ const evaluateProgram = (
     const named = X.typeOf(callee) === "Identifier";
     return { key: named ? X.textOf(callee, "name") : "", target };
   };
+  const isSafeArrayMethod = (st: State, base: Val, key: string): boolean => {
+    if (
+      base.tag !== "obj" ||
+      !base.isArray ||
+      shaped.has(base) ||
+      strange ||
+      index.mayAccessProto ||
+      index.hasAccessor(key) ||
+      index.hasAccessor("length") ||
+      index.mayWriteMember(key) ||
+      index.mayHold(key)
+    )
+      return false;
+    const cell = st.heap.get(base);
+    const held = cell?.fields.get(key);
+    return (
+      cell !== undefined &&
+      cell.patched !== true &&
+      (held === undefined || (held.tag === "opaque" && held.was === undefined))
+    );
+  };
+  const isLengthGrowingCall = (
+    key: string,
+    items: ReadonlyArray<Item>
+  ): boolean => {
+    if (key === "push" || key === "unshift")
+      return A.some(items, (item) => !item.open);
+    if (key === "splice") {
+      const [start, count, ...rest] = items;
+      return (
+        start !== undefined &&
+        count !== undefined &&
+        !start.open &&
+        !count.open &&
+        A.some(rest, (item) => !item.open)
+      );
+    }
+    return false;
+  };
   const callOpaque = (
     st: State,
     target: Val,
@@ -2389,6 +2441,19 @@ const evaluateProgram = (
       const out = callOpaque(st, target, base, vals);
       live = savedLive;
       return out;
+    }
+    if (base !== undefined && isSafeArrayMethod(st, base, key)) {
+      if (!spread && (key === "map" || key === "filter")) {
+        const cell = st.heap.get(base);
+        if (
+          cell?.complete === true &&
+          cell.fields.get("length") === lit(0) &&
+          cell.fields.size < 2 &&
+          !cell.hides
+        )
+          return arrayOf(st, []);
+      }
+      if (isLengthGrowingCall(key, items)) clearFormerLength(cellOf(st, base));
     }
     return callOpaque(st, target, base, vals);
   };
@@ -2768,9 +2833,28 @@ const evaluateProgram = (
       [live, flagged] = counts;
     };
   };
+  const collectGrown = (after: State, entry: State): Set<Val> => {
+    const out = new Set<Val>();
+    after.heap.each((v, cell) => {
+      if (cell.grown === true && entry.heap.get(v) !== undefined) out.add(v);
+    });
+    return out;
+  };
+  const applyGrown = (st: State, grown: ReadonlySet<Val>): void => {
+    for (const v of grown)
+      if (st.heap.get(v) !== undefined) clearFormerLength(cellOf(st, v));
+  };
+  const coversGrown = (
+    all: ReadonlySet<Val>,
+    some: ReadonlySet<Val>
+  ): boolean => {
+    for (const v of some) if (!all.has(v)) return false;
+    return true;
+  };
   const speculate = (st: State, run: (s: State) => void) => {
-    const [, mine] = scoped(() => quietly(() => run(cloneState(st))));
-    return mine;
+    const draft = cloneState(st);
+    const [, mine] = scoped(() => quietly(() => run(draft)));
+    return [mine, collectGrown(draft, st)] as const;
   };
   const execLoop = (st: State, outer: Env, n: AstNode): void => {
     const env: Env = { scope: makeScope(outer.scope, n), frame: outer.frame };
@@ -2822,16 +2906,22 @@ const evaluateProgram = (
     const guess = cloneState(st);
     havoc(guess, n, NOTHING);
     const exits = env.frame.exits.length;
-    let mine = speculate(guess, once);
+    let [mine, grown] = speculate(guess, once);
     for (let round = 0; ; round += 1) {
       env.frame.exits.length = exits;
       havoc(st, n, mine);
       if (round === MAX_ROUNDS) exposeEverything(st);
+      applyGrown(st, grown);
       const undo = checkpoint();
-      const [, next] = scoped(() => once(cloneState(st)));
-      if (round === MAX_ROUNDS || covers(st, mine, next)) break;
+      const after = cloneState(st);
+      const [, next] = scoped(() => once(after));
+      const nextGrown = collectGrown(after, st);
+      if (coversGrown(grown, nextGrown)) {
+        if (round === MAX_ROUNDS || covers(st, mine, next)) break;
+      } else if (round === MAX_ROUNDS) break;
       undo();
       mine = joinEffects({ a: mine, b: next });
+      for (const v of nextGrown) grown.add(v);
     }
     const endless =
       !isEach &&
