@@ -9,7 +9,7 @@ use super::super::model::script::{LIMITS, Made, Random};
 use super::super::state::{Core, Switches};
 use super::super::tables::Tables;
 use super::super::term::{Node, TermId};
-use super::super::value::{Cell, Scope, Val};
+use super::super::value::{Scope, Val};
 use crate::expr::{ExportId, ExportNode};
 use crate::level::{Level, LevelArena, LevelId};
 use crate::limits::Limits;
@@ -114,7 +114,7 @@ fn build_lam_body_quad(
         tys.push(prev_ty);
     }
     let mut cur = prop;
-    for idx in 1..n {
+    for idx in (1..n).rev() {
         let Some(&lam) = lams.get(idx) else {
             return Err(String::from("lam idx"));
         };
@@ -747,30 +747,238 @@ fn tight_step_and_node_budgets_never_leak_vars() -> Made<()> {
     Ok(())
 }
 
+fn min_limit(
+    tables: &Tables,
+    library: &Library,
+    term: TermId,
+    want: bool,
+    switches: Switches,
+    hi: u64,
+    set: impl Fn(Limits, u64) -> Limits,
+) -> Option<u64> {
+    let base = Limits {
+        max_steps: 100_000,
+        max_depth: 400,
+        max_nodes: 1 << 16,
+    };
+    let check_at = |val: u64| {
+        let mut core = Core::new(tables, library, set(base, val), switches, true, None);
+        let before = snap(&core);
+        let ok = core.check(term, &TOP, want).is_ok();
+        assert_clean(&core, before, "min_limit");
+        ok
+    };
+    if !check_at(hi) {
+        return None;
+    }
+    let (mut lo, mut high) = (1_u64, hi);
+    while lo < high {
+        let mid = lo.wrapping_add(high.wrapping_sub(lo).wrapping_shr(1));
+        if check_at(mid) {
+            high = mid;
+        } else {
+            lo = mid.saturating_add(1);
+        }
+    }
+    Some(lo)
+}
+
+type LimitSetter = fn(Limits, u64) -> Limits;
+
+fn assert_budget_monotone(
+    tables: &Tables,
+    library: &Library,
+    term: TermId,
+    want: bool,
+    label: &str,
+) -> Made<()> {
+    let limits: [(&str, u64, LimitSetter); 3] = [
+        ("steps", 100_000_u64, |l: Limits, v: u64| Limits {
+            max_steps: v,
+            ..l
+        }),
+        ("depth", 400_u64, |l: Limits, v: u64| Limits {
+            max_depth: u32::try_from(v).unwrap_or(u32::MAX),
+            ..l
+        }),
+        ("nodes", (1_u64 << 16), |l: Limits, v: u64| Limits {
+            max_nodes: u32::try_from(v).unwrap_or(u32::MAX),
+            ..l
+        }),
+    ];
+    for (axis, hi, set) in limits {
+        let Some(base_min) = min_limit(tables, library, term, want, Switches::NONE, hi, set) else {
+            continue;
+        };
+        let head_min = min_limit(tables, library, term, want, Switches::ALL, hi, set)
+            .ok_or_else(|| format!("{label}: ALL failed where NONE succeeded on {axis}"))?;
+        assert!(
+            head_min <= base_min,
+            "{label}: {axis} regression head_min={head_min} > base_min={base_min}"
+        );
+        let tight = set(
+            Limits {
+                max_steps: 100_000,
+                max_depth: 400,
+                max_nodes: 1 << 16,
+            },
+            base_min,
+        );
+        let (res, _) = run_check(tables, library, tight, Switches::ALL, term, want, label);
+        assert!(
+            res.is_ok(),
+            "{label}: ALL rejected at NONE's exact {axis}={base_min}: {res:?}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
-fn inner_cell_checks_cover_lam_pi_of_types() -> Made<()> {
+fn budget_boundaries_never_regress_on_repros_or_random_dags() -> Made<()> {
     let library = Library::new(Vec::new());
-    let (mut tables, prop, ty0, _) = base_tables(LIMITS)?;
-    let inner = push_node(&mut tables, ExportNode::Lam(ty0, prop))?;
-    let outer = push_node(&mut tables, ExportNode::Lam(ty0, inner))?;
-    let pair = push_node(&mut tables, ExportNode::Lam(ty0, outer))?;
-    let use_inner = push_node(&mut tables, ExportNode::App(inner, prop))?;
-    let use_outer = push_node(&mut tables, ExportNode::App(pair, prop))?;
-    let term_a = term_of(&tables, use_inner)?;
-    let term_b = term_of(&tables, use_outer)?;
-    let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
-    let before = snap(&core);
-    let r_a = core
-        .check(term_a, &TOP, false)
-        .map_err(|e| format!("{e:?}"))?;
-    let r_b = core
-        .check(term_b, &TOP, false)
-        .map_err(|e| format!("{e:?}"))?;
-    assert_clean(&core, before, "lam_pi_of");
-    assert!(matches!(core.heap.cell(r_a.ty), Cell::Sort(_)));
-    assert!(matches!(
-        core.heap.cell(r_b.ty),
-        Cell::PiOf(_) | Cell::Pi { .. }
-    ));
+
+    let (mut t1, prop, ty0, _) = base_tables(LIMITS)?;
+    let b1 = push_node(&mut t1, ExportNode::BVar(1))?;
+    let lam3 = push_node(&mut t1, ExportNode::Lam(ty0, b1))?;
+    let lam4 = push_node(&mut t1, ExportNode::Lam(ty0, lam3))?;
+    let _lam5 = push_node(&mut t1, ExportNode::Lam(prop, lam3))?;
+    let app6 = push_node(&mut t1, ExportNode::App(lam4, prop))?;
+    let app7 = push_node(&mut t1, ExportNode::App(app6, prop))?;
+    let r1 = term_of(&t1, app7)?;
+    assert_budget_monotone(&t1, &library, r1, false, "repro_lam_nodes")?;
+    let (res_r1, _) = run_check(
+        &t1,
+        &library,
+        Limits {
+            max_nodes: 10,
+            max_steps: 1_000_000,
+            max_depth: 400,
+        },
+        Switches::ALL,
+        r1,
+        false,
+        "repro_lam_nodes_10",
+    );
+    assert!(
+        res_r1.is_ok(),
+        "repro_lam_nodes failed at max_nodes=10: {res_r1:?}"
+    );
+
+    let (mut t2, prop, ty0, _) = base_tables(LIMITS)?;
+    let lam2 = push_node(&mut t2, ExportNode::Lam(ty0, prop))?;
+    let app3 = push_node(&mut t2, ExportNode::App(lam2, prop))?;
+    let pi4 = push_node(&mut t2, ExportNode::Forall(prop, prop))?;
+    let let5 = push_node(&mut t2, ExportNode::Let(ty0, pi4, app3))?;
+    let let6 = push_node(&mut t2, ExportNode::Let(ty0, pi4, let5))?;
+    let let7 = push_node(&mut t2, ExportNode::Let(ty0, app3, let5))?;
+    let let8 = push_node(&mut t2, ExportNode::Let(ty0, let7, prop))?;
+    let pi9 = push_node(&mut t2, ExportNode::Forall(let6, let8))?;
+    let r2 = term_of(&t2, pi9)?;
+    assert_budget_monotone(&t2, &library, r2, false, "repro_let_steps")?;
+    let (res_r2, _) = run_check(
+        &t2,
+        &library,
+        Limits {
+            max_nodes: 10_000,
+            max_steps: 21,
+            max_depth: 400,
+        },
+        Switches::ALL,
+        r2,
+        false,
+        "repro_let_steps_21",
+    );
+    assert!(
+        res_r2.is_ok(),
+        "repro_let_steps failed at max_steps=21: {res_r2:?}"
+    );
+
+    let (mut t3, prop, ty0, _) = base_tables(LIMITS)?;
+    let lam2 = push_node(&mut t3, ExportNode::Lam(ty0, prop))?;
+    let app3 = push_node(&mut t3, ExportNode::App(lam2, prop))?;
+    let let4 = push_node(&mut t3, ExportNode::Let(ty0, prop, app3))?;
+    let let5 = push_node(&mut t3, ExportNode::Let(ty0, prop, let4))?;
+    let let6 = push_node(&mut t3, ExportNode::Let(ty0, prop, let5))?;
+    let let7 = push_node(&mut t3, ExportNode::Let(ty0, app3, let5))?;
+    let let8 = push_node(&mut t3, ExportNode::Let(ty0, let7, prop))?;
+    let pi9 = push_node(&mut t3, ExportNode::Forall(let6, let8))?;
+    let r3 = term_of(&t3, pi9)?;
+    assert_budget_monotone(&t3, &library, r3, false, "repro_let_depth")?;
+    let (res_r3, _) = run_check(
+        &t3,
+        &library,
+        Limits {
+            max_nodes: 1_000,
+            max_steps: 1_000_000,
+            max_depth: 4,
+        },
+        Switches::ALL,
+        r3,
+        false,
+        "repro_let_depth_4",
+    );
+    assert!(
+        res_r3.is_ok(),
+        "repro_let_depth failed at max_depth=4: {res_r3:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn random_transition_dags_never_regress_tight_budgets() -> Made<()> {
+    let library = Library::new(Vec::new());
+    for seed in 1_u64..=16 {
+        let mut rng = Random::new(seed.wrapping_mul(0xa076_1d64_78bd_642f));
+        let (mut tables, prop, ty0, ty1) = base_tables(LIMITS)?;
+        let lam_tp = push_node(&mut tables, ExportNode::Lam(ty0, prop))?;
+        let app_ok = push_node(&mut tables, ExportNode::App(lam_tp, prop))?;
+        let mut types = vec![prop, ty0, ty1, app_ok];
+        let mut terms = vec![prop, ty0, app_ok];
+        for _ in 0..16_usize {
+            match rng.below(5) {
+                0 => {
+                    let a = rng.pick(&types)?;
+                    let b = rng.pick(&types)?;
+                    let node = push_node(&mut tables, ExportNode::Forall(a, b))?;
+                    types.push(node);
+                }
+                1 => {
+                    let a = rng.pick(&types)?;
+                    let b = rng.pick(&terms)?;
+                    let node = push_node(&mut tables, ExportNode::Let(ty0, a, b))?;
+                    terms.push(node);
+                    types.push(node);
+                }
+                2 => {
+                    let a = rng.pick(&types)?;
+                    let b = rng.pick(&terms)?;
+                    let node = push_node(&mut tables, ExportNode::Lam(a, b))?;
+                    terms.push(node);
+                }
+                3 => {
+                    let a = rng.pick(&types)?;
+                    let b = rng.pick(&types)?;
+                    let node = push_node(&mut tables, ExportNode::Let(ty0, b, a))?;
+                    let wrap = push_node(&mut tables, ExportNode::Forall(node, b))?;
+                    types.push(wrap);
+                }
+                _ => {
+                    let body = rng.pick(&terms)?;
+                    let v = rng.pick(&types)?;
+                    let inner = push_node(&mut tables, ExportNode::Let(ty0, v, body))?;
+                    let left = push_node(&mut tables, ExportNode::Let(ty0, prop, inner))?;
+                    let right = push_node(&mut tables, ExportNode::Let(ty0, app_ok, inner))?;
+                    let use_right = push_node(&mut tables, ExportNode::Let(ty0, right, prop))?;
+                    let root = push_node(&mut tables, ExportNode::Forall(left, use_right))?;
+                    types.push(root);
+                }
+            }
+        }
+        for (idx, &root) in types.iter().rev().take(3).enumerate() {
+            let term = term_of(&tables, root)?;
+            let label = format!("budget_rand_{seed}_{idx}");
+            assert_budget_monotone(&tables, &library, term, idx & 1 == 1, &label)?;
+        }
+    }
     Ok(())
 }

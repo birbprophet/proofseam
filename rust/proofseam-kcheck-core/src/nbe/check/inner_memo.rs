@@ -1,10 +1,10 @@
 use alloc::vec::Vec;
 
-use super::super::fail::{Fail, Res};
+use super::super::fail::{Code, Fail, Res};
 use super::super::recall::Key;
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
-use super::super::value::{Cell, Heap, Scope, Shape, Val};
+use super::super::value::{Heap, Scope, Val};
 use crate::level::{LevelArena, LevelId};
 
 enum Inner {
@@ -20,7 +20,6 @@ pub(super) enum Op<'s> {
     Check(TermId, &'s Scope, bool),
     CheckSort(TermId, &'s Scope, bool),
     CheckVal(TermId, &'s Scope, Val),
-    Eval(TermId, &'s Scope),
     CacheOn,
     Recalled(&'s Key),
     Recall(&'s Key, Val, Val),
@@ -60,7 +59,11 @@ fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Ke
     if !heap.terms.shared(term, info) {
         return Ok(Inner::Skip);
     }
-    heap.key(term, scope, key)?;
+    match heap.key(term, scope, key) {
+        Ok(()) => {}
+        Err(code) if code == Code::from(Fail::Nodes) => return Ok(Inner::Skip),
+        Err(err) => return Err(err),
+    }
     let (ty, value) = host.op(Op::Recalled(key))?;
     if ty != Val::NONE {
         hit(Event::CheckKnown);
@@ -72,18 +75,13 @@ fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Ke
 pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope) -> Res<Val> {
     let (mut term, mut scope) = (term, *scope);
     let mut binders = 0_usize;
-    let mut missed = Vec::new();
     let mut hit_tail = false;
     while let Node::Lam(ty, body) = host.node(term) {
         if binders > 0 {
             let mut key = Key::EMPTY;
-            match probe(host, term, &scope, &mut key)? {
-                Inner::Hit(..) => {
-                    hit_tail = true;
-                    break;
-                }
-                Inner::Miss => missed.push((term, scope, key)),
-                Inner::Skip => {}
+            if matches!(probe(host, term, &scope, &mut key)?, Inner::Hit(..)) {
+                hit_tail = true;
+                break;
             }
         }
         let _ = host.op(Op::Tick)?;
@@ -96,20 +94,14 @@ pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Sco
     } else {
         host.op(Op::Check(term, &scope, false))?.0
     };
-    let mut closed = Vec::with_capacity(missed.len());
-    let (heap, _) = host.parts();
-    for (inner, inner_scope, key) in missed {
-        let value = heap.close(Shape::Lam, inner, &inner_scope)?;
-        let ty = heap.make(Cell::PiOf(value))?;
-        closed.push((key, value, ty));
-    }
-    for (key, value, ty) in closed {
-        let _ = host.op(Op::Recall(&key, value, ty))?;
-    }
     Ok(if binders == 1 { fixed } else { Val::NONE })
 }
 
-pub(super) fn check_pi<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope) -> Res<LevelId> {
+pub(super) fn check_pi<'a>(
+    host: &mut impl Host<'a>,
+    term: TermId,
+    scope: &Scope,
+) -> Res<(LevelId, Vec<(LevelId, Key)>)> {
     let (mut term, mut scope) = (term, *scope);
     let mut domains = Vec::new();
     let mut missed = Vec::new();
@@ -137,17 +129,30 @@ pub(super) fn check_pi<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope
         Some(level) => level,
         None => LevelId(host.op(Op::CheckSort(term, &scope, false))?.0.0),
     };
+    let mut ready = Vec::with_capacity(missed.len());
     for (idx, &domain) in domains.iter().enumerate().rev() {
         let (_, levels) = host.parts();
         level = levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
         if missed.last().is_some_and(|&(at, _)| at == idx)
             && let Some((_, key)) = missed.pop()
         {
-            let (ty, _) = host.op(Op::Sort(level))?;
-            let _ = host.op(Op::Recall(&key, Val::NONE, ty))?;
+            ready.push((level, key));
         }
     }
-    Ok(level)
+    Ok((level, ready))
+}
+
+pub(super) fn store_pi<'a>(host: &mut impl Host<'a>, ready: Vec<(LevelId, Key)>) -> Res<()> {
+    for (level, key) in ready {
+        match host.op(Op::Sort(level)) {
+            Ok((ty, _)) => {
+                let _ = host.op(Op::Recall(&key, Val::NONE, ty))?;
+            }
+            Err(code) if code == Code::from(Fail::Nodes) => break,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn check_let<'a>(
@@ -164,13 +169,12 @@ pub(super) fn check_let<'a>(
         if !first {
             let mut key = Key::EMPTY;
             match probe(host, term, &scope, &mut key)? {
-                Inner::Hit(found_ty, mut found_val) => {
-                    if want && found_val == Val::NONE {
-                        found_val = host.op(Op::Eval(term, &scope))?.0;
-                        let _ = host.op(Op::Recall(&key, found_val, Val::NONE))?;
+                Inner::Hit(found_ty, found_val) => {
+                    if !want || found_val != Val::NONE {
+                        reused = Some((found_ty, found_val));
+                        break;
                     }
-                    reused = Some((found_ty, found_val));
-                    break;
+                    missed.push(key);
                 }
                 Inner::Miss => missed.push(key),
                 Inner::Skip => {}

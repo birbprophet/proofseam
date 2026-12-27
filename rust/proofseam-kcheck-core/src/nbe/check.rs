@@ -46,7 +46,12 @@ impl Core<'_> {
                 hit(Event::CheckKnown);
                 let (ty, mut value) = (known.ty, known.value);
                 if want && value == Val::NONE {
-                    value = self.eval(term, scope)?;
+                    let (depth, vars, args) = (self.depth, self.heap.vars_len(), self.args.len());
+                    let res = self.eval(term, scope);
+                    (self.depth) = depth;
+                    self.heap.truncate_vars(vars);
+                    self.args.truncate(args);
+                    value = res?;
                     self.caches.recall(&key, value, Val::NONE);
                 }
                 return Ok(Typed { ty, value });
@@ -77,9 +82,10 @@ impl Core<'_> {
                 Ok(Typed { ty, value })
             }
             Node::Pi(..) => {
-                let level = inner_memo::check_pi(self, term, scope)?;
+                let (level, ready) = inner_memo::check_pi(self, term, scope)?;
                 let ty = self.sort(level)?;
                 let value = self.heap.close(Shape::Pi, term, scope)?;
+                inner_memo::store_pi(self, ready)?;
                 Ok(Typed { ty, value })
             }
             Node::Let(..) => inner_memo::check_let(self, term, scope, want)
@@ -443,7 +449,6 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
             Op::Check(t, s, w) => self.check(t, s, w).map(|f| (f.ty, f.value)),
             Op::CheckSort(t, s, w) => self.check_sort(t, s, w).map(|(l, v)| (Val(l.0), v)),
             Op::CheckVal(v, s, e) => self.check_goal(v, s, e, true).map(|v| (v, Val::NONE)),
-            Op::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
             Op::CacheOn => Ok((Val(u32::from(self.caches.enabled(0))), Val::NONE)),
             Op::Recalled(k) => {
                 let f = self.caches.recalled(k);
