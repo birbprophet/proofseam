@@ -156,12 +156,69 @@ jobs:
               exit 1
               ;;
           esac
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "Skipping ${TAG} (already published)"
+          err_file="$(mktemp)"
+          notes_file="$(mktemp)"
+          verify_dir=""
+          cleanup() {
+            rm -f "$err_file" "$notes_file"
+            if [ -n "$verify_dir" ]; then
+              rm -rf "$verify_dir"
+            fi
+          }
+          trap cleanup EXIT
+          view_rc=0
+          release_meta="$(gh release view "$TAG" --repo "$REPO" --json isDraft,assets 2>"$err_file")" || view_rc=$?
+          if [ "$view_rc" -eq 0 ]; then
+            is_draft="$(printf '%s\n' "$release_meta" | jq -r '.isDraft')"
+            if [ "$is_draft" != "false" ]; then
+              echo "::error::Existing release ${TAG} is draft or invalid (isDraft=${is_draft})" >&2
+              exit 1
+            fi
+            expected_assets="$(printf '%s\n' \
+              SHA256SUMS.txt \
+              proofseam-kcheck-x86_64-unknown-linux-gnu.tar.gz \
+              proofseam-kcheck-x86_64-unknown-linux-musl.tar.gz)"
+            actual_assets="$(printf '%s\n' "$release_meta" | jq -r '.assets[].name' | LC_ALL=C sort)"
+            if [ "$actual_assets" != "$expected_assets" ]; then
+              echo "::error::Existing release ${TAG} asset set mismatch" >&2
+              printf 'expected:\n%s\nactual:\n%s\n' "$expected_assets" "$actual_assets" >&2
+              exit 1
+            fi
+            verify_dir="$(mktemp -d)"
+            gh release download "$TAG" \
+              --repo "$REPO" \
+              --dir "$verify_dir" \
+              --pattern 'proofseam-kcheck-x86_64-unknown-linux-musl.tar.gz' \
+              --pattern 'proofseam-kcheck-x86_64-unknown-linux-gnu.tar.gz' \
+              --pattern 'SHA256SUMS.txt'
+            expected_sums_files="$(printf '%s\n' \
+              proofseam-kcheck-x86_64-unknown-linux-gnu.tar.gz \
+              proofseam-kcheck-x86_64-unknown-linux-musl.tar.gz)"
+            actual_sums_files="$(awk 'NF == 2 { print $2 }' "$verify_dir/SHA256SUMS.txt" | LC_ALL=C sort)"
+            sums_lines="$(wc -l < "$verify_dir/SHA256SUMS.txt" | tr -d '[:space:]')"
+            if [ "$sums_lines" -ne 2 ] || [ "$actual_sums_files" != "$expected_sums_files" ]; then
+              echo "::error::Existing release ${TAG} SHA256SUMS.txt does not list exactly the expected archives" >&2
+              exit 1
+            fi
+            if ! (cd "$verify_dir" && sha256sum -c SHA256SUMS.txt); then
+              echo "::error::Existing release ${TAG} failed SHA256 verification" >&2
+              exit 1
+            fi
+            if ! diff -u dist/SHA256SUMS.txt "$verify_dir/SHA256SUMS.txt"; then
+              echo "::error::Existing release ${TAG} SHA256SUMS.txt differs from built artifacts" >&2
+              exit 1
+            fi
+            echo "Skipping ${TAG} (already published and verified)"
             exit 0
           fi
-          notes_file="$(mktemp)"
-          trap 'rm -f "$notes_file"' EXIT
+          err_text="$(cat "$err_file")"
+          case "$err_text" in
+            *"release not found"*) ;;
+            *)
+              echo "::error::Failed to inspect release ${TAG}: ${err_text}" >&2
+              exit 1
+              ;;
+          esac
           cat > "$notes_file" <<EOF
           Prebuilt \`proofseam-kcheck\` binaries for tag \`${TAG}\` (commit \`${RELEASE_SHA}\`).
 
