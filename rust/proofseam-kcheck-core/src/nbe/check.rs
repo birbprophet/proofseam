@@ -233,7 +233,7 @@ impl Core<'_> {
             None
         };
         if memo.is_none_or(|key| self.caches.fits.get(key).is_none()) {
-            self.nested(|core, _| core.check_against(term, scope, expected))?;
+            self.nested(|core, _| inner_memo::check_against(core, term, scope, expected))?;
             if let Some(key) = memo {
                 self.caches.fits.set(key, 1);
             }
@@ -243,61 +243,6 @@ impl Core<'_> {
         } else {
             Ok(Val::NONE)
         }
-    }
-
-    fn check_against(&mut self, term: TermId, scope: &Scope, expected: Val) -> Res<()> {
-        let (mut term, mut scope, mut expected) = (term, *scope, expected);
-        while let Node::Lam(..) = self.node(term) {
-            expected = self.as_pi(expected)?.ok_or(Fail::Mismatch(expected.0))?;
-            let Cell::Pi { term: goal, .. } = self.heap.cell(expected) else {
-                let Node::Lam(ty, body) = self.node(term) else {
-                    return Err(Fail::Invalid.into());
-                };
-                self.tick()?;
-                let (_, own) = self.check_sort(ty, &scope, true)?;
-                let domain = self.domain(expected)?;
-                if !self.conv(own, domain)? {
-                    return Err(Fail::Mismatch(own.0).into());
-                }
-                let level = self.heap.reach(term, &scope)?.max(self.heap.level(own));
-                let local = self.heap.local(level.max(self.heap.level(expected)), own)?;
-                expected = self.codomain(expected, local)?;
-                scope = self.heap.deepen(&scope, local)?;
-                term = body;
-                continue;
-            };
-            let mut goal = goal;
-            let mut frame = self.heap.opened(expected)?;
-            while let Node::Lam(ty, body) = self.node(term)
-                && let Node::Pi(domain, codomain) = self.node(goal)
-            {
-                self.tick()?;
-                let used = self.heap.terms.get(body).uses_bound()
-                    || self.heap.terms.get(codomain).uses_bound();
-                let (_, own) = self.check_sort(ty, &scope, true)?;
-                self.expect(own, domain, &frame)?;
-                let local = if used {
-                    let level = self
-                        .heap
-                        .reach(term, &scope)?
-                        .max(self.heap.reach(goal, &frame)?)
-                        .max(self.heap.level(own));
-                    self.heap.local(level, own)?
-                } else {
-                    Val::NONE
-                };
-                scope = self.heap.deepen_pair(&scope, &mut frame, local)?;
-                term = body;
-                goal = codomain;
-            }
-            if !matches!(self.node(term), Node::Lam(..) | Node::Let(..)) {
-                let found = self.check(term, &scope, false)?;
-                return self.expect(found.ty, goal, &frame);
-            }
-            expected = self.eval(goal, &frame)?;
-        }
-        self.check_goal(term, &scope, expected, false)?;
-        Ok(())
     }
 }
 
@@ -371,6 +316,8 @@ impl<'a> TelHost<'a> for Core<'a> {
 }
 
 #[cfg(test)]
+mod check_against_dag_test;
+#[cfg(test)]
 mod check_dag_test;
 
 impl<'a> inner_memo::Host<'a> for Core<'a> {
@@ -389,16 +336,47 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
                 .as_sort(ty)?
                 .map(|l| (Val(l.0), Val::NONE))
                 .ok_or_else(|| Fail::NotSort(ty.0).into()),
+            Op::AsPi(ty) => self
+                .as_pi(ty)?
+                .map(|v| (v, Val::NONE))
+                .ok_or_else(|| Fail::Mismatch(ty.0).into()),
+            Op::Domain(ty) => self.domain(ty).map(|v| (v, Val::NONE)),
+            Op::Codomain(ty, arg) => self.codomain(ty, arg).map(|v| (v, Val::NONE)),
+            Op::Conv(a, b) => self.conv(a, b).map(|r| (Val(u32::from(r)), Val::NONE)),
+            Op::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
+            Op::Expect(a, w, s) => self.expect(a, w, s).map(|()| (Val::NONE, Val::NONE)),
             Op::Check(t, s, w) => self.check(t, s, w).map(|f| (f.ty, f.value)),
             Op::CheckSort(t, s, w) => self.check_sort(t, s, w).map(|(l, v)| (Val(l.0), v)),
-            Op::CheckVal(v, s, e) => self.check_goal(v, s, e, true).map(|v| (v, Val::NONE)),
-            Op::CacheOn => Ok((Val(u32::from(self.caches.enabled(0))), Val::NONE)),
+            Op::CheckVal(v, s, e, w) => self.check_goal(v, s, e, w).map(|v| (v, Val::NONE)),
+            Op::CacheOn => {
+                let on = Val(u32::from(self.caches.enabled(0)));
+                let room = Val(u32::from(
+                    self.caches.fits.size() < inner_memo::FITS_INNER_LIMIT,
+                ));
+                Ok((on, room))
+            }
             Op::Recalled(k) => {
                 let f = self.caches.recalled(k);
                 Ok((f.ty, f.value))
             }
             Op::Recall(k, v, ty) => {
                 self.caches.recall(k, v, ty);
+                Ok((Val::NONE, Val::NONE))
+            }
+            Op::FitGet(key) => {
+                let val = self
+                    .caches
+                    .fits
+                    .get(key)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(0);
+                Ok((Val(val), Val::NONE))
+            }
+            Op::FitSet(key, val) => {
+                if self.caches.enabled(0) && self.caches.fits.size() < inner_memo::FITS_INNER_LIMIT
+                {
+                    self.caches.fits.set(key, u64::from(val));
+                }
                 Ok((Val::NONE, Val::NONE))
             }
         }

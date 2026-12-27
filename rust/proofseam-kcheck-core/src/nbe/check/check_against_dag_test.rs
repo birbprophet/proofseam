@@ -1,0 +1,699 @@
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::super::library::Library;
+use super::super::model::script::{LIMITS, Made, Random};
+use super::super::state::{Core, Switches};
+use super::super::tables::Tables;
+use super::super::term::TermId;
+use super::super::value::{Scope, Val};
+use super::inner_memo::FITS_INNER_LIMIT;
+use crate::expr::{ExportId, ExportNode};
+use crate::level::Level;
+use crate::limits::Limits;
+
+const TOP: Scope = Scope::empty();
+const BIG_LIMITS: Limits = Limits {
+    max_steps: 20_000_000,
+    max_depth: 16_384,
+    max_nodes: 1 << 22,
+};
+
+fn push_node(tables: &mut Tables, node: ExportNode) -> Made<ExportId> {
+    tables.push_export(node).ok_or_else(|| String::from("push"))
+}
+
+fn term_of(tables: &Tables, id: ExportId) -> Made<TermId> {
+    tables
+        .resolve_export(id)
+        .map(|expr| TermId(expr.0))
+        .ok_or_else(|| String::from("resolve"))
+}
+
+fn base_tables(limits: Limits) -> Made<(Tables, ExportId, ExportId, ExportId)> {
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+    let two = tables.push_level(Level::Succ(one)).ok_or("two")?;
+    let prop = push_node(&mut tables, ExportNode::Sort(zero))?;
+    let ty0 = push_node(&mut tables, ExportNode::Sort(one))?;
+    let ty1 = push_node(&mut tables, ExportNode::Sort(two))?;
+    Ok((tables, prop, ty0, ty1))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Snapshot {
+    vars: usize,
+    args: usize,
+    trail: usize,
+    depth: u32,
+    var_types: usize,
+}
+
+fn snap(core: &Core<'_>) -> Snapshot {
+    Snapshot {
+        vars: core.heap.vars_len(),
+        args: core.args.len(),
+        trail: core.trail.len(),
+        depth: core.depth,
+        var_types: core.var_types.len(),
+    }
+}
+
+fn assert_clean(core: &Core<'_>, before: Snapshot, label: &str) {
+    let after = snap(core);
+    assert_eq!(after.vars, before.vars, "vars leak: {label}");
+    assert_eq!(after.args, before.args, "args leak: {label}");
+    assert_eq!(after.trail, before.trail, "trail leak: {label}");
+    assert_eq!(after.depth, before.depth, "depth leak: {label}");
+    assert_eq!(after.var_types, before.var_types, "var_types leak: {label}");
+}
+
+fn build_closed_shared_lam_pi(
+    tables: &mut Tables,
+    prop: ExportId,
+    ty0: ExportId,
+    n: usize,
+    m: usize,
+    bad_domain_at: Option<usize>,
+    bad_body: bool,
+) -> Made<ExportId> {
+    let lam_leaf = if bad_body { ty0 } else { prop };
+    let pi_leaf = ty0;
+    let mut lam = push_node(tables, ExportNode::Lam(prop, lam_leaf))?;
+    let mut pi = push_node(tables, ExportNode::Forall(prop, pi_leaf))?;
+    for step in 1..n {
+        let lam_dom = if bad_domain_at == Some(step) {
+            ty0
+        } else {
+            prop
+        };
+        lam = push_node(tables, ExportNode::Lam(lam_dom, lam))?;
+        pi = push_node(tables, ExportNode::Forall(prop, pi))?;
+    }
+    let mut root = prop;
+    for j in 0..m {
+        let dom = if j & 1 == 0 { prop } else { ty0 };
+        let w_lam = push_node(tables, ExportNode::Lam(dom, lam))?;
+        let w_pi = push_node(tables, ExportNode::Forall(dom, pi))?;
+        root = push_node(tables, ExportNode::Let(w_pi, w_lam, root))?;
+    }
+    Ok(root)
+}
+
+fn build_open_shared_lam_pi(
+    tables: &mut Tables,
+    prop: ExportId,
+    ty0: ExportId,
+    n: usize,
+    m: usize,
+    outer_dom: ExportId,
+    expected_tail: ExportId,
+) -> Made<(ExportId, ExportId)> {
+    let top_depth = u32::try_from(n.saturating_add(1)).unwrap_or(u32::MAX);
+    let mut lam = push_node(tables, ExportNode::BVar(top_depth))?;
+    let mut pi = expected_tail;
+    for _ in 0..n {
+        lam = push_node(tables, ExportNode::Lam(prop, lam))?;
+        pi = push_node(tables, ExportNode::Forall(prop, pi))?;
+    }
+    let pair_inner = push_node(tables, ExportNode::Lam(ty0, prop))?;
+    let pair_fn = push_node(tables, ExportNode::Lam(ty0, pair_inner))?;
+    let mut leaves = Vec::with_capacity(m);
+    for j in 0..m {
+        let dom = if j & 1 == 0 { prop } else { ty0 };
+        let w_lam = push_node(tables, ExportNode::Lam(dom, lam))?;
+        let w_pi = push_node(tables, ExportNode::Forall(dom, pi))?;
+        let check_leaf = push_node(tables, ExportNode::Let(w_pi, w_lam, prop))?;
+        leaves.push(check_leaf);
+    }
+    let mut body = leaves.pop().unwrap_or(prop);
+    while let Some(leaf) = leaves.pop() {
+        let partial = push_node(tables, ExportNode::App(pair_fn, leaf))?;
+        body = push_node(tables, ExportNode::App(partial, body))?;
+    }
+    let root_lam = push_node(tables, ExportNode::Lam(outer_dom, body))?;
+    let root_pi = push_node(tables, ExportNode::Forall(outer_dom, ty0))?;
+    Ok((root_lam, root_pi))
+}
+
+fn build_let_wrapped_pi_dag(
+    tables: &mut Tables,
+    prop: ExportId,
+    ty0: ExportId,
+    n: usize,
+    m: usize,
+) -> Made<ExportId> {
+    let mut lam = push_node(tables, ExportNode::Lam(prop, prop))?;
+    let mut pi = push_node(tables, ExportNode::Forall(prop, ty0))?;
+    for step in 1..n {
+        lam = push_node(tables, ExportNode::Lam(prop, lam))?;
+        pi = push_node(tables, ExportNode::Forall(prop, pi))?;
+        if step.trailing_zeros() >= 4 {
+            pi = push_node(tables, ExportNode::Let(ty0, prop, pi))?;
+        }
+    }
+    let mut root = prop;
+    for j in 0..m {
+        let dom = if j & 1 == 0 { prop } else { ty0 };
+        let w_lam = push_node(tables, ExportNode::Lam(dom, lam))?;
+        let w_pi = push_node(tables, ExportNode::Forall(dom, pi))?;
+        root = push_node(tables, ExportNode::Let(w_pi, w_lam, root))?;
+    }
+    Ok(root)
+}
+
+fn run_check_goal(
+    tables: &Tables,
+    library: &Library,
+    limits: Limits,
+    switches: Switches,
+    lam: TermId,
+    pi: TermId,
+    label: &str,
+) -> Made<(super::super::fail::Res<Val>, u64, usize)> {
+    let mut core = Core::new(tables, library, limits, switches, true, None);
+    let before = snap(&core);
+    let expected = core
+        .eval(pi, &TOP)
+        .map_err(|e| format!("{label} eval pi: {e:?}"))?;
+    let res = core.check_goal(lam, &TOP, expected, false);
+    assert_clean(&core, before, label);
+    Ok((res, core.steps, core.heap.size()))
+}
+
+fn run_check(
+    tables: &Tables,
+    library: &Library,
+    limits: Limits,
+    switches: Switches,
+    term: TermId,
+    want: bool,
+    label: &str,
+) -> (super::super::fail::Res<Val>, u64, usize) {
+    let mut core = Core::new(tables, library, limits, switches, true, None);
+    let before = snap(&core);
+    let res = core.check(term, &TOP, want).map(|t| t.ty);
+    assert_clean(&core, before, label);
+    (res, core.steps, core.heap.size())
+}
+
+fn assert_linear_steps(steps: &[u64], num: u64, den: u64, label: &str) -> Made<()> {
+    let (s0, s1, s2) = (
+        *steps.first().ok_or("s0")?,
+        *steps.get(1).ok_or("s1")?,
+        *steps.get(2).ok_or("s2")?,
+    );
+    assert!(
+        s1.saturating_mul(den) <= s0.saturating_mul(num)
+            && s2.saturating_mul(den) <= s1.saturating_mul(num),
+        "{label}: expected linear scaling, got steps={steps:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_closed_lam_pi_dag_matches_none_and_scales_linearly() -> Made<()> {
+    let library = Library::new(Vec::new());
+    let (mut t_small, prop, ty0, _) = base_tables(BIG_LIMITS)?;
+    let root_small = build_closed_shared_lam_pi(&mut t_small, prop, ty0, 64, 64, None, false)?;
+    let term_small = term_of(&t_small, root_small)?;
+    let (res_all, steps_all, _) = run_check(
+        &t_small,
+        &library,
+        BIG_LIMITS,
+        Switches::ALL,
+        term_small,
+        false,
+        "closed_small_all",
+    );
+    let (res_none, steps_none, _) = run_check(
+        &t_small,
+        &library,
+        BIG_LIMITS,
+        Switches::NONE,
+        term_small,
+        false,
+        "closed_small_none",
+    );
+    assert!(res_all.is_ok(), "ALL failed: {res_all:?}");
+    assert!(res_none.is_ok(), "NONE failed: {res_none:?}");
+    assert!(
+        steps_all.saturating_mul(5) < steps_none,
+        "expected speedup on closed 64x64: all={steps_all} none={steps_none}"
+    );
+
+    let mut steps = Vec::new();
+    for &n in &[500_usize, 1_000, 2_000] {
+        let (mut tables, prop, ty0, _) = base_tables(BIG_LIMITS)?;
+        let root = build_closed_shared_lam_pi(&mut tables, prop, ty0, n, n, None, false)?;
+        let term = term_of(&tables, root)?;
+        let label = format!("closed_{n}");
+        let (res, used, nodes) = run_check(
+            &tables,
+            &library,
+            BIG_LIMITS,
+            Switches::ALL,
+            term,
+            false,
+            &label,
+        );
+        assert!(res.is_ok(), "{label}: {res:?}");
+        assert!(
+            nodes < n.saturating_mul(6),
+            "{label}: unexpected heap growth nodes={nodes}"
+        );
+        steps.push(used);
+    }
+    assert_linear_steps(&steps, 235, 100, "closed_lam_pi")
+}
+
+#[test]
+fn shared_open_lam_pi_dag_matches_none_and_scales_linearly() -> Made<()> {
+    let library = Library::new(Vec::new());
+    let (mut t_small, prop, ty0, _) = base_tables(BIG_LIMITS)?;
+    let (lam_s, pi_s) = build_open_shared_lam_pi(&mut t_small, prop, ty0, 48, 48, ty0, ty0)?;
+    let lam_id = term_of(&t_small, lam_s)?;
+    let pi_id = term_of(&t_small, pi_s)?;
+    let (res_all, steps_all, _) = run_check_goal(
+        &t_small,
+        &library,
+        BIG_LIMITS,
+        Switches::ALL,
+        lam_id,
+        pi_id,
+        "open_small_all",
+    )?;
+    let (res_none, steps_none, _) = run_check_goal(
+        &t_small,
+        &library,
+        BIG_LIMITS,
+        Switches::NONE,
+        lam_id,
+        pi_id,
+        "open_small_none",
+    )?;
+    assert!(res_all.is_ok(), "open ALL failed: {res_all:?}");
+    assert!(res_none.is_ok(), "open NONE failed: {res_none:?}");
+    assert!(
+        steps_all.saturating_mul(4) < steps_none,
+        "expected speedup on open 48x48: all={steps_all} none={steps_none}"
+    );
+
+    let mut steps = Vec::new();
+    for &n in &[250_usize, 500, 1_000] {
+        let (mut tables, prop, ty0, _) = base_tables(BIG_LIMITS)?;
+        let (lam_e, pi_e) = build_open_shared_lam_pi(&mut tables, prop, ty0, n, n, ty0, ty0)?;
+        let lam_id = term_of(&tables, lam_e)?;
+        let pi_id = term_of(&tables, pi_e)?;
+        let label = format!("open_{n}");
+        let (res, used, nodes) = run_check_goal(
+            &tables,
+            &library,
+            BIG_LIMITS,
+            Switches::ALL,
+            lam_id,
+            pi_id,
+            &label,
+        )?;
+        assert!(res.is_ok(), "{label}: {res:?}");
+        assert!(
+            nodes < n.saturating_mul(16),
+            "{label}: unexpected heap growth nodes={nodes}"
+        );
+        steps.push(used);
+    }
+    assert_linear_steps(&steps, 250, 100, "open_lam_pi")
+}
+
+#[test]
+fn shared_let_wrapped_pi_dag_matches_none_and_scales_linearly() -> Made<()> {
+    let library = Library::new(Vec::new());
+    let (mut t_small, prop, ty0, _) = base_tables(BIG_LIMITS)?;
+    let root_s = build_let_wrapped_pi_dag(&mut t_small, prop, ty0, 64, 64)?;
+    let term_s = term_of(&t_small, root_s)?;
+    let (res_all, steps_all, _) = run_check(
+        &t_small,
+        &library,
+        BIG_LIMITS,
+        Switches::ALL,
+        term_s,
+        false,
+        "let_pi_small_all",
+    );
+    let (res_none, steps_none, _) = run_check(
+        &t_small,
+        &library,
+        BIG_LIMITS,
+        Switches::NONE,
+        term_s,
+        false,
+        "let_pi_small_none",
+    );
+    assert!(res_all.is_ok(), "let_pi ALL failed: {res_all:?}");
+    assert!(res_none.is_ok(), "let_pi NONE failed: {res_none:?}");
+    assert!(
+        steps_all.saturating_mul(4) < steps_none,
+        "expected speedup on let-wrapped Pi 64x64: all={steps_all} none={steps_none}"
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_inner_lam_negative_controls_fresh_checker() -> Made<()> {
+    let library = Library::new(Vec::new());
+
+    let (mut t_ok, prop, ty0, _) = base_tables(BIG_LIMITS)?;
+    let root_ok = build_closed_shared_lam_pi(&mut t_ok, prop, ty0, 32, 8, None, false)?;
+    let (mut t_dom, prop_d, ty0_d, _) = base_tables(BIG_LIMITS)?;
+    let root_dom = build_closed_shared_lam_pi(&mut t_dom, prop_d, ty0_d, 32, 8, Some(3), false)?;
+    let (mut t_body, prop_b, ty0_b, _) = base_tables(BIG_LIMITS)?;
+    let root_body = build_closed_shared_lam_pi(&mut t_body, prop_b, ty0_b, 32, 8, None, true)?;
+
+    assert!(
+        run_check(
+            &t_ok,
+            &library,
+            BIG_LIMITS,
+            Switches::ALL,
+            term_of(&t_ok, root_ok)?,
+            false,
+            "paired_valid"
+        )
+        .0
+        .is_ok()
+    );
+    let (bad_dom, _, _) = run_check(
+        &t_dom,
+        &library,
+        BIG_LIMITS,
+        Switches::ALL,
+        term_of(&t_dom, root_dom)?,
+        false,
+        "neg_domain_fresh",
+    );
+    assert!(bad_dom.is_err(), "expected domain mismatch rejection");
+    let (bad_body, _, _) = run_check(
+        &t_body,
+        &library,
+        BIG_LIMITS,
+        Switches::ALL,
+        term_of(&t_body, root_body)?,
+        false,
+        "neg_body_fresh",
+    );
+    assert!(bad_body.is_err(), "expected body mismatch rejection");
+
+    let (mut t_shadow, prop_s, ty0_s, ty1_s) = base_tables(BIG_LIMITS)?;
+    let n_shadow = 16_usize;
+    let top_depth = u32::try_from(n_shadow.saturating_add(1)).unwrap_or(u32::MAX);
+    let mut shared_lam = push_node(&mut t_shadow, ExportNode::BVar(top_depth))?;
+    let mut shared_pi = ty0_s;
+    for _ in 0..n_shadow {
+        shared_lam = push_node(&mut t_shadow, ExportNode::Lam(prop_s, shared_lam))?;
+        shared_pi = push_node(&mut t_shadow, ExportNode::Forall(prop_s, shared_pi))?;
+    }
+    let pair_inner = push_node(&mut t_shadow, ExportNode::Lam(ty0_s, prop_s))?;
+    let pair_fn = push_node(&mut t_shadow, ExportNode::Lam(ty0_s, pair_inner))?;
+    let wrap_shadow = |tables: &mut Tables, outer_dom: ExportId| -> Made<(ExportId, ExportId)> {
+        let mut leaves = Vec::with_capacity(4);
+        for j in 0..4_usize {
+            let dom = if j & 1 == 0 { prop_s } else { ty0_s };
+            let w_lam = push_node(tables, ExportNode::Lam(dom, shared_lam))?;
+            let w_pi = push_node(tables, ExportNode::Forall(dom, shared_pi))?;
+            leaves.push(push_node(tables, ExportNode::Let(w_pi, w_lam, prop_s))?);
+        }
+        let mut body = leaves.pop().unwrap_or(prop_s);
+        while let Some(leaf) = leaves.pop() {
+            let partial = push_node(tables, ExportNode::App(pair_fn, leaf))?;
+            body = push_node(tables, ExportNode::App(partial, body))?;
+        }
+        Ok((
+            push_node(tables, ExportNode::Lam(outer_dom, body))?,
+            push_node(tables, ExportNode::Forall(outer_dom, ty0_s))?,
+        ))
+    };
+    let (lam_ok, pi_ok) = wrap_shadow(&mut t_shadow, ty0_s)?;
+    let (lam_bad, pi_bad) = wrap_shadow(&mut t_shadow, ty1_s)?;
+    let (lam_ok_id, pi_ok_id) = (term_of(&t_shadow, lam_ok)?, term_of(&t_shadow, pi_ok)?);
+    let (lam_bad_id, pi_bad_id) = (term_of(&t_shadow, lam_bad)?, term_of(&t_shadow, pi_bad)?);
+
+    let mut warm = Core::new(&t_shadow, &library, BIG_LIMITS, Switches::ALL, true, None);
+    let before = snap(&warm);
+    let exp_ok = warm.eval(pi_ok_id, &TOP).map_err(|e| format!("{e:?}"))?;
+    assert!(warm.check_goal(lam_ok_id, &TOP, exp_ok, false).is_ok());
+    let exp_bad = warm.eval(pi_bad_id, &TOP).map_err(|e| format!("{e:?}"))?;
+    let shadow_res = warm.check_goal(lam_bad_id, &TOP, exp_bad, false);
+    assert_clean(&warm, before, "shadow_warm");
+    assert!(
+        shadow_res.is_err(),
+        "warm checker must reject shadowed open inner Lam under Type 1 context"
+    );
+    let (shadow_fresh, _, _) = run_check_goal(
+        &t_shadow,
+        &library,
+        BIG_LIMITS,
+        Switches::ALL,
+        lam_bad_id,
+        pi_bad_id,
+        "shadow_fresh",
+    )?;
+    assert!(
+        shadow_fresh.is_err(),
+        "fresh checker must reject shadowed open inner Lam"
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_inner_lam_fits_isolation_and_capacity_guard() -> Made<()> {
+    let library = Library::new(Vec::new());
+    let (mut t_ok, prop, ty0, _) = base_tables(BIG_LIMITS)?;
+    let root_ok = build_closed_shared_lam_pi(&mut t_ok, prop, ty0, 32, 8, None, false)?;
+    let (mut t_body, prop_b, ty0_b, _) = base_tables(BIG_LIMITS)?;
+    let root_body = build_closed_shared_lam_pi(&mut t_body, prop_b, ty0_b, 32, 8, None, true)?;
+
+    let mut fail_core = Core::new(&t_body, &library, BIG_LIMITS, Switches::ALL, true, None);
+    let held_before = fail_core.caches.fits.held();
+    assert!(
+        fail_core
+            .check(term_of(&t_body, root_body)?, &TOP, false)
+            .is_err()
+    );
+    assert_eq!(
+        fail_core.caches.fits.held(),
+        held_before,
+        "failing check must not commit any fits entries"
+    );
+
+    let mut none_core = Core::new(&t_ok, &library, BIG_LIMITS, Switches::NONE, true, None);
+    assert!(
+        none_core
+            .check(term_of(&t_ok, root_ok)?, &TOP, false)
+            .is_ok()
+    );
+    assert_eq!(
+        none_core.caches.fits.held(),
+        0,
+        "Switches::NONE must bypass fits completely"
+    );
+
+    let mut pending_core = Core::new(&t_ok, &library, BIG_LIMITS, Switches::ALL, true, None);
+    let held_outer = pending_core.caches.fits.held();
+    pending_core.caches.begin_pending();
+    assert!(
+        pending_core
+            .check(term_of(&t_ok, root_ok)?, &TOP, false)
+            .is_ok()
+    );
+    pending_core.caches.end_pending();
+    assert_eq!(
+        pending_core.caches.fits.held(),
+        held_outer,
+        "end_pending must discard speculative inner fits entries"
+    );
+
+    let mut cap_core = Core::new(&t_ok, &library, BIG_LIMITS, Switches::ALL, true, None);
+    let sentinel = 0x5a5a_0001_u64;
+    cap_core.caches.fits.set(sentinel, 1);
+    let mut seq = 0x1000_0001_u64;
+    while cap_core.caches.fits.size() < FITS_INNER_LIMIT {
+        cap_core.caches.fits.set(seq, 1);
+        seq = seq.wrapping_add(1);
+    }
+    assert!(
+        cap_core
+            .check(term_of(&t_ok, root_ok)?, &TOP, false)
+            .is_ok()
+    );
+    assert_eq!(
+        cap_core.caches.fits.get(sentinel),
+        Some(1),
+        "inner fits inserts must never trigger Memo::clear()"
+    );
+    Ok(())
+}
+
+#[test]
+fn poly_root_isolation_distinguishes_level_instantiations() -> Made<()> {
+    let mut tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
+    let u_name = tables.intern_name("u").ok_or("u")?;
+    let mut library = Library::new(Vec::new());
+    let params_id = library
+        .note_params(&[u_name])
+        .map_err(|e| format!("{e:?}"))?;
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+    let param = tables.push_level(Level::Param(u_name)).ok_or("param")?;
+    let sort_u = push_node(&mut tables, ExportNode::Sort(param))?;
+    let prop = push_node(&mut tables, ExportNode::Sort(zero))?;
+    let ty0 = push_node(&mut tables, ExportNode::Sort(one))?;
+    let inner_lam = push_node(&mut tables, ExportNode::Lam(sort_u, prop))?;
+    let outer_lam = push_node(&mut tables, ExportNode::Lam(prop, inner_lam))?;
+    let inner_pi = push_node(&mut tables, ExportNode::Forall(prop, ty0))?;
+    let outer_pi = push_node(&mut tables, ExportNode::Forall(prop, inner_pi))?;
+
+    let (lam_id, pi_id) = (term_of(&tables, outer_lam)?, term_of(&tables, outer_pi)?);
+    let mut core = Core::new(&tables, &library, BIG_LIMITS, Switches::ALL, true, None);
+    let ls_zero = core
+        .heap
+        .terms
+        .level_list(&[zero])
+        .map_err(|e| format!("{e:?}"))?;
+    let ls_one = core
+        .heap
+        .terms
+        .level_list(&[one])
+        .map_err(|e| format!("{e:?}"))?;
+    let r0 = core
+        .heap
+        .root(params_id, ls_zero)
+        .map_err(|e| format!("{e:?}"))?;
+    let r1 = core
+        .heap
+        .root(params_id, ls_one)
+        .map_err(|e| format!("{e:?}"))?;
+    assert_ne!(r0, r1);
+    let s0 = core.heap.scope(r0).map_err(|e| format!("{e:?}"))?;
+    let s1 = core.heap.scope(r1).map_err(|e| format!("{e:?}"))?;
+    let expected = core.eval(pi_id, &TOP).map_err(|e| format!("{e:?}"))?;
+    assert!(core.check_goal(lam_id, &s0, expected, false).is_ok());
+    let res_r1 = core.check_goal(lam_id, &s1, expected, false);
+    assert!(
+        res_r1.is_err(),
+        "unexpected acceptance for mismatched poly root"
+    );
+    Ok(())
+}
+
+fn min_limit(
+    tables: &Tables,
+    library: &Library,
+    term: TermId,
+    switches: Switches,
+    hi: u64,
+    set: impl Fn(Limits, u64) -> Limits,
+) -> Option<u64> {
+    let base = Limits {
+        max_steps: 100_000,
+        max_depth: 400,
+        max_nodes: 1 << 16,
+    };
+    let ok_at = |val: u64| {
+        let mut core = Core::new(tables, library, set(base, val), switches, true, None);
+        let before = snap(&core);
+        let ok = core.check(term, &TOP, false).is_ok();
+        assert_clean(&core, before, "min_limit");
+        ok
+    };
+    if !ok_at(hi) {
+        return None;
+    }
+    let (mut lo, mut high) = (1_u64, hi);
+    while lo < high {
+        let mid = lo.wrapping_add(high.wrapping_sub(lo).wrapping_shr(1));
+        if ok_at(mid) {
+            high = mid;
+        } else {
+            lo = mid.saturating_add(1);
+        }
+    }
+    Some(lo)
+}
+
+type LimitSetter = fn(Limits, u64) -> Limits;
+
+fn assert_budget_monotone(
+    tables: &Tables,
+    library: &Library,
+    term: TermId,
+    label: &str,
+) -> Made<()> {
+    let limits: [(&str, u64, LimitSetter); 3] = [
+        ("steps", 100_000_u64, |l, v| Limits { max_steps: v, ..l }),
+        ("depth", 400_u64, |l, v| Limits {
+            max_depth: u32::try_from(v).unwrap_or(u32::MAX),
+            ..l
+        }),
+        ("nodes", 1_u64 << 16, |l, v| Limits {
+            max_nodes: u32::try_from(v).unwrap_or(u32::MAX),
+            ..l
+        }),
+    ];
+    for (axis, hi, set) in limits {
+        let Some(base_min) = min_limit(tables, library, term, Switches::NONE, hi, set) else {
+            continue;
+        };
+        let head_min = min_limit(tables, library, term, Switches::ALL, hi, set)
+            .ok_or_else(|| format!("{label}: ALL failed where NONE succeeded on {axis}"))?;
+        assert!(
+            head_min <= base_min,
+            "{label}: {axis} regression head_min={head_min} > base_min={base_min}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn budget_monotone_check_against_closed_single_open_and_random_dags() -> Made<()> {
+    let library = Library::new(Vec::new());
+
+    let (mut t1, prop, ty0, _) = base_tables(LIMITS)?;
+    let r1 = build_closed_shared_lam_pi(&mut t1, prop, ty0, 24, 12, None, false)?;
+    assert_budget_monotone(&t1, &library, term_of(&t1, r1)?, "closed_24x12")?;
+
+    let (mut t2, prop, ty0, _) = base_tables(LIMITS)?;
+    let r2 = build_let_wrapped_pi_dag(&mut t2, prop, ty0, 24, 8)?;
+    assert_budget_monotone(&t2, &library, term_of(&t2, r2)?, "let_wrapped_24x8")?;
+
+    let (mut t3, prop, ty0, _) = base_tables(LIMITS)?;
+    let (lam3, pi3) = build_open_shared_lam_pi(&mut t3, prop, ty0, 24, 1, ty0, ty0)?;
+    let r3 = push_node(&mut t3, ExportNode::Let(pi3, lam3, prop))?;
+    assert_budget_monotone(&t3, &library, term_of(&t3, r3)?, "open_single_24x1")?;
+
+    for seed in 1_u64..=12 {
+        let mut rng = Random::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let (mut tables, prop, ty0, _) = base_tables(LIMITS)?;
+        let mut fn_nodes = vec![push_node(&mut tables, ExportNode::Lam(prop, prop))?];
+        let mut pis = vec![push_node(&mut tables, ExportNode::Forall(prop, ty0))?];
+        for _ in 0..14_usize {
+            let l_body = rng.pick(&fn_nodes)?;
+            let p_body = rng.pick(&pis)?;
+            let l = push_node(&mut tables, ExportNode::Lam(prop, l_body))?;
+            let p = push_node(&mut tables, ExportNode::Forall(prop, p_body))?;
+            fn_nodes.push(l);
+            pis.push(p);
+        }
+        let mut root = prop;
+        for _ in 0..6_usize {
+            let idx = rng.below(fn_nodes.len());
+            let (&l, &p) = (fn_nodes.get(idx).ok_or("l")?, pis.get(idx).ok_or("p")?);
+            root = push_node(&mut tables, ExportNode::Let(p, l, root))?;
+        }
+        let label = format!("rand_lam_pi_{seed}");
+        assert_budget_monotone(&tables, &library, term_of(&tables, root)?, &label)?;
+    }
+    Ok(())
+}
