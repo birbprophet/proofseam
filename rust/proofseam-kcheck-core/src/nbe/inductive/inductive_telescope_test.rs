@@ -1066,3 +1066,102 @@ fn syntactic_pi_tail_and_tight_steps_match_reference_without_vars_leak() -> Made
     }
     Ok(())
 }
+
+fn check_lambda_param_tails(core: &mut Core<'_>) -> Res<()> {
+    core.reset();
+    let (_, a_term) = mk_const(core, "A")?;
+    let (_, b_term) = mk_const(core, "B")?;
+    let (_, default_a) = mk_const(core, "defaultA")?;
+    let (_, n_term) = mk_const(core, "N")?;
+    let (pair_id, _) = mk_const(core, "Pair")?;
+    let sort1 = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
+    let sort1_term = core.make(Node::Sort(sort1))?;
+
+    let f_ty = core.make(Node::Pi(a_term, a_term))?;
+    let bv0 = core.make(Node::BVar(0))?;
+    let bv1 = core.make(Node::BVar(1))?;
+    let f_app = core.app(bv1, default_a)?;
+    let res_ty = core.apps(n_term, &[bv1, bv0, f_app])?;
+    let ctor_x = core.make(Node::Pi(sort1_term, res_ty))?;
+    let ctor_ty = core.make(Node::Pi(f_ty, ctor_x))?;
+
+    let lam_id = core.make(Node::Lam(a_term, bv0))?;
+    let params = [lam_id, b_term];
+    let before = core.heap.vars_len();
+
+    let (fast_vars, fast_ret) = case_telescope(core, ctor_ty, 0, &params, 0)?;
+    assert_eq!(core.heap.vars_len(), before);
+    let (ref_vars, ref_ret) = case_ref_ty(core, ctor_ty, &params, 0)?;
+    assert_eq!(
+        describe_telescope(core, &fast_vars, fast_ret)?,
+        describe_telescope(core, &ref_vars, ref_ret)?
+    );
+    let rendered = format_single(core, fast_ret);
+    assert!(
+        rendered.contains("((\\ "),
+        "expected unreduced lambda application in result index, got: {rendered}"
+    );
+
+    let (tel_vars, tel_ret) = telescope_term(core, ctor_ty, 0, &params, 0)?;
+    assert_eq!(core.heap.vars_len(), before);
+    assert_eq!(
+        describe_telescope(core, &tel_vars, tel_ret)?,
+        describe_telescope(core, &ref_vars, ref_ret)?
+    );
+
+    let let_arg = core.make(Node::Let(a_term, default_a, bv0))?;
+    let let_arg_res = core.apps(n_term, &[bv1, bv0, let_arg])?;
+    let let_x = core.make(Node::Pi(sort1_term, let_arg_res))?;
+    let let_ctor = core.make(Node::Pi(f_ty, let_x))?;
+
+    let (_, pair_mk) = mk_const(core, "Pair.mk")?;
+    let pair_val = core.apps(pair_mk, &[f_app, default_a])?;
+    let proj_arg = core.make(Node::Proj {
+        name: pair_id,
+        idx: 0,
+        value: pair_val,
+    })?;
+    let proj_res = core.apps(n_term, &[bv1, bv0, proj_arg])?;
+    let proj_x = core.make(Node::Pi(sort1_term, proj_res))?;
+    let proj_ctor = core.make(Node::Pi(f_ty, proj_x))?;
+
+    let app_nested_res = core.apps(n_term, &[bv1, bv0, f_app])?;
+    let app_x = core.make(Node::Pi(sort1_term, app_nested_res))?;
+    let app_ctor = core.make(Node::Pi(f_ty, app_x))?;
+
+    for ctor in [let_ctor, proj_ctor, app_ctor] {
+        let (got_vars, got_ret) = case_telescope(core, ctor, 0, &params, 0)?;
+        assert_eq!(core.heap.vars_len(), before);
+        let (exp_vars, exp_ret) = case_ref_ty(core, ctor, &params, 0)?;
+        assert_eq!(
+            describe_telescope(core, &got_vars, got_ret)?,
+            describe_telescope(core, &exp_vars, exp_ret)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn lambda_param_in_constructor_result_and_redex_tails_match_reference() -> Made<()> {
+    let script = Script::parse(
+        "(axiom A () Type)\n\
+         (axiom B () Type)\n\
+         (axiom defaultA () A)\n\
+         (axiom N () (! (F (-> A A)) (X Type) (a A) Type))\n\
+         (data Pair () 0 0 0 - Type\n\
+         ((Pair.mk 2 (! (x A) (y A) Pair)))\n\
+         ((Pair.rec (u) n 1 1 ((m (-> Pair (S u))) (h (! (x A) (y A) (m (Pair.mk x y)))))\n\
+         (! (t Pair) (m t))\n\
+         ((Pair.mk 2 (\\ (x A) (y A) (h x y)))))))\n",
+    )?;
+    let mut session = Session::open(&script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+    session.run(&script).map_err(|err| format!("{err:?}"))?;
+    let mut out = Ok(());
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            out = check_lambda_param_tails(core);
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    out.map_err(|code| format!("{code:?}"))
+}

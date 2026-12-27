@@ -650,33 +650,18 @@ fn check_param_val(core: &mut Core<'_>, domain: Val, param: TermId) -> Res<Val> 
 }
 
 enum StepState {
-    Quoted(TermId),
-    Done(Val),
-    Tail(Val, usize),
+    Done(TermId),
+    Tail(TermId, usize),
 }
 
-fn finish_syntactic(
-    core: &mut Core<'_>,
-    body: TermId,
-    bound: &[TermId],
-    root: u32,
-    scope: &Scope,
-) -> Res<StepState> {
-    if matches!(
-        core.node(body),
-        Node::Pi(..) | Node::Lam(..) | Node::Sort(_)
-    ) {
-        let info = core.heap.terms.get(body);
-        if (bound.is_empty() || core.heap.terms.range(body, info) == 0)
-            && (root == 0 || info.params() == 0)
-        {
-            return Ok(StepState::Quoted(body));
-        }
-        return Ok(StepState::Quoted(instantiate_in_frame(
-            core, body, bound, root,
-        )?));
+fn substitute_tail(core: &mut Core<'_>, body: TermId, bound: &[TermId], root: u32) -> Res<TermId> {
+    let info = core.heap.terms.get(body);
+    if (bound.is_empty() || core.heap.terms.range(body, info) == 0)
+        && (root == 0 || info.params() == 0)
+    {
+        return Ok(body);
     }
-    Ok(StepState::Done(core.eval(body, scope)?))
+    instantiate_in_frame(core, body, bound, root)
 }
 
 fn telescope_term(
@@ -689,51 +674,45 @@ fn telescope_term(
     let arity = index(arity);
     let mut vars = Vec::new();
     let mut bound = Vec::new();
-    let saved = core.heap.vars_len();
+    let mut body = ty;
+    let mut used = 0_usize;
     let step: Res<StepState> = (|| {
-        let mut frame = core.heap.root_frame(root)?;
-        let mut body = ty;
-        let mut used = 0_usize;
         while used < prefix.len() {
             let Node::Pi(_, inner) = core.node(body) else {
-                let tail = core.eval(body, frame.scope())?;
-                return Ok(StepState::Tail(tail, used));
+                return Ok(StepState::Tail(
+                    substitute_tail(core, body, &bound, root)?,
+                    used,
+                ));
             };
             core.tick()?;
             let &param = prefix.get(used).ok_or(Fail::Invalid)?;
             if !core.heap.terms.get(param).closed() {
                 return Err(Fail::Loose.into());
             }
-            let val = core.open_term(param)?;
-            core.heap.grow(&mut frame, val)?;
             bound.push(param);
             body = inner;
             used = used.saturating_add(1);
         }
         while vars.len() < arity {
             let Node::Pi(dom, inner) = core.node(body) else {
-                let tail = core.eval(body, frame.scope())?;
-                return Ok(StepState::Tail(tail, used));
+                return Ok(StepState::Tail(
+                    substitute_tail(core, body, &bound, root)?,
+                    used,
+                ));
             };
             core.tick()?;
             let domain = instantiate_in_frame(core, dom, &bound, root)?;
             let var = binder(core, domain)?;
-            let var_val = fvar_val(core, var)?;
-            core.heap.grow(&mut frame, var_val)?;
             bound.push(var);
             vars.push(var);
             body = inner;
         }
-        finish_syntactic(core, body, &bound, root, frame.scope())
+        Ok(StepState::Done(substitute_tail(core, body, &bound, root)?))
     })();
-    core.heap.truncate_vars(saved);
     let tail = match step? {
-        StepState::Quoted(quoted) => return Ok((vars, quoted)),
-        StepState::Done(tail) => {
-            let reduced = core.whnf(tail, Mode::Full)?;
-            return Ok((vars, core.quote(reduced)?));
-        }
+        StepState::Done(tail) => return Ok((vars, core.reduce(tail)?)),
         StepState::Tail(tail, used) => {
+            let tail = core.open_term(tail)?;
             skip_params_val(core, tail, prefix.get(used..).unwrap_or_default())?
         }
     };
@@ -843,8 +822,10 @@ fn case_telescope(
         let mut used = 0_usize;
         while used < params.len() {
             let Node::Pi(dom, inner) = core.node(body) else {
-                let tail = core.eval(body, frame.scope())?;
-                return Ok(StepState::Tail(tail, used));
+                return Ok(StepState::Tail(
+                    substitute_tail(core, body, &bound, root)?,
+                    used,
+                ));
             };
             core.tick()?;
             let &param = params.get(used).ok_or(Fail::Invalid)?;
@@ -857,8 +838,10 @@ fn case_telescope(
         }
         while vars.len() < arity {
             let Node::Pi(dom, inner) = core.node(body) else {
-                let tail = core.eval(body, frame.scope())?;
-                return Ok(StepState::Tail(tail, used));
+                return Ok(StepState::Tail(
+                    substitute_tail(core, body, &bound, root)?,
+                    used,
+                ));
             };
             core.tick()?;
             let domain = instantiate_in_frame(core, dom, &bound, root)?;
@@ -869,16 +852,13 @@ fn case_telescope(
             vars.push(var);
             body = inner;
         }
-        finish_syntactic(core, body, &bound, root, frame.scope())
+        Ok(StepState::Done(substitute_tail(core, body, &bound, root)?))
     })();
     core.heap.truncate_vars(saved);
     let tail = match step? {
-        StepState::Quoted(quoted) => return Ok((vars, quoted)),
-        StepState::Done(tail) => {
-            let reduced = core.whnf(tail, Mode::Full)?;
-            return Ok((vars, core.quote(reduced)?));
-        }
+        StepState::Done(tail) => return Ok((vars, core.reduce(tail)?)),
         StepState::Tail(tail, used) => {
+            let tail = core.open_term(tail)?;
             check_params_val(core, tail, params.get(used..).unwrap_or_default())?
         }
     };
@@ -931,28 +911,26 @@ fn call_telescope(
 ) -> Res<(Vec<TermId>, TermId)> {
     let mut binders = Vec::new();
     let mut bound = Vec::new();
-    let saved = core.heap.vars_len();
-    let step = (|| {
-        let mut frame = core.heap.root_frame(0)?;
-        let mut body = domain;
-        while let Node::Pi(dom, inner) = core.node(body) {
-            core.tick()?;
-            let dom_term = instantiate_in_frame(core, dom, &bound, 0)?;
-            require(
-                !mentions(core, dom_term, pending)?,
-                Reason::NonPositiveOccurrenceInDomainOrIndex,
-            )?;
-            let var = binder(core, dom_term)?;
-            let var_val = fvar_val(core, var)?;
-            core.heap.grow(&mut frame, var_val)?;
-            bound.push(var);
-            binders.push(var);
-            body = inner;
-        }
-        core.eval(body, frame.scope())
-    })();
-    core.heap.truncate_vars(saved);
-    call_telescope_val(core, step?, binders, pending)
+    let mut body = domain;
+    while let Node::Pi(dom, inner) = core.node(body) {
+        core.tick()?;
+        let dom_term = instantiate_in_frame(core, dom, &bound, 0)?;
+        require(
+            !mentions(core, dom_term, pending)?,
+            Reason::NonPositiveOccurrenceInDomainOrIndex,
+        )?;
+        let var = binder(core, dom_term)?;
+        bound.push(var);
+        binders.push(var);
+        body = inner;
+    }
+    let tail = substitute_tail(core, body, &bound, 0)?;
+    let tail = core.reduce(tail)?;
+    if !matches!(core.node(tail), Node::Pi(..)) {
+        return Ok((binders, tail));
+    }
+    let tail = core.open_term(tail)?;
+    call_telescope_val(core, tail, binders, pending)
 }
 
 fn call_telescope_val(
