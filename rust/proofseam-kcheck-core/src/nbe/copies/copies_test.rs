@@ -104,7 +104,7 @@ impl ReferenceCopies {
         self.far.clear();
         self.slots.clear();
         self.start = range.start;
-        let size = range.len().next_power_of_two();
+        let size = range.len().saturating_mul(2).next_power_of_two();
         self.slots.resize(size, 0);
         let own = terms.get(range).unwrap_or_default();
         self.near.reserve(own.len());

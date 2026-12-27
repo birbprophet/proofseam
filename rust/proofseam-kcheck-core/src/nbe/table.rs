@@ -136,7 +136,7 @@ impl OutlineTable {
     }
 
     pub fn reset(&mut self, len: usize) {
-        let size = len.next_power_of_two();
+        let size = len.saturating_mul(2).next_power_of_two();
         if self.slots.len() > SLOTS_MOST_KEPT && size <= SLOTS_MOST_KEPT {
             self.slots = Vec::new();
             self.stamp = 1;

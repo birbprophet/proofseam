@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::fmt::Write as _;
-use std::io::Write as _;
+use std::io::ErrorKind;
 use std::process::{Command, Output, Stdio};
 
 use proofseam_kcheck_core::check::KernelError;
@@ -30,13 +30,23 @@ fn run_cli(args: &[&str], stdin_data: &str) -> Result<Output, String> {
     let Some(mut stdin) = child.stdin.take() else {
         return Err(String::from("missing stdin pipe"));
     };
-    stdin
-        .write_all(stdin_data.as_bytes())
-        .map_err(|err| format!("write failed: {err}"))?;
+    input_result(&mut stdin, stdin_data.as_bytes())?;
     drop(stdin);
     child
         .wait_with_output()
         .map_err(|err| format!("wait failed: {err}"))
+}
+
+fn input_result(stdin: &mut impl std::io::Write, data: &[u8]) -> Result<(), String> {
+    match stdin.write_all(data) {
+        Ok(()) => match stdin.flush() {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == ErrorKind::BrokenPipe => Ok(()),
+            Err(err) => Err(format!("flush failed: {err}")),
+        },
+        Err(err) if err.kind() == ErrorKind::BrokenPipe => Ok(()),
+        Err(err) => Err(format!("write failed: {err}")),
+    }
 }
 
 fn stream_prelude(binders: usize) -> (String, usize, usize, Vec<usize>) {
@@ -442,6 +452,95 @@ fn check_core_open_dag(
         verdicts.push(r.map_err(|(_, err)| err));
     }
     Ok(verdicts)
+}
+
+#[test]
+fn unshared_branch_outline_matches_base_step_limit() -> Result<(), String> {
+    let mut out = String::new();
+    let _ = writeln!(out, "{META}");
+    let _ = writeln!(out, r#"{{"il":1,"succ":0}}"#);
+    for (id, name) in [(1, "A"), (2, "f"), (3, "g"), (4, "d")] {
+        let _ = writeln!(out, r#"{{"in":{id},"str":{{"pre":0,"str":"{name}"}}}}"#);
+    }
+    let _ = writeln!(out, r#"{{"ie":0,"sort":1}}"#);
+    let _ = writeln!(out, r#"{{"ie":1,"const":{{"name":1,"us":[]}}}}"#);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":2,"forallE":{{"name":0,"type":1,"body":1,"binderInfo":"default"}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"ie":3,"forallE":{{"name":0,"type":1,"body":2,"binderInfo":"default"}}}}"#
+    );
+    let _ = writeln!(out, r#"{{"ie":4,"const":{{"name":2,"us":[]}}}}"#);
+    let _ = writeln!(out, r#"{{"ie":5,"const":{{"name":3,"us":[]}}}}"#);
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":2,"levelParams":[],"type":2,"isUnsafe":false}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"axiom":{{"name":3,"levelParams":[],"type":3,"isUnsafe":false}}}}"#
+    );
+    let _ = writeln!(out, r#"{{"ie":6,"bvar":0}}"#);
+    let mut left = 6_usize;
+    let mut ne = 7_usize;
+    for _ in 0..3 {
+        let id = ne;
+        ne = ne.saturating_add(1);
+        let _ = writeln!(out, r#"{{"ie":{id},"app":{{"fn":4,"arg":{left}}}}}"#);
+        left = id;
+    }
+    let mut right = 6_usize;
+    for _ in 0..3 {
+        let id = ne;
+        ne = ne.saturating_add(1);
+        let _ = writeln!(out, r#"{{"ie":{id},"app":{{"fn":4,"arg":{right}}}}}"#);
+        right = id;
+    }
+    let (g_left, body, lam) = (ne, ne.saturating_add(1), ne.saturating_add(2));
+    let _ = writeln!(out, r#"{{"ie":{g_left},"app":{{"fn":5,"arg":{left}}}}}"#);
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{body},"app":{{"fn":{g_left},"arg":{right}}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"ie":{lam},"lam":{{"name":0,"type":1,"body":{body},"binderInfo":"default"}}}}"#
+    );
+    let _ = writeln!(
+        out,
+        r#"{{"def":{{"name":4,"levelParams":[],"type":2,"value":{lam},"hints":{{"regular":1}},"safety":"safe","all":[4]}}}}"#
+    );
+    for jobs in ["1", "8"] {
+        let res = run_cli(
+            &[
+                "--jobs",
+                jobs,
+                "--max-steps",
+                "15",
+                "--allow-axiom",
+                "A",
+                "--allow-axiom",
+                "f",
+                "--allow-axiom",
+                "g",
+                "-",
+            ],
+            &out,
+        )?;
+        assert_eq!(
+            res.status.code(),
+            Some(0),
+            "jobs={jobs} stderr={}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+    }
+    Ok(())
 }
 
 #[test]
