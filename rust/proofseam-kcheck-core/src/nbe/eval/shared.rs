@@ -277,7 +277,11 @@ fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: O
     let result = run(host, scope, op);
     let (_, recall, on, pending) = host.parts();
     if on && let Ok(value) = result {
+        let live = recall.soft_far.len;
         store_far(&mut recall.soft_far, (base, end), hash, value, pending);
+        if live != 0 && recall.soft_far.len <= live {
+            recall.evictions = recall.evictions.wrapping_add(1);
+        }
     }
     recall.soft_far.buf.truncate(base);
     result

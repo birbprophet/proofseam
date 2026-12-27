@@ -19,7 +19,7 @@ const WARM_PROBE: usize = 8;
 type Slot = [u32; 5];
 
 pub(super) trait Host<'a> {
-    fn parts(&mut self) -> (&mut Heap<'a>, &Fixed, (&Memo, &Memo), (bool, bool));
+    fn parts(&mut self) -> (&mut Heap<'a>, &Fixed, (&Memo, &Memo), (bool, bool, u64));
     fn tick(&mut self) -> Res<()>;
     fn eval(&mut self, term: TermId, scope: &Scope) -> Res<Val>;
     fn conv(&mut self, a: Val, b: Val) -> Res<bool>;
@@ -36,6 +36,7 @@ struct Ctx<'a> {
     rooted: &'a Memo,
     conv: &'a Memo,
     level: u32,
+    evictions: u64,
 }
 
 fn closed_val(ctx: &Ctx<'_>, term: TermId, info: &Term, root: u32) -> Option<Val> {
@@ -97,24 +98,33 @@ impl Heap<'_> {
         (value != Val::NONE && value == self.peek(frame, idx)).then_some(value.0)
     }
 
-    fn warmed(&self, term: TermId, info: &Term, scope: &Scope, frame: &Scope, level: u32) -> bool {
-        let (slots, words) = &self.warm_binders;
+    fn warmed(
+        &self,
+        term: TermId,
+        info: &Term,
+        scope: &Scope,
+        frame: &Scope,
+        level: u32,
+        evictions: u64,
+    ) -> Option<u32> {
+        let warm = &self.warm_binders;
+        let slots = &warm.slots;
         let root = scope.root();
         let mut held = window(slots.len(), home(term.0, root))
             .filter_map(|at| slots.get(at))
-            .filter(|&&[seen, owner, incoming, _, len]| {
-                len != 0 && seen == term.0 && owner == root && incoming == level
+            .filter(|&&[seen, owner, incoming, start, len]| {
+                len != 0
+                    && seen == term.0
+                    && owner == root
+                    && incoming == level
+                    && (warm.evictions == evictions || warm.last_outer == Some(start))
             })
             .peekable();
-        if held.peek().is_none() {
-            return false;
-        }
-        let Some(refs) = self.captured(term, info) else {
-            return false;
-        };
-        held.any(|&[_, _, _, start, len]| {
+        held.peek()?;
+        let refs = self.captured(term, info)?;
+        held.find(|&&[_, _, _, start, len]| {
             let start = index(start);
-            words
+            warm.words
                 .get(start..start.saturating_add(index(len)))
                 .is_some_and(|stored| {
                     stored
@@ -123,6 +133,7 @@ impl Heap<'_> {
                         .eq(refs.clone().map(|idx| self.same(scope, frame, idx)))
                 })
         })
+        .map(|&[_, _, _, start, _]| start)
     }
 
     fn capture<'b>(
@@ -142,7 +153,7 @@ impl Heap<'_> {
     }
 
     #[inline(never)]
-    fn settle(&mut self, staged: &[(TermId, Scope, Scope, u32)]) {
+    fn settle(&mut self, staged: &[(TermId, Scope, Scope, u32)], evictions: u64) {
         let mut budget = WARM_RUN;
         let mut outer = true;
         let mut buf = [0; 256];
@@ -154,27 +165,36 @@ impl Heap<'_> {
                 break;
             }
             budget = budget.saturating_sub(fresh.len());
-            let (slots, words) = &mut self.warm_binders;
-            if words.len().saturating_add(fresh.len()) > WARM_WORDS {
+            let warm = &mut self.warm_binders;
+            if warm.evictions != evictions
+                || warm.words.len().saturating_add(fresh.len()) > WARM_WORDS
+            {
                 if !outer {
                     break;
                 }
-                words.clear();
-                slots.clear();
+                warm.words.clear();
+                warm.slots.clear();
+                warm.evictions = evictions;
+                warm.last_outer = None;
             }
-            let (Ok(start), Ok(len)) = (u32::try_from(words.len()), u32::try_from(fresh.len()))
+            let (Ok(start), Ok(len)) =
+                (u32::try_from(warm.words.len()), u32::try_from(fresh.len()))
             else {
                 break;
             };
             if self.place([term.0, scope.root(), level, start, len], fresh, outer) {
-                self.warm_binders.1.extend_from_slice(fresh);
+                self.warm_binders.words.extend_from_slice(fresh);
+                if outer {
+                    self.warm_binders.last_outer = Some(start);
+                }
             }
             outer = false;
         }
     }
 
     fn place(&mut self, entry: Slot, fresh: &[u32], outer: bool) -> bool {
-        let (slots, words) = &mut self.warm_binders;
+        let warm = &mut self.warm_binders;
+        let (slots, words) = (&mut warm.slots, &warm.words);
         let [term, root, level, _, _] = entry;
         loop {
             if slots.is_empty() {
@@ -211,15 +231,22 @@ impl Heap<'_> {
     }
 }
 
-fn probe(ctx: &Ctx<'_>, left: (TermId, &Scope), right: (TermId, &Scope)) -> Option<bool> {
+fn probe(
+    ctx: &Ctx<'_>,
+    left: (TermId, &Scope),
+    right: (TermId, &Scope),
+    matched: &mut Option<u32>,
+) -> Option<bool> {
     let (li, ri) = (ctx.heap.terms.get(left.0), ctx.heap.terms.get(right.0));
     let large = li.size() > LARGE && ri.size() > LARGE;
-    if large
-        && left.0 == right.0
-        && (li.params() == 0 || left.1.root() == right.1.root())
-        && (li.closed() || ctx.heap.warmed(left.0, li, left.1, right.1, ctx.level))
-    {
-        return Some(true);
+    if large && left.0 == right.0 && (li.params() == 0 || left.1.root() == right.1.root()) {
+        if li.closed() {
+            return Some(true);
+        }
+        *matched = ctx
+            .heap
+            .warmed(left.0, li, left.1, right.1, ctx.level, ctx.evictions);
+        return matched.map(|_| true);
     }
     if !li.closed() || !ri.closed() {
         return None;
@@ -245,9 +272,10 @@ pub(super) fn run<'a>(
     mut left: TermId,
     mut right: TermId,
 ) -> Res<bool> {
-    let (heap, _, _, (cache_conv, can_record)) = host.parts();
+    let (heap, _, _, (cache_conv, can_record, mut generation)) = host.parts();
     let start = heap.vars_len();
     let mut staged = Vec::new();
+    let mut matched = None;
     let (mut scope, mut frame) = (heap.opened(a)?, heap.opened(b)?);
     let mut level = heap.level(a).max(heap.level(b));
     let result = (|| -> Res<Step> {
@@ -266,15 +294,19 @@ pub(super) fn run<'a>(
             };
             if stepped && cache_conv {
                 let hit_val = {
-                    let (heap, fixed, (rooted, conv), _) = host.parts();
+                    let (heap, fixed, (rooted, conv), (_, _, evictions)) = host.parts();
+                    if staged.is_empty() {
+                        generation = evictions;
+                    }
                     let ctx = Ctx {
                         heap,
                         fixed,
                         rooted,
                         conv,
                         level,
+                        evictions,
                     };
-                    probe(&ctx, (left, &scope), (right, &frame))
+                    probe(&ctx, (left, &scope), (right, &frame), &mut matched)
                 };
                 if let Some(eq) = hit_val {
                     return Ok(Step::Decided(eq));
@@ -312,9 +344,16 @@ pub(super) fn run<'a>(
     })();
     let completed = matches!(result, Ok(Step::Decided(true)))
         || matches!(result, Ok(Step::Stuck(first, second)) if first == second);
-    let heap = host.parts().0;
-    if completed && !staged.is_empty() {
-        heap.settle(&staged);
+    let (heap, _, _, (_, _, current)) = host.parts();
+    if completed && can_record {
+        if !staged.is_empty() {
+            if matched.is_some() && generation == current {
+                generation = heap.warm_binders.evictions;
+            }
+            heap.settle(&staged, generation);
+        } else if matched.is_some() {
+            heap.warm_binders.last_outer = matched;
+        }
     }
     heap.truncate_vars(start);
     match result? {
