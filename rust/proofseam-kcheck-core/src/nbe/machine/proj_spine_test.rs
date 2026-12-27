@@ -388,6 +388,41 @@ fn forest(core: &mut Core<'_>, order: bool) -> Res<bool> {
     Ok(same && jumps_hold(&core.heap))
 }
 
+fn decoy(core: &mut Core<'_>, names: (&str, &str, &str), from: u32, count: usize) -> Res<Val> {
+    let head = konst(core, names.0)?;
+    let atom = konst(core, names.1)?;
+    let ty = konst(core, names.2)?;
+    let mut cur = core.heap.app(head, atom)?;
+    for level in (from..).take(count) {
+        let local = core.heap.local(level, ty)?;
+        cur = core.heap.app(cur, local)?;
+    }
+    Ok(cur)
+}
+
+fn shifted_rebuild(
+    core: &mut Core<'_>,
+    names: (&str, &str, &str),
+    from: u32,
+    count: usize,
+    order: bool,
+) -> Res<Vec<(u32, u32)>> {
+    let lure = decoy(core, names, from, count)?;
+    assert!(agrees(core, lure));
+    let offset = core.heap.skips.len();
+    assert!(offset > 0);
+    assert_eq!(forest(core, order), Ok(true));
+    Ok(core.heap.skips.get(offset..).unwrap_or_default().to_vec())
+}
+
+fn strictly_shifted(rebuilt: &[(u32, u32)], original: &[(u32, u32)]) -> bool {
+    rebuilt.len() == original.len()
+        && rebuilt
+            .iter()
+            .zip(original)
+            .all(|(new, old)| new.0 > old.0 && new.1 > old.1)
+}
+
 #[test]
 fn indexed_app_args_match_the_linear_walk_across_clears() -> Made<()> {
     let script = script(1, 0, "")?;
@@ -395,14 +430,201 @@ fn indexed_app_args_match_the_linear_walk_across_clears() -> Made<()> {
         for on in SWITCHES {
             let mut core = fresh(base, LIMITS, on);
             assert_eq!(forest(&mut core, true), Ok(true), "{on:?} first");
+            let original_skips = core.heap.skips.clone();
+            assert!(!original_skips.is_empty(), "{on:?} skips empty");
+
             core.heap.clear();
-            assert!(core.heap.spines.is_empty(), "{on:?} spines survive clear");
             assert!(core.heap.skips.is_empty(), "{on:?} skips survive clear");
-            assert_eq!(forest(&mut core, false), Ok(true), "{on:?} after clear");
+            let after_clear = shifted_rebuild(&mut core, ("R", "x0", "P"), 10_000, 71, false);
+            assert!(after_clear.is_ok(), "{on:?} after clear {after_clear:?}");
+            let rebuilt_clear = after_clear.unwrap_or_default();
+            assert_ne!(core.heap.skips, original_skips, "{on:?} clear skips static");
+            assert_ne!(rebuilt_clear, original_skips, "{on:?} clear forest static");
+            assert!(
+                strictly_shifted(&rebuilt_clear, &original_skips),
+                "{on:?} clear skip ids not shifted"
+            );
+
             core.reset();
-            assert_eq!(forest(&mut core, true), Ok(true), "{on:?} after reset");
+            assert!(core.heap.skips.is_empty(), "{on:?} skips survive reset");
+            let after_reset = shifted_rebuild(&mut core, ("P", "h0", "R"), 20_000, 89, true);
+            assert!(after_reset.is_ok(), "{on:?} after reset {after_reset:?}");
+            let rebuilt_reset = after_reset.unwrap_or_default();
+            assert_ne!(core.heap.skips, original_skips, "{on:?} reset skips static");
+            assert_ne!(rebuilt_reset, original_skips, "{on:?} reset forest static");
+            assert_ne!(rebuilt_reset, rebuilt_clear, "{on:?} reset matched clear");
+            assert!(
+                strictly_shifted(&rebuilt_reset, &original_skips),
+                "{on:?} reset skip ids not shifted"
+            );
         }
     })
+}
+
+fn scratch_spine(
+    core: &mut Core<'_>,
+    params: usize,
+    width: usize,
+    shift: usize,
+) -> Res<(TermId, Vec<(TermId, NameId)>)> {
+    let mk = |core: &mut Core<'_>, text: &str| -> Res<(TermId, NameId)> {
+        let name = named(core, text)?;
+        let id = core.make(Node::Const { name, levels: 0 })?;
+        Ok((id, name))
+    };
+    let (mut term, _) = mk(core, "R.mk")?;
+    let mut ys = Vec::with_capacity(params);
+    for at in 0..params {
+        ys.push(mk(core, &format!("y{at}"))?.0);
+    }
+    let mut xs = Vec::with_capacity(width);
+    for at in 0..width {
+        xs.push(mk(core, &format!("x{at}"))?);
+    }
+    for y in ys {
+        term = core.make(Node::App(term, y))?;
+    }
+    let mut expected = Vec::with_capacity(width);
+    for at in 0..width {
+        let spot = at
+            .wrapping_add(shift)
+            .checked_rem(width)
+            .ok_or(Fail::Invalid)?;
+        let &(arg, name) = xs.get(spot).ok_or(Fail::Invalid)?;
+        expected.push((arg, name));
+        term = core.make(Node::App(term, arg))?;
+    }
+    Ok((term, expected))
+}
+
+fn check_recycled_spine(
+    core: &mut Core<'_>,
+    names: (NameId, NameId),
+    term: TermId,
+    expected: &[(TermId, NameId)],
+    on: Switches,
+    label: &str,
+) -> Res<()> {
+    let (induct, wrong) = names;
+    let width = expected.len();
+    let mut idxs = positions(width);
+    idxs.push(width);
+    for idx in idxs {
+        let at = pick_at(induct, idx)?;
+        let got = core.picked(term, at)?;
+        let want = reference_picked(core, term, at)?;
+        assert_eq!(got, want, "{label} idx={idx}");
+        let goal = expected.get(idx).copied();
+        assert_eq!(got, goal.map(|(id, _)| id), "{label} goal idx={idx}");
+        if let (Some(found), Some((_, field_name))) = (got, goal) {
+            assert_eq!(
+                core.node(found),
+                Node::Const {
+                    name: field_name,
+                    levels: 0,
+                },
+                "{label} node idx={idx}"
+            );
+        }
+        let miss = pick_at(wrong, idx)?;
+        assert_eq!(
+            core.picked(term, miss)?,
+            reference_picked(core, term, miss)?,
+            "{label} wrong idx={idx}"
+        );
+    }
+    assert_eq!(
+        !core.heap.spines.is_empty(),
+        on == Switches::ALL,
+        "{label} spines population"
+    );
+    Ok(())
+}
+
+#[test]
+fn cached_spines_follow_recycled_scratch_terms_across_clears() -> Made<()> {
+    for (width, params) in [(65_usize, 0_usize), (64, 1), (128, 8)] {
+        let script = script(width, params, "")?;
+        with_script(&script, |base| {
+            for on in SWITCHES {
+                let mut core = fresh(base, LIMITS, on);
+                let label = format!("{width} params={params} {on:?}");
+                let pair = named(&core, "R").and_then(|r| Ok((r, named(&core, "A")?)));
+                assert!(pair.is_ok(), "{label} names {pair:?}");
+                let Ok(names) = pair else {
+                    continue;
+                };
+
+                let first = scratch_spine(&mut core, params, width, 0);
+                assert!(first.is_ok(), "{label} first {first:?}");
+                let Ok((orig_term, orig_args)) = first else {
+                    continue;
+                };
+                assert!(!orig_term.is_base(), "{label} orig not scratch");
+                assert_eq!(
+                    check_recycled_spine(&mut core, names, orig_term, &orig_args, on, &label),
+                    Ok(()),
+                    "{label} first check"
+                );
+
+                core.heap.clear();
+                let cleared_after_clear = core.heap.spines.is_empty();
+                let second = scratch_spine(&mut core, params, width, 1);
+                assert!(second.is_ok(), "{label} second {second:?}");
+                let Ok((clear_term, clear_args)) = second else {
+                    continue;
+                };
+                assert!(!clear_term.is_base(), "{label} clear not scratch");
+                assert_eq!(
+                    clear_term, orig_term,
+                    "{label} clear did not recycle TermId"
+                );
+                assert_ne!(clear_args, orig_args, "{label} clear args did not change");
+                assert_eq!(
+                    check_recycled_spine(
+                        &mut core,
+                        names,
+                        clear_term,
+                        &clear_args,
+                        on,
+                        &format!("{label} after clear"),
+                    ),
+                    Ok(()),
+                    "{label} clear check"
+                );
+                assert!(cleared_after_clear, "{label} spines survive clear");
+
+                core.reset();
+                let cleared_after_reset = core.heap.spines.is_empty();
+                let third = scratch_spine(&mut core, params, width, 2);
+                assert!(third.is_ok(), "{label} third {third:?}");
+                let Ok((reset_term, reset_args)) = third else {
+                    continue;
+                };
+                assert!(!reset_term.is_base(), "{label} reset not scratch");
+                assert_eq!(
+                    reset_term, orig_term,
+                    "{label} reset did not recycle TermId"
+                );
+                assert_ne!(reset_args, clear_args, "{label} reset args did not change");
+                assert_ne!(reset_args, orig_args, "{label} reset args matched orig");
+                assert_eq!(
+                    check_recycled_spine(
+                        &mut core,
+                        names,
+                        reset_term,
+                        &reset_args,
+                        on,
+                        &format!("{label} after reset"),
+                    ),
+                    Ok(()),
+                    "{label} reset check"
+                );
+                assert!(cleared_after_reset, "{label} spines survive reset");
+            }
+        })?;
+    }
+    Ok(())
 }
 
 fn tampered(core: &mut Core<'_>, width: usize, params: usize) -> Res<Vec<(TermId, Vec<usize>)>> {
