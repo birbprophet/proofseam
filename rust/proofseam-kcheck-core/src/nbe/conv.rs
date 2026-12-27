@@ -1,6 +1,8 @@
+mod arg_probe;
 mod binder_cache;
 
 use alloc::vec::Vec;
+use arg_probe::ArgProbe;
 
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
@@ -31,7 +33,6 @@ const MOST_WASTED: u64 = 1 << 23;
 pub(super) const NATIVE_BUDGET: u64 = 1 << 16;
 const SUM_BUDGET: u64 = 1 << 12;
 const SUM_UNFOLDS: u32 = 4;
-const RETURN_UNFOLDS: u32 = 4;
 
 const NAMELESS: NameId = NameId(u32::MAX);
 
@@ -141,19 +142,15 @@ impl Core<'_> {
 
     fn shortcut(
         &mut self,
-        budget: u64,
+        mut budget: u64,
         f: impl FnOnce(&mut Self) -> Res<bool>,
     ) -> Res<Option<bool>> {
-        let budget = if self.wasted > MOST_WASTED {
-            budget.min(LEAST_BUDGET)
-        } else {
-            budget
-        };
-        let start = self.steps;
-        let result = self.attempt(budget, f)?;
+        if self.wasted > MOST_WASTED {
+            budget = budget.min(LEAST_BUDGET);
+        }
+        let (start, result) = (self.steps, self.attempt(budget, f)?);
         if result.is_none() && self.ceiling == self.limits.max_steps {
-            let spent = self.steps.wrapping_sub(start);
-            self.wasted = self.wasted.saturating_add(spent);
+            self.wasted = self.wasted.saturating_add(self.steps.wrapping_sub(start));
         }
         Ok(result)
     }
@@ -307,27 +304,15 @@ impl Core<'_> {
         Ok((result, self.look(result)?))
     }
 
+    fn returns_with(&mut self, p: &mut ArgProbe, at: Val, lk: &Look, to: Val) -> Res<bool> {
+        arg_probe::run(self, p, at, *lk, to, ALIGN_BUDGET, |c, v, l| {
+            c.rank(l).is_some().then(|| c.unfold(v, l)).transpose()
+        })
+    }
+
+    #[cfg(test)]
     pub(super) fn returns(&mut self, at: Val, look: &Look, goal: Val) -> Res<bool> {
-        let reached = self.attempt(ALIGN_BUDGET, |core| {
-            let room = core.ceiling.saturating_sub(core.steps);
-            let (found, used) = core.heap.app_arg_within(at, goal, room);
-            core.spend(used)?;
-            if !found {
-                return Ok(false);
-            }
-            let (mut next, mut look) = (at, *look);
-            for _ in 0..RETURN_UNFOLDS {
-                if core.rank(&look).is_none() {
-                    break;
-                }
-                (next, look) = core.unfold(next, &look)?;
-                if next == goal {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        })?;
-        Ok(reached == Some(true))
+        self.returns_with(&mut ArgProbe::new(), at, look, goal)
     }
 
     const fn compares_first(look: &Look) -> bool {
@@ -354,17 +339,16 @@ impl Core<'_> {
             return Ok(None);
         }
         let next = self.whnf(at, Mode::Core)?;
-        if next == at {
-            return Ok(None);
-        }
-        Ok(Some((next, self.look(next)?)))
+        (next != at)
+            .then(|| self.look(next).map(|l| (next, l)))
+            .transpose()
     }
 
     fn lazy_delta(&mut self, a: Val, b: Val) -> Res<Step> {
         let (mut a, mut b) = (a, b);
         let mut left = self.look(a)?;
         let mut right = self.look(b)?;
-        let mut heavy = (false, false);
+        let (mut heavy, mut probes) = ((false, false), (ArgProbe::new(), ArgProbe::new()));
         loop {
             self.tick()?;
             if let Some(result) = self.offset(a, &left, b, &right)? {
@@ -418,8 +402,8 @@ impl Core<'_> {
                 let (old, other) = (a, b);
                 let lone = first.is_none() || second.is_none();
                 if !lone
-                    && ((first < second && self.returns(a, &left, b)?)
-                        || (second < first && self.returns(b, &right, a)?))
+                    && ((first < second && self.returns_with(&mut probes.0, a, &left, b)?)
+                        || (second < first && self.returns_with(&mut probes.1, b, &right, a)?))
                 {
                     return Ok(Step::Decided(true));
                 }
@@ -587,10 +571,10 @@ impl Core<'_> {
         if let Some(value) = self.nat_literal(at) {
             return value.pred().map(|pred| self.nat_value(pred)).transpose();
         }
-        if self.is(look.name, Word::Succ) {
-            return Ok(self.succ_arg(at));
-        }
-        Ok(None)
+        Ok(self
+            .is(look.name, Word::Succ)
+            .then(|| self.succ_arg(at))
+            .flatten())
     }
 
     fn offset(&mut self, a: Val, left: &Look, b: Val, right: &Look) -> Res<Option<bool>> {
@@ -762,6 +746,18 @@ impl Core<'_> {
     }
 }
 
+impl arg_probe::Host for Core<'_> {
+    fn parts(&self) -> (&Heap<'_>, u64) {
+        (&self.heap, self.ceiling.saturating_sub(self.steps))
+    }
+    fn spend(&mut self, cost: u64) -> Res<()> {
+        Self::spend(self, cost)
+    }
+    fn attempt(&mut self, b: u64, f: impl FnOnce(&mut Self) -> Res<bool>) -> Res<Option<bool>> {
+        Self::attempt(self, b, f)
+    }
+}
+
 impl<'a> binder_cache::Host<'a> for Core<'a> {
     fn parts(
         &mut self,
@@ -826,3 +822,5 @@ impl<'a> EtaEnv<'a> for Core<'a> {
 mod conv_dag_test;
 #[cfg(test)]
 mod conv_eta_test;
+#[cfg(test)]
+mod conv_lazy_delta_test;
