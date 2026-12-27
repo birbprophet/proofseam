@@ -239,17 +239,20 @@ fn resolve_const_tel<'a, H: TelHost<'a>>(
     name: NameId,
     need: usize,
 ) -> Option<(TelSpan, usize)> {
-    let (ty, arity) = host.tel_lookup(name)?;
-    if let Some(span) = host.tel_cache().get(name, ty)
+    if let Some(span) = host.tel_cache().get_by_name(name)
         && (index(span.len) >= need || span.done || index(span.len) >= TEL_MAX_PARAMS)
     {
-        return (span.done || need <= index(span.len)).then_some((span, arity));
+        return (span.done || need <= index(span.len)).then_some((span, index(span.arity)));
     }
+    let (ty, arity) = host.tel_lookup(name)?;
     if !ty.is_base() || !matches!(host.tel_heap().terms.node(ty), Node::Pi(..)) {
         return None;
     }
+    let Ok(arity_u32) = u32::try_from(arity) else {
+        return None;
+    };
     let (heap, _, _, cache) = host.tel_parts();
-    let span = cache.ensure(&heap.terms, name, ty, need)?;
+    let span = cache.ensure_with_arity(&heap.terms, name, ty, need, arity_u32)?;
     (span.done || need <= index(span.len)).then_some((span, arity))
 }
 
@@ -757,9 +760,12 @@ pub(super) struct TelSpan {
     pub(super) start: u32,
     pub(super) len: u32,
     pub(super) body_bvar: u32,
+    pub(super) arity: u32,
     pub(super) body_flags: u8,
     pub(super) done: bool,
 }
+
+const _: () = assert!(core::mem::size_of::<TelSpan>() == 32);
 
 impl TelSpan {
     const EMPTY: Self = Self {
@@ -769,6 +775,7 @@ impl TelSpan {
         start: 0,
         len: 0,
         body_bvar: 0,
+        arity: 0,
         body_flags: 0,
         done: false,
     };
@@ -796,6 +803,12 @@ impl TelCache {
     }
 
     #[inline]
+    pub(super) fn get_by_name(&self, name: NameId) -> Option<TelSpan> {
+        let &entry = self.slots.get(Self::slot(name))?;
+        (entry.name == name).then_some(entry)
+    }
+
+    #[inline]
     pub(super) fn get(&self, name: NameId, ty: TermId) -> Option<TelSpan> {
         let &entry = self.slots.get(Self::slot(name))?;
         (entry.name == name && entry.ty == ty).then_some(entry)
@@ -809,12 +822,24 @@ impl TelCache {
         self.pool.get(index(span.start).wrapping_add(at)).copied()
     }
 
+    #[cfg(test)]
     pub(super) fn ensure(
         &mut self,
         terms: &Terms<'_>,
         name: NameId,
         ty: TermId,
         need: usize,
+    ) -> Option<TelSpan> {
+        self.ensure_with_arity(terms, name, ty, need, 0)
+    }
+
+    pub(super) fn ensure_with_arity(
+        &mut self,
+        terms: &Terms<'_>,
+        name: NameId,
+        ty: TermId,
+        need: usize,
+        arity: u32,
     ) -> Option<TelSpan> {
         if let Some(existing) = self.get(name, ty)
             && (index(existing.len) >= need
@@ -870,7 +895,7 @@ impl TelCache {
             self.pool.truncate(orig_pool_len);
             return None;
         };
-        let span = Self::finish_tel_span(terms, name, ty, body, start, len);
+        let span = Self::finish_tel_span(terms, name, ty, body, start, len, arity);
         if self.slots.is_empty() {
             self.slots.resize(TEL_CACHE_SLOTS, TelSpan::EMPTY);
         }
@@ -925,6 +950,7 @@ impl TelCache {
         body: TermId,
         start: u32,
         len: u32,
+        arity: u32,
     ) -> TelSpan {
         let body_info = terms.get(body);
         let done = !matches!(body_info.node, Node::Pi(..));
@@ -943,6 +969,7 @@ impl TelCache {
             start,
             len,
             body_bvar,
+            arity,
             body_flags,
             done,
         }

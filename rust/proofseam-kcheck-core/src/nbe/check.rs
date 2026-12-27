@@ -139,14 +139,17 @@ impl Core<'_> {
         let base = self.spine.len();
         let result = (|| {
             let mut head = term;
-            while let Node::App(f, x) = self.node(head) {
+            let node = loop {
+                let node = self.node(head);
+                let Node::App(f, x) = node else {
+                    break node;
+                };
                 self.spine.push(x);
                 self.stride(self.spine.len().wrapping_sub(base))?;
                 head = f;
-            }
-            let node = self.node(head);
+            };
             let args = self.args.len();
-            if let Node::Const { name, levels } = node
+            let (value, ty) = if let Node::Const { name, levels } = node
                 && self.spine.len() > base
                 && self.caches.enabled(0)
                 && let Some(out) = check_const_app_entry(
@@ -160,19 +163,15 @@ impl Core<'_> {
                         base,
                         args,
                     },
-                )?
-            {
-                return if out.done {
-                    Ok(Typed {
+                )? {
+                if out.done {
+                    return Ok(Typed {
                         ty: out.ty,
                         value: out.value,
-                    })
-                } else {
-                    check_app_tail_entry(self, out.value, out.ty, scope, want, base, args)
-                        .map(|(ty, value)| Typed { ty, value })
-                };
-            }
-            let (value, ty) = if let Some(known) = self.ready(node, head, scope) {
+                    });
+                }
+                (out.value, out.ty)
+            } else if let Some(known) = self.ready(node, head, scope) {
                 known
             } else {
                 let found = self.check(head, scope, want)?;
