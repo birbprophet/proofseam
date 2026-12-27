@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+
 const cliDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../cli");
 const entry = join(cliDir, "src", "cli.ts");
 
@@ -25,8 +28,8 @@ const parseOutfile = (argv: ReadonlyArray<string>): string => {
         throw new Error("Missing value for --outfile");
       return resolve(next);
     }
-    if (arg.startsWith("--outfile=")) {
-      const next = arg.slice("--outfile=".length);
+    if (Str.startsWith("--outfile=")(arg)) {
+      const next = Str.slice("--outfile=".length)(arg);
       if (next === "") throw new Error("Missing value for --outfile");
       return resolve(next);
     }
@@ -50,7 +53,7 @@ const args = [
   "--trim",
   "--minify",
   "--external=@effect/ui-opentui/OpenTuiHost",
-  ...assets.map((asset) => `--asset=${asset}`),
+  ...Arr.map(assets, (asset) => `--asset=${asset}`),
   "--outfile",
   outfile,
   entry,

@@ -14,6 +14,10 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 const KEY_ENV = "PROOFSEAM_RECEIPT_HMAC_KEY";
+const encodeKey = Schema.encodeEffect(Schema.fromJsonString(C.MerkleCacheKey));
+const encodeReceipt = Schema.encodeEffect(
+  Schema.fromJsonString(C.VerificationReceipt)
+);
 
 export const newReceiptKey = (): string => randomBytes(32).toString("hex");
 
@@ -123,10 +127,14 @@ export const roundTripReceipts = (input: {
           key: join(input.dir, `${String(index)}.key.json`),
           receipt: join(input.dir, `${String(index)}.receipt.json`),
         };
+        const [keyJson, receiptJson] = yield* Effect.all(
+          [encodeKey(key), encodeReceipt(receipt)],
+          { concurrency: 1 }
+        ).pipe(Effect.mapError((e) => `${receipt.moduleName}: ${e.message}`));
         yield* Effect.all(
           [
-            writeFileAtomic(files.key, JSON.stringify(key)),
-            writeFileAtomic(files.receipt, JSON.stringify(receipt)),
+            writeFileAtomic(files.key, keyJson),
+            writeFileAtomic(files.receipt, receiptJson),
           ],
           { concurrency: 1, discard: true }
         ).pipe(Effect.mapError((e) => `${receipt.moduleName}: ${e.message}`));

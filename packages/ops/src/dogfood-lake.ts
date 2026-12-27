@@ -3,6 +3,7 @@ import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -56,7 +57,7 @@ export const requirePatterns = (
   source: string
 ): Result.Result<void, string> => {
   const missing = Arr.filter(
-    Object.entries(PATTERNS),
+    Rec.toEntries(PATTERNS),
     ([, pattern]) => !pattern.test(source)
   );
   return missing.length === 0
@@ -172,6 +173,7 @@ const Receipts = Schema.fromJsonString(Schema.Array(C.VerificationReceipt));
 const Refusal = Schema.fromJsonString(VerifyRefusal);
 const Drift = Schema.fromJsonString(VerifyImmutabilityRefusal);
 const Verdict = Schema.fromJsonString(V.StatementImmutabilityVerdict);
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const judgePinned = (output: string): Result.Result<void, string> => {
   const receipts = Schema.decodeResult(Receipts)(output);
@@ -214,7 +216,7 @@ const judgeVerdict = (
     Arr.join(got.added, " ") === Arr.join(expected.added, " ");
   return matches
     ? Result.void
-    : Result.fail(`unexpected verdict ${JSON.stringify(got)}`);
+    : Result.fail(`unexpected verdict ${encodeJson(got)}`);
 };
 
 const DRIFTS = {

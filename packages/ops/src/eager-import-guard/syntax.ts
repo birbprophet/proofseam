@@ -1,5 +1,6 @@
 import { parse } from "@babel/parser";
 import * as Arr from "effect/Array";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
@@ -61,7 +62,7 @@ export const list =
   (field: string) =>
   (node: AstNode): ReadonlyArray<AstNode> => {
     const value = node[field];
-    return Array.isArray(value) ? Arr.filter(value, isNode) : [];
+    return Arr.isArray(value) ? Arr.filter(value, isNode) : [];
   };
 
 export const text =
@@ -84,11 +85,12 @@ const LEAF_FIELDS = new Set([
 
 export const childrenOf = (node: AstNode): ReadonlyArray<AstNode> => {
   const children: Array<AstNode> = [];
-  for (const field of Object.keys(node)) {
+  const fields: Readonly<Record<string, unknown>> = node;
+  for (const field of Rec.keys(fields)) {
     if (LEAF_FIELDS.has(field)) continue;
     const value = node[field];
     if (isNode(value)) children.push(value);
-    else if (Array.isArray(value))
+    else if (Arr.isArray(value))
       for (const item of value) if (isNode(item)) children.push(item);
   }
   return children;

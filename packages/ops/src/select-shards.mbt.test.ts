@@ -9,6 +9,7 @@ import { loadSpecsManifest, selectFormalTargets } from "@milkenjoyer/formal";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
@@ -1484,10 +1485,10 @@ it.effect(
         baseSpecs,
         "{",
         JSON.stringify({ critical: ["other.ts"], specs: {}, mbt: {} }),
-        addedBreak.replace(
+        Str.replace(
           '{"file":"packages/core/src/b.ts","find":"x","replace":"y"}',
           ""
-        ),
+        )(addedBreak),
         JSON.stringify({
           critical: ["packages/core/src/index.ts"],
           specs: { "formal/a.spock": { covers: ["docs/b.md"] } },
@@ -1566,13 +1567,16 @@ it.effect(
         read: (file: string) =>
           fs.readFileSync(path.join(REPO_ROOT, file), "utf8"),
       };
-      const pkgSources = Arr.filter(
-        [...files],
-        (file) =>
-          /\.[cm]?[jt]sx?$/u.test(file) &&
-          /^packages\/(?:core|cli|ops)\/src\//u.test(file) &&
-          !Str.startsWith("packages/ops/src/fixtures/")(file)
-      ).map((file) => [file, tree.read(file)] as const);
+      const pkgSources = Arr.map(
+        Arr.filter(
+          [...files],
+          (file) =>
+            /\.[cm]?[jt]sx?$/u.test(file) &&
+            /^packages\/(?:core|cli|ops)\/src\//u.test(file) &&
+            !Str.startsWith("packages/ops/src/fixtures/")(file)
+        ),
+        (file) => [file, tree.read(file)] as const
+      );
       const dependents = buildReverseImports({
         tree,
         modules: readProductionModules(pkgSources),
@@ -1605,10 +1609,13 @@ it.effect(
       });
       assert.strictEqual(fullDog.length, DOGFOOD_SHARD_COUNT);
       assert.strictEqual(Arr.filter(fullDog, (s) => s.extras).length, 1);
-      const extrasShard = fullDog.find((s) => s.extras);
+      const extrasShard = Option.getOrUndefined(
+        Arr.findFirst(fullDog, (s) => s.extras)
+      );
       assert.isDefined(extrasShard);
       assert.isFalse(
-        extrasShard.modules.some(
+        Arr.some(
+          extrasShard.modules,
           (m) =>
             m === "proofseam.tsconformance" ||
             m === "proofseam.kcheck.conformance"
@@ -1647,7 +1654,8 @@ it.effect(
             });
             assert.strictEqual(Arr.filter(shards, (s) => s.extras).length, 1);
             const hasMint = (s: { readonly modules: ReadonlyArray<string> }) =>
-              s.modules.some(
+              Arr.some(
+                s.modules,
                 (m) =>
                   m === "proofseam.tsconformance" ||
                   m === "proofseam.kcheck.conformance"
@@ -1655,7 +1663,9 @@ it.effect(
             const mintPenalty = (s: {
               readonly modules: ReadonlyArray<string>;
             }): number => (hasMint(s) ? 30 : 0);
-            const extrasBin = shards.find((s) => s.extras);
+            const extrasBin = Option.getOrUndefined(
+              Arr.findFirst(shards, (s) => s.extras)
+            );
             assert.isDefined(extrasBin);
             const extrasBase = extrasBin.seconds - 30;
             for (const s of shards) {

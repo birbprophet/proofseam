@@ -400,35 +400,54 @@ const orphanModules = (
   );
 };
 
+class LeanCommandError extends Schema.TaggedError<
+  LeanCommandError,
+  { readonly brand: unique symbol }
+>()("LeanCommandError", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Unknown),
+}) {}
+
 const capture = (
   cmd: string,
   args: ReadonlyArray<string>,
   input?: string
 ): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const child = spawn(cmd, [...args], {
-      cwd: leanDir,
-      env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-    child.stdin.on("error", () => undefined);
-    child.once("error", reject);
-    child.once("close", (code) => {
-      if (code === 0) resolve(stdout);
-      else reject(new Error(stdout + stderr));
-    });
-    child.stdin.end(input);
-  });
+  Effect.runPromise(
+    Effect.callback<string, LeanCommandError>((resume) => {
+      const child = spawn(cmd, [...args], {
+        cwd: leanDir,
+        env,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      child.stdin.on("error", () => undefined);
+      child.once("error", (error) => {
+        resume(
+          Effect.fail(
+            LeanCommandError.make({ message: error.message, cause: error })
+          )
+        );
+      });
+      child.once("close", (code) => {
+        if (code === 0) resume(Effect.succeed(stdout));
+        else
+          resume(
+            Effect.fail(LeanCommandError.make({ message: stdout + stderr }))
+          );
+      });
+      child.stdin.end(input);
+    })
+  );
 
 const lakefile = parseLakefile(
   readFileSync(join(leanDir, "lakefile.toml"), "utf8")

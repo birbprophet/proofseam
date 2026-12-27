@@ -17,9 +17,8 @@ import { LOCK_PATH } from "./workflow-observer.ts";
 const ROOT = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
 
 const check = Effect.gen(function* () {
-  const base = yield* lockResult(
-    yield* baseFile({ root: ROOT, file: LOCK_PATH })
-  );
+  const rawBase = yield* baseFile({ root: ROOT, file: LOCK_PATH });
+  const base = yield* lockResult(rawBase);
   const verdict = yield* enforceLock({ root: ROOT, base });
   const unchanged =
     base === undefined
