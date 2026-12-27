@@ -28,7 +28,7 @@ const write = (file: string, text: string, malformed: boolean) => {
     Buffer.concat([
       Buffer.from(before),
       malformed ? Buffer.from([0xff]) : Buffer.from("\ufffd"),
-      Buffer.from(after ?? ""),
+      Buffer.from(after),
     ])
   );
 };
