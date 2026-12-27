@@ -1,7 +1,7 @@
 mod arg_probe;
 mod binder_cache;
 mod nat_offset;
-mod unit_walk;
+pub(super) mod unit_walk;
 
 use alloc::vec::Vec;
 use arg_probe::ArgProbe;
@@ -672,7 +672,7 @@ impl Core<'_> {
     }
 
     fn unit_like(&mut self, ty: Val) -> Res<bool> {
-        if let Some(known) = unit_walk::decode(self.caches.get(Side::Unit, ty)) {
+        if let Some(known) = unit_walk::cached(self, ty) {
             return Ok(known);
         }
         let value = self.nested(|core, _| unit_walk::run(core, ty))?;
@@ -776,31 +776,32 @@ impl<'a> EtaEnv<'a> for Core<'a> {
 }
 
 impl<'a> unit_walk::Host<'a> for Core<'a> {
-    fn flags(&self) -> (bool, bool) {
-        (self.v320, self.caches.enabled(6))
+    fn flags(&self) -> (bool, bool, bool) {
+        (self.v320, self.caches.enabled(6), self.caches.enabled(7))
     }
     fn whnf_full(&mut self, at: Val) -> Res<Val> {
         self.whnf(at, Mode::Full)
     }
+    fn stores(&mut self) -> (&mut Heap<'a>, unit_walk::Stores<'_>) {
+        (&mut self.heap, self.caches.unit_stores(&self.fixed))
+    }
     fn tag(&self, at: Val) -> Val {
         self.caches.get(Side::Unit, at)
     }
-    fn set_tag(&mut self, at: Val, tag: Val) {
-        self.caches.set(Side::Unit, at, tag);
+    fn mark(&mut self, seen: &[Val], keys: &[super::recall::Key], value: bool) {
+        self.caches.mark_unit(seen, keys, value);
     }
     fn leaf(&mut self, at: Val) -> Res<bool> {
-        let Some((name, levels)) = self.head_const(at) else {
+        let Some((levels, ctor)) = self.head_const(at).and_then(|(name, levels)| {
+            let info = self.inductive(name)?;
+            let &[ctor] = info.ctors.as_slice() else {
+                return None;
+            };
+            (info.traits.has(Traits::ETA) && self.arity(at) == info.params)
+                .then_some((levels, ctor))
+        }) else {
             return Ok(false);
         };
-        let Some(info) = self.inductive(name) else {
-            return Ok(false);
-        };
-        let &[ctor] = info.ctors.as_slice() else {
-            return Ok(false);
-        };
-        if !info.traits.has(Traits::ETA) || self.arity(at) != info.params {
-            return Ok(false);
-        }
         let Some(Kind::Constructor(shape)) = self.constant(ctor).map(|c| c.kind) else {
             return Err(Fail::Invalid.into());
         };

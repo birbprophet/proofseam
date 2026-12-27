@@ -3,13 +3,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
+use super::super::constant::{Constant, Kind, Proof, Traits};
 use super::super::fail::{Code, Fail, Res};
 use super::super::model::script::{Made, Script, Session, Setup};
-use super::super::state::{Core, Mode, Switches};
+use super::super::state::{Core, Mode, Side, Switches};
 use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Val};
 use crate::env::{Declaration, InductiveFlags};
-use crate::level::LevelId;
+use crate::level::{LevelId, NameId};
 use crate::limits::Limits;
 
 const ETA_FLAGS: InductiveFlags = InductiveFlags::V320 {
@@ -28,6 +29,12 @@ const NO_ETA_FLAGS: InductiveFlags = InductiveFlags::V320 {
     has_large_elim: true,
 };
 
+const BIG_LIMITS: Limits = Limits {
+    max_steps: 50_000_000,
+    max_depth: 512,
+    max_nodes: 1 << 22,
+};
+
 #[derive(Clone, Copy, Debug)]
 struct Cliff {
     steps: u64,
@@ -42,6 +49,10 @@ fn setup_v320(switches: Switches, limits: Limits) -> Setup {
         v320: true,
         resets: false,
     }
+}
+
+fn without(bit: u32) -> Switches {
+    Switches(Switches::ALL.0 & !(1_u32.wrapping_shl(bit)))
 }
 
 fn with_inductive_flags(mut script: Script, name: &str, wanted: InductiveFlags) -> Script {
@@ -79,16 +90,84 @@ fn lookup_term(core: &mut Core<'_>, name: &str) -> Res<TermId> {
     })
 }
 
+fn unit_like_ref(core: &mut Core<'_>, ty: Val) -> Res<bool> {
+    let known = core.caches.get(Side::Unit, ty);
+    if known != Val::NONE {
+        return Ok(known == Val(2));
+    }
+    let value = core.nested(|core, _| unit_step_ref(core, ty))?;
+    core.caches
+        .set(Side::Unit, ty, Val(if value { 2 } else { 1 }));
+    Ok(value)
+}
+
+fn unit_step_ref(core: &mut Core<'_>, ty: Val) -> Res<bool> {
+    core.tick()?;
+    let at = core.whnf(ty, Mode::Full)?;
+    if core.v320 && matches!(core.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
+        let domain = core.domain(at)?;
+        let local = core.open_with(&[at], domain)?;
+        let inner = core.codomain(at, local)?;
+        return unit_like_ref(core, inner);
+    }
+    let Some((name, levels)) = core.head_const(at) else {
+        return Ok(false);
+    };
+    let Some(info) = core.inductive(name) else {
+        return Ok(false);
+    };
+    let params = info.params;
+    let &[ctor] = info.ctors.as_slice() else {
+        return Ok(false);
+    };
+    if !info.traits.has(Traits::ETA) || core.arity(at) != params {
+        return Ok(false);
+    }
+    let Some(Kind::Constructor(shape)) = core.constant(ctor).map(|c| c.kind) else {
+        return Err(Fail::Invalid.into());
+    };
+    if shape.fields != 0 && !core.v320 {
+        return Ok(false);
+    }
+    let mut tail = core.ctor_type(ctor, levels, at)?;
+    for _ in 0..shape.fields {
+        tail = core.as_pi(tail)?.ok_or(Fail::Invalid)?;
+        let domain = core.domain(tail)?;
+        if !core.is_prop(domain)? && !unit_like_ref(core, domain)? {
+            return Ok(false);
+        }
+        let local = core.open_with(&[tail], domain)?;
+        tail = core.codomain(tail, local)?;
+    }
+    Ok(true)
+}
+
+fn run_unit(core: &mut Core<'_>, ty: Val, use_ref: bool) -> Res<bool> {
+    if use_ref {
+        unit_like_ref(core, ty)
+    } else {
+        core.unit_like(ty)
+    }
+}
+
+fn check_unit(core: &mut Core<'_>, ty: Val) -> Res<bool> {
+    core.unit_like(ty)
+}
+
 fn base_unit_defs() -> String {
     String::from(
         "(axiom A () Type)\n\
          (axiom B () Type)\n\
+         (axiom C () Type)\n\
          (axiom P () (-> A Type))\n\
          (axiom Q () (-> A Type))\n\
          (axiom R () (! (x A) (-> (P x) Type)))\n\
          (data U () 0 0 0 - Type ((U.mk 0 U))\n\
           ((U.rec (u) n 1 1 ((m (-> U (S u))) (i (m U.mk)))\n\
            (! (t U) (m t)) ((U.mk 0 i)))))\n\
+         (data BoxU () 1 0 0 - (-> Type Type) ((BoxU.mk 0 (! (X Type) (BoxU X))))\n\
+          ((BoxU.rec (u) n 1 1 ((X Type) (m (-> (BoxU X) (S u))) (i (m (BoxU.mk X))))\n\
+           (! (t (BoxU X)) (m t)) ((BoxU.mk 0 i)))))\n\
          (data NoEta () 0 0 0 - Type ((NoEta.mk 0 NoEta))\n\
           ((NoEta.rec (u) n 1 1 ((m (-> NoEta (S u))) (i (m NoEta.mk)))\n\
            (! (t NoEta) (m t)) ((NoEta.mk 0 i)))))\n\
@@ -109,6 +188,7 @@ fn parse_unit_script(extra: &str) -> Made<Script> {
     text.push_str(extra);
     let script = Script::parse(&text)?;
     let script = with_inductive_flags(script, "U", ETA_FLAGS);
+    let script = with_inductive_flags(script, "BoxU", ETA_FLAGS);
     let script = with_inductive_flags(script, "Wrap", ETA_FLAGS);
     let script = with_inductive_flags(script, "NoEta", NO_ETA_FLAGS);
     let script = with_inductive_flags(script, "Bool", NO_ETA_FLAGS);
@@ -116,13 +196,13 @@ fn parse_unit_script(extra: &str) -> Made<Script> {
     Ok(script)
 }
 
-fn build_pi_chain(
+fn build_pi_term(
     core: &mut Core<'_>,
     count: usize,
     dep: bool,
     let_wrap: bool,
     cod_name: &str,
-) -> Res<Val> {
+) -> Res<TermId> {
     let a = lookup_term(core, "A")?;
     let p = lookup_term(core, "P")?;
     let r = lookup_term(core, "R")?;
@@ -147,8 +227,54 @@ fn build_pi_chain(
         }
         body = core.make(Node::Pi(dom, body))?;
     }
+    Ok(body)
+}
+
+fn build_pi_chain(
+    core: &mut Core<'_>,
+    count: usize,
+    dep: bool,
+    let_wrap: bool,
+    cod_name: &str,
+) -> Res<Val> {
+    let body = build_pi_term(core, count, dep, let_wrap, cod_name)?;
     let scope = core.heap.scope(0)?;
     core.eval(body, &scope)
+}
+
+fn build_consecutive_let_pi(core: &mut Core<'_>, let_count: usize, cod_name: &str) -> Res<Val> {
+    let a = lookup_term(core, "A")?;
+    let sort1 = lookup_term(core, "Type")?;
+    let cod = lookup_term(core, cod_name)?;
+    let bvar0 = core.make(Node::BVar(0))?;
+    let mut body = core.make(Node::Pi(bvar0, cod))?;
+    for idx in (0..let_count).rev() {
+        let val = if idx == 0 { a } else { bvar0 };
+        body = core.make(Node::Let(sort1, val, body))?;
+    }
+    let root = core.make(Node::Pi(a, body))?;
+    let scope = core.heap.scope(0)?;
+    core.eval(root, &scope)
+}
+
+fn build_shared_dep_suffix_pair(core: &mut Core<'_>, suffix_len: usize) -> Res<(Val, Val)> {
+    let a = lookup_term(core, "A")?;
+    let b = lookup_term(core, "B")?;
+    let c = lookup_term(core, "C")?;
+    let p = lookup_term(core, "P")?;
+    let mut suffix = lookup_term(core, "U")?;
+    for idx in (0..suffix_len).rev() {
+        let shift = u32::try_from(idx.saturating_add(1)).map_err(|_| Fail::Nodes)?;
+        let bv = core.make(Node::BVar(shift))?;
+        let dom = core.make(Node::App(p, bv))?;
+        suffix = core.make(Node::Pi(dom, suffix))?;
+    }
+    let t1_inner = core.make(Node::Pi(b, suffix))?;
+    let t1 = core.make(Node::Pi(a, t1_inner))?;
+    let t2_inner = core.make(Node::Pi(c, suffix))?;
+    let t2 = core.make(Node::Pi(a, t2_inner))?;
+    let scope = core.heap.scope(0)?;
+    Ok((core.eval(t1, &scope)?, core.eval(t2, &scope)?))
 }
 
 fn let_dep_script(count: usize, cod_name: &str) -> Made<Script> {
@@ -216,60 +342,154 @@ fn run_in_fresh<T>(
     Ok(out)
 }
 
-fn run_with_limits<T>(
-    script: &Script,
+fn run_core_tight<P, R: core::fmt::Debug>(
+    outer: &Core<'_>,
     switches: Switches,
-    limits: Limits,
-    f: impl FnOnce(&mut Core<'_>) -> Res<T>,
-) -> Made<Result<T, Code>> {
-    let mut session = Session::open(script, setup_v320(switches, Limits::DEFAULT))
-        .map_err(|err| format!("{err:?}"))?;
-    session.run(script).map_err(|err| format!("{err:?}"))?;
-    let mut out = Err(Code::from(Fail::Invalid));
-    session
-        .checker
-        .inside(&mut session.own.store, |core| {
-            core.reset();
-            core.limits = limits;
-            core.ceiling = limits.max_steps;
-            core.steps = 0;
-            let before = core.heap.vars_len();
-            out = f(core);
-            let after = core.heap.vars_len();
-            assert_eq!(after, before, "heap.vars leaked across limits={limits:?}");
-        })
-        .map_err(|err| format!("{err:?}"))?;
-    Ok(out)
+    active: Limits,
+    prep: impl FnOnce(&mut Core<'_>) -> Res<P>,
+    op: impl FnOnce(&mut Core<'_>, P) -> Res<R>,
+) -> Result<R, Code> {
+    let setup_limits = Limits {
+        max_steps: BIG_LIMITS.max_steps,
+        max_nodes: active.max_nodes,
+        max_depth: BIG_LIMITS.max_depth,
+    };
+    let mut core = Core::new(
+        outer.tables,
+        outer.library,
+        setup_limits,
+        switches,
+        true,
+        None,
+    );
+    core.look_back(outer.visible);
+    let prepared = prep(&mut core)?;
+    core.limits = active;
+    core.ceiling = active.max_steps;
+    core.steps = 0;
+    core.wasted = 0;
+    core.depth = 0;
+    let before = core.heap.vars_len();
+    let res = op(&mut core, prepared);
+    let after = core.heap.vars_len();
+    assert_eq!(
+        after, before,
+        "heap.vars leaked under limits={active:?} res={res:?}"
+    );
+    res
 }
 
-fn find_min_u64(hi_init: u64, mut ok: impl FnMut(u64) -> Made<bool>) -> Made<u64> {
+fn find_min_u64(hi_init: u64, mut ok: impl FnMut(u64) -> bool) -> u64 {
     let mut lo = 0_u64;
     let mut hi = hi_init;
-    assert!(ok(hi)?, "upper bound {hi} failed");
+    assert!(ok(hi), "upper bound {hi} failed");
     while lo < hi {
         let mid = lo.saturating_add(hi.saturating_sub(lo) >> 1);
-        if ok(mid)? {
+        if ok(mid) {
             hi = mid;
         } else {
             lo = mid.saturating_add(1);
         }
     }
-    Ok(lo)
+    lo
 }
 
-fn find_min_u32(hi_init: u32, mut ok: impl FnMut(u32) -> Made<bool>) -> Made<u32> {
+fn find_min_u32(hi_init: u32, mut ok: impl FnMut(u32) -> bool) -> u32 {
     let mut lo = 0_u32;
     let mut hi = hi_init;
-    assert!(ok(hi)?, "upper bound {hi} failed");
+    assert!(ok(hi), "upper bound {hi} failed");
     while lo < hi {
         let mid = lo.saturating_add(hi.saturating_sub(lo) >> 1);
-        if ok(mid)? {
+        if ok(mid) {
             hi = mid;
         } else {
             lo = mid.saturating_add(1);
         }
     }
-    Ok(lo)
+    lo
+}
+
+fn check_axis<P>(
+    outer: &Core<'_>,
+    switches: Switches,
+    axis: (bool, Code, u64),
+    prep: impl Fn(&mut Core<'_>) -> Res<P> + Copy,
+    op: impl Fn(&mut Core<'_>, P) -> Res<bool> + Copy,
+    make: impl Fn(u64) -> Limits,
+) {
+    let (expected, err_code, limit) = axis;
+    assert_eq!(
+        run_core_tight(outer, switches, make(limit), prep, op),
+        Ok(expected)
+    );
+    if limit > 0 {
+        assert_eq!(
+            run_core_tight(outer, switches, make(limit.saturating_sub(1)), prep, op),
+            Err(err_code)
+        );
+    }
+}
+
+fn measure_core_cliff<P>(
+    outer: &Core<'_>,
+    switches: Switches,
+    expected: bool,
+    prep: impl Fn(&mut Core<'_>) -> Res<P> + Copy,
+    op: impl Fn(&mut Core<'_>, P) -> Res<bool> + Copy,
+) -> Cliff {
+    let mk_steps = |s| Limits {
+        max_steps: s,
+        ..BIG_LIMITS
+    };
+    let steps = find_min_u64(BIG_LIMITS.max_steps, |s| {
+        run_core_tight(outer, switches, mk_steps(s), prep, op) == Ok(expected)
+    });
+    check_axis(
+        outer,
+        switches,
+        (expected, Code::STEPS, steps),
+        prep,
+        op,
+        mk_steps,
+    );
+
+    let mk_nodes = |n| Limits {
+        max_nodes: n,
+        ..BIG_LIMITS
+    };
+    let nodes = find_min_u32(BIG_LIMITS.max_nodes, |n| {
+        run_core_tight(outer, switches, mk_nodes(n), prep, op) == Ok(expected)
+    });
+    check_axis(
+        outer,
+        switches,
+        (expected, Code::from(Fail::Nodes), u64::from(nodes)),
+        prep,
+        op,
+        |n| mk_nodes(u32::try_from(n).unwrap_or(u32::MAX)),
+    );
+
+    let mk_depth = |d| Limits {
+        max_depth: d,
+        ..BIG_LIMITS
+    };
+    let depth = find_min_u32(BIG_LIMITS.max_depth, |d| {
+        run_core_tight(outer, switches, mk_depth(d), prep, op) == Ok(expected)
+    });
+    check_axis(
+        outer,
+        switches,
+        (expected, Code::DEPTH, u64::from(depth)),
+        prep,
+        op,
+        |d| mk_depth(u32::try_from(d).unwrap_or(u32::MAX)),
+    );
+
+    Cliff {
+        steps,
+        nodes,
+        depth,
+    }
 }
 
 fn measure_cliff(
@@ -277,72 +497,926 @@ fn measure_cliff(
     switches: Switches,
     build: impl Fn(&mut Core<'_>) -> Res<bool> + Copy,
 ) -> Made<Cliff> {
-    let big = Limits {
-        max_steps: 50_000_000,
-        max_depth: 512,
-        max_nodes: 1 << 22,
+    let mut session =
+        Session::open(script, setup_v320(switches, BIG_LIMITS)).map_err(|e| format!("{e:?}"))?;
+    session.run(script).map_err(|e| format!("{e:?}"))?;
+    let mut cliff = Cliff {
+        steps: 0,
+        nodes: 0,
+        depth: 0,
     };
-    let steps = find_min_u64(big.max_steps, |s| {
-        let mut session =
-            Session::open(script, setup_v320(switches, big)).map_err(|e| format!("{e:?}"))?;
-        session.run(script).map_err(|e| format!("{e:?}"))?;
-        let mut ok = false;
-        session
-            .checker
-            .inside(&mut session.own.store, |core| {
-                core.reset();
-                core.limits.max_steps = s;
-                core.ceiling = s;
-                core.steps = 0;
-                ok = matches!(build(core), Ok(true));
-            })
-            .map_err(|e| format!("{e:?}"))?;
-        Ok(ok)
-    })?;
-    let nodes = find_min_u32(big.max_nodes, |n| {
-        let limits = Limits {
-            max_nodes: n,
-            ..big
-        };
-        let Ok(mut session) = Session::open(script, setup_v320(switches, limits)) else {
-            return Ok(false);
-        };
-        if session.run(script).is_err() {
-            return Ok(false);
-        }
-        let mut ok = false;
-        let _ = session.checker.inside(&mut session.own.store, |core| {
-            core.reset();
-            ok = matches!(build(core), Ok(true));
-        });
-        Ok(ok)
-    })?;
-    let depth = find_min_u32(big.max_depth, |d| {
-        let mut session =
-            Session::open(script, setup_v320(switches, big)).map_err(|e| format!("{e:?}"))?;
-        session.run(script).map_err(|e| format!("{e:?}"))?;
-        let mut ok = false;
-        session
-            .checker
-            .inside(&mut session.own.store, |core| {
-                core.reset();
-                core.limits.max_depth = d;
-                ok = matches!(build(core), Ok(true));
-            })
-            .map_err(|e| format!("{e:?}"))?;
-        Ok(ok)
-    })?;
-    Ok(Cliff {
-        steps,
-        nodes,
-        depth,
-    })
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            cliff = measure_core_cliff(outer, switches, true, |_| Ok(()), |core, ()| build(core));
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(cliff)
+}
+
+fn assert_cliff_le(label: &str, lhs: Cliff, rhs: Cliff) {
+    assert!(
+        lhs.steps <= rhs.steps,
+        "{label}: steps {} > {}",
+        lhs.steps,
+        rhs.steps
+    );
+    assert!(
+        lhs.nodes <= rhs.nodes,
+        "{label}: nodes {} > {}",
+        lhs.nodes,
+        rhs.nodes
+    );
+    assert!(
+        lhs.depth <= rhs.depth,
+        "{label}: depth {} > {}",
+        lhs.depth,
+        rhs.depth
+    );
 }
 
 fn check_conv_fg(core: &mut Core<'_>) -> Res<bool> {
     let f = lookup_val(core, "f")?;
     let g = lookup_val(core, "g")?;
     core.conv(f, g)
+}
+
+#[test]
+fn differential_unit_like_matches_ref_and_monotone_cliffs() -> Made<()> {
+    let base = parse_unit_script("")?;
+    let mut session = Session::open(&base, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&base).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            for (label, count, dep, let_wrap, cod, expected) in [
+                ("syn1", 1_usize, false, false, "U", true),
+                ("syn8", 8, false, false, "U", true),
+                ("syn32", 32, false, false, "U", true),
+                ("dep1", 1, true, false, "U", true),
+                ("dep8", 8, true, false, "U", true),
+                ("dep32", 32, true, false, "U", true),
+                ("letwrap8", 8, false, true, "U", true),
+                ("letwrap32", 32, false, true, "U", true),
+                ("neg_bool8", 8, false, false, "Bool", false),
+                ("neg_wrap8", 8, true, false, "Wrap", false),
+                ("neg_type4", 4, false, false, "Type", false),
+            ] {
+                let prep = |c: &mut Core<'_>| build_pi_chain(c, count, dep, let_wrap, cod);
+                let all_iter = measure_core_cliff(outer, Switches::ALL, expected, prep, |c, ty| {
+                    run_unit(c, ty, false)
+                });
+                let all_ref = measure_core_cliff(outer, Switches::ALL, expected, prep, |c, ty| {
+                    run_unit(c, ty, true)
+                });
+                let none_iter =
+                    measure_core_cliff(outer, Switches::NONE, expected, prep, |c, ty| {
+                        run_unit(c, ty, false)
+                    });
+                let none_ref =
+                    measure_core_cliff(outer, Switches::NONE, expected, prep, |c, ty| {
+                        run_unit(c, ty, true)
+                    });
+                assert_cliff_le(&format!("{label} ALL iter<=ref"), all_iter, all_ref);
+                assert_cliff_le(&format!("{label} NONE iter<=ref"), none_iter, none_ref);
+                assert_cliff_le(&format!("{label} iter ALL<=NONE"), all_iter, none_iter);
+            }
+            for count in [1_usize, 8, 32] {
+                let prep = |c: &mut Core<'_>| build_consecutive_let_pi(c, count, "U");
+                let all_iter = measure_core_cliff(outer, Switches::ALL, true, prep, |c, ty| {
+                    run_unit(c, ty, false)
+                });
+                let all_ref = measure_core_cliff(outer, Switches::ALL, true, prep, |c, ty| {
+                    run_unit(c, ty, true)
+                });
+                let none_iter = measure_core_cliff(outer, Switches::NONE, true, prep, |c, ty| {
+                    run_unit(c, ty, false)
+                });
+                let none_ref = measure_core_cliff(outer, Switches::NONE, true, prep, |c, ty| {
+                    run_unit(c, ty, true)
+                });
+                assert_cliff_le(
+                    &format!("consec_let{count} ALL iter<=ref"),
+                    all_iter,
+                    all_ref,
+                );
+                assert_cliff_le(
+                    &format!("consec_let{count} NONE iter<=ref"),
+                    none_iter,
+                    none_ref,
+                );
+                assert_cliff_le(
+                    &format!("consec_let{count} iter ALL<=NONE"),
+                    all_iter,
+                    none_iter,
+                );
+            }
+        })
+        .map_err(|e| format!("{e:?}"))?;
+
+    for n in [1_usize, 8, 32] {
+        let script = alias_script(n, "U")?;
+        let mut s = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+            .map_err(|e| format!("{e:?}"))?;
+        s.run(&script).map_err(|e| format!("{e:?}"))?;
+        s.checker
+            .inside(&mut s.own.store, |outer| {
+                let prep = |c: &mut Core<'_>| lookup_val(c, "F0");
+                let all_iter = measure_core_cliff(outer, Switches::ALL, true, prep, |c, ty| {
+                    run_unit(c, ty, false)
+                });
+                let all_ref = measure_core_cliff(outer, Switches::ALL, true, prep, |c, ty| {
+                    run_unit(c, ty, true)
+                });
+                let none_iter = measure_core_cliff(outer, Switches::NONE, true, prep, |c, ty| {
+                    run_unit(c, ty, false)
+                });
+                let none_ref = measure_core_cliff(outer, Switches::NONE, true, prep, |c, ty| {
+                    run_unit(c, ty, true)
+                });
+                assert_cliff_le(&format!("alias{n} ALL iter<=ref"), all_iter, all_ref);
+                assert_cliff_le(&format!("alias{n} NONE iter<=ref"), none_iter, none_ref);
+                assert_cliff_le(&format!("alias{n} iter ALL<=NONE"), all_iter, none_iter);
+            })
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn p1_1_warmed_codomain_succeeds_at_single_remaining_step() -> Made<()> {
+    let script = parse_unit_script(
+        "(axiom u0 () U)\n\
+         (def idU () (-> A U) (\\ (x A) u0))\n",
+    )?;
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            let prep_pi = |c: &mut Core<'_>| {
+                let a = lookup_term(c, "A")?;
+                let u = lookup_term(c, "U")?;
+                let scope = c.heap.scope(0)?;
+                let _ = c.eval(a, &scope)?;
+                let u_val = c.eval(u, &scope)?;
+                assert!(c.unit_like(u_val)?);
+                let t_term = c.make(Node::Pi(a, u))?;
+                c.eval(t_term, &scope)
+            };
+            for use_ref in [false, true] {
+                let ok = run_core_tight(
+                    outer,
+                    Switches::ALL,
+                    Limits {
+                        max_steps: 1,
+                        ..BIG_LIMITS
+                    },
+                    prep_pi,
+                    |c, ty| run_unit(c, ty, use_ref),
+                );
+                assert_eq!(
+                    ok,
+                    Ok(true),
+                    "warmed codomain failed at 1 step (ref={use_ref})"
+                );
+                let oos = run_core_tight(
+                    outer,
+                    Switches::ALL,
+                    Limits {
+                        max_steps: 0,
+                        ..BIG_LIMITS
+                    },
+                    prep_pi,
+                    |c, ty| run_unit(c, ty, use_ref),
+                );
+                assert_eq!(oos, Err(Code::STEPS));
+            }
+
+            let prep_piof = |c: &mut Core<'_>| {
+                let u = lookup_term(c, "U")?;
+                let scope = c.heap.scope(0)?;
+                let u_val = c.eval(u, &scope)?;
+                assert!(c.unit_like(u_val)?);
+                let id_u = lookup_val(c, "idU")?;
+                let id_u = c.whnf(id_u, Mode::Full)?;
+                let pi_of = c.heap.make(Cell::PiOf(id_u))?;
+                let _ = c.domain(pi_of)?;
+                let a = lookup_val(c, "A")?;
+                let local = c.open_with(&[pi_of], a)?;
+                let body = c.codomain(id_u, local)?;
+                let _ = c.infer(body)?;
+                Ok(pi_of)
+            };
+            let iter_c = measure_core_cliff(outer, Switches::ALL, true, prep_piof, |c, ty| {
+                run_unit(c, ty, false)
+            });
+            let ref_c = measure_core_cliff(outer, Switches::ALL, true, prep_piof, |c, ty| {
+                run_unit(c, ty, true)
+            });
+            assert_cliff_le("piof warmed codomain iter<=ref", iter_c, ref_c);
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn p1_2a_warmed_closed_suffix_succeeds_in_one_step() -> Made<()> {
+    let script = parse_unit_script("")?;
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            let prep_warmed_s = |c: &mut Core<'_>| {
+                let s_term = build_pi_term(c, 64, false, false, "U")?;
+                let b_term = lookup_term(c, "B")?;
+                let scope = c.heap.scope(0)?;
+                let s_val = c.eval(s_term, &scope)?;
+                let _ = c.eval(b_term, &scope)?;
+                assert!(c.unit_like(s_val)?);
+                let t_term = c.make(Node::Pi(b_term, s_term))?;
+                c.eval(t_term, &scope)
+            };
+            for use_ref in [false, true] {
+                let ok1 = run_core_tight(
+                    outer,
+                    Switches::ALL,
+                    Limits {
+                        max_steps: 1,
+                        ..BIG_LIMITS
+                    },
+                    prep_warmed_s,
+                    |c, ty| run_unit(c, ty, use_ref),
+                );
+                assert_eq!(ok1, Ok(true));
+                let oos = run_core_tight(
+                    outer,
+                    Switches::ALL,
+                    Limits {
+                        max_steps: 0,
+                        ..BIG_LIMITS
+                    },
+                    prep_warmed_s,
+                    |c, ty| run_unit(c, ty, use_ref),
+                );
+                assert_eq!(oos, Err(Code::STEPS));
+            }
+            let c_iter = measure_core_cliff(outer, Switches::ALL, true, prep_warmed_s, |c, ty| {
+                run_unit(c, ty, false)
+            });
+            let c_ref = measure_core_cliff(outer, Switches::ALL, true, prep_warmed_s, |c, ty| {
+                run_unit(c, ty, true)
+            });
+            assert_cliff_le("p1_2a warmed suffix iter<=ref", c_iter, c_ref);
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn p1_2b_two_prefixes_sharing_closed_suffix_reuse_cache() -> Made<()> {
+    let script = parse_unit_script("")?;
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            let prep_two_prefixes = |c: &mut Core<'_>| {
+                let s_term = build_pi_term(c, 64, false, false, "U")?;
+                let b_term = lookup_term(c, "B")?;
+                let c_term = lookup_term(c, "C")?;
+                let t1_term = c.make(Node::Pi(c_term, s_term))?;
+                let t2_term = c.make(Node::Pi(b_term, s_term))?;
+                let scope = c.heap.scope(0)?;
+                let t1 = c.eval(t1_term, &scope)?;
+                let t2 = c.eval(t2_term, &scope)?;
+                let _ = c.eval(b_term, &scope)?;
+                Ok((s_term, t1, t2))
+            };
+            let after_t1_t2_one_step = run_core_tight(
+                outer,
+                Switches::ALL,
+                Limits {
+                    max_steps: 1,
+                    ..BIG_LIMITS
+                },
+                |c| {
+                    let (s_term, t1, t2) = prep_two_prefixes(c)?;
+                    assert!(c.unit_like(t1)?);
+                    let scope = c.heap.scope(0)?;
+                    let s_val = c.eval(s_term, &scope)?;
+                    Ok((s_val, t2))
+                },
+                |c, (_, t2)| c.unit_like(t2),
+            );
+            assert_eq!(after_t1_t2_one_step, Ok(true));
+
+            let after_t1_s_zero_steps = run_core_tight(
+                outer,
+                Switches::ALL,
+                Limits {
+                    max_steps: 0,
+                    ..BIG_LIMITS
+                },
+                |c| {
+                    let (s_term, t1, _) = prep_two_prefixes(c)?;
+                    assert!(c.unit_like(t1)?);
+                    let scope = c.heap.scope(0)?;
+                    c.eval(s_term, &scope)
+                },
+                check_unit,
+            );
+            assert_eq!(after_t1_s_zero_steps, Ok(true));
+
+            let pair_op_iter = |c: &mut Core<'_>, (_, t1, t2): (TermId, Val, Val)| {
+                Ok(c.unit_like(t1)? && c.unit_like(t2)?)
+            };
+            let pair_op_ref = |c: &mut Core<'_>, (_, t1, t2): (TermId, Val, Val)| {
+                Ok(unit_like_ref(c, t1)? && unit_like_ref(c, t2)?)
+            };
+            let pair_all_iter =
+                measure_core_cliff(outer, Switches::ALL, true, prep_two_prefixes, pair_op_iter);
+            let pair_all_ref =
+                measure_core_cliff(outer, Switches::ALL, true, prep_two_prefixes, pair_op_ref);
+            let pair_none_iter =
+                measure_core_cliff(outer, Switches::NONE, true, prep_two_prefixes, pair_op_iter);
+            assert_cliff_le(
+                "p1_2b two-prefix ALL iter<=ref",
+                pair_all_iter,
+                pair_all_ref,
+            );
+            assert_cliff_le("p1_2b two-prefix ALL<=NONE", pair_all_iter, pair_none_iter);
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn p1_2c_shared_dependent_suffix_reuses_cache() -> Made<()> {
+    let script = parse_unit_script("")?;
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            let prep_dep_pair = |c: &mut Core<'_>| build_shared_dep_suffix_pair(c, 24);
+            let dep_all_iter =
+                measure_core_cliff(outer, Switches::ALL, true, prep_dep_pair, |c, (t1, t2)| {
+                    Ok(c.unit_like(t1)? && c.unit_like(t2)?)
+                });
+            let dep_all_ref =
+                measure_core_cliff(outer, Switches::ALL, true, prep_dep_pair, |c, (t1, t2)| {
+                    Ok(unit_like_ref(c, t1)? && unit_like_ref(c, t2)?)
+                });
+            let dep_none_iter =
+                measure_core_cliff(outer, Switches::NONE, true, prep_dep_pair, |c, (t1, t2)| {
+                    Ok(c.unit_like(t1)? && c.unit_like(t2)?)
+                });
+            assert_cliff_le("p1_2c dep shared ALL iter<=ref", dep_all_iter, dep_all_ref);
+            assert_cliff_le("p1_2c dep shared ALL<=NONE", dep_all_iter, dep_none_iter);
+
+            let dep_t2_steps = run_core_tight(
+                outer,
+                Switches::ALL,
+                Limits {
+                    max_steps: 2,
+                    ..BIG_LIMITS
+                },
+                |c| {
+                    let (t1, t2) = build_shared_dep_suffix_pair(c, 24)?;
+                    let scope = c.heap.scope(0)?;
+                    let a_term = lookup_term(c, "A")?;
+                    let c_term = lookup_term(c, "C")?;
+                    let _ = c.eval(a_term, &scope)?;
+                    let _ = c.eval(c_term, &scope)?;
+                    assert!(c.unit_like(t1)?);
+                    Ok(t2)
+                },
+                check_unit,
+            );
+            assert_eq!(dep_t2_steps, Ok(true));
+
+            let dep_far_t2_steps = run_core_tight(
+                outer,
+                Switches::ALL,
+                Limits {
+                    max_steps: 2,
+                    ..BIG_LIMITS
+                },
+                |c| {
+                    let a = lookup_term(c, "A")?;
+                    let b = lookup_term(c, "B")?;
+                    let cc = lookup_term(c, "C")?;
+                    let p = lookup_term(c, "P")?;
+                    let mut suffix = lookup_term(c, "U")?;
+                    for idx in (0..40_usize).rev() {
+                        let shift = u32::try_from(idx).map_err(|_| Fail::Nodes)?;
+                        let bv = c.make(Node::BVar(shift))?;
+                        let dom = c.make(Node::App(p, bv))?;
+                        suffix = c.make(Node::Pi(dom, suffix))?;
+                    }
+                    let ax = c.make(Node::Pi(a, suffix))?;
+                    let t1 = c.make(Node::Pi(b, ax))?;
+                    let t2 = c.make(Node::Pi(cc, ax))?;
+                    let scope = c.heap.scope(0)?;
+                    let _ = c.eval(a, &scope)?;
+                    let _ = c.eval(cc, &scope)?;
+                    let v1 = c.eval(t1, &scope)?;
+                    let v2 = c.eval(t2, &scope)?;
+                    assert!(c.unit_like(v1)?);
+                    Ok(v2)
+                },
+                check_unit,
+            );
+            assert_eq!(dep_far_t2_steps, Ok(true));
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn p1_2d_shared_poly_rooted_suffix_reuses_cache() -> Made<()> {
+    let script = parse_unit_script(
+        "(data PolyU (u) 0 0 0 - (S u) ((PolyU.mk 0 (@ PolyU u)))\n\
+          ((PolyU.rec (v u) n 1 1 ((m (-> (@ PolyU u) (S v))) (i (m (@ PolyU.mk u))))\n\
+           (! (t (@ PolyU u)) (m t)) ((PolyU.mk 0 i)))))\n\
+         (axiom PA (u) (S u))\n",
+    )?;
+    let script = with_inductive_flags(script, "PolyU", ETA_FLAGS);
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            let poly_res = run_core_tight(
+                outer,
+                Switches::ALL,
+                BIG_LIMITS,
+                |c| {
+                    let poly_u = c.names.lookup("PolyU").ok_or(Fail::Invalid)?;
+                    let poly_a = c.names.lookup("PA").ok_or(Fail::Invalid)?;
+                    let params = c.constant(poly_u).ok_or(Fail::Invalid)?.params;
+                    let param_name = *c.params(params)?.first().ok_or(Fail::Invalid)?;
+                    let p_lvl = c.levels.param(param_name).ok_or(Fail::Nodes)?;
+                    let p_list = c.heap.terms.level_list(&[p_lvl])?;
+                    let zero_list = c.heap.terms.level_list(&[LevelId(0)])?;
+                    let one = c.levels.succ(LevelId(0)).ok_or(Fail::Nodes)?;
+                    let one_list = c.heap.terms.level_list(&[one])?;
+                    let root0 = c.root(params, zero_list)?;
+                    let root1 = c.root(params, one_list)?;
+                    let pu = c.make(Node::Const {
+                        name: poly_u,
+                        levels: p_list,
+                    })?;
+                    let pa = c.make(Node::Const {
+                        name: poly_a,
+                        levels: p_list,
+                    })?;
+                    let mut suffix = pu;
+                    for _ in 0..32 {
+                        suffix = c.make(Node::Pi(pa, suffix))?;
+                    }
+                    let b_term = lookup_term(c, "B")?;
+                    let c_term = lookup_term(c, "C")?;
+                    let t1 = c.make(Node::Pi(c_term, suffix))?;
+                    let t2 = c.make(Node::Pi(b_term, suffix))?;
+                    let s0 = c.heap.scope(root0)?;
+                    let s1 = c.heap.scope(root1)?;
+                    let _ = c.eval(b_term, &s0)?;
+                    let _ = c.eval(b_term, &s1)?;
+                    let v1_r0 = c.eval(t1, &s0)?;
+                    let v2_r0 = c.eval(t2, &s0)?;
+                    let v2_r1 = c.eval(t2, &s1)?;
+                    assert!(c.unit_like(v1_r0)?);
+                    Ok((v2_r0, v2_r1))
+                },
+                |c, (v2_r0, v2_r1)| {
+                    c.limits.max_steps = 1;
+                    c.ceiling = 1;
+                    c.steps = 0;
+                    let ok0 = c.unit_like(v2_r0)?;
+                    c.limits.max_steps = BIG_LIMITS.max_steps;
+                    c.ceiling = BIG_LIMITS.max_steps;
+                    c.steps = 0;
+                    let ok1 = c.unit_like(v2_r1)?;
+                    Ok(ok0 && ok1)
+                },
+            );
+            assert_eq!(poly_res, Ok(true));
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn consecutive_let_chain_accepts_under_default_depth() -> Made<()> {
+    let script = parse_unit_script("")?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        let (res, before, after) =
+            run_in_fresh(&script, setup_v320(switches, Limits::DEFAULT), |core| {
+                let ty = build_consecutive_let_pi(core, 600, "U")?;
+                let f = core.heap.local(0, ty)?;
+                let g = core.heap.local(1, ty)?;
+                let shallow = build_consecutive_let_pi(core, 16, "U")?;
+                let sf = core.heap.local(0, shallow)?;
+                let sg = core.heap.local(1, shallow)?;
+                Ok(core.unit_like(ty)?
+                    && core.unit_eta(f, g)?
+                    && core.unit_like(shallow)?
+                    && core.conv(sf, sg)?)
+            })?;
+        assert_eq!(
+            after, before,
+            "vars leaked for consecutive let sw={switches:?}"
+        );
+        assert_eq!(res, Ok(true), "600 consecutive lets failed sw={switches:?}");
+    }
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            let c600 = measure_core_cliff(
+                outer,
+                Switches::ALL,
+                true,
+                |c| build_consecutive_let_pi(c, 600, "U"),
+                check_unit,
+            );
+            assert!(c600.depth < 32, "600 consecutive lets depth={}", c600.depth);
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn warmed_closed_and_open_let_respect_eval_cache() -> Made<()> {
+    let script = parse_unit_script("(axiom F4 () (-> A (-> A (-> A (-> A Type)))))\n")?;
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            let prep_warmed_closed_let = |c: &mut Core<'_>| {
+                let a = lookup_term(c, "A")?;
+                let u = lookup_term(c, "U")?;
+                let sort1 = lookup_term(c, "Type")?;
+                let mut let_chain = u;
+                for _ in 0..32 {
+                    let_chain = c.make(Node::Let(sort1, a, let_chain))?;
+                }
+                let scope = c.heap.scope(0)?;
+                let _ = c.eval(a, &scope)?;
+                let u_val = c.eval(let_chain, &scope)?;
+                assert!(c.unit_like(u_val)?);
+                let pi = c.make(Node::Pi(a, let_chain))?;
+                c.eval(pi, &scope)
+            };
+            let iter_c = measure_core_cliff(
+                outer,
+                Switches::ALL,
+                true,
+                prep_warmed_closed_let,
+                |c, ty| run_unit(c, ty, false),
+            );
+            let ref_c = measure_core_cliff(
+                outer,
+                Switches::ALL,
+                true,
+                prep_warmed_closed_let,
+                |c, ty| run_unit(c, ty, true),
+            );
+            assert_cliff_le("warmed closed let iter<=ref", iter_c, ref_c);
+            assert_eq!(iter_c.steps, 1);
+
+            let prep_warmed_open_let = |c: &mut Core<'_>| {
+                let a = lookup_term(c, "A")?;
+                let f4 = lookup_term(c, "F4")?;
+                let u = lookup_term(c, "U")?;
+                let sort1 = lookup_term(c, "Type")?;
+                let bv0 = c.make(Node::BVar(0))?;
+                let app1 = c.make(Node::App(f4, bv0))?;
+                let app2 = c.make(Node::App(app1, bv0))?;
+                let app3 = c.make(Node::App(app2, bv0))?;
+                let big_val = c.make(Node::App(app3, bv0))?;
+                let open_let = c.make(Node::Let(sort1, big_val, u))?;
+                let pi = c.make(Node::Pi(a, open_let))?;
+                let scope = c.heap.scope(0)?;
+                let a_val = c.eval(a, &scope)?;
+                let pi_val = c.eval(pi, &scope)?;
+                let local = c.open_with(&[pi_val], a_val)?;
+                let opened = c.heap.opened(pi_val)?;
+                let bound = c.heap.bind(&opened, local)?;
+                let u_val = c.eval(open_let, &bound)?;
+                assert!(c.unit_like(u_val)?);
+                Ok(pi_val)
+            };
+            let open_iter =
+                measure_core_cliff(outer, Switches::ALL, true, prep_warmed_open_let, |c, ty| {
+                    run_unit(c, ty, false)
+                });
+            let open_ref =
+                measure_core_cliff(outer, Switches::ALL, true, prep_warmed_open_let, |c, ty| {
+                    run_unit(c, ty, true)
+                });
+            assert_cliff_le("warmed open let iter<=ref", open_iter, open_ref);
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn wrong_inductive_arity_rejected() -> Made<()> {
+    let script = parse_unit_script("")?;
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            for switches in [Switches::ALL, Switches::NONE] {
+                for use_ref in [false, true] {
+                    let res = run_core_tight(
+                        outer,
+                        switches,
+                        BIG_LIMITS,
+                        |c| {
+                            let box_u = lookup_val(c, "BoxU")?;
+                            let a = lookup_val(c, "A")?;
+                            let exact = c.heap.apply(box_u, &[a])?;
+                            let over = c.heap.apply(box_u, &[a, a])?;
+                            let a_term = lookup_term(c, "A")?;
+                            let box_u_term = lookup_term(c, "BoxU")?;
+                            let pi_under = c.make(Node::Pi(a_term, box_u_term))?;
+                            let scope = c.heap.scope(0)?;
+                            let pi_under_val = c.eval(pi_under, &scope)?;
+                            Ok((box_u, exact, over, pi_under_val))
+                        },
+                        |c, (under, exact, over, pi_under)| {
+                            Ok((
+                                run_unit(c, under, use_ref)?,
+                                run_unit(c, exact, use_ref)?,
+                                run_unit(c, over, use_ref)?,
+                                run_unit(c, pi_under, use_ref)?,
+                            ))
+                        },
+                    );
+                    assert_eq!(
+                        res,
+                        Ok((false, true, false, false)),
+                        "wrong arity mismatch sw={switches:?} ref={use_ref}"
+                    );
+                }
+            }
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn nested_dependent_pi_of_accepts_and_matches_ref() -> Made<()> {
+    let script = parse_unit_script(
+        "(axiom u0 () U)\n\
+         (axiom b0 () Bool)\n\
+         (def depLamU () (! (x A) (! (y (P x)) (! (z (R x y)) U))) (\\ (x A) (\\ (y (P x)) (\\ (z (R x y)) u0))))\n\
+         (def depLamB () (! (x A) (! (y (P x)) (! (z (R x y)) Bool))) (\\ (x A) (\\ (y (P x)) (\\ (z (R x y)) b0))))\n",
+    )?;
+    let mut session = Session::open(&script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    session.run(&script).map_err(|e| format!("{e:?}"))?;
+    session
+        .checker
+        .inside(&mut session.own.store, |outer| {
+            for (name, expected) in [("depLamU", true), ("depLamB", false)] {
+                let prep = |c: &mut Core<'_>| {
+                    let lam = lookup_val(c, name)?;
+                    let lam = c.whnf(lam, Mode::Full)?;
+                    c.heap.make(Cell::PiOf(lam))
+                };
+                let all_iter = measure_core_cliff(outer, Switches::ALL, expected, prep, |c, ty| {
+                    run_unit(c, ty, false)
+                });
+                let all_ref = measure_core_cliff(outer, Switches::ALL, expected, prep, |c, ty| {
+                    run_unit(c, ty, true)
+                });
+                let none_iter =
+                    measure_core_cliff(outer, Switches::NONE, expected, prep, |c, ty| {
+                        run_unit(c, ty, false)
+                    });
+                assert_cliff_le(&format!("piof {name} ALL iter<=ref"), all_iter, all_ref);
+                assert_cliff_le(&format!("piof {name} ALL<=NONE"), all_iter, none_iter);
+            }
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn cyclic_alias_exhausts_steps_without_poisoning_or_leaking() -> Made<()> {
+    let script = parse_unit_script("")?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        let (res, before, after) =
+            run_in_fresh(&script, setup_v320(switches, Limits::DEFAULT), |core| {
+                let a = lookup_term(core, "A")?;
+                let ty_sort = lookup_term(core, "Type")?;
+                let self_cyc = NameId(u32::MAX.saturating_sub(1));
+                let left_cyc = NameId(u32::MAX.saturating_sub(2));
+                let right_cyc = NameId(u32::MAX.saturating_sub(3));
+                let self_const = core.make(Node::Const {
+                    name: self_cyc,
+                    levels: 0,
+                })?;
+                let left_const = core.make(Node::Const {
+                    name: left_cyc,
+                    levels: 0,
+                })?;
+                let right_const = core.make(Node::Const {
+                    name: right_cyc,
+                    levels: 0,
+                })?;
+                let self_body = core.make(Node::Pi(a, self_const))?;
+                let left_body = core.make(Node::Pi(a, right_const))?;
+                let right_body = core.make(Node::Pi(a, left_const))?;
+                for (name, body) in [
+                    (self_cyc, self_body),
+                    (left_cyc, left_body),
+                    (right_cyc, right_body),
+                ] {
+                    let idx = core.own.constants.len();
+                    core.own.by_name.insert(name, idx);
+                    core.own.constants.push(Constant {
+                        params: 0,
+                        arity: 0,
+                        ty: ty_sort,
+                        kind: Kind::Definition {
+                            value: body,
+                            rank: 1,
+                            native: None,
+                            method: 0,
+                        },
+                        proof: Proof::Never,
+                        skip: 0,
+                    });
+                }
+                let v1 = core.heap.make(Cell::Const {
+                    name: self_cyc,
+                    levels: 0,
+                })?;
+                let v2 = core.heap.make(Cell::Const {
+                    name: left_cyc,
+                    levels: 0,
+                })?;
+                for v in [v1, v2] {
+                    let vars_before = core.heap.vars_len();
+                    core.limits.max_steps = 64;
+                    core.ceiling = 64;
+                    core.steps = 0;
+                    let err = core.unit_like(v);
+                    assert_eq!(err, Err(Code::STEPS));
+                    assert_eq!(core.heap.vars_len(), vars_before);
+                    assert_eq!(core.caches.get(Side::Unit, v), Val::NONE);
+                    assert_eq!(core.caches.unit_pi.held(), 0);
+                }
+                core.limits = Limits::DEFAULT;
+                core.ceiling = Limits::DEFAULT.max_steps;
+                core.steps = 0;
+                let ok_ty = build_pi_chain(core, 8, false, false, "U")?;
+                core.unit_like(ok_ty)
+            })?;
+        assert_eq!(after, before);
+        assert_eq!(res, Ok(true));
+    }
+    Ok(())
+}
+
+#[test]
+fn vars_len_restored_on_steps_nodes_and_depth_errors() -> Made<()> {
+    let syn_script = make_syn_script(128, "U")?;
+    let al_script = alias_script(64, "U")?;
+    let base_script = parse_unit_script("")?;
+    for (label, script) in [("syn", &syn_script), ("alias", &al_script)] {
+        let mut s = Session::open(script, setup_v320(Switches::ALL, BIG_LIMITS))
+            .map_err(|e| format!("{e:?}"))?;
+        s.run(script).map_err(|e| format!("{e:?}"))?;
+        s.checker
+            .inside(&mut s.own.store, |outer| {
+                let cliff = measure_core_cliff(
+                    outer,
+                    Switches::ALL,
+                    true,
+                    |_| Ok(()),
+                    |c, ()| check_conv_fg(c),
+                );
+                assert!(cliff.steps > 1, "{label} steps={}", cliff.steps);
+                assert!(cliff.nodes > 1, "{label} nodes={}", cliff.nodes);
+                assert!(cliff.depth > 0, "{label} depth={}", cliff.depth);
+            })
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    let mut s = Session::open(&base_script, setup_v320(Switches::ALL, BIG_LIMITS))
+        .map_err(|e| format!("{e:?}"))?;
+    s.run(&base_script).map_err(|e| format!("{e:?}"))?;
+    s.checker
+        .inside(&mut s.own.store, |outer| {
+            let prep_dep = |c: &mut Core<'_>| build_pi_chain(c, 64, true, false, "U");
+            let dep_cliff = measure_core_cliff(outer, Switches::ALL, true, prep_dep, check_unit);
+            assert!(dep_cliff.steps > 1);
+            assert!(dep_cliff.nodes > 1);
+            assert!(dep_cliff.depth > 0);
+            for tight_nodes in [
+                dep_cliff.nodes.saturating_sub(1),
+                dep_cliff.nodes.saturating_sub(4),
+                dep_cliff.nodes >> 1,
+            ] {
+                let res = run_core_tight(
+                    outer,
+                    Switches::ALL,
+                    Limits {
+                        max_nodes: tight_nodes,
+                        ..BIG_LIMITS
+                    },
+                    prep_dep,
+                    check_unit,
+                );
+                assert_eq!(res, Err(Code::from(Fail::Nodes)));
+            }
+            for tight_depth in [0_u32, dep_cliff.depth.saturating_sub(1)] {
+                let res = run_core_tight(
+                    outer,
+                    Switches::ALL,
+                    Limits {
+                        max_depth: tight_depth,
+                        ..BIG_LIMITS
+                    },
+                    prep_dep,
+                    check_unit,
+                );
+                assert_eq!(res, Err(Code::DEPTH));
+            }
+            let prep_let = |c: &mut Core<'_>| build_consecutive_let_pi(c, 64, "U");
+            let let_cliff = measure_core_cliff(outer, Switches::ALL, true, prep_let, check_unit);
+            assert!(let_cliff.steps > 1);
+            assert!(let_cliff.depth > 0);
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[test]
+fn unit_pi_cache_gating_reset_pending_rollback_and_cap() -> Made<()> {
+    let script = parse_unit_script("")?;
+    let (res_off, b_off, a_off) =
+        run_in_fresh(&script, setup_v320(without(6), Limits::DEFAULT), |core| {
+            let ty = build_pi_chain(core, 32, false, false, "U")?;
+            let ok = core.unit_like(ty)?;
+            assert_eq!(core.caches.unit_pi.held(), 0);
+            assert_eq!(core.caches.get(Side::Unit, ty), Val::NONE);
+            Ok(ok)
+        })?;
+    assert_eq!(a_off, b_off);
+    assert_eq!(res_off, Ok(true));
+
+    let (res_on, b_on, a_on) = run_in_fresh(
+        &script,
+        setup_v320(Switches::ALL, Limits::DEFAULT),
+        |core| {
+            let base_ty = build_pi_chain(core, 16, false, false, "U")?;
+            assert!(core.unit_like(base_ty)?);
+            let before_pending = core.caches.unit_pi.held();
+            assert!(before_pending > 0);
+
+            core.caches.begin_pending();
+            let pend_ty = build_pi_chain(core, 32, false, false, "Bool")?;
+            assert!(!core.unit_like(pend_ty)?);
+            assert!(core.caches.unit_pi.held() > before_pending);
+            assert_ne!(core.caches.get(Side::Unit, pend_ty), Val::NONE);
+            core.caches.end_pending();
+
+            assert_eq!(core.caches.get(Side::Unit, pend_ty), Val::NONE);
+            assert!(core.caches.unit_pi.held() <= before_pending);
+
+            let huge_ty = build_pi_chain(core, 4500, false, false, "U")?;
+            assert!(core.unit_like(huge_ty)?);
+            assert!(core.caches.unit_pi.held() <= (1 << 12) + 64);
+
+            core.reset();
+            assert_eq!(core.caches.unit_pi.held(), 0);
+            assert_eq!(core.caches.held().iter().sum::<usize>(), 0);
+            Ok(true)
+        },
+    )?;
+    assert_eq!(a_on, b_on);
+    assert_eq!(res_on, Ok(true));
+    Ok(())
 }
 
 #[test]
@@ -524,54 +1598,6 @@ fn pi_of_lambda_unit_eta_accepts() -> Made<()> {
 }
 
 #[test]
-fn vars_len_restored_on_steps_errors_for_syntactic_dep_and_alias_pis() -> Made<()> {
-    let syn_script = make_syn_script(512, "U")?;
-    let al_script = alias_script(256, "U")?;
-    for (label, script) in [("syn", &syn_script), ("alias", &al_script)] {
-        let cliff = measure_cliff(script, Switches::ALL, check_conv_fg)?;
-        assert!(cliff.steps > 1, "{label} min_steps tiny: {cliff:?}");
-        for budget in [1_u64, cliff.steps >> 1, cliff.steps.saturating_sub(1)] {
-            let limits = Limits {
-                max_steps: budget,
-                max_depth: Limits::DEFAULT.max_depth,
-                max_nodes: Limits::DEFAULT.max_nodes,
-            };
-            let res = run_with_limits(script, Switches::ALL, limits, check_conv_fg)?;
-            assert_eq!(
-                res,
-                Err(Code::STEPS),
-                "{label} budget={budget} expected STEPS (min={})",
-                cliff.steps
-            );
-        }
-        let exact = Limits {
-            max_steps: cliff.steps,
-            max_depth: Limits::DEFAULT.max_depth,
-            max_nodes: Limits::DEFAULT.max_nodes,
-        };
-        assert_eq!(
-            run_with_limits(script, Switches::ALL, exact, check_conv_fg)?,
-            Ok(true)
-        );
-    }
-    let dep_script = parse_unit_script("")?;
-    let (res, before, after) = run_in_fresh(
-        &dep_script,
-        setup_v320(Switches::ALL, Limits::DEFAULT),
-        |core| {
-            let ty = build_pi_chain(core, 512, true, false, "U")?;
-            core.limits.max_steps = 128;
-            core.ceiling = 128;
-            core.steps = 0;
-            core.unit_like(ty)
-        },
-    )?;
-    assert_eq!(after, before, "vars leaked on dep STEPS error");
-    assert_eq!(res, Err(Code::STEPS));
-    Ok(())
-}
-
-#[test]
 fn unit_eta_cliffs_satisfy_all_le_none() -> Made<()> {
     let cases: Vec<(&str, Script)> = alloc::vec![
         ("syn64", make_syn_script(64, "U")?),
@@ -581,24 +1607,7 @@ fn unit_eta_cliffs_satisfy_all_le_none() -> Made<()> {
     for (label, script) in cases {
         let all = measure_cliff(&script, Switches::ALL, check_conv_fg)?;
         let none = measure_cliff(&script, Switches::NONE, check_conv_fg)?;
-        assert!(
-            all.steps <= none.steps,
-            "{label}: ALL steps {} > NONE steps {}",
-            all.steps,
-            none.steps
-        );
-        assert!(
-            all.nodes <= none.nodes,
-            "{label}: ALL nodes {} > NONE nodes {}",
-            all.nodes,
-            none.nodes
-        );
-        assert!(
-            all.depth <= none.depth,
-            "{label}: ALL depth {} > NONE depth {}",
-            all.depth,
-            none.depth
-        );
+        assert_cliff_le(label, all, none);
         assert!(
             all.depth < 32,
             "{label}: ALL depth {} should be O(1)",
@@ -618,9 +1627,7 @@ fn unit_eta_cliffs_satisfy_all_le_none() -> Made<()> {
         let g = core.heap.local(1, ty)?;
         core.conv(f, g)
     })?;
-    assert!(dep_all.steps <= dep_none.steps);
-    assert!(dep_all.nodes <= dep_none.nodes);
-    assert!(dep_all.depth <= dep_none.depth);
+    assert_cliff_le("dep64", dep_all, dep_none);
     assert!(dep_all.depth < 32);
     Ok(())
 }
@@ -648,9 +1655,7 @@ fn shared_alias_cache_reuses_unit_result_under_all() -> Made<()> {
     };
     let all = measure_cliff(&script, Switches::ALL, run_pair)?;
     let none = measure_cliff(&script, Switches::NONE, run_pair)?;
-    assert!(all.steps <= none.steps);
-    assert!(all.nodes <= none.nodes);
-    assert!(all.depth <= none.depth);
+    assert_cliff_le("shared_alias", all, none);
     Ok(())
 }
 
