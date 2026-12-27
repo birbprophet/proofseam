@@ -305,7 +305,8 @@ const evaluateProgram = (
     if (steps > workLimit) throw ObligationBudgetError.make({ steps });
   };
   const cloneState = (st: State): State => {
-    charge(1 + st.vars.size + st.heap.size);
+    charge(1 + st.heap.size);
+    st.vars.indexKeys(index.isWritten, charge);
     return V.copyState(st);
   };
   const record = (kind: ObligationFindingKind, node: AstNode) => {
@@ -708,7 +709,7 @@ const evaluateProgram = (
       exposeIn(st, v, c, lost, false);
       if (lost) touch(v, true);
     });
-    st.vars.each((b, v) => {
+    const invalidateBinding = (b: Binding, v: Val) => {
       let nested = nestedWrites.get(b);
       if (nested === undefined) {
         nested = index.writtenInClosure(b);
@@ -717,7 +718,8 @@ const evaluateProgram = (
       if (!nested) return;
       if (lost) st.vars.set(b, fresh(v, index.mayAlias(b)));
       else st.vars.delete(b);
-    });
+    };
+    st.vars.each(invalidateBinding, index.isWritten);
   };
   const applyEffects = (st: State, effects: Effects) => {
     touched.addAll(effects.cells);
@@ -781,6 +783,7 @@ const evaluateProgram = (
     if (a.dead) return [b, vb ?? undef];
     if (b.dead) return [a, va ?? undef];
     const memo = new Map<string, Val>();
+    a.vars.indexKeys(index.isWritten, charge);
     const out: State = {
       vars: a.vars.fork(),
       heap: a.heap.fork(),

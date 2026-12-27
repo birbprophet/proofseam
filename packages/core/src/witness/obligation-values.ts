@@ -89,6 +89,9 @@ interface Chunk<K, V> {
   readonly vals: Array<V | undefined>;
   live: number;
   mine: number;
+  filter?:
+    | { readonly matches: (k: K) => boolean; readonly mask: number }
+    | undefined;
 }
 const place = (k: Slot): number => k.id % CHUNK_SIZE;
 
@@ -145,7 +148,12 @@ export class SlotMap<K extends Slot, V extends object> {
   fork(): SlotMap<K, V> {
     if (!this.eager) return new SlotMap(this.copy, false, this);
     const out = new SlotMap<K, V>(this.copy, true);
-    this.each((k, v) => out.keep(k, this.copy(v)));
+    for (const [index, chunk] of this.chunks) {
+      visitSlots(chunk.keys, chunk.vals, chunk.live, (k, v) =>
+        out.keep(k, this.copy(v))
+      );
+      out.owned(index).filter = chunk.filter;
+    }
     return out;
   }
   get(k: K): V | undefined {
@@ -155,6 +163,7 @@ export class SlotMap<K extends Slot, V extends object> {
     const at = place(k);
     const chunk = this.owned(k.id >> CHUNK_BITS);
     if (chunk.vals[at] === undefined) this.size += 1;
+    chunk.filter = undefined;
     chunk.live |= 1 << at;
     chunk.mine &= ~(1 << at);
     chunk.keys[at] = k;
@@ -178,14 +187,32 @@ export class SlotMap<K extends Slot, V extends object> {
     const at = place(k);
     const chunk = this.owned(k.id >> CHUNK_BITS);
     this.size -= 1;
+    chunk.filter = undefined;
     chunk.live &= ~(1 << at);
     chunk.keys[at] = undefined;
     chunk.vals[at] = undefined;
     if (chunk.live === 0) this.chunks.delete(k.id >> CHUNK_BITS);
   }
-  each(visit: (k: K, v: V) => void): void {
-    for (const { keys, live, vals } of this.chunks.values())
-      visitSlots(keys, vals, live, visit);
+  indexKeys(matches: (k: K) => boolean, charge: (work: number) => void): void {
+    charge(this.chunks.size);
+    for (const chunk of this.chunks.values()) {
+      if (chunk.filter?.matches === matches) continue;
+      let mask = 0;
+      visitSlots(chunk.keys, chunk.vals, chunk.live, (k) => {
+        charge(1);
+        if (matches(k)) mask |= 1 << place(k);
+      });
+      chunk.filter = { matches, mask };
+    }
+  }
+  each(visit: (k: K, v: V) => void, candidates?: (k: K) => boolean): void {
+    for (const { keys, live, vals, filter } of this.chunks.values()) {
+      const mask =
+        !this.eager && filter !== undefined && filter.matches === candidates
+          ? filter.mask
+          : live;
+      visitSlots(keys, vals, mask, visit);
+    }
   }
   eachMarked(marks: Marks, visit: (k: K, v: V, lost: boolean) => void): void {
     for (const [index, { keys, live, vals }] of this.chunks) {

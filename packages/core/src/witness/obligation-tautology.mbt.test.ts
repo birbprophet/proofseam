@@ -6522,8 +6522,16 @@ it.effect(
               HELPER_CASES,
               Number(index)
             );
+            const filename = `${name}.mbt.test.ts`;
+            const analyze = (copiesEagerly: boolean) =>
+              W.detectTautologicalObligations({
+                filename,
+                source,
+                copiesEagerly,
+              });
+            assert.deepStrictEqual(analyze(false), analyze(true), name);
             const actual = Arr.map(
-              W.collectDiagnostics({ filename: `${name}.mbt.test.ts`, source }),
+              W.collectDiagnostics({ filename, source }),
               (f) => f.code
             );
             assert.deepStrictEqual(actual, expected, name);
@@ -6569,4 +6577,33 @@ it.effect(
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   30_000
+);
+
+it.effect(
+  "analyzes its own source below 25 million steps and fails closed without a budget",
+  () =>
+    Effect.gen(function* () {
+      const filename = path.join(
+        import.meta.dirname,
+        "obligation-tautology.ts"
+      );
+      const source = fs.readFileSync(filename, "utf8");
+      const verdict = yield* exhaustive({
+        axes: { workLimit: [0, 24_999_999] },
+        prop: ({ workLimit }) =>
+          Effect.sync(() => {
+            const findings = W.detectTautologicalObligations({
+              filename,
+              source,
+              workLimit,
+            });
+            assert.deepStrictEqual(
+              findings,
+              workLimit === 0 ? [{ kind: "unresolved", offset: 0 }] : []
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  600_000
 );
