@@ -1092,9 +1092,13 @@ fn binder_with_val(core: &mut Core<'_>, mut domain: TermId, mut val: Option<Val>
 
 const fn mentions_child(node: Node, slot: u8) -> Option<TermId> {
     match (node, slot) {
-        (Node::App(a, _) | Node::Lam(a, _) | Node::Pi(a, _) | Node::Let(a, _, _), 0) => Some(a),
-        (Node::App(_, b) | Node::Lam(_, b) | Node::Pi(_, b) | Node::Let(_, b, _), 1) => Some(b),
-        (Node::Let(_, _, c), 2) => Some(c),
+        (Node::Let(_, _, c), 0) => Some(c),
+        (Node::App(_, b) | Node::Lam(_, b) | Node::Pi(_, b), 0) | (Node::Let(_, b, _), 1) => {
+            Some(b)
+        }
+        (Node::App(a, _) | Node::Lam(a, _) | Node::Pi(a, _), 1) | (Node::Let(a, _, _), 2) => {
+            Some(a)
+        }
         (Node::Proj { value, .. }, 0) => Some(value),
         _ => None,
     }
