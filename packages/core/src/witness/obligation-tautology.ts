@@ -71,9 +71,20 @@ interface Item {
   readonly open: boolean;
   readonly ways?: ReadonlyArray<ReadonlyArray<Item>>;
 }
+interface LoopTarget {
+  readonly label: string | null;
+  readonly continues: Array<State>;
+  readonly outer: LoopTarget | null;
+  breaks: boolean;
+  continued: boolean;
+}
 interface Env {
   readonly scope: Scope;
   readonly frame: Frame;
+  readonly loop?: LoopTarget | undefined;
+  readonly label?: string | undefined;
+  readonly inFinally?: boolean | undefined;
+  readonly inSwitch?: boolean | undefined;
 }
 type Args = ReadonlyArray<Val> | null;
 
@@ -286,6 +297,7 @@ const evaluateProgram = (
   let flagged = 0;
   let steps = 0;
   let slots = 0;
+  let anyGrown = false;
   let site: AstNode | null = null;
 
   const charge = (work: number) => {
@@ -433,10 +445,11 @@ const evaluateProgram = (
         ? fresh()
         : undef;
     const erased = base.tag === "opaque" ? base.was : undefined;
-    const inherited =
-      erased === undefined || cell.former.has(key)
-        ? cell.former.get(key)
-        : read(st, values.restored(erased), key);
+    let inherited: Val | undefined;
+    if (key === "length" && (cell.grown ?? 0) > 0) inherited = undefined;
+    else if (erased === undefined || cell.former.has(key))
+      inherited = cell.former.get(key);
+    else inherited = read(st, values.restored(erased), key);
     cell = cellOf(st, base);
     const remade = isShaped(base, cell, key);
     const was = inherited ?? (remade ? fresh() : undefined);
@@ -555,6 +568,7 @@ const evaluateProgram = (
     const former = values.isLost(length)
       ? stored(values.restored(length))
       : undefined;
+    if (isArray) cell.grown = 0;
     if (size === undefined) dropFields(cell, isIndex);
     else
       for (const k of cell.fields.keys())
@@ -806,6 +820,8 @@ const evaluateProgram = (
         } else fields.set(k, mergeFields(v, w));
         if (!x.fields.has(k) || !y.fields.has(k)) unsure.add(k);
       }
+      const grown = Math.max(x.grown ?? 0, y.grown ?? 0);
+      const patched = x.patched === true || y.patched === true;
       return {
         fields,
         complete: x.complete && y.complete,
@@ -816,6 +832,8 @@ const evaluateProgram = (
           () => new Map([...x.former, ...y.former])
         ),
         wasComplete: x.wasComplete || y.wasComplete,
+        grown,
+        patched,
         roams: x.roams || y.roams || (dropped && local),
         hides,
         traps: union(x.traps, y.traps, () => new Set([...x.traps, ...y.traps])),
@@ -1507,9 +1525,12 @@ const evaluateProgram = (
   const viewOf = (st: State, v: Val, hopeful: boolean) => {
     const cell = st.heap.get(v);
     if (cell === undefined || !hopeful || cell.former.size === 0) return cell;
+    const fields = new Map([...cell.former, ...cell.fields]);
+    const isGrown = (cell.grown ?? 0) > 0;
+    if (isGrown && !cell.fields.has("length")) fields.delete("length");
     return {
-      fields: new Map([...cell.former, ...cell.fields]),
-      complete: cell.complete || cell.wasComplete,
+      fields,
+      complete: (cell.complete || cell.wasComplete) && !isGrown,
       unsure: cell.unsure,
     };
   };
@@ -2193,6 +2214,7 @@ const evaluateProgram = (
     if (from.tag !== "obj" || held === undefined) {
       write(st, into, null, fresh(undefined, mayAct(from)));
       hide(cellOf(st, into), from);
+      if (into.tag === "obj" && into.isArray) cellOf(st, into).patched = true;
       return;
     }
     let cell = held;
@@ -2218,6 +2240,7 @@ const evaluateProgram = (
       const current = cellOf(st, into);
       current.roams = target.roams;
       current.hides ||= target.hides;
+      if (into.tag === "obj" && into.isArray) current.patched = true;
     }
     const effects = () => {
       refresh();
@@ -2312,6 +2335,57 @@ const evaluateProgram = (
     const named = X.typeOf(callee) === "Identifier";
     return { key: named ? X.textOf(callee, "name") : "", target };
   };
+  const isSafeArrayMethod = (st: State, base: Val, key: string): boolean => {
+    if (
+      base.tag !== "obj" ||
+      !base.isArray ||
+      shaped.has(base) ||
+      strange ||
+      index.mayAccessProto ||
+      index.hasAccessor(key) ||
+      index.hasAccessor("length") ||
+      index.mayWriteMember(key) ||
+      index.mayHold(key)
+    )
+      return false;
+    const cell = st.heap.get(base);
+    const held = cell?.fields.get(key);
+    return (
+      cell !== undefined &&
+      cell.patched !== true &&
+      (held === undefined || (held.tag === "opaque" && held.was === undefined))
+    );
+  };
+  const arrayLengthDelta = (
+    current: number,
+    key: string,
+    items: ReadonlyArray<Item>
+  ): number => {
+    if (key === "push" || key === "unshift") {
+      const added = A.filter(items, (item) => !item.open).length;
+      return current + added;
+    }
+    if (key === "pop" || key === "shift") return Math.max(0, current - 1);
+    if (key === "splice") {
+      const [start, count, ...rest] = items;
+      if (start === undefined || start.open) return 0;
+      const added =
+        count !== undefined && !count.open
+          ? A.filter(rest, (item) => !item.open).length
+          : 0;
+      if (count === undefined || count.open) return 0;
+      const raw = count.value;
+      if (raw.tag === "lit" && typeof raw.value === "number") {
+        if (raw.value === Number.POSITIVE_INFINITY) return added;
+        const deleted = Number.isFinite(raw.value)
+          ? Math.max(0, Math.trunc(raw.value))
+          : 0;
+        return Math.max(added, current - deleted + added);
+      }
+      return added;
+    }
+    return current;
+  };
   const callOpaque = (
     st: State,
     target: Val,
@@ -2389,6 +2463,34 @@ const evaluateProgram = (
       const out = callOpaque(st, target, base, vals);
       live = savedLive;
       return out;
+    }
+    if (base !== undefined && base.tag === "obj" && base.isArray) {
+      const safe = isSafeArrayMethod(st, base, key);
+      if (safe && !spread && (key === "map" || key === "filter")) {
+        const cell = st.heap.get(base);
+        if (
+          cell?.complete === true &&
+          cell.fields.get("length") === lit(0) &&
+          cell.fields.size < 2 &&
+          !cell.hides
+        )
+          return arrayOf(st, []);
+      }
+      if (
+        key === "push" ||
+        key === "unshift" ||
+        key === "pop" ||
+        key === "shift" ||
+        key === "splice"
+      ) {
+        const cell = cellOf(st, base);
+        if (safe) {
+          const next = arrayLengthDelta(cell.grown ?? 0, key, items);
+          cell.grown = next;
+          if (next > 0) anyGrown = true;
+        } else if (key === "pop" || key === "shift" || key === "splice")
+          cell.grown = 0;
+      }
     }
     return callOpaque(st, target, base, vals);
   };
@@ -2768,9 +2870,66 @@ const evaluateProgram = (
       [live, flagged] = counts;
     };
   };
-  const speculate = (st: State, run: (s: State) => void) => {
-    const [, mine] = scoped(() => quietly(() => run(cloneState(st))));
-    return mine;
+  const collectGrown = (
+    backEdges: ReadonlyArray<State>,
+    entry: State
+  ): Set<Val> => {
+    const out = new Set<Val>();
+    if (!anyGrown) return out;
+    for (const st of backEdges)
+      st.heap.each((v, cell) => {
+        if ((cell.grown ?? 0) > 0 && entry.heap.get(v) !== undefined)
+          out.add(v);
+      });
+    return out;
+  };
+  const applyGrown = (st: State, grown: ReadonlySet<Val>): void => {
+    for (const v of grown) {
+      if (st.heap.get(v) === undefined) continue;
+      const cell = cellOf(st, v);
+      if ((cell.grown ?? 0) === 0) cell.grown = 1;
+    }
+  };
+  const isDead = (s: State): boolean => s.dead;
+  const loopExitKind = (
+    s: State,
+    bodyEnv: Env,
+    update: unknown,
+    test: unknown,
+    isDoWhile: boolean,
+    isQuiet: boolean
+  ): "none" | "repeat" | "exit" => {
+    if (isDead(s)) return "none";
+    const run = (expr: unknown) =>
+      isQuiet
+        ? quietly(() => evaluate(s, bodyEnv, expr))
+        : evaluate(s, bodyEnv, expr);
+    if (X.isNode(update)) run(update);
+    if (isDead(s)) return "none";
+    if (isDoWhile && X.isNode(test)) {
+      const truth = values.truth(run(test));
+      if (truth === false) return "exit";
+    }
+    return "repeat";
+  };
+  const coversGrown = (
+    all: ReadonlySet<Val>,
+    some: ReadonlySet<Val>
+  ): boolean => {
+    for (const v of some) if (!all.has(v)) return false;
+    return true;
+  };
+  const speculate = (
+    st: State,
+    run: (s: State) => {
+      readonly backEdges: ReadonlyArray<State>;
+      readonly fellThrough: boolean;
+      readonly breaks: boolean;
+    }
+  ) => {
+    const draft = cloneState(st);
+    const [result, mine] = scoped(() => quietly(() => run(draft)));
+    return [mine, collectGrown(result.backEdges, st)] as const;
   };
   const execLoop = (st: State, outer: Env, n: AstNode): void => {
     const env: Env = { scope: makeScope(outer.scope, n), frame: outer.frame };
@@ -2807,31 +2966,70 @@ const evaluateProgram = (
       }
     }
     const once = (s: State) => {
+      const continues: Array<State> = [];
+      const target: LoopTarget = {
+        label: outer.label ?? null,
+        continues,
+        outer: outer.loop ?? null,
+        breaks: false,
+        continued: false,
+      };
+      const bodyEnv: Env = {
+        scope: env.scope,
+        frame: env.frame,
+        label: undefined,
+        inFinally: false,
+        inSwitch: false,
+        loop: target,
+      };
       if (isEach && X.typeOf(left) === "VariableDeclaration") {
         for (const name of X.declaredNames([left])) declare(env.scope, name);
         for (const d of X.nodesOf(left, "declarations"))
-          if (X.isNode(d)) bindPattern(s, env, d["id"], fresh(), "declare");
-      } else if (isEach) bindPattern(s, env, left, fresh(), "assign");
+          if (X.isNode(d)) bindPattern(s, bodyEnv, d["id"], fresh(), "declare");
+      } else if (isEach) bindPattern(s, bodyEnv, left, fresh(), "assign");
       if (X.isNode(test) && type !== "DoWhileStatement")
-        guardLoss(test, evaluate(s, env, test), body, undefined);
-      exec(s, env, body);
-      if (s.dead) return;
-      if (X.isNode(update)) evaluate(s, env, update);
-      if (X.isNode(test) && type === "DoWhileStatement") evaluate(s, env, test);
+        guardLoss(test, evaluate(s, bodyEnv, test), body, undefined);
+      exec(s, bodyEnv, body);
+      const backEdges: Array<State> = [];
+      const isDoWhile = type === "DoWhileStatement";
+      const mainExit = loopExitKind(s, bodyEnv, update, test, isDoWhile, false);
+      let fellThrough = mainExit !== "none";
+      if (mainExit === "repeat") backEdges.push(s);
+      for (const c of continues) {
+        const contExit = loopExitKind(
+          c,
+          bodyEnv,
+          update,
+          test,
+          isDoWhile,
+          true
+        );
+        if (contExit !== "none") fellThrough = true;
+        if (contExit === "repeat") backEdges.push(c);
+      }
+      if (continues.length === 0 && target.continued) fellThrough = true;
+      return { backEdges, fellThrough, breaks: target.breaks };
     };
     const guess = cloneState(st);
     havoc(guess, n, NOTHING);
     const exits = env.frame.exits.length;
-    let mine = speculate(guess, once);
+    let [mine, grown] = speculate(guess, once);
+    let lastExit = { fellThrough: true, breaks: false };
     for (let round = 0; ; round += 1) {
       env.frame.exits.length = exits;
       havoc(st, n, mine);
       if (round === MAX_ROUNDS) exposeEverything(st);
+      applyGrown(st, grown);
       const undo = checkpoint();
-      const [, next] = scoped(() => once(cloneState(st)));
-      if (round === MAX_ROUNDS || covers(st, mine, next)) break;
+      const [result, next] = scoped(() => once(cloneState(st)));
+      lastExit = result;
+      const nextGrown = collectGrown(result.backEdges, st);
+      if (coversGrown(grown, nextGrown)) {
+        if (round === MAX_ROUNDS || covers(st, mine, next)) break;
+      } else if (round === MAX_ROUNDS) break;
       undo();
       mine = joinEffects({ a: mine, b: next });
+      for (const v of nextGrown) grown.add(v);
     }
     const endless =
       !isEach &&
@@ -2842,6 +3040,12 @@ const evaluateProgram = (
           values.truth(quietly(() => evaluate(cloneState(st), env, test))) ===
             true);
     st.dead = endless && X.isNode(body) && !X.breaksOut(body);
+    if (
+      (type === "DoWhileStatement" || endless) &&
+      !lastExit.breaks &&
+      (endless || !lastExit.fellThrough)
+    )
+      st.dead = true;
   };
   const execIf = (st: State, env: Env, n: AstNode): void => {
     const { alternate, consequent, test } = n;
@@ -2874,9 +3078,10 @@ const evaluateProgram = (
   const execTry = (st: State, outer: Env, n: AstNode): void => {
     const { block: body, finalizer, handler } = n;
     const { frame } = outer;
-    const env: Env = X.leaves(finalizer)
+    let env: Env = X.leaves(finalizer)
       ? { ...outer, frame: { ...frame, predicate: false } }
       : outer;
+    if (X.isNode(finalizer)) env = { ...env, inFinally: true };
     const before = cloneState(st);
     const start = frame.exits.length;
     const savedLive = live;
@@ -2886,7 +3091,7 @@ const evaluateProgram = (
       live = savedLive;
       const caught = cloneState(before);
       const scope = makeScope(env.scope, handler);
-      const inner: Env = { scope, frame: env.frame };
+      const inner: Env = { ...env, scope };
       for (const name of X.patternNames(handler["param"])) declare(scope, name);
       bindPattern(caught, inner, handler["param"], fresh(), "declare");
       exec(caught, inner, handler["body"]);
@@ -2905,7 +3110,11 @@ const evaluateProgram = (
   };
   const execSwitch = (st: State, env: Env, n: AstNode): void => {
     evaluate(st, env, n["discriminant"]);
-    const inner: Env = { scope: makeScope(env.scope, n), frame: env.frame };
+    const inner: Env = {
+      ...env,
+      scope: makeScope(env.scope, n),
+      inSwitch: true,
+    };
     runSwitch({
       st,
       node: n,
@@ -2983,15 +3192,36 @@ const evaluateProgram = (
         live += 1;
         st.dead = true;
         return;
-      case "BreakStatement":
-      case "ContinueStatement":
+      case "BreakStatement": {
+        const name = X.isNode(n["label"]) ? X.textOf(n["label"], "name") : null;
+        let target = env.loop ?? null;
+        if (name !== null) {
+          while (target !== null && target.label !== name)
+            target = target.outer;
+          if (target !== null) target.breaks = true;
+        } else if (target !== null && env.inSwitch !== true)
+          target.breaks = true;
         st.dead = true;
         return;
+      }
+      case "ContinueStatement": {
+        const name = X.isNode(n["label"]) ? X.textOf(n["label"], "name") : null;
+        let target = env.loop ?? null;
+        while (target !== null && name !== null && target.label !== name)
+          target = target.outer;
+        if (target !== null) {
+          target.continued = true;
+          if (anyGrown && env.inFinally !== true)
+            target.continues.push(cloneState(st));
+        }
+        st.dead = true;
+        return;
+      }
       case "BlockStatement":
       case "TSModuleBlock":
         block(
           st,
-          { scope: makeScope(env.scope, n), frame: env.frame },
+          { ...env, scope: makeScope(env.scope, n) },
           X.nodesOf(n, "body")
         );
         return;
@@ -3007,7 +3237,17 @@ const evaluateProgram = (
         return;
       case "LabeledStatement": {
         const before = cloneState(st);
-        const [, mine] = scoped(() => exec(st, env, n["body"]));
+        const bodyType = X.typeOf(n["body"]);
+        const labeled =
+          X.isNode(n["body"]) &&
+          (bodyType === "ForStatement" ||
+            bodyType === "ForInStatement" ||
+            bodyType === "ForOfStatement" ||
+            bodyType === "WhileStatement" ||
+            bodyType === "DoWhileStatement")
+            ? { ...env, label: X.textOf(n["label"], "name") }
+            : env;
+        const [, mine] = scoped(() => exec(st, labeled, n["body"]));
         if (X.isNode(n["body"])) havoc(before, n["body"], mine);
         adopt(st, before);
         return;
