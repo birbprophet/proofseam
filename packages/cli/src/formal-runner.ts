@@ -26,7 +26,7 @@ export const resolveProverEntry = (entry: string): string => {
   return existsSync(source) ? source : entry;
 };
 
-const withProver = <X, Err, Env>(effect: E.Effect<X, Err, Env>) =>
+export const withProver = <X, Err, Env>(effect: E.Effect<X, Err, Env>) =>
   E.flatMap(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
     E.provideService(
       effect,

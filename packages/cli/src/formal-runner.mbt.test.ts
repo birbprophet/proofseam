@@ -6,10 +6,15 @@ import { fileURLToPath } from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
-import { resolveProverEntry, runFormalCommand } from "./formal-runner.ts";
+import {
+  resolveProverEntry,
+  runFormalCommand,
+  withProver,
+} from "./formal-runner.ts";
 import { runCli } from "./index.ts";
 
 const TIMEOUT = 120_000;
@@ -83,6 +88,71 @@ export default every({
             }).pipe(Effect.provide(NodeServices.layer)),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const missingPkg = fs.mkdtempSync(path.join(dir, "missing-"));
+        const missingEntry = path.join(missingPkg, "dist", "prover.ts");
+        const missingTwin = path.join(missingPkg, "src/formal/prover.ts");
+        putFile(missingPkg)("src/formal/prover.ts", "");
+
+        const existingPkg = fs.mkdtempSync(path.join(dir, "existing-"));
+        const existingEntry = path.join(existingPkg, "dist", "prover.ts");
+        putFile(existingPkg)("dist/prover.ts", "");
+        putFile(existingPkg)("src/formal/prover.ts", "");
+
+        const otherEntry = path.join(missingPkg, "dist", "other.ts");
+
+        const seen: Array<ChildProcess.Command> = [];
+        const fakeSpawner = ChildProcessSpawner.make((command) => {
+          seen.push(command);
+          return Effect.interrupt;
+        });
+
+        yield* Effect.exit(
+          withProver(
+            Effect.flatMap(ChildProcessSpawner.ChildProcessSpawner, (s) =>
+              s.spawn(
+                ChildProcess.make("bun", [
+                  missingEntry,
+                  existingEntry,
+                  otherEntry,
+                ])
+              )
+            )
+          ).pipe(
+            Effect.scoped,
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              fakeSpawner
+            )
+          )
+        );
+        yield* Effect.exit(
+          withProver(
+            Effect.flatMap(ChildProcessSpawner.ChildProcessSpawner, (s) =>
+              s.spawn(ChildProcess.make("node", [missingEntry]))
+            )
+          ).pipe(
+            Effect.scoped,
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              fakeSpawner
+            )
+          )
+        );
+
+        assert.strictEqual(seen.length, 2);
+        const [bunCmd, nodeCmd] = seen;
+        if (
+          bunCmd?._tag !== "StandardCommand" ||
+          nodeCmd?._tag !== "StandardCommand"
+        )
+          assert.fail("expected two StandardCommand calls");
+        assert.deepStrictEqual(bunCmd.args, [
+          missingTwin,
+          existingEntry,
+          otherEntry,
+        ]);
+        assert.deepStrictEqual(nodeCmd.args, [missingEntry]);
       })
     ),
   TIMEOUT
