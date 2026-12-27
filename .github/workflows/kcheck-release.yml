@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     name: Build proofseam-kcheck (${{ matrix.target }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
     timeout-minutes: 20
@@ -22,9 +22,13 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        target:
-          - x86_64-unknown-linux-musl
-          - x86_64-unknown-linux-gnu
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-apple-darwin
+            os: macos-14
     env:
       TARGET: ${{ matrix.target }}
     steps:
@@ -129,10 +133,10 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          for target in x86_64-unknown-linux-musl x86_64-unknown-linux-gnu; do
+          for target in x86_64-unknown-linux-musl x86_64-unknown-linux-gnu aarch64-apple-darwin; do
             test -f "proofseam-kcheck-${target}.tar.gz"
           done
-          sha256sum proofseam-kcheck-*.tar.gz | sort -k2 > SHA256SUMS.txt
+          sha256sum proofseam-kcheck-*.tar.gz | LC_ALL=C sort -k2 > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Attest build provenance
@@ -157,10 +161,12 @@ jobs:
               ;;
           esac
           err_file="$(mktemp)"
+          api_out="$(mktemp)"
+          api_err="$(mktemp)"
           notes_file="$(mktemp)"
           verify_dir=""
           cleanup() {
-            rm -f "$err_file" "$notes_file"
+            rm -f "$err_file" "$api_out" "$api_err" "$notes_file"
             if [ -n "$verify_dir" ]; then
               rm -rf "$verify_dir"
             fi
@@ -169,13 +175,13 @@ jobs:
           view_rc=0
           release_meta="$(gh release view "$TAG" --repo "$REPO" --json isDraft,assets 2>"$err_file")" || view_rc=$?
           if [ "$view_rc" -eq 0 ]; then
-            is_draft="$(printf '%s\n' "$release_meta" | jq -r '.isDraft')"
-            if [ "$is_draft" != "false" ]; then
-              echo "::error::Existing release ${TAG} is draft or invalid (isDraft=${is_draft})" >&2
+            if ! printf '%s\n' "$release_meta" | jq -e '.isDraft == false' >/dev/null; then
+              echo "::error::Existing release ${TAG} is draft or invalid" >&2
               exit 1
             fi
             expected_assets="$(printf '%s\n' \
               SHA256SUMS.txt \
+              proofseam-kcheck-aarch64-apple-darwin.tar.gz \
               proofseam-kcheck-x86_64-unknown-linux-gnu.tar.gz \
               proofseam-kcheck-x86_64-unknown-linux-musl.tar.gz)"
             actual_assets="$(printf '%s\n' "$release_meta" | jq -r '.assets[].name' | LC_ALL=C sort)"
@@ -190,13 +196,15 @@ jobs:
               --dir "$verify_dir" \
               --pattern 'proofseam-kcheck-x86_64-unknown-linux-musl.tar.gz' \
               --pattern 'proofseam-kcheck-x86_64-unknown-linux-gnu.tar.gz' \
+              --pattern 'proofseam-kcheck-aarch64-apple-darwin.tar.gz' \
               --pattern 'SHA256SUMS.txt'
             expected_sums_files="$(printf '%s\n' \
+              proofseam-kcheck-aarch64-apple-darwin.tar.gz \
               proofseam-kcheck-x86_64-unknown-linux-gnu.tar.gz \
               proofseam-kcheck-x86_64-unknown-linux-musl.tar.gz)"
             actual_sums_files="$(awk 'NF == 2 { print $2 }' "$verify_dir/SHA256SUMS.txt" | LC_ALL=C sort)"
             sums_lines="$(wc -l < "$verify_dir/SHA256SUMS.txt" | tr -d '[:space:]')"
-            if [ "$sums_lines" -ne 2 ] || [ "$actual_sums_files" != "$expected_sums_files" ]; then
+            if [ "$sums_lines" -ne 3 ] || [ "$actual_sums_files" != "$expected_sums_files" ]; then
               echo "::error::Existing release ${TAG} SHA256SUMS.txt does not list exactly the expected archives" >&2
               exit 1
             fi
@@ -211,14 +219,13 @@ jobs:
             echo "Skipping ${TAG} (already published and verified)"
             exit 0
           fi
-          err_text="$(cat "$err_file")"
-          case "$err_text" in
-            *"release not found"*) ;;
-            *)
-              echo "::error::Failed to inspect release ${TAG}: ${err_text}" >&2
-              exit 1
-              ;;
-          esac
+          api_rc=0
+          gh api -i "repos/${REPO}/releases/tags/${TAG}" >"$api_out" 2>"$api_err" || api_rc=$?
+          status_line="$(head -n 1 "$api_out" | tr -d '\r')"
+          if [ "$api_rc" -eq 0 ] || ! printf '%s\n' "$status_line" | grep -Eq '^HTTP/[0-9.]+ 404([[:space:]]|$)'; then
+            echo "::error::Failed to confirm HTTP 404 for release ${TAG} (view_err=$(cat "$err_file"), api_rc=${api_rc}, status=${status_line}, api_err=$(cat "$api_err"))" >&2
+            exit 1
+          fi
           cat > "$notes_file" <<EOF
           Prebuilt \`proofseam-kcheck\` binaries for tag \`${TAG}\` (commit \`${RELEASE_SHA}\`).
 
@@ -226,6 +233,7 @@ jobs:
 
           - \`proofseam-kcheck-x86_64-unknown-linux-musl.tar.gz\` — static Linux x86_64 binary (portable across distros/containers)
           - \`proofseam-kcheck-x86_64-unknown-linux-gnu.tar.gz\` — glibc Linux x86_64 binary (Ubuntu 24.04+)
+          - \`proofseam-kcheck-aarch64-apple-darwin.tar.gz\` — macOS Apple Silicon (arm64) binary (macOS 14+)
           - \`SHA256SUMS.txt\` — SHA-256 checksums for all archives
 
           **Usage**
@@ -251,4 +259,5 @@ jobs:
             --notes-file "$notes_file" \
             dist/proofseam-kcheck-x86_64-unknown-linux-musl.tar.gz \
             dist/proofseam-kcheck-x86_64-unknown-linux-gnu.tar.gz \
+            dist/proofseam-kcheck-aarch64-apple-darwin.tar.gz \
             dist/SHA256SUMS.txt
