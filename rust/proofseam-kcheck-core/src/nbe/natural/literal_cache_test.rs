@@ -495,6 +495,7 @@ fn check_tight_budgets() -> Made<()> {
         })?;
     }
     assert!(head_steps <= base_steps);
+    assert!(head_steps <= 58);
     assert!(head_nodes <= base_nodes);
     assert!(head_depth <= base_depth);
 
@@ -528,6 +529,200 @@ fn check_tight_budgets() -> Made<()> {
         assert!(core.steps <= core.limits.max_steps);
         Ok(())
     })
+}
+
+fn try_with_nodes(
+    core: &Core<'_>,
+    lit: TermId,
+    full: usize,
+    max_nodes: u32,
+    exact_steps: u64,
+) -> Made<bool> {
+    let mut trial = Core::new(
+        core.tables,
+        core.library,
+        Limits {
+            max_steps: exact_steps,
+            max_nodes,
+            max_depth: 1,
+        },
+        Switches::ALL,
+        core.v320,
+        None,
+    );
+    trial.look_back(full);
+    let trial_lit = trial.eval(lit, &TOP).map_err(|e| format!("{e:?}"))?;
+    trial.steps = 0;
+    match trial.literal_form(trial_lit) {
+        Ok(form) => {
+            assert_eq!(trial.steps, exact_steps);
+            assert_eq!(trial.caches.get(Side::Literal, trial_lit), form);
+            Ok(true)
+        }
+        Err(err) => {
+            assert_eq!(err.fail(trial.fault), Fail::Nodes);
+            assert_eq!(trial.caches.get(Side::Literal, trial_lit), Val::NONE);
+            Ok(false)
+        }
+    }
+}
+
+fn assert_node_limits(
+    core: &Core<'_>,
+    lit: TermId,
+    full: usize,
+    base_slots: usize,
+    exact_steps: u64,
+    exact_size_delta: usize,
+) -> Made<()> {
+    let ceiling = u32::try_from(base_slots.saturating_add(exact_size_delta))
+        .map_err(|_| "node limit overflow")?;
+    let start = u32::try_from(base_slots.saturating_add(1)).map_err(|_| "node limit overflow")?;
+    let mut found_cliff = false;
+    for max_nodes in start..=ceiling {
+        let ok = try_with_nodes(core, lit, full, max_nodes, exact_steps)?;
+        if ok {
+            assert!(max_nodes > start);
+            assert!(!try_with_nodes(
+                core,
+                lit,
+                full,
+                max_nodes.saturating_sub(1),
+                exact_steps
+            )?);
+            found_cliff = true;
+            break;
+        }
+    }
+    assert!(found_cliff);
+    Ok(())
+}
+
+fn assert_cold_exact(
+    script: &Script,
+    word: Word,
+    payload: &str,
+    exact_steps: u64,
+    exact_size_delta: usize,
+) -> Made<()> {
+    let mut session = session_with(script, Switches::ALL, LIMITS)?;
+    let lit = intern_lit(&mut session, word, payload)?;
+    inside_ok(&mut session, |core| {
+        let full = core.visible;
+        let lit_val = core.eval(lit, &TOP).map_err(|e| format!("{e:?}"))?;
+        core.limits.max_steps = exact_steps.saturating_sub(1);
+        core.ceiling = core.limits.max_steps;
+        core.steps = 0;
+        assert!(matches!(core.literal_form(lit_val), Err(Code::STEPS)));
+        assert_eq!(core.caches.get(Side::Literal, lit_val), Val::NONE);
+
+        core.reset();
+        core.limits = LIMITS;
+        core.ceiling = LIMITS.max_steps;
+        core.steps = 0;
+        let lit_val = core.eval(lit, &TOP).map_err(|e| format!("{e:?}"))?;
+        let base_slots = core.heap.size();
+        core.limits.max_steps = exact_steps;
+        core.ceiling = exact_steps;
+        core.steps = 0;
+        let form = core.literal_form(lit_val).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(core.steps, exact_steps);
+        assert_eq!(
+            core.heap.size().saturating_sub(base_slots),
+            exact_size_delta
+        );
+        assert_eq!(core.caches.get(Side::Literal, lit_val), form);
+
+        core.limits.max_steps = 0;
+        core.ceiling = 0;
+        core.steps = 0;
+        let warm = core.literal_form(lit_val).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(warm, form);
+        assert_eq!(core.steps, 0);
+        assert_eq!(
+            core.heap.size().saturating_sub(base_slots),
+            exact_size_delta
+        );
+
+        core.reset();
+        core.limits = LIMITS;
+        core.ceiling = LIMITS.max_steps;
+        core.steps = 0;
+        let lit_val = core.eval(lit, &TOP).map_err(|e| format!("{e:?}"))?;
+        core.limits.max_steps = exact_steps;
+        core.ceiling = exact_steps;
+        core.limits.max_depth = 0;
+        core.steps = 0;
+        let deep_fail = core.nested(|c, _| c.expose_literal(lit_val));
+        assert!(matches!(deep_fail, Err(Code::DEPTH)));
+        assert_eq!(core.caches.get(Side::Literal, lit_val), Val::NONE);
+
+        core.limits.max_depth = 1;
+        core.steps = 0;
+        let deep_ok = core
+            .nested(|c, _| c.expose_literal(lit_val))
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(core.caches.get(Side::Literal, lit_val), deep_ok);
+        assert_eq!(core.steps, exact_steps);
+
+        assert_node_limits(core, lit, full, base_slots, exact_steps, exact_size_delta)
+    })
+}
+
+#[test]
+fn exact_cold_budget_and_node_depth_limits_fail_closed() -> Made<()> {
+    let script = base_script()?;
+    assert_cold_exact(&script, Word::Str, "a", 1, 11)?;
+    assert_cold_exact(&script, Word::Bytes, "41", 1, 14)?;
+    assert_cold_exact(&script, Word::Str, "abcdefghij", 10, 52)?;
+    Ok(())
+}
+
+#[test]
+fn warm_literal_cache_rejects_bad_of_nat_schema_and_accepts_repaired() -> Made<()> {
+    let bad_of_nat = [
+        FAMILIES,
+        ARITHMETIC,
+        CHAR_DECL,
+        "(def Char.ofNat () (-> Nat Nat) (\\ (n Nat) n))",
+        STR_IND,
+    ]
+    .concat();
+    let repaired = [FAMILIES, ARITHMETIC, CHAR_DECL, CHAR_OF_NAT, STR_IND].concat();
+
+    for (label, tape, expect_ok) in [
+        ("bad_of_nat", bad_of_nat, false),
+        ("repaired", repaired, true),
+    ] {
+        let script = Script::parse(&tape)?;
+        for switches in [Switches::ALL, Switches::NONE] {
+            let mut session = session_with(&script, switches, LIMITS)?;
+            let lit = intern_lit(&mut session, Word::Str, "abc")?;
+            inside_ok(&mut session, |core| {
+                let lit_val = core.eval(lit, &TOP).map_err(|e| format!("{e:?}"))?;
+                let form = core.literal_form(lit_val).map_err(|e| format!("{e:?}"))?;
+                assert_eq!(
+                    core.caches.get(Side::Literal, lit_val),
+                    if switches == Switches::ALL {
+                        form
+                    } else {
+                        Val::NONE
+                    }
+                );
+                let res = core.check(lit, &TOP, true);
+                if expect_ok {
+                    assert!(res.is_ok(), "{label} ({switches:?}): {res:?}");
+                } else {
+                    assert!(
+                        matches!(res, Err(code) if matches!(code.fail(core.fault), Fail::Mismatch(_))),
+                        "{label} ({switches:?}): expected Mismatch, got {res:?}"
+                    );
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
 }
 
 #[test]
