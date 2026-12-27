@@ -2,10 +2,15 @@ use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::Key;
+use super::super::table::pair;
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
-use super::super::value::{Heap, Scope, Val};
+use super::super::value::{Cell, Heap, Scope, Val};
 use crate::level::{LevelArena, LevelId};
+
+const TAG: u32 = 1_u32 << 31;
+const FIT_CLOSED: u64 = 2;
+pub(super) const FITS_INNER_LIMIT: usize = 1 << 18;
 
 enum Inner {
     Skip,
@@ -13,16 +18,36 @@ enum Inner {
     Miss,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct FitKey {
+    pub(super) key: u64,
+    pub(super) val: u64,
+}
+
+enum FitProbe {
+    Skip,
+    Hit,
+    Miss(FitKey),
+}
+
 pub(super) enum Op<'s> {
     Tick,
     Sort(LevelId),
     AsSort(Val),
+    AsPi(Val),
+    Domain(Val),
+    Codomain(Val, Val),
+    Conv(Val, Val),
+    Eval(TermId, &'s Scope),
+    Expect(Val, TermId, &'s Scope),
     Check(TermId, &'s Scope, bool),
     CheckSort(TermId, &'s Scope, bool),
-    CheckVal(TermId, &'s Scope, Val),
+    CheckVal(TermId, &'s Scope, Val, bool),
     CacheOn,
     Recalled(&'s Key),
     Recall(&'s Key, Val, Val),
+    FitEq(FitKey),
+    FitSet(FitKey),
 }
 
 pub(super) trait Host<'a> {
@@ -183,7 +208,7 @@ pub(super) fn check_let<'a>(
         first = false;
         let _ = host.op(Op::Tick)?;
         let (_, expected) = host.op(Op::CheckSort(ty, &scope, true))?;
-        let (value, _) = host.op(Op::CheckVal(value, &scope, expected))?;
+        let (value, _) = host.op(Op::CheckVal(value, &scope, expected, true))?;
         let (heap, _) = host.parts();
         scope = heap.deepen(&scope, value)?;
         term = body;
@@ -196,4 +221,189 @@ pub(super) fn check_let<'a>(
         let _ = host.op(Op::Recall(&key, found_val, found_ty))?;
     }
     Ok((found_ty, found_val))
+}
+
+fn build_fit_key(
+    heap: &Heap<'_>,
+    term: TermId,
+    scope: &Scope,
+    goal: TermId,
+    frame: &Scope,
+) -> Option<FitKey> {
+    let tinfo = heap.terms.get(term);
+    let ginfo = heap.terms.get(goal);
+    if !(heap.terms.shared(term, tinfo) || heap.terms.shared(goal, ginfo)) {
+        return None;
+    }
+    if term.0 >= TAG || goal.0 >= TAG {
+        return None;
+    }
+    let root_l = if tinfo.params() == 0 { 0 } else { scope.root() };
+    let root_r = if ginfo.params() == 0 { 0 } else { frame.root() };
+    if tinfo.closed() && ginfo.closed() && root_l == 0 && root_r == 0 {
+        return Some(FitKey {
+            key: pair(term.0 | TAG, goal.0),
+            val: FIT_CLOSED,
+        });
+    }
+    if tinfo.uses_far() || ginfo.uses_far() {
+        return None;
+    }
+    let mut words = [0_u32; 2];
+    let mut used = 0_usize;
+    let mut push = |word: u32| -> Option<()> {
+        *words.get_mut(used)? = word;
+        used = used.saturating_add(1);
+        Some(())
+    };
+    if tinfo.params() != 0 {
+        push(root_l)?;
+    }
+    if ginfo.params() != 0 {
+        push(root_r)?;
+    }
+    let mut mask = tinfo.mask;
+    while mask != 0 {
+        push(heap.peek(scope, mask.trailing_zeros()).0)?;
+        mask &= mask.wrapping_sub(1);
+    }
+    let mut gmask = ginfo.mask;
+    while gmask != 0 {
+        push(heap.peek(frame, gmask.trailing_zeros()).0)?;
+        gmask &= gmask.wrapping_sub(1);
+    }
+    let [w0, w1] = words;
+    Some(FitKey {
+        key: pair(term.0, goal.0 | TAG),
+        val: pair(w0, w1),
+    })
+}
+
+fn probe_fit<'a>(
+    host: &mut impl Host<'a>,
+    term: TermId,
+    scope: &Scope,
+    goal: TermId,
+    frame: &Scope,
+) -> Res<FitProbe> {
+    let (enabled, can_write) = host.op(Op::CacheOn)?;
+    if enabled == Val::NONE {
+        return Ok(FitProbe::Skip);
+    }
+    let Some(entry) = build_fit_key(host.parts().0, term, scope, goal, frame) else {
+        return Ok(FitProbe::Skip);
+    };
+    if host.op(Op::FitEq(entry))?.0 != Val::NONE {
+        hit(Event::ExpectFits);
+        return Ok(FitProbe::Hit);
+    }
+    Ok(if can_write == Val::NONE {
+        FitProbe::Skip
+    } else {
+        FitProbe::Miss(entry)
+    })
+}
+
+fn commit_fits<'a>(host: &mut impl Host<'a>, missed: &mut Vec<FitKey>) -> Res<()> {
+    if missed.is_empty() {
+        return Ok(());
+    }
+    if host.op(Op::CacheOn)?.0 == Val::NONE {
+        missed.clear();
+        return Ok(());
+    }
+    for entry in missed.drain(..) {
+        let _ = host.op(Op::FitSet(entry))?;
+    }
+    Ok(())
+}
+
+pub(super) fn check_against<'a>(
+    host: &mut impl Host<'a>,
+    term: TermId,
+    scope: &Scope,
+    expected: Val,
+) -> Res<()> {
+    let start = host.parts().0.vars_len();
+    let mut missed = Vec::new();
+    let result = check_against_inner(host, term, scope, expected, &mut missed);
+    host.parts().0.truncate_vars(start);
+    result?;
+    commit_fits(host, &mut missed)
+}
+
+fn check_against_inner<'a>(
+    host: &mut impl Host<'a>,
+    term: TermId,
+    scope: &Scope,
+    expected: Val,
+    missed: &mut Vec<FitKey>,
+) -> Res<()> {
+    let (mut term, mut scope, mut expected) = (term, *scope, expected);
+    let mut binders = 0_usize;
+    while let Node::Lam(..) = host.node(term) {
+        expected = host.op(Op::AsPi(expected))?.0;
+        let cell = host.parts().0.cell(expected);
+        let Cell::Pi { term: goal, .. } = cell else {
+            let Node::Lam(ty, body) = host.node(term) else {
+                return Err(Fail::Invalid.into());
+            };
+            let _ = host.op(Op::Tick)?;
+            let (_, own) = host.op(Op::CheckSort(ty, &scope, true))?;
+            let domain = host.op(Op::Domain(expected))?.0;
+            if host.op(Op::Conv(own, domain))?.0 == Val::NONE {
+                return Err(Fail::Mismatch(own.0).into());
+            }
+            let (heap, _) = host.parts();
+            let level = heap.reach(term, &scope)?.max(heap.level(own));
+            let local = heap.local(level.max(heap.level(expected)), own)?;
+            expected = host.op(Op::Codomain(expected, local))?.0;
+            scope = host.parts().0.deepen(&scope, local)?;
+            term = body;
+            binders = binders.saturating_add(1);
+            continue;
+        };
+        let mut goal = goal;
+        let mut frame = host.parts().0.opened(expected)?;
+        while let Node::Lam(ty, body) = host.node(term)
+            && let Node::Pi(domain, codomain) = host.node(goal)
+        {
+            if binders > 0 {
+                match probe_fit(host, term, &scope, goal, &frame)? {
+                    FitProbe::Hit => return Ok(()),
+                    FitProbe::Miss(entry) => missed.push(entry),
+                    FitProbe::Skip => {}
+                }
+            }
+            let _ = host.op(Op::Tick)?;
+            let used = {
+                let (heap, _) = host.parts();
+                heap.terms.get(body).uses_bound() || heap.terms.get(codomain).uses_bound()
+            };
+            let (_, own) = host.op(Op::CheckSort(ty, &scope, true))?;
+            let _ = host.op(Op::Expect(own, domain, &frame))?;
+            let (heap, _) = host.parts();
+            let local = if used {
+                let level = heap
+                    .reach(term, &scope)?
+                    .max(heap.reach(goal, &frame)?)
+                    .max(heap.level(own));
+                heap.local(level, own)?
+            } else {
+                Val::NONE
+            };
+            scope = heap.deepen_pair(&scope, &mut frame, local)?;
+            term = body;
+            goal = codomain;
+            binders = binders.saturating_add(1);
+        }
+        if !matches!(host.node(term), Node::Lam(..) | Node::Let(..)) {
+            let found_ty = host.op(Op::Check(term, &scope, false))?.0;
+            let _ = host.op(Op::Expect(found_ty, goal, &frame))?;
+            return Ok(());
+        }
+        expected = host.op(Op::Eval(goal, &frame))?.0;
+    }
+    let _ = host.op(Op::CheckVal(term, &scope, expected, false))?;
+    Ok(())
 }
