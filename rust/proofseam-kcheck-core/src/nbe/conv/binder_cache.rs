@@ -1,6 +1,6 @@
 use super::super::fail::{Fail, Res};
 use super::super::recall::Fixed;
-use super::super::table::{Memo, pair, split};
+use super::super::table::{Memo, index, pair, split};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, Term, TermId};
 use super::super::value::{Heap, Scope, Val, pair_key as key};
@@ -37,7 +37,44 @@ fn closed_val(ctx: &Ctx<'_>, term: TermId, info: &Term, root: u32) -> Option<Val
     val.some()
 }
 
+fn warm_slot(term: TermId) -> (usize, u32, u32) {
+    let page = term.0 >> 5;
+    (index(page & 127), page, 1_u32.wrapping_shl(term.0))
+}
+
 impl Heap<'_> {
+    fn warmed(&self, term: TermId, root: u32) -> bool {
+        let (slot, page, bit) = warm_slot(term);
+        let Some(&entry) = self.warm_binders.1.get(slot) else {
+            return false;
+        };
+        let (owner, bits) = split(entry);
+        self.warm_binders.0 == root && owner == page && bits & bit != 0
+    }
+
+    fn mark_walk(&mut self, mut term: TermId, end: TermId, root: u32) {
+        let (first, first_page, _) = warm_slot(term);
+        if self.warm_binders.0 != root {
+            self.warm_binders.0 = root;
+            self.warm_binders.1.fill(0);
+        }
+        while term != end {
+            let (slot, page, bit) = warm_slot(term);
+            if slot == first && page != first_page {
+                break;
+            }
+            let Some(entry) = self.warm_binders.1.get_mut(slot) else {
+                break;
+            };
+            let (owner, bits) = split(*entry);
+            *entry = pair(page, if owner == page { bits | bit } else { bit });
+            let (Node::Pi(_, body) | Node::Lam(_, body)) = self.terms.node(term) else {
+                break;
+            };
+            term = body;
+        }
+    }
+
     fn same_captures(&self, term: TermId, info: &Term, scope: &Scope, frame: &Scope) -> bool {
         let same = |idx| {
             let value = self.peek(scope, idx);
@@ -68,7 +105,9 @@ fn probe(ctx: &Ctx<'_>, left: (TermId, &Scope), right: (TermId, &Scope)) -> Opti
     if large
         && left.0 == right.0
         && (li.params() == 0 || left.1.root() == right.1.root())
-        && ctx.heap.same_captures(left.0, li, left.1, right.1)
+        && (li.closed()
+            || ctx.heap.warmed(left.0, left.1.root())
+                && ctx.heap.same_captures(left.0, li, left.1, right.1))
     {
         return Some(true);
     }
@@ -100,6 +139,7 @@ pub(super) fn run<'a>(
     let start = heap.vars_len();
     let (mut scope, mut frame) = (heap.opened(a)?, heap.opened(b)?);
     let mut level = heap.level(a).max(heap.level(b));
+    let mut pending = None;
     let result = (|| -> Res<Step> {
         let mut stepped = false;
         loop {
@@ -117,6 +157,15 @@ pub(super) fn run<'a>(
             if stepped && cache_conv {
                 let hit_val = {
                     let (heap, fixed, rooted, conv, on) = host.parts();
+                    if pending.is_none() && left == right {
+                        let info = heap.terms.get(left);
+                        if !info.closed()
+                            && info.size() > LARGE
+                            && (info.params() == 0 || scope.root() == frame.root())
+                        {
+                            pending = Some(left);
+                        }
+                    }
                     let ctx = Ctx {
                         heap,
                         fixed,
@@ -155,8 +204,15 @@ pub(super) fn run<'a>(
         ))
     })();
     host.parts().0.truncate_vars(start);
-    match result? {
-        Step::Decided(eq) => Ok(eq),
-        Step::Stuck(first, second) => host.conv(first, second),
+    let equal = match result? {
+        Step::Decided(eq) => eq,
+        Step::Stuck(first, second) => host.conv(first, second)?,
+    };
+    if equal
+        && let Some(first) = pending
+        && first != left
+    {
+        host.parts().0.mark_walk(first, left, scope.root());
     }
+    Ok(equal)
 }

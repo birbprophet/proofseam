@@ -580,6 +580,17 @@ fn check_nonzero_root_controls() -> Made<()> {
             let s2 = core.heap.scope(r2).map_err(|err| format!("{err:?}"))?;
             let lv = core.eval(body, &s1).map_err(|err| format!("{err:?}"))?;
             let rv = core.eval(body, &s2).map_err(|err| format!("{err:?}"))?;
+            if open && let Node::Pi(ty, shared) = core.node(body) {
+                let warm = (|| -> Res<bool> {
+                    let var = core.make(Node::BVar(0))?;
+                    let other = core.make(Node::Pi(var, shared))?;
+                    let dom = core.eval(ty, &s1)?;
+                    let scope = core.heap.bind(&s1, dom)?;
+                    let value = core.eval(other, &scope)?;
+                    core.conv(lv, value)
+                })();
+                assert_eq!(warm, Ok(true));
+            }
             let before = core.heap.vars_len();
             let res = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
             assert_eq!(core.heap.vars_len(), before);
@@ -1038,14 +1049,15 @@ impl OpenDag {
             tail = core.make(binder(prop, tail))?;
         }
         let left = core.make(binder(prop, tail))?;
-        let right = if capture == Capture::Different {
-            left
-        } else {
-            let var = core.make(Node::BVar(0))?;
-            core.make(binder(var, tail))?
-        };
+        let var = core.make(Node::BVar(0))?;
+        let right = core.make(binder(var, tail))?;
         let mut level = zero;
-        for _ in 0..self.count {
+        for occurrence in 0..self.count {
+            let capture = if occurrence.saturating_add(1) == self.count {
+                capture
+            } else {
+                Capture::Equal
+            };
             level = core.levels.succ(level).ok_or(Fail::Nodes)?;
             let value = if capture == Capture::Missing {
                 Val::NONE
@@ -1060,14 +1072,11 @@ impl OpenDag {
                 core.eval(term, &scope)
             };
             let a = close(left, value)?;
-            let b = close(
-                right,
-                if capture == Capture::Different {
-                    dom
-                } else {
-                    value
-                },
-            )?;
+            let b = if capture == Capture::Different {
+                close(left, dom)?
+            } else {
+                close(right, value)?
+            };
             assert_ne!(a, b);
             if switches == Switches::ALL && core.heap.terms.get(tail).uses_bound() {
                 core.heap.local(0, dom)?;
@@ -1078,7 +1087,7 @@ impl OpenDag {
             if !result? {
                 return Ok((false, core.steps));
             }
-            if switches == Switches::ALL && self.depth >= 4 && self.index < 256 {
+            if switches == Switches::ALL && occurrence != 0 && self.depth >= 4 && self.index < 256 {
                 assert_eq!(core.steps.saturating_sub(before.2), 3, "{self:?}");
                 assert_eq!(core.heap.size(), before.1);
             }
@@ -1102,7 +1111,7 @@ fn shared_open_binders_scale_with_occurrences_and_respect_limits() -> Res<()> {
                 let (slow_ok, slow) = dag.run(Switches::NONE, BIG_LIMITS, Capture::Equal)?;
                 let n = u64::from(depth);
                 assert!(ok && slow_ok);
-                assert_eq!(fast, 1_u64.saturating_add(n.saturating_mul(5)));
+                assert_eq!(fast, 1_u64.saturating_add(n.saturating_mul(6)));
                 assert_eq!(
                     slow,
                     1_u64.saturating_add(n.saturating_mul(n.saturating_mul(3).saturating_add(6)))
@@ -1118,7 +1127,7 @@ fn shared_open_binders_scale_with_occurrences_and_respect_limits() -> Res<()> {
             depth,
             index: 2,
             lam: false,
-            count: 1,
+            count: 3,
         };
         assert_eq!(
             tiny.run(Switches::ALL, BIG_LIMITS, Capture::Equal),
@@ -1184,17 +1193,78 @@ fn open_binder_dags_differentiate_live_missing_and_tampered_captures() -> Res<()
                 depth: index.wrapping_rem(47).saturating_add(4),
                 index,
                 lam,
-                count: 1,
+                count: 3,
             };
             for switches in [Switches::ALL, Switches::NONE] {
-                assert!(dag.run(switches, BIG_LIMITS, Capture::Equal)?.0);
-                assert!(!dag.run(switches, BIG_LIMITS, Capture::Different)?.0);
-                assert_eq!(
-                    dag.run(switches, BIG_LIMITS, Capture::Missing),
-                    Err(Fail::Loose.into())
-                );
+                for dag in [OpenDag { count: 1, ..dag }, dag] {
+                    assert!(dag.run(switches, BIG_LIMITS, Capture::Equal)?.0);
+                    assert!(!dag.run(switches, BIG_LIMITS, Capture::Different)?.0);
+                    assert_eq!(
+                        dag.run(switches, BIG_LIMITS, Capture::Missing),
+                        Err(Fail::Loose.into())
+                    );
+                }
             }
         }
     }
     Ok(())
+}
+
+fn chained_open_budget(switches: Switches, max_depth: u32, skip_first: bool) -> Res<bool> {
+    let limits = Limits {
+        max_depth,
+        ..LIMITS
+    };
+    let tables = Tables::new(limits, limits.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, limits, switches, true, None);
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let prop = core.make(Node::Sort(zero))?;
+    let ty = core.make(Node::Sort(one))?;
+    let var = core.make(Node::BVar(0))?;
+    let d = core.make(Node::Let(ty, prop, var))?;
+    let top = Scope::empty();
+    if !skip_first {
+        let leaf = core.make(Node::BVar(3))?;
+        let inner = core.make(Node::Pi(prop, leaf))?;
+        let body = core.make(Node::Pi(prop, inner))?;
+        let tail = core.make(Node::Pi(d, body))?;
+        let left = core.make(Node::Pi(ty, tail))?;
+        let right = core.make(Node::Pi(var, tail))?;
+        let value = core.eval(ty, &top)?;
+        let scope = core.heap.bind(&top, value)?;
+        let a = core.eval(left, &scope)?;
+        let b = core.eval(right, &scope)?;
+        assert!(core.conv(a, b)?);
+        assert_eq!(core.fixed.get(d) != Val::NONE, switches == Switches::ALL);
+        assert_eq!(
+            core.heap.warm_binders.1.iter().any(|&entry| entry != 0),
+            switches == Switches::ALL
+        );
+    }
+    let mut outer = |term| {
+        let dom = core.make(Node::Pi(term, prop))?;
+        let pi = core.make(Node::Pi(dom, prop))?;
+        core.eval(pi, &top)
+    };
+    let (a, b) = (outer(d)?, outer(prop)?);
+    let result = core.conv(a, b);
+    core.reset();
+    assert!(core.heap.warm_binders.1.iter().all(|&entry| entry == 0));
+    result
+}
+
+#[test]
+fn first_open_walk_preserves_later_closed_evaluation_depth() {
+    for switches in [Switches::ALL, Switches::NONE] {
+        for skip_first in [false, true] {
+            let warm = !skip_first && switches == Switches::ALL;
+            assert_eq!(
+                chained_open_budget(switches, 2, skip_first),
+                if warm { Ok(true) } else { Err(Code::DEPTH) }
+            );
+            assert_eq!(chained_open_budget(switches, 3, skip_first), Ok(true));
+        }
+    }
 }
