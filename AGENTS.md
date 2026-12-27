@@ -15,3 +15,10 @@ Catch silent spec drift and weakened guarantees in Lean 4, `#![no_std]` Rust, an
 - Checks: `toolchain.manifest.json`, run with `vp exec toolchain lint|guard|verify|ready`.
 - Trust boundary: `SECURITY.md`. Formal targets: `specs.json`.
 - Version pins, never repeated in prose: `package.json`, `.node-version`, `rust-toolchain.toml`, `rust/Cargo.toml`, `lean/lean-toolchain`, `lean/lakefile.toml`.
+
+## After a task
+
+When you finish a task, file each thing that slowed you down (flaky test, broken script, stale doc) or that you had to work around (an awkward or missing API, poor developer experience) as its own GitHub issue labelled `agent-complaint`; none if nothing did. Say what happened, how to reproduce it, what it cost and any workaround you used. Don't fix it now; a nightly run opens PRs for the safe ones and never merges.
+
+- Comment on an open complaint instead of filing a duplicate. Subagents report to their parent; the nightly run files none.
+- No secrets or customer data in an issue. Report security holes to the user, never in an issue.
