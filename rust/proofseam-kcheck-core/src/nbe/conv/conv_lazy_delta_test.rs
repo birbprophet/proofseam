@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use super::super::fail::{Code, Res};
+use super::super::fail::{Code, Fail, Res};
 use super::super::model::script::{Made, Random, Script, Session, Setup};
 use super::super::state::{Core, Switches};
 use super::super::term::{Node, TermId};
@@ -205,12 +205,25 @@ fn measure_delta(
     use_ref: bool,
 ) -> Made<Result<RunStats, Code>> {
     let mut session = open_session(script, setup_with(switches, limits))?;
-    inside_ok(&mut session, |core| {
-        core.reset();
-        let lv = eval_named_expr(core, left)?;
-        let rv = eval_named_expr(core, right)?;
-        let start_nodes = core.heap.size();
+    inside_ok(&mut session, |outer| {
         let active = tight.unwrap_or(limits);
+        let setup_limits = Limits {
+            max_steps: TEST_LIMITS.max_steps,
+            max_nodes: active.max_nodes,
+            max_depth: TEST_LIMITS.max_depth,
+        };
+        let mut core = Core::new(
+            outer.tables,
+            outer.library,
+            setup_limits,
+            switches,
+            true,
+            None,
+        );
+        core.look_back(outer.visible);
+        let lv = eval_named_expr(&mut core, left)?;
+        let rv = eval_named_expr(&mut core, right)?;
+        let start_nodes = core.heap.size();
         (
             core.limits,
             core.steps,
@@ -219,14 +232,14 @@ fn measure_delta(
             core.depth,
         ) = (active, 0, active.max_steps, 0, 0);
         let outcome = if use_ref {
-            lazy_delta_ref(core, lv, rv)
+            lazy_delta_ref(&mut core, lv, rv)
         } else {
             core.lazy_delta(lv, rv)
         };
         let res = match outcome {
             Ok(Step::Decided(ok)) => Ok(ok),
             Ok(Step::Stuck(a, b)) => Ok(a == b),
-            Err(code) => Err(code),
+            Err(err) => Err(err),
         };
         Ok(res.map(|ok| RunStats {
             ok,
@@ -324,14 +337,21 @@ fn assert_parity_and_monotone(
             head.depth, base.depth
         );
         if expected {
-            let setup_nodes = measure_setup_nodes(script, switches, left_name, right_name)?;
-            let max_nodes = u32::try_from(setup_nodes.saturating_add(base.nodes))
-                .unwrap_or(u32::MAX)
-                .max(1);
+            let max_nodes = find_min_nodes(
+                script,
+                switches,
+                base.steps,
+                TEST_LIMITS.max_depth,
+                left_name,
+                right_name,
+            )?;
+            let min_depth = find_min_depth(
+                script, switches, max_nodes, base.steps, left_name, right_name,
+            )?;
             let tight = Limits {
                 max_steps: base.steps,
                 max_nodes,
-                max_depth: base.depth.max(1),
+                max_depth: min_depth,
             };
             let tight_head = measure_delta(
                 script,
@@ -347,27 +367,14 @@ fn assert_parity_and_monotone(
                 tight_head.ok,
                 "{label} tight {switches:?} returned false on valid input"
             );
+            assert_eq!(tight_head.steps, base.steps);
+            assert_eq!(tight_head.nodes, base.nodes);
         }
         if switches == Switches::ALL {
             pair = Some((base, head));
         }
     }
     pair.ok_or_else(|| String::from("missing pair"))
-}
-
-fn measure_setup_nodes(
-    script: &Script,
-    switches: Switches,
-    left_name: &str,
-    right_name: &str,
-) -> Made<usize> {
-    let mut session = open_session(script, setup_with(switches, TEST_LIMITS))?;
-    inside_ok(&mut session, |core| {
-        core.reset();
-        let _ = eval_named_expr(core, left_name)?;
-        let _ = eval_named_expr(core, right_name)?;
-        Ok(core.heap.size())
-    })
 }
 
 fn spine_type(arity: usize) -> String {
@@ -434,6 +441,12 @@ fn build_rescan_script(
         let _ = writeln!(src, "(def {name} () {} {prev})", spine_type(arity));
         prev = name;
     }
+    let mut chain_prev = String::from("g");
+    for step in 0..chain_len {
+        let name = format!("c{step}");
+        let _ = writeln!(src, "(def {name} () T {chain_prev})");
+        chain_prev = name;
+    }
     let mut overrides: Vec<(usize, &str)> = Vec::new();
     for &idx in hit_indices {
         if idx < arity {
@@ -445,12 +458,6 @@ fn build_rescan_script(
         "(def spine () T {})",
         spine_app(&prev, arity, &overrides, num_distinct >= arity)
     );
-    let mut chain_prev = String::from("g");
-    for step in 0..chain_len {
-        let name = format!("c{step}");
-        let _ = writeln!(src, "(def {name} () T {chain_prev})");
-        chain_prev = name;
-    }
     Script::parse(&src)
 }
 
@@ -506,23 +513,46 @@ fn on_big_stack(work: impl FnOnce() -> Made<()> + Send + 'static) -> Made<()> {
 #[test]
 fn lazy_delta_preserves_late_alignment_and_boundaries() -> Made<()> {
     on_big_stack(|| {
-        let over_4096 = build_rescan_script(4200, 20, 0, 2, true, &[4199], "g")?;
-        let spec_4200 = spine_spec("f1", 4200, false, &[4199], "g");
+        let over_4096 = build_rescan_script(4200, 20, 0, 2, true, &[4199], "c5")?;
+        let spec_4200 = spine_spec("f1", 4200, false, &[4199], "c5");
         let _ =
             assert_parity_and_monotone("late_arg_at_index_0", &over_4096, &spec_4200, "c19", true)?;
 
-        let script_4095 = build_rescan_script(4096, 15, 0, 2, true, &[1], "g")?;
-        let spec_4096_1 = spine_spec("f1", 4096, false, &[1], "g");
+        let script_4095 = build_rescan_script(4096, 15, 0, 2, true, &[1], "c5")?;
+        let spec_4096_1 = spine_spec("f1", 4096, false, &[1], "c5");
         let _ =
             assert_parity_and_monotone("late_arg_4094", &script_4095, &spec_4096_1, "c14", true)?;
 
-        let script_dup = build_rescan_script(4096, 12, 0, 1, true, &[0, 4085], "g")?;
-        let spec_dup = spine_spec("f0", 4096, false, &[0, 4085], "g");
-        let _ =
+        let script_dup = build_rescan_script(4096, 12, 0, 1, true, &[10, 4085], "c5")?;
+        let spec_dup = spine_spec("f0", 4096, false, &[10, 4085], "c5");
+        let (_, dup_head) =
             assert_parity_and_monotone("dup_keeps_smallest", &script_dup, &spec_dup, "c11", true)?;
+        let spec_small_only = spine_spec("f0", 4096, false, &[4085], "c5");
+        let (_, small_head) = assert_parity_and_monotone(
+            "dup_small_only",
+            &script_dup,
+            &spec_small_only,
+            "c11",
+            true,
+        )?;
+        let spec_large_only = spine_spec("f0", 4096, false, &[10], "c5");
+        let (_, large_head) = assert_parity_and_monotone(
+            "dup_large_only",
+            &script_dup,
+            &spec_large_only,
+            "c11",
+            true,
+        )?;
+        assert_eq!(dup_head.steps, small_head.steps);
+        assert!(
+            small_head.steps < large_head.steps,
+            "expected smallest duplicate index to cost fewer steps: small={} large={}",
+            small_head.steps,
+            large_head.steps
+        );
 
-        let script_boundary_miss = build_rescan_script(4100, 12, 0, 1, true, &[0], "g")?;
-        let spec_miss = spine_spec("f0", 4100, false, &[0], "g");
+        let script_boundary_miss = build_rescan_script(4100, 12, 0, 1, true, &[0], "c5")?;
+        let spec_miss = spine_spec("f0", 4100, false, &[0], "c5");
         let _ = assert_parity_and_monotone(
             "boundary_over_align",
             &script_boundary_miss,
@@ -531,8 +561,8 @@ fn lazy_delta_preserves_late_alignment_and_boundaries() -> Made<()> {
             true,
         )?;
 
-        let script_miss_inside_4096 = build_rescan_script(3000, 25, 0, 1, true, &[500], "g")?;
-        let spec_3000 = spine_spec("f0", 3000, false, &[500], "g");
+        let script_miss_inside_4096 = build_rescan_script(3000, 25, 0, 1, true, &[500], "c5")?;
+        let spec_3000 = spine_spec("f0", 3000, false, &[500], "c5");
         let _ = assert_parity_and_monotone(
             "late_align_3000x25",
             &script_miss_inside_4096,
@@ -542,6 +572,167 @@ fn lazy_delta_preserves_late_alignment_and_boundaries() -> Made<()> {
         )?;
         Ok(())
     })
+}
+
+fn find_min_nodes(
+    script: &Script,
+    switches: Switches,
+    max_steps: u64,
+    max_depth: u32,
+    left: &str,
+    right: &str,
+) -> Made<u32> {
+    let nodes_code = Code::from(Fail::Nodes);
+    let mut lo = 1_u32;
+    let mut hi = 64_u32;
+    while hi < TEST_LIMITS.max_nodes {
+        let tight = Limits {
+            max_steps,
+            max_nodes: hi,
+            max_depth,
+        };
+        match measure_with_core_limits(script, switches, tight, left, right, true) {
+            Ok(Ok(stats)) if stats.ok => break,
+            Ok(Err(err)) if err == nodes_code => {}
+            Err(msg) if msg == format!("{nodes_code:?}") => {}
+            other => return Err(format!("unexpected result probing nodes {hi}: {other:?}")),
+        }
+        lo = hi.saturating_add(1);
+        hi = hi.saturating_mul(2).min(TEST_LIMITS.max_nodes);
+    }
+    while lo < hi {
+        let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
+        let tight = Limits {
+            max_steps,
+            max_nodes: mid,
+            max_depth,
+        };
+        match measure_with_core_limits(script, switches, tight, left, right, true) {
+            Ok(Ok(stats)) if stats.ok => hi = mid,
+            Ok(Err(err)) if err == nodes_code => lo = mid.saturating_add(1),
+            Err(msg) if msg == format!("{nodes_code:?}") => lo = mid.saturating_add(1),
+            other => return Err(format!("unexpected result at nodes {mid}: {other:?}")),
+        }
+    }
+    Ok(lo)
+}
+
+fn find_min_depth(
+    script: &Script,
+    switches: Switches,
+    max_nodes: u32,
+    max_steps: u64,
+    left: &str,
+    right: &str,
+) -> Made<u32> {
+    for depth in 1_u32..=16 {
+        let tight = Limits {
+            max_steps,
+            max_nodes,
+            max_depth: depth,
+        };
+        match measure_with_core_limits(script, switches, tight, left, right, true)? {
+            Ok(stats) if stats.ok => return Ok(depth),
+            Err(Code::DEPTH) => {}
+            other => return Err(format!("unexpected result at depth {depth}: {other:?}")),
+        }
+    }
+    Err(String::from("depth did not converge within 16"))
+}
+
+fn measure_with_core_limits(
+    script: &Script,
+    switches: Switches,
+    tight: Limits,
+    left: &str,
+    right: &str,
+    use_ref: bool,
+) -> Made<Result<RunStats, Code>> {
+    measure_delta(
+        script,
+        switches,
+        TEST_LIMITS,
+        Some(tight),
+        left,
+        right,
+        use_ref,
+    )
+}
+
+#[test]
+fn lazy_delta_enforces_constrained_heap_and_depth_cliffs() -> Made<()> {
+    let script = build_rescan_script(120, 16, 0, 2, true, &[10, 110], "c5")?;
+    let spec = spine_spec("f1", 120, false, &[10, 110], "c5");
+    for switches in [Switches::ALL, Switches::NONE] {
+        let base = measure_delta(&script, switches, TEST_LIMITS, None, &spec, "c15", true)?
+            .map_err(|err| format!("cliff base {switches:?} failed: {err:?}"))?;
+        let head = measure_delta(&script, switches, TEST_LIMITS, None, &spec, "c15", false)?
+            .map_err(|err| format!("cliff head {switches:?} failed: {err:?}"))?;
+        assert_eq!(base, head);
+        let exact_nodes = find_min_nodes(
+            &script,
+            switches,
+            base.steps,
+            TEST_LIMITS.max_depth,
+            &spec,
+            "c15",
+        )?;
+        let ok_nodes = Limits {
+            max_steps: base.steps,
+            max_nodes: exact_nodes,
+            max_depth: 16,
+        };
+        assert_eq!(
+            measure_with_core_limits(&script, switches, ok_nodes, &spec, "c15", false)?
+                .map(|s| s.ok),
+            Ok(true)
+        );
+        let fail_nodes = Limits {
+            max_nodes: exact_nodes.saturating_sub(1),
+            ..ok_nodes
+        };
+        let node_ref = measure_with_core_limits(&script, switches, fail_nodes, &spec, "c15", true)?;
+        let node_head =
+            measure_with_core_limits(&script, switches, fail_nodes, &spec, "c15", false)?;
+        let nodes_code = Code::from(Fail::Nodes);
+        assert_eq!(node_ref, Err(nodes_code));
+        assert_eq!(node_head, Err(nodes_code));
+        let fail_steps = Limits {
+            max_steps: base.steps.saturating_sub(1),
+            ..ok_nodes
+        };
+        let step_ref = measure_with_core_limits(&script, switches, fail_steps, &spec, "c15", true)?;
+        let step_head =
+            measure_with_core_limits(&script, switches, fail_steps, &spec, "c15", false)?;
+        assert_eq!(step_ref, Err(Code::STEPS));
+        assert_eq!(step_head, Err(Code::STEPS));
+        let min_depth = find_min_depth(&script, switches, exact_nodes, base.steps, &spec, "c15")?;
+        let fail_depth = Limits {
+            max_depth: min_depth.saturating_sub(1),
+            ..ok_nodes
+        };
+        let depth_ref =
+            measure_with_core_limits(&script, switches, fail_depth, &spec, "c15", true)?;
+        let depth_head =
+            measure_with_core_limits(&script, switches, fail_depth, &spec, "c15", false)?;
+        assert_eq!(depth_ref, Err(Code::DEPTH));
+        assert_eq!(depth_head, Err(Code::DEPTH));
+        let ok_depth = Limits {
+            max_depth: min_depth,
+            ..ok_nodes
+        };
+        assert_eq!(
+            measure_with_core_limits(&script, switches, ok_depth, &spec, "c15", true)?
+                .map(|s| s.ok),
+            Ok(true)
+        );
+        assert_eq!(
+            measure_with_core_limits(&script, switches, ok_depth, &spec, "c15", false)?
+                .map(|s| s.ok),
+            Ok(true)
+        );
+    }
+    Ok(())
 }
 
 fn build_deep_hit_miss_script() -> Made<Script> {
