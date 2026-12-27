@@ -775,9 +775,6 @@ impl<'a> binder_cache::Host<'a> for Core<'a> {
         let (on, c) = (self.caches.enabled(4), &self.caches);
         (&mut self.heap, &self.fixed, &c.rooted, &c.conv, on)
     }
-    fn conv_memo(&mut self) -> &mut super::table::Memo {
-        &mut self.caches.conv
-    }
     fn tick(&mut self) -> Res<()> {
         Self::tick(self)
     }

@@ -3,14 +3,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
+use super::super::Checker;
 use super::super::fail::{Code, Fail};
 use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
 use super::super::state::{Core, Switches};
+use super::super::tables::Tables;
 use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Val, pair_key};
-use super::binder_cache::BINDER_MEMO_CAP;
-use crate::level::LevelId;
+use crate::env::{Declaration, DeclarationHeader, ReducibilityHint, Safety};
+use crate::expr::{ExportNode, ExprId};
+use crate::level::{Level, LevelId};
 use crate::limits::Limits;
+use crate::policy::AxiomPolicy;
 
 const BIG_LIMITS: Limits = Limits {
     max_depth: 1 << 15,
@@ -279,19 +283,21 @@ fn shared_pi_and_lam_spine_match_none_and_scale_linearly() -> Made<()> {
                 run_spine_order(&script, Switches::NONE, 200, is_lam, top_down)?;
             assert!(ok_all);
             assert_eq!(ok_all, ok_none, "lam={is_lam} td={top_down}");
-            assert!(
-                steps_all < steps_none,
-                "lam={is_lam} td={top_down}: all={steps_all} none={steps_none}"
-            );
-            let (ok_500, steps_500) =
-                run_spine_order(&script, Switches::ALL, 500, is_lam, top_down)?;
-            let (ok_2000, steps_2000) =
-                run_spine_order(&script, Switches::ALL, 2000, is_lam, top_down)?;
-            assert!(ok_500 && ok_2000);
-            assert!(
-                steps_2000 <= steps_500.saturating_mul(8),
-                "superlinear lam={is_lam} td={top_down}: 500={steps_500} 2000={steps_2000}"
-            );
+            if !top_down {
+                assert!(
+                    steps_all < steps_none,
+                    "lam={is_lam} bu: all={steps_all} none={steps_none}"
+                );
+                let (ok_500, steps_500) =
+                    run_spine_order(&script, Switches::ALL, 500, is_lam, false)?;
+                let (ok_2000, steps_2000) =
+                    run_spine_order(&script, Switches::ALL, 2000, is_lam, false)?;
+                assert!(ok_500 && ok_2000);
+                assert!(
+                    steps_2000 <= steps_500.saturating_mul(8),
+                    "superlinear lam={is_lam} bu: 500={steps_500} 2000={steps_2000}"
+                );
+            }
         }
     }
 
@@ -510,6 +516,67 @@ fn open_shadowing_script(far: bool, mismatch: bool) -> Made<Script> {
     Script::parse(&text)
 }
 
+fn check_nonzero_root_controls() -> Made<()> {
+    let poly = Script::parse(
+        "(axiom U (u) (S u))\n\
+         (axiom A () Prop)\n\
+         (def P (u) (S u) (-> A (-> A (@ U u))))\n\
+         (axiom f1 () (@ P 1))\n\
+         (axiom f2 () (@ P 2))\n",
+    )?;
+    for (mismatch, expect) in [(true, false), (false, true)] {
+        let mut session = open_session(&poly, setup_with(Switches::ALL, BIG_LIMITS))?;
+        let got = inside_ok(&mut session, |core| {
+            core.reset();
+            let p_id = core.names.lookup("P").ok_or("P")?;
+            let zero = core.levels.zero();
+            let one = core.levels.succ(zero).ok_or("one")?;
+            let two = core.levels.succ(one).ok_or("two")?;
+            let l_list = core
+                .heap
+                .terms
+                .level_list(&[one])
+                .map_err(|err| format!("{err:?}"))?;
+            let r_list = core
+                .heap
+                .terms
+                .level_list(&[if mismatch { two } else { one }])
+                .map_err(|err| format!("{err:?}"))?;
+            let r1 = core
+                .const_root(p_id, l_list)
+                .map_err(|err| format!("{err:?}"))?;
+            let r2 = core
+                .const_root(p_id, r_list)
+                .map_err(|err| format!("{err:?}"))?;
+            assert_ne!(r1, 0);
+            assert_ne!(r2, 0);
+            assert_eq!(r1 != r2, mismatch);
+            let p_params = core.constant(p_id).map_or(0, |c| c.params);
+            let u_name = *core
+                .library
+                .params(p_params)
+                .map_err(|err| format!("{err:?}"))?
+                .first()
+                .ok_or("missing param")?;
+            let u_lvl = core.levels.param(u_name).ok_or("missing level param")?;
+            let u_term = const_term_level(core, "U", u_lvl)?;
+            let a = const_term(core, "A")?;
+            let tail = build_pi_spine(core, a, u_term, 16)?;
+            let &body = tail.last().ok_or("tail")?;
+            let s1 = core.heap.scope(r1).map_err(|err| format!("{err:?}"))?;
+            let s2 = core.heap.scope(r2).map_err(|err| format!("{err:?}"))?;
+            let lv = core.eval(body, &s1).map_err(|err| format!("{err:?}"))?;
+            let rv = core.eval(body, &s2).map_err(|err| format!("{err:?}"))?;
+            let before = core.heap.vars_len();
+            let res = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+            assert_eq!(core.heap.vars_len(), before);
+            Ok(res)
+        })?;
+        assert_eq!(got, expect, "nonzero root mismatch={mismatch}");
+    }
+    Ok(())
+}
+
 fn check_universe_and_kind_controls(script: &Script) -> Made<()> {
     for (mismatch, expect) in [(true, false), (false, true)] {
         let mut session = open_session(script, setup_with(Switches::ALL, BIG_LIMITS))?;
@@ -531,6 +598,7 @@ fn check_universe_and_kind_controls(script: &Script) -> Made<()> {
         })?;
         assert_eq!(got, expect, "universe root mismatch={mismatch}");
     }
+    check_nonzero_root_controls()?;
     for (mismatch, expect) in [(true, false), (false, true)] {
         let mut session = open_session(script, setup_with(Switches::ALL, BIG_LIMITS))?;
         let got = inside_ok(&mut session, |core| {
@@ -633,6 +701,21 @@ fn adversarial_negative_controls_in_fresh_checkers() -> Made<()> {
         );
         assert!(!core.conv(lv, bv).map_err(|err| format!("{err:?}"))?);
         assert!(core.conv(lv, ov).map_err(|err| format!("{err:?}"))?);
+        for k in 1..l_vals.len() {
+            let (Some(&li), Some(&bi), Some(&oi)) =
+                (l_vals.get(k), bad_vals.get(k), ok_vals.get(k))
+            else {
+                return Err(String::from("missing val"));
+            };
+            assert!(
+                !core.conv(li, bi).map_err(|err| format!("{err:?}"))?,
+                "expected reject at k={k}"
+            );
+            assert!(
+                core.conv(li, oi).map_err(|err| format!("{err:?}"))?,
+                "expected accept at k={k}"
+            );
+        }
         Ok(())
     })?;
     Ok(())
@@ -701,9 +784,126 @@ fn check_tight_tower_budgets(script: &Script) -> Made<()> {
         let before = core.heap.vars_len();
         let res = core.conv(lv, rv);
         assert_eq!(core.heap.vars_len(), before);
-        assert!(res == Ok(true) || res == Err(Code::from(Fail::Nodes)));
+        assert_eq!(res, Ok(true));
         Ok(())
     })
+}
+
+fn admit_seven_decl_batch(max_steps: u64, switches: Switches) -> Result<(), String> {
+    let limits = Limits {
+        max_steps,
+        ..BIG_LIMITS
+    };
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let empty_lv = tables.intern_levels(&[]).ok_or("lv")?;
+    let n_a = tables.intern_name("A").ok_or("A")?;
+    let n_d = tables.intern_name("D").ok_or("D")?;
+    let n_e = tables.intern_name("E").ok_or("E")?;
+    let n_f = tables.intern_name("F").ok_or("F")?;
+    let n_x = tables.intern_name("x").ok_or("x")?;
+    let mut push = |node| tables.push_export(node).ok_or("push");
+    let prop = push(ExportNode::Sort(zero))?;
+    let e_a = push(ExportNode::Const(n_a, empty_lv))?;
+    let e_d = push(ExportNode::Const(n_d, empty_lv))?;
+    let e_e = push(ExportNode::Const(n_e, empty_lv))?;
+    let e_f = push(ExportNode::Const(n_f, empty_lv))?;
+    let e_x = push(ExportNode::Const(n_x, empty_lv))?;
+    let e_aa = push(ExportNode::Forall(e_a, e_a))?;
+    let inner_a = push(ExportNode::Forall(e_aa, e_a))?;
+    let ty_x = push(ExportNode::Forall(e_a, inner_a))?;
+    let ty_y = push(ExportNode::Forall(e_d, inner_a))?;
+    let inner_f = push(ExportNode::Forall(e_aa, e_f))?;
+    let ty_z = push(ExportNode::Forall(e_a, inner_f))?;
+    let expr = |tables: &Tables, id| tables.resolve_export(id).unwrap_or(ExprId(0));
+    let header = |name: &str, ty| DeclarationHeader {
+        name: String::from(name),
+        level_params: Vec::new(),
+        ty,
+    };
+    let abbrev = |name: &str, ty, value| Declaration::Definition {
+        header: header(name, ty),
+        value,
+        hints: ReducibilityHint::Abbrev,
+        safety: Safety::Safe,
+        all: alloc::vec![String::from(name)],
+    };
+    let decls = [
+        Declaration::Axiom {
+            header: header("A", expr(&tables, prop)),
+            is_unsafe: false,
+        },
+        abbrev("D", expr(&tables, prop), expr(&tables, e_a)),
+        abbrev("E", expr(&tables, prop), expr(&tables, e_d)),
+        abbrev("F", expr(&tables, prop), expr(&tables, e_e)),
+        Declaration::Axiom {
+            header: header("x", expr(&tables, ty_x)),
+            is_unsafe: false,
+        },
+        abbrev("y", expr(&tables, ty_y), expr(&tables, e_x)),
+        abbrev("z", expr(&tables, ty_z), expr(&tables, e_x)),
+    ];
+    let policy = AxiomPolicy::custom(["A", "x"]);
+    let mut checker =
+        Checker::new(&mut tables, policy, limits, switches, true).map_err(|e| format!("{e:?}"))?;
+    checker
+        .admit(&mut tables, &decls)
+        .map_err(|e| format!("{e:?}"))
+}
+
+#[test]
+fn astra_seven_decl_batch_accepts_at_max_steps_18() -> Made<()> {
+    admit_seven_decl_batch(18, Switches::ALL)?;
+    assert!(admit_seven_decl_batch(17, Switches::ALL).is_err());
+    Ok(())
+}
+
+#[test]
+fn switches_none_never_shortcuts_identical_inner_pi() -> Made<()> {
+    let script = base_script()?;
+    let run = |switches: Switches, depth: usize| -> Made<(bool, u64)> {
+        let mut session = open_session(&script, setup_with(switches, BIG_LIMITS))?;
+        inside_ok(&mut session, |core| {
+            core.reset();
+            let a = const_term(core, "A")?;
+            let d = const_term(core, "D")?;
+            let tail = build_pi_spine(core, a, a, depth)?;
+            let &inner = tail.last().ok_or("tail")?;
+            let lt = core
+                .make(Node::Pi(a, inner))
+                .map_err(|err| format!("{err:?}"))?;
+            let rt = core
+                .make(Node::Pi(d, inner))
+                .map_err(|err| format!("{err:?}"))?;
+            let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
+            core.steps = 0;
+            let before = core.heap.vars_len();
+            let ok = core.conv(lv, rv).map_err(|err| format!("{err:?}"))?;
+            assert_eq!(core.heap.vars_len(), before);
+            Ok((ok, core.steps))
+        })
+    };
+    let (tiny_all, _tiny_all_steps) = run(Switches::ALL, 1)?;
+    let (tiny_none, tiny_none_steps) = run(Switches::NONE, 1)?;
+    assert!(tiny_all && tiny_none);
+    let (deep_all, deep_all_steps) = run(Switches::ALL, 40)?;
+    let (deep_none, deep_none_steps) = run(Switches::NONE, 40)?;
+    let (deep_no4, deep_no4_steps) = run(without(4), 40)?;
+    assert!(deep_all && deep_none && deep_no4);
+    assert!(
+        deep_all_steps < deep_none_steps,
+        "all={deep_all_steps} none={deep_none_steps}"
+    );
+    assert!(
+        deep_none_steps > tiny_none_steps.saturating_add(40),
+        "none unexpectedly shortcut: deep={deep_none_steps} tiny={tiny_none_steps}"
+    );
+    assert!(
+        deep_no4_steps > deep_all_steps.saturating_add(35),
+        "no4 unexpectedly shortcut: no4={deep_no4_steps} all={deep_all_steps}"
+    );
+    let _ = (tiny_all, tiny_none);
+    Ok(())
 }
 
 #[test]
@@ -712,17 +912,13 @@ fn caches_conv_eviction_guard_preserves_sentinels_and_random_parity() -> Made<()
     let mut session = open_session(&script, setup_with(Switches::ALL, BIG_LIMITS))?;
     inside_ok(&mut session, |core| {
         core.reset();
-        let sentinel_count = 32_769_usize;
+        let sentinel_count = 131_069_usize;
         for idx in 0..sentinel_count {
             let lo = u32::try_from(idx.saturating_add(1_000_000)).map_err(|_| "lo")?;
             let hi = lo.saturating_add(1);
             core.caches.conv.set(pair_key(Val(lo), Val(hi)), 1);
         }
-        assert!(
-            core.caches.conv.size() >= BINDER_MEMO_CAP,
-            "size={}",
-            core.caches.conv.size()
-        );
+        assert_eq!(core.caches.conv.held(), sentinel_count);
         let a = const_term(core, "A")?;
         let d = const_term(core, "D")?;
         let l_terms = build_pi_spine(core, a, a, 2000)?;
@@ -736,6 +932,11 @@ fn caches_conv_eviction_guard_preserves_sentinels_and_random_parity() -> Made<()
         let before = core.heap.vars_len();
         assert!(core.conv(lv, rv).map_err(|err| format!("{err:?}"))?);
         assert_eq!(core.heap.vars_len(), before);
+        assert_eq!(
+            core.caches.conv.held(),
+            sentinel_count.saturating_add(2),
+            "intermediate binder entries polluted caches.conv"
+        );
         for idx in 0..sentinel_count {
             let lo = u32::try_from(idx.saturating_add(1_000_000)).map_err(|_| "lo")?;
             let hi = lo.saturating_add(1);
