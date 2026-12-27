@@ -37,48 +37,19 @@ fn closed_val(ctx: &Ctx<'_>, term: TermId, info: &Term, root: u32) -> Option<Val
     val.some()
 }
 
-fn warm_slot(term: TermId) -> (usize, u32, u32) {
-    let page = term.0 >> 5;
-    (index(page & 127), page, 1_u32.wrapping_shl(term.0))
-}
-
 impl Heap<'_> {
-    fn warmed(&self, term: TermId, root: u32) -> bool {
-        let (slot, page, bit) = warm_slot(term);
-        let Some(&entry) = self.warm_binders.1.get(slot) else {
+    fn warmed(&self, term: TermId, info: &Term, scope: &Scope, frame: &Scope) -> bool {
+        let Some((previous, root, values)) = &self.warm_binder else {
             return false;
         };
-        let (owner, bits) = split(entry);
-        self.warm_binders.0 == root && owner == page && bits & bit != 0
-    }
-
-    fn mark_walk(&mut self, mut term: TermId, end: TermId, root: u32) {
-        let (first, first_page, _) = warm_slot(term);
-        if self.warm_binders.0 != root {
-            self.warm_binders.0 = root;
-            self.warm_binders.1.fill(0);
+        if *previous != term || *root != scope.root() {
+            return false;
         }
-        while term != end {
-            let (slot, page, bit) = warm_slot(term);
-            if slot == first && page != first_page {
-                break;
-            }
-            let Some(entry) = self.warm_binders.1.get_mut(slot) else {
-                break;
-            };
-            let (owner, bits) = split(*entry);
-            *entry = pair(page, if owner == page { bits | bit } else { bit });
-            let (Node::Pi(_, body) | Node::Lam(_, body)) = self.terms.node(term) else {
-                break;
-            };
-            term = body;
-        }
-    }
-
-    fn same_captures(&self, term: TermId, info: &Term, scope: &Scope, frame: &Scope) -> bool {
         let same = |idx| {
             let value = self.peek(scope, idx);
-            value != Val::NONE && value == self.peek(frame, idx)
+            value != Val::NONE
+                && value == self.peek(frame, idx)
+                && values.get(index(idx)) == Some(&value)
         };
         let mut mask = info.mask;
         while mask != 0 {
@@ -94,6 +65,22 @@ impl Heap<'_> {
         }
         true
     }
+
+    #[inline(never)]
+    fn mark_walk(&mut self, term: TermId, scope: &Scope, frame: &Scope) {
+        let range = self.terms.range(term, self.terms.get(term));
+        if range > MAX_CAPTURE_RANGE {
+            return;
+        }
+        let mut values = [Val::NONE; 256];
+        for (idx, value) in (0..range).zip(&mut values) {
+            let captured = self.peek(scope, idx);
+            if captured == self.peek(frame, idx) {
+                *value = captured;
+            }
+        }
+        self.warm_binder = Some((term, scope.root(), values));
+    }
 }
 
 fn probe(ctx: &Ctx<'_>, left: (TermId, &Scope), right: (TermId, &Scope)) -> Option<bool> {
@@ -105,9 +92,7 @@ fn probe(ctx: &Ctx<'_>, left: (TermId, &Scope), right: (TermId, &Scope)) -> Opti
     if large
         && left.0 == right.0
         && (li.params() == 0 || left.1.root() == right.1.root())
-        && (li.closed()
-            || ctx.heap.warmed(left.0, left.1.root())
-                && ctx.heap.same_captures(left.0, li, left.1, right.1))
+        && (li.closed() || ctx.heap.warmed(left.0, li, left.1, right.1))
     {
         return Some(true);
     }
@@ -163,7 +148,7 @@ pub(super) fn run<'a>(
                             && info.size() > LARGE
                             && (info.params() == 0 || scope.root() == frame.root())
                         {
-                            pending = Some(left);
+                            pending = Some((left, scope, frame));
                         }
                     }
                     let ctx = Ctx {
@@ -203,16 +188,18 @@ pub(super) fn run<'a>(
             host.eval(right, &frame)?,
         ))
     })();
-    host.parts().0.truncate_vars(start);
-    let equal = match result? {
-        Step::Decided(eq) => eq,
-        Step::Stuck(first, second) => host.conv(first, second)?,
-    };
-    if equal
-        && let Some(first) = pending
-        && first != left
+    let completed = matches!(result, Ok(Step::Decided(true)))
+        || matches!(result, Ok(Step::Stuck(first, second)) if first == second);
+    let heap = host.parts().0;
+    if completed
+        && let Some((term, outer, other)) = pending
+        && term != left
     {
-        host.parts().0.mark_walk(first, left, scope.root());
+        heap.mark_walk(term, &outer, &other);
     }
-    Ok(equal)
+    heap.truncate_vars(start);
+    match result? {
+        Step::Decided(eq) => Ok(eq),
+        Step::Stuck(first, second) => host.conv(first, second),
+    }
 }
