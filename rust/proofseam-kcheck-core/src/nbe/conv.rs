@@ -1,6 +1,7 @@
 mod arg_probe;
 mod binder_cache;
 mod nat_offset;
+mod unit_inductive;
 
 use alloc::vec::Vec;
 use arg_probe::ArgProbe;
@@ -681,45 +682,31 @@ impl Core<'_> {
         Ok(value)
     }
 
-    fn unit_step(&mut self, ty: Val) -> Res<bool> {
-        self.tick()?;
-        let at = self.whnf(ty, Mode::Full)?;
-        if self.v320 && matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
+    fn unit_step(&mut self, mut cur: Val) -> Res<bool> {
+        const MAX_MEMO: usize = 4096;
+        let mut seen = Vec::new();
+        let value = loop {
+            self.tick()?;
+            let at = self.whnf(cur, Mode::Full)?;
+            if !self.v320 || !matches!(self.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
+                break self.unit_inductive(at)?;
+            }
             let domain = self.domain(at)?;
             let local = self.open_with(&[at], domain)?;
-            let inner = self.codomain(at, local)?;
-            return self.unit_like(inner);
-        }
-        let Some((name, levels)) = self.head_const(at) else {
-            return Ok(false);
-        };
-        let Some(info) = self.inductive(name) else {
-            return Ok(false);
-        };
-        let params = info.params;
-        let &[ctor] = info.ctors.as_slice() else {
-            return Ok(false);
-        };
-        if !info.traits.has(Traits::ETA) || self.arity(at) != params {
-            return Ok(false);
-        }
-        let Some(Kind::Constructor(shape)) = self.constant(ctor).map(|c| c.kind) else {
-            return Err(Fail::Invalid.into());
-        };
-        if shape.fields != 0 && !self.v320 {
-            return Ok(false);
-        }
-        let mut tail = self.ctor_type(ctor, levels, at)?;
-        for _ in 0..shape.fields {
-            tail = self.as_pi(tail)?.ok_or(Fail::Invalid)?;
-            let domain = self.domain(tail)?;
-            if !self.is_prop(domain)? && !self.unit_like(domain)? {
-                return Ok(false);
+            cur = self.codomain(at, local)?;
+            let known = self.caches.get(Side::Unit, cur);
+            if known != Val::NONE {
+                break known == Val(2);
             }
-            let local = self.open_with(&[tail], domain)?;
-            tail = self.codomain(tail, local)?;
+            if self.caches.enabled(6) && seen.len() < MAX_MEMO {
+                seen.push(cur);
+            }
+        };
+        for inner in seen.into_iter().rev() {
+            self.caches
+                .set(Side::Unit, inner, Val(if value { 2 } else { 1 }));
         }
-        Ok(true)
+        Ok(value)
     }
 }
 
@@ -827,3 +814,5 @@ mod conv_eta_test;
 mod conv_lazy_delta_test;
 #[cfg(test)]
 mod conv_nat_offset_test;
+#[cfg(test)]
+mod unit_eta_test;
