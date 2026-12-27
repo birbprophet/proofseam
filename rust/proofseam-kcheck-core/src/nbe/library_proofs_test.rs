@@ -6,7 +6,7 @@ use super::{Code, Draft, Kind, Library, Made, Meter, Node, Own, Proof, TermId, i
 use crate::check::KernelError;
 use crate::expr::{ExportId, ExportNode};
 use crate::level::{Level, NameId};
-use crate::nbe::model::script::{LIMITS, Made as Result, Random, Script, Session, Setup};
+use crate::nbe::model::script::{LIMITS, Made as Result, Random, Script, Session, Setup, Shape};
 use crate::nbe::{Switches, Tables};
 
 impl Draft<'_> {
@@ -89,7 +89,7 @@ impl Draft<'_> {
     }
 }
 
-fn draft<'a>(
+const fn draft<'a>(
     library: &'a Library,
     tables: &'a Tables,
     own: &'a mut Own,
@@ -229,10 +229,17 @@ fn proof_irrelevance_requires_a_prop_domain_in_fresh_checkers() -> Result<()> {
         ("1", false),
         ("(max 0 1)", false),
     ] {
-        let script = Script::parse(&format!(
+        let mut script = Script::parse(&format!(
             "(axiom C (u) (S u)) (axiom a () (@ C {level})) (axiom b () (@ C {level}))
              (axiom P () (-> (@ C {level}) Prop)) (axiom h () (P a)) (thm test () (P b) h)"
         ))?;
+        let shared = script.header_of(1).ok_or("a")?.ty;
+        script.header_of(2).ok_or("b")?.ty = shared;
+        let predicate = script.header_of(3).ok_or("P")?.ty;
+        let Some(Shape::Pi(domain, _)) = script.shapes.get_mut(index(predicate.0)) else {
+            return Err("predicate domain".into());
+        };
+        *domain = shared.0;
         for v320 in [false, true] {
             let (theorem, prefix) = script.items.split_last().ok_or("theorem")?;
             for switches in [Switches::ALL, Switches::NONE] {
