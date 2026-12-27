@@ -335,6 +335,58 @@ enum Expect {
     Any,
 }
 
+fn check_proj_expect(
+    struct_name: &str,
+    idx: u32,
+    expect: Expect,
+    fast: (Result<String, Code>, u64, usize),
+    slow: (Result<String, Code>, u64, usize),
+) -> Made<()> {
+    let (f_res, f_steps, f_vars) = fast;
+    let (s_res, s_steps, s_vars) = slow;
+    let faster_under_limit =
+        matches!(expect, Expect::Any | Expect::Steps) && f_res.is_ok() && s_res == Err(Code::STEPS);
+    if !faster_under_limit {
+        assert_eq!(
+            f_res.is_ok(),
+            s_res.is_ok(),
+            "{struct_name} idx={idx}: {f_res:?} vs {s_res:?}"
+        );
+        assert_eq!(f_res, s_res, "{struct_name} idx={idx} val mismatch");
+    }
+    match expect {
+        Expect::Ok => assert!(f_res.is_ok(), "{struct_name} idx={idx}: {f_res:?}"),
+        Expect::Proj => {
+            let err = f_res
+                .as_ref()
+                .err()
+                .copied()
+                .ok_or("missing projection error")?;
+            assert!(
+                matches!(err.fail(idx), Fail::Projection(_, got) if got == idx),
+                "{struct_name} idx={idx}: unexpected error {:?}",
+                err.fail(idx)
+            );
+        }
+        Expect::Steps => {
+            if !faster_under_limit {
+                assert_eq!(
+                    f_res,
+                    Err(Code::STEPS),
+                    "{struct_name} idx={idx}: expected STEPS"
+                );
+            }
+        }
+        Expect::Any => {}
+    }
+    assert!(
+        f_steps <= s_steps,
+        "{struct_name} idx={idx} regressed steps: {f_steps} > {s_steps}"
+    );
+    assert_eq!(f_vars, s_vars, "{struct_name} idx={idx} vars mismatch");
+    Ok(())
+}
+
 fn check_proj_parity(
     script: &Script,
     struct_name: &str,
@@ -402,39 +454,9 @@ fn check_proj_parity(
         Ok(out)
     };
     for &idx in fields {
-        let (f_res, f_steps, f_vars) = run(&mut fast, true, idx)?;
-        let (s_res, s_steps, s_vars) = run(&mut slow, false, idx)?;
-        assert_eq!(
-            f_res.is_ok(),
-            s_res.is_ok(),
-            "{struct_name} idx={idx}: {f_res:?} vs {s_res:?}"
-        );
-        match expect {
-            Expect::Ok => assert!(f_res.is_ok(), "{struct_name} idx={idx}: {f_res:?}"),
-            Expect::Proj => {
-                let err = f_res
-                    .as_ref()
-                    .err()
-                    .copied()
-                    .ok_or("missing projection error")?;
-                assert!(
-                    matches!(err.fail(idx), Fail::Projection(_, got) if got == idx),
-                    "{struct_name} idx={idx}: unexpected error {:?}",
-                    err.fail(idx)
-                );
-            }
-            Expect::Steps => {
-                assert_eq!(
-                    f_res,
-                    Err(Code::STEPS),
-                    "{struct_name} idx={idx}: expected STEPS"
-                );
-            }
-            Expect::Any => {}
-        }
-        assert_eq!(f_res, s_res, "{struct_name} idx={idx} val mismatch");
-        assert_eq!(f_steps, s_steps, "{struct_name} idx={idx} step mismatch");
-        assert_eq!(f_vars, s_vars, "{struct_name} idx={idx} vars mismatch");
+        let fast_out = run(&mut fast, true, idx)?;
+        let slow_out = run(&mut slow, false, idx)?;
+        check_proj_expect(struct_name, idx, expect, fast_out, slow_out)?;
     }
     Ok(())
 }

@@ -1,9 +1,10 @@
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use super::constant::{Ctor, Inductive, Kind, Proof, Recursor, Rule, Traits};
+use super::constant::{Ctor, Inductive, Kind, ProjField, ProjIndex, Proof, Recursor, Rule, Traits};
 use super::decl::{Header, check_params};
 use super::decl::{begin, check_header, check_scope};
 use super::fail::{Fail, Reason, Res};
@@ -285,6 +286,12 @@ fn compile(draft: &mut Draft<'_>, block: &Block, shape: Shape) -> Res<()> {
             Some(level) if draft.levels.is_nonzero(level) => Proof::Never,
             _ => Proof::Maybe,
         };
+        let proj = if traits.has(Traits::PROJECTIONS) && decl.indices == 0 && decl.ctors.len() == 1
+        {
+            index_proj_fields(draft, decl)
+        } else {
+            None
+        };
         let info = Inductive {
             params: index(decl.params),
             indices: index(decl.indices),
@@ -293,6 +300,7 @@ fn compile(draft: &mut Draft<'_>, block: &Block, shape: Shape) -> Res<()> {
             traits: traits.with(Traits::GUARDED, !shape.v320 && proof != Proof::Never),
             v320: shape.v320,
             proof,
+            proj,
         };
         let below = draft.library.inductives.len();
         let id = count(below.saturating_add(draft.own.inductives.len()))?;
@@ -327,6 +335,67 @@ fn compile(draft: &mut Draft<'_>, block: &Block, shape: Shape) -> Res<()> {
         add(draft, &decl.header, Kind::Recursor(id))?;
     }
     Ok(())
+}
+
+fn index_proj_fields(draft: &mut Draft<'_>, decl: &TypeDecl) -> Option<ProjIndex> {
+    let &[ctor] = decl.ctors.as_slice() else {
+        return None;
+    };
+    let constant = *draft.constant(ctor)?;
+    let Kind::Constructor(ctor_shape) = constant.kind else {
+        return None;
+    };
+    let params = index(decl.params);
+    if ctor_shape.induct != decl.header.name || ctor_shape.params != params {
+        return None;
+    }
+    let mut body = constant.ty;
+    for _ in 0..params {
+        let Node::Pi(_, inner) = draft.node(body) else {
+            return None;
+        };
+        body = inner;
+    }
+    let fields_body = body;
+    let mut fields = Vec::with_capacity(ctor_shape.fields);
+    let mut first_dependent = u32::MAX;
+    for field in 0..ctor_shape.fields {
+        let Node::Pi(dom, inner) = draft.node(body) else {
+            break;
+        };
+        let Some(field_u32) = u32::try_from(field).ok() else {
+            break;
+        };
+        let Some(dom_term) = draft.source.base().get(dom.0) else {
+            break;
+        };
+        let Some(inner_term) = draft.source.base().get(inner.0) else {
+            break;
+        };
+        let dependent = inner_term.uses_bound();
+        if dependent && first_dependent == u32::MAX {
+            first_dependent = field_u32;
+        }
+        let mut flags = 0_u8;
+        if dependent {
+            flags |= ProjField::DEPENDS;
+        }
+        if dom_term.closed() {
+            flags |= ProjField::CLOSED;
+        } else if let Node::BVar(bvar) = dom_term.node
+            && bvar >= field_u32
+            && index(bvar.wrapping_sub(field_u32)) < params
+        {
+            flags |= ProjField::PARAM;
+        }
+        fields.push(ProjField { domain: dom, flags });
+        body = inner;
+    }
+    Some(ProjIndex {
+        body: fields_body,
+        first_dependent,
+        fields: Arc::from(fields),
+    })
 }
 
 fn compile_rule(draft: &mut Draft<'_>, rule: &RuleDecl, prefix: usize) -> Res<Rule> {
