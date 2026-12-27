@@ -8,12 +8,31 @@ use super::term::TermId;
 pub(super) struct Fixed {
     base: Paged,
     scratch: Vec<u32>,
+    noted: Option<Vec<TermId>>,
 }
 
 impl Fixed {
     pub(super) fn fit(&mut self, terms: usize) {
         self.base.fit(terms);
         self.scratch.clear();
+        self.noted = None;
+    }
+
+    pub(super) fn begin_speculative(&mut self) {
+        self.noted = Some(Vec::new());
+    }
+
+    pub(super) fn commit_speculative(&mut self) {
+        self.noted = None;
+    }
+
+    pub(super) fn rollback_speculative(&mut self) {
+        let Some(noted) = self.noted.take() else {
+            return;
+        };
+        for term in noted {
+            self.set(term, Val::NONE);
+        }
     }
 
     #[inline]
@@ -33,6 +52,12 @@ impl Fixed {
 
     pub(super) fn set(&mut self, term: TermId, value: Val) {
         let Some(at) = term.scratch_index() else {
+            if let Some(noted) = &mut self.noted
+                && self.base.get(index(term.0)).is_none_or(|v| v == 0)
+                && value.0 != 0
+            {
+                noted.push(term);
+            }
             self.base.set(index(term.0), value.0);
             return;
         };
@@ -40,6 +65,12 @@ impl Fixed {
             self.scratch.resize(at.saturating_add(1), 0);
         }
         if let Some(slot) = self.scratch.get_mut(at) {
+            if let Some(noted) = &mut self.noted
+                && *slot == 0
+                && value.0 != 0
+            {
+                noted.push(term);
+            }
             *slot = value.0;
         }
     }
@@ -47,6 +78,7 @@ impl Fixed {
     pub(super) fn clear(&mut self) {
         self.base.clear();
         self.scratch.clear();
+        self.noted = None;
     }
 }
 
@@ -622,6 +654,13 @@ impl Recall {
         for at in self.noted.drain(..) {
             self.cells.set(at, 0);
         }
+    }
+
+    pub fn keep_noted(&mut self) {
+        self.tiny.noted.clear();
+        self.near.noted.clear();
+        self.wide.noted.clear();
+        self.noted.clear();
     }
 
     pub fn clear(&mut self) {

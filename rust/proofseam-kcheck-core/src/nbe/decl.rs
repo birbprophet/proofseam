@@ -3,9 +3,9 @@ mod fast_proof;
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use self::fast_proof::{FAST_PROOF_BIT, FastOutcome, try_accept};
+use self::fast_proof::{FAST_PROOF_BIT, try_accept};
 use super::constant::Kind;
-use super::fail::{Fail, Res};
+use super::fail::{Code, Fail, Res};
 use super::library::Draft;
 use super::state::Core;
 use super::term::{Node, TermId};
@@ -153,31 +153,81 @@ fn check_value(core: &mut Core<'_>, header: &Header, value: TermId) -> Res<()> {
     Ok(())
 }
 
-fn restore_theorem_state(core: &mut Core<'_>) {
-    core.steps = 0;
-    core.ceiling = core.limits.max_steps;
-    core.wasted = 0;
-    core.depth = 0;
-    core.retreats = 0;
-    core.fresh_level = 0;
-    core.args.clear();
-    core.trail.clear();
-    core.spine.clear();
-    core.heap.truncate_vars(0);
-    core.levels.refuel(core.limits.max_steps);
+#[derive(Clone, Copy)]
+struct TheoremSave {
+    steps: u64,
+    ceiling: u64,
+    wasted: u64,
+    depth: u32,
+    retreats: u32,
+    fresh_level: u32,
+    vars_len: usize,
+    args_len: usize,
+    trail_len: usize,
+    spine_len: usize,
+}
+
+impl TheoremSave {
+    const fn capture(core: &Core<'_>) -> Self {
+        Self {
+            steps: core.steps,
+            ceiling: core.ceiling,
+            wasted: core.wasted,
+            depth: core.depth,
+            retreats: core.retreats,
+            fresh_level: core.fresh_level,
+            vars_len: core.heap.vars_len(),
+            args_len: core.args.len(),
+            trail_len: core.trail.len(),
+            spine_len: core.spine.len(),
+        }
+    }
+
+    fn restore(self, core: &mut Core<'_>) {
+        core.steps = self.steps;
+        core.ceiling = self.ceiling;
+        core.wasted = self.wasted;
+        core.depth = self.depth;
+        core.retreats = self.retreats;
+        core.fresh_level = self.fresh_level;
+        core.args.truncate(self.args_len);
+        core.trail.truncate(self.trail_len);
+        core.spine.truncate(self.spine_len);
+        core.heap.truncate_vars(self.vars_len);
+        core.levels.refuel(core.limits.max_steps);
+    }
 }
 
 fn check_theorem(core: &mut Core<'_>, header: &Header, value: TermId) -> Res<()> {
     check_scope(core, header, value)?;
-    if core.caches.enabled(FAST_PROOF_BIT) {
-        match try_accept(core, header.ty, value) {
-            FastOutcome::Accepted => return Ok(()),
-            FastOutcome::Steps(err) => return Err(err),
-            FastOutcome::Fallback => {}
+    if core.caches.enabled(FAST_PROOF_BIT) && core.caches.pending.is_none() {
+        let saved = TheoremSave::capture(core);
+        if try_accept(core, header.ty, value) {
+            return Ok(());
         }
-        restore_theorem_state(core);
-        core.reset();
-        let _ = check_header(core, header)?;
+        saved.restore(core);
+        let attempt = core
+            .open_term(header.ty)
+            .and_then(|expected| core.check_goal(value, &Scope::empty(), expected, false));
+        match attempt {
+            Ok(_) => return Ok(()),
+            Err(err) if err != Code::from(Fail::Nodes) => return Err(err),
+            Err(_) => {
+                core.steps = 0;
+                core.ceiling = core.limits.max_steps;
+                core.wasted = 0;
+                core.depth = 0;
+                core.retreats = 0;
+                core.fresh_level = 0;
+                core.args.clear();
+                core.trail.clear();
+                core.spine.clear();
+                core.heap.truncate_vars(0);
+                core.levels.refuel(core.limits.max_steps);
+                core.reset();
+                let _ = check_header(core, header)?;
+            }
+        }
     }
     let expected = core.open_term(header.ty)?;
     core.check_goal(value, &Scope::empty(), expected, false)?;

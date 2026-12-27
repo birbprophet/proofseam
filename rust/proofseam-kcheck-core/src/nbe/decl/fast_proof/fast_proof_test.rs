@@ -1,11 +1,19 @@
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt::Write as _;
 
+use super::super::super::import::{Checker, Entry};
 use super::super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
 use super::super::super::state::Switches;
+use super::super::super::tables::Tables;
 use super::FAST_PROOF_BIT;
+use crate::check::KernelError;
+use crate::env::{Declaration, DeclarationHeader, ReducibilityHint};
+use crate::expr::ExportNode;
+use crate::level::Level;
 use crate::limits::Limits;
+use crate::policy::AxiomPolicy;
 
 const FAST_OFF: Switches = Switches(Switches::ALL.0 & !(1_u32.wrapping_shl(FAST_PROOF_BIT)));
 const FAMILIES: &str = include_str!("../../model/families.tape");
@@ -67,10 +75,11 @@ fn assert_parity(label: &str, text: &str, expect_ok: bool) -> Made<(u64, u64)> {
     Ok((on_steps, off_steps))
 }
 
-fn assert_reject_on_last(label: &str, base: &str, thm: &str) -> Made<()> {
+fn assert_reject_on_last(label: &str, base: &str, thm: &str) -> Made<String> {
     let text = format!("{base}\n{thm}");
     let script = Script::parse(&text)?;
     let last = script.items.len().saturating_sub(1);
+    let mut last_err = String::new();
     for switches in [Switches::ALL, FAST_OFF, Switches::NONE] {
         let mut session = Session::open(
             &script,
@@ -89,12 +98,20 @@ fn assert_reject_on_last(label: &str, base: &str, thm: &str) -> Made<()> {
         }
         let target = script.items.get(last).ok_or("missing target")?;
         let res = session.admit(target);
-        assert!(
-            res.is_err(),
-            "{label}: expected reject under {switches:?}, got Ok(())"
-        );
+        match res {
+            Ok(()) => {
+                return Err(format!(
+                    "{label}: expected reject under {switches:?}, got Ok(())"
+                ));
+            }
+            Err(err) => {
+                if switches == Switches::ALL {
+                    last_err = format!("{err:?}");
+                }
+            }
+        }
     }
-    Ok(())
+    Ok(last_err)
 }
 
 fn prelude() -> String {
@@ -314,8 +331,8 @@ fn adversarial_invalid_theorems_never_false_accept() -> Made<()> {
         ),
         (
             "bad_prop_struct_proj_into_type",
-            "(thm bad11 () Nat\n\
-               (let h (WrapType Nat) (WrapType.mk Nat a0) (. WrapType 0 h)))\n",
+            "(thm bad11 () Triv\n\
+               (let h (WrapType Nat) (WrapType.mk Nat a0) (let _ Nat (. WrapType 0 h) Triv.mk)))\n",
         ),
         (
             "bad_prop_struct_proj_wrong_index",
@@ -362,7 +379,13 @@ fn adversarial_invalid_theorems_never_false_accept() -> Made<()> {
         ),
     ];
     for (label, thm) in cases {
-        assert_reject_on_last(label, &base, thm)?;
+        let err = assert_reject_on_last(label, &base, thm)?;
+        if label == "bad_prop_struct_proj_into_type" {
+            assert!(
+                !err.contains("TheoremNotProp"),
+                "{label}: expected projection check error, got {err}"
+            );
+        }
     }
     Ok(())
 }
@@ -631,5 +654,269 @@ fn wide_diamond_dag_avoids_exponential_blowup() -> Made<()> {
         on_steps < off_steps,
         "expected wide diamond to reduce steps: on={on_steps} off={off_steps}"
     );
+    Ok(())
+}
+
+#[test]
+fn astra_r1_step_budget_fallback_and_lam_let_repros() -> Made<()> {
+    let repro1 = Script::parse(
+        "(axiom F () (-> (-> Prop Prop Prop Prop) Prop))\n\
+         (axiom g () (! (x (-> Prop Prop Prop Prop)) (F x)))\n\
+         (thm t () (F (\\ (x Prop) (y Prop) (p Prop) p)) (g (\\ (x Prop) (y Prop) (p Prop) p)))\n",
+    )?;
+    let lim1 = Limits {
+        max_steps: find_min_steps(&repro1, 1)?,
+        ..LIMITS
+    };
+    let (on1, _) = run_script(&repro1, Switches::ALL, lim1)?;
+    let (off1, _) = run_script(&repro1, FAST_OFF, lim1)?;
+    assert!(off1.is_ok(), "repro1 base failed at {lim1:?}: {off1:?}");
+    assert!(on1.is_ok(), "repro1 head failed at {lim1:?}: {on1:?}");
+
+    let repro2 = Script::parse(
+        "(axiom P () Prop)\n\
+         (axiom Q () Prop)\n\
+         (axiom p0 () P)\n\
+         (thm warm () P p0)\n\
+         (thm t () (-> P P) (\\ (p P) (let h P p h)))\n",
+    )?;
+    let lim2 = Limits {
+        max_steps: find_min_steps(&repro2, 1)?,
+        ..LIMITS
+    };
+    let (on2, _) = run_script(&repro2, Switches::ALL, lim2)?;
+    let (off2, _) = run_script(&repro2, FAST_OFF, lim2)?;
+    assert!(off2.is_ok(), "repro2 base failed at {lim2:?}: {off2:?}");
+    assert!(on2.is_ok(), "repro2 head failed at {lim2:?}: {on2:?}");
+
+    let mut repro2_direct = Session::open(
+        &repro2,
+        Setup {
+            switches: Switches::ALL,
+            limits: LIMITS,
+            v320: false,
+            ..Setup::PLAIN
+        },
+    )
+    .map_err(|err| format!("{err:?}"))?;
+    for item in &repro2.items {
+        repro2_direct
+            .admit(item)
+            .map_err(|err| format!("{err:?}"))?;
+    }
+    let repro2_steps_on = repro2_direct.checker.steps;
+    let mut repro2_off = Session::open(
+        &repro2,
+        Setup {
+            switches: FAST_OFF,
+            limits: LIMITS,
+            v320: false,
+            ..Setup::PLAIN
+        },
+    )
+    .map_err(|err| format!("{err:?}"))?;
+    for item in &repro2.items {
+        repro2_off.admit(item).map_err(|err| format!("{err:?}"))?;
+    }
+    assert!(
+        repro2_steps_on <= repro2_off.checker.steps,
+        "repro2 fell back? on={repro2_steps_on} off={}",
+        repro2_off.checker.steps
+    );
+    Ok(())
+}
+
+fn run_cross_decl_batch(switches: Switches, max_steps: u64) -> Made<Result<(), KernelError>> {
+    let limits = Limits {
+        max_steps,
+        ..LIMITS
+    };
+    let mut t_tables = Tables::new(limits, LIMITS.max_nodes);
+    let z = t_tables.push_level(Level::Zero).ok_or("z")?;
+    let pr = t_tables.push_export(ExportNode::Sort(z)).ok_or("pr")?;
+    let pp = t_tables
+        .push_export(ExportNode::Forall(pr, pr))
+        .ok_or("pp")?;
+    let pn = t_tables.intern_name("P").ok_or("pn")?;
+    let fn_ = t_tables.intern_name("f").ok_or("fn")?;
+    let kn = t_tables.intern_name("k").ok_or("kn")?;
+    let tn = t_tables.intern_name("t").ok_or("tn")?;
+    let un = t_tables.intern_name("u").ok_or("un")?;
+    let el = t_tables.intern_levels(&[]).ok_or("el")?;
+    let pt = t_tables
+        .push_export(ExportNode::Const(pn, el))
+        .ok_or("pt")?;
+    let ft = t_tables
+        .push_export(ExportNode::Forall(pp, pt))
+        .ok_or("ft")?;
+    let kt = t_tables
+        .push_export(ExportNode::Forall(pt, pt))
+        .ok_or("kt")?;
+    let fc = t_tables
+        .push_export(ExportNode::Const(fn_, el))
+        .ok_or("fc")?;
+    let kc = t_tables
+        .push_export(ExportNode::Const(kn, el))
+        .ok_or("kc")?;
+    let bv = t_tables.push_export(ExportNode::BVar(0)).ok_or("bv")?;
+    let il = t_tables.push_export(ExportNode::Lam(pr, bv)).ok_or("il")?;
+    let sf = t_tables.push_export(ExportNode::App(fc, il)).ok_or("sf")?;
+    let mut kv = sf;
+    for _ in 0..8_usize {
+        kv = t_tables.push_export(ExportNode::App(kc, kv)).ok_or("kv")?;
+    }
+    let mut checker = Checker::new(
+        &mut t_tables,
+        AxiomPolicy::custom([String::from("P"), String::from("f"), String::from("k")]),
+        limits,
+        switches,
+        false,
+    )
+    .map_err(|err| format!("{err:?}"))?;
+    let axioms = [
+        ("P", t_tables.resolve_export(pr).ok_or("pr_e")?),
+        ("f", t_tables.resolve_export(ft).ok_or("ft_e")?),
+        ("k", t_tables.resolve_export(kt).ok_or("kt_e")?),
+    ]
+    .map(|(name, ty)| Declaration::Axiom {
+        header: DeclarationHeader {
+            name: String::from(name),
+            level_params: Vec::new(),
+            ty,
+        },
+        is_unsafe: false,
+    });
+    if let Err(err) = checker.admit(&mut t_tables, &axioms) {
+        return Ok(Err(err));
+    }
+    for (name, value, hints) in [(tn, sf, None), (un, kv, Some(ReducibilityHint::Regular(0)))] {
+        checker
+            .enlist_entry(
+                &mut t_tables,
+                &Entry {
+                    name,
+                    params: &[],
+                    ty: pt,
+                    value,
+                    hints,
+                },
+            )
+            .map_err(|err| format!("{err:?}"))?;
+    }
+    let mut worker = checker
+        .worker(&t_tables)
+        .map_err(|err| format!("{err:?}"))?;
+    Ok(worker
+        .verify(0..checker.len())
+        .map(|_| ())
+        .map_err(|(_, e)| e))
+}
+
+#[test]
+fn astra_r1_cross_decl_recalled_memo_is_preserved() -> Made<()> {
+    let mut lo = 1_u64;
+    let mut hi = 64_u64;
+    while lo < hi {
+        let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
+        if run_cross_decl_batch(FAST_OFF, mid)?.is_ok() {
+            hi = mid;
+        } else {
+            lo = mid.saturating_add(1);
+        }
+    }
+    let off_res = run_cross_decl_batch(FAST_OFF, lo)?;
+    let on_res = run_cross_decl_batch(Switches::ALL, lo)?;
+    assert!(
+        off_res.is_ok(),
+        "base failed at min max_steps={lo}: {off_res:?}"
+    );
+    assert!(
+        on_res.is_ok(),
+        "head failed at base min max_steps={lo}: {on_res:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn astra_r1_nested_let_value_respects_depth_limit_without_stack_overflow() -> Made<()> {
+    let shallow = Script::parse(
+        "(axiom P () Prop)\n\
+         (axiom p () P)\n\
+         (thm t () P (let _ P (let _ P (let _ P p p) p) p))\n",
+    )?;
+    let depth2 = Limits {
+        max_depth: 2,
+        ..LIMITS
+    };
+    let (on_d2, _) = run_script(&shallow, Switches::ALL, depth2)?;
+    let (off_d2, _) = run_script(&shallow, FAST_OFF, depth2)?;
+    assert!(
+        off_d2.is_err() && off_d2.as_ref().is_err_and(|e| e.contains("DepthLimit")),
+        "base should hit depth limit: {off_d2:?}"
+    );
+    assert!(
+        on_d2.is_err() && on_d2.as_ref().is_err_and(|e| e.contains("DepthLimit")),
+        "head should hit depth limit: {on_d2:?}"
+    );
+
+    let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let prop = tables.push_export(ExportNode::Sort(zero)).ok_or("prop")?;
+    let p_name = tables.intern_name("P").ok_or("P")?;
+    let witness_name = tables.intern_name("p").ok_or("p")?;
+    let thm_name = tables.intern_name("deep_let").ok_or("deep_let")?;
+    let empty_lvls = tables.intern_levels(&[]).ok_or("lvls")?;
+    let p_ty = tables
+        .push_export(ExportNode::Const(p_name, empty_lvls))
+        .ok_or("p_ty")?;
+    let witness_val = tables
+        .push_export(ExportNode::Const(witness_name, empty_lvls))
+        .ok_or("witness_val")?;
+    let mut cur = witness_val;
+    for _ in 0..16_384_usize {
+        cur = tables
+            .push_export(ExportNode::Let(p_ty, cur, witness_val))
+            .ok_or("let")?;
+    }
+    let mut checker = Checker::new(
+        &mut tables,
+        AxiomPolicy::custom([String::from("P"), String::from("p")]),
+        LIMITS,
+        Switches::ALL,
+        false,
+    )
+    .map_err(|err| format!("{err:?}"))?;
+    let prop_expr = tables.resolve_export(prop).ok_or("prop_expr")?;
+    let p_expr = tables.resolve_export(p_ty).ok_or("p_expr")?;
+    let p_decl = Declaration::Axiom {
+        header: DeclarationHeader {
+            name: String::from("P"),
+            level_params: Vec::new(),
+            ty: prop_expr,
+        },
+        is_unsafe: false,
+    };
+    let witness_decl = Declaration::Axiom {
+        header: DeclarationHeader {
+            name: String::from("p"),
+            level_params: Vec::new(),
+            ty: p_expr,
+        },
+        is_unsafe: false,
+    };
+    checker
+        .admit(&mut tables, &[p_decl, witness_decl])
+        .map_err(|err| format!("{err:?}"))?;
+    let res = checker.admit_entry(
+        &mut tables,
+        &Entry {
+            name: thm_name,
+            params: &[],
+            ty: p_ty,
+            value: cur,
+            hints: None,
+        },
+    );
+    assert_eq!(res, Err(KernelError::DepthLimitExceeded));
     Ok(())
 }

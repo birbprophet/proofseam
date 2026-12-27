@@ -90,7 +90,7 @@ pub(super) struct Caches {
     pub(super) levels: Memo,
     pub(super) lists: Memo,
     pub(super) rooted: Memo,
-    recall: Recall,
+    pub(super) recall: Recall,
     spare: (Memo, Memo),
     pub(super) stuck: Memo,
     recent: Vec<(Val, Nat)>,
@@ -150,11 +150,8 @@ impl Caches {
 
     #[inline]
     pub(super) fn get(&self, side: Side, at: Val) -> Val {
-        let known = self
-            .sides
-            .get(side.at())
-            .and_then(|list| list.get(index(at.0)));
-        Val(known.unwrap_or(0))
+        let list = self.sides.get(side.at());
+        Val(list.and_then(|list| list.get(index(at.0))).unwrap_or(0))
     }
 
     #[inline]
@@ -168,7 +165,7 @@ impl Caches {
         self.write(side, at, value);
     }
 
-    fn write(&mut self, side: Side, at: Val, value: Val) {
+    pub(super) fn write(&mut self, side: Side, at: Val, value: Val) {
         if let Some(list) = self.sides.get_mut(side.at()) {
             list.set_growing(index(at.0), value.0);
         }
@@ -228,7 +225,7 @@ impl Caches {
         }
     }
 
-    fn forget_numbers(&mut self) {
+    pub(super) fn forget_numbers(&mut self) {
         self.stuck.empty();
         self.recent.clear();
     }
@@ -248,7 +245,7 @@ impl Caches {
         self.recent.push((at, value.clone()));
     }
 
-    const fn swap_spare(&mut self) {
+    pub(super) const fn swap_spare(&mut self) {
         core::mem::swap(&mut self.conv, &mut self.spare.0);
         core::mem::swap(&mut self.fits, &mut self.spare.1);
     }
