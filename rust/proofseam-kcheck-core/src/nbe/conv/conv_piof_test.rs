@@ -1,0 +1,426 @@
+use alloc::vec::Vec;
+
+use super::super::library::Library;
+use super::super::state::Switches;
+use super::super::tables::Tables;
+use super::super::term::{Node, TermId};
+use super::{
+    Cell, Code, Core, Fail, Mode, Outcome, Res, Scope, Side, Step, Val, binder_cache, key,
+};
+use crate::limits::Limits;
+
+type Pair = (Val, Val);
+
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    Lambda,
+    Alternating,
+    Reduced,
+    Dependent,
+    DomainMismatch,
+    CodomainMismatch,
+}
+
+const SHAPES: [Shape; 6] = [
+    Shape::Lambda,
+    Shape::Alternating,
+    Shape::Reduced,
+    Shape::Dependent,
+    Shape::DomainMismatch,
+    Shape::CodomainMismatch,
+];
+
+fn fresh<T>(switches: Switches, limits: Limits, f: impl FnOnce(&mut Core<'_>) -> Res<T>) -> Res<T> {
+    let tables = Tables::new(Limits::DEFAULT, Limits::DEFAULT.max_nodes);
+    let library = Library::new(Vec::new());
+    let setup = Limits {
+        max_nodes: limits.max_nodes,
+        ..Limits::DEFAULT
+    };
+    let mut core = Core::new(&tables, &library, setup, switches, true, None);
+    f(&mut core)
+}
+
+fn capture(c: &mut Core<'_>, term: TermId, value: Val) -> Res<Val> {
+    let start = c.heap.vars_len();
+    let scope = c.heap.bind(&Scope::empty(), value)?;
+    let result = c.eval(term, &scope);
+    c.heap.truncate_vars(start);
+    result
+}
+
+fn alternating(c: &mut Core<'_>, n: u32, prop: TermId, ty: TermId, reduced: bool) -> Res<Pair> {
+    let outer = c.make(Node::BVar(1))?;
+    let inner = c.make(Node::BVar(0))?;
+    let lam = c.make(Node::Lam(prop, outer))?;
+    let pi = c.make(Node::Pi(prop, outer))?;
+    let identity = c.make(Node::Lam(ty, inner))?;
+    let identity = c.eval(identity, &Scope::empty())?;
+    let mut a = c.eval(prop, &Scope::empty())?;
+    let mut b = a;
+    for i in 0..n {
+        a = capture(c, pi, a)?;
+        b = if i.is_multiple_of(2) {
+            let witness = c.heap.local(0, b)?;
+            let lambda = capture(c, lam, witness)?;
+            let value = c.heap.make(Cell::PiOf(lambda))?;
+            if reduced {
+                c.heap.apply(identity, &[value])?
+            } else {
+                value
+            }
+        } else {
+            capture(c, pi, b)?
+        };
+    }
+    Ok((a, b))
+}
+
+fn build(c: &mut Core<'_>, n: u32, shape: Shape) -> Res<Pair> {
+    let zero = c.levels.zero();
+    let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let prop = c.make(Node::Sort(zero))?;
+    let ty = c.make(Node::Sort(one))?;
+    if matches!(shape, Shape::Alternating | Shape::Reduced) {
+        return alternating(c, n, prop, ty, matches!(shape, Shape::Reduced));
+    }
+    let var = c.make(Node::BVar(0))?;
+    let mut body = var;
+    let mut goal = match shape {
+        Shape::CodomainMismatch => ty,
+        Shape::Dependent => c.make(Node::BVar(1))?,
+        _ => prop,
+    };
+    for i in 0..n {
+        let dom = if matches!(shape, Shape::Dependent) {
+            var
+        } else {
+            prop
+        };
+        let expected = if i == 0 && matches!(shape, Shape::DomainMismatch) {
+            ty
+        } else {
+            dom
+        };
+        body = c.make(Node::Lam(dom, body))?;
+        goal = c.make(Node::Pi(expected, goal))?;
+        if matches!(shape, Shape::Dependent) {
+            body = c.make(Node::Lam(prop, body))?;
+            goal = c.make(Node::Pi(prop, goal))?;
+        }
+    }
+    let lambda = c.eval(body, &Scope::empty())?;
+    let a = c.heap.make(Cell::PiOf(lambda))?;
+    let b = c.eval(goal, &Scope::empty())?;
+    if matches!(shape, Shape::Dependent) {
+        let dom = c.domain(a)?;
+        let local = c.open_with(&[a, b], dom)?;
+        c.codomain(a, local)?;
+        c.codomain(b, local)?;
+    }
+    Ok((a, b))
+}
+
+fn reference(c: &mut Core<'_>, a: Val, b: Val) -> Res<bool> {
+    if a == b {
+        return Ok(true);
+    }
+    let pair = key(a, b);
+    if let Some(result) = c.caches.conv.get(pair) {
+        return Ok(result != 0);
+    }
+    let equal = c.nested(|c, _| {
+        c.tick()?;
+        let a = c.whnf(a, Mode::Cheap)?;
+        let b = c.whnf(b, Mode::Cheap)?;
+        if a == b {
+            return Ok(true);
+        }
+        if let (Cell::Sort(l), Cell::Sort(r)) = (c.heap.cell(a), c.heap.cell(b)) {
+            return c.levels_equal(l, r);
+        }
+        assert!(c.heap.is_pi(a) && c.heap.is_pi(b));
+        c.tick()?;
+        if let (Cell::Pi { term: l, .. }, Cell::Pi { term: r, .. }) =
+            (c.heap.cell(a), c.heap.cell(b))
+        {
+            return match binder_cache::run(c, a, b, l, r)? {
+                Outcome::Decided(result) => Ok(result),
+                Outcome::Tail(first, second) => reference(c, first, second),
+            };
+        }
+        let (dom, exp) = (c.domain(a)?, c.domain(b)?);
+        if !c.conv(dom, exp)? {
+            return Ok(false);
+        }
+        let local = c.open_with(&[a, b], dom)?;
+        let (first, second) = (c.codomain(a, local)?, c.codomain(b, local)?);
+        reference(c, first, second)
+    })?;
+    c.caches.conv.set(pair, u64::from(equal));
+    Ok(equal)
+}
+
+fn run<T>(
+    switches: Switches,
+    limits: Limits,
+    n: u32,
+    shape: Shape,
+    model: bool,
+    inspect: impl FnOnce(&Core<'_>) -> T,
+) -> Res<(bool, T)> {
+    fresh(switches, limits, |c| {
+        let (a, b) = build(c, n, shape)?;
+        c.steps = 0;
+        c.limits = limits;
+        c.ceiling = limits.max_steps;
+        let before = (c.heap.vars_len(), c.args.len(), c.trail.len());
+        let result = if model {
+            reference(c, a, b)
+        } else {
+            c.conv(a, b)
+        };
+        assert_eq!(before, (c.heap.vars_len(), c.args.len(), c.trail.len()));
+        assert_eq!(c.depth, 0);
+        if result.is_err() {
+            assert_eq!(c.caches.conv.get(key(a, b)), None);
+        }
+        Ok((result?, inspect(c)))
+    })
+}
+
+fn snapshot(c: &Core<'_>) -> (u64, usize, Vec<(u64, u64)>) {
+    let mut entries = Vec::new();
+    let end = u32::try_from(c.heap.size()).unwrap_or_default();
+    for i in 1..=end {
+        for j in i..=end {
+            let k = key(Val(i), Val(j));
+            if let Some(result) = c.caches.conv.get(k) {
+                entries.push((k, result));
+            }
+        }
+    }
+    assert_eq!(entries.len(), c.caches.conv.held());
+    (c.steps, c.heap.size(), entries)
+}
+
+fn minimum(mut hi: u32, mut accepts: impl FnMut(u32) -> bool) -> u32 {
+    assert!(accepts(hi));
+    let mut lo = 0_u32;
+    while lo < hi {
+        let mid = lo.midpoint(hi);
+        if accepts(mid) {
+            hi = mid;
+        } else {
+            lo = mid.saturating_add(1);
+        }
+    }
+    hi
+}
+
+fn cliffs(switches: Switches, n: u32, shape: Shape, model: bool, expected: bool) -> Res<Limits> {
+    let test = |limits| run(switches, limits, n, shape, model, |_| ()).map(|r| r.0);
+    let cap = Limits::DEFAULT;
+    let max_steps = run(switches, cap, n, shape, model, |c| c.steps)?.1;
+    let max_nodes = minimum(1024, |max_nodes| {
+        test(Limits { max_nodes, ..cap }) == Ok(expected)
+    });
+    let max_depth = minimum(128, |max_depth| {
+        test(Limits { max_depth, ..cap }) == Ok(expected)
+    });
+    let exact = Limits {
+        max_steps,
+        max_depth,
+        max_nodes,
+    };
+    assert_eq!(test(exact), Ok(expected));
+    assert_eq!(
+        test(Limits {
+            max_steps: max_steps.saturating_sub(1),
+            ..exact
+        }),
+        Err(Code::STEPS)
+    );
+    assert_eq!(
+        test(Limits {
+            max_nodes: max_nodes.saturating_sub(1),
+            ..exact
+        }),
+        Err(Fail::Nodes.into())
+    );
+    assert_eq!(
+        test(Limits {
+            max_depth: max_depth.saturating_sub(1),
+            ..exact
+        }),
+        Err(Code::DEPTH)
+    );
+    Ok(exact)
+}
+
+#[test]
+fn recursive_model_preserves_answers_memos_and_budget_cliffs() -> Res<()> {
+    for shape in SHAPES {
+        let expected = !matches!(shape, Shape::DomainMismatch | Shape::CodomainMismatch);
+        for n in [1, 2, 7, 16] {
+            let [all, none] = [Switches::ALL, Switches::NONE].map(|switches| {
+                let actual = run(switches, Limits::DEFAULT, n, shape, false, snapshot)?;
+                let model = run(switches, Limits::DEFAULT, n, shape, true, snapshot)?;
+                assert_eq!(actual, model, "{shape:?} {n} {switches:?}");
+                assert_eq!(actual.0, expected);
+                let actual = cliffs(switches, n, shape, false, expected)?;
+                let model = cliffs(switches, n, shape, true, expected)?;
+                assert_eq!(actual.max_steps, model.max_steps);
+                assert_eq!(actual.max_nodes, model.max_nodes);
+                assert!(actual.max_depth <= model.max_depth);
+                Ok::<_, Code>(actual)
+            });
+            let (all, none) = (all?, none?);
+            assert!(all.max_steps <= none.max_steps);
+            assert!(all.max_nodes <= none.max_nodes);
+            assert!(all.max_depth <= none.max_depth);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn telescope_length_does_not_increase_kernel_depth() {
+    for shape in [Shape::Lambda, Shape::Alternating, Shape::Reduced] {
+        for switches in [Switches::ALL, Switches::NONE] {
+            for n in [512, 2048, 4096] {
+                let limits = Limits {
+                    max_depth: 2,
+                    ..Limits::DEFAULT
+                };
+                let result = run(switches, limits, n, shape, false, |c| c.caches.conv.held());
+                assert_eq!(
+                    result,
+                    Ok((
+                        true,
+                        if switches == Switches::ALL {
+                            n.try_into().unwrap_or_default()
+                        } else {
+                            0
+                        }
+                    )),
+                    "{shape:?} {n} {switches:?}"
+                );
+            }
+        }
+    }
+}
+
+fn prefix(c: &mut Core<'_>, (a, b): Pair, level: u32) -> Res<Pair> {
+    let prop = c.make(Node::Sort(c.levels.zero()))?;
+    c.eval(prop, &Scope::empty())?;
+    let outer = c.make(Node::BVar(1))?;
+    let term = c.make(Node::Lam(prop, outer))?;
+    let mut wrap = |tail| {
+        let witness = c.heap.local(level, tail)?;
+        let lambda = capture(c, term, witness)?;
+        c.heap.make(Cell::PiOf(lambda))
+    };
+    Ok((wrap(a)?, wrap(b)?))
+}
+
+#[test]
+fn shared_suffix_hits_survive_pending_rollback_but_not_reset() -> Res<()> {
+    for (shape, expected) in [(Shape::Lambda, true), (Shape::CodomainMismatch, false)] {
+        for n in [1, 9, 48] {
+            fresh(Switches::ALL, Limits::DEFAULT, |c| {
+                let suffix = build(c, n, shape)?;
+                let (a, b) = prefix(c, suffix, 0)?;
+                let (first, second) = prefix(c, suffix, 1)?;
+                let (left, right) = prefix(c, suffix, 2)?;
+                assert_eq!(c.conv(a, b), Ok(expected));
+                let pair = key(suffix.0, suffix.1);
+                assert_eq!(c.caches.conv.get(pair), Some(u64::from(expected)));
+                let committed = snapshot(c).2;
+                c.caches.begin_pending();
+                assert_eq!(c.caches.conv.get(pair), None);
+                assert_eq!(c.conv(first, second), Ok(expected));
+                assert_eq!(c.caches.conv.get(pair), Some(u64::from(expected)));
+                c.caches.end_pending();
+                assert_eq!(snapshot(c).2, committed);
+                assert_eq!(c.caches.conv.get(key(first, second)), None);
+                c.ceiling = c.steps.saturating_add(1);
+                assert_eq!(c.resolve(Step::Binders(second, first)), Ok(expected));
+                assert_eq!(c.steps, c.ceiling);
+                c.ceiling = c.steps.saturating_add(2);
+                assert_eq!(c.conv(left, right), Ok(expected));
+                assert_eq!(c.steps, c.ceiling);
+                assert_eq!(c.conv(right, left), Ok(expected));
+                c.reset();
+                assert_eq!(c.caches.conv.held(), 0);
+                c.ceiling = c.limits.max_steps;
+                let (fresh_a, fresh_b) = build(c, n, shape)?;
+                assert_eq!(c.conv(fresh_a, fresh_b), Ok(expected));
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cyclic_codomain_charges_both_ticks_on_every_visit() -> Res<()> {
+    for budget in [2_u64, 3, 16, 31, 8194] {
+        let switches = Switches(Switches::ALL.0 & !(1_u32 << 8));
+        fresh(switches, Limits::DEFAULT, |c| {
+            let suffix = build(c, 2, Shape::Lambda)?;
+            let (a, b) = prefix(c, suffix, 0)?;
+            for at in [a, b] {
+                let Cell::PiOf(lambda) = c.heap.cell(at) else {
+                    return Err(Fail::Invalid.into());
+                };
+                c.caches.set(Side::Body, lambda, at);
+            }
+            let before = c.heap.size();
+            c.steps = 0;
+            c.ceiling = budget;
+            c.limits.max_steps = budget;
+            c.limits.max_depth = 1;
+            assert_eq!(c.conv(a, b), Err(Code::STEPS));
+            assert_eq!(c.steps, budget.saturating_add(1));
+            assert_eq!(
+                c.heap.size().saturating_sub(before),
+                usize::try_from(budget >> 1).unwrap_or_default()
+            );
+            assert_eq!(c.caches.conv.held(), 0);
+            assert_eq!(c.depth, 0);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_prefixes_do_not_publish_suffixes_and_success_is_bounded() -> Res<()> {
+    for switches in [Switches::ALL, Switches::NONE] {
+        for n in [33, 4097, 8192] {
+            fresh(switches, Limits::DEFAULT, |c| {
+                let (a, b) = build(c, n, Shape::Lambda)?;
+                c.steps = 0;
+                c.limits.max_steps = u64::from(n);
+                c.ceiling = c.limits.max_steps;
+                assert_eq!(c.conv(a, b), Err(Code::STEPS));
+                assert_eq!(c.caches.conv.held(), 0);
+                c.limits = Limits::DEFAULT;
+                c.ceiling = c.limits.max_steps;
+                assert_eq!(c.conv(a, b), Ok(true));
+                let kept = if switches == Switches::ALL {
+                    n.min(4097)
+                } else {
+                    0
+                };
+                assert_eq!(
+                    c.caches.conv.held(),
+                    usize::try_from(kept).unwrap_or_default()
+                );
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
