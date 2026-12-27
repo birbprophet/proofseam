@@ -2,27 +2,32 @@ use std::cell::Cell;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{
-    Declaration, DeclarationHeader, EnvCounts, EnvError, Environment, InductiveFlags, QuotKind,
-    RecursorRule, ReducibilityHint, Safety,
+    Declaration, DeclarationHeader, Environment, InductiveFlags, RecursorRule, Safety,
 };
 use proofseam_kcheck_core::expr::{ExportId, ExportNode, ExprId, Literal, Proof, is_byte_hex};
 use proofseam_kcheck_core::level::{Level, LevelId, NameId};
 use proofseam_kcheck_core::limits::{Limits, MAX_NAT_BITS, payload_limit};
 use proofseam_kcheck_core::nbe::tally::{Event, hit};
-use proofseam_kcheck_core::nbe::{Binding, Entry, Records, Switches};
+use proofseam_kcheck_core::nbe::{Entry, Records, Switches};
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
-use crate::json::{
-    Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, application, binder, parse_json,
-};
+use crate::json::{Cursor, Decimal, JsonBuffers, JsonObject, JsonValue, parse_json};
 
 mod block;
+mod codec;
 mod error;
 mod pipeline;
 mod pool;
 mod store;
+
+use codec::{
+    FastName, as_u32, as_usize, check_binder_info, expect_fields, extend_name_into,
+    extend_plain_name_into, is_json_whitespace, map_env_err, map_kernel_err, number_name_into,
+    parse_fast_const, parse_fast_name, parse_hints, parse_quot_kind, parse_safety, read_hints,
+    record, req_arr, req_bool, req_obj, req_str, req_u32, req_u64, req_usize, skip_binder_info,
+    total,
+};
 
 pub use error::{CheckError, CheckErrorKind, StreamSummary};
 pub use pool::{Pool, stack_for};
@@ -45,12 +50,14 @@ const MOST_READERS: usize = 16;
 const UNSHARED_BLOCKS: usize = 2;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 
+#[cfg(test)]
 struct Lines<'a> {
     rest: &'a [u8],
     next: Decimal,
     names: usize,
 }
 
+#[cfg(test)]
 impl Lines<'_> {
     #[inline]
     fn pass(&mut self, len: usize, at: usize) -> Option<()> {
@@ -60,10 +67,11 @@ impl Lines<'_> {
     }
 }
 
+#[cfg(test)]
 impl Records for Lines<'_> {
     #[inline]
     fn application(&mut self, at: usize) -> Option<(u32, u32)> {
-        let found = application(self.rest, &self.next)?;
+        let found = crate::json::application(self.rest, &self.next)?;
         if usize::try_from(found.function.max(found.arg)).ok()? >= at {
             return None;
         }
@@ -72,15 +80,15 @@ impl Records for Lines<'_> {
     }
 
     #[inline(never)]
-    fn binding(&mut self, at: usize) -> Option<Binding> {
-        let found = binder(self.rest, &self.next, at)?;
+    fn binding(&mut self, at: usize) -> Option<proofseam_kcheck_core::nbe::Binding> {
+        let found = crate::json::binder(self.rest, &self.next, at)?;
         let known = usize::try_from(found.name).ok()? < self.names
             && usize::try_from(found.ty.max(found.body)).ok()? < at;
         if !known {
             return None;
         }
         self.pass(found.len, at)?;
-        Some(Binding {
+        Some(proofseam_kcheck_core::nbe::Binding {
             is_forall: found.is_forall,
             ty: found.ty,
             body: found.body,
@@ -420,6 +428,21 @@ impl<S: Store> StreamState<S> {
     }
 
     fn read_const(&mut self, at: &mut Cursor<'_>) -> Option<ExportId> {
+        if let Some((name_idx, empty, end)) =
+            parse_fast_const(at.0, &self.next_expr, &self.level_ids, &mut self.level_args)
+        {
+            let name = (!self.parse_only || name_idx != 0)
+                .then(|| self.name_ids.get(name_idx).copied())
+                .flatten()?;
+            at.0 = at.0.get(end..)?;
+            let args = if empty {
+                &[]
+            } else {
+                self.level_args.as_slice()
+            };
+            let levels = self.store.intern_levels(args)?;
+            return self.store.push_export(ExportNode::Const(name, levels));
+        }
         at.skip(b"{\"const\":{")?;
         let name = self.read_const_fields(at)?;
         self.end_after(at, b"},\"ie\":")?;
@@ -463,7 +486,11 @@ impl<S: Store> StreamState<S> {
 
     #[inline]
     fn read_numbered(&mut self, at: &mut Cursor<'_>) -> Option<ExportId> {
-        self.next_id_after(at, b"{\"ie\":")?;
+        if let Some(used) = self.next_expr.matches_ie_prefix(at.0) {
+            at.0 = at.0.get(used..)?;
+        } else {
+            self.next_id_after(at, b"{\"ie\":")?;
+        }
         match at.0.get(2)? {
             b'l' if at.skip(b",\"lam\":{").is_some() => {
                 let (ty, body) = self.read_binder(at)?;
@@ -517,6 +544,26 @@ impl<S: Store> StreamState<S> {
     }
 
     fn read_name(&mut self, at: &mut Cursor<'_>) -> Option<()> {
+        if let Some(fast) = parse_fast_name(at.0, self.name_ids.len()) {
+            let (interned, end) = match fast {
+                FastName::Num { pre, part, end } => {
+                    let &pre_id = self.name_ids.get(pre)?;
+                    let prefix = self.store.name(pre_id)?;
+                    let full = number_name_into(&mut self.name_buf, prefix, part);
+                    (self.store.intern_name(full)?, end)
+                }
+                FastName::Str { pre, part, end } if part.len() <= MAX_PLAIN_NAME => {
+                    let &pre_id = self.name_ids.get(pre)?;
+                    let prefix = self.store.name(pre_id)?;
+                    let full = extend_plain_name_into(&mut self.name_buf, prefix, part)?;
+                    (self.store.intern_name(full)?, end)
+                }
+                FastName::Str { .. } => return None,
+            };
+            self.name_ids.push(interned);
+            at.0 = at.0.get(end..)?;
+            return Some(());
+        }
         if at.index_after(b"{\"in\":")? != self.name_ids.len() {
             return None;
         }
@@ -553,6 +600,7 @@ impl<S: Store> StreamState<S> {
         Some(())
     }
 
+    #[cfg(test)]
     fn read_run<'a>(
         &mut self,
         bytes: &'a [u8],
@@ -592,9 +640,10 @@ impl<S: Store> StreamState<S> {
 
     #[inline]
     fn read_record<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
-        let Some(window) = bytes.get(..=MAX_LINE_BYTES) else {
+        if bytes.len() <= MAX_LINE_BYTES {
             return self.read_direct(bytes);
-        };
+        }
+        let window = bytes.get(..=MAX_LINE_BYTES)?;
         let left = self.read_direct(window)?.len();
         bytes.get(window.len().saturating_sub(left)..)
     }
@@ -604,15 +653,103 @@ impl<S: Store> StreamState<S> {
         bytes: &'a [u8],
         line_no: usize,
     ) -> Option<Result<&'a [u8], CheckError>> {
-        if self.parse_only || self.format_version.is_none() {
-            return None;
-        }
+        self.format_version?;
         let paid = self.payload.get();
-        let read = self.read_known(bytes, line_no);
+        let read = if self.parse_only {
+            self.read_known_parse_only(bytes, line_no)
+        } else {
+            self.read_known(bytes, line_no)
+        };
         if read.is_none() {
             self.payload.set(paid);
         }
         read
+    }
+
+    fn read_parse_only_names(&self, at: &mut Cursor<'_>) -> Option<Vec<String>> {
+        if at.skip(b"[]").is_some() {
+            return Some(Vec::new());
+        }
+        let first_id = self.name_after(at, b"[")?;
+        let first_name = self.store.name(first_id)?;
+        self.charge(first_name.len(), 0).ok()?;
+        let first = first_name.to_string();
+        if at.skip(b"]").is_some() {
+            return Some(vec![first]);
+        }
+        let mut out = Vec::with_capacity(2);
+        out.push(first);
+        loop {
+            let id = self.name_after(at, b",")?;
+            let name = self.store.name(id)?;
+            self.charge(name.len(), 0).ok()?;
+            out.push(name.to_string());
+            if at.skip(b"]").is_some() {
+                return Some(out);
+            }
+        }
+    }
+
+    fn read_known_parse_only<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        line_no: usize,
+    ) -> Option<Result<&'a [u8], CheckError>> {
+        let window = bytes.get(..=MAX_LINE_BYTES).unwrap_or(bytes);
+        let mut at = Cursor(window);
+        let defines = at.skip(b"{\"thm\":{").is_none();
+        if defines {
+            at.skip(b"{\"def\":{")?;
+        }
+        at.skip(b"\"all\":")?;
+        let all = self.read_parse_only_names(&mut at)?;
+        let hints = if defines {
+            at.skip(b",\"hints\":")?;
+            Some(read_hints(&mut at)?)
+        } else {
+            None
+        };
+        at.skip(b",\"levelParams\":")?;
+        let level_params = self.read_parse_only_names(&mut at)?;
+        let name_id = self.name_after(&mut at, b",\"name\":")?;
+        let name = self.store.name(name_id)?;
+        self.charge(name.len(), 0).ok()?;
+        let name = name.to_string();
+        if defines {
+            at.skip(b",\"safety\":\"safe\"")?;
+        }
+        let ty_export = self.closed_after(&mut at, b",\"type\":")?;
+        let value_export = self.closed_after(&mut at, b",\"value\":")?;
+        at.skip(b"}}\n")?;
+        let read = window.len().checked_sub(at.0.len())?;
+        let rest = bytes.get(read..)?;
+        let ty = self.store.resolve_type(ty_export)?;
+        let header = DeclarationHeader {
+            name,
+            level_params,
+            ty,
+        };
+        let decl = if let Some(hints) = hints {
+            let value = self.store.resolve_body(value_export)?;
+            Declaration::Definition {
+                header,
+                value,
+                hints,
+                safety: Safety::Safe,
+                all,
+            }
+        } else {
+            Declaration::Theorem {
+                header,
+                value: Proof::Export(value_export),
+                all,
+            }
+        };
+        let inserted = self
+            .env
+            .insert(decl)
+            .map_err(|err| map_env_err(line_no, err));
+        Some(inserted.map(|()| rest))
     }
 
     fn read_known<'a>(
@@ -695,17 +832,25 @@ impl<S: Store> StreamState<S> {
         let free_ids = self.free_ids.checked_sub(1)?;
         self.format_version?;
         let mut at = Cursor(bytes);
-        if bytes.starts_with(b"{\"in\"") {
-            self.read_name(&mut at)?;
-        } else {
-            match bytes.get(2)? {
-                b'a' => self.read_app(&mut at),
-                b'i' => self.read_numbered(&mut at),
-                b'f' => self.read_forall(&mut at),
-                b'c' => self.read_const(&mut at),
-                _ => None,
-            }?;
-            self.next_expr.advance(self.store.export_len());
+        match (bytes.get(2)?, bytes.get(3)?) {
+            (b'i', b'n') => self.read_name(&mut at)?,
+            (b'i', b'e') => {
+                self.read_numbered(&mut at)?;
+                self.next_expr.advance(self.store.export_len());
+            }
+            (b'a', _) => {
+                self.read_app(&mut at)?;
+                self.next_expr.advance(self.store.export_len());
+            }
+            (b'f', _) => {
+                self.read_forall(&mut at)?;
+                self.next_expr.advance(self.store.export_len());
+            }
+            (b'c', _) => {
+                self.read_const(&mut at)?;
+                self.next_expr.advance(self.store.export_len());
+            }
+            _ => return None,
         }
         self.free_ids = free_ids;
         Some(at.0)
@@ -1135,7 +1280,10 @@ impl<S: Store> StreamState<S> {
         if self.parse_only || steps <= self.env.limits().max_steps {
             return Ok(());
         }
-        Err(map_kernel_err(line_no, KernelError::StepLimitExceeded))
+        Err(map_kernel_err(
+            line_no,
+            proofseam_kcheck_core::check::KernelError::StepLimitExceeded,
+        ))
     }
 
     fn reserve(&self, count: usize, line_no: usize) -> Result<(), CheckError> {
@@ -1313,106 +1461,6 @@ impl<S: Store> StreamState<S> {
     }
 }
 
-const fn total(counts: EnvCounts) -> usize {
-    counts
-        .axioms
-        .saturating_add(counts.definitions)
-        .saturating_add(counts.theorems)
-        .saturating_add(counts.opaques)
-        .saturating_add(counts.quots)
-        .saturating_add(counts.inductives)
-        .saturating_add(counts.constructors)
-        .saturating_add(counts.recursors)
-}
-
-fn extend_name_into<'a>(buf: &'a mut String, prefix: &str, part: &'a str) -> Option<&'a str> {
-    if part.is_empty() {
-        return None;
-    }
-    let mut numeric = true;
-    let mut escaped = false;
-    for b in part.bytes() {
-        numeric &= b.is_ascii_digit();
-        escaped |= matches!(b, b'.' | b'\\');
-    }
-    if prefix.is_empty() && !numeric && !escaped {
-        return Some(part);
-    }
-    buf.clear();
-    if !prefix.is_empty() {
-        buf.push_str(prefix);
-        buf.push('.');
-    }
-    if numeric {
-        buf.push('\\');
-    }
-    if escaped {
-        for c in part.chars() {
-            if matches!(c, '.' | '\\') {
-                buf.push('\\');
-            }
-            buf.push(c);
-        }
-    } else {
-        buf.push_str(part);
-    }
-    Some(buf.as_str())
-}
-
-fn number_name_into<'a>(buf: &'a mut String, prefix: &str, mut part: u64) -> &'a str {
-    buf.clear();
-    if !prefix.is_empty() {
-        buf.push_str(prefix);
-        buf.push('.');
-    }
-    let mut digits = [0_u8; 20];
-    let mut start = digits.len();
-    while let (Some(next), Some(digit)) = (part.checked_div(10), part.checked_rem(10)) {
-        start = start.wrapping_sub(1);
-        if let Some(slot) = digits.get_mut(start) {
-            *slot = b'0'.wrapping_add(u8::try_from(digit).unwrap_or(0));
-        }
-        part = next;
-        if part == 0 {
-            break;
-        }
-    }
-    if let Some(written) = digits.get(start..)
-        && let Ok(text) = core::str::from_utf8(written)
-    {
-        buf.push_str(text);
-    }
-    buf.as_str()
-}
-
-fn map_kernel_err(line_no: usize, err: KernelError) -> CheckError {
-    match err {
-        KernelError::Policy(err) => CheckError::policy(line_no, err),
-        KernelError::Env(err) => map_env_err(line_no, err),
-        KernelError::StepLimitExceeded
-        | KernelError::DepthLimitExceeded
-        | KernelError::ArenaExhausted
-        | KernelError::NatLimitExceeded => CheckError {
-            kind: CheckErrorKind::Limit,
-            line: line_no,
-            message: err.to_string(),
-        },
-        other => CheckError::type_check(line_no, other.to_string()),
-    }
-}
-
-fn map_env_err(line_no: usize, err: EnvError) -> CheckError {
-    match err {
-        EnvError::PolicyViolation(policy_err) => CheckError::policy(line_no, policy_err),
-        EnvError::DuplicateDeclaration { .. } | EnvError::DuplicateLevelParam { .. } => {
-            CheckError::duplicate(line_no, err.to_string())
-        }
-        EnvError::EmptyName | EnvError::EmptyLevelParam { .. } => {
-            CheckError::parse(line_no, err.to_string())
-        }
-    }
-}
-
 pub fn check_ndjson_stream<R: Read + Send>(
     reader: R,
     policy: AxiomPolicy,
@@ -1507,11 +1555,6 @@ fn read_stream<R: Read + Send>(
     state.settle(read)
 }
 
-#[inline]
-const fn is_json_whitespace(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\r' | '\n')
-}
-
 fn handle_bytes<'a>(
     state: &mut StreamState<impl Store>,
     line_no: usize,
@@ -1529,179 +1572,6 @@ fn handle_bytes<'a>(
     state.handle_line(line_no, &value)?;
     buffers.recycle(value);
     Ok(())
-}
-
-#[inline]
-fn skip_binder_info(at: &mut Cursor<'_>) -> Option<()> {
-    at.skip(b"default")
-        .or_else(|| at.skip(b"implicit"))
-        .or_else(|| at.skip(b"instImplicit"))
-        .or_else(|| at.skip(b"strictImplicit"))
-}
-
-fn check_binder_info(raw: &str, line_no: usize) -> Result<(), CheckError> {
-    match raw {
-        "default" | "implicit" | "strictImplicit" | "instImplicit" => Ok(()),
-        _ => Err(CheckError::parse(
-            line_no,
-            format!("invalid binderInfo: {raw}"),
-        )),
-    }
-}
-
-fn parse_safety(raw: &str, line_no: usize) -> Result<Safety, CheckError> {
-    match raw {
-        "safe" => Ok(Safety::Safe),
-        "partial" => Ok(Safety::Partial),
-        "unsafe" => Ok(Safety::Unsafe),
-        _ => Err(CheckError::parse(line_no, format!("invalid safety: {raw}"))),
-    }
-}
-
-fn parse_quot_kind(raw: &str, line_no: usize) -> Result<QuotKind, CheckError> {
-    match raw {
-        "type" => Ok(QuotKind::Type),
-        "ctor" => Ok(QuotKind::Ctor),
-        "lift" => Ok(QuotKind::Lift),
-        "ind" => Ok(QuotKind::Ind),
-        _ => Err(CheckError::parse(
-            line_no,
-            format!("invalid quot kind: {raw}"),
-        )),
-    }
-}
-
-fn read_hints(at: &mut Cursor<'_>) -> Option<ReducibilityHint> {
-    if at.skip(b"\"abbrev\"").is_some() {
-        return Some(ReducibilityHint::Abbrev);
-    }
-    if at.skip(b"\"opaque\"").is_some() {
-        return Some(ReducibilityHint::Opaque);
-    }
-    let height = at.index_after(b"{\"regular\":")?;
-    at.skip(b"}")?;
-    u32::try_from(height).ok().map(ReducibilityHint::Regular)
-}
-
-fn parse_hints(val: &JsonValue<'_>, line_no: usize) -> Result<ReducibilityHint, CheckError> {
-    if let Some(s) = val.as_str() {
-        return match s {
-            "abbrev" => Ok(ReducibilityHint::Abbrev),
-            "opaque" => Ok(ReducibilityHint::Opaque),
-            _ => Err(CheckError::parse(line_no, format!("invalid hint: {s}"))),
-        };
-    }
-    if let Some(obj) = val.as_object() {
-        expect_fields(obj, 1, "hints", line_no)?;
-        return Ok(ReducibilityHint::Regular(req_u32(obj, "regular", line_no)?));
-    }
-    Err(CheckError::parse(line_no, "invalid 'hints' value"))
-}
-
-fn expect_fields(
-    obj: &JsonObject<'_>,
-    count: usize,
-    label: &str,
-    line_no: usize,
-) -> Result<(), CheckError> {
-    if obj.len() <= count {
-        return Ok(());
-    }
-    Err(CheckError::parse(
-        line_no,
-        format!("unexpected field in '{label}'"),
-    ))
-}
-
-fn record<'a>(
-    val: &'a JsonValue<'a>,
-    count: usize,
-    label: &str,
-    line_no: usize,
-) -> Result<&'a JsonObject<'a>, CheckError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| CheckError::parse(line_no, format!("expected object for '{label}'")))?;
-    expect_fields(obj, count, label, line_no)?;
-    Ok(obj)
-}
-
-fn as_u64(val: &JsonValue<'_>, line_no: usize, label: &str) -> Result<u64, CheckError> {
-    val.as_u64().ok_or_else(|| {
-        CheckError::parse(
-            line_no,
-            format!("expected non-negative integer for '{label}'"),
-        )
-    })
-}
-
-fn as_u32(val: &JsonValue<'_>, line_no: usize, label: &str) -> Result<u32, CheckError> {
-    let n = as_u64(val, line_no, label)?;
-    u32::try_from(n)
-        .map_err(|_| CheckError::parse(line_no, format!("integer overflow for '{label}'")))
-}
-
-fn as_usize(val: &JsonValue<'_>, line_no: usize, label: &str) -> Result<usize, CheckError> {
-    let n = as_u64(val, line_no, label)?;
-    usize::try_from(n)
-        .map_err(|_| CheckError::parse(line_no, format!("index overflow for '{label}'")))
-}
-
-fn req_obj<'a>(
-    obj: &'a JsonObject<'a>,
-    key: &str,
-    line_no: usize,
-) -> Result<&'a JsonObject<'a>, CheckError> {
-    obj.get(key)
-        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
-        .as_object()
-        .ok_or_else(|| CheckError::parse(line_no, format!("expected object for '{key}'")))
-}
-
-fn req_arr<'a>(
-    obj: &'a JsonObject<'a>,
-    key: &str,
-    line_no: usize,
-) -> Result<&'a [JsonValue<'a>], CheckError> {
-    obj.get(key)
-        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
-        .as_array()
-        .ok_or_else(|| CheckError::parse(line_no, format!("expected array for '{key}'")))
-}
-
-fn req_str<'a>(obj: &'a JsonObject<'a>, key: &str, line_no: usize) -> Result<&'a str, CheckError> {
-    obj.get(key)
-        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
-        .as_str()
-        .ok_or_else(|| CheckError::parse(line_no, format!("expected string for '{key}'")))
-}
-
-fn req_bool(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<bool, CheckError> {
-    obj.get(key)
-        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?
-        .as_bool()
-        .ok_or_else(|| CheckError::parse(line_no, format!("expected boolean for '{key}'")))
-}
-
-fn req_u64(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<u64, CheckError> {
-    let val = obj
-        .get(key)
-        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
-    as_u64(val, line_no, key)
-}
-
-fn req_u32(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<u32, CheckError> {
-    let val = obj
-        .get(key)
-        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
-    as_u32(val, line_no, key)
-}
-
-fn req_usize(obj: &JsonObject<'_>, key: &str, line_no: usize) -> Result<usize, CheckError> {
-    let val = obj
-        .get(key)
-        .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
-    as_usize(val, line_no, key)
 }
 
 #[cfg(test)]
