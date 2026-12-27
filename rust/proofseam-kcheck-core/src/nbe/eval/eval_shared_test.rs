@@ -1527,7 +1527,7 @@ fn isolated_soft_far_never_evicts_cells_or_inline_app_entries() -> Made<()> {
 #[test]
 fn adversarial_far_let_and_proj_errors_and_stale_scope() -> Made<()> {
     for is_proj in [false, true] {
-        for (free_count, far_var) in [(1, Some(31)), (1, Some(64)), (16, None)] {
+        for (free_count, far_var) in [(1, Some(31)), (1, Some(64)), (1, Some(512)), (16, None)] {
             let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
             let dag = build_wide_let_dag(
                 &mut tables,
@@ -1579,9 +1579,10 @@ fn adversarial_far_let_and_proj_errors_and_stale_scope() -> Made<()> {
                         ca.depth,
                         ca.args.len(),
                         ca.heap.vars_len(),
-                        ca.caches.recall.soft_far.buf.len()
+                        ca.caches.recall.soft_far.buf.len(),
+                        ca.caches.recall.soft_deep.buf.len(),
                     ),
-                    (d0, a0, v0, 0)
+                    (d0, a0, v0, 0, 0)
                 );
             }
             let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
@@ -1594,11 +1595,23 @@ fn adversarial_far_let_and_proj_errors_and_stale_scope() -> Made<()> {
                 core.eval(term, &Scope::empty()),
                 Err(Code::from(Fail::Loose))
             );
-            assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
+            assert_eq!(
+                (
+                    core.caches.recall.soft_far.buf.len(),
+                    core.caches.recall.soft_deep.buf.len(),
+                ),
+                (0, 0)
+            );
             core.heap.clear();
             let err = core.eval(term, &stale_scope);
             assert_eq!(err, Err(Code::from(Fail::Invalid)));
-            assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
+            assert_eq!(
+                (
+                    core.caches.recall.soft_far.buf.len(),
+                    core.caches.recall.soft_deep.buf.len(),
+                ),
+                (0, 0)
+            );
         }
     }
     Ok(())
@@ -1880,7 +1893,13 @@ fn shared_let_and_proj_dags_memoize_past_range_512_up_to_the_far_cap() -> Made<(
 #[test]
 fn ranges_past_the_far_cap_fall_back_without_touching_soft_far() -> Made<()> {
     for is_proj in [false, true] {
-        for (far, memo) in [(16_383_u32, true), (16_384, false), (20_000, false)] {
+        for (far, in_far, in_deep) in [
+            (511_u32, true, false),
+            (512, false, true),
+            (16_383, false, true),
+            (16_384, false, false),
+            (20_000, false, false),
+        ] {
             let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
             let dag = if is_proj {
                 build_proj_dag(&mut tables, comb, struct_name, far, 10)?
@@ -1900,19 +1919,29 @@ fn ranges_past_the_far_cap_fall_back_without_touching_soft_far() -> Made<()> {
                 let (v1, v2, steps) =
                     eval_twice(&mut core, term, &scope).map_err(|e| format!("{e:?}"))?;
                 assert_eq!(v1, v2);
-                let held = core.caches.recall.soft_far.held();
+                let held_far = core.caches.recall.soft_far.held();
+                let held_deep = core.caches.recall.soft_deep.held();
                 assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
-                runs.push((v1, steps, core.heap.size(), held));
+                assert_eq!(core.caches.recall.soft_deep.buf.len(), 0);
+                runs.push((v1, steps, core.heap.size(), held_far, held_deep));
             }
-            let (Some(&(va, sa, ha, held_all)), Some(&(vn, sn, hn, held_none))) =
+            let (Some(&(va, sa, ha, far_all, deep_all)), Some(&(vn, sn, hn, far_none, deep_none))) =
                 (runs.first(), runs.get(1))
             else {
                 return Err(String::from("runs"));
             };
-            assert_eq!((va, ha, held_none), (vn, hn, 0), "far={far} proj={is_proj}");
+            assert_eq!(
+                (va, ha, far_none, deep_none),
+                (vn, hn, 0, 0),
+                "far={far} proj={is_proj}"
+            );
             assert!(sa <= sn, "far={far} proj={is_proj} all={sa} none={sn}");
-            assert_eq!(held_all > 0, memo, "far={far} proj={is_proj}");
-            if memo {
+            assert_eq!(
+                (far_all > 0, deep_all > 0),
+                (in_far, in_deep),
+                "far={far} proj={is_proj}"
+            );
+            if in_far || in_deep {
                 assert!(sn > sa.saturating_mul(16), "far={far} proj={is_proj}");
             }
         }
@@ -1961,6 +1990,238 @@ fn far_cliffs_past_range_512_stay_monotone_under_every_switch() -> Made<()> {
     Ok(())
 }
 
+fn check_exact_cliff(
+    tables: &Tables,
+    library: &Library,
+    term: TermId,
+    ty_term: TermId,
+    bind_count: u32,
+    switches: Switches,
+    (kind, cap): (u8, u64),
+) -> bool {
+    let cap32 = u32::try_from(cap).unwrap_or(u32::MAX);
+    let limits = Limits {
+        max_steps: if kind == 0 { cap } else { LIMITS.max_steps },
+        max_depth: if kind == 1 { cap32 } else { LIMITS.max_depth },
+        max_nodes: if kind == 2 { cap32 } else { LIMITS.max_nodes },
+    };
+    let mut core = make_core(tables, library, limits, switches);
+    let Ok(ty) = core.eval(ty_term, &Scope::empty()) else {
+        return false;
+    };
+    let Ok(scope) = bind_locals(&mut core, bind_count, ty) else {
+        return false;
+    };
+    core.eval(term, &scope)
+        .and_then(|_| core.eval(term, &scope))
+        .is_ok()
+}
+
+fn build_mixed_range_fixture(
+    is_proj: bool,
+    cold_count: u32,
+) -> Made<(Tables, Library, ExportId, ExportId, ExportId, Vec<ExportId>)> {
+    let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
+    let hot = if is_proj {
+        build_proj_dag(&mut tables, comb, struct_name, 511, 6)?
+    } else {
+        build_let_dag(&mut tables, comb, prop, 511, 6)?
+    };
+    let mut deep_hot = hot;
+    for _ in 0..6 {
+        deep_hot = if is_proj {
+            push_node(&mut tables, ExportNode::Proj(struct_name, 0, deep_hot))?
+        } else {
+            let bv0 = push_node(&mut tables, ExportNode::BVar(0))?;
+            push_node(&mut tables, ExportNode::Let(prop, deep_hot, bv0))?
+        };
+    }
+    let mut spine = push_node(&mut tables, ExportNode::App(prop, deep_hot))?;
+    let mut colds = Vec::new();
+    for idx in 0..cold_count {
+        let bv = push_node(
+            &mut tables,
+            ExportNode::BVar(16_383_u32.saturating_sub(idx)),
+        )?;
+        let mut inner = prop;
+        for _ in 0..5 {
+            inner = push_node(&mut tables, ExportNode::App(inner, bv))?;
+        }
+        let cold = if is_proj {
+            push_node(&mut tables, ExportNode::Proj(struct_name, 0, inner))?
+        } else {
+            let bv0 = push_node(&mut tables, ExportNode::BVar(0))?;
+            push_node(&mut tables, ExportNode::Let(prop, inner, bv0))?
+        };
+        let _ = push_node(&mut tables, ExportNode::App(prop, cold))?;
+        spine = push_node(&mut tables, ExportNode::App(spine, cold))?;
+        colds.push(cold);
+    }
+    spine = push_node(&mut tables, ExportNode::App(spine, hot))?;
+    Ok((tables, library, prop, hot, spine, colds))
+}
+
+fn verify_mixed_range_isolation(
+    tables: &Tables,
+    library: &Library,
+    ty_term: TermId,
+    hot: ExportId,
+    colds: &[ExportId],
+    bind_count: u32,
+) -> Made<()> {
+    let mut core = make_core(tables, library, LIMITS, Switches::ALL);
+    let ty = core
+        .eval(ty_term, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+    let scope = bind_locals(&mut core, bind_count, ty).map_err(|e| format!("{e:?}"))?;
+    let hot_term = term_of(tables, hot)?;
+    let _ = core.eval(hot_term, &scope).map_err(|e| format!("{e:?}"))?;
+    let far_before = (
+        core.caches.recall.soft_far.slots.clone(),
+        core.caches.recall.soft_far.words.clone(),
+        core.caches.recall.soft_far.len,
+        core.caches.recall.soft_far.buf.len(),
+    );
+    assert!(far_before.2 > 0);
+    assert_eq!(core.caches.recall.soft_deep.held(), 0);
+
+    let mut deep_wiped = false;
+    let mut prev_deep_words = 0_usize;
+    for &cold in colds {
+        let cold_term = term_of(tables, cold)?;
+        let _ = core.eval(cold_term, &scope).map_err(|e| format!("{e:?}"))?;
+        let cur_words = core.caches.recall.soft_deep.words.len();
+        if cur_words < prev_deep_words {
+            deep_wiped = true;
+        }
+        prev_deep_words = cur_words;
+    }
+    assert!(
+        deep_wiped,
+        "expected soft_deep arena wipe during 65 cold deep keys"
+    );
+    assert_eq!(
+        (
+            core.caches.recall.soft_far.slots.as_slice(),
+            core.caches.recall.soft_far.words.as_slice(),
+            core.caches.recall.soft_far.len,
+            core.caches.recall.soft_far.buf.len(),
+        ),
+        (
+            far_before.0.as_slice(),
+            far_before.1.as_slice(),
+            far_before.2,
+            far_before.3,
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn mixed_range_deep_overflow_and_collisions_never_regress_legacy_far_cliffs() -> Made<()> {
+    let bind_count = 16_384_u32;
+    let (tables, library, prop, hot, spine, colds) = build_mixed_range_fixture(true, 65)?;
+    let term = term_of(&tables, spine)?;
+    let ty_term = term_of(&tables, prop)?;
+
+    let mut all_cliffs = [0_u64; 3];
+    let mut none_cliffs = [0_u64; 3];
+    for kind in 0_u8..3 {
+        let none = min_limit(
+            &tables,
+            &library,
+            term,
+            ty_term,
+            bind_count,
+            Switches::NONE,
+            kind,
+        )?;
+        let all = min_limit(
+            &tables,
+            &library,
+            term,
+            ty_term,
+            bind_count,
+            Switches::ALL,
+            kind,
+        )?;
+        let value = min_limit(
+            &tables, &library, term, ty_term, bind_count, VALUE_ONLY, kind,
+        )?;
+        assert!(
+            all <= none && value <= none,
+            "mixed proj kind={kind}: all={all} value={value} none={none}"
+        );
+        assert!(check_exact_cliff(
+            &tables,
+            &library,
+            term,
+            ty_term,
+            bind_count,
+            Switches::ALL,
+            (kind, all),
+        ));
+        assert!(!check_exact_cliff(
+            &tables,
+            &library,
+            term,
+            ty_term,
+            bind_count,
+            Switches::ALL,
+            (kind, all.saturating_sub(1)),
+        ));
+        if let Some(slot) = all_cliffs.get_mut(usize::from(kind)) {
+            *slot = all;
+        }
+        if let Some(slot) = none_cliffs.get_mut(usize::from(kind)) {
+            *slot = none;
+        }
+    }
+    assert_eq!(all_cliffs, [313, 13, 16_539]);
+    assert!(none_cliffs[0] > all_cliffs[0]);
+    assert_eq!((none_cliffs[1], none_cliffs[2]), (19, 16_539));
+
+    let (let_tables, let_library, let_prop, _, let_spine, _) =
+        build_mixed_range_fixture(false, 65)?;
+    let let_term = term_of(&let_tables, let_spine)?;
+    let let_ty = term_of(&let_tables, let_prop)?;
+    for kind in 0_u8..3 {
+        let none = min_limit(
+            &let_tables,
+            &let_library,
+            let_term,
+            let_ty,
+            bind_count,
+            Switches::NONE,
+            kind,
+        )?;
+        let all = min_limit(
+            &let_tables,
+            &let_library,
+            let_term,
+            let_ty,
+            bind_count,
+            Switches::ALL,
+            kind,
+        )?;
+        let value = min_limit(
+            &let_tables,
+            &let_library,
+            let_term,
+            let_ty,
+            bind_count,
+            VALUE_ONLY,
+            kind,
+        )?;
+        assert!(
+            all <= none && value <= none,
+            "mixed let kind={kind}: all={all} value={value} none={none}"
+        );
+    }
+
+    verify_mixed_range_isolation(&tables, &library, ty_term, hot, &colds, bind_count)
+}
+
 fn far_key(id: u32, len: usize, twist: u32) -> Vec<u32> {
     (0..len)
         .map(|at| {
@@ -1976,63 +2237,508 @@ fn far_key(id: u32, len: usize, twist: u32) -> Vec<u32> {
         .collect()
 }
 
-fn far_store(
+fn target_far(recall: &super::super::recall::Recall, deep: bool) -> &super::super::recall::SoftFar {
+    if deep {
+        &recall.soft_deep
+    } else {
+        &recall.soft_far
+    }
+}
+
+fn target_far_mut(
     recall: &mut super::super::recall::Recall,
+    deep: bool,
+) -> &mut super::super::recall::SoftFar {
+    if deep {
+        &mut recall.soft_deep
+    } else {
+        &mut recall.soft_far
+    }
+}
+
+fn store_into(
+    sf: &mut super::super::recall::SoftFar,
     key: &[u32],
     hash: u32,
     value: Val,
     pending: bool,
-) {
-    let base = recall.soft_far.buf.len();
-    recall.soft_far.buf.extend_from_slice(key);
-    let end = recall.soft_far.buf.len();
-    super::shared::store_far(&mut recall.soft_far, (base, end), hash, value, pending);
-    recall.soft_far.buf.truncate(base);
+) -> bool {
+    let base = sf.buf.len();
+    sf.buf.extend_from_slice(key);
+    let end = sf.buf.len();
+    let evicted = super::shared::store_far(sf, (base, end), hash, value, pending);
+    sf.buf.truncate(base);
+    evicted
+}
+
+fn slot_in_window(hash: u32, home: usize, cap: usize) -> bool {
+    use super::super::recall::FAR_PROBE;
+    use super::super::table::index;
+
+    let mask = cap.wrapping_sub(1);
+    let window = cap.min(FAR_PROBE);
+    let entry_home = index(hash) & mask;
+    (0..window).any(|off| {
+        let slot = home.wrapping_add(off) & mask;
+        (slot.wrapping_sub(entry_home) & mask) < window
+    })
+}
+
+fn reaches_slot(hash: u32, slot: usize, cap: usize) -> bool {
+    use super::super::recall::FAR_PROBE;
+    use super::super::table::index;
+
+    let mask = cap.wrapping_sub(1);
+    let window = cap.min(FAR_PROBE);
+    let entry_home = index(hash) & mask;
+    (slot.wrapping_sub(entry_home) & mask) < window
 }
 
 struct FarModel {
     keys: Vec<(Vec<u32>, u32)>,
     kept: alloc::collections::BTreeMap<usize, u32>,
     pending: alloc::collections::BTreeMap<usize, u32>,
+    words_cap: usize,
+    mark: Option<usize>,
+    kept_words: usize,
+    grows: usize,
+    wipes: usize,
+    pending_overflows: usize,
+    promotions: usize,
 }
 
 impl FarModel {
-    fn check(&self, recall: &super::super::recall::Recall, guarded: &[(usize, u32)]) {
-        let far = &recall.soft_far;
+    const fn new(keys: Vec<(Vec<u32>, u32)>, words_cap: usize) -> Self {
+        Self {
+            keys,
+            kept: alloc::collections::BTreeMap::new(),
+            pending: alloc::collections::BTreeMap::new(),
+            words_cap,
+            mark: None,
+            kept_words: 0,
+            grows: 0,
+            wipes: 0,
+            pending_overflows: 0,
+            promotions: 0,
+        }
+    }
+
+    fn check_exact(&self, sf: &super::super::recall::SoftFar) {
         for (at, (key, hash)) in self.keys.iter().enumerate() {
-            let got = far.find(key, *hash);
-            if got == Val::NONE {
-                continue;
+            let got = sf.find(key, *hash);
+            let want = self
+                .kept
+                .get(&at)
+                .or_else(|| self.pending.get(&at))
+                .copied()
+                .map_or(Val::NONE, Val);
+            assert_eq!(got, want, "exact mismatch key={at}");
+        }
+        assert_eq!(sf.len, sf.held());
+        assert_eq!(
+            sf.held(),
+            self.kept.len().saturating_add(self.pending.len())
+        );
+        assert_eq!(sf.held_pending(), self.pending.len());
+        assert!(sf.slots.len() <= super::super::recall::FAR_CAP);
+        assert!(sf.words.len() <= self.words_cap);
+        assert_eq!(sf.buf.len(), 0);
+    }
+
+    fn check_kept_preserved(
+        &self,
+        sf: &super::super::recall::SoftFar,
+        snapshot: &alloc::collections::BTreeMap<usize, u32>,
+    ) {
+        for (&at, &val) in snapshot {
+            if let Some((key, hash)) = self.keys.get(at) {
+                assert_eq!(
+                    sf.find(key, *hash),
+                    Val(val),
+                    "committed key {at} unexpectedly lost or mutated"
+                );
             }
-            let want = self.kept.get(&at).or_else(|| self.pending.get(&at));
-            assert_eq!(Some(&got.0), want, "lossy far hit key={at}");
         }
-        for &(at, value) in guarded {
-            let Some((key, hash)) = self.keys.get(at) else {
-                continue;
-            };
-            assert_eq!(
-                far.find(key, *hash),
-                Val(value),
-                "committed far key {at} evicted"
+    }
+
+    fn apply_store(
+        &mut self,
+        sf: &mut super::super::recall::SoftFar,
+        at: usize,
+        value: u32,
+        pending: bool,
+        forbid_evict: bool,
+    ) {
+        use super::super::recall::{FAR_CAP, FAR_PROBE};
+
+        let Some((key, hash)) = self.keys.get(at).cloned() else {
+            return;
+        };
+        let pre_kept = self.kept.clone();
+        let had_pending = !self.pending.is_empty();
+        let pre_pending_val = self.pending.get(&at).copied();
+        let prev_cap = sf.slots.len();
+        let prev_words = sf.words.len();
+        let prev_len = sf.len;
+        let will_wipe = !pending && prev_words.saturating_add(key.len()) > self.words_cap;
+        let pending_overflow = pending && prev_words.saturating_add(key.len()) > self.words_cap;
+        let will_grow = !will_wipe
+            && !pending_overflow
+            && (prev_cap == 0
+                || (prev_cap < FAR_CAP
+                    && prev_len.saturating_mul(4) >= prev_cap.saturating_mul(3)));
+
+        let evicted = store_into(sf, &key, hash, Val(value), pending);
+
+        let post_cap = sf.slots.len();
+        let grew = !will_wipe && post_cap > prev_cap;
+        if grew {
+            assert!(
+                will_grow,
+                "unexpected table growth from {prev_cap} to {post_cap}"
             );
+            self.grows = self.grows.saturating_add(1);
         }
-        assert_eq!(far.len, far.held());
-        assert!(far.slots.len() <= super::super::recall::FAR_CAP);
-        assert!(far.words.len() <= super::super::recall::FAR_WORDS_CAP);
+
+        if will_wipe {
+            assert_eq!(evicted, prev_len != 0);
+            self.wipes = self.wipes.saturating_add(1);
+            self.kept.clear();
+            self.pending.clear();
+            self.kept.insert(at, value);
+            self.mark = None;
+            self.kept_words = key.len();
+            assert_eq!(sf.words.len(), key.len());
+            assert_eq!(sf.find(&key, hash), Val(value));
+            self.check_exact(sf);
+            return;
+        }
+        if pending_overflow {
+            assert!(!evicted);
+            self.pending_overflows = self.pending_overflows.saturating_add(1);
+            assert_eq!(sf.words.len(), prev_words);
+            assert_eq!(sf.slots.len(), prev_cap);
+            self.check_kept_preserved(sf, &pre_kept);
+            self.check_exact(sf);
+            return;
+        }
+        let dropped_pending = grew && had_pending;
+        if pending {
+            let slot_evicted = self.apply_pending_post(
+                sf,
+                &pre_kept,
+                at,
+                (&key, hash, value),
+                (grew, prev_words, pre_pending_val),
+            );
+            assert_eq!(evicted, dropped_pending || slot_evicted);
+            self.check_exact(sf);
+            return;
+        }
+
+        let slot_evicted = self.apply_committed_post(
+            sf,
+            &pre_kept,
+            at,
+            (&key, hash, value),
+            (grew, forbid_evict, prev_words, pre_pending_val),
+        );
+        assert_eq!(evicted, dropped_pending || slot_evicted);
+        let window = post_cap.min(FAR_PROBE);
+        assert!(window > 0);
+        self.check_exact(sf);
+    }
+
+    fn apply_pending_post(
+        &mut self,
+        sf: &super::super::recall::SoftFar,
+        pre_kept: &alloc::collections::BTreeMap<usize, u32>,
+        at: usize,
+        (key, hash, value): (&[u32], u32, u32),
+        (grew, prev_words, pre_pending_val): (bool, usize, Option<u32>),
+    ) -> bool {
+        use super::super::recall::FAR_PROBE;
+        use super::super::table::index;
+
+        if grew {
+            self.pending.clear();
+        }
+        self.check_kept_preserved(sf, pre_kept);
+        assert!(
+            sf.words.len() >= prev_words && sf.words.len() <= prev_words.saturating_add(key.len())
+        );
+        if pre_kept.contains_key(&at) {
+            return false;
+        }
+        let post_cap = sf.slots.len();
+        let mask = post_cap.wrapping_sub(1);
+        let window = post_cap.min(FAR_PROBE);
+        let home = index(hash) & mask;
+        let got = sf.find(key, hash);
+        if got == Val::NONE {
+            assert!(!self.pending.contains_key(&at));
+            for off in 0..window {
+                let slot = sf.slots.get(home.wrapping_add(off) & mask);
+                assert!(
+                    slot.is_some_and(|e| (e[2] & !(1 << 31)) != 0 && (e[2] & (1 << 31)) == 0),
+                    "pending store skipped while probe window had free/pending slot"
+                );
+            }
+            return false;
+        }
+        assert_eq!(got, Val(value));
+        let evicted_pending: Vec<usize> = self
+            .pending
+            .keys()
+            .copied()
+            .filter(|&k| {
+                k != at
+                    && self
+                        .keys
+                        .get(k)
+                        .is_some_and(|(kk, kh)| sf.find(kk, *kh) == Val::NONE)
+            })
+            .collect();
+        assert!(evicted_pending.len() <= 1);
+        let displaced = !grew && pre_pending_val.is_some_and(|old| old != value);
+        let evicted_other = !evicted_pending.is_empty();
+        for k in evicted_pending {
+            let kh = self.keys.get(k).map_or(0, |&(_, h)| h);
+            assert!(slot_in_window(kh, home, post_cap));
+            self.pending.remove(&k);
+        }
+        if self.mark.is_none() && sf.words.len() > prev_words {
+            self.mark = Some(prev_words);
+        }
+        self.pending.insert(at, value);
+        displaced || evicted_other
+    }
+
+    fn apply_committed_post(
+        &mut self,
+        sf: &super::super::recall::SoftFar,
+        pre_kept: &alloc::collections::BTreeMap<usize, u32>,
+        at: usize,
+        (key, hash, value): (&[u32], u32, u32),
+        (grew, forbid_evict, prev_words, pre_pending_val): (bool, bool, usize, Option<u32>),
+    ) -> bool {
+        use super::super::recall::FAR_PROBE;
+        use super::super::table::index;
+
+        if grew {
+            self.pending.clear();
+        }
+        self.mark = None;
+        assert_eq!(sf.find(key, hash), Val(value));
+
+        let post_cap = sf.slots.len();
+        let mask = post_cap.wrapping_sub(1);
+        let window = post_cap.min(FAR_PROBE);
+        let home = index(hash) & mask;
+        let missing_kept: Vec<usize> = pre_kept
+            .keys()
+            .copied()
+            .filter(|&k| {
+                k != at
+                    && self
+                        .keys
+                        .get(k)
+                        .is_some_and(|(kk, kh)| sf.find(kk, *kh) == Val::NONE)
+            })
+            .collect();
+        let missing_pending: Vec<usize> = self
+            .pending
+            .keys()
+            .copied()
+            .filter(|&k| {
+                k != at
+                    && self
+                        .keys
+                        .get(k)
+                        .is_some_and(|(kk, kh)| sf.find(kk, *kh) == Val::NONE)
+            })
+            .collect();
+
+        let competitors = pre_kept
+            .keys()
+            .chain(self.pending.keys())
+            .filter(|&&k| {
+                self.keys
+                    .get(k)
+                    .is_some_and(|&(_, kh)| slot_in_window(kh, home, post_cap))
+            })
+            .count();
+        let is_existing = pre_kept.contains_key(&at) || self.pending.contains_key(&at);
+        let can_evict = !is_existing && competitors >= window;
+        let evicted_other = !missing_kept.is_empty() || !missing_pending.is_empty();
+        let pre_val = pre_kept
+            .get(&at)
+            .copied()
+            .or_else(|| (!grew).then_some(pre_pending_val).flatten());
+        let displaced = pre_val.is_some_and(|old| old != value);
+
+        if forbid_evict || !can_evict {
+            assert!(
+                missing_kept.is_empty(),
+                "committed entries dropped without permitted eviction: {missing_kept:?}"
+            );
+            assert!(
+                missing_pending.is_empty(),
+                "pending entries dropped without permitted eviction: {missing_pending:?}"
+            );
+        } else {
+            assert!(
+                missing_kept.len().saturating_add(missing_pending.len()) <= 1,
+                "more than one entry evicted: kept={missing_kept:?} pending={missing_pending:?}"
+            );
+            if let Some(&evicted) = missing_kept.first().or_else(|| missing_pending.first()) {
+                let eh = self.keys.get(evicted).map_or(0, |&(_, h)| h);
+                assert!(reaches_slot(eh, home, post_cap));
+                for off in 0..window {
+                    let slot = sf.slots.get(home.wrapping_add(off) & mask);
+                    assert!(
+                        slot.is_some_and(|e| (e[2] & !(1 << 31)) != 0),
+                        "evicted key despite empty slot in probe window"
+                    );
+                }
+                self.kept.remove(&evicted);
+                self.pending.remove(&evicted);
+            }
+        }
+        if self.pending.remove(&at).is_some() {
+            self.promotions = self.promotions.saturating_add(1);
+        }
+        self.kept.insert(at, value);
+        if sf.words.len() > prev_words || is_existing {
+            self.kept_words = self.kept_words.max(sf.words.len());
+        }
+        evicted_other || displaced
+    }
+
+    fn apply_rollback(&mut self, recall: &mut super::super::recall::Recall, deep: bool) {
+        let pre_kept = self.kept.clone();
+        let pre_words = target_far(recall, deep).words.len();
+        let pre_evictions = recall.evictions;
+        let had_noted = !target_far(recall, deep).noted.is_empty();
+        recall.forget_noted();
+        assert_eq!(
+            recall.evictions,
+            pre_evictions.wrapping_add(u64::from(had_noted))
+        );
+        self.pending.clear();
+        let sf = target_far(recall, deep);
+        assert_eq!(sf.held_pending(), 0);
+        assert_eq!(sf.noted.len(), 0);
+        self.check_kept_preserved(sf, &pre_kept);
+        if let Some(mark) = self.mark.take()
+            && self.kept_words <= mark
+            && mark <= pre_words
+        {
+            assert_eq!(sf.words.len(), mark);
+        } else {
+            assert_eq!(sf.words.len(), pre_words);
+        }
+        self.check_exact(sf);
+    }
+
+    fn apply_clear(&mut self, recall: &mut super::super::recall::Recall, deep: bool) {
+        let pre_evictions = recall.evictions;
+        recall.clear();
+        assert_eq!(recall.evictions, pre_evictions.wrapping_add(1));
+        self.kept.clear();
+        self.pending.clear();
+        self.mark = None;
+        self.kept_words = 0;
+        assert_eq!(recall.held(), 0);
+        let sf = target_far(recall, deep);
+        assert!(sf.words.capacity() <= sf.words_kept());
+        assert!(sf.buf.capacity() <= sf.buf_kept());
+        if deep {
+            assert_eq!(sf.slots.capacity(), 0);
+            assert_eq!(sf.words.capacity(), 0);
+            assert_eq!(sf.buf.capacity(), 0);
+        }
+        self.check_exact(sf);
     }
 }
 
-#[test]
-fn soft_far_matches_an_exact_model_across_pending_rollback_growth_and_clear() {
-    use super::super::recall::{FAR_BUF_KEPT, FAR_WORDS_KEPT, Recall};
+fn verify_lossless_growth_and_rehash_retry(deep: bool) {
+    use super::super::recall::{FAR_CAP, Recall};
 
-    let lens = [2_usize, 3, 34, 483, 484, 1_026, 4_096, 16_386];
+    let mut recall = Recall::new();
+    let words_cap = target_far(&recall, deep).words_cap();
+    let unique_keys: Vec<(Vec<u32>, u32)> =
+        (1_u32..=2_400).map(|id| (far_key(id, 4, 0), id)).collect();
+    let mut model = FarModel::new(unique_keys, words_cap);
+    for idx in 0_usize..2_400 {
+        let val = u32::try_from(idx.saturating_add(1)).unwrap_or(1);
+        if idx % 17 == 3 {
+            model.apply_store(target_far_mut(&mut recall, deep), idx, val, true, true);
+            if idx % 34 == 3 {
+                model.apply_store(
+                    target_far_mut(&mut recall, deep),
+                    idx,
+                    val.saturating_add(100_000),
+                    false,
+                    true,
+                );
+            }
+        } else {
+            model.apply_store(target_far_mut(&mut recall, deep), idx, val, false, true);
+        }
+        if idx % 97 == 96 {
+            model.apply_rollback(&mut recall, deep);
+        }
+    }
+    model.apply_rollback(&mut recall, deep);
+    assert_eq!(target_far(&recall, deep).slots.len(), FAR_CAP);
+    assert!(model.grows >= 4);
+    assert!(model.promotions > 0);
+    model.apply_clear(&mut recall, deep);
+
+    let mut retry_recall = Recall::new();
+    let mut retry_keys = Vec::new();
+    for id in 0_u32..8 {
+        let hash = if id < 4 { 255_u32 } else { 767_u32 };
+        retry_keys.push((far_key(id.saturating_add(1), 5, 0), hash));
+    }
+    retry_keys.push((far_key(9, 5, 0), 256_u32));
+    for id in 0_u32..184 {
+        let hash = 30_u32.wrapping_add(id);
+        retry_keys.push((far_key(id.saturating_add(10), 5, 0), hash));
+    }
+    let retry_total = retry_keys.len();
+    let mut retry_model = FarModel::new(retry_keys, words_cap);
+    for idx in 0_usize..retry_total {
+        let val = u32::try_from(idx.saturating_add(500)).unwrap_or(500);
+        retry_model.apply_store(
+            target_far_mut(&mut retry_recall, deep),
+            idx,
+            val,
+            false,
+            true,
+        );
+    }
+    assert_eq!(target_far(&retry_recall, deep).slots.len(), 1_024);
+    retry_model.apply_clear(&mut retry_recall, deep);
+}
+
+fn verify_interleaved_collision_and_overflow_model(deep: bool) {
+    use super::super::recall::Recall;
+
+    let mut recall = Recall::new();
+    let words_cap = target_far(&recall, deep).words_cap();
+    let lens: &[usize] = if deep {
+        &[2, 3, 34, 484, 1_026, 4_096, 16_386, 16_386]
+    } else {
+        &[3, 34, 256, 483, 512, 512, 512, 512]
+    };
+    let count = if deep { 640_u32 } else { 1_200_u32 };
     let mut keys = Vec::new();
-    for id in 1_u32..=600 {
-        let pick = usize::try_from(id).unwrap_or(0).wrapping_mul(7) % lens.len();
+    for id in 1_u32..=count {
+        let pick = usize::try_from(id).unwrap_or(0).wrapping_mul(7) & 7;
         let len = lens.get(pick).copied().unwrap_or(2);
-        let len = if id % 5 == 0 { 3 } else { len };
+        let len = if id % 7 == 0 { 3 } else { len };
         let hash = if id % 3 == 0 {
             0x51
         } else {
@@ -2043,74 +2749,170 @@ fn soft_far_matches_an_exact_model_across_pending_rollback_growth_and_clear() {
             keys.push((far_key(id, len, 1), hash));
         }
     }
-    let mut model = FarModel {
-        keys,
-        kept: alloc::collections::BTreeMap::new(),
-        pending: alloc::collections::BTreeMap::new(),
+    let max_len = if deep { 16_386_usize } else { 512_usize };
+    let max_at = keys
+        .iter()
+        .position(|(k, _)| k.len() == max_len)
+        .unwrap_or(0);
+    let total = keys.len();
+    let mut model = FarModel::new(keys, words_cap);
+    let mut state = if deep {
+        0x9e37_79b9_7f4a_7c15_u64
+    } else {
+        0x517c_c1b7_2722_0a95_u64
     };
-    let mut recall = Recall::new();
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     let mut next = move || {
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
         u32::try_from(state >> 32).unwrap_or(0)
     };
-    let total = model.keys.len();
-    for round in 0_u32..6 {
-        for step in 0_u32..900 {
-            let at = usize::try_from(next()).unwrap_or(0) % total;
-            let Some((key, hash)) = model.keys.get(at).cloned() else {
-                continue;
+    let steps = if deep { 1_200_u32 } else { 2_400_u32 };
+    for round in 0_u32..4 {
+        for step in 0_u32..steps {
+            let rem = words_cap.saturating_sub(target_far(&recall, deep).words.len());
+            if rem < max_len {
+                let ov_val = 700_000_u32.wrapping_add(step).wrapping_add(round);
+                model.apply_store(
+                    target_far_mut(&mut recall, deep),
+                    max_at,
+                    ov_val,
+                    true,
+                    true,
+                );
+            }
+            let roll = next();
+            let at = if roll.trailing_zeros() >= 3 && !model.pending.is_empty() {
+                let pick = usize::try_from(roll >> 3)
+                    .unwrap_or(0)
+                    .checked_rem(model.pending.len())
+                    .unwrap_or(0);
+                model.pending.keys().nth(pick).copied().unwrap_or(0)
+            } else {
+                usize::try_from(next())
+                    .unwrap_or(0)
+                    .checked_rem(total)
+                    .unwrap_or(0)
             };
+            let pending = (roll & 3) == 1;
             let value = round
                 .wrapping_mul(10_000)
                 .wrapping_add(step)
                 .wrapping_add(1);
-            far_store(&mut recall, &key, hash, Val(value), false);
-            let found = recall.soft_far.find(&key, hash);
-            model.kept.retain(|&k, _| {
-                model
-                    .keys
-                    .get(k)
-                    .is_some_and(|(kk, kh)| recall.soft_far.find(kk, *kh) != Val::NONE)
-            });
-            if found != Val::NONE {
-                assert_eq!(found, Val(value));
-                model.kept.insert(at, value);
-            }
-            if step % 150 == 149 {
-                let guarded: Vec<(usize, u32)> = model.kept.iter().map(|(&k, &v)| (k, v)).collect();
-                model.check(&recall, &guarded);
-                for inner in 0_u32..120 {
-                    let at = usize::try_from(next()).unwrap_or(0) % total;
-                    let Some((key, hash)) = model.keys.get(at).cloned() else {
-                        continue;
-                    };
-                    let value = 900_000_u32.wrapping_add(inner).wrapping_add(round);
-                    far_store(&mut recall, &key, hash, Val(value), true);
-                    if !model.kept.contains_key(&at) {
-                        model.pending.insert(at, value);
-                    }
-                    model.check(&recall, &guarded);
-                }
-                recall.forget_noted();
-                model.pending.clear();
-                assert_eq!(recall.soft_far.held_pending(), 0);
-                assert_eq!(recall.soft_far.noted.len(), 0);
-                model.check(&recall, &guarded);
+            model.apply_store(target_far_mut(&mut recall, deep), at, value, pending, false);
+            if step % 90 == 89 {
+                model.apply_rollback(&mut recall, deep);
             }
         }
-        model.check(&recall, &[]);
+        model.apply_rollback(&mut recall, deep);
         if round % 2 == 1 {
-            recall.clear();
-            model.kept.clear();
-            assert_eq!(recall.held(), 0);
-            for (key, hash) in &model.keys {
-                assert_eq!(recall.soft_far.find(key, *hash), Val::NONE);
-            }
-            assert!(recall.soft_far.words.capacity() <= FAR_WORDS_KEPT);
-            assert!(recall.soft_far.buf.capacity() <= FAR_BUF_KEPT);
+            model.apply_clear(&mut recall, deep);
         }
     }
+    assert!(model.grows > 0, "deep={deep}");
+    assert!(model.promotions > 0, "deep={deep}");
+    assert!(model.wipes > 0, "deep={deep}");
+    assert!(model.pending_overflows > 0, "deep={deep}");
+}
+
+fn verify_cross_table_isolation() {
+    use super::super::recall::Recall;
+
+    let mut recall = Recall::new();
+    for id in 1_u32..=64 {
+        let key = far_key(id, 483, 0);
+        store_into(
+            &mut recall.soft_far,
+            &key,
+            id.wrapping_mul(0x9e37),
+            Val(id.saturating_add(100)),
+            false,
+        );
+    }
+    let far_snap = (
+        recall.soft_far.slots.clone(),
+        recall.soft_far.words.clone(),
+        recall.soft_far.len,
+        recall.soft_far.buf.clone(),
+        recall.soft_far.noted.clone(),
+    );
+    for id in 1_u32..=120 {
+        let key = far_key(id, 16_386, 0);
+        let hash = if id % 2 == 0 { 0x51 } else { id };
+        store_into(
+            &mut recall.soft_deep,
+            &key,
+            hash,
+            Val(id.saturating_add(1_000)),
+            id % 5 == 0,
+        );
+    }
+    recall.forget_noted();
+    assert_eq!(
+        (
+            recall.soft_far.slots.as_slice(),
+            recall.soft_far.words.as_slice(),
+            recall.soft_far.len,
+            recall.soft_far.buf.as_slice(),
+            recall.soft_far.noted.as_slice(),
+        ),
+        (
+            far_snap.0.as_slice(),
+            far_snap.1.as_slice(),
+            far_snap.2,
+            far_snap.3.as_slice(),
+            far_snap.4.as_slice(),
+        )
+    );
+
+    let deep_snap = (
+        recall.soft_deep.slots.clone(),
+        recall.soft_deep.words.clone(),
+        recall.soft_deep.len,
+        recall.soft_deep.buf.clone(),
+        recall.soft_deep.noted.clone(),
+    );
+    assert!(deep_snap.2 > 0);
+    for id in 100_u32..=750 {
+        let key = far_key(id, 512, 0);
+        let hash = if id % 2 == 0 { 0x51 } else { id };
+        store_into(
+            &mut recall.soft_far,
+            &key,
+            hash,
+            Val(id.saturating_add(5_000)),
+            id % 5 == 0,
+        );
+    }
+    recall.forget_noted();
+    assert_eq!(
+        (
+            recall.soft_deep.slots.as_slice(),
+            recall.soft_deep.words.as_slice(),
+            recall.soft_deep.len,
+            recall.soft_deep.buf.as_slice(),
+            recall.soft_deep.noted.as_slice(),
+        ),
+        (
+            deep_snap.0.as_slice(),
+            deep_snap.1.as_slice(),
+            deep_snap.2,
+            deep_snap.3.as_slice(),
+            deep_snap.4.as_slice(),
+        )
+    );
+    recall.clear();
+    assert_eq!(recall.held(), 0);
+    assert_eq!(recall.soft_deep.slots.capacity(), 0);
+    assert_eq!(recall.soft_deep.words.capacity(), 0);
+    assert_eq!(recall.soft_deep.buf.capacity(), 0);
+}
+
+#[test]
+fn soft_far_matches_an_exact_model_across_pending_rollback_growth_and_clear() {
+    for deep in [false, true] {
+        verify_lossless_growth_and_rehash_retry(deep);
+        verify_interleaved_collision_and_overflow_model(deep);
+    }
+    verify_cross_table_isolation();
 }

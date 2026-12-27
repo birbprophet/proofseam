@@ -663,11 +663,11 @@ impl<const N: usize> Table<N> {
 
 const FAR_START: usize = 1 << 8;
 pub(super) const FAR_CAP: usize = 1 << 12;
-pub(super) const FAR_WORDS_CAP: usize = 1 << 20;
-pub(super) const FAR_BUF_CAP: usize = 1 << 20;
-pub(super) const FAR_WORDS_KEPT: usize = 1 << 18;
-pub(super) const FAR_BUF_KEPT: usize = 1 << 16;
-const FAR_PROBE: usize = 8;
+pub(super) const FAR_WORDS_CAP: usize = 1 << 18;
+pub(super) const FAR_BUF_CAP: usize = 1 << 16;
+pub(super) const DEEP_WORDS_CAP: usize = 1 << 20;
+pub(super) const DEEP_BUF_CAP: usize = 1 << 20;
+pub(super) const FAR_PROBE: usize = 8;
 const FAR_PENDING: u32 = 1 << 31;
 
 #[inline]
@@ -689,10 +689,14 @@ pub(super) struct SoftFar {
     pub(super) len: usize,
     mark: Option<usize>,
     kept: usize,
+    words_cap: usize,
+    buf_cap: usize,
+    words_kept: usize,
+    buf_kept: usize,
 }
 
 impl SoftFar {
-    const fn new() -> Self {
+    const fn new(words_cap: usize, buf_cap: usize, words_kept: usize, buf_kept: usize) -> Self {
         Self {
             slots: Vec::new(),
             words: Vec::new(),
@@ -701,7 +705,31 @@ impl SoftFar {
             len: 0,
             mark: None,
             kept: 0,
+            words_cap,
+            buf_cap,
+            words_kept,
+            buf_kept,
         }
+    }
+
+    #[inline]
+    pub(super) const fn buf_cap(&self) -> usize {
+        self.buf_cap
+    }
+
+    #[cfg(test)]
+    pub(super) const fn words_cap(&self) -> usize {
+        self.words_cap
+    }
+
+    #[cfg(test)]
+    pub(super) const fn words_kept(&self) -> usize {
+        self.words_kept
+    }
+
+    #[cfg(test)]
+    pub(super) const fn buf_kept(&self) -> usize {
+        self.buf_kept
     }
 
     #[must_use]
@@ -734,36 +762,44 @@ impl SoftFar {
         (self.words.get(start..end) == Some(key)).then_some(Val(entry[3]))
     }
 
-    pub(super) fn store(&mut self, span: (usize, usize), hash: u32, value: Val, pending: bool) {
+    pub(super) fn store(
+        &mut self,
+        span: (usize, usize),
+        hash: u32,
+        value: Val,
+        pending: bool,
+    ) -> bool {
         if value == Val::NONE {
-            return;
+            return false;
         }
         let Some(key_len) = self
             .buf
             .get(span.0..span.1)
             .and_then(|key| u32::try_from(key.len()).ok())
-            .filter(|&len| len != 0 && len & FAR_PENDING == 0)
+            .filter(|&len| len != 0 && len & FAR_PENDING == 0 && index(len) <= self.words_cap)
         else {
-            return;
+            return false;
         };
         if !pending {
             self.mark = None;
         }
-        if self.words.len().saturating_add(index(key_len)) > FAR_WORDS_CAP {
+        let mut evicted = false;
+        if self.words.len().saturating_add(index(key_len)) > self.words_cap {
             if pending {
-                return;
+                return false;
             }
+            evicted |= self.len != 0;
             self.wipe();
         }
         if self.slots.is_empty()
             || (self.slots.len() < FAR_CAP
                 && self.len.saturating_mul(4) >= self.slots.len().saturating_mul(3))
         {
-            self.grow();
+            evicted |= self.grow();
         }
         let cap = self.slots.len();
         if cap == 0 {
-            return;
+            return evicted;
         }
         let mask = cap.wrapping_sub(1);
         let home = index(hash) & mask;
@@ -785,31 +821,34 @@ impl SoftFar {
                 .matches(entry, self.buf.get(span.0..span.1).unwrap_or(&[]), hash)
                 .is_some()
             {
-                self.update(at, value, pending);
-                return;
+                let displaced = self.update(at, value, pending);
+                return evicted || displaced;
             }
         }
         let target = match (free, spare, pending) {
             (Some(at), _, _) | (None, Some(at), true) => at,
-            (None, _, true) => return,
+            (None, _, true) => return evicted,
             (None, _, false) => home,
         };
-        self.insert(target, span, (hash, key_len), value, pending);
+        let displaced = self.insert(target, span, (hash, key_len), value, pending);
+        evicted || displaced
     }
 
-    fn update(&mut self, at: usize, value: Val, pending: bool) {
+    fn update(&mut self, at: usize, value: Val, pending: bool) -> bool {
         let Some(entry) = self.slots.get_mut(at) else {
-            return;
+            return false;
         };
         if pending && !far_pending(entry) {
-            return;
+            return false;
         }
+        let displaced = entry[3] != 0 && value.0 != 0 && entry[3] != value.0;
         entry[3] = value.0;
         if !pending {
             entry[2] &= !FAR_PENDING;
             let end = index(entry[1]).saturating_add(index(far_len(entry)));
             self.kept = self.kept.max(end);
         }
+        displaced
     }
 
     fn insert(
@@ -819,22 +858,22 @@ impl SoftFar {
         (hash, key_len): (u32, u32),
         value: Val,
         pending: bool,
-    ) {
+    ) -> bool {
         let Ok(off) = u32::try_from(self.words.len()) else {
-            return;
+            return false;
         };
         let Some(key) = self.buf.get(span.0..span.1) else {
-            return;
+            return false;
         };
         let Some(entry) = self.slots.get_mut(at) else {
-            return;
+            return false;
         };
         let fresh = far_len(entry) == 0;
         if pending && !fresh && !far_pending(entry) {
-            return;
+            return false;
         }
         let Ok(slot) = u32::try_from(at) else {
-            return;
+            return false;
         };
         if pending && self.mark.is_none() {
             self.mark = Some(self.words.len());
@@ -850,6 +889,7 @@ impl SoftFar {
         } else {
             self.kept = self.kept.max(self.words.len());
         }
+        !fresh
     }
 
     fn wipe(&mut self) {
@@ -862,7 +902,7 @@ impl SoftFar {
     }
 
     #[cold]
-    fn grow(&mut self) {
+    fn grow(&mut self) -> bool {
         let mut next = if self.slots.is_empty() {
             FAR_START
         } else {
@@ -870,13 +910,15 @@ impl SoftFar {
         };
         while next <= FAR_CAP {
             if let Some((slots, live)) = self.rehash(next) {
+                let dropped = live < self.len;
                 self.slots = slots;
                 self.len = live;
                 self.noted.clear();
-                return;
+                return dropped;
             }
             next = next.saturating_mul(2);
         }
+        false
     }
 
     fn rehash(&self, next: usize) -> Option<(Vec<[u32; 4]>, usize)> {
@@ -930,15 +972,23 @@ impl SoftFar {
         self.buf.clear();
         self.mark = None;
         self.kept = 0;
+        if self.words_kept == 0 {
+            self.slots = Vec::new();
+            self.words = Vec::new();
+            self.noted = Vec::new();
+            self.buf = Vec::new();
+            self.len = 0;
+            return;
+        }
         if self.len != 0 || !self.words.is_empty() {
             self.slots.fill([0; 4]);
             self.words.clear();
             self.len = 0;
         }
-        if self.words.capacity() > FAR_WORDS_KEPT {
+        if self.words.capacity() > self.words_kept {
             self.words = Vec::new();
         }
-        if self.buf.capacity() > FAR_BUF_KEPT {
+        if self.buf.capacity() > self.buf_kept {
             self.buf = Vec::new();
         }
     }
@@ -962,6 +1012,7 @@ pub struct Recall {
     soft_near: Table<NEAR>,
     soft_wide: Table<WIDE>,
     pub(super) soft_far: SoftFar,
+    pub(super) soft_deep: SoftFar,
     cells: Memo,
     noted: Vec<u64>,
 }
@@ -983,7 +1034,8 @@ impl Recall {
             soft_tiny: TinyTable::new(),
             soft_near: Table::new(),
             soft_wide: Table::new(),
-            soft_far: SoftFar::new(),
+            soft_far: SoftFar::new(FAR_WORDS_CAP, FAR_BUF_CAP, FAR_WORDS_CAP, FAR_BUF_CAP),
+            soft_deep: SoftFar::new(DEEP_WORDS_CAP, DEEP_BUF_CAP, 0, 0),
             cells: Memo::new(MOST, true),
             noted: Vec::new(),
         }
@@ -1086,7 +1138,8 @@ impl Recall {
             .saturating_add(self.soft_near.held())
             .saturating_add(self.wide.held())
             .saturating_add(self.soft_wide.held())
-            .saturating_add(self.soft_far.held());
+            .saturating_add(self.soft_far.held())
+            .saturating_add(self.soft_deep.held());
         tables.saturating_add(self.cells.held())
     }
 
@@ -1098,6 +1151,7 @@ impl Recall {
             || !self.soft_near.noted.is_empty()
             || !self.soft_wide.noted.is_empty()
             || !self.soft_far.noted.is_empty()
+            || !self.soft_deep.noted.is_empty()
             || !self.noted.is_empty()
         {
             self.evictions = self.evictions.wrapping_add(1);
@@ -1109,6 +1163,7 @@ impl Recall {
         self.soft_near.forget_noted();
         self.soft_wide.forget_noted();
         self.soft_far.forget_noted();
+        self.soft_deep.forget_noted();
         for at in self.noted.drain(..) {
             self.cells.set(at, 0);
         }
@@ -1123,6 +1178,7 @@ impl Recall {
         self.soft_near.clear();
         self.soft_wide.clear();
         self.soft_far.clear();
+        self.soft_deep.clear();
         self.cells.clear();
         self.noted.clear();
     }
