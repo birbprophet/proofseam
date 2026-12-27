@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::limits::{DEFAULT_MAX_NODES, Limits, MAX_LEVEL_HEIGHT, payload_limit};
-use crate::table::{Entry, HashMixer, InternTable, hash_words, pair_key};
+use crate::table::{Entry, InternTable, hash_words, pair_key};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct NameId(pub u32);
@@ -12,11 +12,19 @@ pub struct NameId(pub u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct LevelId(pub u32);
 
+const NAME_EMPTY: u64 = u64::MAX;
+const NAME_TAG_BITS: u64 = 0xffff_ffff_0000_0000;
+const NAME_INIT_SLOTS: usize = 64;
+const NAME_SMALL_SLOTS: usize = 1024;
+const NAME_SPREAD: u64 = 0x9e37_79b1_85eb_ca87;
+const NAME_SETTLE: u64 = 0x94d0_49bb_1331_11eb;
+const NAME_SEED: u64 = 0x4e41_4d45_5f53_4545;
+
 #[derive(Clone, Debug)]
 pub struct NameTable {
     data: String,
     offsets: Vec<usize>,
-    by_name: InternTable,
+    slots: Vec<u64>,
     max_bytes: usize,
 }
 
@@ -37,7 +45,7 @@ impl NameTable {
         let mut table = Self {
             data: String::new(),
             offsets: vec![0],
-            by_name: InternTable::new(),
+            slots: Vec::new(),
             max_bytes,
         };
         let _ = table.intern("");
@@ -64,53 +72,185 @@ impl NameTable {
 
     #[must_use]
     pub fn lookup(&self, name: &str) -> Option<NameId> {
-        self.by_name
-            .find(hash_name(name), |id| self.get(NameId(id)) == Some(name))
-            .map(NameId)
+        let mask = self.slots.len().checked_sub(1)?;
+        let tag = hash_name(name) & NAME_TAG_BITS;
+        let bytes = name.as_bytes();
+        let data = self.data.as_bytes();
+        let mut index = name_home(tag, mask);
+        for _ in 0..self.slots.len() {
+            let found = *self.slots.get(index)?;
+            if found == NAME_EMPTY {
+                return None;
+            }
+            if found & NAME_TAG_BITS == tag {
+                let id = name_id_of(found);
+                if self.matches_bytes(id, data, bytes) {
+                    return Some(NameId(id));
+                }
+            }
+            index = index.wrapping_add(1) & mask;
+        }
+        None
     }
 
     pub fn intern(&mut self, name: &str) -> Option<NameId> {
-        let hash = hash_name(name);
+        let tag = hash_name(name) & NAME_TAG_BITS;
+        let name_bytes = name.as_bytes();
         let len = self.len();
-        let data = &self.data;
-        let offsets = &self.offsets;
-        let entry = self.by_name.entry_by(len, hash, |id| {
-            let Some(idx) = usize::try_from(id).ok() else {
-                return false;
-            };
-            let Some(&start) = offsets.get(idx) else {
-                return false;
-            };
-            let Some(&end) = idx.checked_add(1).and_then(|next| offsets.get(next)) else {
-                return false;
-            };
-            data.get(start..end) == Some(name)
-        })?;
-        match entry {
-            Entry::Occupied(id) => Some(NameId(id)),
-            Entry::Vacant(slot) => {
-                let bytes = self.data.len().checked_add(name.len())?;
-                if bytes > self.max_bytes {
-                    return None;
+        let vacant = if let Some(mask) = self.slots.len().checked_sub(1) {
+            let mut index = name_home(tag, mask);
+            let data = self.data.as_bytes();
+            let mut found_vacant = None;
+            for _ in 0..self.slots.len() {
+                let found = *self.slots.get(index)?;
+                if found == NAME_EMPTY {
+                    found_vacant = Some(index);
+                    break;
                 }
-                let id = u32::try_from(len).ok()?;
-                self.by_name.occupy(slot, id)?;
-                self.data.push_str(name);
-                self.offsets.push(self.data.len());
-                Some(NameId(id))
+                if found & NAME_TAG_BITS == tag {
+                    let id = name_id_of(found);
+                    if self.matches_bytes(id, data, name_bytes) {
+                        return Some(NameId(id));
+                    }
+                }
+                index = index.wrapping_add(1) & mask;
             }
+            Some(found_vacant?)
+        } else {
+            None
+        };
+        let bytes = self.data.len().checked_add(name_bytes.len())?;
+        if bytes > self.max_bytes {
+            return None;
         }
+        let id = u32::try_from(len).ok()?;
+        if id == u32::MAX {
+            return None;
+        }
+        let slot = if let Some(existing) = vacant
+            && len.saturating_mul(3) < self.slots.len().saturating_mul(2)
+        {
+            existing
+        } else {
+            self.grow_slots()?;
+            self.find_vacant_slot(tag)?
+        };
+        *self.slots.get_mut(slot)? = tag | u64::from(id);
+        self.data.push_str(name);
+        self.offsets.push(self.data.len());
+        Some(NameId(id))
     }
 
     pub fn intern_name(&mut self, name: &str) -> Option<NameId> {
         self.intern(name)
     }
+
+    fn matches_bytes(&self, id: u32, data: &[u8], name: &[u8]) -> bool {
+        let Some(idx) = usize::try_from(id).ok() else {
+            return false;
+        };
+        let Some(&start) = self.offsets.get(idx) else {
+            return false;
+        };
+        let Some(&end) = idx.checked_add(1).and_then(|next| self.offsets.get(next)) else {
+            return false;
+        };
+        data.get(start..end) == Some(name)
+    }
+
+    fn find_vacant_slot(&self, tag: u64) -> Option<usize> {
+        let mask = self.slots.len().checked_sub(1)?;
+        let mut index = name_home(tag, mask);
+        for _ in 0..self.slots.len() {
+            let found = *self.slots.get(index)?;
+            if found == NAME_EMPTY {
+                return Some(index);
+            }
+            index = index.wrapping_add(1) & mask;
+        }
+        None
+    }
+
+    fn grow_slots(&mut self) -> Option<()> {
+        let factor = if self.slots.len() < NAME_SMALL_SLOTS {
+            4
+        } else {
+            2
+        };
+        let size = self.slots.len().checked_mul(factor)?.max(NAME_INIT_SLOTS);
+        let old = core::mem::replace(&mut self.slots, vec![NAME_EMPTY; size]);
+        let mask = size.checked_sub(1)?;
+        for entry in old {
+            if entry != NAME_EMPTY {
+                let mut index = name_home(entry & NAME_TAG_BITS, mask);
+                loop {
+                    let slot = self.slots.get_mut(index)?;
+                    if *slot == NAME_EMPTY {
+                        *slot = entry;
+                        break;
+                    }
+                    index = index.wrapping_add(1) & mask;
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+fn name_home(tag: u64, mask: usize) -> usize {
+    usize::try_from(tag.wrapping_shr(32)).unwrap_or(usize::MAX) & mask
+}
+
+fn name_id_of(entry: u64) -> u32 {
+    u32::try_from(entry & !NAME_TAG_BITS).unwrap_or(u32::MAX)
+}
+
+fn fold_mix(lhs: u64, rhs: u64) -> u64 {
+    let product = u128::from(lhs).wrapping_mul(u128::from(rhs));
+    let low = u64::try_from(product & u128::from(u64::MAX)).unwrap_or(0);
+    let high = u64::try_from(product.wrapping_shr(64)).unwrap_or(0);
+    low ^ high
 }
 
 fn hash_name(name: &str) -> u64 {
-    let mut mixer = HashMixer::new(0x4e41_4d45);
-    mixer.mix_bytes(name.as_bytes());
-    mixer.finish()
+    let bytes = name.as_bytes();
+    let len_u64 = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let mut seed = NAME_SEED ^ len_u64.wrapping_mul(NAME_SPREAD);
+    if let (Some(first), Some(last)) = (bytes.first_chunk::<8>(), bytes.last_chunk::<8>()) {
+        let mut body = bytes;
+        while let Some((w0, rest1)) = body.split_first_chunk::<8>()
+            && let Some((w1, rest2)) = rest1.split_first_chunk::<8>()
+        {
+            seed = fold_mix(
+                u64::from_le_bytes(*w0) ^ seed,
+                u64::from_le_bytes(*w1) ^ NAME_SETTLE,
+            ) ^ NAME_SPREAD;
+            body = rest2;
+        }
+        if let Some(mid) = body.first_chunk::<8>() {
+            return fold_mix(
+                u64::from_le_bytes(*mid) ^ seed,
+                u64::from_le_bytes(*last) ^ NAME_SETTLE,
+            );
+        }
+        return fold_mix(
+            u64::from_le_bytes(*first) ^ seed,
+            u64::from_le_bytes(*last) ^ NAME_SETTLE,
+        );
+    }
+    if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        return fold_mix(
+            u64::from(u32::from_le_bytes(*first)) ^ seed,
+            u64::from(u32::from_le_bytes(*last)) ^ NAME_SETTLE,
+        );
+    }
+    let small = match bytes {
+        [a] => u64::from(*a),
+        [a, b] => u64::from(u16::from_le_bytes([*a, *b])),
+        [a, b, c] => u64::from(u16::from_le_bytes([*a, *b])) | u64::from(*c).wrapping_shl(16),
+        _ => 0_u64,
+    };
+    fold_mix(small ^ seed, len_u64 ^ NAME_SETTLE)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -128,7 +268,10 @@ struct LevelMeta {
     nonzero: bool,
     zero: bool,
     has_param: bool,
+    imax_flag: u8,
 }
+
+type MaxOnlyRhs = (u32, usize, Option<BTreeMap<NameId, u32>>);
 
 #[derive(Clone, Copy)]
 enum LeqBound {
@@ -202,6 +345,10 @@ impl LeqMemo {
 }
 
 const UNKNOWN: LevelId = LevelId(u32::MAX);
+const FAST_IMAX_HEIGHT: u32 = 2;
+const FAST_POSITIVE_CAP: usize = 4;
+const FAST_MAX_PARAMS: usize = 64;
+const FAST_MAX_STACK: usize = 64;
 
 #[derive(Clone, Debug)]
 pub struct LevelArena {
@@ -593,10 +740,500 @@ impl LevelArena {
                 _ => break,
             }
         }
+        if let (Some(lhs_meta), Some(rhs_meta)) = (self.get_meta(lhs), self.get_meta(rhs)) {
+            if lhs_meta.imax_flag == 0 && rhs_meta.imax_flag == 0 {
+                return self.leq_max_only(lhs, offset, rhs);
+            }
+            if lhs_meta.height <= FAST_IMAX_HEIGHT && rhs_meta.height <= FAST_IMAX_HEIGHT {
+                let mut positive = [NameId(0); FAST_POSITIVE_CAP];
+                let mut pos_len = 0_usize;
+                return self.leq_offset_fast(lhs, offset, rhs, &mut positive, &mut pos_len);
+            }
+        }
         let Some(mut memo) = self.build_leq_memo(lhs, rhs, offset) else {
             return false;
         };
         self.leq_offset(lhs, offset, 0, &mut memo)
+    }
+
+    fn leq_max_only(&mut self, lhs: LevelId, initial_offset: u32, rhs: LevelId) -> bool {
+        let mut param_sups = [(NameId(0), 0_u32); FAST_MAX_PARAMS];
+        let mut stack = [(LevelId(0), 0_u32); FAST_MAX_STACK];
+        let Some((const_sup, sup_len, spilled_sups)) =
+            self.collect_max_only_rhs(rhs, &mut param_sups, &mut stack)
+        else {
+            return false;
+        };
+        if let Some(map_sups) = spilled_sups {
+            self.check_max_only_lhs_map(lhs, initial_offset, const_sup, &map_sups)
+        } else {
+            let Some(sups) = param_sups.get(..sup_len) else {
+                return false;
+            };
+            self.check_max_only_lhs(lhs, initial_offset, const_sup, sups, &mut stack)
+        }
+    }
+
+    fn collect_max_only_rhs(
+        &mut self,
+        rhs: LevelId,
+        param_sups: &mut [(NameId, u32); FAST_MAX_PARAMS],
+        stack: &mut [(LevelId, u32); FAST_MAX_STACK],
+    ) -> Option<MaxOnlyRhs> {
+        let mut const_sup = 0_u32;
+        let mut sup_len = 0_usize;
+        let mut plen = 1_usize;
+        *stack.get_mut(0)? = (rhs, 0_u32);
+        while let Some((cur, off)) = pop_max_pending(stack, &mut plen) {
+            if !self.burn() {
+                return None;
+            }
+            match self.get(cur) {
+                Some(Level::Zero) => {
+                    if off > const_sup {
+                        const_sup = off;
+                    }
+                }
+                Some(Level::Param(param)) => {
+                    if off > const_sup {
+                        const_sup = off;
+                    }
+                    if !upsert_param_sup(param_sups, &mut sup_len, param, off) {
+                        let mut spilled_pending = BTreeMap::new();
+                        for &(id, p_off) in stack.get(..plen)? {
+                            let slot = spilled_pending.entry(id).or_insert(p_off);
+                            if p_off > *slot {
+                                *slot = p_off;
+                            }
+                        }
+                        let mut spilled_sups = BTreeMap::new();
+                        for &(known, p_off) in param_sups.get(..sup_len)? {
+                            spilled_sups.insert(known, p_off);
+                        }
+                        let slot = spilled_sups.entry(param).or_insert(off);
+                        if off > *slot {
+                            *slot = off;
+                        }
+                        let total_const = self.finish_max_only_rhs_map(
+                            const_sup,
+                            &mut spilled_pending,
+                            &mut spilled_sups,
+                        )?;
+                        return Some((total_const, 0, Some(spilled_sups)));
+                    }
+                }
+                Some(Level::Succ(inner)) => {
+                    if let Some(next) = off.checked_add(1)
+                        && !push_max_pending(stack, &mut plen, inner, next)
+                    {
+                        return self.spill_max_only_rhs(
+                            const_sup,
+                            param_sups.get(..sup_len)?,
+                            stack.get(..plen)?,
+                            Some((inner, next)),
+                            None,
+                        );
+                    }
+                }
+                Some(Level::Max(left, right)) => {
+                    let pushed_left = push_max_pending(stack, &mut plen, left, off);
+                    let pushed_right =
+                        pushed_left && push_max_pending(stack, &mut plen, right, off);
+                    if !pushed_right {
+                        return self.spill_max_only_rhs(
+                            const_sup,
+                            param_sups.get(..sup_len)?,
+                            stack.get(..plen)?,
+                            if pushed_left {
+                                Some((right, off))
+                            } else {
+                                Some((left, off))
+                            },
+                            if pushed_left {
+                                None
+                            } else {
+                                Some((right, off))
+                            },
+                        );
+                    }
+                }
+                Some(Level::IMax(..)) | None => return None,
+            }
+        }
+        Some((const_sup, sup_len, None))
+    }
+
+    fn spill_max_only_rhs(
+        &mut self,
+        const_sup: u32,
+        param_sups: &[(NameId, u32)],
+        pending: &[(LevelId, u32)],
+        extra_first: Option<(LevelId, u32)>,
+        extra_second: Option<(LevelId, u32)>,
+    ) -> Option<MaxOnlyRhs> {
+        let mut spilled_pending = BTreeMap::new();
+        for &(id, p_off) in pending {
+            let slot = spilled_pending.entry(id).or_insert(p_off);
+            if p_off > *slot {
+                *slot = p_off;
+            }
+        }
+        for (id, p_off) in [extra_first, extra_second].into_iter().flatten() {
+            let slot = spilled_pending.entry(id).or_insert(p_off);
+            if p_off > *slot {
+                *slot = p_off;
+            }
+        }
+        let mut spilled_sups = BTreeMap::new();
+        for &(known, p_off) in param_sups {
+            spilled_sups.insert(known, p_off);
+        }
+        let total_const =
+            self.finish_max_only_rhs_map(const_sup, &mut spilled_pending, &mut spilled_sups)?;
+        Some((total_const, 0, Some(spilled_sups)))
+    }
+
+    fn finish_max_only_rhs_map(
+        &mut self,
+        mut const_sup: u32,
+        pending: &mut BTreeMap<LevelId, u32>,
+        param_sups: &mut BTreeMap<NameId, u32>,
+    ) -> Option<u32> {
+        while let Some((cur, off)) = pending.pop_last() {
+            if !self.burn() {
+                return None;
+            }
+            match self.get(cur) {
+                Some(Level::Zero) => {
+                    if off > const_sup {
+                        const_sup = off;
+                    }
+                }
+                Some(Level::Param(param)) => {
+                    if off > const_sup {
+                        const_sup = off;
+                    }
+                    let slot = param_sups.entry(param).or_insert(off);
+                    if off > *slot {
+                        *slot = off;
+                    }
+                }
+                Some(Level::Succ(inner)) => {
+                    if let Some(next) = off.checked_add(1) {
+                        let slot = pending.entry(inner).or_insert(next);
+                        if next > *slot {
+                            *slot = next;
+                        }
+                    }
+                }
+                Some(Level::Max(left, right)) => {
+                    for child in [left, right] {
+                        let slot = pending.entry(child).or_insert(off);
+                        if off > *slot {
+                            *slot = off;
+                        }
+                    }
+                }
+                Some(Level::IMax(..)) | None => return None,
+            }
+        }
+        Some(const_sup)
+    }
+
+    fn check_max_only_lhs(
+        &mut self,
+        lhs: LevelId,
+        initial_offset: u32,
+        const_sup: u32,
+        param_sups: &[(NameId, u32)],
+        stack: &mut [(LevelId, u32); FAST_MAX_STACK],
+    ) -> bool {
+        let mut plen = 1_usize;
+        let Some(first) = stack.get_mut(0) else {
+            return false;
+        };
+        *first = (lhs, initial_offset);
+        while let Some((cur, off)) = pop_max_pending(stack, &mut plen) {
+            if !self.burn() {
+                return false;
+            }
+            match self.get(cur) {
+                Some(Level::Zero) => {
+                    if off > const_sup {
+                        return false;
+                    }
+                }
+                Some(Level::Param(param)) => {
+                    if off > const_sup {
+                        return false;
+                    }
+                    let mut rhs_off = None;
+                    for &(known, sup_off) in param_sups {
+                        if known == param {
+                            rhs_off = Some(sup_off);
+                            break;
+                        }
+                    }
+                    if rhs_off.is_none_or(|max_off| off > max_off) {
+                        return false;
+                    }
+                }
+                Some(Level::Succ(inner)) => {
+                    let Some(next) = off.checked_add(1) else {
+                        return false;
+                    };
+                    if !push_max_pending(stack, &mut plen, inner, next) {
+                        let Some(rest) = stack.get(..plen) else {
+                            return false;
+                        };
+                        return self.spill_max_only_lhs(
+                            const_sup,
+                            param_sups,
+                            None,
+                            rest,
+                            (inner, next),
+                            None,
+                        );
+                    }
+                }
+                Some(Level::Max(left, right)) => {
+                    let pushed_left = push_max_pending(stack, &mut plen, left, off);
+                    let pushed_right =
+                        pushed_left && push_max_pending(stack, &mut plen, right, off);
+                    if !pushed_right {
+                        let Some(rest) = stack.get(..plen) else {
+                            return false;
+                        };
+                        return self.spill_max_only_lhs(
+                            const_sup,
+                            param_sups,
+                            None,
+                            rest,
+                            if pushed_left {
+                                (right, off)
+                            } else {
+                                (left, off)
+                            },
+                            if pushed_left {
+                                None
+                            } else {
+                                Some((right, off))
+                            },
+                        );
+                    }
+                }
+                Some(Level::IMax(..)) | None => return false,
+            }
+        }
+        true
+    }
+
+    fn check_max_only_lhs_map(
+        &mut self,
+        lhs: LevelId,
+        initial_offset: u32,
+        const_sup: u32,
+        param_sups: &BTreeMap<NameId, u32>,
+    ) -> bool {
+        self.spill_max_only_lhs(
+            const_sup,
+            &[],
+            Some(param_sups),
+            &[],
+            (lhs, initial_offset),
+            None,
+        )
+    }
+
+    fn spill_max_only_lhs(
+        &mut self,
+        const_sup: u32,
+        slice_sups: &[(NameId, u32)],
+        map_sups: Option<&BTreeMap<NameId, u32>>,
+        rest: &[(LevelId, u32)],
+        extra_first: (LevelId, u32),
+        extra_second: Option<(LevelId, u32)>,
+    ) -> bool {
+        let mut pending = BTreeMap::new();
+        for &(id, p_off) in rest {
+            let slot = pending.entry(id).or_insert(p_off);
+            if p_off > *slot {
+                *slot = p_off;
+            }
+        }
+        for (id, p_off) in [Some(extra_first), extra_second].into_iter().flatten() {
+            let slot = pending.entry(id).or_insert(p_off);
+            if p_off > *slot {
+                *slot = p_off;
+            }
+        }
+        while let Some((cur, off)) = pending.pop_last() {
+            if !self.burn() {
+                return false;
+            }
+            match self.get(cur) {
+                Some(Level::Zero) => {
+                    if off > const_sup {
+                        return false;
+                    }
+                }
+                Some(Level::Param(param)) => {
+                    if off > const_sup {
+                        return false;
+                    }
+                    let rhs_off = map_sups.map_or_else(
+                        || {
+                            slice_sups
+                                .iter()
+                                .find_map(|&(known, sup_off)| (known == param).then_some(sup_off))
+                        },
+                        |map| map.get(&param).copied(),
+                    );
+                    if rhs_off.is_none_or(|max_off| off > max_off) {
+                        return false;
+                    }
+                }
+                Some(Level::Succ(inner)) => {
+                    let Some(next) = off.checked_add(1) else {
+                        return false;
+                    };
+                    let slot = pending.entry(inner).or_insert(next);
+                    if next > *slot {
+                        *slot = next;
+                    }
+                }
+                Some(Level::Max(left, right)) => {
+                    for child in [left, right] {
+                        let slot = pending.entry(child).or_insert(off);
+                        if off > *slot {
+                            *slot = off;
+                        }
+                    }
+                }
+                Some(Level::IMax(..)) | None => return false,
+            }
+        }
+        true
+    }
+
+    fn leq_offset_fast(
+        &mut self,
+        lhs: LevelId,
+        offset: u32,
+        rhs: LevelId,
+        positive: &mut [NameId; FAST_POSITIVE_CAP],
+        pos_len: &mut usize,
+    ) -> bool {
+        if !self.burn() {
+            return false;
+        }
+        if lhs == rhs && offset == 0 {
+            return true;
+        }
+        match self.get(lhs) {
+            Some(Level::Zero) => {
+                if offset == 0 {
+                    return self.burn();
+                }
+                let Some(active) = positive.get(..*pos_len) else {
+                    return false;
+                };
+                self.covers_fast(rhs, None, offset, active)
+            }
+            Some(Level::Param(param)) => {
+                let Some(active) = positive.get(..*pos_len) else {
+                    return false;
+                };
+                if offset > 0 {
+                    if !self.covers_fast(rhs, None, offset, active) {
+                        return false;
+                    }
+                } else if !self.burn() {
+                    return false;
+                }
+                let Some(active) = positive.get(..*pos_len) else {
+                    return false;
+                };
+                self.covers_fast(rhs, Some(param), offset, active)
+            }
+            Some(Level::Succ(inner)) => offset
+                .checked_add(1)
+                .is_some_and(|next| self.leq_offset_fast(inner, next, rhs, positive, pos_len)),
+            Some(Level::Max(left, right)) => {
+                self.leq_offset_fast(left, offset, rhs, positive, pos_len)
+                    && self.leq_offset_fast(right, offset, rhs, positive, pos_len)
+            }
+            Some(Level::IMax(body, guard)) => {
+                let Some(Level::Param(param)) = self.get(guard) else {
+                    return false;
+                };
+                if !self.leq_offset_fast(guard, offset, rhs, positive, pos_len) {
+                    return false;
+                }
+                let Some(active) = positive.get(..*pos_len) else {
+                    return false;
+                };
+                let already = active.contains(&param);
+                let pushed = if already {
+                    false
+                } else {
+                    let Some(slot) = positive.get_mut(*pos_len) else {
+                        return false;
+                    };
+                    let Some(next) = pos_len.checked_add(1) else {
+                        return false;
+                    };
+                    *slot = param;
+                    *pos_len = next;
+                    true
+                };
+                let ok = self.leq_offset_fast(body, offset, rhs, positive, pos_len);
+                if pushed {
+                    *pos_len = pos_len.saturating_sub(1);
+                }
+                ok
+            }
+            None => false,
+        }
+    }
+
+    fn covers_fast(
+        &mut self,
+        rhs: LevelId,
+        unbounded: Option<NameId>,
+        offset: u32,
+        positive: &[NameId],
+    ) -> bool {
+        if !self.burn() {
+            return false;
+        }
+        if unbounded.is_none() && offset == 0 {
+            return true;
+        }
+        match self.get(rhs) {
+            Some(Level::Param(param)) => unbounded.map_or_else(
+                || offset == 1 && positive.contains(&param),
+                |target| param == target && offset == 0,
+            ),
+            Some(Level::Succ(inner)) => {
+                self.covers_fast(inner, unbounded, offset.saturating_sub(1), positive)
+            }
+            Some(Level::Max(left, right)) => {
+                self.covers_fast(left, unbounded, offset, positive)
+                    || self.covers_fast(right, unbounded, offset, positive)
+            }
+            Some(Level::IMax(body, guard)) => {
+                let Some(Level::Param(param)) = self.get(guard) else {
+                    return false;
+                };
+                if unbounded != Some(param) && !positive.contains(&param) {
+                    return false;
+                }
+                self.covers_fast(body, unbounded, offset, positive)
+                    || self.covers_fast(guard, unbounded, offset, positive)
+            }
+            Some(Level::Zero) | None => false,
+        }
     }
 
     fn build_leq_memo(
@@ -1093,12 +1730,14 @@ impl LevelArena {
                 nonzero: false,
                 zero: true,
                 has_param: false,
+                imax_flag: 0,
             },
             Level::Param(_) => LevelMeta {
                 height: 0,
                 nonzero: false,
                 zero: false,
                 has_param: true,
+                imax_flag: 0,
             },
             Level::Succ(inner) => {
                 let inner = self.get_meta(inner)?;
@@ -1107,6 +1746,7 @@ impl LevelArena {
                     nonzero: true,
                     zero: false,
                     has_param: inner.has_param,
+                    imax_flag: inner.imax_flag,
                 }
             }
             Level::Max(lhs, rhs) | Level::IMax(lhs, rhs) => {
@@ -1118,10 +1758,93 @@ impl LevelArena {
                     nonzero: rhs.nonzero || (!imax && lhs.nonzero),
                     zero: rhs.zero && (imax || lhs.zero),
                     has_param: lhs.has_param || rhs.has_param,
+                    imax_flag: match (imax, lhs.imax_flag, rhs.imax_flag) {
+                        (false, 0, 0) => 0,
+                        _ => 1,
+                    },
                 }
             }
         })
     }
+}
+
+fn push_max_pending(
+    pending: &mut [(LevelId, u32); FAST_MAX_STACK],
+    len: &mut usize,
+    id: LevelId,
+    off: u32,
+) -> bool {
+    let Some(slice) = pending.get_mut(..*len) else {
+        return false;
+    };
+    for entry in slice {
+        if entry.0 == id {
+            if off > entry.1 {
+                entry.1 = off;
+            }
+            return true;
+        }
+    }
+    let Some(slot) = pending.get_mut(*len) else {
+        return false;
+    };
+    let Some(next) = len.checked_add(1) else {
+        return false;
+    };
+    *slot = (id, off);
+    *len = next;
+    true
+}
+
+fn pop_max_pending(
+    pending: &mut [(LevelId, u32); FAST_MAX_STACK],
+    len: &mut usize,
+) -> Option<(LevelId, u32)> {
+    if *len == 0 {
+        return None;
+    }
+    let slice = pending.get(..*len)?;
+    let mut best_idx = 0_usize;
+    let mut best = *slice.first()?;
+    for (idx, &item) in slice.iter().enumerate().skip(1) {
+        if item.0 > best.0 {
+            best_idx = idx;
+            best = item;
+        }
+    }
+    let last_idx = len.saturating_sub(1);
+    let last = *pending.get(last_idx)?;
+    *pending.get_mut(best_idx)? = last;
+    *len = last_idx;
+    Some(best)
+}
+
+fn upsert_param_sup(
+    param_sups: &mut [(NameId, u32); FAST_MAX_PARAMS],
+    len: &mut usize,
+    param: NameId,
+    off: u32,
+) -> bool {
+    let Some(slice) = param_sups.get_mut(..*len) else {
+        return false;
+    };
+    for entry in slice {
+        if entry.0 == param {
+            if off > entry.1 {
+                entry.1 = off;
+            }
+            return true;
+        }
+    }
+    let Some(slot) = param_sups.get_mut(*len) else {
+        return false;
+    };
+    let Some(next) = len.checked_add(1) else {
+        return false;
+    };
+    *slot = (param, off);
+    *len = next;
+    true
 }
 
 fn hash_level(node: Level) -> u64 {
@@ -2002,5 +2725,345 @@ mod tests {
         assert!(arena.lhs_is_well_formed(wide_lhs, &mut memo).is_none());
         assert!(arena.exhausted());
         Ok(())
+    }
+
+    fn assert_fast_matches_offset(
+        arena: &mut LevelArena,
+        lhs: LevelId,
+        offset: u32,
+        rhs: LevelId,
+    ) -> Result<(), &'static str> {
+        arena.refuel(1 << 18);
+        let expected = ref_leq_offset(arena, lhs, offset, rhs, &mut Vec::new());
+        assert!(!arena.exhausted(), "ref exhausted");
+        arena.refuel(1 << 18);
+        let mut memo = arena.build_leq_memo(lhs, rhs, offset).ok_or("memo")?;
+        let memo_actual = arena.leq_offset(lhs, offset, 0, &mut memo);
+        assert!(!arena.exhausted(), "memo exhausted");
+        assert_eq!(memo_actual, expected, "memo {lhs:?} +{offset} <= {rhs:?}");
+        arena.refuel(1 << 18);
+        let mut positive = [NameId(0); super::FAST_POSITIVE_CAP];
+        let mut pos_len = 0_usize;
+        if arena
+            .get_meta(lhs)
+            .is_some_and(|m| m.height <= super::FAST_IMAX_HEIGHT)
+            && arena
+                .get_meta(rhs)
+                .is_some_and(|m| m.height <= super::FAST_IMAX_HEIGHT)
+        {
+            let fast_actual = arena.leq_offset_fast(lhs, offset, rhs, &mut positive, &mut pos_len);
+            assert!(!arena.exhausted(), "fast exhausted");
+            assert_eq!(fast_actual, expected, "fast {lhs:?} +{offset} <= {rhs:?}");
+            assert_eq!(pos_len, 0, "positive stack leaked");
+        }
+        if offset == 0 {
+            arena.refuel(1 << 18);
+            let leq_actual = arena.leq_normalized(lhs, rhs);
+            assert!(!arena.exhausted(), "leq_normalized exhausted");
+            assert_eq!(leq_actual, expected, "leq {lhs:?} <= {rhs:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fast_leq_matches_memoized_and_reference_across_offsets_and_fuel() -> Result<(), &'static str>
+    {
+        let mut arena = LevelArena::new();
+        let zero = arena.zero();
+        let mut params = Vec::new();
+        for idx in 0..12_u32 {
+            params.push(arena.param(NameId(idx)).ok_or("param")?);
+        }
+        let u = *params.first().ok_or("u")?;
+        let v = *params.get(1).ok_or("v")?;
+        let w = *params.get(2).ok_or("w")?;
+        let one = arena.succ(zero).ok_or("one")?;
+        let su = arena.succ(u).ok_or("su")?;
+        let bad_z = arena.imax(u, zero).ok_or("bad_z")?;
+        let bad_1 = arena.imax(u, one).ok_or("bad_1")?;
+        let uv = arena.max(u, v).ok_or("uv")?;
+        let bad_m = arena.imax(u, uv).ok_or("bad_m")?;
+        let mut deep_pos = u;
+        let mut all_guard_max = u;
+        for &p in params.iter().skip(1) {
+            deep_pos = arena.imax(deep_pos, p).ok_or("deep_pos")?;
+            all_guard_max = arena.max(all_guard_max, p).ok_or("all_guard_max")?;
+        }
+        let mut missing_guard_max = u;
+        for &p in params.iter().skip(2) {
+            missing_guard_max = arena.max(missing_guard_max, p).ok_or("missing_guard_max")?;
+        }
+        let mut nodes = alloc::vec![
+            zero,
+            u,
+            v,
+            w,
+            one,
+            su,
+            bad_z,
+            bad_1,
+            bad_m,
+            deep_pos,
+            all_guard_max,
+            missing_guard_max,
+        ];
+        let mut draw = Draw(0xfa57_1e90);
+        for _ in 0..48 {
+            let term = draw.term(3);
+            nodes.push(term.build(&mut arena).ok_or("term")?);
+        }
+        for &lhs in &nodes {
+            for &rhs in &nodes {
+                for offset in [0_u32, 1, 2, 3, u32::MAX] {
+                    assert_fast_matches_offset(&mut arena, lhs, offset, rhs)?;
+                }
+            }
+        }
+        arena.refuel(1 << 18);
+        assert!(arena.leq_normalized(deep_pos, all_guard_max) && !arena.exhausted());
+        arena.refuel(1 << 18);
+        assert!(!arena.leq_normalized(deep_pos, missing_guard_max) && !arena.exhausted());
+        for fuel in 0..=16_u64 {
+            arena.refuel(fuel);
+            let got = arena.leq_normalized(deep_pos, all_guard_max);
+            if arena.exhausted() {
+                assert!(!got, "accepted while exhausted at fuel={fuel}");
+            }
+        }
+        let mut dag = u;
+        for _ in 0..80_u32 {
+            let lifted = arena.succ(dag).ok_or("dag_succ")?;
+            let guarded = arena.imax(lifted, v).ok_or("dag_imax")?;
+            dag = arena.max(dag, guarded).ok_or("dag_max")?;
+        }
+        let dag_succ = arena.succ(dag).ok_or("dag_top_succ")?;
+        arena.refuel(1 << 20);
+        assert!(arena.leq_normalized(dag, dag_succ) && !arena.exhausted());
+        arena.refuel(1 << 20);
+        assert!(!arena.leq_normalized(dag_succ, dag) && !arena.exhausted());
+        Ok(())
+    }
+
+    #[test]
+    fn max_only_fast_matches_reference_across_deep_chains_and_overflow() -> Result<(), &'static str>
+    {
+        let mut arena = LevelArena::new();
+        let zero = arena.zero();
+        let mut params = Vec::new();
+        for idx in 0..70_u32 {
+            params.push(arena.param(NameId(idx)).ok_or("p")?);
+        }
+        let mut chain63 = *params.first().ok_or("p0")?;
+        for (idx, &p) in params.iter().enumerate().skip(1).take(62) {
+            let lifted = if idx % 5 == 0 {
+                arena.succ(p).ok_or("lp")?
+            } else {
+                p
+            };
+            chain63 = arena.max(lifted, chain63).ok_or("chain63")?;
+        }
+        let mut reordered = *params.get(62).ok_or("p62")?;
+        for idx in (0..62_usize).rev() {
+            let p = *params.get(idx).ok_or("pr")?;
+            let lifted = if idx > 0 && idx % 5 == 0 {
+                arena.succ(p).ok_or("lr")?
+            } else {
+                p
+            };
+            reordered = arena.max(reordered, lifted).ok_or("reordered")?;
+        }
+        let p5 = *params.get(5).ok_or("p5")?;
+        let p69 = *params.get(69).ok_or("p69")?;
+        let chain63_plus_extra = arena.max(chain63, p69).ok_or("extra")?;
+        let sp5 = arena.succ(p5).ok_or("sp5")?;
+        let p5_plus_2 = arena.succ(sp5).ok_or("p5_plus_2")?;
+        let sp6 = arena.succ(*params.get(6).ok_or("p6")?).ok_or("sp6")?;
+        for (lhs, off, rhs, expected) in [
+            (chain63, 0_u32, reordered, true),
+            (reordered, 0, chain63, true),
+            (chain63, 0, chain63_plus_extra, true),
+            (chain63_plus_extra, 0, chain63, false),
+            (sp5, 0, chain63, true),
+            (p5_plus_2, 0, chain63, false),
+            (sp6, 0, chain63, false),
+            (p5, 1, chain63, true),
+            (p5, 2, chain63, false),
+            (zero, 1, chain63, true),
+            (zero, 2, chain63, false),
+            (sp5, u32::MAX, chain63, false),
+        ] {
+            arena.refuel(1 << 18);
+            assert_eq!(arena.leq_max_only(lhs, off, rhs), expected);
+            assert!(!arena.exhausted());
+            arena.refuel(1 << 18);
+            let mut memo = arena.build_leq_memo(lhs, rhs, off).ok_or("memo")?;
+            assert_eq!(arena.leq_offset(lhs, off, 0, &mut memo), expected);
+            assert!(!arena.exhausted());
+        }
+        let mut chain69 = *params.first().ok_or("c0")?;
+        for &p in params.iter().skip(1) {
+            chain69 = arena.max(chain69, p).ok_or("chain69")?;
+        }
+        arena.refuel(1 << 18);
+        assert!(arena.leq_max_only(chain69, 0, chain69));
+        assert!(!arena.exhausted());
+        let mut chain69_rev = *params.get(69).ok_or("r69")?;
+        for idx in (0..69_usize).rev() {
+            let p = *params.get(idx).ok_or("rp")?;
+            chain69_rev = arena.max(chain69_rev, p).ok_or("chain69_rev")?;
+        }
+        arena.refuel(1 << 18);
+        assert!(arena.leq_max_only(chain69, 0, chain69_rev));
+        assert!(!arena.exhausted());
+        let chain69_missing = arena.max(*params.first().ok_or("m0")?, p69).ok_or("m")?;
+        arena.refuel(1 << 18);
+        assert!(!arena.leq_max_only(chain69, 0, chain69_missing));
+        assert!(!arena.exhausted());
+        let bad_imax = arena.imax(p5, zero).ok_or("bad_imax")?;
+        let with_imax = arena.max(chain63, bad_imax).ok_or("with_imax")?;
+        arena.refuel(1 << 18);
+        assert!(!arena.leq_normalized(with_imax, chain63));
+        assert!(!arena.exhausted());
+        arena.refuel(1 << 18);
+        assert!(arena.leq_normalized(chain63, with_imax));
+        assert!(!arena.exhausted());
+        for fuel in 0..=12_u64 {
+            arena.refuel(fuel);
+            let got = arena.leq_normalized(chain63, reordered);
+            assert!(!got && arena.exhausted(), "fuel={fuel}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fast_paths_never_double_charge_fuel_against_base_counterexamples() -> Result<(), &'static str>
+    {
+        let mut arena = LevelArena::new();
+        let mut layer = Vec::new();
+        for idx in 0..64_u32 {
+            layer.push(arena.param(NameId(idx.saturating_add(1))).ok_or("p")?);
+        }
+        let last_param = *layer.last().ok_or("last")?;
+        while layer.len() > 1 {
+            let mut next = Vec::new();
+            let mut iter = layer.into_iter();
+            while let Some(left) = iter.next() {
+                if let Some(right) = iter.next() {
+                    next.push(arena.max(left, right).ok_or("join")?);
+                } else {
+                    next.push(left);
+                }
+            }
+            layer = next;
+        }
+        arena.refuel(1 << 20);
+        let balanced64 = arena
+            .normalize(*layer.first().ok_or("balanced64")?)
+            .ok_or("norm_balanced64")?;
+        arena.refuel(300);
+        let accepted_balanced = arena.leq(last_param, balanced64);
+        assert!(accepted_balanced && !arena.exhausted());
+        assert!(300_u64.saturating_sub(arena.fuel) <= 258);
+
+        let u = arena.param(NameId(100)).ok_or("u")?;
+        let mut dag = u;
+        for step in 0..8_u32 {
+            let x = arena
+                .param(NameId(200_u32.saturating_add(step)))
+                .ok_or("x")?;
+            let y = arena
+                .param(NameId(300_u32.saturating_add(step)))
+                .ok_or("y")?;
+            let left = arena.max(dag, x).ok_or("l")?;
+            let right = arena.max(dag, y).ok_or("r")?;
+            dag = arena.max(left, right).ok_or("d")?;
+        }
+        arena.refuel(1 << 20);
+        let dag = arena.normalize(dag).ok_or("norm_dag")?;
+        arena.refuel(300);
+        let accepted_dag = arena.leq(u, dag);
+        assert!(accepted_dag && !arena.exhausted());
+        assert!(300_u64.saturating_sub(arena.fuel) <= 94);
+
+        let mut offset_dag = u;
+        for _ in 0..80_u32 {
+            let lifted = arena.succ(offset_dag).ok_or("lifted")?;
+            offset_dag = arena.max(offset_dag, lifted).ok_or("odag")?;
+        }
+        arena.refuel(1 << 20);
+        let offset_dag = arena.normalize(offset_dag).ok_or("norm_odag")?;
+        let raw_top = arena.succ(offset_dag).ok_or("top")?;
+        let top = arena.normalize(raw_top).ok_or("norm_top")?;
+        arena.refuel(1_000);
+        assert!(arena.leq(offset_dag, top) && !arena.exhausted());
+        assert!(1_000_u64.saturating_sub(arena.fuel) <= 400);
+        arena.refuel(10);
+        assert!(!arena.leq(offset_dag, top) && arena.exhausted());
+
+        let mut spill_dag = u;
+        for step in 0..72_u32 {
+            let fresh = arena
+                .param(NameId(500_u32.saturating_add(step)))
+                .ok_or("f")?;
+            let lifted = arena.succ(spill_dag).ok_or("sl")?;
+            let joined = arena.max(lifted, fresh).ok_or("sj")?;
+            spill_dag = arena.max(spill_dag, joined).ok_or("sd")?;
+        }
+        arena.refuel(1 << 20);
+        let spill_dag = arena.normalize(spill_dag).ok_or("norm_sdag")?;
+        arena.refuel(1_000);
+        assert!(arena.leq_normalized(u, spill_dag) && !arena.exhausted());
+        assert!(1_000_u64.saturating_sub(arena.fuel) <= 400);
+        arena.refuel(5);
+        assert!(!arena.leq_normalized(u, spill_dag) && arena.exhausted());
+        Ok(())
+    }
+
+    #[test]
+    fn name_table_hash_covers_every_byte_and_preserves_anonymous_across_growth() {
+        for len in 0..=96_usize {
+            let base = alloc::vec![b'a'; len];
+            let base_str = core::str::from_utf8(&base).unwrap_or("");
+            let base_hash = super::hash_name(base_str);
+            for pos in 0..len {
+                let mut mutated = base.clone();
+                if let Some(byte) = mutated.get_mut(pos) {
+                    *byte = b'b';
+                }
+                let mutated_str = core::str::from_utf8(&mutated).unwrap_or("");
+                assert_ne!(
+                    super::hash_name(mutated_str),
+                    base_hash,
+                    "len={len} pos={pos} ignored"
+                );
+            }
+        }
+        let mut table = super::NameTable::with_max_bytes(1 << 20);
+        let mut model = alloc::collections::BTreeMap::new();
+        let mut ordered = Vec::new();
+        assert_eq!(table.intern(""), Some(NameId(0)));
+        assert_eq!(table.lookup(""), Some(NameId(0)));
+        assert_eq!(table.get(NameId(0)), Some(""));
+        model.insert(alloc::string::String::new(), NameId(0));
+        ordered.push(alloc::string::String::new());
+        for i in 1..2_500_usize {
+            let seg = alloc::format!("Mathlib.Algebra.Group.Defs.name_{i}_tail");
+            let id = table.intern(&seg);
+            let expected = NameId(u32::try_from(i).unwrap_or(u32::MAX));
+            assert_eq!(id, Some(expected));
+            assert_eq!(table.intern(&seg), Some(expected));
+            assert_eq!(table.lookup(&seg), Some(expected));
+            model.insert(seg.clone(), expected);
+            ordered.push(seg);
+        }
+        assert_eq!(table.len(), ordered.len());
+        for (i, name) in ordered.iter().enumerate() {
+            let id = NameId(u32::try_from(i).unwrap_or(u32::MAX));
+            assert_eq!(table.get(id), Some(name.as_str()));
+            assert_eq!(table.lookup(name), model.get(name).copied());
+            assert_eq!(table.intern(name), Some(id));
+        }
+        assert_eq!(table.lookup("Mathlib.Missing.Identifier"), None);
+        assert_eq!(table.get(NameId(0)), Some(""));
     }
 }
