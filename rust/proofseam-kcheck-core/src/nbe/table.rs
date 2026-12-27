@@ -126,6 +126,12 @@ const COMPACT_LARGE: usize = 1 << 22;
 const COMPACT_WINDOW: usize = 1 << 18;
 const MEMO_WINDOW: usize = 1 << 15;
 
+fn replace_retaining_capacity<T: Copy>(slots: &mut Vec<T>, size: usize, empty: T) -> Vec<T> {
+    let mut next = Vec::with_capacity(slots.capacity().max(size));
+    next.resize(size, empty);
+    core::mem::replace(slots, next)
+}
+
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 struct TagId {
@@ -216,7 +222,7 @@ impl CompactInterner {
     #[cold]
     fn grow(&mut self, hash: u32, id: u32) {
         let size = self.entries.len().wrapping_mul(2).max(START);
-        let old_entries = core::mem::replace(&mut self.entries, vec![TagId::EMPTY; size]);
+        let old_entries = replace_retaining_capacity(&mut self.entries, size, TagId::EMPTY);
         let old_gens = core::mem::replace(&mut self.gens, vec![0; size]);
         let epoch = self.epoch;
         for (old_entry, old_g) in old_entries.into_iter().zip(old_gens) {
@@ -247,7 +253,7 @@ impl CompactInterner {
     }
 
     pub fn clear<const MOST_KEPT: usize>(&mut self) {
-        if self.entries.len() > MOST_KEPT {
+        if self.size() > MOST_KEPT {
             self.entries = Vec::new();
             self.gens = Vec::new();
             self.len = 0;
@@ -1220,7 +1226,7 @@ impl Memo {
             return;
         }
         let size = self.slots.len().wrapping_mul(2).max(START);
-        let old = core::mem::replace(&mut self.slots, vec![MemoSlot::EMPTY; size]);
+        let old = replace_retaining_capacity(&mut self.slots, size, MemoSlot::EMPTY);
         let old_high = if self.high.is_empty() {
             Vec::new()
         } else {
@@ -1338,32 +1344,59 @@ mod tests {
         use super::{COMPACT_WINDOW, CompactInterner, MEMO_WINDOW};
 
         let mut compact = CompactInterner::new();
-        let mut memo = Memo::new(COMPACT_WINDOW, true);
+        let mut memo = Memo::new(COMPACT_WINDOW << 1, true);
         let mut random = 0x27bc_451d_c932_e06e;
         compact.epoch = u8::MAX.wrapping_sub(1);
         memo.stamp = u32::MAX.wrapping_sub(1);
         let large = (COMPACT_WINDOW >> 1).saturating_add(1);
-        for count in [large, 17, large, 127, large, 33] {
+        let mut previous = BTreeMap::new();
+        let mut round = 0_u32;
+        for count in [COMPACT_WINDOW.saturating_add(1), 17, large, 127, large, 33] {
             let mut model = BTreeMap::new();
+            let retained = (compact.size(), memo.size());
+            round = round.wrapping_add(1);
             for id in 1..=u32::try_from(count).map_err(|_| "count")? {
-                let key = pair(id, xorshift(&mut random));
-                let value = pair(xorshift(&mut random), id);
+                let key = pair(id, if id <= 8 { 0 } else { round });
+                let high = if (id ^ round) & 1 == 0 {
+                    0
+                } else {
+                    xorshift(&mut random) | 1
+                };
+                let mut value = pair(high, id);
                 let hash = hash1(key);
                 let vacant = compact.seek(hash, |got| got == id).err().ok_or("stale")?;
                 assert_eq!(memo.get(key), None);
                 compact.put(vacant, hash, id);
                 memo.set(key, value);
+                if high != 0 && id & 6 == 4 {
+                    assert_eq!(memo.get(key), Some(value));
+                    value = pair(0, !id);
+                    memo.set(key, value);
+                }
                 model.insert(key, (id, value));
             }
+            assert!(compact.size() >= retained.0 && memo.size() >= retained.1);
+            assert_eq!((compact.len, memo.len, memo.held()), (count, count, count));
             for (&key, &(id, value)) in &model {
                 assert_eq!(compact.seek(hash1(key), |got| got == id), Ok(id));
                 assert_eq!(memo.get(key), Some(value));
             }
+            for (&key, &(id, _)) in &previous {
+                let expected = model.get(&key);
+                assert_eq!(memo.get(key), expected.map(|entry| entry.1));
+                assert_eq!(
+                    compact.seek(hash1(key), |got| got == id).ok(),
+                    expected.map(|entry| entry.0)
+                );
+            }
+            let capacity = (compact.size(), memo.size());
             compact.clear::<{ 1 << 22 }>();
             memo.clear();
+            assert_eq!((compact.size(), memo.size()), capacity);
+            assert_eq!((compact.len, memo.len, memo.held()), (0, 0, 0));
             assert_eq!(compact.gens.len(), compact.entries.len());
             assert_eq!(memo.high.len(), memo.slots.len());
-            if count != large {
+            if count < large {
                 assert_eq!(compact.entries.len(), COMPACT_WINDOW);
                 assert_eq!(memo.slots.len(), MEMO_WINDOW);
             }
@@ -1371,8 +1404,49 @@ mod tests {
                 assert!(compact.seek(hash1(key), |got| got == id).is_err());
                 assert_eq!(memo.get(key), None);
             }
+            previous = model;
         }
         Ok(())
+    }
+
+    #[test]
+    fn sparse_regrowth_matches_full_width_inner_admission_and_eviction() {
+        const LIMIT: usize = 1 << 17;
+        const INNER_LIMIT: usize = 1 << 18;
+        let mut full = Memo::new(LIMIT, true);
+        for key in 1..=65_537 {
+            full.set(key, key);
+        }
+        full.clear();
+        assert_eq!(full.slots.len(), INNER_LIMIT);
+        let mut sparse = full.clone();
+        sparse.set(1, 1);
+        sparse.clear();
+        assert_eq!(sparse.slots.len(), 32_768);
+        assert_eq!(sparse.size(), full.size());
+        for key in 1..=131_072 {
+            full.set(key, key);
+            sparse.set(key, key);
+            if key == 16_385 {
+                assert_eq!(sparse.slots.len(), 65_536);
+                for memo in [&mut full, &mut sparse] {
+                    if memo.size() < INNER_LIMIT {
+                        memo.set(u64::MAX, 1);
+                    }
+                }
+            }
+            assert_eq!(sparse.size(), full.size());
+            assert_eq!(sparse.len, full.len);
+        }
+        for memo in [&mut full, &mut sparse] {
+            assert_eq!(memo.held(), LIMIT);
+            assert_eq!(memo.get(u64::MAX), None);
+            assert_eq!(memo.get(1), Some(1));
+            memo.set(131_073, 1);
+            assert_eq!(memo.held(), 1);
+            assert_eq!(memo.get(1), None);
+            assert_eq!(memo.get(131_073), Some(1));
+        }
     }
 
     #[test]
