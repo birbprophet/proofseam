@@ -123,6 +123,8 @@ const fn map_room(size: usize, large: usize) -> usize {
 const PAIR_LARGE: usize = 1 << 21;
 const TAG_STEP: u32 = 1 << 4;
 const COMPACT_LARGE: usize = 1 << 22;
+const COMPACT_WINDOW: usize = 1 << 18;
+const MEMO_WINDOW: usize = 1 << 15;
 
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -167,7 +169,7 @@ impl CompactInterner {
 
     #[must_use]
     pub const fn size(&self) -> usize {
-        self.entries.len()
+        self.entries.capacity()
     }
 
     #[inline]
@@ -254,6 +256,10 @@ impl CompactInterner {
         }
         if self.len == 0 {
             return;
+        }
+        if self.len <= COMPACT_WINDOW >> 2 {
+            self.entries.truncate(COMPACT_WINDOW);
+            self.gens.truncate(COMPACT_WINDOW);
         }
         self.len = 0;
         if let Some(next) = self.epoch.checked_add(1) {
@@ -1155,7 +1161,7 @@ impl Memo {
 
     #[must_use]
     pub const fn size(&self) -> usize {
-        self.slots.len()
+        self.slots.capacity()
     }
 
     #[must_use]
@@ -1236,6 +1242,10 @@ impl Memo {
     pub fn clear(&mut self) {
         if self.len == 0 {
             return;
+        }
+        if self.len <= MEMO_WINDOW >> 2 {
+            self.slots.truncate(MEMO_WINDOW);
+            self.high.truncate(MEMO_WINDOW);
         }
         self.len = 0;
         if let Some(next) = self.stamp.checked_add(1) {
@@ -1321,6 +1331,48 @@ mod tests {
             }
         }
         assert!(intern.stamp >= 1 && intern.stamp < 16);
+    }
+
+    #[test]
+    fn sparse_generations_after_growth_match_fresh_tables() -> Result<(), &'static str> {
+        use super::{COMPACT_WINDOW, CompactInterner, MEMO_WINDOW};
+
+        let mut compact = CompactInterner::new();
+        let mut memo = Memo::new(COMPACT_WINDOW, true);
+        let mut random = 0x27bc_451d_c932_e06e;
+        compact.epoch = u8::MAX.wrapping_sub(1);
+        memo.stamp = u32::MAX.wrapping_sub(1);
+        let large = (COMPACT_WINDOW >> 1).saturating_add(1);
+        for count in [large, 17, large, 127, large, 33] {
+            let mut model = BTreeMap::new();
+            for id in 1..=u32::try_from(count).map_err(|_| "count")? {
+                let key = pair(id, xorshift(&mut random));
+                let value = pair(xorshift(&mut random), id);
+                let hash = hash1(key);
+                let vacant = compact.seek(hash, |got| got == id).err().ok_or("stale")?;
+                assert_eq!(memo.get(key), None);
+                compact.put(vacant, hash, id);
+                memo.set(key, value);
+                model.insert(key, (id, value));
+            }
+            for (&key, &(id, value)) in &model {
+                assert_eq!(compact.seek(hash1(key), |got| got == id), Ok(id));
+                assert_eq!(memo.get(key), Some(value));
+            }
+            compact.clear::<{ 1 << 22 }>();
+            memo.clear();
+            assert_eq!(compact.gens.len(), compact.entries.len());
+            assert_eq!(memo.high.len(), memo.slots.len());
+            if count != large {
+                assert_eq!(compact.entries.len(), COMPACT_WINDOW);
+                assert_eq!(memo.slots.len(), MEMO_WINDOW);
+            }
+            for (&key, &(id, _)) in &model {
+                assert!(compact.seek(hash1(key), |got| got == id).is_err());
+                assert_eq!(memo.get(key), None);
+            }
+        }
+        Ok(())
     }
 
     #[test]
