@@ -1507,16 +1507,16 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
         return Err(fail.into());
     }
     let strict = meta.guarded && check_prop(host, ty)?;
+    let mut query = ProjQuery {
+        name,
+        idx,
+        subject,
+        strict,
+        fail,
+        fields: &[],
+    };
     let (ctor, Some(proj)) = (meta.ctor, meta.proj) else {
         let at = host.val_op(ValOp::CtorPi(meta.ctor, levels, ty))?;
-        let query = ProjQuery {
-            name,
-            idx,
-            subject,
-            strict,
-            fail,
-            fields: &[],
-        };
         return walk_from(host, &query, at, 0);
     };
     let root = host.val_op(ValOp::RootFor(ctor, levels))?.0;
@@ -1553,14 +1553,6 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
     let mut entry = match host.cache_take(key) {
         ProjSlot::Disabled => {
             let at = host.val_op(ValOp::CtorPi(ctor, levels, ty))?;
-            let query = ProjQuery {
-                name,
-                idx,
-                subject,
-                strict,
-                fail,
-                fields: &[],
-            };
             return walk_from(host, &query, at, 0);
         }
         ProjSlot::Hit(entry) => entry,
@@ -1581,14 +1573,7 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
             }
         }
     };
-    let query = ProjQuery {
-        name,
-        idx,
-        subject,
-        strict,
-        fail,
-        fields: &proj.fields,
-    };
+    query.fields = &proj.fields;
     let result = step_cached(host, &query, &mut entry);
     if entry.next > 0 || entry.strict_fail_dep.is_some() {
         let _ = host.tick_op(TickOp::Put(entry));
