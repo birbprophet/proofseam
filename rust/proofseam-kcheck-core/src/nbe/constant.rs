@@ -1022,13 +1022,21 @@ fn eval_closed<'a, H: ProjHost<'a>>(host: &mut H, term: TermId, root: u32) -> Re
     host.val_op(ValOp::Eval(term, &scope))
 }
 
-fn maybe_anchor(heap: &Heap<'_>, val: Val, len: usize) -> Option<ProjAnchor> {
-    let (Cell::Pi { term, .. } | Cell::Lam { term, .. }) = heap.cell(val) else {
+fn maybe_anchor(
+    heap: &Heap<'_>,
+    node: Node,
+    expected_range: u32,
+    val: Val,
+    len: usize,
+) -> Option<ProjAnchor> {
+    let ((Node::Pi(..), Cell::Pi { term, .. }) | (Node::Lam(..), Cell::Lam { term, .. })) =
+        (node, heap.cell(val))
+    else {
         return None;
     };
     let info = heap.terms.get(term);
     let extent = heap.terms.range(term, info);
-    if extent <= DEEP {
+    if extent <= DEEP || extent != expected_range {
         return None;
     }
     let opened = heap.opened(val).ok()?;
@@ -1155,7 +1163,8 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
                 };
                 let value = host.val_op(ValOp::Eval(term, &scope))?;
                 if range > DEEP
-                    && let Some(next_anchor) = maybe_anchor(host.heap_ref(), value, vars.len())
+                    && let Some(next_anchor) =
+                        maybe_anchor(host.heap_ref(), node, range, value, vars.len())
                 {
                     update_anchor(anchor, next_anchor, vars.len(), root);
                 }
