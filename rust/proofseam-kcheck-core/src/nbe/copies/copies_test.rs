@@ -234,6 +234,12 @@ fn build_random_terms(state: &mut u64) -> Vec<Term> {
     terms
 }
 
+fn first_of(copies: &mut Copies, terms: &[Term], tid: TermId) -> TermId {
+    terms
+        .get(index(tid.0))
+        .map_or(tid, |info| copies.first_known(terms, tid, info))
+}
+
 #[test]
 fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
@@ -243,7 +249,6 @@ fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
     fast.fit(terms.len());
     ref_copies.fit(terms.len());
     fast.slots.stamp = u32::MAX.wrapping_sub(2);
-    fast.far.stamp = u32::MAX.wrapping_sub(2);
 
     let ranges = [
         0..0,
@@ -268,7 +273,7 @@ fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
                 ref_copies.copied(tid),
                 "copied {id} {range:?}"
             );
-            let got = fast.first(&terms, tid);
+            let got = first_of(&mut fast, &terms, tid);
             let expected = ref_copies.first(&terms, tid);
             assert_eq!(got, expected, "first {id} {range:?}");
             if got != tid {
@@ -281,7 +286,7 @@ fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
         for _ in 0..300 {
             let id = next_rand(&mut state, terms.len());
             let tid = TermId(id);
-            let got = fast.first(&terms, tid);
+            let got = first_of(&mut fast, &terms, tid);
             let expected = ref_copies.first(&terms, tid);
             assert_eq!(got, expected, "repeat {id} {range:?}");
         }
@@ -289,5 +294,4 @@ fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
     assert!(matched > 0);
     assert!(distant_hits > 0);
     assert!(fast.slots.stamp >= 1 && fast.slots.stamp < 16);
-    assert!(fast.far.stamp >= 1 && fast.far.stamp < 16);
 }

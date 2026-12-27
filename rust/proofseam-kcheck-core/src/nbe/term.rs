@@ -659,7 +659,7 @@ impl<'a> Terms<'a> {
         if info.closed() || info.uses_far() {
             return term;
         }
-        self.copies.first(self.base, term)
+        self.copies.first_known(self.base, term, info)
     }
 
     #[inline]
