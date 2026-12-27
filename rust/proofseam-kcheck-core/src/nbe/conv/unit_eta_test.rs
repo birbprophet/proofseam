@@ -729,27 +729,22 @@ fn warmed_closed_suffix_succeeds_in_one_step() -> Made<()> {
     })
 }
 
+fn closed_prefixes(c: &mut Core<'_>, len: usize) -> Res<(Val, Val, TermId)> {
+    let suffix = build_pi_term(c, len, false, false, "U")?;
+    let b = lookup_term(c, "B")?;
+    let cc = lookup_term(c, "C")?;
+    let first = c.make(Node::Pi(cc, suffix))?;
+    let second = c.make(Node::Pi(b, suffix))?;
+    let scope = c.heap.scope(0)?;
+    c.eval(b, &scope)?;
+    Ok((c.eval(first, &scope)?, c.eval(second, &scope)?, suffix))
+}
+
 #[test]
 fn shared_closed_suffix_preserves_one_step_hits() -> Made<()> {
     with_base(|outer| {
-        for (len, preloaded) in [(32, 2), (33, 1), (34, 0), (64, 0)] {
-            let prep = |c: &mut Core<'_>| {
-                for name in ["P", "Q"].into_iter().take(preloaded) {
-                    lookup_term(c, name)?;
-                }
-                let a = lookup_term(c, "A")?;
-                let b = lookup_term(c, "B")?;
-                let cc = lookup_term(c, "C")?;
-                let mut suffix = lookup_term(c, "U")?;
-                for _ in 0..len {
-                    suffix = c.make(Node::Pi(a, suffix))?;
-                }
-                let first = c.make(Node::Pi(cc, suffix))?;
-                let second = c.make(Node::Pi(b, suffix))?;
-                let scope = c.heap.scope(0)?;
-                c.eval(b, &scope)?;
-                Ok((c.eval(first, &scope)?, c.eval(second, &scope)?, suffix))
-            };
+        for len in [32, 33, 34, 64] {
+            let prep = |c: &mut Core<'_>| closed_prefixes(c, len);
             let pair = |c: &mut Core<'_>, (first, second, _)| {
                 Ok(c.unit_like(first)? && c.unit_like(second)?)
             };
@@ -930,9 +925,14 @@ fn polymorphic_suffix_misses_then_hits_under_distinct_roots() -> Made<()> {
                 let v1_r1 = c.eval(t1, &s1)?;
                 assert_ne!(v2_r0, v2_r1);
                 assert!(c.unit_like(v1_r0)?);
-                Ok((v2_r0, v2_r1, v1_r1))
+                let suffix0 = c.eval(suffix, &s0)?;
+                let suffix1 = c.eval(suffix, &s1)?;
+                assert_ne!(suffix0, suffix1);
+                assert_eq!(c.caches.get(Side::Unit, suffix0), Val(2));
+                assert_eq!(c.caches.get(Side::Unit, suffix1), Val::NONE);
+                Ok((v2_r0, v2_r1, v1_r1, suffix1))
             },
-            |c, (v2_r0, v2_r1, v1_r1)| {
+            |c, (v2_r0, v2_r1, v1_r1, suffix1)| {
                 c.limits.max_steps = 1;
                 c.ceiling = 1;
                 c.steps = 0;
@@ -944,6 +944,7 @@ fn polymorphic_suffix_misses_then_hits_under_distinct_roots() -> Made<()> {
                 c.ceiling = BIG_LIMITS.max_steps;
                 c.steps = 0;
                 assert!(c.unit_like(v2_r1)?);
+                assert_eq!(c.caches.get(Side::Unit, suffix1), Val(2));
                 c.limits.max_steps = 1;
                 c.ceiling = 1;
                 c.steps = 0;
@@ -1700,33 +1701,27 @@ fn non_unit_and_unit_sharing_prefix_never_cross_contaminate() -> Made<()> {
 fn pending_suffixes_preserve_all_committed_one_step_hits() -> Made<()> {
     with_base(|outer| {
         for reference in [true, false] {
-            for pending in [false, true] {
+            for (len, pending) in [(2, 0), (2, 26), (16, 0), (16, 256)] {
                 let prep = |c: &mut Core<'_>| {
-                    let a = lookup_term(c, "A")?;
-                    let b = lookup_term(c, "B")?;
-                    let cc = lookup_term(c, "C")?;
-                    let mut suffix = lookup_term(c, "U")?;
-                    let scope = c.heap.scope(0)?;
-                    c.eval(b, &scope)?;
-                    let mut suffixes = Vec::new();
-                    for _ in 0..16 {
-                        suffix = c.make(Node::Pi(a, suffix))?;
-                        suffixes.push(suffix);
-                    }
-                    let first = c.make(Node::Pi(cc, suffix))?;
-                    let first = c.eval(first, &scope)?;
+                    let (first, second, mut suffix) = closed_prefixes(c, len)?;
                     assert!(run_unit(c, first, reference)?);
-                    let mut probes = Vec::new();
-                    for term in suffixes {
-                        let probe = c.make(Node::Pi(b, term))?;
-                        probes.push(c.eval(probe, &scope)?);
-                    }
-                    if pending {
+                    if pending != 0 {
                         c.caches.begin_pending();
-                        let other = build_pi_chain(c, 256, false, false, "Bool")?;
+                        let other = build_pi_chain(c, pending, false, false, "Bool")?;
                         assert!(!run_unit(c, other, reference)?);
                         c.caches.end_pending();
                         assert_eq!(c.caches.get(Side::Unit, other), Val::NONE);
+                    }
+                    let scope = c.heap.scope(0)?;
+                    let b = lookup_term(c, "B")?;
+                    let mut probes = alloc::vec![second];
+                    for _ in 1..len {
+                        let Node::Pi(_, next) = c.node(suffix) else {
+                            return Err(Fail::Invalid.into());
+                        };
+                        suffix = next;
+                        let probe = c.make(Node::Pi(b, suffix))?;
+                        probes.push(c.eval(probe, &scope)?);
                     }
                     Ok(probes)
                 };
@@ -1801,13 +1796,14 @@ fn repeated_dependent_pairs_reuse_locals_at_twelve_nodes() -> Made<()> {
                 let local = c.open_with(&[at], domain)?;
                 at = c.codomain(at, local)?;
             }
+            assert!(unit_like_ref(c, at)?);
             Ok(root)
         };
         for reference in [true, false] {
             let cliff = measure_core_cliff(outer, Switches::ALL, true, prep, |c, v| {
                 run_unit(c, v, reference)
             });
-            assert_eq!(cliff.nodes, 12);
+            assert_eq!((cliff.nodes, cliff.steps), (12, 8));
         }
     })
 }
@@ -1816,7 +1812,7 @@ fn unrelated_far_let(c: &mut Core<'_>) -> Res<Val> {
     let ty = lookup_term(c, "Type")?;
     let a = lookup_term(c, "A")?;
     let u = lookup_term(c, "U")?;
-    let far = c.make(Node::BVar(32))?;
+    let far = c.make(Node::BVar(31))?;
     let mut body = u;
     for _ in 0..12 {
         body = c.make(Node::Let(ty, a, body))?;
@@ -1830,14 +1826,14 @@ fn unrelated_far_let(c: &mut Core<'_>) -> Res<Val> {
     let start = c.heap.vars_len();
     let mut scope = c.heap.scope(0)?;
     let value = c.eval(a, &scope)?;
-    for _ in 0..33 {
+    for _ in 0..32 {
         scope = c.heap.bind(&scope, value)?;
     }
     c.eval(warm, &scope)?;
     assert_eq!(c.caches.recall.soft_far.len > 0, c.caches.enabled(7));
     c.heap.truncate_vars(start);
     let mut root = target;
-    for _ in 0..33 {
+    for _ in 0..32 {
         root = c.make(Node::Pi(ty, root))?;
     }
     let scope = c.heap.scope(0)?;
@@ -1889,6 +1885,54 @@ fn deep_unit_eta_keeps_constant_kernel_depth() -> Made<()> {
                         ..BIG_LIMITS
                     },
                 );
+            }
+        }
+    })
+}
+
+#[test]
+fn identical_open_pi_distinguishes_opposite_captures() -> Made<()> {
+    with_base(|outer| {
+        for reference in [true, false] {
+            for positive_first in [true, false] {
+                let prep = |c: &mut Core<'_>| {
+                    let a = lookup_term(c, "A")?;
+                    let captured = c.make(Node::BVar(1))?;
+                    let term = c.make(Node::Pi(a, captured))?;
+                    let mut close = |name| {
+                        let value = lookup_val(c, name)?;
+                        let scope = c.heap.scope(0)?;
+                        let bound = c.heap.bind(&scope, value)?;
+                        c.eval(term, &bound)
+                    };
+                    let good = close("U")?;
+                    let bad = close("Bool")?;
+                    assert_ne!(good, bad);
+                    Ok(if positive_first {
+                        (good, bad)
+                    } else {
+                        (bad, good)
+                    })
+                };
+                let result = run_core_tight(
+                    outer,
+                    Switches::ALL,
+                    BIG_LIMITS,
+                    prep,
+                    |c, (first, second)| {
+                        assert_eq!(run_unit(c, first, reference)?, positive_first);
+                        assert_eq!(c.caches.get(Side::Unit, second), Val::NONE);
+                        assert_eq!(run_unit(c, second, reference)?, !positive_first);
+                        c.limits.max_steps = 0;
+                        c.steps = 0;
+                        c.ceiling = 0;
+                        Ok((
+                            run_unit(c, first, reference)?,
+                            run_unit(c, second, reference)?,
+                        ))
+                    },
+                );
+                assert_eq!(result, Ok((positive_first, !positive_first)));
             }
         }
     })
