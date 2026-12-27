@@ -733,8 +733,8 @@ fn check_deep_pi_cases(pi_script: &Script, no_share: Setup, unlimited: u64) -> M
         })
         .map_err(|err| format!("{err:?}"))?;
     assert!(
-        exact > 1,
-        "expected nonzero step cost for count=150 seed=419"
+        exact > 1 && exact <= 256,
+        "expected step cost in (1, 256] for count=150 seed=419, got {exact}"
     );
     for (max_steps, expect_steps) in [
         (exact.saturating_sub(1), true),

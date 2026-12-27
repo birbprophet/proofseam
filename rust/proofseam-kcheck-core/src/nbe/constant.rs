@@ -238,15 +238,14 @@ fn resolve_const_tel<'a, H: TelHost<'a>>(
     if let Some(span) = host.tel_cache().get(name, ty)
         && (index(span.len) >= need || span.done || index(span.len) >= TEL_MAX_PARAMS)
     {
-        return Some((span, arity));
+        return (span.done || need <= index(span.len)).then_some((span, arity));
     }
     if !ty.is_base() || !matches!(host.tel_heap().terms.node(ty), Node::Pi(..)) {
         return None;
     }
     let (heap, _, _, cache) = host.tel_parts();
-    cache
-        .ensure(&heap.terms, name, ty, need)
-        .map(|span| (span, arity))
+    let span = cache.ensure(&heap.terms, name, ty, need)?;
+    (span.done || need <= index(span.len)).then_some((span, arity))
 }
 
 #[inline]
