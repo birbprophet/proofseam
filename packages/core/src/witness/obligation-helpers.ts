@@ -1,12 +1,13 @@
 import * as A from "effect/Array";
 
 import * as X from "./obligation-syntax.ts";
-import type {
-  AstNode,
-  Effects,
-  FnVal,
-  State,
-  Val,
+import {
+  type AstNode,
+  type Effects,
+  type FnVal,
+  Marks,
+  type State,
+  type Val,
 } from "./obligation-values.ts";
 
 export interface EffectApiContext {
@@ -223,12 +224,35 @@ export const consoleLogRoot = (input: {
   return null;
 };
 
-export const hasCoercionHook = (input: {
+export const hasAnyCoercionHook = (input: {
+  readonly st: State;
+  readonly vals: ReadonlyArray<Val>;
+  readonly shaped: ReadonlySet<Val>;
+  readonly mayCoerce: boolean;
+  readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
+  readonly isRoaming: (v: Val) => boolean;
+  readonly charge: (work: number) => void;
+}): boolean =>
+  A.some(input.vals, (val) =>
+    hasCoercionHook({
+      st: input.st,
+      val,
+      shaped: input.shaped,
+      sourcesOf: input.sourcesOf,
+      charge: input.charge,
+      isRoaming: input.isRoaming,
+      mayCoerce: input.mayCoerce,
+    })
+  );
+
+const hasCoercionHook = (input: {
   readonly st: State;
   readonly val: Val;
   readonly shaped: ReadonlySet<Val>;
   readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
   readonly charge: (work: number) => void;
+  readonly isRoaming?: ((v: Val) => boolean) | undefined;
+  readonly mayCoerce?: boolean | undefined;
 }): boolean => {
   const seen = new Set<Val>();
   const visit = (v: Val, depth: number): boolean => {
@@ -242,7 +266,8 @@ export const hasCoercionHook = (input: {
         !cell.complete ||
         input.shaped.has(v) ||
         cell.fields.has("toString") ||
-        cell.fields.has("valueOf")
+        cell.fields.has("valueOf") ||
+        (v.isArray && cell.fields.has("join"))
       )
         return true;
       if (!v.isArray) return false;
@@ -251,6 +276,20 @@ export const hasCoercionHook = (input: {
       }
       return false;
     }
+    if (v.tag === "fn") {
+      const cell = input.st.heap.get(v);
+      return cell === undefined
+        ? input.mayCoerce === true
+        : !cell.complete ||
+            input.shaped.has(v) ||
+            cell.fields.has("toString") ||
+            cell.fields.has("valueOf");
+    }
+    if (
+      input.mayCoerce === true &&
+      (v.tag === "opaque" || input.isRoaming?.(v) === true)
+    )
+      return true;
     for (const part of input.sourcesOf(v)) {
       if (visit(part, depth + 1)) return true;
     }
@@ -258,3 +297,239 @@ export const hasCoercionHook = (input: {
   };
   return visit(input.val, 0);
 };
+
+const FORBIDDEN_FORWARDED_KEYS = new Set(["gen", "prop", "__proto__"]);
+const COERCION_KEYS = [
+  "valueOf",
+  "toString",
+  "toPrimitive",
+  "join",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+] as const;
+
+export const hasAnyCoercionKey = (index: {
+  readonly mayHold: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  index.hasAccessor(null) || A.some(COERCION_KEYS, (k) => index.mayHold(k));
+
+export const collectExportedFunctions = (
+  program: AstNode
+): ReadonlySet<AstNode> => {
+  const out = new Set<AstNode>();
+  const recordDecl = (decl: unknown): void => {
+    if (!X.isNode(decl)) return;
+    const type = X.typeOf(decl);
+    if (type === "FunctionDeclaration") {
+      out.add(decl);
+      return;
+    }
+    if (type !== "VariableDeclaration") return;
+    for (const d of X.nodesOf(decl, "declarations")) {
+      if (!X.isNode(d)) continue;
+      const init = X.unwrap(d["init"]);
+      if (X.isFunction(init)) out.add(init);
+    }
+  };
+  for (const raw of X.nodesOf(program, "body")) {
+    if (!X.isNode(raw)) continue;
+    const type = X.typeOf(raw);
+    if (type === "ExportNamedDeclaration") recordDecl(raw["declaration"]);
+    else if (type === "ExportDefaultDeclaration") {
+      const decl = X.unwrap(raw["declaration"]);
+      if (X.isFunction(decl)) out.add(decl);
+    }
+  }
+  return out;
+};
+
+const isForwardedTapeSpec = (input: {
+  readonly arg: unknown;
+  readonly fnNode: AstNode;
+  readonly forwardedParams: ReadonlyMap<Val, AstNode>;
+  readonly outcomes: ReadonlyMap<AstNode, Val>;
+}): boolean => {
+  if (input.forwardedParams.size === 0) return false;
+  const spec = X.unwrap(input.arg);
+  if (!X.isNode(spec) || X.typeOf(spec) !== "ObjectExpression") return false;
+  let spreadCount = 0;
+  for (const p of X.nodesOf(spec, "properties")) {
+    if (!X.isNode(p)) return false;
+    const type = X.typeOf(p);
+    if (type === "SpreadElement") {
+      const inner = X.unwrap(p["argument"]);
+      const val = X.isNode(inner) ? input.outcomes.get(inner) : undefined;
+      if (val === undefined || input.forwardedParams.get(val) !== input.fnNode)
+        return false;
+      spreadCount += 1;
+      continue;
+    }
+    if (type !== "Property" || p["computed"] === true) return false;
+    const key = X.staticKey(p);
+    if (key === null || FORBIDDEN_FORWARDED_KEYS.has(key)) return false;
+  }
+  return spreadCount > 0;
+};
+
+export const applyImport = (input: {
+  readonly st: State;
+  readonly node: AstNode;
+  readonly resolveApi: (source: string, name: string) => string | null;
+  readonly bindApi: (local: string, path: string | null) => void;
+}): void => {
+  const from = X.textOf(input.node["source"], "value");
+  for (const s of X.nodesOf(input.node, "specifiers")) {
+    if (!X.isNode(s)) continue;
+    const type = X.typeOf(s);
+    let name = X.textOf(s["imported"], "name");
+    if (type === "ImportNamespaceSpecifier") name = "*";
+    else if (type === "ImportDefaultSpecifier") name = "default";
+    else if (name === "") name = X.textOf(s["imported"], "value");
+    const path = input.resolveApi(from, name);
+    for (const local of X.patternNames(s["local"])) input.bindApi(local, path);
+  }
+};
+
+export const runHoist = (input: {
+  readonly st: State;
+  readonly statements: ReadonlyArray<unknown>;
+  readonly declareName: (name: string) => void;
+  readonly declareFn: (name: string, node: AstNode) => void;
+}): void => {
+  for (const name of X.declaredNames(input.statements)) input.declareName(name);
+  for (const raw of input.statements) {
+    const s =
+      X.isNode(raw) && X.isNode(raw["declaration"]) ? raw["declaration"] : raw;
+    if (!X.isNode(s) || X.typeOf(s) !== "FunctionDeclaration") continue;
+    for (const name of X.patternNames(s["id"])) input.declareFn(name, s);
+  }
+};
+
+export const runBlock = (input: {
+  readonly st: State;
+  readonly statements: ReadonlyArray<unknown>;
+  readonly hoist: () => void;
+  readonly deadBranch: (node: unknown) => void;
+  readonly exec: (node: unknown) => void;
+}): void => {
+  input.hoist();
+  for (const s of input.statements) {
+    if (input.st.dead) {
+      if (X.typeOf(s) !== "FunctionDeclaration") input.deadBranch(s);
+      continue;
+    }
+    input.exec(s);
+  }
+};
+
+export const runSwitch = (input: {
+  readonly st: State;
+  readonly node: AstNode;
+  readonly evaluate: (s: State, expr: unknown) => void;
+  readonly hoist: (statements: ReadonlyArray<unknown>) => void;
+  readonly cloneState: (s: State) => State;
+  readonly scoped: <T>(run: () => T) => readonly [T, Effects];
+  readonly joinStates: (a: State, b: State) => readonly [State, Val];
+  readonly exec: (s: State, stmt: unknown) => void;
+  readonly havoc: (s: State, node: AstNode, mine: Effects) => void;
+}): void => {
+  const {
+    cloneState,
+    evaluate,
+    exec,
+    havoc,
+    hoist,
+    joinStates,
+    node,
+    scoped,
+    st,
+  } = input;
+  const cases = A.filter(X.nodesOf(node, "cases"), X.isNode);
+  hoist(A.flatMap(cases, (c) => X.nodesOf(c, "consequent")));
+  const entry = cloneState(st);
+  let through: State = { ...cloneState(st), dead: true };
+  let open = !A.some(cases, (c) => !X.isNode(c["test"]));
+  const [, mine] = scoped(() => {
+    for (const c of cases) {
+      const from = cloneState(entry);
+      if (X.isNode(c["test"])) evaluate(from, c["test"]);
+      const [start] = joinStates(from, through);
+      through = cloneState(start);
+      for (const s of X.nodesOf(c, "consequent"))
+        if (!through.dead) exec(through, s);
+      open ||= X.breaksOut(c);
+    }
+  });
+  havoc(st, node, mine);
+  st.dead = !open && through.dead;
+};
+
+export const joinEffects = (input: {
+  readonly a: Effects;
+  readonly b: Effects;
+}): Effects => {
+  const cells = new Marks(input.a.cells);
+  cells.addAll(input.b.cells);
+  return {
+    cells,
+    roams: input.a.roams || input.b.roams,
+    wandered: input.a.wandered === true || input.b.wandered === true,
+  };
+};
+
+export const isPlainRoam = (input: {
+  readonly effects: Effects;
+  readonly st: State;
+}): boolean => {
+  if (input.effects.wandered === true) input.st.wandered = true;
+  return (
+    input.effects.roams &&
+    input.effects.wandered !== true &&
+    input.st.wandered !== true
+  );
+};
+
+export const tryRegexLiteralExec = (input: {
+  readonly call: AstNode;
+  readonly key: string;
+  readonly spread: boolean;
+  readonly mayExecOverride: boolean;
+  readonly onCoerce: () => void;
+  readonly result: () => Val;
+}): Val | undefined => {
+  if (input.spread || input.mayExecOverride) return undefined;
+  const callee = X.unwrap(input.call["callee"]);
+  if (!X.isNode(callee) || X.typeOf(callee) !== "MemberExpression")
+    return undefined;
+  const obj = X.unwrap(callee["object"]);
+  if (
+    !X.isNode(obj) ||
+    X.typeOf(obj) !== "Literal" ||
+    obj["regex"] === undefined
+  )
+    return undefined;
+  input.onCoerce();
+  return input.result();
+};
+
+export const isActiveForwardedTape = (input: {
+  readonly isTape: boolean;
+  readonly itemCount: number;
+  readonly arg: unknown;
+  readonly activeExportedFn: AstNode | null;
+  readonly topFn: AstNode | undefined;
+  readonly forwardedParams: ReadonlyMap<Val, AstNode>;
+  readonly outcomes: ReadonlyMap<AstNode, Val>;
+}): boolean =>
+  input.isTape &&
+  input.itemCount === 1 &&
+  input.activeExportedFn !== null &&
+  input.topFn === input.activeExportedFn &&
+  isForwardedTapeSpec({
+    arg: input.arg,
+    fnNode: input.activeExportedFn,
+    forwardedParams: input.forwardedParams,
+    outcomes: input.outcomes,
+  });

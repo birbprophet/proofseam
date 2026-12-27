@@ -254,12 +254,15 @@ export interface Cell {
 export interface Effects {
   readonly cells: Marks;
   readonly roams: boolean;
+  readonly wandered?: boolean | undefined;
 }
 export interface State {
   vars: SlotMap<Binding, Val>;
   heap: SlotMap<Val, Cell>;
   dead: boolean;
   roaming: boolean;
+  wandered?: boolean | undefined;
+  coercing?: boolean | undefined;
 }
 
 export const NO_FIELDS: ReadonlyMap<string, Val> = new Map();
