@@ -1,12 +1,13 @@
 import * as A from "effect/Array";
 
 import * as X from "./obligation-syntax.ts";
-import type {
-  AstNode,
-  Effects,
-  FnVal,
-  State,
-  Val,
+import {
+  type AstNode,
+  type Effects,
+  type FnVal,
+  Marks,
+  type State,
+  type Val,
 } from "./obligation-values.ts";
 
 export interface EffectApiContext {
@@ -223,16 +224,51 @@ export const consoleLogRoot = (input: {
   return null;
 };
 
-export const hasCoercionHook = (input: {
+export type ConvertAction = "skip" | "keep-live" | "coerce-state" | "hook";
+
+export const convertAction = (input: {
+  readonly st: State;
+  readonly vals: ReadonlyArray<Val>;
+  readonly shaped: ReadonlySet<Val>;
+  readonly mayCoerce: boolean;
+  readonly mayHook?: boolean | undefined;
+  readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
+  readonly isRoaming: (v: Val) => boolean;
+  readonly charge: (work: number) => void;
+}): ConvertAction => {
+  let coerceState = false;
+  for (const val of input.vals) {
+    const kind = coercionKind({
+      st: input.st,
+      val,
+      shaped: input.shaped,
+      sourcesOf: input.sourcesOf,
+      charge: input.charge,
+      isRoaming: input.isRoaming,
+      mayCoerce: input.mayCoerce,
+      mayHook: input.mayHook,
+    });
+    if (kind === "hook") return "hook";
+    if (kind === "coerce-state") coerceState = true;
+  }
+  if (coerceState) return "coerce-state";
+  if (!input.mayCoerce && A.every(input.vals, input.isRoaming)) return "skip";
+  return "keep-live";
+};
+
+const coercionKind = (input: {
   readonly st: State;
   readonly val: Val;
   readonly shaped: ReadonlySet<Val>;
   readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
   readonly charge: (work: number) => void;
-}): boolean => {
+  readonly isRoaming?: ((v: Val) => boolean) | undefined;
+  readonly mayCoerce?: boolean | undefined;
+  readonly mayHook?: boolean | undefined;
+}): "none" | "coerce-state" | "hook" => {
   const seen = new Set<Val>();
-  const visit = (v: Val, depth: number): boolean => {
-    if (depth > 8 || seen.has(v)) return false;
+  const visit = (v: Val, depth: number): "none" | "coerce-state" | "hook" => {
+    if (depth > 8 || seen.has(v)) return "none";
     seen.add(v);
     input.charge(1);
     if (v.tag === "obj") {
@@ -242,19 +278,551 @@ export const hasCoercionHook = (input: {
         !cell.complete ||
         input.shaped.has(v) ||
         cell.fields.has("toString") ||
-        cell.fields.has("valueOf")
+        cell.fields.has("valueOf") ||
+        (v.isArray && cell.fields.has("join"))
       )
-        return true;
-      if (!v.isArray) return false;
+        return "hook";
+      if (!v.isArray) return "none";
+      let out: "none" | "coerce-state" = "none";
       for (const item of cell.fields.values()) {
-        if (visit(item, depth + 1)) return true;
+        const res = visit(item, depth + 1);
+        if (res === "hook") return "hook";
+        if (res === "coerce-state") out = "coerce-state";
       }
-      return false;
+      return out;
     }
+    if (v.tag === "fn") {
+      const cell = input.st.heap.get(v);
+      if (cell === undefined)
+        return input.mayCoerce === true ? "coerce-state" : "none";
+      return !cell.complete ||
+        input.shaped.has(v) ||
+        cell.fields.has("toString") ||
+        cell.fields.has("valueOf")
+        ? "hook"
+        : "none";
+    }
+    let out: "none" | "coerce-state" =
+      input.mayCoerce === true &&
+      (v.tag === "opaque" || input.isRoaming?.(v) === true)
+        ? "coerce-state"
+        : "none";
+    if (v.tag === "opaque" && input.mayHook === true) return "hook";
     for (const part of input.sourcesOf(v)) {
-      if (visit(part, depth + 1)) return true;
+      const res = visit(part, depth + 1);
+      if (res === "hook") return "hook";
+      if (res === "coerce-state") out = "coerce-state";
     }
-    return false;
+    return out;
   };
   return visit(input.val, 0);
 };
+
+const FORBIDDEN_FORWARDED_KEYS = new Set(["gen", "prop", "__proto__"]);
+const COERCION_KEYS = [
+  "valueOf",
+  "toString",
+  "toPrimitive",
+  "join",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+] as const;
+
+export const hasAnyCoercionKey = (index: {
+  readonly mayHold: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  index.hasAccessor(null) || A.some(COERCION_KEYS, (k) => index.mayHold(k));
+
+export const hasCallableCoercionHook = (index: {
+  readonly mayHookKey: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  index.hasAccessor(null) || A.some(COERCION_KEYS, (k) => index.mayHookKey(k));
+
+const isOwnArgumentsScope = (type: string): boolean =>
+  type === "FunctionDeclaration" ||
+  type === "FunctionExpression" ||
+  type === "ObjectMethod" ||
+  type === "ClassMethod";
+
+const usesArguments = (root: AstNode): boolean => {
+  const visit = (node: unknown): boolean => {
+    if (A.isArray(node)) {
+      for (const item of node) if (visit(item)) return true;
+      return false;
+    }
+    if (!X.isNode(node)) return false;
+    const type = X.typeOf(node);
+    if (node !== root && isOwnArgumentsScope(type))
+      return node["computed"] === true && visit(node["key"]);
+    if (type === "Identifier" && X.textOf(node, "name") === "arguments")
+      return true;
+    if (type === "MemberExpression" && node["computed"] !== true)
+      return visit(node["object"]);
+    if (
+      (type === "Property" ||
+        type === "PropertyDefinition" ||
+        type === "MethodDefinition") &&
+      node["computed"] !== true &&
+      node["shorthand"] !== true
+    )
+      return visit(node["value"]);
+    if (
+      type === "LabeledStatement" ||
+      type === "BreakStatement" ||
+      type === "ContinueStatement"
+    )
+      return type === "LabeledStatement" && visit(node["body"]);
+    if (
+      type === "ImportSpecifier" ||
+      type === "ImportDefaultSpecifier" ||
+      type === "ImportNamespaceSpecifier" ||
+      type === "ExportSpecifier"
+    )
+      return false;
+    for (const child of X.childrenOf(node)) if (visit(child)) return true;
+    return false;
+  };
+  return visit(root);
+};
+
+const blockLexicalNames = (
+  statements: ReadonlyArray<unknown>
+): ReadonlyArray<string> => {
+  const names: Array<string> = [];
+  for (const raw of statements) {
+    if (!X.isNode(raw)) continue;
+    const type = X.typeOf(raw);
+    if (type === "VariableDeclaration" && raw["kind"] !== "var") {
+      for (const d of X.nodesOf(raw, "declarations"))
+        if (X.isNode(d)) names.push(...X.patternNames(d["id"]));
+    } else if (type === "ClassDeclaration" || type === "FunctionDeclaration") {
+      names.push(...X.patternNames(raw["id"]));
+    }
+  }
+  return names;
+};
+
+const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
+  const refs = new Set<string>();
+  const extend = (
+    shadowed: ReadonlySet<string>,
+    names: ReadonlyArray<string>
+  ): ReadonlySet<string> => {
+    if (names.length === 0) return shadowed;
+    const next = new Set(shadowed);
+    for (const name of names) if (name !== "") next.add(name);
+    return next;
+  };
+  const visitPattern = (raw: unknown, shadowed: ReadonlySet<string>): void => {
+    if (!X.isNode(raw)) return;
+    const node = X.unwrap(raw);
+    if (!X.isNode(node)) return;
+    const type = X.typeOf(node);
+    if (type === "Identifier") return;
+    if (type === "AssignmentPattern") {
+      visitPattern(node["left"], shadowed);
+      visit(node["right"], shadowed);
+      return;
+    }
+    if (type === "RestElement") {
+      visitPattern(node["argument"], shadowed);
+      return;
+    }
+    if (type === "ArrayPattern") {
+      for (const el of X.nodesOf(node, "elements")) visitPattern(el, shadowed);
+      return;
+    }
+    if (type === "ObjectPattern") {
+      for (const prop of X.nodesOf(node, "properties")) {
+        if (!X.isNode(prop)) continue;
+        if (prop["computed"] === true) visit(prop["key"], shadowed);
+        visitPattern(prop["value"] ?? prop["argument"], shadowed);
+      }
+    }
+  };
+  const visit = (
+    raw: unknown,
+    shadowed: ReadonlySet<string>,
+    shadowSelfId = true
+  ): void => {
+    if (A.isArray(raw)) {
+      for (const item of raw) visit(item, shadowed);
+      return;
+    }
+    if (!X.isNode(raw)) return;
+    const node = raw;
+    const type = X.typeOf(node);
+    if (type === "Identifier") {
+      const name = X.textOf(node, "name");
+      if (!shadowed.has(name)) refs.add(name);
+      return;
+    }
+    if (type === "MemberExpression" && node["computed"] !== true) {
+      visit(node["object"], shadowed);
+      return;
+    }
+    if (
+      (type === "Property" ||
+        type === "PropertyDefinition" ||
+        type === "MethodDefinition") &&
+      node["computed"] !== true &&
+      node["shorthand"] !== true
+    ) {
+      visit(node["value"], shadowed);
+      return;
+    }
+    if (
+      type === "ImportSpecifier" ||
+      type === "ImportDefaultSpecifier" ||
+      type === "ImportNamespaceSpecifier"
+    )
+      return;
+    if (type === "ExportSpecifier") {
+      visit(node["local"], shadowed);
+      return;
+    }
+    if (type === "ExportNamedDeclaration") {
+      const decl = X.unwrap(node["declaration"]);
+      if (X.isNode(decl) && X.typeOf(decl) === "FunctionDeclaration") {
+        visit(decl, shadowed, false);
+      } else if (X.isNode(decl) && X.typeOf(decl) === "VariableDeclaration") {
+        for (const d of X.nodesOf(decl, "declarations")) {
+          if (!X.isNode(d)) continue;
+          visitPattern(d["id"], shadowed);
+          const init = X.unwrap(d["init"]);
+          visit(init, shadowed, !(X.isNode(init) && X.isFunction(init)));
+        }
+      } else {
+        visit(decl, shadowed);
+      }
+      for (const spec of X.nodesOf(node, "specifiers")) visit(spec, shadowed);
+      return;
+    }
+    if (type === "ExportDefaultDeclaration") {
+      const decl = X.unwrap(node["declaration"]);
+      visit(decl, shadowed, !(X.isNode(decl) && X.isFunction(decl)));
+      return;
+    }
+    if (type === "VariableDeclarator") {
+      visitPattern(node["id"], shadowed);
+      visit(node["init"], shadowed);
+      return;
+    }
+    if (X.isFunction(node)) {
+      const selfNames =
+        shadowSelfId && type === "FunctionExpression"
+          ? X.patternNames(node["id"])
+          : [];
+      const inner = extend(shadowed, [
+        ...selfNames,
+        ...A.flatMap(X.nodesOf(node, "params"), X.patternNames),
+        ...(X.isNode(node["body"]) ? X.hoistedVars(node["body"]) : []),
+      ]);
+      for (const p of X.nodesOf(node, "params")) visitPattern(p, inner);
+      visit(node["body"], inner);
+      return;
+    }
+    if (type === "ClassDeclaration" || type === "ClassExpression") {
+      const inner =
+        type === "ClassExpression"
+          ? extend(shadowed, X.patternNames(node["id"]))
+          : shadowed;
+      visit(node["superClass"], inner);
+      visit(node["body"], inner);
+      return;
+    }
+    if (type === "BlockStatement") {
+      const inner = extend(
+        shadowed,
+        blockLexicalNames(X.nodesOf(node, "body"))
+      );
+      for (const stmt of X.nodesOf(node, "body")) visit(stmt, inner);
+      return;
+    }
+    if (type === "CatchClause") {
+      const inner = extend(shadowed, X.patternNames(node["param"]));
+      visitPattern(node["param"], inner);
+      visit(node["body"], inner);
+      return;
+    }
+    if (
+      type === "ForStatement" ||
+      type === "ForInStatement" ||
+      type === "ForOfStatement"
+    ) {
+      const init = type === "ForStatement" ? node["init"] : node["left"];
+      const names: Array<string> = [];
+      if (
+        X.isNode(init) &&
+        X.typeOf(init) === "VariableDeclaration" &&
+        init["kind"] !== "var"
+      ) {
+        for (const d of X.nodesOf(init, "declarations"))
+          if (X.isNode(d)) names.push(...X.patternNames(d["id"]));
+      }
+      const inner = extend(shadowed, names);
+      for (const child of X.childrenOf(node)) visit(child, inner);
+      return;
+    }
+    if (type === "LabeledStatement") {
+      visit(node["body"], shadowed);
+      return;
+    }
+    if (type === "BreakStatement" || type === "ContinueStatement") return;
+    for (const child of X.childrenOf(node)) visit(child, shadowed);
+  };
+  visit(program, new Set());
+  return refs;
+};
+
+export const collectExportedFunctions = (
+  program: AstNode
+): ReadonlySet<AstNode> => {
+  const refs = collectReferencedNames(program);
+  const out = new Set<AstNode>();
+  const addIfUnreferenced = (
+    fn: AstNode,
+    names: ReadonlyArray<string>
+  ): void => {
+    if (usesArguments(fn)) return;
+    if (A.some(names, (n) => n !== "" && refs.has(n))) return;
+    out.add(fn);
+  };
+  const recordDecl = (decl: unknown): void => {
+    if (!X.isNode(decl)) return;
+    const type = X.typeOf(decl);
+    if (type === "FunctionDeclaration") {
+      addIfUnreferenced(decl, X.patternNames(decl["id"]));
+      return;
+    }
+    if (type !== "VariableDeclaration") return;
+    for (const d of X.nodesOf(decl, "declarations")) {
+      if (!X.isNode(d)) continue;
+      const init = X.unwrap(d["init"]);
+      if (!X.isFunction(init)) continue;
+      addIfUnreferenced(init, [
+        ...X.patternNames(d["id"]),
+        ...X.patternNames(init["id"]),
+      ]);
+    }
+  };
+  for (const raw of X.nodesOf(program, "body")) {
+    if (!X.isNode(raw)) continue;
+    const type = X.typeOf(raw);
+    if (type === "ExportNamedDeclaration") recordDecl(raw["declaration"]);
+    else if (type === "ExportDefaultDeclaration") {
+      const decl = X.unwrap(raw["declaration"]);
+      if (X.isFunction(decl))
+        addIfUnreferenced(decl, X.patternNames(decl["id"]));
+    }
+  }
+  return out;
+};
+
+const isForwardedTapeSpec = (input: {
+  readonly arg: unknown;
+  readonly fnNode: AstNode;
+  readonly forwardedParams: ReadonlyMap<Val, AstNode>;
+  readonly outcomes: ReadonlyMap<AstNode, Val>;
+}): boolean => {
+  if (input.forwardedParams.size === 0) return false;
+  const spec = X.unwrap(input.arg);
+  if (!X.isNode(spec) || X.typeOf(spec) !== "ObjectExpression") return false;
+  let spreadCount = 0;
+  for (const p of X.nodesOf(spec, "properties")) {
+    if (!X.isNode(p)) return false;
+    const type = X.typeOf(p);
+    if (type === "SpreadElement") {
+      const inner = X.unwrap(p["argument"]);
+      const val = X.isNode(inner) ? input.outcomes.get(inner) : undefined;
+      if (val === undefined || input.forwardedParams.get(val) !== input.fnNode)
+        return false;
+      spreadCount += 1;
+      continue;
+    }
+    if (type !== "Property" || p["computed"] === true) return false;
+    const key = X.staticKey(p);
+    if (key === null || FORBIDDEN_FORWARDED_KEYS.has(key)) return false;
+  }
+  return spreadCount > 0;
+};
+
+export const applyImport = (input: {
+  readonly st: State;
+  readonly node: AstNode;
+  readonly resolveApi: (source: string, name: string) => string | null;
+  readonly bindApi: (local: string, path: string | null) => void;
+}): void => {
+  const from = X.textOf(input.node["source"], "value");
+  for (const s of X.nodesOf(input.node, "specifiers")) {
+    if (!X.isNode(s)) continue;
+    const type = X.typeOf(s);
+    let name = X.textOf(s["imported"], "name");
+    if (type === "ImportNamespaceSpecifier") name = "*";
+    else if (type === "ImportDefaultSpecifier") name = "default";
+    else if (name === "") name = X.textOf(s["imported"], "value");
+    const path = input.resolveApi(from, name);
+    for (const local of X.patternNames(s["local"])) input.bindApi(local, path);
+  }
+};
+
+export const runHoist = (input: {
+  readonly st: State;
+  readonly statements: ReadonlyArray<unknown>;
+  readonly declareName: (name: string) => void;
+  readonly declareFn: (name: string, node: AstNode) => void;
+}): void => {
+  for (const name of X.declaredNames(input.statements)) input.declareName(name);
+  for (const raw of input.statements) {
+    const s =
+      X.isNode(raw) && X.isNode(raw["declaration"]) ? raw["declaration"] : raw;
+    if (!X.isNode(s) || X.typeOf(s) !== "FunctionDeclaration") continue;
+    for (const name of X.patternNames(s["id"])) input.declareFn(name, s);
+  }
+};
+
+export const runBlock = (input: {
+  readonly st: State;
+  readonly statements: ReadonlyArray<unknown>;
+  readonly hoist: () => void;
+  readonly deadBranch: (node: unknown) => void;
+  readonly exec: (node: unknown) => void;
+}): void => {
+  input.hoist();
+  for (const s of input.statements) {
+    if (input.st.dead) {
+      if (X.typeOf(s) !== "FunctionDeclaration") input.deadBranch(s);
+      continue;
+    }
+    input.exec(s);
+  }
+};
+
+export const runSwitch = (input: {
+  readonly st: State;
+  readonly node: AstNode;
+  readonly evaluate: (s: State, expr: unknown) => void;
+  readonly hoist: (statements: ReadonlyArray<unknown>) => void;
+  readonly cloneState: (s: State) => State;
+  readonly scoped: <T>(run: () => T) => readonly [T, Effects];
+  readonly joinStates: (a: State, b: State) => readonly [State, Val];
+  readonly exec: (s: State, stmt: unknown) => void;
+  readonly havoc: (s: State, node: AstNode, mine: Effects) => void;
+}): void => {
+  const {
+    cloneState,
+    evaluate,
+    exec,
+    havoc,
+    hoist,
+    joinStates,
+    node,
+    scoped,
+    st,
+  } = input;
+  const cases = A.filter(X.nodesOf(node, "cases"), X.isNode);
+  hoist(A.flatMap(cases, (c) => X.nodesOf(c, "consequent")));
+  const entry = cloneState(st);
+  let through: State = { ...cloneState(st), dead: true };
+  let open = !A.some(cases, (c) => !X.isNode(c["test"]));
+  const [, mine] = scoped(() => {
+    for (const c of cases) {
+      const from = cloneState(entry);
+      if (X.isNode(c["test"])) evaluate(from, c["test"]);
+      const [start] = joinStates(from, through);
+      through = cloneState(start);
+      for (const s of X.nodesOf(c, "consequent"))
+        if (!through.dead) exec(through, s);
+      open ||= X.breaksOut(c);
+    }
+  });
+  havoc(st, node, mine);
+  st.dead = !open && through.dead;
+};
+
+export const joinEffects = (input: {
+  readonly a: Effects;
+  readonly b: Effects;
+}): Effects => {
+  const cells = new Marks(input.a.cells);
+  cells.addAll(input.b.cells);
+  return {
+    cells,
+    roams: input.a.roams || input.b.roams,
+    wandered: input.a.wandered === true || input.b.wandered === true,
+  };
+};
+
+export const isPlainRoam = (input: {
+  readonly effects: Effects;
+  readonly st: State;
+}): boolean => {
+  if (input.effects.wandered === true) input.st.wandered = true;
+  return (
+    input.effects.roams &&
+    input.effects.wandered !== true &&
+    input.st.wandered !== true
+  );
+};
+
+export const isRegexOverridePossible = (input: {
+  readonly strange: boolean;
+  readonly shapedSize: number;
+  readonly mayWriteMember: (key: string) => boolean;
+  readonly mayAccessProto: boolean;
+  readonly mayHold: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  input.strange ||
+  input.shapedSize > 0 ||
+  input.hasAccessor("exec") ||
+  input.hasAccessor("test") ||
+  input.mayWriteMember("exec") ||
+  input.mayWriteMember("test") ||
+  (input.mayAccessProto && (input.mayHold("exec") || input.mayHold("test")));
+
+export const tryRegexLiteralExec = (input: {
+  readonly call: AstNode;
+  readonly key: string;
+  readonly spread: boolean;
+  readonly mayOverride: boolean;
+  readonly onCoerce: () => void;
+  readonly result: () => Val;
+}): Val | undefined => {
+  if (input.spread || input.mayOverride) return undefined;
+  const callee = X.unwrap(input.call["callee"]);
+  if (!X.isNode(callee) || X.typeOf(callee) !== "MemberExpression")
+    return undefined;
+  const obj = X.unwrap(callee["object"]);
+  if (
+    !X.isNode(obj) ||
+    X.typeOf(obj) !== "Literal" ||
+    obj["regex"] === undefined
+  )
+    return undefined;
+  input.onCoerce();
+  return input.result();
+};
+
+export const isActiveForwardedTape = (input: {
+  readonly isTape: boolean;
+  readonly itemCount: number;
+  readonly arg: unknown;
+  readonly activeExportedFn: AstNode | null;
+  readonly topFn: AstNode | undefined;
+  readonly forwardedParams: ReadonlyMap<Val, AstNode>;
+  readonly outcomes: ReadonlyMap<AstNode, Val>;
+}): boolean =>
+  input.isTape &&
+  input.itemCount === 1 &&
+  input.activeExportedFn !== null &&
+  input.topFn === input.activeExportedFn &&
+  isForwardedTapeSpec({
+    arg: input.arg,
+    fnNode: input.activeExportedFn,
+    forwardedParams: input.forwardedParams,
+    outcomes: input.outcomes,
+  });

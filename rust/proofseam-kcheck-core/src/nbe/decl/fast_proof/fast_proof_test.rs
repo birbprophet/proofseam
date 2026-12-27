@@ -920,3 +920,154 @@ fn astra_r1_nested_let_value_respects_depth_limit_without_stack_overflow() -> Ma
     assert_eq!(res, Err(KernelError::DepthLimitExceeded));
     Ok(())
 }
+
+fn check_shared_type_let(switches: Switches, with_erased_binder: bool) -> Made<()> {
+    let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+    let prop = tables.push_export(ExportNode::Sort(zero)).ok_or("prop")?;
+    let ty0 = tables.push_export(ExportNode::Sort(one)).ok_or("ty0")?;
+    let el = tables.intern_levels(&[]).ok_or("el")?;
+    let pair_ty = tables
+        .push_export(ExportNode::Forall(ty0, ty0))
+        .ok_or("pt1")?;
+    let pair_ty = tables
+        .push_export(ExportNode::Forall(ty0, pair_ty))
+        .ok_or("pt2")?;
+    let pn = tables.intern_name("P").ok_or("P")?;
+    let pairn = tables.intern_name("Pair").ok_or("Pair")?;
+    let unitn = tables.intern_name("Unit").ok_or("Unit")?;
+    let tn = tables.intern_name("shared_let_thm").ok_or("t")?;
+    let pt = tables.push_export(ExportNode::Const(pn, el)).ok_or("pt")?;
+    let unit = tables
+        .push_export(ExportNode::Const(unitn, el))
+        .ok_or("unit")?;
+    let pair = tables
+        .push_export(ExportNode::Const(pairn, el))
+        .ok_or("pair")?;
+    let mut cur = unit;
+    for _ in 0..32_usize {
+        let app1 = tables.push_export(ExportNode::App(pair, cur)).ok_or("a1")?;
+        let both = tables.push_export(ExportNode::App(app1, cur)).ok_or("a2")?;
+        cur = tables
+            .push_export(ExportNode::Let(ty0, both, both))
+            .ok_or("l")?;
+    }
+    let bv0 = tables.push_export(ExportNode::BVar(0)).ok_or("bv0")?;
+    let body = tables
+        .push_export(ExportNode::Let(ty0, cur, bv0))
+        .ok_or("body")?;
+    let (thm_ty, thm_val) = if with_erased_binder {
+        let inner_ty = tables.push_export(ExportNode::Forall(pt, pt)).ok_or("it")?;
+        let bv1 = tables.push_export(ExportNode::BVar(1)).ok_or("bv1")?;
+        let p_in_let = tables
+            .push_export(ExportNode::Let(ty0, cur, bv1))
+            .ok_or("pil")?;
+        (
+            inner_ty,
+            tables
+                .push_export(ExportNode::Lam(pt, p_in_let))
+                .ok_or("lam")?,
+        )
+    } else {
+        (
+            pt,
+            tables
+                .push_export(ExportNode::Let(ty0, body, pt))
+                .ok_or("wrap")?,
+        )
+    };
+    let mut checker = Checker::new(
+        &mut tables,
+        AxiomPolicy::custom([
+            String::from("P"),
+            String::from("Unit"),
+            String::from("Pair"),
+        ]),
+        LIMITS,
+        switches,
+        false,
+    )
+    .map_err(|err| format!("{err:?}"))?;
+    let axioms = [
+        ("P", tables.resolve_export(prop).ok_or("pe")?),
+        ("Unit", tables.resolve_export(ty0).ok_or("ue")?),
+        ("Pair", tables.resolve_export(pair_ty).ok_or("pae")?),
+    ]
+    .map(|(name, ty)| Declaration::Axiom {
+        header: DeclarationHeader {
+            name: String::from(name),
+            level_params: Vec::new(),
+            ty,
+        },
+        is_unsafe: false,
+    });
+    checker
+        .admit(&mut tables, &axioms)
+        .map_err(|err| format!("{err:?}"))?;
+    let res = checker.admit_entry(
+        &mut tables,
+        &Entry {
+            name: tn,
+            params: &[],
+            ty: thm_ty,
+            value: thm_val,
+            hints: None,
+        },
+    );
+    if with_erased_binder {
+        assert_eq!(res, Ok(()));
+    } else {
+        assert!(res.is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_type_let_dag_stays_linear() -> Made<()> {
+    check_shared_type_let(Switches::ALL, true)?;
+    check_shared_type_let(FAST_OFF, true)?;
+    check_shared_type_let(Switches::ALL, false)?;
+    check_shared_type_let(FAST_OFF, false)?;
+    Ok(())
+}
+
+#[test]
+fn far_telescope_and_nested_lam_let_stay_on_fast_path() -> Made<()> {
+    let mut text = String::from("(axiom P () Prop)\n(axiom Q () Prop)\n(axiom p0 () P)\n");
+    let mut ty = String::from("P");
+    let mut val = String::from("p0");
+    for i in (0..40_usize).rev() {
+        if i == 0 {
+            ty = format!("(! (x0 P) {ty})");
+            val = format!("(\\ (x0 P) {val})");
+        } else if i % 4 == 0 {
+            ty = format!("(! (u{i} Q) {ty})");
+            val = format!("(\\ (u{i} Q) {val})");
+        } else {
+            ty = format!("(! (x{i} P) {ty})");
+            val = format!("(\\ (x{i} P) {val})");
+        }
+    }
+    text.push_str("(thm far_tel () ");
+    text.push_str(&ty);
+    text.push(' ');
+    text.push_str(&val);
+    text.push_str(")\n");
+    let script = Script::parse(&text)?;
+    let (on_res, _) = run_script(&script, Switches::ALL, LIMITS)?;
+    let (off_res, _) = run_script(&script, FAST_OFF, LIMITS)?;
+    assert!(on_res.is_ok(), "far telescope fast failed: {on_res:?}");
+    assert!(off_res.is_ok(), "far telescope ref failed: {off_res:?}");
+
+    let nested = Script::parse(
+        "(axiom P () Prop)\n\
+         (axiom Q () Prop)\n\
+         (thm lam_let () (-> P Q P) (\\ (p P) (let h1 P p (\\ (u Q) (let h2 P h1 h2)))))\n",
+    )?;
+    let (on_n, _) = run_script(&nested, Switches::ALL, LIMITS)?;
+    let (off_n, _) = run_script(&nested, FAST_OFF, LIMITS)?;
+    assert!(on_n.is_ok(), "nested lam/let fast failed: {on_n:?}");
+    assert!(off_n.is_ok(), "nested lam/let ref failed: {off_n:?}");
+    Ok(())
+}

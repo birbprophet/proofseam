@@ -558,6 +558,9 @@ pub struct Recall {
     tiny: TinyTable,
     near: Table<NEAR>,
     wide: Table<WIDE>,
+    soft_tiny: TinyTable,
+    soft_near: Table<NEAR>,
+    soft_wide: Table<WIDE>,
     cells: Memo,
     noted: Vec<u64>,
 }
@@ -575,6 +578,9 @@ impl Recall {
             tiny: TinyTable::new(),
             near: Table::new(),
             wide: Table::new(),
+            soft_tiny: TinyTable::new(),
+            soft_near: Table::new(),
+            soft_wide: Table::new(),
             cells: Memo::new(MOST, true),
             noted: Vec::new(),
         }
@@ -604,6 +610,43 @@ impl Recall {
         })
     }
 
+    #[must_use]
+    #[inline]
+    pub fn find_soft(&self, key: &Key) -> Val {
+        let soft = if key.used == 0 {
+            NOTHING
+        } else if key.used <= TINY {
+            self.soft_tiny.find(key)
+        } else if key.used <= NEAR {
+            self.soft_near.find(key)
+        } else {
+            self.soft_wide.find(key)
+        };
+        if soft.value == Val::NONE {
+            self.find(key).value
+        } else {
+            soft.value
+        }
+    }
+
+    #[inline]
+    pub fn store_soft(&mut self, key: &Key, value: Val, pending: bool) {
+        if key.used == 0 || value == Val::NONE {
+            return;
+        }
+        let found = Found {
+            value,
+            ty: Val::NONE,
+        };
+        if key.used <= TINY {
+            self.soft_tiny.store(key, found, pending);
+        } else if key.used <= NEAR {
+            self.soft_near.store(key, found, pending);
+        } else {
+            self.soft_wide.store(key, found, pending);
+        }
+    }
+
     #[inline]
     pub fn store(&mut self, key: &Key, found: Found, pending: bool) {
         if key.used == 0 {
@@ -630,20 +673,32 @@ impl Recall {
 
     #[cfg(test)]
     pub fn held(&self) -> usize {
-        let tiny = self.tiny.held();
+        let tiny = self.tiny.held().saturating_add(self.soft_tiny.held());
         let near = self
             .near
             .entries
             .iter()
             .filter(|own| own.epoch == self.near.epoch);
+        let soft_near = self
+            .soft_near
+            .entries
+            .iter()
+            .filter(|own| own.epoch == self.soft_near.epoch);
         let wide = self
             .wide
             .entries
             .iter()
             .filter(|own| own.epoch == self.wide.epoch);
+        let soft_wide = self
+            .soft_wide
+            .entries
+            .iter()
+            .filter(|own| own.epoch == self.soft_wide.epoch);
         let tables = tiny
             .saturating_add(near.count())
-            .saturating_add(wide.count());
+            .saturating_add(soft_near.count())
+            .saturating_add(wide.count())
+            .saturating_add(soft_wide.count());
         tables.saturating_add(self.cells.held())
     }
 
@@ -651,6 +706,9 @@ impl Recall {
         self.tiny.forget_noted();
         self.near.forget_noted();
         self.wide.forget_noted();
+        self.soft_tiny.forget_noted();
+        self.soft_near.forget_noted();
+        self.soft_wide.forget_noted();
         for at in self.noted.drain(..) {
             self.cells.set(at, 0);
         }
@@ -660,6 +718,9 @@ impl Recall {
         self.tiny.noted.clear();
         self.near.noted.clear();
         self.wide.noted.clear();
+        self.soft_tiny.noted.clear();
+        self.soft_near.noted.clear();
+        self.soft_wide.noted.clear();
         self.noted.clear();
     }
 
@@ -667,6 +728,9 @@ impl Recall {
         self.tiny.clear();
         self.near.clear();
         self.wide.clear();
+        self.soft_tiny.clear();
+        self.soft_near.clear();
+        self.soft_wide.clear();
         self.cells.clear();
         self.noted.clear();
     }

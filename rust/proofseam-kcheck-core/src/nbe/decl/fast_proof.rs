@@ -83,6 +83,7 @@ struct MemoEntry {
     header: u64,
     used: u8,
     ty: Val,
+    value: Val,
     words: [u64; KEY_WORDS],
 }
 
@@ -92,6 +93,7 @@ impl MemoEntry {
         header: 0,
         used: u8::MAX,
         ty: Val::NONE,
+        value: Val::NONE,
         words: [0; KEY_WORDS],
     };
 }
@@ -109,32 +111,32 @@ impl FastMemo {
         }
     }
 
-    fn get(&self, key: &FastKey) -> Val {
+    fn get_full(&self, key: &FastKey) -> (Val, Val) {
         if self.entries.is_empty() {
-            return Val::NONE;
+            return (Val::NONE, Val::NONE);
         }
         let mask = self.entries.len().wrapping_sub(1);
         let mut slot = index(key.hash) & mask;
         for _ in 0..4 {
             let Some(entry) = self.entries.get(slot) else {
-                return Val::NONE;
+                return (Val::NONE, Val::NONE);
             };
             if entry.used == u8::MAX {
-                return Val::NONE;
+                return (Val::NONE, Val::NONE);
             }
             if entry.hash == key.hash
                 && entry.header == key.header
                 && index(u32::from(entry.used)) == key.used
                 && entry.words.get(..key.used) == key.words.get(..key.used)
             {
-                return entry.ty;
+                return (entry.ty, entry.value);
             }
             slot = slot.wrapping_add(1) & mask;
         }
-        Val::NONE
+        (Val::NONE, Val::NONE)
     }
 
-    fn set(&mut self, key: &FastKey, ty: Val) {
+    fn set(&mut self, key: &FastKey, ty: Val, value: Val) {
         let Ok(used) = u8::try_from(key.used) else {
             return;
         };
@@ -163,11 +165,17 @@ impl FastMemo {
                 && entry.used == used
                 && entry.words.get(..key.used) == key.words.get(..key.used);
             if empty || same {
+                let kept_val = if value != Val::NONE || empty {
+                    value
+                } else {
+                    entry.value
+                };
                 *entry = MemoEntry {
                     hash: key.hash,
                     header: key.header,
                     used,
                     ty,
+                    value: kept_val,
                     words: key.words,
                 };
                 if empty {
@@ -484,21 +492,43 @@ const fn mix(state: u64, value: u64) -> u64 {
     (state.rotate_left(29) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
+#[derive(Clone, Copy)]
+struct FrameMissing {
+    mask: u32,
+    count: usize,
+    far_count: usize,
+}
+
+impl FrameMissing {
+    const EMPTY: Self = Self {
+        mask: 0,
+        count: 0,
+        far_count: 0,
+    };
+
+    #[inline]
+    fn push(&mut self, missing: bool) {
+        if self.mask & (1_u32 << 30) != 0 {
+            self.far_count = self.far_count.saturating_add(1);
+        }
+        let bit = u32::from(missing);
+        self.mask = (self.mask.wrapping_shl(1) | bit) & !FAR_BIT;
+        if missing {
+            self.count = self.count.saturating_add(1);
+        }
+    }
+}
+
 #[inline]
-fn check_frame_no_missing(
-    core: &Core<'_>,
-    term: TermId,
-    missing_mask: u32,
-    missing_count: usize,
-) -> FastRes<()> {
-    if missing_count == 0 {
+fn check_frame_no_missing(core: &Core<'_>, term: TermId, missing: FrameMissing) -> FastRes<()> {
+    if missing.count == 0 {
         return Ok(());
     }
     let info = core.heap.terms.get(term);
     if info.closed() {
         return Ok(());
     }
-    if info.uses_far() || (info.mask & missing_mask != 0) {
+    if (info.uses_far() && missing.far_count != 0) || (info.mask & missing.mask != 0) {
         return Err(FALLBACK);
     }
     Ok(())
@@ -568,12 +598,63 @@ impl FastChecker {
         expected: Val,
         want: bool,
     ) -> FastRes<Out> {
+        let info = *core.heap.terms.get(term);
+        let shared = core.heap.terms.shared(term, &info);
+        let can_recall = shared
+            && self.env.check_no_missing(core, term, &info).is_ok()
+            && core.caches.enabled(0);
+        if can_recall && want {
+            let found = self.check_term_compound(core, term, &info, true)?;
+            if found.ty != expected && !from_res(core.conv(found.ty, expected))? {
+                return Err(FALLBACK);
+            }
+            return Ok(found.out);
+        }
+        let mut key = FastKey::EMPTY;
+        let use_memo = shared && !can_recall && self.env.fill_key(core, term, &info, &mut key);
+        if want && use_memo {
+            let (ty, value) = self.memo.get_full(&key);
+            if ty != Val::NONE && value != Val::NONE {
+                if ty != expected && !from_res(core.conv(ty, expected))? {
+                    return Err(FALLBACK);
+                }
+                return Ok(Out::Real(value));
+            }
+            from_res(core.enter())?;
+            let res = self.check_let(core, term, true);
+            core.leave();
+            let found = res?;
+            self.memo
+                .set(&key, found.ty, found.out.real().unwrap_or(Val::NONE));
+            if found.ty != expected && !from_res(core.conv(found.ty, expected))? {
+                return Err(FALLBACK);
+            }
+            return Ok(found.out);
+        }
+        let use_goal_memo = shared && !want && self.env.fill_key(core, term, &info, &mut key);
+        if can_recall {
+            let mut recalled_key = Key::EMPTY;
+            from_res(core.heap.key(term, &self.env.scope, &mut recalled_key))?;
+            let known = core.caches.recalled(&recalled_key);
+            if known.ty != Val::NONE {
+                if known.ty != expected && !from_res(core.conv(known.ty, expected))? {
+                    return Err(FALLBACK);
+                }
+                return Ok(Out::None);
+            }
+        }
+        if use_goal_memo && self.goal_memo.contains(&key, expected) {
+            return Ok(Out::None);
+        }
         from_res(core.enter())?;
         let saved = self.env.save(core);
         let result = (|| {
             let mut cur = term;
             let mut peeled = 0_usize;
             while let Node::Let(ty, val, body) = core.node(cur) {
+                if peeled > 0 && core.heap.terms.shared(cur, core.heap.terms.get(cur)) {
+                    break;
+                }
                 if peeled >= MAX_LET_PEEL {
                     return Err(FALLBACK);
                 }
@@ -594,7 +675,11 @@ impl FastChecker {
         })();
         self.env.restore(core, saved);
         core.leave();
-        result
+        let out = result?;
+        if use_goal_memo {
+            self.goal_memo.insert(&key, expected);
+        }
+        Ok(out)
     }
 
     fn push_let(
@@ -722,8 +807,6 @@ impl FastChecker {
             };
             let mut goal = goal;
             let mut frame = from_res(core.heap.opened(expected))?;
-            let mut frame_missing_mask = 0_u32;
-            let mut frame_missing_count = 0_usize;
             while let Node::Lam(ty, body) = core.node(term)
                 && let Node::Pi(domain, codomain) = core.node(goal)
             {
@@ -732,7 +815,6 @@ impl FastChecker {
                     || core.heap.terms.get(codomain).uses_bound();
                 let (_, own_out) = self.check_sort(core, ty, true)?;
                 let own = own_out.real().ok_or(FALLBACK)?;
-                check_frame_no_missing(core, domain, frame_missing_mask, frame_missing_count)?;
                 expect_val_safe(core, own, domain, &frame)?;
                 let bind = if used {
                     if self.env.missing_count != 0 {
@@ -740,14 +822,6 @@ impl FastChecker {
                         self.env.check_no_missing(core, term, info)?;
                     }
                     let term_reach = from_res(core.heap.reach(term, &self.env.scope))?;
-                    if frame_missing_count != 0 {
-                        check_frame_no_missing(
-                            core,
-                            goal,
-                            frame_missing_mask,
-                            frame_missing_count,
-                        )?;
-                    }
                     let goal_reach = from_res(core.heap.reach(goal, &frame))?;
                     let level = term_reach.max(goal_reach).max(core.heap.level(own));
                     let local = from_res(core.heap.local(level, own))?;
@@ -760,10 +834,6 @@ impl FastChecker {
                     Bind::Erased(_) | Bind::Unused => Val::NONE,
                 };
                 let bit = u32::from(!matches!(bind, Bind::Real(_)));
-                frame_missing_mask = (frame_missing_mask.wrapping_shl(1) | bit) & !FAR_BIT;
-                if bit != 0 {
-                    frame_missing_count = frame_missing_count.saturating_add(1);
-                }
                 let next = from_res(core.heap.deepen_pair(&self.env.scope, &mut frame, heap_val))?;
                 self.env.scope = next;
                 self.env.missing_mask = (self.env.missing_mask.wrapping_shl(1) | bit) & !FAR_BIT;
@@ -774,7 +844,6 @@ impl FastChecker {
                 term = body;
                 goal = codomain;
             }
-            check_frame_no_missing(core, goal, frame_missing_mask, frame_missing_count)?;
             if !matches!(core.node(term), Node::Lam(..) | Node::Let(..)) {
                 let found = self.check_term(core, term, false)?;
                 return expect_val_safe(core, found.ty, goal, &frame);
@@ -881,13 +950,13 @@ impl FastChecker {
             }
         }
         let mut key = FastKey::EMPTY;
-        let use_memo = !want && !can_recall && self.env.fill_key(core, term, info, &mut key);
+        let use_memo = !can_recall && self.env.fill_key(core, term, info, &mut key);
         if use_memo {
-            let known = self.memo.get(&key);
-            if known != Val::NONE {
+            let (ty, value) = self.memo.get_full(&key);
+            if ty != Val::NONE && (!want || value != Val::NONE) {
                 return Ok(Typed {
-                    ty: known,
-                    out: Out::None,
+                    ty,
+                    out: if want { Out::Real(value) } else { Out::None },
                 });
             }
         }
@@ -899,7 +968,8 @@ impl FastChecker {
             let val = typed.out.real().unwrap_or(Val::NONE);
             core.caches.recall(&recalled_key, val, typed.ty);
         } else if use_memo {
-            self.memo.set(&key, typed.ty);
+            self.memo
+                .set(&key, typed.ty, typed.out.real().unwrap_or(Val::NONE));
         }
         if let Out::Real(val) = typed.out {
             core.caches.set(Side::Type, val, typed.ty);
@@ -940,6 +1010,9 @@ impl FastChecker {
             let mut cur = term;
             let mut peeled = 0_usize;
             while let Node::Let(ty, val, body) = core.node(cur) {
+                if peeled > 0 && core.heap.terms.shared(cur, core.heap.terms.get(cur)) {
+                    break;
+                }
                 if peeled >= MAX_LET_PEEL {
                     return Err(FALLBACK);
                 }
@@ -1112,8 +1185,7 @@ impl FastChecker {
             from_res(core.heap.scope(root))?
         };
         let mut frame_grown = false;
-        let mut frame_missing_mask = 0_u32;
-        let mut frame_missing_count = 0_usize;
+        let mut frame_missing = FrameMissing::EMPTY;
         let step: FastRes<(Val, bool)> = (|| {
             let mut consumed = 0_usize;
             while self.spine.len() > base
@@ -1124,24 +1196,12 @@ impl FastChecker {
                 let is_skip = u32::try_from(consumed)
                     .is_ok_and(|bit| bit < 64 && skip.wrapping_shr(bit) & 1 != 0);
                 let pushed_val = if !want && (!dep || is_skip) {
-                    let arg_out = self.check_arg_against_tel(
-                        core,
-                        arg,
-                        param,
-                        &frame,
-                        (frame_missing_mask, frame_missing_count),
-                        false,
-                    )?;
+                    let arg_out =
+                        self.check_arg_against_tel(core, arg, param, &frame, frame_missing, false)?;
                     if dep { arg_out.real() } else { None }
                 } else {
-                    let arg_out = self.check_arg_against_tel(
-                        core,
-                        arg,
-                        param,
-                        &frame,
-                        (frame_missing_mask, frame_missing_count),
-                        true,
-                    )?;
+                    let arg_out =
+                        self.check_arg_against_tel(core, arg, param, &frame, frame_missing, true)?;
                     let val = arg_out.real().ok_or(FALLBACK)?;
                     if want {
                         self.args.push(val);
@@ -1149,25 +1209,17 @@ impl FastChecker {
                     Some(val)
                 };
                 if dep || frame_grown {
-                    let (hv, bit) = pushed_val.map_or((Val::NONE, 1_u32), |v| (v, 0_u32));
-                    frame_missing_mask = (frame_missing_mask.wrapping_shl(1) | bit) & !FAR_BIT;
-                    if bit != 0 {
-                        frame_missing_count = frame_missing_count.saturating_add(1);
-                    }
-                    from_res(core.heap.extend(&mut frame, hv))?;
+                    frame_missing.push(dep && pushed_val.is_none());
+                    from_res(
+                        core.heap
+                            .extend(&mut frame, pushed_val.unwrap_or(Val::NONE)),
+                    )?;
                     frame_grown = true;
                 }
                 consumed = consumed.wrapping_add(1);
             }
             let done = self.spine.len() == base;
-            let ty = eval_tel_result_safe(
-                core,
-                span,
-                consumed,
-                &frame,
-                frame_missing_mask,
-                frame_missing_count,
-            )?;
+            let ty = eval_tel_result_safe(core, span, consumed, &frame, frame_missing)?;
             Ok((ty, done))
         })();
         if frame_grown {
@@ -1196,12 +1248,12 @@ impl FastChecker {
         arg: TermId,
         param: TelParam,
         frame: &Scope,
-        (frame_missing_mask, frame_missing_count): (u32, usize),
+        frame_missing: FrameMissing,
         want_val: bool,
     ) -> FastRes<Out> {
         let anode = core.node(arg);
         if matches!(anode, Node::Lam(..)) {
-            check_frame_no_missing(core, param.domain, frame_missing_mask, frame_missing_count)?;
+            check_frame_no_missing(core, param.domain, frame_missing)?;
             let expected = eval_tel_domain(core, param, frame)?;
             return self.check_goal(core, arg, expected, want_val);
         }
@@ -1209,12 +1261,7 @@ impl FastChecker {
             return match self.env.get(idx) {
                 Some(Bind::Real(val)) => {
                     let aty = from_res(core.infer(val))?;
-                    check_frame_no_missing(
-                        core,
-                        param.domain,
-                        frame_missing_mask,
-                        frame_missing_count,
-                    )?;
+                    check_frame_no_missing(core, param.domain, frame_missing)?;
                     expect_tel_safe(core, aty, param, frame)?;
                     Ok(Out::Real(val))
                 }
@@ -1225,12 +1272,7 @@ impl FastChecker {
                             return Ok(Out::Erased(aty));
                         }
                     }
-                    check_frame_no_missing(
-                        core,
-                        param.domain,
-                        frame_missing_mask,
-                        frame_missing_count,
-                    )?;
+                    check_frame_no_missing(core, param.domain, frame_missing)?;
                     expect_tel_safe(core, aty, param, frame)?;
                     Ok(Out::Erased(aty))
                 }
@@ -1238,7 +1280,7 @@ impl FastChecker {
             };
         }
         let found = self.check_term(core, arg, want_val)?;
-        check_frame_no_missing(core, param.domain, frame_missing_mask, frame_missing_count)?;
+        check_frame_no_missing(core, param.domain, frame_missing)?;
         expect_tel_safe(core, found.ty, param, frame)?;
         Ok(found.out)
     }
@@ -1267,8 +1309,6 @@ impl FastChecker {
             };
             let vars = core.heap.vars_len();
             let mut frame = from_res(core.heap.frame(ty))?;
-            let mut frame_missing_mask = 0_u32;
-            let mut frame_missing_count = 0_usize;
             let step: FastRes<Val> = (|| {
                 let mut body = term;
                 while self.spine.len() > base
@@ -1278,22 +1318,10 @@ impl FastChecker {
                     let dep = core.heap.terms.get(inner).uses_bound();
                     let need_val = want || dep;
                     let arg_out = if matches!(core.node(arg), Node::Lam(..)) {
-                        check_frame_no_missing(
-                            core,
-                            domain,
-                            frame_missing_mask,
-                            frame_missing_count,
-                        )?;
                         let expected = from_res(core.eval(domain, frame.scope()))?;
                         self.check_goal(core, arg, expected, need_val)?
                     } else {
                         let found = self.check_term(core, arg, need_val)?;
-                        check_frame_no_missing(
-                            core,
-                            domain,
-                            frame_missing_mask,
-                            frame_missing_count,
-                        )?;
                         expect_val_safe(core, found.ty, domain, frame.scope())?;
                         found.out
                     };
@@ -1306,15 +1334,9 @@ impl FastChecker {
                     } else {
                         Val::NONE
                     };
-                    let bit = u32::from(hv == Val::NONE);
-                    frame_missing_mask = (frame_missing_mask.wrapping_shl(1) | bit) & !FAR_BIT;
-                    if bit != 0 {
-                        frame_missing_count = frame_missing_count.saturating_add(1);
-                    }
                     from_res(core.heap.grow(&mut frame, hv))?;
                     body = inner;
                 }
-                check_frame_no_missing(core, body, frame_missing_mask, frame_missing_count)?;
                 from_res(core.eval(body, frame.scope()))
             })();
             core.heap.truncate_vars(vars);
@@ -1359,8 +1381,7 @@ fn eval_tel_result_safe(
     span: TelSpan,
     consumed: usize,
     scope: &Scope,
-    missing_mask: u32,
-    missing_count: usize,
+    frame_missing: FrameMissing,
 ) -> FastRes<Val> {
     if consumed == index(span.len) && span.done {
         if span.body_flags & TEL_BODY_BVAR != 0 {
@@ -1376,7 +1397,7 @@ fn eval_tel_result_safe(
                 return Ok(known);
             }
         }
-        check_frame_no_missing(core, span.body, missing_mask, missing_count)?;
+        check_frame_no_missing(core, span.body, frame_missing)?;
         return from_res(core.eval(span.body, scope));
     }
     if let Some(param) = core.caches.telescopes.param(span, consumed) {
@@ -1386,10 +1407,10 @@ fn eval_tel_result_safe(
                 return Ok(known);
             }
         }
-        check_frame_no_missing(core, param.pi, missing_mask, missing_count)?;
+        check_frame_no_missing(core, param.pi, frame_missing)?;
         return from_res(core.eval(param.pi, scope));
     }
-    check_frame_no_missing(core, span.body, missing_mask, missing_count)?;
+    check_frame_no_missing(core, span.body, frame_missing)?;
     from_res(core.eval(span.body, scope))
 }
 
