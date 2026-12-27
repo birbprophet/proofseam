@@ -1,6 +1,9 @@
+mod fast_proof;
+
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
+use self::fast_proof::{FAST_PROOF_BIT, FastOutcome, try_accept};
 use super::constant::Kind;
 use super::fail::{Fail, Res};
 use super::library::Draft;
@@ -110,7 +113,7 @@ pub(super) fn admit(core: &mut Core<'_>, header: &Header, body: Body) -> Res<()>
             if !core.level_zero(sort)? {
                 return Err(Fail::NotProp(header.name).into());
             }
-            check_value(core, header, value)
+            check_theorem(core, header, value)
         }
     }
 }
@@ -145,6 +148,37 @@ fn method_arity(draft: &mut Draft<'_>, value: TermId) -> usize {
 
 fn check_value(core: &mut Core<'_>, header: &Header, value: TermId) -> Res<()> {
     check_scope(core, header, value)?;
+    let expected = core.open_term(header.ty)?;
+    core.check_goal(value, &Scope::empty(), expected, false)?;
+    Ok(())
+}
+
+fn restore_theorem_state(core: &mut Core<'_>) {
+    core.steps = 0;
+    core.ceiling = core.limits.max_steps;
+    core.wasted = 0;
+    core.depth = 0;
+    core.retreats = 0;
+    core.fresh_level = 0;
+    core.args.clear();
+    core.trail.clear();
+    core.spine.clear();
+    core.heap.truncate_vars(0);
+    core.levels.refuel(core.limits.max_steps);
+}
+
+fn check_theorem(core: &mut Core<'_>, header: &Header, value: TermId) -> Res<()> {
+    check_scope(core, header, value)?;
+    if core.caches.enabled(FAST_PROOF_BIT) {
+        match try_accept(core, header.ty, value) {
+            FastOutcome::Accepted => return Ok(()),
+            FastOutcome::Steps(err) => return Err(err),
+            FastOutcome::Fallback => {}
+        }
+        restore_theorem_state(core);
+        core.reset();
+        let _ = check_header(core, header)?;
+    }
     let expected = core.open_term(header.ty)?;
     core.check_goal(value, &Scope::empty(), expected, false)?;
     Ok(())
