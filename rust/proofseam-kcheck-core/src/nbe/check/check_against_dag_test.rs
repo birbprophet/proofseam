@@ -3,6 +3,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::super::fail::Res;
 use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made, Random};
 use super::super::state::{Core, Switches};
@@ -865,4 +866,406 @@ fn budget_monotone_check_against_closed_single_open_and_random_dags() -> Made<()
         assert_budget_monotone(&tables, &library, term_of(&tables, root)?, &label)?;
     }
     Ok(())
+}
+
+struct Tails {
+    tables: Tables,
+    prop: TermId,
+    invalid: TermId,
+    wrappers: Vec<(TermId, TermId)>,
+}
+
+impl Tails {
+    fn new(n: u32, far: bool) -> Made<Self> {
+        Self::build(n, far, false)
+    }
+
+    fn build(n: u32, far: bool, distinct: bool) -> Made<Self> {
+        let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
+        let invalid = push_node(&mut tables, ExportNode::Lam(prop, prop))?;
+        let (mut lam, mut pi) = (prop, ty);
+        for idx in (0..n).rev() {
+            let dom = if idx < 4 {
+                push_node(
+                    &mut tables,
+                    ExportNode::BVar(idx.saturating_mul(2).saturating_add(1)),
+                )?
+            } else if far && idx == n.saturating_sub(1) {
+                push_node(&mut tables, ExportNode::BVar(n.saturating_add(64)))?
+            } else {
+                prop
+            };
+            lam = push_node(&mut tables, ExportNode::Lam(dom, lam))?;
+            pi = push_node(&mut tables, ExportNode::Forall(dom, pi))?;
+        }
+        let mut wrappers = Vec::new();
+        for i in 0..n {
+            let dom = if distinct {
+                push_node(&mut tables, ExportNode::Forall(prop, prop))?
+            } else if i & 1 == 0 {
+                prop
+            } else {
+                ty
+            };
+            let l = push_node(&mut tables, ExportNode::Lam(dom, lam))?;
+            let p = push_node(&mut tables, ExportNode::Forall(dom, pi))?;
+            wrappers.push((term_of(&tables, l)?, term_of(&tables, p)?));
+        }
+        let tail = term_of(&tables, lam)?;
+        let info = tables.terms.base().get(tail.0).ok_or("tail")?;
+        assert_eq!(info.uses_far(), far);
+        assert!(info.shared() && info.mask.count_ones() > 2);
+        Ok(Self {
+            prop: term_of(&tables, prop)?,
+            invalid: term_of(&tables, invalid)?,
+            tables,
+            wrappers,
+        })
+    }
+
+    fn scope(&self, core: &mut Core<'_>, bad: Option<u32>) -> Res<Scope> {
+        let value = core.eval(self.prop, &TOP)?;
+        let invalid = core.eval(self.invalid, &TOP)?;
+        let mut scope = TOP;
+        for i in (0..=64).rev() {
+            core.heap
+                .extend(&mut scope, if Some(i) == bad { invalid } else { value })?;
+        }
+        Ok(scope)
+    }
+
+    fn run(&self, core: &mut Core<'_>, body: bool) -> Res<()> {
+        let scope = self.scope(core, None)?;
+        for &(lam, pi) in &self.wrappers {
+            let before = snap(core);
+            let result = if body {
+                core.check(lam, &scope, false).map(|_| ())
+            } else {
+                let expected = core.eval(pi, &scope)?;
+                core.check_goal(lam, &scope, expected, false).map(|_| ())
+            };
+            assert_clean(core, before, "wide tail");
+            result?;
+        }
+        Ok(())
+    }
+
+    fn cliffs(&self, lib: &Library, body: bool, switches: Switches) -> Made<[u64; 3]> {
+        let mut out = [0; 3];
+        let setters: [LimitSetter; 3] = [
+            |l, v| Limits { max_steps: v, ..l },
+            |l, v| Limits {
+                max_nodes: u32::try_from(v).unwrap_or(u32::MAX),
+                ..l
+            },
+            |l, v| Limits {
+                max_depth: u32::try_from(v).unwrap_or(u32::MAX),
+                ..l
+            },
+        ];
+        for (min, set) in out.iter_mut().zip(setters) {
+            let accepts = |v| {
+                let mut core =
+                    Core::new(&self.tables, lib, set(BIG_LIMITS, v), switches, true, None);
+                self.run(&mut core, body).is_ok()
+            };
+            let (mut lo, mut hi) = (0_u64, 1_u64 << 16);
+            if !accepts(hi) {
+                return Err(String::from("wide upper bound"));
+            }
+            while lo < hi {
+                let mid = lo.midpoint(hi);
+                if accepts(mid) {
+                    hi = mid;
+                } else {
+                    lo = mid.saturating_add(1);
+                }
+            }
+            assert!(accepts(lo) && !accepts(lo.saturating_sub(1)));
+            *min = lo;
+        }
+        Ok(out)
+    }
+}
+
+#[test]
+fn wide_tail_cliffs() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for far in [false, true] {
+        let dag = Tails::new(16, far)?;
+        for body in [false, true] {
+            let all = dag.cliffs(&lib, body, Switches::ALL)?;
+            let none = dag.cliffs(&lib, body, Switches::NONE)?;
+            assert_eq!(all, [53, if far { 881 } else { 81 }, 2]);
+            let baseline = match (far, body) {
+                (false, _) => [293, 81, 2],
+                (true, false) => [293, 881, 2],
+                (true, true) => [293, 936, 2],
+            };
+            for ((head, uncached), main) in all.into_iter().zip(none).zip(baseline) {
+                assert!(
+                    head <= uncached && head <= main,
+                    "far={far} body={body} all={all:?} none={none:?} main={baseline:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_tail_steps_and_cache_lifecycle_match_uncached_checks() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for far in [false, true] {
+        for body in [false, true] {
+            let mut fast = Vec::new();
+            let mut slow = Vec::new();
+            for n in [64, 128, 256] {
+                let dag = Tails::new(n, far)?;
+                for switches in [Switches::NONE, Switches::ALL] {
+                    let mut core = Core::new(&dag.tables, &lib, BIG_LIMITS, switches, true, None);
+                    let run = |core: &mut Core<'_>| {
+                        dag.run(core, body)
+                            .map_err(|e| format!("{far} {body} {n} {switches:?}: {e:?}"))
+                    };
+                    run(&mut core)?;
+                    let count = |core: &Core<'_>| {
+                        core.caches.far[0]
+                            .iter()
+                            .map(super::inner_memo::Far::held)
+                            .sum::<usize>()
+                    };
+                    if switches == Switches::NONE {
+                        slow.push(core.steps);
+                        assert_eq!(count(&core), 0);
+                        assert_eq!(core.caches.fits.held(), 0);
+                        assert_eq!(core.caches.bodies.held(), 0);
+                    } else {
+                        fast.push(core.steps);
+                        assert_eq!(count(&core), 1);
+                        let steps = core.steps;
+                        core.caches.begin_pending();
+                        assert_eq!(count(&core), 0);
+                        run(&mut core)?;
+                        assert_eq!(count(&core), 1);
+                        core.caches.end_pending();
+                        assert_eq!(count(&core), 1);
+                        assert!(core.caches.far[1].iter().all(|m| m.held() == 0));
+                        core.reset();
+                        assert_eq!(count(&core), 0);
+                        let before = core.steps;
+                        run(&mut core)?;
+                        assert_eq!(core.steps.saturating_sub(before), steps);
+                    }
+                }
+            }
+            assert_linear_steps(&fast, 5, 2, "wide")?;
+            assert!(
+                slow.windows(2)
+                    .all(|w| matches!(w, [a, b] if *b >= a.saturating_mul(3))),
+                "{slow:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_tail_each_capture_is_required_on_warm_and_fresh_checkers() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for far in [false, true] {
+        let dag = Tails::new(72, far)?;
+        let &(lam, pi) = dag.wrappers.first().ok_or("wrapper")?;
+        for idx in [0, 1, 2, 3, 64] {
+            if !far && idx == 64 {
+                continue;
+            }
+            for body in [false, true] {
+                for (switches, warm) in [
+                    (Switches::NONE, false),
+                    (Switches::ALL, false),
+                    (Switches::ALL, true),
+                ] {
+                    let mut core = Core::new(&dag.tables, &lib, BIG_LIMITS, switches, true, None);
+                    if warm {
+                        dag.run(&mut core, body).map_err(|e| format!("{e:?}"))?;
+                    }
+                    let good = dag.scope(&mut core, None).map_err(|e| format!("{e:?}"))?;
+                    let bad = dag
+                        .scope(&mut core, Some(idx))
+                        .map_err(|e| format!("{e:?}"))?;
+                    let before = snap(&core);
+                    let held = core.caches.far[0]
+                        .iter()
+                        .map(super::inner_memo::Far::held)
+                        .sum::<usize>();
+                    if body {
+                        assert!(core.check(lam, &bad, false).is_err());
+                    } else {
+                        let expected = core.eval(pi, &good).map_err(|e| format!("{e:?}"))?;
+                        assert!(core.check_goal(lam, &bad, expected, false).is_err());
+                        let wrong = core.eval(pi, &bad).map_err(|e| format!("{e:?}"))?;
+                        assert!(core.check_goal(lam, &good, wrong, false).is_err());
+                    }
+                    assert_clean(&core, before, "wide invalid capture");
+                    assert_eq!(
+                        core.caches.far[0]
+                            .iter()
+                            .map(super::inner_memo::Far::held)
+                            .sum::<usize>(),
+                        held
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_probe_and_saturation_preserve_heap_and_near_entries() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for far in [false, true] {
+        let dag = Tails::new(8, far)?;
+        let &(lam, pi) = dag.wrappers.first().ok_or("wrapper")?;
+        let mut core = Core::new(&dag.tables, &lib, BIG_LIMITS, Switches::ALL, true, None);
+        let exercise = |core: &mut Core<'_>| -> Res<()> {
+            let prop = core.check(dag.prop, &TOP, true)?.value;
+            let outer = dag.scope(core, None)?;
+            let start = core.heap.vars_len();
+            let sentinel = 0x5a5a_0001;
+            core.caches.fits.set(sentinel, 7);
+            core.caches.bodies.set(sentinel, 9);
+            for i in 0..5000 {
+                let value = core.heap.local(i, prop)?;
+                let scope = core.heap.bind(&outer, value)?;
+                let expected = core.eval(pi, &scope)?;
+                let size = core.heap.size();
+                for _ in 0..2 {
+                    super::inner_memo::check_against(core, lam, &scope, expected)?;
+                    let base = core.heap.vars_len();
+                    super::inner_memo::check_body(core, lam, &scope)?;
+                    core.heap.truncate_vars(base);
+                    assert_eq!(core.heap.size(), size);
+                }
+                core.heap.truncate_vars(start);
+            }
+            assert_eq!(core.caches.fits.get(sentinel), Some(7));
+            assert_eq!(core.caches.bodies.get(sentinel), Some(9));
+            for memo in &core.caches.far[0] {
+                assert!((2000..=4096).contains(&memo.held()), "{}", memo.held());
+            }
+            Ok(())
+        };
+        exercise(&mut core).map_err(|e| format!("saturation {far} {e:?}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_roots_domains_bodies_and_codomains_are_independent() -> Made<()> {
+    let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
+    let name = tables.intern_name("u").ok_or("u")?;
+    let mut lib = Library::new(Vec::new());
+    let params = lib.note_params(&[name]).map_err(|e| format!("{e:?}"))?;
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+    let param = tables.push_level(Level::Param(name)).ok_or("param")?;
+    let succ = tables.push_level(Level::Succ(param)).ok_or("succ")?;
+    let source = push_node(&mut tables, ExportNode::Sort(param))?;
+    let target = push_node(&mut tables, ExportNode::Sort(succ))?;
+    let capture = push_node(&mut tables, ExportNode::BVar(65))?;
+    let leaf = push_node(&mut tables, ExportNode::Let(ty, source, prop))?;
+    let invalid = push_node(&mut tables, ExportNode::App(prop, prop))?;
+    let mut wrap = |domain, body, goal| -> Made<TermId> {
+        let bind = |a, b| {
+            if goal {
+                ExportNode::Forall(a, b)
+            } else {
+                ExportNode::Lam(a, b)
+            }
+        };
+        let tail = push_node(&mut tables, bind(domain, body))?;
+        let _ = push_node(&mut tables, bind(ty, tail))?;
+        let wrapper = push_node(&mut tables, bind(prop, tail))?;
+        term_of(&tables, wrapper)
+    };
+    let lam = wrap(capture, leaf, false)?;
+    let pi = wrap(capture, target, true)?;
+    let bad_body = wrap(capture, invalid, false)?;
+    let bad_domain = wrap(invalid, leaf, false)?;
+    let bad_result = wrap(capture, prop, true)?;
+    let wrong_domain = wrap(ty, target, true)?;
+    let prop_id = term_of(&tables, prop)?;
+    for (switches, warm) in [
+        (Switches::NONE, false),
+        (Switches::ALL, false),
+        (Switches::ALL, true),
+    ] {
+        let mut core = Core::new(&tables, &lib, BIG_LIMITS, switches, true, None);
+        let mut rooted = |level| -> Res<Scope> {
+            let ls = core.heap.terms.level_list(&[level])?;
+            let root = core.heap.root(params, ls)?;
+            let mut scope = core.heap.scope(root)?;
+            let value = core.eval(prop_id, &TOP)?;
+            for _ in 0..65 {
+                core.heap.extend(&mut scope, value)?;
+            }
+            Ok(scope)
+        };
+        let good = rooted(zero).map_err(|e| format!("{e:?}"))?;
+        let wrong = rooted(one).map_err(|e| format!("{e:?}"))?;
+        let expected = core.eval(pi, &good).map_err(|e| format!("{e:?}"))?;
+        if warm {
+            core.check_goal(lam, &good, expected, false)
+                .map_err(|e| format!("{e:?}"))?;
+            core.check(lam, &good, false)
+                .map_err(|e| format!("{e:?}"))?;
+            assert!(core.caches.far[0].iter().all(|m| m.held() == 1));
+        }
+        for (term, scope) in [(lam, wrong), (bad_domain, good), (bad_body, good)] {
+            assert!(core.check_goal(term, &scope, expected, false).is_err());
+            assert!(core.check(term, &scope, false).is_err());
+        }
+        for (goal, scope) in [(pi, wrong), (bad_result, good), (wrong_domain, good)] {
+            let value = core.eval(goal, &scope).map_err(|e| format!("{e:?}"))?;
+            assert!(core.check_goal(lam, &good, value, false).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn distinct_wrapper_domains_keep_far_pi_and_lambda_checks_linear() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    let mut steps = Vec::new();
+    for n in [64_u32, 128, 256] {
+        let dag = Tails::build(n, true, true)?;
+        let check = |core: &mut Core<'_>| -> Res<()> {
+            let prop = core.eval(dag.prop, &TOP)?;
+            let mut scope = TOP;
+            for _ in 0..65 {
+                scope = core.heap.deepen(&scope, prop)?;
+            }
+            for &(lam, pi) in &dag.wrappers {
+                let before = snap(core);
+                let (_, expected) = core.check_sort(pi, &scope, true)?;
+                core.check_goal(lam, &scope, expected, false)?;
+                core.check(lam, &scope, false)?;
+                assert_clean(core, before, "distinct domains");
+            }
+            Ok(())
+        };
+        let limits = Limits {
+            max_nodes: n.saturating_mul(160),
+            ..BIG_LIMITS
+        };
+        let mut core = Core::new(&dag.tables, &lib, limits, Switches::ALL, true, None);
+        check(&mut core).map_err(|e| format!("{n}: {e:?}"))?;
+        steps.push(core.steps);
+        let mut uncached = Core::new(&dag.tables, &lib, BIG_LIMITS, Switches::NONE, true, None);
+        check(&mut uncached).map_err(|e| format!("uncached {n}: {e:?}"))?;
+        assert!(core.steps < uncached.steps);
+    }
+    assert_linear_steps(&steps, 5, 2, "distinct domains")
 }
