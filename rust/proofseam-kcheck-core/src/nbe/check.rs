@@ -1,5 +1,7 @@
 mod inner_memo;
 
+use alloc::vec::Vec;
+
 use super::constant::{
     FIT_SIZE, TelCache, TelCheckCtx, TelHost, TelOp, check_app_tail_entry, check_const_app_entry,
     expect_val_entry,
