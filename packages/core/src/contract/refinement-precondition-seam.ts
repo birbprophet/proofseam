@@ -1,4 +1,6 @@
 import * as Arr from "effect/Array";
+import * as Num from "effect/Number";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
@@ -25,10 +27,20 @@ import {
 export const REFINEMENT_PRECONDITION_SCHEMA_VERSION =
   "refinement-precondition-seam/1" as const;
 
+export const MAX_REFINEMENT_SYMBOL_LENGTH = 512;
+
 const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 
 const StrictNat = Nat.check(
   S.makeFilter((n: number) => !Object.is(n, -0) || "count cannot be -0")
+);
+
+const RefinementSymbol = NB.check(
+  S.makeFilter(
+    (s: string) =>
+      s.length <= MAX_REFINEMENT_SYMBOL_LENGTH ||
+      `symbol length must not exceed ${String(MAX_REFINEMENT_SYMBOL_LENGTH)} characters`
+  )
 );
 
 const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
@@ -41,6 +53,9 @@ export const RefinementRepoPath = NB.check(
   )
 );
 export type RefinementRepoPath = typeof RefinementRepoPath.Type;
+
+export const DisjointAccountPair = S.Tuple([NB, NB]);
+export type DisjointAccountPair = typeof DisjointAccountPair.Type;
 
 export const RefinementPreconditionKind = Lit([
   "canonical-pda-derivation",
@@ -75,6 +90,9 @@ export const ProofPreconditionObligation = St({
   predicate: NB,
   requiredChecks: S.NonEmptyArray(NB),
   accounts: Opt(S.NonEmptyArray(NB)),
+  disjointPairs: Opt(S.NonEmptyArray(DisjointAccountPair)),
+  pdaSeeds: Opt(S.NonEmptyArray(NB)),
+  programId: Opt(NB),
   statementDigest: Opt(H),
 });
 export type ProofPreconditionObligation =
@@ -97,7 +115,10 @@ export const RuntimePreconditionDischarge = St({
   checkedAtEntrypoint: S.Boolean,
   dischargedChecks: A(NB),
   verifiedAccounts: Opt(A(NB)),
-  guardSymbol: Opt(NB),
+  verifiedDisjointPairs: Opt(A(DisjointAccountPair)),
+  verifiedPdaSeeds: Opt(A(NB)),
+  verifiedProgramId: Opt(NB),
+  guardSymbol: Opt(RefinementSymbol),
   sourcePath: Opt(RefinementRepoPath),
   evidenceDigest: Opt(H),
 });
@@ -109,7 +130,7 @@ export const RuntimeEntrypointRecord = St({
   transition: NB,
   target: RefinementTargetKind,
   sourcePath: Opt(RefinementRepoPath),
-  symbol: Opt(NB),
+  symbol: Opt(RefinementSymbol),
   discharges: A(RuntimePreconditionDischarge),
 });
 export type RuntimeEntrypointRecord = typeof RuntimeEntrypointRecord.Type;
@@ -137,6 +158,7 @@ export const RefinementPreconditionViolationCode = Lit([
   "duplicate-entrypoint",
   "duplicate-discharge",
   "malformed-obligation",
+  "malformed-discharge",
   "insufficient-aliasing-accounts",
   "unhandled-formal-transition",
   "unmatched-runtime-transition",
@@ -161,6 +183,7 @@ export const RefinementPreconditionFinding = St({
   kind: Opt(RefinementPreconditionKind),
   missingChecks: Opt(A(NB)),
   missingAccounts: Opt(A(NB)),
+  missingDisjointPairs: Opt(A(DisjointAccountPair)),
   message: NB,
 });
 export type RefinementPreconditionFinding =
@@ -215,16 +238,69 @@ export const decodeRefinementPreconditionInputJson = (
 const sortStrings = (xs: ReadonlyArray<string>): ReadonlyArray<string> =>
   Arr.sort(xs, Order.String);
 
+const normalizePair = (pair: DisjointAccountPair): DisjointAccountPair =>
+  Order.String(pair[0], pair[1]) <= 0 ? [pair[0], pair[1]] : [pair[1], pair[0]];
+
+const pairKey = (pair: DisjointAccountPair): string =>
+  canonicalJson(normalizePair(pair));
+
+const canonicalPairs = (
+  pairs: ReadonlyArray<DisjointAccountPair>
+): ReadonlyArray<DisjointAccountPair> =>
+  kit.sortBy(Arr.map(pairs, normalizePair), (p) => canonicalJson(p));
+
+const allUnorderedPairs = (
+  accounts: ReadonlyArray<string>
+): ReadonlyArray<DisjointAccountPair> => {
+  const unique = sortStrings(Arr.dedupe(accounts));
+  const out: Array<DisjointAccountPair> = [];
+  for (let i = 0; i < unique.length; i += 1) {
+    const a = unique[i];
+    if (a === undefined) continue;
+    for (let j = i + 1; j < unique.length; j += 1) {
+      const b = unique[j];
+      if (b === undefined) continue;
+      out.push([a, b]);
+    }
+  }
+  return out;
+};
+
+const requiredDisjointPairsOf = (
+  ob: ProofPreconditionObligation
+): ReadonlyArray<DisjointAccountPair> => {
+  if (ob.kind !== "account-aliasing-disjointness") return [];
+  if (ob.disjointPairs !== undefined) {
+    const valid = Arr.filter(ob.disjointPairs, ([a, b]) => a !== b);
+    return kit.sortBy(
+      Arr.dedupeWith(
+        Arr.map(valid, normalizePair),
+        (x, y) => x[0] === y[0] && x[1] === y[1]
+      ),
+      (p) => canonicalJson(p)
+    );
+  }
+  return ob.accounts === undefined ? [] : allUnorderedPairs(ob.accounts);
+};
+
 const canonicalObligation = (ob: ProofPreconditionObligation) => ({
   id: ob.id,
   kind: ob.kind,
   predicate: ob.predicate,
   requiredChecks: sortStrings(ob.requiredChecks),
   ...(ob.accounts === undefined ? {} : { accounts: sortStrings(ob.accounts) }),
+  ...(ob.disjointPairs === undefined
+    ? {}
+    : { disjointPairs: canonicalPairs(ob.disjointPairs) }),
+  ...(ob.pdaSeeds === undefined ? {} : { pdaSeeds: [...ob.pdaSeeds] }),
+  ...(ob.programId === undefined ? {} : { programId: ob.programId }),
   ...(ob.statementDigest === undefined
     ? {}
     : { statementDigest: ob.statementDigest }),
 });
+
+const canonicalObligationKey = (ob: ProofPreconditionObligation): string =>
+  canonicalJson([ob.id, canonicalJson(canonicalObligation(ob))]);
 
 const canonicalTransition = (t: FormalRefinementTransition) => ({
   transition: t.transition,
@@ -233,9 +309,12 @@ const canonicalTransition = (t: FormalRefinementTransition) => ({
   ...(t.statementHash === undefined ? {} : { statementHash: t.statementHash }),
   preconditions: kit.sortBy(
     Arr.map(t.preconditions, canonicalObligation),
-    (o) => canonicalJson([o.id, o.kind, o.predicate])
+    (o) => canonicalJson([o.id, canonicalJson(o)])
   ),
 });
+
+const canonicalTransitionKey = (t: FormalRefinementTransition): string =>
+  canonicalJson([t.transition, canonicalJson(canonicalTransition(t))]);
 
 const canonicalDischarge = (d: RuntimePreconditionDischarge) => ({
   obligationId: d.obligationId,
@@ -247,12 +326,24 @@ const canonicalDischarge = (d: RuntimePreconditionDischarge) => ({
   ...(d.verifiedAccounts === undefined
     ? {}
     : { verifiedAccounts: sortStrings(d.verifiedAccounts) }),
+  ...(d.verifiedDisjointPairs === undefined
+    ? {}
+    : { verifiedDisjointPairs: canonicalPairs(d.verifiedDisjointPairs) }),
+  ...(d.verifiedPdaSeeds === undefined
+    ? {}
+    : { verifiedPdaSeeds: [...d.verifiedPdaSeeds] }),
+  ...(d.verifiedProgramId === undefined
+    ? {}
+    : { verifiedProgramId: d.verifiedProgramId }),
   ...(d.guardSymbol === undefined ? {} : { guardSymbol: d.guardSymbol }),
   ...(d.sourcePath === undefined ? {} : { sourcePath: d.sourcePath }),
   ...(d.evidenceDigest === undefined
     ? {}
     : { evidenceDigest: d.evidenceDigest }),
 });
+
+const canonicalDischargeKey = (d: RuntimePreconditionDischarge): string =>
+  canonicalJson([d.obligationId, canonicalJson(canonicalDischarge(d))]);
 
 const canonicalEntrypoint = (ep: RuntimeEntrypointRecord) => ({
   entrypoint: ep.entrypoint,
@@ -261,9 +352,12 @@ const canonicalEntrypoint = (ep: RuntimeEntrypointRecord) => ({
   ...(ep.sourcePath === undefined ? {} : { sourcePath: ep.sourcePath }),
   ...(ep.symbol === undefined ? {} : { symbol: ep.symbol }),
   discharges: kit.sortBy(Arr.map(ep.discharges, canonicalDischarge), (d) =>
-    canonicalJson([d.obligationId, d.kind, d.status])
+    canonicalJson([d.obligationId, canonicalJson(d)])
   ),
 });
+
+const canonicalEntrypointKey = (ep: RuntimeEntrypointRecord): string =>
+  canonicalJson([ep.entrypoint, canonicalJson(canonicalEntrypoint(ep))]);
 
 export const computeRefinementPreconditionInputDigest = (
   input: RefinementPreconditionInput
@@ -274,14 +368,24 @@ export const computeRefinementPreconditionInputDigest = (
       seamId: input.seamId,
       transitions: kit.sortBy(
         Arr.map(input.transitions, canonicalTransition),
-        (t) => canonicalJson([t.transition, t.theorem])
+        (t) => canonicalJson([t.transition, canonicalJson(t)])
       ),
       entrypoints: kit.sortBy(
         Arr.map(input.entrypoints, canonicalEntrypoint),
-        (ep) => canonicalJson([ep.entrypoint, ep.transition, ep.target])
+        (ep) => canonicalJson([ep.entrypoint, canonicalJson(ep)])
       ),
     }),
   ]);
+
+const digestSourceContent = (content: string): H =>
+  content.isWellFormed()
+    ? sha256Digest(content)
+    : digestOf(
+        "refinement-precondition-malformed-utf16/1",
+        Array.from(content, (_, idx) =>
+          Option.getOrElse(Str.charCodeAt(idx)(content), () => -1)
+        )
+      );
 
 export const computeRefinementPreconditionSourcesDigest = (
   sources: ReadonlyArray<RefinementPreconditionSource>
@@ -289,8 +393,16 @@ export const computeRefinementPreconditionSourcesDigest = (
   digestOf(
     "refinement-precondition-sources/1",
     Arr.map(
-      kit.sortBy(sources, (s) => s.path),
-      (s) => [s.path, s.content === null ? null : sha256Digest(s.content)]
+      kit.sortBy(sources, (s) =>
+        canonicalJson([
+          s.path,
+          s.content === null ? null : digestSourceContent(s.content),
+        ])
+      ),
+      (s) => [
+        s.path,
+        s.content === null ? null : digestSourceContent(s.content),
+      ]
     )
   );
 
@@ -325,6 +437,7 @@ const findingSortKey = (f: RefinementPreconditionFinding): string =>
     f.kind ?? "",
     f.missingChecks ?? [],
     f.missingAccounts ?? [],
+    f.missingDisjointPairs ?? [],
     f.message,
   ]);
 
@@ -367,6 +480,14 @@ const buildVerdict = (body: {
           ...(v.missingAccounts === undefined
             ? {}
             : { missingAccounts: [...v.missingAccounts] }),
+          ...(v.missingDisjointPairs === undefined
+            ? {}
+            : {
+                missingDisjointPairs: Arr.map(v.missingDisjointPairs, (p) => [
+                  p[0],
+                  p[1],
+                ]),
+              }),
         })),
       }),
     ]),
@@ -401,26 +522,378 @@ export const refuseRefinementPrecondition = (
   message: string
 ): RefinementPreconditionVerdict => refuseWithSeamId(message, "<input>");
 
-const IDENT_CHAR = String.raw`[\p{ID_Continue}$_]`;
-const WORD_START = new RegExp(`^${IDENT_CHAR}`, "u");
-const WORD_END = new RegExp(`${IDENT_CHAR}$`, "u");
-const SYNTAX = /[\\^$.*+?()[\]{}|/]/gu;
+const IDENT_CHAR_RE = /^[\p{ID_Continue}$_]$/u;
+const TRAILING_UNICODE_ESCAPE_RE = /\\u(?:[0-9A-Fa-f]{4}|\{[0-9A-Fa-f]+\})$/u;
 
-const symbolPattern = (symbol: string): RegExp =>
-  new RegExp(
-    `${WORD_START.test(symbol) ? `(?<!${IDENT_CHAR})` : ""}${Str.replace(SYNTAX, "\\$&")(symbol)}${WORD_END.test(symbol) ? `(?!${IDENT_CHAR})` : ""}`,
-    "u"
-  );
+const isIdentChar = (ch: string | undefined): boolean =>
+  ch !== undefined && IDENT_CHAR_RE.test(ch);
+
+const isHighSurrogate = (code: number | undefined): boolean =>
+  code !== undefined && Num.between({ minimum: 0xd800, maximum: 0xdbff })(code);
+
+const isLowSurrogate = (code: number | undefined): boolean =>
+  code !== undefined && Num.between({ minimum: 0xdc00, maximum: 0xdfff })(code);
+
+const charCode = (s: string, index: number): number | undefined =>
+  Option.getOrUndefined(Str.charCodeAt(index)(s));
+
+const codePointNum = (s: string, index: number): number | undefined =>
+  Option.getOrUndefined(Str.codePointAt(index)(s));
+
+const firstCodePoint = (s: string): string | undefined => {
+  const cp = codePointNum(s, 0);
+  return cp === undefined ? undefined : String.fromCodePoint(cp);
+};
+
+const lastCodePoint = (s: string): string | undefined => {
+  if (s.length === 0) return undefined;
+  if (
+    s.length >= 2 &&
+    isLowSurrogate(charCode(s, s.length - 1)) &&
+    isHighSurrogate(charCode(s, s.length - 2))
+  ) {
+    const cp = codePointNum(s, s.length - 2);
+    return cp === undefined ? undefined : String.fromCodePoint(cp);
+  }
+  return s[s.length - 1];
+};
+
+const codePointBefore = (s: string, index: number): string | undefined => {
+  if (index <= 0) return undefined;
+  if (
+    index >= 2 &&
+    isLowSurrogate(charCode(s, index - 1)) &&
+    isHighSurrogate(charCode(s, index - 2))
+  ) {
+    const cp = codePointNum(s, index - 2);
+    return cp === undefined ? undefined : String.fromCodePoint(cp);
+  }
+  return s[index - 1];
+};
+
+const codePointAt = (s: string, index: number): string | undefined => {
+  if (index < 0 || index >= s.length) return undefined;
+  const cp = codePointNum(s, index);
+  return cp === undefined ? undefined : String.fromCodePoint(cp);
+};
+
+const rustRawStringPrefixOffset = (
+  ch: string | undefined,
+  next: string | undefined
+): number => {
+  if (ch === "r") return 0;
+  if ((ch === "b" || ch === "c") && next === "r") return 1;
+  return -1;
+};
+
+const stripCommentsAndStrings = (
+  content: string,
+  target: RefinementTargetKind
+): string => {
+  const out: Array<string> = [];
+  const n = content.length;
+  const isRustLike = target === "rust" || target === "solana";
+  const isTs = target === "ts";
+  const isWasm = target === "wasm";
+  const templateBraceDepths: Array<number> = [];
+  let inTemplate = false;
+  let i = 0;
+
+  const pushBlank = (ch: string | undefined): void => {
+    out.push(ch === "\n" ? "\n" : " ");
+  };
+
+  while (i < n) {
+    if (inTemplate) {
+      const ch = content[i];
+      if (ch === "\\" && i + 1 < n) {
+        pushBlank(ch);
+        pushBlank(content[i + 1]);
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        pushBlank(ch);
+        i += 1;
+        inTemplate = false;
+        continue;
+      }
+      if (ch === "$" && content[i + 1] === "{") {
+        pushBlank(ch);
+        pushBlank(content[i + 1]);
+        i += 2;
+        templateBraceDepths.push(0);
+        inTemplate = false;
+        continue;
+      }
+      pushBlank(ch);
+      i += 1;
+      continue;
+    }
+
+    const ch = content[i];
+    const next = content[i + 1];
+
+    if (isTs && templateBraceDepths.length > 0) {
+      if (ch === "{") {
+        const lastIdx = templateBraceDepths.length - 1;
+        const depth = templateBraceDepths[lastIdx];
+        if (depth !== undefined) templateBraceDepths[lastIdx] = depth + 1;
+        out.push("{");
+        i += 1;
+        continue;
+      }
+      if (ch === "}") {
+        const lastIdx = templateBraceDepths.length - 1;
+        const depth = templateBraceDepths[lastIdx];
+        if (depth !== undefined && depth > 0) {
+          templateBraceDepths[lastIdx] = depth - 1;
+          out.push("}");
+          i += 1;
+          continue;
+        }
+        templateBraceDepths.pop();
+        pushBlank(ch);
+        i += 1;
+        inTemplate = true;
+        continue;
+      }
+    }
+
+    if (
+      (ch === "/" && next === "/") ||
+      (isWasm && ch === ";" && next === ";")
+    ) {
+      pushBlank(ch);
+      pushBlank(next);
+      i += 2;
+      while (i < n && content[i] !== "\n") {
+        pushBlank(content[i]);
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      pushBlank(ch);
+      pushBlank(next);
+      i += 2;
+      let depth = 1;
+      while (i < n && depth > 0) {
+        if (isRustLike && content[i] === "/" && content[i + 1] === "*") {
+          depth += 1;
+          pushBlank(content[i]);
+          pushBlank(content[i + 1]);
+          i += 2;
+        } else if (content[i] === "*" && content[i + 1] === "/") {
+          depth -= 1;
+          pushBlank(content[i]);
+          pushBlank(content[i + 1]);
+          i += 2;
+        } else {
+          pushBlank(content[i]);
+          i += 1;
+        }
+      }
+      continue;
+    }
+
+    if (isWasm && ch === "(" && next === ";") {
+      pushBlank(ch);
+      pushBlank(next);
+      i += 2;
+      let depth = 1;
+      while (i < n && depth > 0) {
+        if (content[i] === "(" && content[i + 1] === ";") {
+          depth += 1;
+          pushBlank(content[i]);
+          pushBlank(content[i + 1]);
+          i += 2;
+        } else if (content[i] === ";" && content[i + 1] === ")") {
+          depth -= 1;
+          pushBlank(content[i]);
+          pushBlank(content[i + 1]);
+          i += 2;
+        } else {
+          pushBlank(content[i]);
+          i += 1;
+        }
+      }
+      continue;
+    }
+
+    if (isRustLike && !isIdentChar(codePointBefore(content, i))) {
+      const rOffset = rustRawStringPrefixOffset(ch, next);
+      if (rOffset >= 0) {
+        let j = i + rOffset + 1;
+        let hashes = 0;
+        while (j < n && content[j] === "#") {
+          hashes += 1;
+          j += 1;
+        }
+        if (j < n && content[j] === '"') {
+          while (i <= j) {
+            pushBlank(content[i]);
+            i += 1;
+          }
+          while (i < n) {
+            if (content[i] === '"') {
+              let k = 0;
+              while (k < hashes && content[i + 1 + k] === "#") k += 1;
+              if (k === hashes) {
+                for (let m = 0; m <= hashes; m += 1) {
+                  pushBlank(content[i + m]);
+                }
+                i += hashes + 1;
+                break;
+              }
+            }
+            pushBlank(content[i]);
+            i += 1;
+          }
+          continue;
+        }
+      }
+    }
+
+    if (ch === '"') {
+      pushBlank(ch);
+      i += 1;
+      while (i < n) {
+        const c = content[i];
+        if (c === "\\" && i + 1 < n) {
+          pushBlank(c);
+          pushBlank(content[i + 1]);
+          i += 2;
+          continue;
+        }
+        if (c === '"') {
+          pushBlank(c);
+          i += 1;
+          break;
+        }
+        if (!isRustLike && c === "\n") {
+          pushBlank(c);
+          i += 1;
+          break;
+        }
+        pushBlank(c);
+        i += 1;
+      }
+      continue;
+    }
+
+    if (isTs && ch === "`") {
+      pushBlank(ch);
+      i += 1;
+      inTemplate = true;
+      continue;
+    }
+
+    if (ch === "'") {
+      if (isRustLike) {
+        if (next === "\\") {
+          let j = i + 2;
+          while (
+            j < n &&
+            j - i <= 16 &&
+            content[j] !== "'" &&
+            content[j] !== "\n"
+          ) {
+            j += 1;
+          }
+          if (j < n && content[j] === "'") {
+            while (i <= j) {
+              pushBlank(content[i]);
+              i += 1;
+            }
+            continue;
+          }
+        } else if (i + 1 < n && next !== "\n" && next !== "'") {
+          const cp = codePointNum(content, i + 1);
+          const cpLen = cp !== undefined && cp > 0xffff ? 2 : 1;
+          if (content[i + 1 + cpLen] === "'") {
+            const endIdx = i + 1 + cpLen;
+            while (i <= endIdx) {
+              pushBlank(content[i]);
+              i += 1;
+            }
+            continue;
+          }
+        }
+        out.push("'");
+        i += 1;
+        continue;
+      }
+      if (isTs || target === "ffi") {
+        pushBlank(ch);
+        i += 1;
+        while (i < n) {
+          const c = content[i];
+          if (c === "\\" && i + 1 < n) {
+            pushBlank(c);
+            pushBlank(content[i + 1]);
+            i += 2;
+            continue;
+          }
+          if (c === "'" || c === "\n") {
+            pushBlank(c);
+            i += 1;
+            break;
+          }
+          pushBlank(c);
+          i += 1;
+        }
+        continue;
+      }
+    }
+
+    if (ch !== undefined) out.push(ch);
+    i += 1;
+  }
+
+  return Arr.join("")(out);
+};
+
+const containsSymbol = (
+  content: string,
+  symbol: string,
+  target: RefinementTargetKind
+): boolean => {
+  const stripped = stripCommentsAndStrings(content, target);
+  const startsIdent = isIdentChar(firstCodePoint(symbol));
+  const endsIdent = isIdentChar(lastCodePoint(symbol));
+  let offset = 0;
+  while (offset <= stripped.length) {
+    const found = Str.indexOf(symbol)(Str.slice(offset)(stripped));
+    if (Option.isNone(found)) return false;
+    const pos = offset + found.value;
+    const end = pos + symbol.length;
+    const leftOk =
+      !startsIdent ||
+      (!isIdentChar(codePointBefore(stripped, pos)) &&
+        !TRAILING_UNICODE_ESCAPE_RE.test(
+          Str.slice(Math.max(0, pos - 32), pos)(stripped)
+        ));
+    const rightOk =
+      !endsIdent ||
+      (!isIdentChar(codePointAt(stripped, end)) &&
+        !Str.startsWith("\\u", end)(stripped));
+    if (leftOk && rightOk) return true;
+    offset = pos + 1;
+  }
+  return false;
+};
 
 const verifySources = (
-  input: RefinementPreconditionInput,
+  entrypoints: ReadonlyArray<RuntimeEntrypointRecord>,
   sources: ReadonlyArray<RefinementPreconditionSource>,
   violations: Array<RefinementPreconditionFinding>
 ): void => {
   const sourceMap = new Map(
     Arr.map(sources, (s) => [s.path, s.content] as const)
   );
-  for (const ep of input.entrypoints) {
+  for (const ep of entrypoints) {
     if (ep.sourcePath !== undefined) {
       const content = sourceMap.get(ep.sourcePath) ?? null;
       if (content === null) {
@@ -433,7 +906,7 @@ const verifySources = (
         });
       } else if (
         ep.symbol !== undefined &&
-        !symbolPattern(ep.symbol).test(content)
+        !containsSymbol(content, ep.symbol, ep.target)
       ) {
         violations.push({
           code: "unwired-guard-symbol",
@@ -452,7 +925,8 @@ const verifySources = (
         message: `Entrypoint symbol ${ep.symbol} has no sourcePath to verify`,
       });
     }
-    for (const d of ep.discharges) {
+    const sortedDischarges = kit.sortBy(ep.discharges, canonicalDischargeKey);
+    for (const d of sortedDischarges) {
       const sp = d.sourcePath ?? ep.sourcePath;
       if (d.sourcePath !== undefined) {
         const content = sourceMap.get(d.sourcePath) ?? null;
@@ -469,7 +943,7 @@ const verifySources = (
         }
         if (
           d.guardSymbol !== undefined &&
-          !symbolPattern(d.guardSymbol).test(content)
+          !containsSymbol(content, d.guardSymbol, ep.target)
         ) {
           violations.push({
             code: "unwired-guard-symbol",
@@ -492,7 +966,10 @@ const verifySources = (
           });
         } else {
           const content = sourceMap.get(sp) ?? null;
-          if (content !== null && !symbolPattern(d.guardSymbol).test(content)) {
+          if (
+            content !== null &&
+            !containsSymbol(content, d.guardSymbol, ep.target)
+          ) {
             violations.push({
               code: "unwired-guard-symbol",
               transition: ep.transition,
@@ -514,6 +991,19 @@ const evaluateDecoded = (
 ): RefinementPreconditionVerdict => {
   if (sources !== undefined && !kit.uniqueBy(sources, (s) => s.path))
     return refuseWithSeamId("Source paths must be unique", input.seamId);
+  if (
+    sources !== undefined &&
+    Arr.some(
+      sources,
+      (s) =>
+        !isNonBlankWellFormed(s.path) ||
+        (s.content !== null && !s.content.isWellFormed())
+    )
+  )
+    return refuseWithSeamId(
+      "Source paths and contents must be well-formed UTF-16",
+      input.seamId
+    );
   const violations: Array<RefinementPreconditionFinding> = [];
   if (input.transitions.length === 0)
     violations.push({
@@ -532,36 +1022,76 @@ const evaluateDecoded = (
       message: "At least one runtime entrypoint record is required",
     });
 
+  const sortedTransitions = kit.sortBy(
+    input.transitions,
+    canonicalTransitionKey
+  );
+  const sortedEntrypoints = kit.sortBy(
+    input.entrypoints,
+    canonicalEntrypointKey
+  );
+
+  const transitionGroups = new Map<string, Array<FormalRefinementTransition>>();
+  for (const t of sortedTransitions) {
+    const existing = transitionGroups.get(t.transition);
+    if (existing === undefined) transitionGroups.set(t.transition, [t]);
+    else existing.push(t);
+  }
+
+  const duplicateTransitionIds = new Set<string>();
+  const checkedTransitionIds = new Set<string>();
   const transitionMap = new Map<
     string,
     {
       readonly record: FormalRefinementTransition;
       readonly obligations: ReadonlyMap<string, ProofPreconditionObligation>;
+      readonly duplicateObligationIds: ReadonlySet<string>;
     }
   >();
   let totalObligations = 0;
 
-  for (const t of input.transitions) {
-    if (transitionMap.has(t.transition)) {
+  for (const [transitionName, group] of transitionGroups) {
+    checkedTransitionIds.add(transitionName);
+    if (group.length > 1) {
+      duplicateTransitionIds.add(transitionName);
       violations.push({
         code: "duplicate-transition",
-        transition: t.transition,
+        transition: transitionName,
         entrypoint: "<formal>",
         obligationId: "<transition>",
-        message: `Duplicate formal transition declaration: ${t.transition}`,
+        message: `Duplicate formal transition declaration: ${transitionName}`,
       });
       continue;
     }
+    const t = group[0];
+    if (t === undefined) continue;
+    const sortedObligations = kit.sortBy(
+      t.preconditions,
+      canonicalObligationKey
+    );
+    const obligationGroups = new Map<
+      string,
+      Array<ProofPreconditionObligation>
+    >();
+    for (const ob of sortedObligations) {
+      const existing = obligationGroups.get(ob.id);
+      if (existing === undefined) obligationGroups.set(ob.id, [ob]);
+      else existing.push(ob);
+    }
     const obMap = new Map<string, ProofPreconditionObligation>();
-    for (const ob of t.preconditions) {
-      if (obMap.has(ob.id)) {
+    const duplicateObligationIds = new Set<string>();
+    for (const [obId, obGroup] of obligationGroups) {
+      const ob = obGroup[0];
+      if (ob === undefined) continue;
+      if (obGroup.length > 1) {
+        duplicateObligationIds.add(obId);
         violations.push({
           code: "duplicate-obligation",
           transition: t.transition,
           entrypoint: "<formal>",
-          obligationId: ob.id,
+          obligationId: obId,
           kind: ob.kind,
-          message: `Duplicate precondition obligation ${ob.id} on transition ${t.transition}`,
+          message: `Duplicate precondition obligation ${obId} on transition ${t.transition}`,
         });
         continue;
       }
@@ -600,8 +1130,80 @@ const evaluateDecoded = (
           message: `Account aliasing disjointness obligation ${ob.id} requires at least two distinct accounts`,
         });
       }
+      if (ob.disjointPairs !== undefined) {
+        if (ob.kind !== "account-aliasing-disjointness") {
+          violations.push({
+            code: "malformed-obligation",
+            transition: t.transition,
+            entrypoint: "<formal>",
+            obligationId: ob.id,
+            kind: ob.kind,
+            message: `Precondition ${ob.id} specifies disjointPairs for non-aliasing obligation kind ${ob.kind}`,
+          });
+        }
+        if (Arr.some(ob.disjointPairs, ([a, b]) => a === b)) {
+          violations.push({
+            code: "malformed-obligation",
+            transition: t.transition,
+            entrypoint: "<formal>",
+            obligationId: ob.id,
+            kind: ob.kind,
+            message: `Precondition ${ob.id} declares a self-pair in disjointPairs`,
+          });
+        }
+        const declaredAccounts = new Set(ob.accounts ?? []);
+        if (
+          Arr.some(
+            ob.disjointPairs,
+            ([a, b]) => !declaredAccounts.has(a) || !declaredAccounts.has(b)
+          )
+        ) {
+          violations.push({
+            code: "malformed-obligation",
+            transition: t.transition,
+            entrypoint: "<formal>",
+            obligationId: ob.id,
+            kind: ob.kind,
+            message: `Precondition ${ob.id} declares disjointPairs referencing an undeclared account`,
+          });
+        }
+        if (!kit.uniqueBy(ob.disjointPairs, pairKey)) {
+          violations.push({
+            code: "malformed-obligation",
+            transition: t.transition,
+            entrypoint: "<formal>",
+            obligationId: ob.id,
+            kind: ob.kind,
+            message: `Precondition ${ob.id} declares duplicate disjointPairs`,
+          });
+        }
+      }
+      if (
+        (ob.pdaSeeds !== undefined || ob.programId !== undefined) &&
+        ob.kind !== "canonical-pda-derivation"
+      ) {
+        violations.push({
+          code: "malformed-obligation",
+          transition: t.transition,
+          entrypoint: "<formal>",
+          obligationId: ob.id,
+          kind: ob.kind,
+          message: `Precondition ${ob.id} specifies PDA derivation metadata for non-PDA obligation kind ${ob.kind}`,
+        });
+      }
     }
-    transitionMap.set(t.transition, { record: t, obligations: obMap });
+    transitionMap.set(t.transition, {
+      record: t,
+      obligations: obMap,
+      duplicateObligationIds,
+    });
+  }
+
+  const entrypointGroups = new Map<string, Array<RuntimeEntrypointRecord>>();
+  for (const ep of sortedEntrypoints) {
+    const existing = entrypointGroups.get(ep.entrypoint);
+    if (existing === undefined) entrypointGroups.set(ep.entrypoint, [ep]);
+    else existing.push(ep);
   }
 
   const seenEntrypoints = new Set<string>();
@@ -609,18 +1211,26 @@ const evaluateDecoded = (
   let checkedPairs = 0;
   let dischargedPairs = 0;
 
-  for (const ep of input.entrypoints) {
-    if (seenEntrypoints.has(ep.entrypoint)) {
+  for (const [epName, epGroup] of entrypointGroups) {
+    seenEntrypoints.add(epName);
+    const ep = epGroup[0];
+    if (ep === undefined) continue;
+    if (epGroup.length > 1) {
+      for (const dupEp of epGroup) handledTransitions.add(dupEp.transition);
       violations.push({
         code: "duplicate-entrypoint",
         transition: ep.transition,
-        entrypoint: ep.entrypoint,
+        entrypoint: epName,
         obligationId: "<entrypoint>",
-        message: `Duplicate runtime entrypoint declaration: ${ep.entrypoint}`,
+        message: `Duplicate runtime entrypoint declaration: ${epName}`,
       });
       continue;
     }
-    seenEntrypoints.add(ep.entrypoint);
+
+    if (duplicateTransitionIds.has(ep.transition)) {
+      handledTransitions.add(ep.transition);
+      continue;
+    }
 
     const formal = transitionMap.get(ep.transition);
     if (formal === undefined) {
@@ -635,23 +1245,52 @@ const evaluateDecoded = (
     }
     handledTransitions.add(ep.transition);
 
+    const sortedDischarges = kit.sortBy(ep.discharges, canonicalDischargeKey);
+    const dischargeGroups = new Map<
+      string,
+      Array<RuntimePreconditionDischarge>
+    >();
+    for (const d of sortedDischarges) {
+      const existing = dischargeGroups.get(d.obligationId);
+      if (existing === undefined) dischargeGroups.set(d.obligationId, [d]);
+      else existing.push(d);
+    }
+
     const dischargeMap = new Map<string, RuntimePreconditionDischarge>();
     const duplicateDischargeIds = new Set<string>();
-    for (const d of ep.discharges) {
-      if (dischargeMap.has(d.obligationId)) {
-        duplicateDischargeIds.add(d.obligationId);
+    for (const [obId, dGroup] of dischargeGroups) {
+      const d = dGroup[0];
+      if (d === undefined) continue;
+      if (dGroup.length > 1) {
+        duplicateDischargeIds.add(obId);
         violations.push({
           code: "duplicate-discharge",
           transition: ep.transition,
           entrypoint: ep.entrypoint,
-          obligationId: d.obligationId,
-          kind: d.kind,
-          message: `Duplicate runtime discharge for obligation ${d.obligationId} at ${ep.entrypoint}`,
+          obligationId: obId,
+          kind: formal.obligations.get(obId)?.kind ?? d.kind,
+          message: `Duplicate runtime discharge for obligation ${obId} at ${ep.entrypoint}`,
         });
+        if (
+          !formal.obligations.has(obId) &&
+          !formal.duplicateObligationIds.has(obId)
+        ) {
+          violations.push({
+            code: "unmatched-discharge-obligation",
+            transition: ep.transition,
+            entrypoint: ep.entrypoint,
+            obligationId: obId,
+            kind: d.kind,
+            message: `Runtime discharge references undeclared obligation ${obId} for transition ${ep.transition}`,
+          });
+        }
         continue;
       }
-      dischargeMap.set(d.obligationId, d);
-      if (!formal.obligations.has(d.obligationId)) {
+      dischargeMap.set(obId, d);
+      if (
+        !formal.obligations.has(obId) &&
+        !formal.duplicateObligationIds.has(obId)
+      ) {
         violations.push({
           code: "unmatched-discharge-obligation",
           transition: ep.transition,
@@ -665,6 +1304,8 @@ const evaluateDecoded = (
 
     for (const ob of formal.obligations.values()) {
       checkedPairs += 1;
+      if (duplicateDischargeIds.has(ob.id)) continue;
+      const requiredPairs = requiredDisjointPairsOf(ob);
       const d = dischargeMap.get(ob.id);
       if (d === undefined) {
         violations.push({
@@ -677,12 +1318,15 @@ const evaluateDecoded = (
           ...(ob.accounts === undefined
             ? {}
             : { missingAccounts: sortStrings(ob.accounts) }),
+          ...(requiredPairs.length === 0
+            ? {}
+            : { missingDisjointPairs: requiredPairs }),
           message: `Missing runtime discharge for precondition ${ob.id} (${ob.kind}) at ${ep.entrypoint}`,
         });
         continue;
       }
 
-      let pairOk = !duplicateDischargeIds.has(ob.id);
+      let pairOk = true;
 
       if (d.kind !== ob.kind) {
         pairOk = false;
@@ -693,6 +1337,92 @@ const evaluateDecoded = (
           obligationId: ob.id,
           kind: ob.kind,
           message: `Discharge kind ${d.kind} does not match formal obligation kind ${ob.kind}`,
+        });
+      }
+
+      if (
+        d.verifiedAccounts !== undefined &&
+        !kit.uniqueBy(d.verifiedAccounts, (a) => a)
+      ) {
+        pairOk = false;
+        violations.push({
+          code: "malformed-discharge",
+          transition: ep.transition,
+          entrypoint: ep.entrypoint,
+          obligationId: ob.id,
+          kind: ob.kind,
+          message: `Runtime discharge for ${ob.id} declares duplicate verifiedAccounts at ${ep.entrypoint}`,
+        });
+      }
+
+      if (d.verifiedDisjointPairs !== undefined) {
+        if (d.kind !== "account-aliasing-disjointness") {
+          pairOk = false;
+          violations.push({
+            code: "malformed-discharge",
+            transition: ep.transition,
+            entrypoint: ep.entrypoint,
+            obligationId: ob.id,
+            kind: ob.kind,
+            message: `Runtime discharge for ${ob.id} specifies verifiedDisjointPairs for non-aliasing kind ${d.kind}`,
+          });
+        }
+        if (Arr.some(d.verifiedDisjointPairs, ([a, b]) => a === b)) {
+          pairOk = false;
+          violations.push({
+            code: "malformed-discharge",
+            transition: ep.transition,
+            entrypoint: ep.entrypoint,
+            obligationId: ob.id,
+            kind: ob.kind,
+            message: `Runtime discharge for ${ob.id} declares a self-pair in verifiedDisjointPairs at ${ep.entrypoint}`,
+          });
+        }
+        if (!kit.uniqueBy(d.verifiedDisjointPairs, pairKey)) {
+          pairOk = false;
+          violations.push({
+            code: "malformed-discharge",
+            transition: ep.transition,
+            entrypoint: ep.entrypoint,
+            obligationId: ob.id,
+            kind: ob.kind,
+            message: `Runtime discharge for ${ob.id} declares duplicate verifiedDisjointPairs at ${ep.entrypoint}`,
+          });
+        }
+        if (ob.accounts !== undefined) {
+          const allowedAccounts = new Set(ob.accounts);
+          if (
+            Arr.some(
+              d.verifiedDisjointPairs,
+              ([a, b]) => !allowedAccounts.has(a) || !allowedAccounts.has(b)
+            )
+          ) {
+            pairOk = false;
+            violations.push({
+              code: "malformed-discharge",
+              transition: ep.transition,
+              entrypoint: ep.entrypoint,
+              obligationId: ob.id,
+              kind: ob.kind,
+              message: `Runtime discharge for ${ob.id} references an undeclared account in verifiedDisjointPairs at ${ep.entrypoint}`,
+            });
+          }
+        }
+      }
+
+      if (
+        (d.verifiedPdaSeeds !== undefined ||
+          d.verifiedProgramId !== undefined) &&
+        d.kind !== "canonical-pda-derivation"
+      ) {
+        pairOk = false;
+        violations.push({
+          code: "malformed-discharge",
+          transition: ep.transition,
+          entrypoint: ep.entrypoint,
+          obligationId: ob.id,
+          kind: ob.kind,
+          message: `Runtime discharge for ${ob.id} specifies PDA derivation metadata for non-PDA kind ${d.kind}`,
         });
       }
 
@@ -708,6 +1438,9 @@ const evaluateDecoded = (
           ...(ob.accounts === undefined
             ? {}
             : { missingAccounts: sortStrings(ob.accounts) }),
+          ...(requiredPairs.length === 0
+            ? {}
+            : { missingDisjointPairs: requiredPairs }),
           message: `Runtime discharge marks precondition ${ob.id} as missing at ${ep.entrypoint}`,
         });
       }
@@ -758,10 +1491,39 @@ const evaluateDecoded = (
           ob.accounts === undefined
             ? []
             : sortStrings(Arr.filter(ob.accounts, (a) => !verifiedSet.has(a)));
+        const verifiedPairKeys = new Set(
+          Arr.map(
+            Arr.filter(
+              d.verifiedDisjointPairs ?? [],
+              ([a, b]) => a !== b && verifiedSet.has(a) && verifiedSet.has(b)
+            ),
+            pairKey
+          )
+        );
+        const missingDisjointPairs = Arr.filter(
+          requiredPairs,
+          (p) => !verifiedPairKeys.has(pairKey(p))
+        );
+        const pdaSeedsMismatch =
+          ob.kind === "canonical-pda-derivation" &&
+          ob.pdaSeeds !== undefined &&
+          (d.verifiedPdaSeeds === undefined ||
+            d.verifiedPdaSeeds.length !== ob.pdaSeeds.length ||
+            !Arr.every(
+              ob.pdaSeeds,
+              (seed, idx) => d.verifiedPdaSeeds?.[idx] === seed
+            ));
+        const programIdMismatch =
+          ob.kind === "canonical-pda-derivation" &&
+          ob.programId !== undefined &&
+          d.verifiedProgramId !== ob.programId;
         if (
           d.status === "partial" ||
           missingChecks.length > 0 ||
-          missingAccounts.length > 0
+          missingAccounts.length > 0 ||
+          missingDisjointPairs.length > 0 ||
+          pdaSeedsMismatch ||
+          programIdMismatch
         ) {
           pairOk = false;
           violations.push({
@@ -772,6 +1534,9 @@ const evaluateDecoded = (
             kind: ob.kind,
             ...(missingChecks.length === 0 ? {} : { missingChecks }),
             ...(missingAccounts.length === 0 ? {} : { missingAccounts }),
+            ...(missingDisjointPairs.length === 0
+              ? {}
+              : { missingDisjointPairs }),
             message: `Precondition ${ob.id} is only partially discharged at ${ep.entrypoint}`,
           });
         }
@@ -793,7 +1558,8 @@ const evaluateDecoded = (
     }
   }
 
-  if (sources !== undefined) verifySources(input, sources, violations);
+  if (sources !== undefined)
+    verifySources(sortedEntrypoints, sources, violations);
 
   return buildVerdict({
     seamId: input.seamId,
@@ -802,10 +1568,10 @@ const evaluateDecoded = (
       sources === undefined
         ? null
         : computeRefinementPreconditionSourcesDigest(sources),
-    checkedTransitions: Arr.fromIterable(transitionMap.keys()),
+    checkedTransitions: Arr.fromIterable(checkedTransitionIds),
     checkedEntrypoints: Arr.fromIterable(seenEntrypoints),
     totals: {
-      transitions: transitionMap.size,
+      transitions: checkedTransitionIds.size,
       obligations: totalObligations,
       entrypoints: seenEntrypoints.size,
       checkedPairs,

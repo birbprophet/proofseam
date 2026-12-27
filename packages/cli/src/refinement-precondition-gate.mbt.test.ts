@@ -27,6 +27,8 @@ const PDA_DISCHARGE: C.RuntimePreconditionDischarge = {
     "pda==find_program_address(seeds,program)",
   ],
   verifiedAccounts: ["vault"],
+  verifiedPdaSeeds: ["vault", "owner"],
+  verifiedProgramId: "Vault11111111111111111111111111111111111111",
   guardSymbol: "assert_canonical_pda",
   sourcePath: "src/guards.rs",
 };
@@ -39,6 +41,7 @@ const ALIAS_DISCHARGE: C.RuntimePreconditionDischarge = {
   checkedAtEntrypoint: true,
   dischargedChecks: ["vault.key!=fee_vault.key"],
   verifiedAccounts: ["vault", "fee_vault"],
+  verifiedDisjointPairs: [["vault", "fee_vault"]],
   guardSymbol: "require_disjoint_vaults",
 };
 
@@ -69,6 +72,8 @@ const VALID_INPUT: C.RefinementPreconditionInput = {
             "pda==find_program_address(seeds,program)",
           ],
           accounts: ["vault"],
+          pdaSeeds: ["vault", "owner"],
+          programId: "Vault11111111111111111111111111111111111111",
         },
         {
           id: "disjoint_vaults",
@@ -140,11 +145,25 @@ const UNMATCHED_TRANSITION: C.RefinementPreconditionInput = {
   ],
 };
 
+const OVERSIZED_SYMBOL_INPUT = {
+  ...VALID_INPUT,
+  entrypoints: [
+    {
+      ...BASE_ENTRYPOINT,
+      discharges: [
+        { ...PDA_DISCHARGE, guardSymbol: Str.repeat(100_000)("x") },
+        ALIAS_DISCHARGE,
+      ],
+    },
+  ],
+};
+
 type InputFixture =
   | { readonly _tag: "text"; readonly raw: string }
   | { readonly _tag: "bytes"; readonly raw: Buffer }
   | { readonly _tag: "missing" }
-  | { readonly _tag: "symlink" };
+  | { readonly _tag: "symlink" }
+  | { readonly _tag: "symlinkAncestor" };
 
 type JsonCase = readonly [
   fixture: InputFixture,
@@ -174,6 +193,11 @@ const JSON_CASES = {
     2,
     ["unmatched-runtime-transition"],
   ],
+  oversizedGuardSymbol: [
+    { _tag: "text", raw: JSON.stringify(OVERSIZED_SYMBOL_INPUT) },
+    2,
+    ["invalid-input"],
+  ],
   duplicateKey: [
     { _tag: "text", raw: `{"seamId":"dup",${Str.slice(1)(RAW_VALID)}` },
     2,
@@ -194,6 +218,7 @@ const JSON_CASES = {
     [],
   ],
   symlinkInput: [{ _tag: "symlink" }, 1, []],
+  symlinkInputAncestor: [{ _tag: "symlinkAncestor" }, 1, []],
   missingFile: [{ _tag: "missing" }, 1, []],
 } satisfies Readonly<Record<string, JsonCase>>;
 
@@ -203,11 +228,13 @@ const JSON_CASE_NAMES = [
   "conditionalSkip",
   "missingObligation",
   "unmatchedTransition",
+  "oversizedGuardSymbol",
   "duplicateKey",
   "unknownKey",
   "notJson",
   "invalidUtf8",
   "symlinkInput",
+  "symlinkInputAncestor",
   "missingFile",
 ] as const satisfies ReadonlyArray<keyof typeof JSON_CASES>;
 
@@ -227,6 +254,11 @@ it.effect(
       Effect.gen(function* () {
         const realTarget = path.join(dir, "real-valid.json");
         putFile(dir)("real-valid.json", RAW_VALID);
+        const realNested = path.join(dir, "real-nested");
+        fs.mkdirSync(realNested, { recursive: true });
+        putFile(realNested)("valid.json", RAW_VALID);
+        const linkedParent = path.join(dir, "linked-parent");
+        fs.symlinkSync(realNested, linkedParent);
         const verdict = yield* exhaustive({
           axes: {
             name: JSON_CASE_NAMES,
@@ -236,14 +268,18 @@ it.effect(
           prop: ({ name, form, json }) =>
             Effect.gen(function* () {
               const [fixture, exitCode, codes]: JsonCase = JSON_CASES[name];
-              const file = path.join(dir, `${name}.json`);
-              fs.rmSync(file, { force: true });
-              if (fixture._tag === "symlink") {
-                fs.symlinkSync(realTarget, file);
-              } else if (fixture._tag === "bytes") {
-                fs.writeFileSync(file, fixture.raw);
-              } else if (fixture._tag === "text") {
-                putFile(dir)(`${name}.json`, fixture.raw);
+              let file = path.join(dir, `${name}.json`);
+              if (fixture._tag === "symlinkAncestor") {
+                file = path.join(linkedParent, "valid.json");
+              } else {
+                fs.rmSync(file, { force: true });
+                if (fixture._tag === "symlink") {
+                  fs.symlinkSync(realTarget, file);
+                } else if (fixture._tag === "bytes") {
+                  fs.writeFileSync(file, fixture.raw);
+                } else if (fixture._tag === "text") {
+                  putFile(dir)(`${name}.json`, fixture.raw);
+                }
               }
               const result = yield* runCli([
                 "gate",
@@ -330,6 +366,7 @@ it.effect(
           help.output,
           "proofseam gate refinement-precondition [INPUT] [--input PATH] [--cwd DIR] [--json]"
         );
+        assert.include(help.output, "outside comments and string literals");
         const usage = yield* runCli(["help"]);
         assert.include(usage.output, "|refinement-precondition");
       })
@@ -341,9 +378,14 @@ const DISK_FAULTS = [
   "valid",
   "missingSource",
   "unwiredSymbol",
+  "commentOnlySymbol",
+  "stringOnlySymbol",
+  "oversizedGuardSymbol",
   "symlinkSource",
+  "symlinkSourceAncestor",
   "invalidUtf8Source",
   "symlinkCwd",
+  "symlinkCwdAncestor",
   "malformedJson",
 ] as const;
 
@@ -356,9 +398,14 @@ const DISK_EXPECTED: Readonly<
   valid: [0, []],
   missingSource: [2, ["unresolved-source"]],
   unwiredSymbol: [2, ["unwired-guard-symbol"]],
+  commentOnlySymbol: [2, ["unwired-guard-symbol"]],
+  stringOnlySymbol: [2, ["unwired-guard-symbol"]],
+  oversizedGuardSymbol: [2, ["invalid-input"]],
   symlinkSource: [2, ["unresolved-source"]],
+  symlinkSourceAncestor: [2, ["unresolved-source"]],
   invalidUtf8Source: [2, ["unresolved-source"]],
   symlinkCwd: [2, ["invalid-input"]],
+  symlinkCwdAncestor: [2, ["invalid-input"]],
   malformedJson: [2, ["invalid-input"]],
 };
 
@@ -377,10 +424,13 @@ it.effect(
               for (const [rel, text] of Rec.toEntries(SOURCE_FILES))
                 putFile(realDir)(rel, text);
               const inputPath = path.join(work, "input.json");
-              putFile(work)(
-                "input.json",
-                fault === "malformedJson" ? "{" : RAW_VALID
-              );
+              let inputPayload = RAW_VALID;
+              if (fault === "malformedJson") {
+                inputPayload = "{";
+              } else if (fault === "oversizedGuardSymbol") {
+                inputPayload = JSON.stringify(OVERSIZED_SYMBOL_INPUT);
+              }
+              putFile(work)("input.json", inputPayload);
               let cwd = realDir;
               if (fault === "missingSource") {
                 fs.rmSync(path.join(realDir, "src/guards.rs"));
@@ -389,11 +439,29 @@ it.effect(
                   "src/guards.rs",
                   "pub fn assert_canonical_pda_v2() {}\n"
                 );
+              } else if (fault === "commentOnlySymbol") {
+                putFile(realDir)("src/guards.rs", "// assert_canonical_pda\n");
+              } else if (fault === "stringOnlySymbol") {
+                putFile(realDir)(
+                  "src/guards.rs",
+                  'const S: &str = "assert_canonical_pda";\n'
+                );
               } else if (fault === "symlinkSource") {
                 const outside = path.join(work, "outside.rs");
                 putFile(work)("outside.rs", SOURCE_FILES["src/guards.rs"]);
                 fs.rmSync(path.join(realDir, "src/guards.rs"));
                 fs.symlinkSync(outside, path.join(realDir, "src/guards.rs"));
+              } else if (fault === "symlinkSourceAncestor") {
+                const outsideSrc = path.join(work, "outside-src");
+                fs.mkdirSync(outsideSrc, { recursive: true });
+                for (const [rel, text] of Rec.toEntries(SOURCE_FILES)) {
+                  putFile(outsideSrc)(path.basename(rel), text);
+                }
+                fs.rmSync(path.join(realDir, "src"), {
+                  recursive: true,
+                  force: true,
+                });
+                fs.symlinkSync(outsideSrc, path.join(realDir, "src"));
               } else if (fault === "invalidUtf8Source") {
                 fs.writeFileSync(
                   path.join(realDir, "src/guards.rs"),
@@ -406,6 +474,15 @@ it.effect(
                 const linkDir = path.join(work, "link");
                 fs.symlinkSync(realDir, linkDir);
                 cwd = linkDir;
+              } else if (fault === "symlinkCwdAncestor") {
+                const nestedBase = path.join(work, "nested-base");
+                const nestedProj = path.join(nestedBase, "proj");
+                fs.mkdirSync(nestedProj, { recursive: true });
+                for (const [rel, text] of Rec.toEntries(SOURCE_FILES))
+                  putFile(nestedProj)(rel, text);
+                const linkBase = path.join(work, "link-base");
+                fs.symlinkSync(nestedBase, linkBase);
+                cwd = path.join(linkBase, "proj");
               }
               const result = yield* runCli([
                 "gate",

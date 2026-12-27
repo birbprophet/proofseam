@@ -23310,6 +23310,12 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "s.length <= MAX_REFINEMENT_SYMBOL_LENGTH",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "(isConfinedPath(p) &&\n        Arr.every(Str.split(\"/\")(p), (part) => PATH_PART.test(part)))",
           "replace": "true",
           "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
@@ -23328,9 +23334,27 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "canonicalJson([d.obligationId, canonicalJson(d)])",
+          "replace": "canonicalJson([d.obligationId, d.kind, d.status])",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "ob.accounts === undefined ? [] : allUnorderedPairs(ob.accounts)",
+          "replace": "[]",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (sources !== undefined && !kit.uniqueBy(sources, (s) => s.path))",
           "replace": "if (false)",
-          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "!isNonBlankWellFormed(s.path) ||\n        (s.content !== null && !s.content.isWellFormed())",
+          "replace": "false",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
@@ -23346,14 +23370,14 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "if (transitionMap.has(t.transition))",
-          "replace": "if (false)",
+          "find": "if (group.length > 1) {\n      duplicateTransitionIds.add(transitionName);",
+          "replace": "if (false) {\n      duplicateTransitionIds.add(transitionName);",
           "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "if (obMap.has(ob.id))",
-          "replace": "if (false)",
+          "find": "if (obGroup.length > 1) {\n        duplicateObligationIds.add(obId);",
+          "replace": "if (false) {\n        duplicateObligationIds.add(obId);",
           "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
         },
         {
@@ -23376,8 +23400,20 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "if (seenEntrypoints.has(ep.entrypoint))",
+          "find": "if (Arr.some(ob.disjointPairs, ([a, b]) => a === b))",
           "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!kit.uniqueBy(ob.disjointPairs, pairKey))",
+          "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (epGroup.length > 1) {\n      for (const dupEp of epGroup) handledTransitions.add(dupEp.transition);",
+          "replace": "if (false) {\n      for (const dupEp of epGroup) handledTransitions.add(dupEp.transition);",
           "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
         },
         {
@@ -23388,81 +23424,117 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "if (dischargeMap.has(d.obligationId))",
-          "replace": "if (false)",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "find": "if (dGroup.length > 1) {\n        duplicateDischargeIds.add(obId);",
+          "replace": "if (false) {\n        duplicateDischargeIds.add(obId);",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "let pairOk = !duplicateDischargeIds.has(ob.id);",
-          "replace": "let pairOk = true;",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "find": "if (duplicateDischargeIds.has(ob.id)) continue;",
+          "replace": "",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "if (!formal.obligations.has(d.obligationId))",
-          "replace": "if (false)",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "find": "dischargeMap.set(obId, d);\n      if (\n        !formal.obligations.has(obId) &&\n        !formal.duplicateObligationIds.has(obId)\n      )",
+          "replace": "dischargeMap.set(obId, d);\n      if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "if (d === undefined)",
-          "replace": "if (false)",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "find": "if (d === undefined) {\n        violations.push({\n          code: \"precondition-missing\",",
+          "replace": "if (false) {\n        violations.push({\n          code: \"precondition-missing\",",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (d.kind !== ob.kind)",
           "replace": "if (false)",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.verifiedAccounts !== undefined &&\n        !kit.uniqueBy(d.verifiedAccounts, (a) => a)",
+          "replace": "false",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (Arr.some(d.verifiedDisjointPairs, ([a, b]) => a === b))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!kit.uniqueBy(d.verifiedDisjointPairs, pairKey))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (d.status === \"missing\")",
           "replace": "if (false)",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (d.status === \"conditional\" || !d.unconditional)",
           "replace": "if (!d.unconditional)",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (d.status === \"conditional\" || !d.unconditional)",
           "replace": "if (d.status === \"conditional\")",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (d.status === \"unverified\")",
           "replace": "if (false)",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (!d.checkedAtEntrypoint)",
           "replace": "if (false)",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0",
-          "replace": "missingChecks.length > 0 ||\n          missingAccounts.length > 0",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0",
-          "replace": "d.status === \"partial\" ||\n          missingAccounts.length > 0",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0",
-          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0",
-          "killedBy": "fails closed on every discharge fault across obligations and multi-entrypoint handlers"
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
@@ -23472,27 +23544,45 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "if (sources !== undefined) verifySources(input, sources, violations);",
+          "find": "if (sources !== undefined)\n    verifySources(sortedEntrypoints, sources, violations);",
           "replace": "",
-          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "${WORD_END.test(symbol) ? `(?!${IDENT_CHAR})` : \"\"}",
-          "replace": "",
-          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+          "find": "const stripped = stripCommentsAndStrings(content, target);",
+          "replace": "const stripped = content;",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "!isIdentChar(codePointAt(stripped, end))",
+          "replace": "true",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "!Str.startsWith(\"\\\\u\", end)(stripped)",
+          "replace": "true",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "!TRAILING_UNICODE_ESCAPE_RE.test(\n          Str.slice(Math.max(0, pos - 32), pos)(stripped)\n        )",
+          "replace": "true",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "} else if (ep.symbol !== undefined) {",
           "replace": "} else if (false) {",
-          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (sp === undefined) {",
           "replace": "if (false) {",
-          "killedBy": "verifies declared source paths and guard symbols on disk with word-boundary precision"
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",

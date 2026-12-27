@@ -124,7 +124,7 @@ It runs no mutant: it compares the manifests as supplied, so run the mutants sep
 zero-magic-constant runs the fail-closed AST formula gate over declared money/risk math paths (TS/JS and Rust).
 refinement-precondition checks formal proof preconditions against concrete runtime entrypoint discharge witnesses,
 failing closed on missing, conditional, partial, unverified, deferred, or unmatched checks; --cwd DIR verifies
-declared source files and guard symbols on disk with strict UTF-8 and symlink-free path checks.
+declared source files on disk with strict UTF-8 and symlink-free path checks and lexical guard symbol presence outside comments and string literals (not full AST/control-flow proof).
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.

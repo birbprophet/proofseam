@@ -9,6 +9,7 @@ import * as Str from "effect/String";
 
 const STATEMENT_HASH = C.sha256Digest("Protocol.Next.step_withdraw");
 const EVIDENCE_HASH = C.sha256Digest("assert_canonical_vault_pda:v1");
+const VAULT_PROGRAM_ID = "Vault11111111111111111111111111111111111111";
 
 const PDA_OBLIGATION: C.ProofPreconditionObligation = {
   id: "pda_vault",
@@ -20,6 +21,8 @@ const PDA_OBLIGATION: C.ProofPreconditionObligation = {
     "pda==find_program_address(seeds,program)",
   ],
   accounts: ["vault"],
+  pdaSeeds: ["vault", "owner"],
+  programId: VAULT_PROGRAM_ID,
   statementDigest: STATEMENT_HASH,
 };
 
@@ -29,6 +32,10 @@ const ALIAS_OBLIGATION: C.ProofPreconditionObligation = {
   predicate: "vault.key != fee_vault.key /\\ vault.key != authority.key",
   requiredChecks: ["vault.key!=fee_vault.key", "vault.key!=authority.key"],
   accounts: ["vault", "fee_vault", "authority"],
+  disjointPairs: [
+    ["vault", "fee_vault"],
+    ["vault", "authority"],
+  ],
 };
 
 const STATE_OBLIGATION: C.ProofPreconditionObligation = {
@@ -66,6 +73,8 @@ const WITHDRAW_PDA_DISCHARGE: C.RuntimePreconditionDischarge = {
     "pda==find_program_address(seeds,program)",
   ],
   verifiedAccounts: ["vault"],
+  verifiedPdaSeeds: ["vault", "owner"],
+  verifiedProgramId: VAULT_PROGRAM_ID,
   guardSymbol: "assert_canonical_vault_pda",
   sourcePath: "programs/vault/src/guards.rs",
   evidenceDigest: EVIDENCE_HASH,
@@ -81,6 +90,10 @@ const WITHDRAW_DISCHARGES: ReadonlyArray<C.RuntimePreconditionDischarge> = [
     checkedAtEntrypoint: true,
     dischargedChecks: ["vault.key!=fee_vault.key", "vault.key!=authority.key"],
     verifiedAccounts: ["vault", "fee_vault", "authority"],
+    verifiedDisjointPairs: [
+      ["vault", "fee_vault"],
+      ["vault", "authority"],
+    ],
     guardSymbol: "require_disjoint_accounts",
   },
   {
@@ -172,7 +185,7 @@ const makeValidInput = (): C.RefinementPreconditionInput => ({
 
 const GUARDS_SOURCE: C.RefinementPreconditionSource = {
   path: "programs/vault/src/guards.rs",
-  content: "pub fn assert_canonical_vault_pda() {}\n",
+  content: "pub fn assert_canonical_vault_pda<'a>(x: &'a u8) {}\n",
 };
 
 const VALID_SOURCES: ReadonlyArray<C.RefinementPreconditionSource> = [
@@ -208,29 +221,94 @@ const maybeReverseNonEmpty = <T>(
   return first === undefined ? xs : [first, ...rest];
 };
 
-const withFirstDischarge = (
+const flipPair = (
+  pair: C.DisjointAccountPair,
+  flip: boolean
+): C.DisjointAccountPair => (flip ? [pair[1], pair[0]] : pair);
+
+const withDischargeAt = (
+  targetEntrypointIndex: number,
+  targetDischargeIndex: number,
   mutate: (
     d: C.RuntimePreconditionDischarge
-  ) => C.RuntimePreconditionDischarge | undefined,
-  targetEntrypointIndex = 1
+  ) => C.RuntimePreconditionDischarge | undefined
 ): C.RefinementPreconditionInput => {
   const base = makeValidInput();
   return {
     ...base,
     entrypoints: Arr.map(base.entrypoints, (ep, idx) => {
       if (idx !== targetEntrypointIndex) return ep;
-      const first = ep.discharges[0];
-      const next = first === undefined ? undefined : mutate(first);
-      return {
-        ...ep,
-        discharges: [
-          ...(next === undefined ? [] : [next]),
-          ...ep.discharges.slice(1),
-        ],
-      };
+      const out: Array<C.RuntimePreconditionDischarge> = [];
+      for (let i = 0; i < ep.discharges.length; i += 1) {
+        const cur = ep.discharges[i];
+        if (cur === undefined) continue;
+        if (i !== targetDischargeIndex) {
+          out.push(cur);
+        } else {
+          const next = mutate(cur);
+          if (next !== undefined) out.push(next);
+        }
+      }
+      return { ...ep, discharges: out };
     }),
   };
 };
+
+const withFirstDischarge = (
+  mutate: (
+    d: C.RuntimePreconditionDischarge
+  ) => C.RuntimePreconditionDischarge | undefined,
+  targetEntrypointIndex = 1
+): C.RefinementPreconditionInput =>
+  withDischargeAt(targetEntrypointIndex, 0, mutate);
+
+const makePairwiseThreeAccountInput = (
+  verifiedDisjointPairs?: ReadonlyArray<C.DisjointAccountPair>,
+  disjointPairs?: readonly [
+    C.DisjointAccountPair,
+    ...Array<C.DisjointAccountPair>,
+  ]
+): C.RefinementPreconditionInput => ({
+  schemaVersion: C.REFINEMENT_PRECONDITION_SCHEMA_VERSION,
+  seamId: "pairwise-three-accounts",
+  transitions: [
+    {
+      transition: "transfer",
+      theorem: "Protocol.Next.step_transfer",
+      preconditions: [
+        {
+          id: "pairwise_abc",
+          kind: "account-aliasing-disjointness",
+          predicate: "pairwise distinct(a, b, c)",
+          requiredChecks: ["pairwise_distinct"],
+          accounts: ["a", "b", "c"],
+          ...(disjointPairs === undefined ? {} : { disjointPairs }),
+        },
+      ],
+    },
+  ],
+  entrypoints: [
+    {
+      entrypoint: "src/transfer.rs#handle_transfer",
+      transition: "transfer",
+      target: "solana",
+      discharges: [
+        {
+          obligationId: "pairwise_abc",
+          kind: "account-aliasing-disjointness",
+          status: "discharged",
+          unconditional: true,
+          checkedAtEntrypoint: true,
+          dischargedChecks: ["pairwise_distinct"],
+          verifiedAccounts: ["a", "b", "c"],
+          ...(verifiedDisjointPairs === undefined
+            ? {}
+            : { verifiedDisjointPairs }),
+        },
+      ],
+    },
+  ],
+});
 
 describe("@proofseam/core/contract refinement-precondition seam gate", () => {
   it.effect(
@@ -299,6 +377,19 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
                                 flipChecks
                               ),
                             }),
+                        ...(ob.disjointPairs === undefined
+                          ? {}
+                          : {
+                              disjointPairs: maybeReverseNonEmpty(
+                                Arr.map(ob.disjointPairs, (p) =>
+                                  flipPair(p, flipChecks)
+                                ) as readonly [
+                                  C.DisjointAccountPair,
+                                  ...Array<C.DisjointAccountPair>,
+                                ],
+                                flipChecks
+                              ),
+                            }),
                       })
                     ),
                   })
@@ -320,6 +411,16 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
                           : {
                               verifiedAccounts: maybeReverse(
                                 d.verifiedAccounts,
+                                flipChecks
+                              ),
+                            }),
+                        ...(d.verifiedDisjointPairs === undefined
+                          ? {}
+                          : {
+                              verifiedDisjointPairs: maybeReverse(
+                                Arr.map(d.verifiedDisjointPairs, (p) =>
+                                  flipPair(p, flipChecks)
+                                ),
                                 flipChecks
                               ),
                             }),
@@ -345,7 +446,7 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
   );
 
   it.effect(
-    "fails closed on every discharge fault across obligations and multi-entrypoint handlers",
+    "fails closed on every discharge fault across all five obligation kinds and all handlers",
     () =>
       Effect.gen(function* () {
         const baseline = C.evaluateRefinementPreconditionSeam(makeValidInput());
@@ -367,26 +468,97 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
             ["precondition-partially-discharged"],
           ],
           partialMissingAccount: [
-            {
-              ...makeValidInput(),
-              entrypoints: Arr.map(makeValidInput().entrypoints, (ep, idx) =>
-                idx !== 0
-                  ? ep
-                  : {
-                      ...ep,
-                      discharges: Arr.map(ep.discharges, (d) =>
-                        d.obligationId !== "disjoint_vaults"
-                          ? d
-                          : { ...d, verifiedAccounts: ["vault", "authority"] }
-                      ),
-                    }
-              ),
-            },
+            withDischargeAt(0, 1, (d) => ({
+              ...d,
+              verifiedAccounts: ["vault", "authority"],
+            })),
             ["precondition-partially-discharged"],
           ],
           partialStatusOnly: [
             withFirstDischarge((d) => ({ ...d, status: "partial" })),
             ["precondition-partially-discharged"],
+          ],
+          partialMissingDisjointPair: [
+            withDischargeAt(0, 1, (d) => ({
+              ...d,
+              verifiedDisjointPairs: [["vault", "fee_vault"]],
+            })),
+            ["precondition-partially-discharged"],
+          ],
+          partialPdaSeedsOrder: [
+            withFirstDischarge((d) => ({
+              ...d,
+              verifiedPdaSeeds: ["owner", "vault"],
+            })),
+            ["precondition-partially-discharged"],
+          ],
+          partialPdaSeedsMissing: [
+            withFirstDischarge((d) => {
+              const { verifiedPdaSeeds: _drop, ...rest } = d;
+              return rest;
+            }),
+            ["precondition-partially-discharged"],
+          ],
+          partialProgramIdMismatch: [
+            withFirstDischarge((d) => ({
+              ...d,
+              verifiedProgramId: "OtherProgram11111111111111111111111111111",
+            })),
+            ["precondition-partially-discharged"],
+          ],
+          duplicateVerifiedAccounts: [
+            withDischargeAt(0, 1, (d) => ({
+              ...d,
+              verifiedAccounts: ["vault", "vault", "fee_vault", "authority"],
+            })),
+            ["malformed-discharge"],
+          ],
+          dischargeSelfDisjointPair: [
+            withDischargeAt(0, 1, (d) => ({
+              ...d,
+              verifiedDisjointPairs: [
+                ["vault", "fee_vault"],
+                ["vault", "authority"],
+                ["vault", "vault"],
+              ],
+            })),
+            ["malformed-discharge"],
+          ],
+          dischargeDuplicateUnorderedPair: [
+            withDischargeAt(0, 1, (d) => ({
+              ...d,
+              verifiedDisjointPairs: [
+                ["vault", "fee_vault"],
+                ["fee_vault", "vault"],
+                ["vault", "authority"],
+              ],
+            })),
+            ["malformed-discharge"],
+          ],
+          dischargeUnknownPairAccount: [
+            withDischargeAt(0, 1, (d) => ({
+              ...d,
+              verifiedDisjointPairs: [
+                ["vault", "fee_vault"],
+                ["vault", "authority"],
+                ["vault", "ghost"],
+              ],
+            })),
+            ["malformed-discharge"],
+          ],
+          dischargeMisplacedDisjointPairs: [
+            withDischargeAt(2, 0, (d) => ({
+              ...d,
+              verifiedDisjointPairs: [["authority", "vault"]],
+            })),
+            ["malformed-discharge"],
+          ],
+          dischargeMisplacedPdaSeeds: [
+            withDischargeAt(2, 1, (d) => ({
+              ...d,
+              verifiedPdaSeeds: ["vault"],
+            })),
+            ["malformed-discharge"],
           ],
           conditionalStatus: [
             withFirstDischarge((d) => ({ ...d, status: "conditional" })),
@@ -408,6 +580,13 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
             withFirstDischarge((d) => ({
               ...d,
               kind: "state-binding-invariant",
+            })),
+            ["malformed-discharge", "precondition-kind-mismatch"],
+          ],
+          kindMismatchClean: [
+            withDischargeAt(2, 0, (d) => ({
+              ...d,
+              kind: "custom",
             })),
             ["precondition-kind-mismatch"],
           ],
@@ -450,13 +629,13 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
             ["duplicate-discharge"],
           ],
           combinedFaults: [
-            withFirstDischarge((d) => ({
+            withDischargeAt(0, 2, (d) => ({
               ...d,
               kind: "custom",
               status: "conditional",
               unconditional: false,
               checkedAtEntrypoint: false,
-              dischargedChecks: ["owner==program"],
+              dischargedChecks: ["version==1"],
               verifiedAccounts: [],
             })),
             [
@@ -483,11 +662,22 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
           "partialOwnerDiscOnly",
           "partialMissingAccount",
           "partialStatusOnly",
+          "partialMissingDisjointPair",
+          "partialPdaSeedsOrder",
+          "partialPdaSeedsMissing",
+          "partialProgramIdMismatch",
+          "duplicateVerifiedAccounts",
+          "dischargeSelfDisjointPair",
+          "dischargeDuplicateUnorderedPair",
+          "dischargeUnknownPairAccount",
+          "dischargeMisplacedDisjointPairs",
+          "dischargeMisplacedPdaSeeds",
           "conditionalStatus",
           "conditionalFlag",
           "unverifiedStatus",
           "deferredCheck",
           "kindMismatch",
+          "kindMismatchClean",
           "unmatchedObligation",
           "duplicateDischarge",
           "combinedFaults",
@@ -536,6 +726,12 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
                   "fee_vault",
                 ]);
               }
+              if (name === "partialMissingDisjointPair") {
+                assert.deepStrictEqual(
+                  judged.violations[0]?.missingDisjointPairs,
+                  [["authority", "vault"]]
+                );
+              }
               if (name === "missingOmitted" || name === "missingExplicit") {
                 assert.deepStrictEqual(judged.violations[0]?.missingChecks, [
                   "discriminator==VAULT",
@@ -549,6 +745,412 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const handlerSlots = [
+          [0, 0],
+          [0, 1],
+          [0, 2],
+          [1, 0],
+          [1, 1],
+          [1, 2],
+          [2, 0],
+          [2, 1],
+        ] as const;
+
+        const matrixFaults = [
+          "omit",
+          "explicitMissing",
+          "conditional",
+          "unconditionalFalse",
+          "partial",
+          "unverified",
+          "deferred",
+          "dropCheck",
+        ] as const;
+
+        const crossKindVerdict = yield* exhaustive({
+          axes: {
+            slot: handlerSlots,
+            fault: matrixFaults,
+          },
+          prop: ({ slot, fault }) =>
+            Effect.sync(() => {
+              const [epIdx, dIdx] = slot;
+              const mutated = withDischargeAt(epIdx, dIdx, (d) => {
+                if (fault === "omit") return undefined;
+                if (fault === "explicitMissing")
+                  return { ...d, status: "missing" };
+                if (fault === "conditional")
+                  return { ...d, status: "conditional" };
+                if (fault === "unconditionalFalse")
+                  return { ...d, unconditional: false };
+                if (fault === "partial") return { ...d, status: "partial" };
+                if (fault === "unverified")
+                  return { ...d, status: "unverified" };
+                if (fault === "deferred")
+                  return { ...d, checkedAtEntrypoint: false };
+                return {
+                  ...d,
+                  dischargedChecks: d.dischargedChecks.slice(1),
+                };
+              });
+              const judged = C.evaluateRefinementPreconditionSeam(mutated);
+              assert.isFalse(judged.accepted, `${epIdx}:${dIdx}:${fault}`);
+              assert.strictEqual(judged.totals.dischargedPairs, 7);
+              assert.isTrue(S.is(C.RefinementPreconditionVerdict)(judged));
+            }),
+        });
+        assert.strictEqual(
+          crossKindVerdict._tag,
+          "Passed",
+          JSON.stringify(crossKindVerdict)
+        );
+      })
+  );
+
+  it.effect(
+    "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates",
+    () =>
+      Effect.gen(function* () {
+        const pairwiseCases = {
+          allThreePairsAccepted: [
+            makePairwiseThreeAccountInput([
+              ["a", "b"],
+              ["c", "a"],
+              ["c", "b"],
+            ]),
+            true,
+            [],
+          ],
+          incompleteTwoOfThreeRejected: [
+            makePairwiseThreeAccountInput([
+              ["a", "b"],
+              ["a", "c"],
+            ]),
+            false,
+            ["precondition-partially-discharged"],
+          ],
+          omittedPairsRejected: [
+            makePairwiseThreeAccountInput(undefined),
+            false,
+            ["precondition-partially-discharged"],
+          ],
+          selfPairInDischargeRejected: [
+            makePairwiseThreeAccountInput([
+              ["a", "a"],
+              ["a", "b"],
+              ["a", "c"],
+              ["b", "c"],
+            ]),
+            false,
+            ["malformed-discharge"],
+          ],
+          selfPairInObligationRejected: [
+            makePairwiseThreeAccountInput(
+              [
+                ["a", "b"],
+                ["a", "c"],
+              ],
+              [
+                ["a", "a"],
+                ["a", "b"],
+                ["a", "c"],
+              ]
+            ),
+            false,
+            ["malformed-obligation"],
+          ],
+          unknownPairInObligationRejected: [
+            makePairwiseThreeAccountInput(
+              [
+                ["a", "b"],
+                ["a", "c"],
+              ],
+              [
+                ["a", "b"],
+                ["a", "ghost"],
+              ]
+            ),
+            false,
+            ["malformed-obligation", "precondition-partially-discharged"],
+          ],
+          duplicateUnorderedPairInObligationRejected: [
+            makePairwiseThreeAccountInput(
+              [
+                ["a", "b"],
+                ["a", "c"],
+              ],
+              [
+                ["a", "b"],
+                ["b", "a"],
+                ["a", "c"],
+              ]
+            ),
+            false,
+            ["malformed-obligation"],
+          ],
+          explicitSelectedTwoPairsAccepted: [
+            makePairwiseThreeAccountInput(
+              [
+                ["b", "a"],
+                ["c", "a"],
+              ],
+              [
+                ["a", "b"],
+                ["a", "c"],
+              ]
+            ),
+            true,
+            [],
+          ],
+        } satisfies Readonly<
+          Record<
+            string,
+            readonly [
+              C.RefinementPreconditionInput,
+              boolean,
+              ReadonlyArray<C.RefinementPreconditionViolationCode>,
+            ]
+          >
+        >;
+
+        const pairwiseNames = [
+          "allThreePairsAccepted",
+          "incompleteTwoOfThreeRejected",
+          "omittedPairsRejected",
+          "selfPairInDischargeRejected",
+          "selfPairInObligationRejected",
+          "unknownPairInObligationRejected",
+          "duplicateUnorderedPairInObligationRejected",
+          "explicitSelectedTwoPairsAccepted",
+        ] as const satisfies ReadonlyArray<keyof typeof pairwiseCases>;
+
+        const pairwiseVerdict = yield* exhaustive({
+          axes: { name: pairwiseNames },
+          prop: ({ name }) =>
+            Effect.sync(() => {
+              const [input, ok, codes] = pairwiseCases[name];
+              const judged = C.evaluateRefinementPreconditionSeam(input);
+              assert.strictEqual(judged.accepted, ok, name);
+              assert.sameMembers(
+                Arr.dedupe(Arr.map(judged.violations, (v) => v.code)),
+                [...codes],
+                name
+              );
+              if (name === "incompleteTwoOfThreeRejected") {
+                assert.deepStrictEqual(
+                  judged.violations[0]?.missingDisjointPairs,
+                  [["b", "c"]]
+                );
+              }
+            }),
+        });
+        assert.strictEqual(
+          pairwiseVerdict._tag,
+          "Passed",
+          JSON.stringify(pairwiseVerdict)
+        );
+
+        const base = makeValidInput();
+        const conflictingDuplicates = {
+          dischargeUnconditionalConflict: [
+            {
+              ...base,
+              entrypoints: Arr.map(base.entrypoints, (ep, idx) =>
+                idx !== 0
+                  ? ep
+                  : {
+                      ...ep,
+                      discharges: [
+                        ...ep.discharges,
+                        { ...WITHDRAW_PDA_DISCHARGE, unconditional: false },
+                      ],
+                    }
+              ),
+            },
+            {
+              ...base,
+              entrypoints: Arr.map(base.entrypoints, (ep, idx) =>
+                idx !== 0
+                  ? ep
+                  : {
+                      ...ep,
+                      discharges: [
+                        { ...WITHDRAW_PDA_DISCHARGE, unconditional: false },
+                        ...ep.discharges,
+                      ],
+                    }
+              ),
+            },
+            ["duplicate-discharge"],
+          ],
+          dischargePartialConflict: [
+            {
+              ...base,
+              entrypoints: Arr.map(base.entrypoints, (ep, idx) =>
+                idx !== 0
+                  ? ep
+                  : {
+                      ...ep,
+                      discharges: [
+                        ...ep.discharges,
+                        { ...WITHDRAW_PDA_DISCHARGE, status: "partial" },
+                      ],
+                    }
+              ),
+            },
+            {
+              ...base,
+              entrypoints: Arr.map(base.entrypoints, (ep, idx) =>
+                idx !== 0
+                  ? ep
+                  : {
+                      ...ep,
+                      discharges: [
+                        { ...WITHDRAW_PDA_DISCHARGE, status: "partial" },
+                        ...ep.discharges,
+                      ],
+                    }
+              ),
+            },
+            ["duplicate-discharge"],
+          ],
+          obligationConflict: [
+            {
+              ...base,
+              transitions: [
+                {
+                  ...WITHDRAW_TRANSITION,
+                  preconditions: [
+                    PDA_OBLIGATION,
+                    {
+                      ...PDA_OBLIGATION,
+                      predicate: "alternate predicate",
+                      kind: "custom",
+                    },
+                    ALIAS_OBLIGATION,
+                    STATE_OBLIGATION,
+                  ],
+                },
+                SETTLE_TRANSITION,
+              ],
+            },
+            {
+              ...base,
+              transitions: [
+                {
+                  ...WITHDRAW_TRANSITION,
+                  preconditions: [
+                    {
+                      ...PDA_OBLIGATION,
+                      predicate: "alternate predicate",
+                      kind: "custom",
+                    },
+                    PDA_OBLIGATION,
+                    ALIAS_OBLIGATION,
+                    STATE_OBLIGATION,
+                  ],
+                },
+                SETTLE_TRANSITION,
+              ],
+            },
+            ["duplicate-obligation"],
+          ],
+          transitionConflict: [
+            {
+              ...base,
+              transitions: [
+                WITHDRAW_TRANSITION,
+                {
+                  ...WITHDRAW_TRANSITION,
+                  theorem: "Protocol.Next.step_withdraw_alt",
+                  preconditions: [STATE_OBLIGATION],
+                },
+                SETTLE_TRANSITION,
+              ],
+            },
+            {
+              ...base,
+              transitions: [
+                {
+                  ...WITHDRAW_TRANSITION,
+                  theorem: "Protocol.Next.step_withdraw_alt",
+                  preconditions: [STATE_OBLIGATION],
+                },
+                WITHDRAW_TRANSITION,
+                SETTLE_TRANSITION,
+              ],
+            },
+            ["duplicate-transition"],
+          ],
+          entrypointConflict: [
+            {
+              ...base,
+              entrypoints: [
+                WITHDRAW_ENTRYPOINT,
+                { ...WITHDRAW_ENTRYPOINT, target: "rust", discharges: [] },
+                BATCH_ENTRYPOINT,
+                SETTLE_ENTRYPOINT,
+              ],
+            },
+            {
+              ...base,
+              entrypoints: [
+                { ...WITHDRAW_ENTRYPOINT, target: "rust", discharges: [] },
+                WITHDRAW_ENTRYPOINT,
+                BATCH_ENTRYPOINT,
+                SETTLE_ENTRYPOINT,
+              ],
+            },
+            ["duplicate-entrypoint"],
+          ],
+        } satisfies Readonly<
+          Record<
+            string,
+            readonly [
+              C.RefinementPreconditionInput,
+              C.RefinementPreconditionInput,
+              ReadonlyArray<C.RefinementPreconditionViolationCode>,
+            ]
+          >
+        >;
+
+        const conflictNames = [
+          "dischargeUnconditionalConflict",
+          "dischargePartialConflict",
+          "obligationConflict",
+          "transitionConflict",
+          "entrypointConflict",
+        ] as const satisfies ReadonlyArray<keyof typeof conflictingDuplicates>;
+
+        const conflictVerdict = yield* exhaustive({
+          axes: { name: conflictNames },
+          prop: ({ name }) =>
+            Effect.sync(() => {
+              const [left, right, expectedCodes] = conflictingDuplicates[name];
+              const vLeft = C.evaluateRefinementPreconditionSeam(left);
+              const vRight = C.evaluateRefinementPreconditionSeam(right);
+              assert.isFalse(vLeft.accepted, name);
+              assert.isFalse(vRight.accepted, name);
+              assert.strictEqual(vLeft.inputDigest, vRight.inputDigest, name);
+              assert.strictEqual(
+                vLeft.verdictDigest,
+                vRight.verdictDigest,
+                name
+              );
+              assert.deepStrictEqual(vLeft, vRight, name);
+              assert.sameMembers(
+                Arr.dedupe(Arr.map(vLeft.violations, (v) => v.code)),
+                [...expectedCodes],
+                name
+              );
+            }),
+        });
+        assert.strictEqual(
+          conflictVerdict._tag,
+          "Passed",
+          JSON.stringify(conflictVerdict)
+        );
       })
   );
 
@@ -558,6 +1160,7 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
       Effect.gen(function* () {
         const base = makeValidInput();
         const rawValid = JSON.stringify(base);
+        const oversizedSymbol = Str.repeat(100_000)("x");
         const cases = {
           emptyTransitions: [
             { ...base, transitions: [] },
@@ -656,6 +1259,44 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
             false,
             ["malformed-obligation"],
           ],
+          misplacedObligationDisjointPairs: [
+            {
+              ...base,
+              transitions: [
+                WITHDRAW_TRANSITION,
+                {
+                  ...SETTLE_TRANSITION,
+                  preconditions: [
+                    {
+                      ...SIGNER_OBLIGATION,
+                      accounts: ["authority", "vault"],
+                      disjointPairs: [["authority", "vault"]],
+                    },
+                    EPOCH_OBLIGATION,
+                  ],
+                },
+              ],
+            },
+            false,
+            ["malformed-obligation", "precondition-partially-discharged"],
+          ],
+          misplacedObligationPdaSeeds: [
+            {
+              ...base,
+              transitions: [
+                WITHDRAW_TRANSITION,
+                {
+                  ...SETTLE_TRANSITION,
+                  preconditions: [
+                    SIGNER_OBLIGATION,
+                    { ...EPOCH_OBLIGATION, pdaSeeds: ["epoch"] },
+                  ],
+                },
+              ],
+            },
+            false,
+            ["malformed-obligation"],
+          ],
           aliasingMissingAccounts: [
             {
               ...base,
@@ -687,7 +1328,13 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
                   ...WITHDRAW_TRANSITION,
                   preconditions: [
                     PDA_OBLIGATION,
-                    { ...ALIAS_OBLIGATION, accounts: ["vault"] },
+                    {
+                      id: ALIAS_OBLIGATION.id,
+                      kind: "account-aliasing-disjointness",
+                      predicate: ALIAS_OBLIGATION.predicate,
+                      requiredChecks: ALIAS_OBLIGATION.requiredChecks,
+                      accounts: ["vault"],
+                    },
                     STATE_OBLIGATION,
                   ],
                 },
@@ -695,7 +1342,7 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
               ],
             },
             false,
-            ["insufficient-aliasing-accounts"],
+            ["insufficient-aliasing-accounts", "malformed-discharge"],
           ],
           unhandledFormalTransition: [
             {
@@ -720,6 +1367,23 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
             },
             false,
             ["unmatched-runtime-transition"],
+          ],
+          oversizedGuardSymbol: [
+            withFirstDischarge((d) => ({ ...d, guardSymbol: oversizedSymbol })),
+            false,
+            ["invalid-input"],
+          ],
+          oversizedEntrypointSymbol: [
+            {
+              ...base,
+              entrypoints: [
+                { ...WITHDRAW_ENTRYPOINT, symbol: oversizedSymbol },
+                BATCH_ENTRYPOINT,
+                SETTLE_ENTRYPOINT,
+              ],
+            },
+            false,
+            ["invalid-input"],
           ],
           notObject: ["bad", false, ["invalid-input"]],
           wrongVersion: [
@@ -772,10 +1436,14 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
           "duplicateEntrypoint",
           "duplicateRequiredChecks",
           "duplicateAccounts",
+          "misplacedObligationDisjointPairs",
+          "misplacedObligationPdaSeeds",
           "aliasingMissingAccounts",
           "aliasingOneAccount",
           "unhandledFormalTransition",
           "unmatchedRuntimeTransition",
+          "oversizedGuardSymbol",
+          "oversizedEntrypointSymbol",
           "notObject",
           "wrongVersion",
           "unknownProperty",
@@ -834,7 +1502,7 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
   );
 
   it.effect(
-    "verifies declared source paths and guard symbols on disk with word-boundary precision",
+    "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes",
     () =>
       Effect.gen(function* () {
         const base = makeValidInput();
@@ -850,6 +1518,37 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
         );
         assert.strictEqual(d1, d2);
 
+        const surrogateDigest = C.computeRefinementPreconditionSourcesDigest([
+          { path: "a.ts", content: "guard\ud800" },
+        ]);
+        const replacementDigest = C.computeRefinementPreconditionSourcesDigest([
+          { path: "a.ts", content: "guard\ufffd" },
+        ]);
+        assert.notStrictEqual(surrogateDigest, replacementDigest);
+
+        const tsBase: C.RefinementPreconditionInput = {
+          schemaVersion: C.REFINEMENT_PRECONDITION_SCHEMA_VERSION,
+          seamId: "ts-source-seam",
+          transitions: [SETTLE_TRANSITION],
+          entrypoints: [
+            {
+              entrypoint: "src/settle.ts#handleSettle",
+              transition: "settle",
+              target: "ts",
+              sourcePath: "src/settle.ts",
+              symbol: "handleSettle",
+              discharges: SETTLE_DISCHARGES,
+            },
+          ],
+        };
+
+        const replaceGuards = (
+          content: string | null
+        ): ReadonlyArray<C.RefinementPreconditionSource> =>
+          Arr.map(VALID_SOURCES, (s) =>
+            s.path === "programs/vault/src/guards.rs" ? { ...s, content } : s
+          );
+
         const cases = {
           valid: [base, VALID_SOURCES, []],
           missingEntrypointSource: [
@@ -863,11 +1562,7 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
           ],
           missingDischargeSource: [
             base,
-            Arr.map(VALID_SOURCES, (s) =>
-              s.path === "programs/vault/src/guards.rs"
-                ? { ...s, content: null }
-                : s
-            ),
+            replaceGuards(null),
             ["unresolved-source"],
           ],
           entrypointSymbolMissing: [
@@ -898,12 +1593,120 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
           ],
           dischargeGuardMissingOwnSource: [
             base,
-            Arr.map(VALID_SOURCES, (s) =>
-              s.path === "programs/vault/src/guards.rs"
-                ? { ...s, content: "pub fn other_guard() {}\n" }
-                : s
+            replaceGuards("pub fn other_guard() {}\n"),
+            ["unwired-guard-symbol"],
+          ],
+          dischargeGuardLineCommentOnly: [
+            base,
+            replaceGuards("// assert_canonical_vault_pda\n"),
+            ["unwired-guard-symbol"],
+          ],
+          dischargeGuardBlockCommentOnly: [
+            base,
+            replaceGuards("/* assert_canonical_vault_pda */\n"),
+            ["unwired-guard-symbol"],
+          ],
+          dischargeGuardNestedBlockCommentOnly: [
+            base,
+            replaceGuards(
+              "/* outer /* nested */ assert_canonical_vault_pda */\n"
             ),
             ["unwired-guard-symbol"],
+          ],
+          dischargeGuardStringLiteralOnly: [
+            base,
+            replaceGuards(
+              'const LABEL: &str = "assert_canonical_vault_pda";\n'
+            ),
+            ["unwired-guard-symbol"],
+          ],
+          dischargeGuardRawStringLiteralOnly: [
+            base,
+            replaceGuards(
+              'const LABEL: &str = r#"assert_canonical_vault_pda"#;\n'
+            ),
+            ["unwired-guard-symbol"],
+          ],
+          dischargeGuardUnicodeSuffix: [
+            base,
+            replaceGuards("pub fn assert_canonical_vault_pdaλ() {}\n"),
+            ["unwired-guard-symbol"],
+          ],
+          dischargeGuardUnicodePrefix: [
+            base,
+            replaceGuards("pub fn λassert_canonical_vault_pda() {}\n"),
+            ["unwired-guard-symbol"],
+          ],
+          tsSingleQuotedStringOnly: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { const a = 'require_authority_signer'; assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsTemplateLiteralTextOnly: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { const a = `require_authority_signer`; assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsTemplateExpressionAccepted: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { const a = `${require_authority_signer()}`; assert_settlement_epoch(); }\n",
+              },
+            ],
+            [],
+          ],
+          tsEscapedIdentifierSuffix: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { require_authority_signer\\u0061(); assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsEscapedIdentifierPrefix: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { \\u0061require_authority_signer(); assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsBracedEscapedIdentifierPrefix: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { \\u{61}require_authority_signer(); assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          unpairedUtf16SurrogateSource: [
+            base,
+            replaceGuards("pub fn assert_canonical_vault_pda() {}\ud800"),
+            ["invalid-input"],
           ],
           dischargeGuardMissingInheritedSource: [
             base,
@@ -991,6 +1794,20 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
           "entrypointSymbolMissing",
           "entrypointSymbolSubstringOnly",
           "dischargeGuardMissingOwnSource",
+          "dischargeGuardLineCommentOnly",
+          "dischargeGuardBlockCommentOnly",
+          "dischargeGuardNestedBlockCommentOnly",
+          "dischargeGuardStringLiteralOnly",
+          "dischargeGuardRawStringLiteralOnly",
+          "dischargeGuardUnicodeSuffix",
+          "dischargeGuardUnicodePrefix",
+          "tsSingleQuotedStringOnly",
+          "tsTemplateLiteralTextOnly",
+          "tsTemplateExpressionAccepted",
+          "tsEscapedIdentifierSuffix",
+          "tsEscapedIdentifierPrefix",
+          "tsBracedEscapedIdentifierPrefix",
+          "unpairedUtf16SurrogateSource",
           "dischargeGuardMissingInheritedSource",
           "entrypointSymbolWithoutSourcePath",
           "guardSymbolWithoutAnySourcePath",
@@ -1037,19 +1854,25 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
   );
 
   it.effect(
-    "verdict digest responds deterministically to randomized obligation check drops",
+    "verdict digest responds deterministically to randomized obligation check drops across all handlers",
     () =>
       Effect.gen(function* () {
         const baseline = makeValidInput();
         const baselineVerdict = C.evaluateRefinementPreconditionSeam(baseline);
         const verdict = yield* checkTape({
           seed: 0x0476_2026,
-          runs: 24,
-          gen: (t) => ({
-            epIdx: t.int(0, 1),
-            obIdx: t.int(0, 2),
-            dropCheckIdx: t.int(0, 1),
-          }),
+          runs: 36,
+          gen: (t) => {
+            const epIdx = t.int(0, 2);
+            const maxOb = epIdx === 2 ? 1 : 2;
+            const obIdx = t.int(0, maxOb);
+            const maxCheck = epIdx === 2 && obIdx === 1 ? 0 : 1;
+            return {
+              epIdx,
+              obIdx,
+              dropCheckIdx: t.int(0, maxCheck),
+            };
+          },
           prop: ({ epIdx, obIdx, dropCheckIdx }) =>
             Effect.sync(() => {
               const mutated: C.RefinementPreconditionInput = {
