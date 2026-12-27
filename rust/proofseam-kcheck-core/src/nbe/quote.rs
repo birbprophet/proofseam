@@ -29,46 +29,54 @@ impl LocalSlot {
     };
 }
 
-struct LocalIndex {
+pub(super) struct LocalIndex {
     slots: Vec<LocalSlot>,
     prev: Vec<u32>,
 }
 
 impl LocalIndex {
-    fn build(locals: &[u32]) -> Res<Option<Self>> {
-        if locals.len() <= INDEX_THRESHOLD {
-            return Ok(None);
-        }
-        let cap = locals
-            .len()
+    pub(super) fn with_capacity(len: usize) -> Res<Self> {
+        let cap = len
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
             .ok_or(Fail::Nodes)?;
-        let mut slots = vec![LocalSlot::EMPTY; cap.max(START)];
-        let mut prev = Vec::with_capacity(locals.len());
-        let mask = slots.len().wrapping_sub(1);
-        for (idx, &id) in locals.iter().enumerate() {
-            let pos = u32::try_from(idx).map_err(|_| Fail::Nodes)?;
-            if pos == u32::MAX {
-                return Err(Fail::Nodes.into());
-            }
-            let mut at = index(hash1(u64::from(id))) & mask;
-            loop {
-                let slot = slots.get_mut(at).ok_or(Fail::Invalid)?;
-                if !slot.used || slot.id == id {
-                    let old = if slot.used { slot.pos } else { u32::MAX };
-                    *slot = LocalSlot {
-                        id,
-                        pos,
-                        used: true,
-                    };
-                    prev.push(old);
-                    break;
-                }
-                at = at.wrapping_add(1) & mask;
-            }
+        Ok(Self {
+            slots: vec![LocalSlot::EMPTY; cap.max(START)],
+            prev: Vec::with_capacity(len),
+        })
+    }
+
+    pub(super) fn push(&mut self, id: u32, pos: u32) -> Res<()> {
+        if pos == u32::MAX {
+            return Err(Fail::Nodes.into());
         }
-        Ok(Some(Self { slots, prev }))
+        let mask = self.slots.len().wrapping_sub(1);
+        let mut at = index(hash1(u64::from(id))) & mask;
+        loop {
+            let slot = self.slots.get_mut(at).ok_or(Fail::Invalid)?;
+            if !slot.used || slot.id == id {
+                let old = if slot.used { slot.pos } else { u32::MAX };
+                *slot = LocalSlot {
+                    id,
+                    pos,
+                    used: true,
+                };
+                self.prev.push(old);
+                return Ok(());
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    pub(super) fn build(locals: &[u32]) -> Res<Option<Self>> {
+        if locals.len() <= INDEX_THRESHOLD {
+            return Ok(None);
+        }
+        let mut built = Self::with_capacity(locals.len())?;
+        for (idx, &id) in locals.iter().enumerate() {
+            built.push(id, u32::try_from(idx).map_err(|_| Fail::Nodes)?)?;
+        }
+        Ok(Some(built))
     }
 
     #[inline]
@@ -92,7 +100,7 @@ impl LocalIndex {
     }
 
     #[inline]
-    fn pop(&mut self, id: u32) {
+    pub(super) fn pop(&mut self, id: u32) {
         let Some(old) = self.prev.pop() else {
             return;
         };
@@ -111,23 +119,48 @@ impl LocalIndex {
     }
 }
 
-#[derive(Clone, Copy)]
-struct BinderView<'a> {
-    locals: &'a [u32],
-    min_level: u32,
-    lookup: Option<&'a LocalIndex>,
+#[inline]
+fn find_in(locals: &[u32], lookup: Option<&LocalIndex>, id: u32) -> Res<Option<u32>> {
+    if let Some(lookup) = lookup {
+        return Ok(lookup.find(id, locals.len()));
+    }
+    let Some(at) = locals.iter().rev().position(|&l| l == id) else {
+        return Ok(None);
+    };
+    Ok(Some(u32::try_from(at).map_err(|_| Fail::Nodes)?))
 }
 
-impl BinderView<'_> {
+#[derive(Clone, Copy)]
+pub(super) struct BinderView<'a> {
+    pub(super) locals: &'a [u32],
+    pub(super) min_level: u32,
+    pub(super) lookup: Option<&'a LocalIndex>,
+    pub(super) outer: Option<(&'a [u32], Option<&'a LocalIndex>)>,
+}
+
+impl<'a> BinderView<'a> {
+    const fn local(locals: &'a [u32], min_level: u32, lookup: Option<&'a LocalIndex>) -> Self {
+        Self {
+            locals,
+            min_level,
+            lookup,
+            outer: None,
+        }
+    }
+
     #[inline]
     fn position(self, id: u32) -> Res<Option<u32>> {
-        if let Some(lookup) = self.lookup {
-            return Ok(lookup.find(id, self.locals.len()));
+        if let Some(pos) = find_in(self.locals, self.lookup, id)? {
+            return Ok(Some(pos));
         }
-        match self.locals.iter().rev().position(|&l| l == id) {
-            Some(at) => Ok(Some(u32::try_from(at).map_err(|_| Fail::Nodes)?)),
-            None => Ok(None),
-        }
+        let Some((outer, lookup)) = self.outer else {
+            return Ok(None);
+        };
+        let Some(pos) = find_in(outer, lookup, id)? else {
+            return Ok(None);
+        };
+        let offset = u32::try_from(self.locals.len()).map_err(|_| Fail::Nodes)?;
+        Ok(Some(pos.checked_add(offset).ok_or(Fail::Nodes)?))
     }
 }
 
@@ -243,14 +276,8 @@ impl Core<'_> {
         let body = self.quote(cur)?;
         let mut lookup = LocalIndex::build(&locals)?;
         let min_level = min_levels.last().copied().unwrap_or(1);
-        let mut body = self.abstracted_with(
-            body,
-            BinderView {
-                locals: &locals,
-                min_level,
-                lookup: lookup.as_ref(),
-            },
-        )?;
+        let mut body =
+            self.abstracted_with(body, BinderView::local(&locals, min_level, lookup.as_ref()))?;
         while let Some((is_lam, domain)) = binders.pop() {
             if let Some(popped) = locals.pop()
                 && let Some(lookup) = &mut lookup
@@ -263,14 +290,8 @@ impl Core<'_> {
                 self.leave();
             }
             let ty = match min_levels.last().copied() {
-                Some(min_level) => self.abstracted_with(
-                    ty,
-                    BinderView {
-                        locals: &locals,
-                        min_level,
-                        lookup: lookup.as_ref(),
-                    },
-                )?,
+                Some(min_level) => self
+                    .abstracted_with(ty, BinderView::local(&locals, min_level, lookup.as_ref()))?,
                 None => ty,
             };
             body = self.make(if is_lam {
@@ -283,33 +304,23 @@ impl Core<'_> {
     }
 
     pub(super) fn abstracted(&mut self, term: TermId, locals: &[u32]) -> Res<TermId> {
-        let level = self.heap.terms.level(term);
-        if level == 0 || locals.is_empty() {
-            return Ok(term);
-        }
-        let Some(min_level) = locals.iter().map(|&id| self.heap.level(Val(id))).min() else {
-            return Ok(term);
-        };
-        let min_level = min_level.max(1);
-        if level < min_level {
+        let min_level = locals
+            .iter()
+            .map(|&id| self.heap.level(Val(id)))
+            .min()
+            .unwrap_or(0)
+            .max(1);
+        if self.heap.terms.level(term) < min_level || locals.is_empty() {
             return Ok(term);
         }
         let lookup = LocalIndex::build(locals)?;
-        self.quote_map.begin();
-        self.abstract_at(
-            term,
-            BinderView {
-                locals,
-                min_level,
-                lookup: lookup.as_ref(),
-            },
-            0,
-        )
+        self.abstracted_with(term, BinderView::local(locals, min_level, lookup.as_ref()))
     }
 
-    fn abstracted_with(&mut self, term: TermId, view: BinderView<'_>) -> Res<TermId> {
+    pub(super) fn abstracted_with(&mut self, term: TermId, view: BinderView<'_>) -> Res<TermId> {
         let level = self.heap.terms.level(term);
-        if level == 0 || view.locals.is_empty() || level < view.min_level {
+        let empty = view.locals.is_empty() && view.outer.is_none_or(|(outer, _)| outer.is_empty());
+        if level == 0 || empty || level < view.min_level {
             return Ok(term);
         }
         self.quote_map.begin();
@@ -353,22 +364,18 @@ impl Core<'_> {
                     })?
                 }
             }
-            Node::Lam(ty, body) => {
+            Node::Lam(ty, body) | Node::Pi(ty, body) => {
                 let ty2 = self.abstract_at(ty, view, depth)?;
                 let body2 = self.abstract_at(body, view, next)?;
+                let node = if matches!(info.node, Node::Lam(..)) {
+                    Node::Lam(ty2, body2)
+                } else {
+                    Node::Pi(ty2, body2)
+                };
                 if ty2 == ty && body2 == body {
                     term
                 } else {
-                    self.make(Node::Lam(ty2, body2))?
-                }
-            }
-            Node::Pi(ty, body) => {
-                let ty2 = self.abstract_at(ty, view, depth)?;
-                let body2 = self.abstract_at(body, view, next)?;
-                if ty2 == ty && body2 == body {
-                    term
-                } else {
-                    self.make(Node::Pi(ty2, body2))?
+                    self.make(node)?
                 }
             }
             Node::Let(ty, value, body) => {
@@ -440,15 +447,15 @@ impl Core<'_> {
                 let b = self.import_at(b, persist)?;
                 self.heap.terms.app(a, b)?
             }
-            Node::Lam(a, b) => {
+            Node::Lam(a, b) | Node::Pi(a, b) => {
                 let a = self.import_at(a, persist)?;
                 let b = self.import_at(b, persist)?;
-                self.make(Node::Lam(a, b))?
-            }
-            Node::Pi(a, b) => {
-                let a = self.import_at(a, persist)?;
-                let b = self.import_at(b, persist)?;
-                self.make(Node::Pi(a, b))?
+                let node = if matches!(self.node(term), Node::Lam(..)) {
+                    Node::Lam(a, b)
+                } else {
+                    Node::Pi(a, b)
+                };
+                self.make(node)?
             }
             Node::Let(a, b, c) => {
                 let a = self.import_at(a, persist)?;
@@ -512,20 +519,14 @@ impl Core<'_> {
                 return Err(Fail::Invalid.into());
             };
             let level = self.heap.level(Val(id)).max(1);
-            let next_min = min_levels.last().copied().unwrap_or(level).min(level);
+            min_levels.push(min_levels.last().copied().unwrap_or(level).min(level));
             ids.push(id);
-            min_levels.push(next_min);
         }
         let mut lookup = LocalIndex::build(&ids)?;
         let mut body = match min_levels.last().copied() {
-            Some(min_level) => self.abstracted_with(
-                body,
-                BinderView {
-                    locals: &ids,
-                    min_level,
-                    lookup: lookup.as_ref(),
-                },
-            )?,
+            Some(min_level) => {
+                self.abstracted_with(body, BinderView::local(&ids, min_level, lookup.as_ref()))?
+            }
             None => body,
         };
         for &var in vars.iter().rev() {
@@ -537,14 +538,9 @@ impl Core<'_> {
             min_levels.pop();
             let ty = self.var_type(var)?;
             let ty = match min_levels.last().copied() {
-                Some(min_level) => self.abstracted_with(
-                    ty,
-                    BinderView {
-                        locals: &ids,
-                        min_level,
-                        lookup: lookup.as_ref(),
-                    },
-                )?,
+                Some(min_level) => {
+                    self.abstracted_with(ty, BinderView::local(&ids, min_level, lookup.as_ref()))?
+                }
                 None => ty,
             };
             body = self.make(if lambda {
@@ -694,11 +690,7 @@ mod tests {
                 assert!(built.is_ok(), "len={len} mask={mask}");
                 let mut lookup = built.ok().flatten();
                 loop {
-                    let view = BinderView {
-                        locals: &locals,
-                        min_level: 1,
-                        lookup: lookup.as_ref(),
-                    };
+                    let view = BinderView::local(&locals, 1, lookup.as_ref());
                     for &id in &queries {
                         let expected = locals
                             .iter()

@@ -8,6 +8,7 @@ use super::decl::{Header, check_params};
 use super::decl::{begin, check_header, check_scope};
 use super::fail::{Fail, Reason, Res};
 use super::library::{Draft, Library};
+use super::quote::{BinderView, LocalIndex};
 use super::state::{Core, Mode};
 use super::table::index;
 use super::term::{Node, TermId};
@@ -1044,6 +1045,159 @@ fn mentions(core: &mut Core<'_>, root: TermId, names: &[NameId]) -> Res<bool> {
     Ok(false)
 }
 
+const PREFIX_INDEX_THRESHOLD: usize = 16;
+
+struct BoundPrefix {
+    ids: Vec<u32>,
+    min_level: u32,
+    domains: Vec<TermId>,
+    lookup: Option<LocalIndex>,
+}
+
+impl BoundPrefix {
+    fn build(core: &mut Core<'_>, vars: &[TermId]) -> Res<Self> {
+        let mut ids = Vec::with_capacity(vars.len());
+        let mut min_levels = Vec::with_capacity(vars.len());
+        for &var in vars {
+            let Node::FVar { id, .. } = core.node(var) else {
+                return Err(Fail::Invalid.into());
+            };
+            let level = core.heap.level(Val(id)).max(1);
+            min_levels.push(min_levels.last().copied().unwrap_or(level).min(level));
+            ids.push(id);
+        }
+        let mut lookup = if vars.len() > PREFIX_INDEX_THRESHOLD {
+            Some(LocalIndex::with_capacity(vars.len())?)
+        } else {
+            None
+        };
+        let mut domains = Vec::with_capacity(vars.len());
+        for (idx, (&var, &id)) in vars.iter().zip(&ids).enumerate() {
+            let ty = core.var_type(var)?;
+            let abs = if idx == 0 {
+                ty
+            } else {
+                let min_level = *min_levels.get(idx.wrapping_sub(1)).ok_or(Fail::Invalid)?;
+                let locals = ids.get(..idx).ok_or(Fail::Invalid)?;
+                core.abstracted_with(
+                    ty,
+                    BinderView {
+                        locals,
+                        min_level,
+                        lookup: lookup.as_ref(),
+                        outer: None,
+                    },
+                )?
+            };
+            domains.push(abs);
+            if let Some(table) = &mut lookup {
+                table.push(id, u32::try_from(idx).map_err(|_| Fail::Nodes)?)?;
+            }
+        }
+        Ok(Self {
+            ids,
+            min_level: min_levels.last().copied().unwrap_or(u32::MAX),
+            domains,
+            lookup,
+        })
+    }
+
+    fn bind(
+        &self,
+        core: &mut Core<'_>,
+        extra: &[TermId],
+        body: TermId,
+        lambda: bool,
+    ) -> Res<TermId> {
+        let mut ids = Vec::with_capacity(extra.len());
+        let mut min_levels = Vec::with_capacity(extra.len());
+        for &var in extra {
+            let Node::FVar { id, .. } = core.node(var) else {
+                return Err(Fail::Invalid.into());
+            };
+            let level = core.heap.level(Val(id)).max(1);
+            let next_min = min_levels
+                .last()
+                .copied()
+                .unwrap_or(self.min_level)
+                .min(level);
+            ids.push(id);
+            min_levels.push(next_min);
+        }
+        let outer = if self.ids.is_empty() {
+            None
+        } else {
+            Some((self.ids.as_slice(), self.lookup.as_ref()))
+        };
+        let mut lookup = LocalIndex::build(&ids)?;
+        let body_min = min_levels.last().copied().unwrap_or(self.min_level);
+        let mut body = core.abstracted_with(
+            body,
+            BinderView {
+                locals: &ids,
+                min_level: body_min,
+                lookup: lookup.as_ref(),
+                outer,
+            },
+        )?;
+        for &var in extra.iter().rev() {
+            if let Some(popped) = ids.pop()
+                && let Some(lookup) = &mut lookup
+            {
+                lookup.pop(popped);
+            }
+            min_levels.pop();
+            let ty = core.var_type(var)?;
+            let min_level = min_levels.last().copied().unwrap_or(self.min_level);
+            let ty = core.abstracted_with(
+                ty,
+                BinderView {
+                    locals: &ids,
+                    min_level,
+                    lookup: lookup.as_ref(),
+                    outer,
+                },
+            )?;
+            body = core.make(if lambda {
+                Node::Lam(ty, body)
+            } else {
+                Node::Pi(ty, body)
+            })?;
+        }
+        Ok(body)
+    }
+
+    fn domains(&self) -> &[TermId] {
+        &self.domains
+    }
+}
+
+fn peel_prefix(
+    core: &mut Core<'_>,
+    mut cur: TermId,
+    domains: &[TermId],
+    verified: &mut [Option<TermId>],
+    lambda: bool,
+    reason: Reason,
+) -> Res<TermId> {
+    for (at, &expected) in domains.iter().enumerate() {
+        core.tick()?;
+        let (dom, next) = match core.node(cur) {
+            Node::Lam(dom, next) if lambda => (dom, next),
+            Node::Pi(dom, next) if !lambda => (dom, next),
+            _ => return Err(Fail::Inductive(reason).into()),
+        };
+        let seen = verified.get_mut(at).ok_or(Fail::Invalid)?;
+        if *seen != Some(dom) {
+            let own_dom = core.imported(dom)?;
+            exact(core, own_dom, expected, reason)?;
+            *seen = Some(dom);
+        }
+        cur = next;
+    }
+    Ok(cur)
+}
+
 fn exact(core: &mut Core<'_>, actual: TermId, expected: TermId, reason: Reason) -> Res<()> {
     let mut todo = Vec::from([(actual, expected)]);
     let mut seen = BTreeSet::new();
@@ -1642,6 +1796,8 @@ impl Family<'_> {
             block.recs.len() == self.members.len(),
             Reason::MissingOrExtraRecursor,
         )?;
+        let bound_prefix = BoundPrefix::build(core, &prefix)?;
+        let mut verified = alloc::vec![None; bound_prefix.domains().len()];
         let mut rest = minors.as_slice();
         for ((member, &motive), name) in self.members.iter().zip(&motives).zip(rec_names) {
             let decl = block
@@ -1663,9 +1819,7 @@ impl Family<'_> {
             check_params(core, &decl.header)?;
             check_scope(core, &decl.header, decl.header.ty)?;
             let tail = Self::major_type(core, member, Some(motive), sort)?;
-            let ty = core.bound(&prefix, tail, false)?;
-            let own = core.imported(decl.header.ty)?;
-            exact(core, own, ty, Reason::RecursorSignatureMismatch)?;
+            Self::check_recursor_sig(core, decl.header.ty, &bound_prefix, &mut verified, tail)?;
             let (own, others) = rest
                 .split_at_checked(member.cases.len())
                 .ok_or(Fail::Invalid)?;
@@ -1674,10 +1828,35 @@ impl Family<'_> {
             require(decl.rules.len() == ruled, Reason::RecursorMetadataMismatch)?;
             for ((rule, case), &minor) in decl.rules.iter().zip(&member.cases).zip(own) {
                 check_scope(core, &decl.header, rule.rhs)?;
-                case.check_rule(core, rule, minor, &prefix, &functions)?;
+                case.check_rule(core, rule, minor, &bound_prefix, &mut verified, &functions)?;
             }
         }
         Ok(())
+    }
+
+    fn check_recursor_sig(
+        core: &mut Core<'_>,
+        ty: TermId,
+        prefix: &BoundPrefix,
+        verified: &mut [Option<TermId>],
+        tail: TermId,
+    ) -> Res<()> {
+        let expected_tail = prefix.bind(core, &[], tail, false)?;
+        let raw_tail = peel_prefix(
+            core,
+            ty,
+            prefix.domains(),
+            verified,
+            false,
+            Reason::RecursorSignatureMismatch,
+        )?;
+        let own_tail = core.imported(raw_tail)?;
+        exact(
+            core,
+            own_tail,
+            expected_tail,
+            Reason::RecursorSignatureMismatch,
+        )
     }
 
     fn rec_names(&self, core: &Core<'_>) -> Res<Vec<NameId>> {
@@ -1704,7 +1883,8 @@ impl Case {
         core: &mut Core<'_>,
         rule: &RuleDecl,
         minor: TermId,
-        prefix: &[TermId],
+        prefix: &BoundPrefix,
+        verified: &mut [Option<TermId>],
         functions: &[TermId],
     ) -> Res<()> {
         require(
@@ -1716,10 +1896,17 @@ impl Case {
             let arg = call.apply(core, functions, true)?;
             body = core.app(body, arg)?;
         }
-        let vars = [prefix, &self.fields].concat();
-        let rhs = core.bound(&vars, body, true)?;
-        let own = core.imported(rule.rhs)?;
-        exact(core, own, rhs, Reason::RecursorRuleMismatch)
+        let rhs_tail = prefix.bind(core, &self.fields, body, true)?;
+        let raw_tail = peel_prefix(
+            core,
+            rule.rhs,
+            prefix.domains(),
+            verified,
+            true,
+            Reason::RecursorRuleMismatch,
+        )?;
+        let own_tail = core.imported(raw_tail)?;
+        exact(core, own_tail, rhs_tail, Reason::RecursorRuleMismatch)
     }
 }
 
@@ -1733,3 +1920,5 @@ impl Call {
 
 #[cfg(test)]
 mod inductive_telescope_test;
+#[cfg(test)]
+mod recursor_prefix_test;
