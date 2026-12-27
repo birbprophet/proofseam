@@ -2,6 +2,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use super::fail::{Code, Fail};
+use super::machine::Spines;
 use super::recall::{Key, WIDE, WarmBinders};
 use super::source::Source;
 use super::table::{
@@ -204,7 +205,7 @@ pub struct Heap<'a> {
     cached_chain: Option<(usize, u32, u32)>,
     pub(super) warm_binders: WarmBinders,
     pub(super) skips: Vec<(u32, u32)>,
-    pub(super) spines: Vec<(TermId, TermId, Vec<TermId>)>,
+    pub(super) spines: Spines,
     max_nodes: usize,
     share_locals: bool,
 }
@@ -277,7 +278,7 @@ impl<'a> Heap<'a> {
             cached_chain: None,
             warm_binders: WarmBinders::default(),
             skips: Vec::new(),
-            spines: Vec::new(),
+            spines: Spines::default(),
             max_nodes: index(max_nodes.min(ID_LIMIT)),
             share_locals,
         };
@@ -316,10 +317,10 @@ impl<'a> Heap<'a> {
 
     pub fn clear(&mut self) {
         self.epoch = EPOCHS.fetch_add(1, Relaxed);
+        self.spines = Spines::default();
         self.terms.clear_scratch();
         self.warm_binders = WarmBinders::default();
         self.skips.clear();
-        self.spines.clear();
         self.slots.clear();
         self.slots.shrink_to(RETAIN);
         self.known.clear::<KNOWN_MOST_KEPT>();
