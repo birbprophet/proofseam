@@ -1,15 +1,18 @@
+use alloc::vec::Vec;
+
 use super::constant::{Ctor, Kind, Proof};
 use super::fail::{Fail, Res};
-use super::state::{Core, Mode, Side};
+use super::state::{Core, Mode, STRIDE_BITS, Side};
 use super::table::index;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
-use super::value::{Cell, Frame, Val};
+use super::value::{Cell, FLAT_APP_LIMIT, Frame, Val};
 use super::words::Word;
 use crate::env::QuotKind;
 use crate::level::NameId;
 
 const MOST_PASSED: usize = 4;
+const SPINES: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pick {
@@ -218,12 +221,7 @@ impl Core<'_> {
     }
 
     fn picked(&mut self, term: TermId, pick: Pick) -> Res<Option<TermId>> {
-        let (mut head, mut count) = (term, 0_usize);
-        while let Node::App(f, _) = self.node(head) {
-            count = count.saturating_add(1);
-            self.stride(count)?;
-            head = f;
-        }
+        let (head, count, slot) = self.spine(term)?;
         let Node::Const { name, .. } = self.node(head) else {
             return Ok(None);
         };
@@ -238,6 +236,10 @@ impl Core<'_> {
             return Ok(None);
         }
         let mut at = ctor.fields.saturating_sub(at).saturating_sub(1);
+        if let Some(slot) = slot {
+            let spine = self.heap.spines.get(slot).map(|(_, _, args)| args);
+            return Ok(spine.and_then(|args| args.get(at)).copied());
+        }
         let mut term = term;
         while let Node::App(f, x) = self.node(term) {
             if at == 0 {
@@ -247,6 +249,44 @@ impl Core<'_> {
             term = f;
         }
         Ok(None)
+    }
+
+    fn spine(&mut self, term: TermId) -> Res<(TermId, usize, Option<usize>)> {
+        let on = self.caches.enabled(3);
+        let found = self.heap.spines.iter().position(|e| on && e.0 == term);
+        if let Some(slot) = found
+            && let Some((_, head, args)) = self.heap.spines.get(slot)
+        {
+            let (head, count) = (*head, args.len());
+            self.strides(count)?;
+            return Ok((head, count, Some(slot)));
+        }
+        let (mut head, mut count) = (term, 0_usize);
+        while let Node::App(f, _) = self.node(head) {
+            count = count.saturating_add(1);
+            self.stride(count)?;
+            head = f;
+        }
+        if !on || count <= FLAT_APP_LIMIT {
+            return Ok((head, count, None));
+        }
+        let (mut args, mut cur) = (Vec::with_capacity(count), term);
+        while let Node::App(f, x) = self.node(cur) {
+            args.push(x);
+            cur = f;
+        }
+        if self.heap.spines.len() >= SPINES {
+            self.heap.spines.remove(0);
+        }
+        self.heap.spines.push((term, head, args));
+        Ok((head, count, self.heap.spines.len().checked_sub(1)))
+    }
+
+    fn strides(&mut self, count: usize) -> Res<()> {
+        let ticks = u64::try_from(count.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
+        let room = self.ceiling.saturating_sub(self.steps);
+        self.steps = self.steps.saturating_add(ticks.min(room));
+        if ticks <= room { Ok(()) } else { self.tick() }
     }
 
     fn descend(
@@ -608,3 +648,6 @@ impl Core<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod proj_spine_test;
