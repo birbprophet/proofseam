@@ -234,6 +234,12 @@ fn build_random_terms(state: &mut u64) -> Vec<Term> {
     terms
 }
 
+fn first_of(copies: &mut Copies, terms: &[Term], tid: TermId) -> TermId {
+    terms
+        .get(index(tid.0))
+        .map_or(tid, |info| copies.first_known(terms, tid, info))
+}
+
 #[test]
 fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
@@ -243,7 +249,6 @@ fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
     fast.fit(terms.len());
     ref_copies.fit(terms.len());
     fast.slots.stamp = u32::MAX.wrapping_sub(2);
-    fast.far.stamp = u32::MAX.wrapping_sub(2);
 
     let ranges = [
         0..0,
@@ -268,7 +273,7 @@ fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
                 ref_copies.copied(tid),
                 "copied {id} {range:?}"
             );
-            let got = fast.first(&terms, tid);
+            let got = first_of(&mut fast, &terms, tid);
             let expected = ref_copies.first(&terms, tid);
             assert_eq!(got, expected, "first {id} {range:?}");
             if got != tid {
@@ -281,7 +286,7 @@ fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
         for _ in 0..300 {
             let id = next_rand(&mut state, terms.len());
             let tid = TermId(id);
-            let got = fast.first(&terms, tid);
+            let got = first_of(&mut fast, &terms, tid);
             let expected = ref_copies.first(&terms, tid);
             assert_eq!(got, expected, "repeat {id} {range:?}");
         }
@@ -289,5 +294,82 @@ fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
     assert!(matched > 0);
     assert!(distant_hits > 0);
     assert!(fast.slots.stamp >= 1 && fast.slots.stamp < 16);
-    assert!(fast.far.stamp >= 1 && fast.far.stamp < 16);
+}
+
+#[test]
+fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'static str> {
+    use super::super::source::{Binding, Records, Source};
+    use super::super::term::{SCRATCH, Spare, Terms};
+    use crate::expr::ExportNode;
+    use crate::level::LevelArena;
+
+    struct LamZero(Option<Binding>);
+
+    impl Records for LamZero {
+        fn application(&mut self, _: usize) -> Option<(u32, u32)> {
+            None
+        }
+
+        fn binding(&mut self, _: usize) -> Option<Binding> {
+            self.0.take()
+        }
+    }
+
+    let levels = LevelArena::new();
+    let mut source = Source::new(u32::MAX);
+    assert!(source.push_export(&levels, ExportNode::BVar(0)).is_some());
+    let mut lam_rec = LamZero(Some(Binding {
+        is_forall: false,
+        ty: 0,
+        body: 0,
+    }));
+    assert_eq!(source.append_run(1, &mut lam_rec), Some(1));
+    assert!(
+        source
+            .push_export(&levels, ExportNode::Sort(LevelId(0)))
+            .is_some()
+    );
+
+    let mut terms = Terms::new(&source, 1 << 10, true, Spare::default());
+    terms.note_copies(2..3);
+
+    let base_lam = TermId(1);
+    let base_lam_info = *source.base().get(1).ok_or("missing base lambda")?;
+    assert_eq!(terms.first_copy(base_lam, &base_lam_info), base_lam);
+
+    let scratch_lam = terms
+        .make(&levels, Node::Lam(TermId(0), TermId(0)))
+        .map_err(|_| "failed to allocate scratch lambda")?;
+    assert_eq!(scratch_lam, TermId(SCRATCH));
+    let scratch_lam_info = *terms.known(scratch_lam).ok_or("missing scratch lambda")?;
+    assert_eq!(
+        terms.first_copy(scratch_lam, &scratch_lam_info),
+        scratch_lam
+    );
+
+    let mut direct = Copies::default();
+    direct.note(source.base().all(), 2..3);
+    assert_eq!(
+        direct.first_known(source.base().all(), base_lam, &base_lam_info),
+        base_lam
+    );
+    assert_eq!(
+        direct.first_known(source.base().all(), scratch_lam, &scratch_lam_info),
+        scratch_lam
+    );
+    assert_eq!(direct.far.get(scratch_lam.0), None);
+
+    terms.clear_scratch();
+    let reused_bvar = terms
+        .make(&levels, Node::BVar(0))
+        .map_err(|_| "failed to allocate reused scratch bvar")?;
+    assert_eq!(reused_bvar, TermId(SCRATCH));
+    let reused_info = *terms.known(reused_bvar).ok_or("missing reused bvar")?;
+    assert_eq!(terms.first_copy(reused_bvar, &reused_info), reused_bvar);
+    assert_eq!(
+        direct.first_known(source.base().all(), reused_bvar, &reused_info),
+        reused_bvar
+    );
+    assert_eq!(direct.far.get(reused_bvar.0), None);
+    Ok(())
 }

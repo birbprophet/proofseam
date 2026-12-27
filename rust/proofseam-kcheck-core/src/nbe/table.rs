@@ -576,8 +576,7 @@ impl TaggedPairSlot {
 const _: () = assert!(core::mem::size_of::<TaggedPairSlot>() == 16);
 
 const MOST_KEPT: usize = 1 << 22;
-const FAR_START: usize = 1 << 8;
-const FAR_LARGE: usize = 1 << 16;
+const FAR_START: usize = 1 << 10;
 const FAR_MOST_KEPT: usize = 1 << 15;
 const SLOTS_MOST_KEPT: usize = 1 << 16;
 const ENTRIES_MOST_KEPT: usize = 1 << 15;
@@ -589,11 +588,21 @@ const HASH_MULT_32: u32 = 0x9e37_79b1;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
 
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+struct OutlineEntry {
+    head: u64,
+    tail: u64,
+    id: u32,
+    pad: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<OutlineEntry>() == 24);
+
 #[derive(Clone, Debug)]
 pub struct OutlineTable {
     slots: Vec<u32>,
-    outlines: Vec<(u64, u64)>,
-    ids: Vec<u32>,
+    entries: Vec<OutlineEntry>,
     mask: usize,
     epoch: u32,
     #[cfg(test)]
@@ -613,8 +622,7 @@ impl OutlineTable {
     pub const fn new() -> Self {
         Self {
             slots: Vec::new(),
-            outlines: Vec::new(),
-            ids: Vec::new(),
+            entries: Vec::new(),
             mask: 0,
             epoch: 1,
             stamp: 1,
@@ -622,11 +630,9 @@ impl OutlineTable {
     }
 
     pub fn clear(&mut self) {
-        self.outlines.clear();
-        self.ids.clear();
-        if self.outlines.capacity() > ENTRIES_MOST_KEPT || self.ids.capacity() > ENTRIES_MOST_KEPT {
-            self.outlines = Vec::new();
-            self.ids = Vec::new();
+        self.entries.clear();
+        if self.entries.capacity() > ENTRIES_MOST_KEPT {
+            self.entries = Vec::new();
         }
         if self.slots.len() > SLOTS_MOST_KEPT {
             self.slots = Vec::new();
@@ -645,11 +651,9 @@ impl OutlineTable {
 
     pub fn reset(&mut self, len: usize) {
         let size = len.saturating_mul(2).next_power_of_two();
-        self.outlines.clear();
-        self.ids.clear();
-        if self.outlines.capacity() > ENTRIES_MOST_KEPT || self.ids.capacity() > ENTRIES_MOST_KEPT {
-            self.outlines = Vec::new();
-            self.ids = Vec::new();
+        self.entries.clear();
+        if self.entries.capacity() > ENTRIES_MOST_KEPT {
+            self.entries = Vec::new();
         }
         if self.slots.len() > SLOTS_MOST_KEPT
             && (size <= SLOTS_MOST_KEPT || self.slots.len() >= size.saturating_mul(4))
@@ -684,44 +688,30 @@ impl OutlineTable {
         let raw = *slot;
         if raw.wrapping_shr(OUTLINE_EPOCH_SHIFT) == self.epoch {
             let at = index(raw & OUTLINE_INDEX_MASK);
-            if let (Some(outline), Some(slot_id)) =
-                (self.outlines.get_mut(at), self.ids.get_mut(at))
-            {
-                if *slot_id != 0 && *slot_id != id && outline.0 == head && outline.1 == tail {
-                    return Some(*slot_id);
+            if let Some(entry) = self.entries.get_mut(at) {
+                if entry.id != 0 && entry.id != id && entry.head == head && entry.tail == tail {
+                    return Some(entry.id);
                 }
-                *outline = (head, tail);
-                *slot_id = id;
+                entry.head = head;
+                entry.tail = tail;
+                entry.id = id;
                 return None;
             }
         }
-        let next = self.outlines.len();
+        let next = self.entries.len();
         if next >= OUTLINE_MAX_ENTRIES {
             return None;
         }
-        let Ok(encoded) = u32::try_from(next) else {
-            return None;
-        };
-        self.outlines.push((head, tail));
-        self.ids.push(id);
+        let encoded = u32::try_from(next).ok()?;
+        self.entries.push(OutlineEntry {
+            head,
+            tail,
+            id,
+            pad: 0,
+        });
         *slot = self.epoch.wrapping_shl(OUTLINE_EPOCH_SHIFT) | encoded;
         None
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct FarSlot {
-    term: u32,
-    first: u32,
-    stamp: u32,
-}
-
-impl FarSlot {
-    const EMPTY: Self = Self {
-        term: 0,
-        first: 0,
-        stamp: 0,
-    };
 }
 
 #[inline]
@@ -732,12 +722,8 @@ const fn hash_id(id: u32) -> u32 {
 
 #[derive(Clone, Debug)]
 pub struct FarMap {
-    slots: Vec<FarSlot>,
+    slots: Vec<u64>,
     len: usize,
-    #[cfg(test)]
-    pub(super) stamp: u32,
-    #[cfg(not(test))]
-    stamp: u32,
 }
 
 impl Default for FarMap {
@@ -752,7 +738,6 @@ impl FarMap {
         Self {
             slots: Vec::new(),
             len: 0,
-            stamp: 1,
         }
     }
 
@@ -765,12 +750,13 @@ impl FarMap {
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash_id(term)) & mask;
         loop {
-            let slot = self.slots.get(at)?;
-            if slot.stamp != self.stamp {
+            let raw = *self.slots.get(at)?;
+            if raw == 0 {
                 return None;
             }
-            if slot.term == term {
-                return Some(slot.first);
+            let (stored, first_plus_one) = split(raw);
+            if stored == term {
+                return Some(first_plus_one.wrapping_sub(1));
             }
             at = at.wrapping_add(1) & mask;
         }
@@ -778,23 +764,22 @@ impl FarMap {
 
     #[inline]
     pub fn set(&mut self, term: u32, first: u32) {
-        if self.len >= map_room(self.slots.len(), FAR_LARGE) {
+        if self.len.wrapping_mul(2) >= self.slots.len() {
             self.grow();
         }
+        let Some(encoded) = first.checked_add(1) else {
+            return;
+        };
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash_id(term)) & mask;
         while let Some(slot) = self.slots.get_mut(at) {
-            if slot.stamp != self.stamp {
-                *slot = FarSlot {
-                    term,
-                    first,
-                    stamp: self.stamp,
-                };
+            if *slot == 0 {
+                *slot = pair(term, encoded);
                 self.len = self.len.saturating_add(1);
                 return;
             }
-            if slot.term == term {
-                slot.first = first;
+            if split(*slot).0 == term {
+                *slot = pair(term, encoded);
                 return;
             }
             at = at.wrapping_add(1) & mask;
@@ -804,21 +789,21 @@ impl FarMap {
     #[cold]
     fn grow(&mut self) {
         let size = self.slots.len().wrapping_mul(2).max(FAR_START);
-        let old = core::mem::replace(&mut self.slots, vec![FarSlot::EMPTY; size]);
+        let old = core::mem::replace(&mut self.slots, vec![0; size]);
         let mask = size.wrapping_sub(1);
-        for slot in old {
-            if slot.stamp == self.stamp {
-                self.place(slot, mask);
+        for raw in old {
+            if raw != 0 {
+                self.place(raw, mask);
             }
         }
     }
 
     #[inline]
-    fn place(&mut self, value: FarSlot, mask: usize) {
-        let mut at = index(hash_id(value.term)) & mask;
+    fn place(&mut self, raw: u64, mask: usize) {
+        let mut at = index(hash_id(split(raw).0)) & mask;
         while let Some(slot) = self.slots.get_mut(at) {
-            if slot.stamp != self.stamp {
-                *slot = value;
+            if *slot == 0 {
+                *slot = raw;
                 return;
             }
             at = at.wrapping_add(1) & mask;
@@ -829,19 +814,13 @@ impl FarMap {
         if self.slots.len() > FAR_MOST_KEPT {
             self.slots = Vec::new();
             self.len = 0;
-            self.stamp = 1;
             return;
         }
         if self.len == 0 {
             return;
         }
+        self.slots.fill(0);
         self.len = 0;
-        if let Some(next) = self.stamp.checked_add(1) {
-            self.stamp = next;
-        } else {
-            self.slots.fill(FarSlot::EMPTY);
-            self.stamp = 1;
-        }
     }
 }
 
@@ -1429,8 +1408,7 @@ mod tests {
     #[test]
     fn outline_table_and_far_map_wrap_shrink_and_match_reference() {
         use super::{
-            ENTRIES_MOST_KEPT, FAR_LARGE, FAR_MOST_KEPT, FarMap, OutlineTable, SLOTS_MOST_KEPT,
-            hash2,
+            ENTRIES_MOST_KEPT, FAR_MOST_KEPT, FarMap, OutlineTable, SLOTS_MOST_KEPT, hash2,
         };
 
         let mut state = 0x517c_c1b7_2722_0a95_u64;
@@ -1471,9 +1449,8 @@ mod tests {
                 }
             }
             outline.clear();
-            assert_eq!(outline.outlines.len(), 0);
-            assert_eq!(outline.ids.len(), 0);
-            assert!(outline.outlines.capacity() <= ENTRIES_MOST_KEPT);
+            assert_eq!(outline.entries.len(), 0);
+            assert!(outline.entries.capacity() <= ENTRIES_MOST_KEPT);
             assert!(outline.slots.len() <= SLOTS_MOST_KEPT);
         }
 
@@ -1494,7 +1471,8 @@ mod tests {
 
         let mut far = FarMap::new();
         let mut model: BTreeMap<u32, u32> = BTreeMap::new();
-        let count = u32::try_from(FAR_LARGE.saturating_add(1_024)).unwrap_or(0);
+        let count =
+            u32::try_from(FAR_MOST_KEPT.saturating_mul(2).saturating_add(1_024)).unwrap_or(0);
         for key in 0..count {
             let val = key.wrapping_mul(3).wrapping_add(1);
             far.set(key, val);
@@ -1503,20 +1481,18 @@ mod tests {
         for (&k, &v) in model.iter().step_by(31) {
             assert_eq!(far.get(k), Some(v));
         }
+        assert_eq!(far.get(0), Some(1));
+        far.set(0, 99);
+        assert_eq!(far.get(0), Some(99));
         assert!(far.slots.len() > FAR_MOST_KEPT);
         far.clear();
         assert_eq!(far.slots.len(), 0);
         assert_eq!(far.get(0), None);
-        far.stamp = u32::MAX.wrapping_sub(1);
         for round in 0..5_u32 {
-            far.set(round.wrapping_add(1), round.wrapping_add(100));
-            assert_eq!(
-                far.get(round.wrapping_add(1)),
-                Some(round.wrapping_add(100))
-            );
+            far.set(round, round.wrapping_add(100));
+            assert_eq!(far.get(round), Some(round.wrapping_add(100)));
             far.clear();
-            assert_eq!(far.get(round.wrapping_add(1)), None);
+            assert_eq!(far.get(round), None);
         }
-        assert!(far.stamp >= 1 && far.stamp < 16);
     }
 }

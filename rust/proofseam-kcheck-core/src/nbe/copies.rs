@@ -23,14 +23,10 @@ pub struct Copies {
 
 #[inline]
 const fn skippable(term: &Term) -> bool {
-    if term.closed() || term.mask & FAR != 0 {
-        return true;
-    }
-    match term.node {
-        Node::Let(..) => true,
-        Node::Proj { idx, .. } => idx >= PROJECTIONS,
-        _ => false,
-    }
+    term.closed()
+        || term.mask & FAR != 0
+        || matches!(term.node, Node::Let(..))
+        || matches!(term.node, Node::Proj { idx, .. } if idx >= PROJECTIONS)
 }
 
 impl Copies {
@@ -44,9 +40,8 @@ impl Copies {
 
     #[inline]
     fn close(&self, term: TermId) -> Option<u64> {
-        self.near
-            .get(index(term.0).wrapping_sub(self.start))
-            .copied()
+        let at = index(term.0).wrapping_sub(self.start);
+        self.near.get(at).copied()
     }
 
     #[must_use]
@@ -56,35 +51,25 @@ impl Copies {
     }
 
     #[inline]
-    pub fn first(&mut self, terms: &[Term], term: TermId) -> TermId {
+    pub fn first_known(&mut self, terms: &[Term], term: TermId, info: &Term) -> TermId {
         if let Some(entry) = self.close(term) {
             let first = split(entry).1 & !COPIED;
             return TermId(if first == VARIABLE { term.0 } else { first });
         }
-        if !self.enabled {
+        if !self.enabled || skippable(info) || index(term.0) >= terms.len() {
             return term;
         }
-        TermId(self.distant(terms, term, DEPTH))
+        let known = self.far.get(term.0);
+        TermId(known.unwrap_or_else(|| self.distant_miss(terms, term.0, info, DEPTH)))
     }
 
-    #[inline]
-    fn distant(&mut self, terms: &[Term], term: TermId, depth: u32) -> u32 {
-        match terms.get(index(term.0)) {
-            Some(info) if !skippable(info) => self.distant_with(terms, term.0, info, depth),
-            _ => term.0,
-        }
-    }
-
-    fn distant_with(&mut self, terms: &[Term], id: u32, info: &Term, depth: u32) -> u32 {
-        if let Some(known) = self.far.get(id) {
-            return known;
-        }
+    #[inline(never)]
+    fn distant_miss(&mut self, terms: &[Term], id: u32, info: &Term, depth: u32) -> u32 {
         if depth == 0 {
             return id;
         }
-        let first = self
-            .find(terms, id, info, depth.wrapping_sub(1))
-            .unwrap_or(id);
+        let next = depth.wrapping_sub(1);
+        let first = self.find(terms, id, info, next).unwrap_or(id);
         self.far.set(id, first);
         first
     }
@@ -101,14 +86,15 @@ impl Copies {
         } else if !self.enabled || skippable(term) {
             at.0
         } else {
-            self.distant_with(terms, at.0, term, depth)
+            let known = self.far.get(at.0);
+            known.unwrap_or_else(|| self.distant_miss(terms, at.0, term, depth))
         };
         Some((first, term.mask))
     }
 
     #[inline]
     fn outline(&mut self, terms: &[Term], term: &Term, depth: u32) -> Option<(u64, u64)> {
-        let (a, b, binds, tag) = match term.node {
+        let (lhs, rhs, binds, tag) = match term.node {
             Node::App(f, x) => (f, x, 0, 0),
             Node::Lam(ty, body) => (ty, body, 1, LAMBDA),
             Node::Pi(ty, body) => (ty, body, 1, PI),
@@ -118,19 +104,18 @@ impl Copies {
             }
             _ => return None,
         };
-        let (first, left) = self.child(terms, a, depth)?;
-        let (second, right) = self.child(terms, b, depth)?;
-        Some((
-            pair(first, second),
-            ranks(term.mask, left, right.wrapping_shr(binds)) | tag,
-        ))
+        let ((first, left), (second, right)) = (
+            self.child(terms, lhs, depth)?,
+            self.child(terms, rhs, depth)?,
+        );
+        let marks = ranks(term.mask, left, right.wrapping_shr(binds)) | tag;
+        Some((pair(first, second), marks))
     }
 
     pub fn note(&mut self, terms: &[Term], range: Range<usize>) {
-        self.enabled = true;
+        (self.enabled, self.start) = (true, range.start);
         self.near.clear();
         self.far.clear();
-        self.start = range.start;
         self.slots.reset(range.len());
         let own = terms.get(range).unwrap_or_default();
         self.near.reserve(own.len());
@@ -141,15 +126,12 @@ impl Copies {
             let entry = match term.node {
                 Node::BVar(_) => VARIABLE,
                 _ if skippable(term) => id,
-                _ => match self.find(terms, id, term, DEPTH) {
-                    None => id,
-                    Some(first) => {
-                        if let Some(e) = self.near.get_mut(index(first).wrapping_sub(self.start)) {
-                            *e |= u64::from(COPIED);
-                        }
-                        first | COPIED
+                _ => self.find(terms, id, term, DEPTH).map_or(id, |first| {
+                    if let Some(e) = self.near.get_mut(index(first).wrapping_sub(self.start)) {
+                        *e |= u64::from(COPIED);
                     }
-                },
+                    first | COPIED
+                }),
             };
             self.near.push(pair(term.mask, entry));
         }
