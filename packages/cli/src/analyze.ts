@@ -28,6 +28,7 @@ const BASE = "proofseam-baseline.json";
 const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
 const SKIP_RE = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/u;
 const SRC_RE = /\.(?:lean|[cm]?[jt]sx?)$/u;
+const JS_RE = /\.[cm]?[jt]sx?$/u;
 const StrArr = S.Array(S.String);
 
 export const AnalyzeMode = S.Literals([
@@ -441,12 +442,25 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     for (const f of files)
       src.set(f.rel, fs.readFileSync(path.resolve(root, f.rel), "utf8"));
   });
+  const parsedCache = new Map<string, ReturnType<typeof W.parseJsSync>>();
+  const parsedFor = (rel: string, source: string) => {
+    if (!JS_RE.test(rel)) return undefined;
+    const hit = parsedCache.get(rel);
+    if (hit !== undefined) return hit;
+    const next = W.parseJsSync({ filename: rel, source });
+    parsedCache.set(rel, next);
+    return next;
+  };
   const planEdits = () =>
-    A.flatMap(files, (f) =>
-      f.sym
-        ? []
-        : planSourceFixes({ filename: f.rel, source: src.get(f.rel) ?? "" })
-    );
+    A.flatMap(files, (f) => {
+      if (f.sym) return [];
+      const source = src.get(f.rel) ?? "";
+      return planSourceFixes({
+        filename: f.rel,
+        source,
+        parsed: parsedFor(f.rel, source),
+      });
+    });
   const avail = planEdits();
   const planned = fix ? avail : [];
   let applied = 0;
@@ -476,7 +490,13 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       A.filter(edits, (w): w is NonNullable<typeof w> => w !== null),
       (w) =>
         writeAtomic(path.resolve(root, w.rel), w.next, true).pipe(
-          E.tap(() => E.sync(() => (src.set(w.rel, w.next), (applied += w.n))))
+          E.tap(() =>
+            E.sync(() => {
+              src.set(w.rel, w.next);
+              parsedCache.delete(w.rel);
+              applied += w.n;
+            })
+          )
         ),
       { concurrency: 1 }
     );
@@ -492,13 +512,15 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     }))
   );
   const raw = [
-    ...A.flatMap(files, (f) =>
-      W.collectDiagnostics({
-        source: src.get(f.rel) ?? "",
+    ...A.flatMap(files, (f) => {
+      const source = src.get(f.rel) ?? "";
+      return W.collectDiagnostics({
+        source,
         filename: f.rel,
+        parsed: parsedFor(f.rel, source),
         ...math,
-      })
-    ),
+      });
+    }),
     ...A.flatMap(aliased, (f) =>
       W.collectFormulaDiagnostics({ ...f, ...math })
     ),

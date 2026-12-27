@@ -206,9 +206,10 @@ const planEval = (file: string, src: string, n: Record<string, unknown>) => {
 export const planSourceFixes = (input: {
   readonly filename: string;
   readonly source: string;
+  readonly parsed?: ReturnType<typeof parseJsSync> | undefined;
 }): ReadonlyArray<TextEdit> => {
   if (!JS_RE.test(input.filename)) return [];
-  const p = parseJsSync(input);
+  const p = input.parsed ?? parseJsSync(input);
   if (p.errors.length > 0) return [];
   const cands: Array<TextEdit> = [];
   Sh.walkAst({

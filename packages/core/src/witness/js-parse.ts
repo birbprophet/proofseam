@@ -8,6 +8,7 @@ import { OutsideProfileDiagnostic } from "../contract/index.ts";
 
 interface JsParseError {
   readonly message: string;
+  readonly pos?: number | undefined;
 }
 interface JsModuleRequest {
   readonly value: string;
@@ -38,7 +39,7 @@ interface JsProgram {
   readonly type: string;
   readonly body: ReadonlyArray<unknown>;
 }
-interface JsParseResult {
+export interface JsParseResult {
   readonly errors: ReadonlyArray<JsParseError>;
   readonly module: JsModuleRecord;
   readonly program: JsProgram;
@@ -172,26 +173,44 @@ const optionsFor = (filename: string): ParserOptions => {
   return built;
 };
 
-const parseJsInternal = (
-  input: {
-    readonly filename: string;
-    readonly source: string;
-  },
-  withModule: boolean
+const toParseError = (e: unknown): JsParseError => {
+  let message: string;
+  if (e instanceof Error) message = e.message;
+  else if (isRec(e) && typeof e["message"] === "string") message = e["message"];
+  else message = String(e);
+  const pos = isRec(e) && typeof e["pos"] === "number" ? e["pos"] : undefined;
+  return pos === undefined ? { message } : { message, pos };
+};
+
+const makeParseResult = (
+  errors: ReadonlyArray<JsParseError>,
+  program: JsProgram,
+  source: string
 ): JsParseResult => {
+  let cachedModule: JsModuleRecord | undefined;
+  return {
+    errors,
+    program,
+    get module(): JsModuleRecord {
+      return (cachedModule ??= buildModule(program.body, source));
+    },
+  };
+};
+
+const parseJsInternal = (input: {
+  readonly filename: string;
+  readonly source: string;
+}): JsParseResult => {
   try {
     const parsed = parse(input.source, optionsFor(input.filename));
-    const program: JsProgram = { type: "Program", body: parsed.program.body };
-    return {
-      errors: A.map(parsed.errors, (e) => ({ message: e.message })),
-      module: withModule
-        ? buildModule(program.body, input.source)
-        : EMPTY_MODULE,
-      program,
-    };
+    return makeParseResult(
+      A.map(parsed.errors, toParseError),
+      parsed.program,
+      input.source
+    );
   } catch (e) {
     return {
-      errors: [{ message: e instanceof Error ? e.message : String(e) }],
+      errors: [toParseError(e)],
       module: EMPTY_MODULE,
       program: EMPTY_PROGRAM,
     };
@@ -201,34 +220,53 @@ const parseJsInternal = (
 export const parseJsSync = (input: {
   readonly filename: string;
   readonly source: string;
-}): JsParseResult => parseJsInternal(input, true);
+}): JsParseResult => parseJsInternal(input);
 
-const parseSourceWith = (
-  input: {
+const JSX_FALLBACK_CACHE = new WeakMap<
+  JsParseResult,
+  {
     readonly filename: string;
     readonly source: string;
-  },
-  withModule: boolean
+    readonly result: JsParseResult;
+  }
+>();
+
+const parseJsxOrFallback = (
+  filename: string,
+  source: string,
+  parsed: JsParseResult
 ): JsParseResult => {
-  const parsed = parseJsInternal(input, withModule);
-  if (parsed.errors.length === 0 || !/\.js$/iu.test(input.filename))
-    return parsed;
-  const asJsx = parseJsInternal(
-    { ...input, filename: `${input.filename}x` },
-    withModule
-  );
+  const asJsx = parseJsInternal({
+    filename: `${filename}x`,
+    source,
+  });
   return asJsx.errors.length === 0 ? asJsx : parsed;
+};
+
+export const resolveJsxFallback = (input: {
+  readonly filename: string;
+  readonly source: string;
+  readonly parsed: JsParseResult;
+}): JsParseResult => {
+  const { filename, source, parsed } = input;
+  if (parsed.errors.length === 0 || !/\.js$/iu.test(filename)) return parsed;
+  const cached = JSX_FALLBACK_CACHE.get(parsed);
+  if (
+    cached !== undefined &&
+    cached.filename === filename &&
+    cached.source === source
+  )
+    return cached.result;
+  const result = parseJsxOrFallback(filename, source, parsed);
+  JSX_FALLBACK_CACHE.set(parsed, { filename, source, result });
+  return result;
 };
 
 export const parseSourceSync = (input: {
   readonly filename: string;
   readonly source: string;
-}): JsParseResult => parseSourceWith(input, true);
-
-export const parseSourceProgramSync = (input: {
-  readonly filename: string;
-  readonly source: string;
-}): JsParseResult => parseSourceWith(input, false);
+}): JsParseResult =>
+  resolveJsxFallback({ ...input, parsed: parseJsInternal(input) });
 
 const builtinRows = new Map([
   ["eval", "typescript.code"],
