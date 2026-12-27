@@ -1,4 +1,4 @@
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -96,6 +96,7 @@ struct Family<'a> {
     params: Vec<TermId>,
     level: LevelId,
     members: Vec<Member>,
+    mentions_cache: BTreeMap<TermId, bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -535,6 +536,7 @@ fn open_family<'a>(core: &mut Core<'_>, block: &'a Block, first: &TypeDecl) -> R
         params,
         level: result.ok_or(Fail::Invalid)?,
         members,
+        mentions_cache: BTreeMap::new(),
     })
 }
 
@@ -978,6 +980,7 @@ fn call_telescope(
     core: &mut Core<'_>,
     domain: TermId,
     pending: &[NameId],
+    cache: &mut BTreeMap<TermId, bool>,
 ) -> Res<(Vec<TermId>, TermId)> {
     let mut binders = Vec::new();
     let mut bound = Vec::new();
@@ -986,7 +989,7 @@ fn call_telescope(
         core.tick()?;
         let dom_term = instantiate_in_frame(core, dom, &bound, 0)?;
         require(
-            !mentions(core, dom_term, pending)?,
+            !mentions_cached(core, dom_term, pending, cache)?,
             Reason::NonPositiveOccurrenceInDomainOrIndex,
         )?;
         let var = binder(core, dom_term)?;
@@ -1000,7 +1003,7 @@ fn call_telescope(
         return Ok((binders, tail));
     }
     let tail = core.open_term(tail)?;
-    call_telescope_val(core, tail, binders, pending)
+    call_telescope_val(core, tail, binders, pending, cache)
 }
 
 fn call_telescope_val(
@@ -1008,6 +1011,7 @@ fn call_telescope_val(
     mut ty: Val,
     mut binders: Vec<TermId>,
     pending: &[NameId],
+    cache: &mut BTreeMap<TermId, bool>,
 ) -> Res<(Vec<TermId>, TermId)> {
     loop {
         ty = core.whnf(ty, Mode::Full)?;
@@ -1019,7 +1023,7 @@ fn call_telescope_val(
             let domain_val = core.domain(ty)?;
             let dom_term = core.quote(domain_val)?;
             require(
-                !mentions(core, dom_term, pending)?,
+                !mentions_cached(core, dom_term, pending, cache)?,
                 Reason::NonPositiveOccurrenceInDomainOrIndex,
             )?;
             let var = binder_with_val(core, dom_term, Some(domain_val))?;
@@ -1037,7 +1041,7 @@ fn call_telescope_val(
                 let domain_val = core.eval(dom, frame.scope())?;
                 let dom_term = core.quote(domain_val)?;
                 require(
-                    !mentions(core, dom_term, pending)?,
+                    !mentions_cached(core, dom_term, pending, cache)?,
                     Reason::NonPositiveOccurrenceInDomainOrIndex,
                 )?;
                 let var = binder_with_val(core, dom_term, Some(domain_val))?;
@@ -1086,32 +1090,78 @@ fn binder_with_val(core: &mut Core<'_>, mut domain: TermId, mut val: Option<Val>
     }
 }
 
-fn mentions(core: &mut Core<'_>, root: TermId, names: &[NameId]) -> Res<bool> {
-    let mut todo = Vec::from([root]);
-    let mut seen = BTreeSet::new();
-    while let Some(term) = todo.pop() {
-        if !seen.insert(term) {
+const fn mentions_child(node: Node, slot: u8) -> Option<TermId> {
+    match (node, slot) {
+        (Node::Let(_, _, c), 0) => Some(c),
+        (Node::App(_, b) | Node::Lam(_, b) | Node::Pi(_, b), 0) | (Node::Let(_, b, _), 1) => {
+            Some(b)
+        }
+        (Node::App(a, _) | Node::Lam(a, _) | Node::Pi(a, _), 1) | (Node::Let(a, _, _), 2) => {
+            Some(a)
+        }
+        (Node::Proj { value, .. }, 0) => Some(value),
+        _ => None,
+    }
+}
+
+fn mentions_cached(
+    core: &mut Core<'_>,
+    root: TermId,
+    names: &[NameId],
+    cache: &mut BTreeMap<TermId, bool>,
+) -> Res<bool> {
+    if let Some(&known) = cache.get(&root) {
+        return Ok(known);
+    }
+    let mut stack: Vec<(TermId, u8)> = Vec::from([(root, 0)]);
+    while let Some((term, mut slot)) = stack.pop() {
+        let node = core.node(term);
+        if slot == 0 {
+            if cache.contains_key(&term) {
+                continue;
+            }
+            core.tick()?;
+            if let Node::Const { name, .. } = node {
+                cache.insert(term, names.contains(&name));
+                continue;
+            }
+        } else if let Some(prev) = slot
+            .checked_sub(1)
+            .and_then(|idx| mentions_child(node, idx))
+            && cache.get(&prev).copied().ok_or(Fail::Invalid)?
+        {
+            cache.insert(term, true);
             continue;
         }
-        core.tick()?;
-        match core.node(term) {
-            Node::Const { name, .. } => {
-                if names.contains(&name) {
-                    return Ok(true);
+        let mut found = false;
+        let mut descend = None;
+        while let Some(child) = mentions_child(node, slot) {
+            slot = slot.saturating_add(1);
+            match cache.get(&child).copied() {
+                Some(true) => {
+                    found = true;
+                    break;
+                }
+                Some(false) => {}
+                None => {
+                    descend = Some(child);
+                    break;
                 }
             }
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => todo.extend([a, b]),
-            Node::Let(a, b, c) => todo.extend([a, b, c]),
-            Node::Proj { value, .. } => todo.push(value),
-            Node::BVar(_)
-            | Node::FVar { .. }
-            | Node::Sort(_)
-            | Node::Nat(_)
-            | Node::Str(_)
-            | Node::Bytes(_) => {}
+        }
+        if found {
+            cache.insert(term, true);
+        } else if let Some(child) = descend {
+            stack.push((term, slot));
+            stack.push((child, 0));
+        } else {
+            cache.insert(term, false);
         }
     }
-    Ok(false)
+    cache
+        .get(&root)
+        .copied()
+        .ok_or_else(|| Fail::Invalid.into())
 }
 
 const PREFIX_INDEX_THRESHOLD: usize = 16;
@@ -1307,14 +1357,18 @@ fn exact(core: &mut Core<'_>, actual: TermId, expected: TermId, reason: Reason) 
 }
 
 impl Family<'_> {
-    fn free(&self, core: &mut Core<'_>, term: TermId) -> Res<()> {
+    fn mentions(&mut self, core: &mut Core<'_>, term: TermId) -> Res<bool> {
+        mentions_cached(core, term, &self.pending, &mut self.mentions_cache)
+    }
+
+    fn free(&mut self, core: &mut Core<'_>, term: TermId) -> Res<()> {
         require(
-            !mentions(core, term, &self.pending)?,
+            !self.mentions(core, term)?,
             Reason::NonPositiveOccurrenceInDomainOrIndex,
         )
     }
 
-    fn split(&self, core: &mut Core<'_>, term: TermId) -> Res<(TermId, Vec<TermId>)> {
+    fn split(&mut self, core: &mut Core<'_>, term: TermId) -> Res<(TermId, Vec<TermId>)> {
         let (head, args) = core.unwind(term);
         let Node::Const { name, .. } = core.node(head) else {
             return Err(Fail::Inductive(Reason::ExpectedInductiveApplication).into());
@@ -1416,7 +1470,7 @@ impl Family<'_> {
             let sort = core.sort_term(domain)?;
             case.singleton &= core.level_zero(sort)? || case.result.contains(&field);
             case.sorts.push(sort);
-            if mentions(core, domain, &self.pending)? {
+            if self.mentions(core, domain)? {
                 case.mentions = true;
                 let call = self.call(core, field, domain)?;
                 case.calls.push(call);
@@ -1426,7 +1480,7 @@ impl Family<'_> {
     }
 
     fn call(&mut self, core: &mut Core<'_>, field: TermId, domain: TermId) -> Res<Call> {
-        let (binders, ty) = call_telescope(core, domain, &self.pending)?;
+        let (binders, ty) = call_telescope(core, domain, &self.pending, &mut self.mentions_cache)?;
         let (base, mut args) = self.split(core, ty)?;
         let target = match self.members.iter().position(|m| m.base == base) {
             Some(at) => at,
@@ -1451,6 +1505,9 @@ impl Family<'_> {
             if !seen.insert(term) {
                 continue;
             }
+            if !self.mentions(core, term)? {
+                continue;
+            }
             core.tick()?;
             match core.node(term) {
                 Node::App(..) => {
@@ -1461,7 +1518,10 @@ impl Family<'_> {
                     {
                         let mut found = false;
                         for &param in params {
-                            found |= mentions(core, param, &self.pending)?;
+                            if self.mentions(core, param)? {
+                                found = true;
+                                break;
+                            }
                         }
                         if found {
                             let base = core.apps(head, params)?;
@@ -1996,6 +2056,8 @@ impl Call {
     }
 }
 
+#[cfg(test)]
+mod family_discover_test;
 #[cfg(test)]
 mod inductive_telescope_test;
 #[cfg(test)]
