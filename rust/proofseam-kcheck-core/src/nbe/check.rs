@@ -1,15 +1,15 @@
-use alloc::vec::Vec;
+mod inner_memo;
 
 use super::fail::{Fail, Res};
 use super::recall::Key;
-use super::state::{Core, Side};
+use super::state::{Caches, Core, Side};
 use super::table::pair;
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
-use super::value::{Cell, Scope, Shape, Val};
+use super::value::{Cell, Heap, Scope, Shape, Val};
 use super::words::Word;
 use crate::expr::is_byte_hex;
-use crate::level::LevelId;
+use crate::level::{LevelArena, LevelId};
 
 const FIT_SIZE: u32 = 9;
 
@@ -68,7 +68,7 @@ impl Core<'_> {
         match self.node(term) {
             Node::App(..) => self.check_app(term, scope, want),
             Node::Lam(..) => {
-                let fixed = self.check_body(term, scope)?;
+                let fixed = inner_memo::check_body(self, term, scope)?;
                 let value = self.heap.close(Shape::Lam, term, scope)?;
                 if fixed != Val::NONE && self.heap.level(fixed) <= self.heap.level(value) {
                     self.caches.set(Side::Body, value, fixed);
@@ -77,12 +77,15 @@ impl Core<'_> {
                 Ok(Typed { ty, value })
             }
             Node::Pi(..) => {
-                let level = self.check_pi(term, scope)?;
+                let level = inner_memo::check_pi(self, term, scope)?;
                 let ty = self.sort(level)?;
                 let value = self.heap.close(Shape::Pi, term, scope)?;
                 Ok(Typed { ty, value })
             }
-            Node::Let(..) => self.check_let(term, scope, want),
+            Node::Let(..) => {
+                let (ty, value) = inner_memo::check_let(self, term, scope, want)?;
+                Ok(Typed { ty, value })
+            }
             Node::Proj { name, idx, value } => {
                 let subject = self.check(value, scope, true)?;
                 let value = self.projection(name, idx, subject.value)?;
@@ -150,48 +153,6 @@ impl Core<'_> {
         }
         let depth = self.heap.reach(term, scope)?.max(self.heap.level(domain));
         self.heap.local(depth, domain)
-    }
-
-    fn check_body(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
-        let (mut term, mut scope) = (term, *scope);
-        let mut binders = 0_usize;
-        while let Node::Lam(ty, body) = self.node(term) {
-            self.tick()?;
-            (_, scope) = self.enter_binder(term, &scope, ty, body)?;
-            term = body;
-            binders = binders.saturating_add(1);
-        }
-        let found = self.check(term, &scope, false)?;
-        Ok(if binders == 1 { found.ty } else { Val::NONE })
-    }
-
-    fn check_pi(&mut self, term: TermId, scope: &Scope) -> Res<LevelId> {
-        let (mut term, mut scope) = (term, *scope);
-        let mut domains = Vec::new();
-        while let Node::Pi(ty, body) = self.node(term) {
-            self.tick()?;
-            let level;
-            (level, scope) = self.enter_binder(term, &scope, ty, body)?;
-            domains.push(level);
-            term = body;
-        }
-        let (mut level, _) = self.check_sort(term, &scope, false)?;
-        for &domain in domains.iter().rev() {
-            level = self.levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
-        }
-        Ok(level)
-    }
-
-    fn check_let(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
-        let (mut term, mut scope) = (term, *scope);
-        while let Node::Let(ty, value, body) = self.node(term) {
-            self.tick()?;
-            let (_, expected) = self.check_sort(ty, &scope, true)?;
-            let value = self.check_goal(value, &scope, expected, true)?;
-            scope = self.heap.deepen(&scope, value)?;
-            term = body;
-        }
-        self.check(term, &scope, want)
     }
 
     fn check_app(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
@@ -485,6 +446,42 @@ impl Core<'_> {
                 }
                 _ => return Ok(false),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod check_dag_test;
+
+impl<'a> inner_memo::Host<'a> for Core<'a> {
+    fn parts(&mut self) -> (&mut Heap<'a>, &mut Caches, &mut LevelArena) {
+        (&mut self.heap, &mut self.caches, &mut self.levels)
+    }
+    fn node(&self, term: TermId) -> Node {
+        Self::node(self, term)
+    }
+    fn enter_binder(
+        &mut self,
+        t: TermId,
+        s: &Scope,
+        ty: TermId,
+        b: TermId,
+    ) -> Res<(LevelId, Scope)> {
+        Self::enter_binder(self, t, s, ty, b)
+    }
+    fn op(&mut self, op: inner_memo::Op<'_>) -> Res<(Val, Val)> {
+        use inner_memo::Op;
+        match op {
+            Op::Tick => self.tick().map(|()| (Val::NONE, Val::NONE)),
+            Op::Sort(l) => self.sort(l).map(|v| (v, Val::NONE)),
+            Op::AsSort(ty) => self
+                .as_sort(ty)?
+                .map(|l| (Val(l.0), Val::NONE))
+                .ok_or_else(|| Fail::NotSort(ty.0).into()),
+            Op::Check(t, s, w) => self.check(t, s, w).map(|f| (f.ty, f.value)),
+            Op::CheckSort(t, s, w) => self.check_sort(t, s, w).map(|(l, v)| (Val(l.0), v)),
+            Op::CheckVal(v, s, e) => self.check_goal(v, s, e, true).map(|v| (v, Val::NONE)),
+            Op::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
         }
     }
 }
