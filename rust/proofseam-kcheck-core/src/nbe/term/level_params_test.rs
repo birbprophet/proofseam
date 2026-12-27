@@ -2,7 +2,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::super::constant::{Constant, Kind, Proof};
+use super::super::constant::Kind;
 use super::super::decl::{self, Body, Header};
 use super::super::fail::{Code, Fail};
 use super::super::layer::Layer;
@@ -134,7 +134,8 @@ impl OwnRef {
         let levels = self.lists.get(list).ok_or(Fail::Invalid)?.to_vec();
         let mut names = BTreeSet::new();
         for level in levels {
-            names.extend(ref_collect(arena, level)?);
+            let id = self.level_params(arena, level)?;
+            names.extend(self.sets.get(id).ok_or(Fail::Invalid)?.iter().copied());
         }
         let params = self.param_set(names.into_iter().collect())?;
         let at = index(list);
@@ -707,8 +708,10 @@ fn compare_fold(arena: &LevelArena, levels: &[LevelId]) -> Result<(), Code> {
             .and_then(|n| n.checked_add(24))
             .ok_or(Fail::Nodes)?
     };
-    assert_eq!(batch.payload.checked_sub(before), Some(extra));
-    assert_eq!(batch.sets.len(), if names.is_empty() { 1 } else { 2 });
+    let mut model = OwnRef::new(batch.max_nodes, fold.payload);
+    assert_eq!(model.level_list(levels)?, list);
+    assert_eq!(model.params_of(arena, list)?, id);
+    assert_meta_parity(&batch, &model);
     assert!(batch.sets.len() <= fold.sets.len());
     assert!(batch.payload <= fold.payload);
     let mut reversed = levels.to_vec();
@@ -721,12 +724,15 @@ fn compare_fold(arena: &LevelArena, levels: &[LevelId]) -> Result<(), Code> {
     assert_eq!(over.sets.len(), batch.sets.len());
     assert_eq!(batch.params_of(arena, list)?, id);
     if extra != 0 {
-        let mut tight = Meta::new(2, batch.payload.checked_sub(1).ok_or(Fail::Nodes)?);
+        let total = before.checked_add(extra).ok_or(Fail::Nodes)?;
+        let empty = Meta::new(2, total.checked_sub(1).ok_or(Fail::Nodes)?);
+        let mut tight = Meta::over(&empty, true);
         let at = tight.level_list(levels)?;
         assert_eq!(tight.params_of(arena, at), Err(Fail::Nodes.into()));
-        tight.max_payload = batch.payload;
+        tight.max_payload = total;
         assert_eq!(tight.params_of(arena, at)?, 1);
-        assert_eq!(tight.payload, batch.payload);
+        assert_eq!(tight.sets.get(1), Some(names));
+        assert_eq!(tight.payload, total);
     }
     Ok(())
 }
@@ -814,6 +820,7 @@ enum Instance {
     Valid,
     Short,
     Unbound,
+    Layered,
 }
 
 fn check_list(
@@ -841,22 +848,33 @@ fn check_list(
         .push_export(ExportNode::Sort(one))
         .ok_or(Fail::Nodes)?;
     let ty = TermId(tables.resolve_export(sort).ok_or(Fail::Invalid)?.0);
-    let constant = Constant {
-        params: library.note_params(&params)?,
-        arity: params.len(),
-        ty,
-        kind: Kind::Axiom,
-        proof: Proof::Never,
-        skip: 0,
-    };
-    library.add(name, constant)?;
+    library.note_params(&params)?;
+    let made = Core::new(&tables, &library, limits, switches, true, None)
+        .draft()
+        .made(&params, ty, Kind::Axiom)?;
+    library.add(name, made)?;
+    if matches!(instance, Instance::Layered) {
+        let args = tables.intern_levels(&levels).ok_or(Fail::Nodes)?;
+        tables
+            .push_export(ExportNode::Const(name, args))
+            .ok_or(Fail::Nodes)?;
+    }
     let mut core = Core::new(&tables, &library, limits, switches, true, None);
     core.look_back(1);
-    if matches!(instance, Instance::Short) {
-        levels.pop();
-    }
-    if matches!(instance, Instance::Unbound) {
-        params.pop();
+    match instance {
+        Instance::Valid => {}
+        Instance::Short => {
+            levels.pop();
+        }
+        Instance::Unbound => {
+            params.pop();
+        }
+        Instance::Layered => {
+            let u = *levels.first().ok_or(Fail::Invalid)?;
+            core.con(name, &[u, u])?;
+            core.con(name, &[u, zero])?;
+            levels = vec![zero, u];
+        }
     }
     let value = core.con(name, &levels)?;
     let header = Header {
@@ -891,6 +909,138 @@ fn fresh_checkers_accept_linear_payload_and_reject_invalid_instances() -> Result
                 invalid(Instance::Unbound),
                 Err(Fail::Undeclared(_))
             ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn layered_instances_preserve_each_budget_boundary() {
+    for (switches, max_steps) in [(Switches::ALL, 10_u64), (Switches::NONE, 14)] {
+        let run =
+            |limits| check_list(2, limits, switches, Instance::Layered).map_err(|e| e.fail(0));
+        let limits = Limits {
+            max_steps,
+            max_nodes: 15,
+            max_depth: 2,
+        };
+        assert_eq!(run(limits), Ok(()), "{switches:?}");
+        assert_eq!(
+            run(Limits {
+                max_nodes: 14,
+                ..limits
+            }),
+            Err(Fail::Nodes)
+        );
+        assert_eq!(
+            run(Limits {
+                max_steps: max_steps.saturating_sub(1),
+                ..limits
+            }),
+            Err(Fail::Steps)
+        );
+        assert_eq!(
+            run(Limits {
+                max_depth: 1,
+                ..limits
+            }),
+            Err(Fail::Nodes)
+        );
+    }
+}
+
+#[test]
+fn only_exact_source_prefixes_can_use_remaining_source_payload() -> Result<(), Code> {
+    let mut arena = LevelArena::new();
+    let mut levels = Vec::new();
+    for i in [6, 2, 4, 1, 5, 3] {
+        levels.push(arena.param(NameId(i)).ok_or(Fail::Nodes)?);
+    }
+    let mut base = Meta::new(128, 4096);
+    let list = base.level_list(&levels)?;
+    base.params_of(&arena, list)?;
+    let mut fold = Meta::new(128, 4096);
+    fold.level_list(&levels)?;
+    let mut prefix = 0;
+    for &level in &levels {
+        let next = fold.level_params(&arena, level)?;
+        prefix = fold.union(prefix, next)?;
+    }
+    base.max_payload = fold.payload;
+    for caches in [true, false] {
+        let mut over = Meta::over(&base, caches);
+        for _ in 0..2 {
+            over.max_payload = 0;
+            let mut prefix = 0;
+            for &level in &levels {
+                let next = over.level_params(&arena, level)?;
+                prefix = over.union(prefix, next)?;
+                assert_eq!(over.payload, 0);
+                assert!(over.prefix_payload <= fold.payload.saturating_sub(base.payload));
+            }
+            assert_eq!(
+                over.prefix_payload,
+                fold.payload.saturating_sub(base.payload)
+            );
+            over.forget();
+            assert_eq!(over.prefix_payload, 0);
+            assert_eq!(
+                over.param_set(vec![NameId(4), NameId(6)]),
+                Err(Fail::Nodes.into())
+            );
+            assert_eq!(over.prefix_payload, 0);
+        }
+    }
+    for width in 2..levels.len() {
+        let mut scratch = Meta::over(&base, true);
+        let mut args = levels.get(..width).ok_or(Fail::Invalid)?.to_vec();
+        args.reverse();
+        args.resize(levels.len(), arena.zero());
+        let list = scratch.level_list(&args)?;
+        scratch.max_payload = scratch.payload;
+        let id = scratch.params_of(&arena, list)?;
+        let set = scratch.sets.get(id).ok_or(Fail::Invalid)?;
+        assert_eq!(set.len(), width);
+        assert!(fold.sets.find(set).is_some());
+        assert_eq!(
+            scratch.prefix_payload,
+            width.saturating_mul(4).saturating_add(24)
+        );
+    }
+    base.max_payload = base.payload.saturating_add(31);
+    let mut tight = Meta::over(&base, true);
+    tight.max_payload = 0;
+    assert_eq!(
+        tight.param_set(vec![NameId(2), NameId(6)]),
+        Err(Fail::Nodes.into())
+    );
+    Ok(())
+}
+
+#[test]
+fn distinct_overlapping_roots_keep_only_the_wide_union() -> Result<(), Code> {
+    for count in [16_u32, 128, 512] {
+        let mut arena = LevelArena::new();
+        let mut leaves = Vec::new();
+        let expected: Vec<_> = (1..=count).map(NameId).collect();
+        for &name in &expected {
+            leaves.push(arena.param(name).ok_or(Fail::Nodes)?);
+        }
+        let wide = balanced_max(&mut arena, &leaves)?;
+        let mut roots = Vec::new();
+        for &leaf in &leaves {
+            roots.push(arena.max(wide, leaf).ok_or(Fail::Nodes)?);
+        }
+        assert_eq!(roots.iter().collect::<BTreeSet<_>>().len(), expected.len());
+        let bytes = expected.len().saturating_mul(8).saturating_add(48);
+        let empty = Meta::new(4096, bytes);
+        for mut meta in [Meta::new(4096, bytes), Meta::over(&empty, false)] {
+            let list = meta.level_list(&roots)?;
+            let id = meta.params_of(&arena, list)?;
+            assert_eq!(meta.sets.get(id), Some(expected.as_slice()));
+            assert_eq!(meta.payload, bytes);
+            assert_eq!(meta.sets.len(), 2);
+            assert!(meta.prefixes.is_empty());
         }
     }
     Ok(())

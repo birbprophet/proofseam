@@ -1,6 +1,6 @@
 mod level_params;
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -291,7 +291,9 @@ fn hash_node(node: Node) -> u32 {
 #[derive(Clone, Debug)]
 pub struct Meta<'a> {
     lists: Layer<'a, LevelId>,
-    below_params: &'a [u32],
+    source: Option<&'a Meta<'static>>,
+    prefixes: BTreeMap<NameId, Vec<Vec<u32>>>,
+    prefix_payload: usize,
     list_params: Vec<u32>,
     level_cache: LevelCache<'a>,
     sets: Layer<'a, NameId>,
@@ -306,7 +308,9 @@ impl Meta<'static> {
     pub fn new(max_nodes: usize, max_payload: usize) -> Self {
         Self {
             lists: Layer::new(),
-            below_params: &[],
+            source: None,
+            prefixes: BTreeMap::new(),
+            prefix_payload: 0,
             list_params: vec![0],
             level_cache: LevelCache::new(),
             sets: Layer::new(),
@@ -323,7 +327,9 @@ impl<'a> Meta<'a> {
     pub fn over(below: &'a Meta<'static>, caches: bool) -> Self {
         Self {
             lists: Layer::over(&below.lists),
-            below_params: &below.list_params,
+            source: Some(below),
+            prefixes: BTreeMap::new(),
+            prefix_payload: 0,
             list_params: Vec::new(),
             level_cache: LevelCache::over(&below.level_cache),
             sets: Layer::over(&below.sets),
@@ -341,6 +347,7 @@ impl<'a> Meta<'a> {
         self.sets.forget();
         self.unions.clear();
         self.payload = 0;
+        self.prefix_payload = 0;
     }
 
     pub(super) fn charge(&mut self, bytes: usize) -> Result<(), Code> {
@@ -382,11 +389,39 @@ impl<'a> Meta<'a> {
         Ok(id)
     }
 
+    fn has_prefix(&self, set: &[NameId]) -> Result<bool, Code> {
+        for parts in set.iter().filter_map(|p| self.prefixes.get(p)).flatten() {
+            let mut found = BTreeSet::new();
+            for &id in parts {
+                let part = self.sets.get(id).ok_or(Fail::Invalid)?;
+                if part.len() > set.len() || !part.iter().all(|p| set.binary_search(p).is_ok()) {
+                    break;
+                }
+                found.extend(part.iter().copied());
+                if found.len() == set.len() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn param_set(&mut self, set: Vec<NameId>) -> Result<u32, Code> {
         if let Some(id) = self.sets.find(&set) {
             return Ok(id);
         }
-        self.charge(set.len().saturating_mul(4).saturating_add(24))?;
+        let bytes = set.len().saturating_mul(4).saturating_add(24);
+        if let Some(source) = self.source
+            && !source.prefixes.is_empty()
+            && set.len() > 1
+            && let Some(total) = self.prefix_payload.checked_add(bytes)
+            && total <= source.max_payload.saturating_sub(source.payload)
+            && source.has_prefix(&set)?
+        {
+            self.prefix_payload = total;
+        } else {
+            self.charge(bytes)?;
+        }
         let id = admit(self.sets.len(), self.max_nodes)?;
         if id > PARAMS_MAX {
             return Err(Fail::Nodes.into());
@@ -441,68 +476,69 @@ impl<'a> Meta<'a> {
             return self.level_params(arena, *level);
         }
         let mut first = 0;
-        let mut other_sets = BTreeSet::new();
-        let mut expanded = BTreeSet::new();
-        let mut names = Vec::new();
-        let mut mixed = false;
+        let mut parts = Vec::new();
+        let mut names = BTreeSet::new();
         for at in 0..levels.len() {
             let level = *self.levels(list).get(at).ok_or(Fail::Invalid)?;
-            if expanded.contains(&level) {
+            let next = if self.source.is_none() {
+                self.level_params(arena, level)?
+            } else {
+                match self.resolve(arena, level)? {
+                    Resolved::Set(id) => id,
+                    Resolved::One(name) => {
+                        names.insert(name);
+                        continue;
+                    }
+                    Resolved::Owned(set) => {
+                        names.extend(set);
+                        continue;
+                    }
+                }
+            };
+            if next == 0 || next == first {
                 continue;
             }
-            match self.resolve(arena, level)? {
-                Resolved::Set(0) => {}
-                Resolved::Set(id) if first == 0 => first = id,
-                Resolved::Set(id) => {
-                    if first != id {
-                        other_sets.insert(id);
-                    }
-                }
-                Resolved::One(name) => {
-                    mixed |= !names.is_empty();
-                    names.try_reserve(1).map_err(|_| Fail::Nodes)?;
-                    names.push(name);
-                }
-                Resolved::Owned(set) => {
-                    expanded.insert(level);
-                    if names.is_empty() {
-                        names = set;
-                    } else {
-                        mixed = true;
-                        names.try_reserve(set.len()).map_err(|_| Fail::Nodes)?;
-                        names.extend(set);
-                    }
-                }
+            if first == 0 {
+                first = next;
+                continue;
+            }
+            if self.source.is_none() && parts.is_empty() {
+                names.extend(self.sets.get(first).ok_or(Fail::Invalid)?);
+                parts.push(first);
+            }
+            let before = names.len();
+            names.extend(self.sets.get(next).ok_or(Fail::Invalid)?);
+            if self.source.is_none() && names.len() != before {
+                parts.push(next);
             }
         }
-        if names.is_empty() && other_sets.is_empty() {
+        if names.is_empty() {
             return Ok(first);
         }
-        if first != 0 {
-            for id in core::iter::once(first).chain(other_sets) {
-                let part = self.sets.get(id).ok_or(Fail::Invalid)?;
-                names.try_reserve(part.len()).map_err(|_| Fail::Nodes)?;
-                names.extend_from_slice(part);
-            }
+        if self.source.is_some() && first != 0 {
+            names.extend(self.sets.get(first).ok_or(Fail::Invalid)?);
         }
-        if first != 0 || mixed {
-            names.sort_unstable();
-            names.dedup();
-            names.shrink_to_fit();
+        let id = self.param_set(names.into_iter().collect())?;
+        if parts.len() > 2 {
+            parts.pop();
+            let key = self
+                .sets
+                .get(first)
+                .and_then(|s| s.first())
+                .ok_or(Fail::Invalid)?;
+            self.prefixes.entry(*key).or_default().push(parts);
         }
-        self.param_set(names)
+        Ok(id)
     }
 
     fn params_of(&mut self, arena: &LevelArena, list: u32) -> Result<u32, Code> {
         let own = index(list).checked_sub(self.lists.start());
-        let known = own.map_or_else(
-            || self.below_params.get(index(list)),
-            |at| self.list_params.get(at),
-        );
-        if let Some(&known) = known
-            && known != UNSET
-        {
-            return Ok(known);
+        let known = match own {
+            Some(at) => self.list_params.get(at),
+            None => self.source.and_then(|s| s.list_params.get(index(list))),
+        };
+        if let Some(&id) = known.filter(|&&id| id != UNSET) {
+            return Ok(id);
         }
         let params = self.list_union(arena, list)?;
         if let Some(at) = own {
@@ -525,7 +561,11 @@ impl<'a> Meta<'a> {
             Node::Const { levels, .. } => self.params_of(arena, levels)?,
             _ => return self.shape(node, look),
         };
-        Ok(Measured {
+        Ok(Self::leaf(node, params))
+    }
+
+    const fn leaf(node: Node, params: u32) -> Measured {
+        Measured {
             term: Term {
                 node,
                 mask: 0,
@@ -533,7 +573,7 @@ impl<'a> Meta<'a> {
             },
             range: 0,
             level: 0,
-        })
+        }
     }
 
     pub fn shape(
@@ -541,15 +581,7 @@ impl<'a> Meta<'a> {
         node: Node,
         look: impl Fn(TermId) -> Option<Measured>,
     ) -> Result<Measured, Code> {
-        let leaf = Measured {
-            term: Term {
-                node,
-                mask: 0,
-                shape: 1,
-            },
-            range: 0,
-            level: 0,
-        };
+        let leaf = Self::leaf(node, 0);
         let of = |at| look(at).ok_or(Fail::Invalid);
         Ok(match node {
             Node::BVar(idx) => Measured {
