@@ -533,7 +533,7 @@ impl<'a> Core<'a> {
 
     pub(super) fn begin(&mut self) {
         let used = core::mem::replace(&mut self.wear, Wear::Used) == Wear::Used;
-        let kept = self.persist && self.heap.size() <= EPOCH;
+        let kept = self.persist && self.heap.size() <= EPOCH >> 3;
         if used && !kept {
             self.reset();
         }
