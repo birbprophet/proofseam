@@ -8,9 +8,10 @@ use super::decl::{Header, check_params};
 use super::decl::{begin, check_header, check_scope};
 use super::fail::{Fail, Reason, Res};
 use super::library::{Draft, Library};
-use super::state::Core;
+use super::state::{Core, Mode};
 use super::table::index;
 use super::term::{Node, TermId};
+use super::value::{Cell, Scope, Val};
 use super::words::Word;
 use crate::env::InductiveFlags;
 use crate::level::{LevelId, NameId};
@@ -402,10 +403,7 @@ fn unwind(draft: &mut Draft<'_>, mut term: TermId) -> (TermId, Vec<TermId>) {
 }
 
 fn open_family<'a>(core: &mut Core<'_>, block: &'a Block, first: &TypeDecl) -> Res<Family<'a>> {
-    let (params, _) = {
-        let ty = core.imported(first.header.ty)?;
-        telescope(core, ty, first.params)?
-    };
+    let (params, _) = telescope_term(core, first.header.ty, 0, &[], first.params)?;
     let mut levels = Vec::new();
     for &name in &first.header.params {
         levels.push(core.levels.param(name).ok_or(Fail::Nodes)?);
@@ -423,10 +421,16 @@ fn open_family<'a>(core: &mut Core<'_>, block: &'a Block, first: &TypeDecl) -> R
             Reason::InconsistentMutualFamily,
         )?;
         let head = core.con(decl.header.name, &levels)?;
+        let Node::Const {
+            levels: levels_id, ..
+        } = core.node(head)
+        else {
+            return Err(Fail::Invalid.into());
+        };
         let base = core.apps(head, &params)?;
-        core.type_of(base)?;
-        let tail = core.declared_type(base)?;
-        let (indices, sort) = telescope(core, tail, decl.indices)?;
+        core.check(base, &Scope::empty(), false)?;
+        let (decl_ty, root) = open_declared_type(core, decl.header.name, levels_id)?;
+        let (indices, sort) = telescope_term(core, decl_ty, root, &params, decl.indices)?;
         let Node::Sort(level) = core.node(sort) else {
             return Err(Fail::Inductive(Reason::InvalidIndexTelescope).into());
         };
@@ -464,22 +468,526 @@ fn open_family<'a>(core: &mut Core<'_>, block: &'a Block, first: &TypeDecl) -> R
     })
 }
 
-fn telescope(core: &mut Core<'_>, mut ty: TermId, arity: u32) -> Res<(Vec<TermId>, TermId)> {
-    let mut vars = Vec::new();
-    for _ in 0..arity {
-        core.tick()?;
-        ty = core.reduce(ty)?;
-        let Node::Pi(domain, body) = core.node(ty) else {
-            return Err(Fail::Inductive(Reason::TruncatedTelescope).into());
-        };
-        let var = binder(core, domain)?;
-        vars.push(var);
-        ty = core.instantiated(body, var)?;
-    }
-    Ok((vars, core.reduce(ty)?))
+#[derive(Clone, Copy)]
+struct Subst<'a> {
+    bound: &'a [TermId],
+    root: u32,
+    persist: bool,
 }
 
-fn binder(core: &mut Core<'_>, mut domain: TermId) -> Res<TermId> {
+fn open_declared_type(core: &mut Core<'_>, name: NameId, levels: u32) -> Res<(TermId, u32)> {
+    let root = core.const_root(name, levels)?;
+    let ty = core.constant(name).ok_or(Fail::Unknown(name))?.ty;
+    Ok((ty, root))
+}
+
+fn instantiate_in_frame(
+    core: &mut Core<'_>,
+    term: TermId,
+    bound: &[TermId],
+    root: u32,
+) -> Res<TermId> {
+    let info = *core.heap.terms.get(term);
+    if core.heap.terms.range(term, &info) == 0 && (root == 0 || info.params() == 0) {
+        return core.imported(term);
+    }
+    let subst = Subst {
+        bound,
+        root,
+        persist: core.caches.enabled(7),
+    };
+    core.quote_map.begin();
+    instantiate_at(core, term, subst, 0)
+}
+
+fn reuse_or_make(core: &mut Core<'_>, term: TermId, node: Node, unchanged: bool) -> Res<TermId> {
+    if unchanged { Ok(term) } else { core.make(node) }
+}
+
+fn instantiate_at(core: &mut Core<'_>, term: TermId, subst: Subst<'_>, depth: u32) -> Res<TermId> {
+    let info = *core.heap.terms.get(term);
+    let keep = !term.is_base();
+    if core.heap.terms.range(term, &info) <= depth && (subst.root == 0 || info.params() == 0) {
+        if keep {
+            return Ok(term);
+        }
+        if subst.persist {
+            return core.import_at(term, true);
+        }
+    }
+    let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
+    if let Some(known) = core.quote_map.find(term, next) {
+        return Ok(known);
+    }
+    core.tick()?;
+    core.enter()?;
+    let result = instantiate_node(core, term, info.node, subst, depth, next);
+    core.leave();
+    let result = result?;
+    core.quote_map.note(term, next, result);
+    Ok(result)
+}
+
+fn instantiate_node(
+    core: &mut Core<'_>,
+    term: TermId,
+    node: Node,
+    subst: Subst<'_>,
+    depth: u32,
+    next: u32,
+) -> Res<TermId> {
+    let keep = !term.is_base();
+    match node {
+        Node::BVar(idx) if idx < depth => reuse_or_make(core, term, node, keep),
+        Node::BVar(idx) => {
+            let rel = index(idx.checked_sub(depth).ok_or(Fail::Invalid)?);
+            let at = subst
+                .bound
+                .len()
+                .checked_sub(1)
+                .and_then(|last| last.checked_sub(rel))
+                .ok_or(Fail::Loose)?;
+            let value = subst.bound.get(at).copied().ok_or(Fail::Loose)?;
+            if !core.heap.terms.get(value).closed() {
+                return Err(Fail::Loose.into());
+            }
+            Ok(value)
+        }
+        Node::App(f, x) => {
+            let f2 = instantiate_at(core, f, subst, depth)?;
+            let x2 = instantiate_at(core, x, subst, depth)?;
+            if keep && f2 == f && x2 == x {
+                Ok(term)
+            } else {
+                core.heap.terms.app(f2, x2)
+            }
+        }
+        Node::Proj {
+            name,
+            idx,
+            value: inner,
+        } => {
+            let inner2 = instantiate_at(core, inner, subst, depth)?;
+            reuse_or_make(
+                core,
+                term,
+                Node::Proj {
+                    name,
+                    idx,
+                    value: inner2,
+                },
+                keep && inner2 == inner,
+            )
+        }
+        Node::Lam(ty, body) => {
+            let ty2 = instantiate_at(core, ty, subst, depth)?;
+            let body2 = instantiate_at(core, body, subst, next)?;
+            reuse_or_make(
+                core,
+                term,
+                Node::Lam(ty2, body2),
+                keep && ty2 == ty && body2 == body,
+            )
+        }
+        Node::Pi(ty, body) => {
+            let ty2 = instantiate_at(core, ty, subst, depth)?;
+            let body2 = instantiate_at(core, body, subst, next)?;
+            reuse_or_make(
+                core,
+                term,
+                Node::Pi(ty2, body2),
+                keep && ty2 == ty && body2 == body,
+            )
+        }
+        Node::Let(ty, value, body) => {
+            let ty2 = instantiate_at(core, ty, subst, depth)?;
+            let val2 = instantiate_at(core, value, subst, depth)?;
+            let body2 = instantiate_at(core, body, subst, next)?;
+            reuse_or_make(
+                core,
+                term,
+                Node::Let(ty2, val2, body2),
+                keep && ty2 == ty && val2 == value && body2 == body,
+            )
+        }
+        Node::Sort(level) => {
+            let level2 = core.level_at(level, subst.root)?;
+            reuse_or_make(core, term, Node::Sort(level2), keep && level2 == level)
+        }
+        Node::Const { name, levels } => {
+            let levels2 = core.list_at(levels, subst.root)?;
+            reuse_or_make(
+                core,
+                term,
+                Node::Const {
+                    name,
+                    levels: levels2,
+                },
+                keep && levels2 == levels,
+            )
+        }
+        node => reuse_or_make(core, term, node, keep),
+    }
+}
+
+fn fvar_val(core: &Core<'_>, var: TermId) -> Res<Val> {
+    let Node::FVar { id, .. } = core.node(var) else {
+        return Err(Fail::Invalid.into());
+    };
+    Ok(Val(id))
+}
+
+fn check_param_val(core: &mut Core<'_>, domain: Val, param: TermId) -> Res<Val> {
+    if !core.heap.terms.get(param).closed() {
+        return Err(Fail::Loose.into());
+    }
+    let typed = core.check(param, &Scope::empty(), true)?;
+    require(
+        core.conv(domain, typed.ty)?,
+        Reason::ConstructorParameterTypeMismatch,
+    )?;
+    Ok(typed.value)
+}
+
+enum StepState {
+    Done(TermId),
+    Tail(TermId, usize),
+}
+
+fn substitute_tail(core: &mut Core<'_>, body: TermId, bound: &[TermId], root: u32) -> Res<TermId> {
+    let info = core.heap.terms.get(body);
+    if (bound.is_empty() || core.heap.terms.range(body, info) == 0)
+        && (root == 0 || info.params() == 0)
+    {
+        return Ok(body);
+    }
+    instantiate_in_frame(core, body, bound, root)
+}
+
+fn telescope_term(
+    core: &mut Core<'_>,
+    ty: TermId,
+    root: u32,
+    prefix: &[TermId],
+    arity: u32,
+) -> Res<(Vec<TermId>, TermId)> {
+    let arity = index(arity);
+    let mut vars = Vec::new();
+    let mut bound = Vec::new();
+    let mut body = ty;
+    let mut used = 0_usize;
+    let step: Res<StepState> = (|| {
+        while used < prefix.len() {
+            let Node::Pi(_, inner) = core.node(body) else {
+                return Ok(StepState::Tail(
+                    substitute_tail(core, body, &bound, root)?,
+                    used,
+                ));
+            };
+            core.tick()?;
+            let &param = prefix.get(used).ok_or(Fail::Invalid)?;
+            if !core.heap.terms.get(param).closed() {
+                return Err(Fail::Loose.into());
+            }
+            bound.push(param);
+            body = inner;
+            used = used.saturating_add(1);
+        }
+        while vars.len() < arity {
+            let Node::Pi(dom, inner) = core.node(body) else {
+                return Ok(StepState::Tail(
+                    substitute_tail(core, body, &bound, root)?,
+                    used,
+                ));
+            };
+            core.tick()?;
+            let domain = instantiate_in_frame(core, dom, &bound, root)?;
+            let var = binder(core, domain)?;
+            bound.push(var);
+            vars.push(var);
+            body = inner;
+        }
+        Ok(StepState::Done(substitute_tail(core, body, &bound, root)?))
+    })();
+    let tail = match step? {
+        StepState::Done(tail) => return Ok((vars, core.reduce(tail)?)),
+        StepState::Tail(tail, used) => {
+            let tail = core.open_term(tail)?;
+            skip_params_val(core, tail, prefix.get(used..).unwrap_or_default())?
+        }
+    };
+    telescope_val(core, tail, vars, arity)
+}
+
+fn skip_params_val(core: &mut Core<'_>, mut ty: Val, mut rest: &[TermId]) -> Res<Val> {
+    while !rest.is_empty() {
+        ty = core.as_pi(ty)?.ok_or(Fail::Invalid)?;
+        let Cell::Pi { term, .. } = core.heap.cell(ty) else {
+            let Some((&param, next)) = rest.split_first() else {
+                break;
+            };
+            core.tick()?;
+            if !core.heap.terms.get(param).closed() {
+                return Err(Fail::Loose.into());
+            }
+            let val = core.open_term(param)?;
+            ty = core.codomain(ty, val)?;
+            rest = next;
+            continue;
+        };
+        let saved = core.heap.vars_len();
+        let result = (|| {
+            let mut frame = core.heap.frame(ty)?;
+            let mut body = term;
+            while let Node::Pi(_, inner) = core.node(body) {
+                let Some((&param, next)) = rest.split_first() else {
+                    break;
+                };
+                core.tick()?;
+                if !core.heap.terms.get(param).closed() {
+                    return Err(Fail::Loose.into());
+                }
+                let val = core.open_term(param)?;
+                core.heap.grow(&mut frame, val)?;
+                body = inner;
+                rest = next;
+            }
+            core.eval(body, frame.scope())
+        })();
+        core.heap.truncate_vars(saved);
+        ty = result?;
+    }
+    Ok(ty)
+}
+
+fn telescope_val(
+    core: &mut Core<'_>,
+    mut ty: Val,
+    mut vars: Vec<TermId>,
+    arity: usize,
+) -> Res<(Vec<TermId>, TermId)> {
+    while vars.len() < arity {
+        ty = core
+            .as_pi(ty)?
+            .ok_or(Fail::Inductive(Reason::TruncatedTelescope))?;
+        let Cell::Pi { term, .. } = core.heap.cell(ty) else {
+            core.tick()?;
+            let domain_val = core.domain(ty)?;
+            let domain = core.quote(domain_val)?;
+            let var = binder_with_val(core, domain, Some(domain_val))?;
+            let var_val = fvar_val(core, var)?;
+            vars.push(var);
+            ty = core.codomain(ty, var_val)?;
+            continue;
+        };
+        let saved = core.heap.vars_len();
+        let result = (|| {
+            let mut frame = core.heap.frame(ty)?;
+            let mut body = term;
+            while vars.len() < arity
+                && let Node::Pi(dom, inner) = core.node(body)
+            {
+                core.tick()?;
+                let domain_val = core.eval(dom, frame.scope())?;
+                let domain = core.quote(domain_val)?;
+                let var = binder_with_val(core, domain, Some(domain_val))?;
+                let var_val = fvar_val(core, var)?;
+                core.heap.grow(&mut frame, var_val)?;
+                vars.push(var);
+                body = inner;
+            }
+            core.eval(body, frame.scope())
+        })();
+        core.heap.truncate_vars(saved);
+        ty = result?;
+    }
+    let reduced = core.whnf(ty, Mode::Full)?;
+    Ok((vars, core.quote(reduced)?))
+}
+
+fn case_telescope(
+    core: &mut Core<'_>,
+    ty: TermId,
+    root: u32,
+    params: &[TermId],
+    fields: u32,
+) -> Res<(Vec<TermId>, TermId)> {
+    let arity = index(fields);
+    let mut vars = Vec::new();
+    let mut bound = Vec::new();
+    let saved = core.heap.vars_len();
+    let step: Res<StepState> = (|| {
+        let mut frame = core.heap.root_frame(root)?;
+        let mut body = ty;
+        let mut used = 0_usize;
+        while used < params.len() {
+            let Node::Pi(dom, inner) = core.node(body) else {
+                return Ok(StepState::Tail(
+                    substitute_tail(core, body, &bound, root)?,
+                    used,
+                ));
+            };
+            core.tick()?;
+            let &param = params.get(used).ok_or(Fail::Invalid)?;
+            let domain = core.eval(dom, frame.scope())?;
+            let val = check_param_val(core, domain, param)?;
+            core.heap.grow(&mut frame, val)?;
+            bound.push(param);
+            body = inner;
+            used = used.saturating_add(1);
+        }
+        while vars.len() < arity {
+            let Node::Pi(dom, inner) = core.node(body) else {
+                return Ok(StepState::Tail(
+                    substitute_tail(core, body, &bound, root)?,
+                    used,
+                ));
+            };
+            core.tick()?;
+            let domain = instantiate_in_frame(core, dom, &bound, root)?;
+            let var = binder(core, domain)?;
+            let var_val = fvar_val(core, var)?;
+            core.heap.grow(&mut frame, var_val)?;
+            bound.push(var);
+            vars.push(var);
+            body = inner;
+        }
+        Ok(StepState::Done(substitute_tail(core, body, &bound, root)?))
+    })();
+    core.heap.truncate_vars(saved);
+    let tail = match step? {
+        StepState::Done(tail) => return Ok((vars, core.reduce(tail)?)),
+        StepState::Tail(tail, used) => {
+            let tail = core.open_term(tail)?;
+            check_params_val(core, tail, params.get(used..).unwrap_or_default())?
+        }
+    };
+    telescope_val(core, tail, vars, arity)
+}
+
+fn check_params_val(core: &mut Core<'_>, mut ty: Val, mut rest: &[TermId]) -> Res<Val> {
+    while !rest.is_empty() {
+        ty = core
+            .as_pi(ty)?
+            .ok_or(Fail::Inductive(Reason::ConstructorMissingParameter))?;
+        let Cell::Pi { term, .. } = core.heap.cell(ty) else {
+            let Some((&param, next)) = rest.split_first() else {
+                break;
+            };
+            core.tick()?;
+            let domain = core.domain(ty)?;
+            let val = check_param_val(core, domain, param)?;
+            ty = core.codomain(ty, val)?;
+            rest = next;
+            continue;
+        };
+        let saved = core.heap.vars_len();
+        let result = (|| {
+            let mut frame = core.heap.frame(ty)?;
+            let mut body = term;
+            while let Node::Pi(dom, inner) = core.node(body) {
+                let Some((&param, next)) = rest.split_first() else {
+                    break;
+                };
+                core.tick()?;
+                let domain = core.eval(dom, frame.scope())?;
+                let val = check_param_val(core, domain, param)?;
+                core.heap.grow(&mut frame, val)?;
+                body = inner;
+                rest = next;
+            }
+            core.eval(body, frame.scope())
+        })();
+        core.heap.truncate_vars(saved);
+        ty = result?;
+    }
+    Ok(ty)
+}
+
+fn call_telescope(
+    core: &mut Core<'_>,
+    domain: TermId,
+    pending: &[NameId],
+) -> Res<(Vec<TermId>, TermId)> {
+    let mut binders = Vec::new();
+    let mut bound = Vec::new();
+    let mut body = domain;
+    while let Node::Pi(dom, inner) = core.node(body) {
+        core.tick()?;
+        let dom_term = instantiate_in_frame(core, dom, &bound, 0)?;
+        require(
+            !mentions(core, dom_term, pending)?,
+            Reason::NonPositiveOccurrenceInDomainOrIndex,
+        )?;
+        let var = binder(core, dom_term)?;
+        bound.push(var);
+        binders.push(var);
+        body = inner;
+    }
+    let tail = substitute_tail(core, body, &bound, 0)?;
+    let tail = core.reduce(tail)?;
+    if !matches!(core.node(tail), Node::Pi(..)) {
+        return Ok((binders, tail));
+    }
+    let tail = core.open_term(tail)?;
+    call_telescope_val(core, tail, binders, pending)
+}
+
+fn call_telescope_val(
+    core: &mut Core<'_>,
+    mut ty: Val,
+    mut binders: Vec<TermId>,
+    pending: &[NameId],
+) -> Res<(Vec<TermId>, TermId)> {
+    loop {
+        ty = core.whnf(ty, Mode::Full)?;
+        if !matches!(core.heap.cell(ty), Cell::Pi { .. } | Cell::PiOf(_)) {
+            return Ok((binders, core.quote(ty)?));
+        }
+        let Cell::Pi { term, .. } = core.heap.cell(ty) else {
+            core.tick()?;
+            let domain_val = core.domain(ty)?;
+            let dom_term = core.quote(domain_val)?;
+            require(
+                !mentions(core, dom_term, pending)?,
+                Reason::NonPositiveOccurrenceInDomainOrIndex,
+            )?;
+            let var = binder_with_val(core, dom_term, Some(domain_val))?;
+            let var_val = fvar_val(core, var)?;
+            binders.push(var);
+            ty = core.codomain(ty, var_val)?;
+            continue;
+        };
+        let saved = core.heap.vars_len();
+        let result = (|| {
+            let mut frame = core.heap.frame(ty)?;
+            let mut body = term;
+            while let Node::Pi(dom, inner) = core.node(body) {
+                core.tick()?;
+                let domain_val = core.eval(dom, frame.scope())?;
+                let dom_term = core.quote(domain_val)?;
+                require(
+                    !mentions(core, dom_term, pending)?,
+                    Reason::NonPositiveOccurrenceInDomainOrIndex,
+                )?;
+                let var = binder_with_val(core, dom_term, Some(domain_val))?;
+                let var_val = fvar_val(core, var)?;
+                core.heap.grow(&mut frame, var_val)?;
+                binders.push(var);
+                body = inner;
+            }
+            core.eval(body, frame.scope())
+        })();
+        core.heap.truncate_vars(saved);
+        ty = result?;
+    }
+}
+
+fn binder(core: &mut Core<'_>, domain: TermId) -> Res<TermId> {
+    binder_with_val(core, domain, None)
+}
+
+fn binder_with_val(core: &mut Core<'_>, mut domain: TermId, mut val: Option<Val>) -> Res<TermId> {
     loop {
         let (head, args) = core.unwind(domain);
         let Node::Const { name, .. } = core.node(head) else {
@@ -490,12 +998,22 @@ fn binder(core: &mut Core<'_>, mut domain: TermId) -> Res<TermId> {
             [inner, _] if core.is(name, Word::OptParam) || core.is(name, Word::AutoParam) => *inner,
             _ => break,
         };
-        if !core.equal(domain, inner)? {
+        let left = match val.take() {
+            Some(v) => v,
+            None => core.open_term(domain)?,
+        };
+        let right = core.open_term(inner)?;
+        if !core.conv(left, right)? {
+            val = Some(left);
             break;
         }
         domain = inner;
+        val = Some(right);
     }
-    core.var(domain)
+    match val {
+        Some(v) => core.var_val(domain, v),
+        None => core.var(domain),
+    }
 }
 
 fn mentions(core: &mut Core<'_>, root: TermId, names: &[NameId]) -> Res<bool> {
@@ -644,21 +1162,15 @@ impl Family<'_> {
             return Err(Fail::Invalid.into());
         };
         let head = core.con(ctor, &levels)?;
+        let Node::Const {
+            levels: levels_id, ..
+        } = core.node(head)
+        else {
+            return Err(Fail::Invalid.into());
+        };
         let applied = core.apps(head, &params)?;
-        let mut ty = core.declared_type(head)?;
-        for &param in &params {
-            let pi = core.reduce(ty)?;
-            let Node::Pi(domain, body) = core.node(pi) else {
-                return Err(Fail::Inductive(Reason::ConstructorMissingParameter).into());
-            };
-            let expected = core.type_of(param)?;
-            require(
-                core.equal(domain, expected)?,
-                Reason::ConstructorParameterTypeMismatch,
-            )?;
-            ty = core.instantiated(body, param)?;
-        }
-        let (fields, target) = telescope(core, ty, count(shape.fields)?)?;
+        let (ctor_ty, root) = open_declared_type(core, ctor, levels_id)?;
+        let (fields, target) = case_telescope(core, ctor_ty, root, &params, count(shape.fields)?)?;
         let (target, result) = self.split(core, target)?;
         require(
             target == base,
@@ -691,15 +1203,7 @@ impl Family<'_> {
     }
 
     fn call(&mut self, core: &mut Core<'_>, field: TermId, domain: TermId) -> Res<Call> {
-        let mut binders = Vec::new();
-        let mut ty = core.reduce(domain)?;
-        while let Node::Pi(domain, body) = core.node(ty) {
-            self.free(core, domain)?;
-            let var = binder(core, domain)?;
-            binders.push(var);
-            let next = core.instantiated(body, var)?;
-            ty = core.reduce(next)?;
-        }
+        let (binders, ty) = call_telescope(core, domain, &self.pending)?;
         let (base, mut args) = self.split(core, ty)?;
         let target = match self.members.iter().position(|m| m.base == base) {
             Some(at) => at,
@@ -809,9 +1313,16 @@ impl Family<'_> {
             core.heap.terms.level(closed) == 0,
             Reason::NestedParameterCapturesALocalField,
         )?;
-        core.type_of(base)?;
-        let tail = core.declared_type(base)?;
-        let (indices, sort) = telescope(core, tail, indices)?;
+        let (head, params) = core.unwind(base);
+        let Node::Const {
+            levels: levels_id, ..
+        } = core.node(head)
+        else {
+            return Err(Fail::Invalid.into());
+        };
+        core.check(base, &Scope::empty(), false)?;
+        let (decl_ty, root) = open_declared_type(core, name, levels_id)?;
+        let (indices, sort) = telescope_term(core, decl_ty, root, &params, indices)?;
         for &var in &indices {
             let domain = core.var_type(var)?;
             self.free(core, domain)?;
@@ -1219,3 +1730,6 @@ impl Call {
         core.bound(&self.binders, body, lambda)
     }
 }
+
+#[cfg(test)]
+mod inductive_telescope_test;
