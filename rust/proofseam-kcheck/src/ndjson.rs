@@ -288,7 +288,7 @@ impl<S: Store> StreamState<S> {
         let level = if let Some(v) = obj.get("succ") {
             Level::Succ(self.resolve_level_val(v, line_no)?)
         } else if let Some(v) = obj.get("param") {
-            Level::Param(self.resolve_name_id_val(v, line_no)?)
+            Level::Param(self.resolve_name_at(v, line_no, false)?)
         } else if let Some(v) = obj.get("max") {
             let (a, b) = self.resolve_level_pair(v, line_no)?;
             Level::Max(a, b)
@@ -338,8 +338,10 @@ impl<S: Store> StreamState<S> {
 
     #[inline]
     fn name_after<const N: usize>(&self, at: &mut Cursor<'_>, prefix: &[u8; N]) -> Option<NameId> {
-        let index = at.index_after(prefix)?;
-        self.name_ids.get(index).copied().filter(|_| index != 0)
+        let idx = at.index_after(prefix)?;
+        (!self.parse_only || idx != 0)
+            .then(|| self.name_ids.get(idx).copied())
+            .flatten()
     }
 
     #[inline]
@@ -1068,12 +1070,21 @@ impl<S: Store> StreamState<S> {
         self.store.name(*self.name_ids.get(index)?)
     }
 
-    fn resolve_name_id_val(
+    fn resolve_name_at(
         &self,
         val: &JsonValue<'_>,
         line_no: usize,
+        allow_zero: bool,
     ) -> Result<NameId, CheckError> {
-        let idx = as_name_index(val, self.name_ids.len(), line_no)?;
+        let idx = as_usize(val, line_no, "name id")?;
+        let min = usize::from(!allow_zero);
+        if idx < min || idx >= self.name_ids.len() {
+            let len = self.name_ids.len();
+            return Err(CheckError::parse(
+                line_no,
+                format!("name id {idx} out of valid range {min}..{len}"),
+            ));
+        }
         self.name_ids
             .get(idx)
             .copied()
@@ -1089,7 +1100,7 @@ impl<S: Store> StreamState<S> {
         let val = obj
             .get(key)
             .ok_or_else(|| CheckError::parse(line_no, format!("missing '{key}' field")))?;
-        self.resolve_name_id_val(val, line_no)
+        self.resolve_name_at(val, line_no, !self.parse_only)
     }
 
     fn resolve_prefix_id_key(
@@ -1155,7 +1166,7 @@ impl<S: Store> StreamState<S> {
         self.reserve(items.len(), line_no)?;
         let mut out = Vec::with_capacity(items.len());
         for item in items {
-            let name_id = self.resolve_name_id_val(item, line_no)?;
+            let name_id = self.resolve_name_at(item, line_no, !self.parse_only)?;
             let name = self
                 .store
                 .name(name_id)
@@ -1634,21 +1645,6 @@ fn as_usize(val: &JsonValue<'_>, line_no: usize, label: &str) -> Result<usize, C
     let n = as_u64(val, line_no, label)?;
     usize::try_from(n)
         .map_err(|_| CheckError::parse(line_no, format!("index overflow for '{label}'")))
-}
-
-fn as_name_index(
-    val: &JsonValue<'_>,
-    names_len: usize,
-    line_no: usize,
-) -> Result<usize, CheckError> {
-    let idx = as_usize(val, line_no, "name id")?;
-    if idx == 0 || idx >= names_len {
-        return Err(CheckError::parse(
-            line_no,
-            format!("name id {idx} out of valid range 1..{names_len}"),
-        ));
-    }
-    Ok(idx)
 }
 
 fn req_obj<'a>(
