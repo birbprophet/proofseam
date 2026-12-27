@@ -1,14 +1,17 @@
+mod level_params;
+
 use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use self::level_params::{LevelCache, Resolved};
 use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::layer::Layer;
 use super::source::{Source, hash_nat};
 use super::table::{Interner, Memo, hash2, index, pair, split};
-use crate::level::{Level, LevelArena, LevelId, NameId};
+use crate::level::{LevelArena, LevelId, NameId};
 use crate::nat::Nat;
 
 pub(super) const SCRATCH: u32 = 1 << 31;
@@ -290,6 +293,7 @@ pub struct Meta<'a> {
     lists: Layer<'a, LevelId>,
     below_params: &'a [u32],
     list_params: Vec<u32>,
+    level_cache: LevelCache<'a>,
     sets: Layer<'a, NameId>,
     unions: Memo,
     payload: usize,
@@ -304,6 +308,7 @@ impl Meta<'static> {
             lists: Layer::new(),
             below_params: &[],
             list_params: vec![0],
+            level_cache: LevelCache::new(),
             sets: Layer::new(),
             unions: Memo::new(1 << 16, true),
             payload: 0,
@@ -320,6 +325,7 @@ impl<'a> Meta<'a> {
             lists: Layer::over(&below.lists),
             below_params: &below.list_params,
             list_params: Vec::new(),
+            level_cache: LevelCache::over(&below.level_cache),
             sets: Layer::over(&below.sets),
             unions: Memo::new(1 << 16, caches),
             payload: 0,
@@ -331,6 +337,7 @@ impl<'a> Meta<'a> {
     fn forget(&mut self) {
         self.lists.forget();
         self.list_params.clear();
+        self.level_cache.forget();
         self.sets.forget();
         self.unions.clear();
         self.payload = 0;
@@ -409,32 +416,20 @@ impl<'a> Meta<'a> {
     }
 
     fn level_params(&mut self, arena: &LevelArena, level: LevelId) -> Result<u32, Code> {
-        let mut level = level;
-        while let Some(Level::Succ(inner)) = arena.get(level) {
-            level = inner;
-        }
-        match arena.get(level) {
-            Some(Level::Zero) => return Ok(0),
-            Some(Level::Param(name)) => return self.param_set(vec![name]),
-            _ => {}
-        }
-        let mut todo = vec![level];
-        let mut seen = BTreeSet::new();
-        let mut set = Vec::new();
-        while let Some(at) = todo.pop() {
-            if !seen.insert(at) {
-                continue;
-            }
-            match arena.get(at).ok_or(Fail::Invalid)? {
-                Level::Zero => {}
-                Level::Succ(inner) => todo.push(inner),
-                Level::Max(a, b) | Level::IMax(a, b) => todo.extend([a, b]),
-                Level::Param(name) => set.push(name),
-            }
-        }
-        set.sort_unstable();
-        set.dedup();
-        self.param_set(set)
+        let resolved = level_params::resolve(
+            arena,
+            &self.sets,
+            &mut self.level_cache,
+            self.max_nodes,
+            level,
+        )?;
+        let id = match resolved {
+            Resolved::Set(id) => return Ok(id),
+            Resolved::One(name) => self.param_set(vec![name])?,
+            Resolved::Owned(set) => self.param_set(set)?,
+        };
+        self.level_cache.cache_set(arena, self.max_nodes, level, id);
+        Ok(id)
     }
 
     fn params_of(&mut self, arena: &LevelArena, list: u32) -> Result<u32, Code> {
@@ -955,3 +950,6 @@ mod tests {
         assert!(far > 1_000, "{far}");
     }
 }
+
+#[cfg(test)]
+mod level_params_test;
