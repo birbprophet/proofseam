@@ -654,7 +654,9 @@ export const executeContractLockGate = ({
     );
   });
 
-const readUnlinkedFile = (filePath: string): R.Result<string, string> => {
+export const readUnlinkedFile = (
+  filePath: string
+): R.Result<string, string> => {
   const abs = path.resolve(filePath);
   const parent = R.try(() =>
     fs.lstatSync(path.dirname(abs), { throwIfNoEntry: false })

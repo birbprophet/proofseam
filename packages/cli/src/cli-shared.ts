@@ -100,6 +100,7 @@ proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [-
 proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
 proofseam gate coverage-drop [INPUT] [--input PATH] [--json]
 proofseam gate seam-manifest [INPUT] [--input PATH | --manifest PATH] [--base-manifest PATH] [--cwd DIR] [--json]
+proofseam gate decision-lock [INPUT] [--input PATH | --manifest PATH] [--base-manifest PATH] [--replace ID]... [--cwd DIR] [--json]
 proofseam gate planted-fault [INPUT] [--input PATH] [--json]
 proofseam gate zero-magic-constant [INPUT] [--input PATH] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
@@ -111,6 +112,11 @@ manifest had and the head lost, controls not killed, and Rust/TypeScript vectors
 --manifest PATH names that same whole input document, not a bare manifest, and cannot be combined with INPUT.
 --base-manifest PATH refuses an input that anchors to any other manifest or to a bootstrap; use it in CI.
 It runs nothing itself: evidence is trusted as supplied, but only for the exact manifest and sources it names.
+decision-lock takes a decision-lock/1 manifest of owner-approved decisions. Each active entry must name an anchor
+symbol that is present in its file under DIR, and a bound policy field must exist in its JSON file.
+--base-manifest PATH refuses any base entry that the manifest deletes, retires, or changes. --replace ID authorizes
+changing or retiring one entry, and only with a new ownerApprovalRef; deletion is never authorized. Use it in CI.
+decision-lock exits 0 on acceptance and 1 on refusal, usage, IO, or schema error.
 planted-fault takes base and head specs.json manifests and optional signed-off waivers (fault-strength-diff/1), and
 refuses a planted fault that was removed, collapsed, or weakened, a removed suite, and a manifest with no faults.
 It runs no mutant: it compares the manifests as supplied, so run the mutants separately.
@@ -199,6 +205,7 @@ export const GateName = S.Literals([
   "contract-lock",
   "coverage-drop",
   "seam-manifest",
+  "decision-lock",
   "planted-fault",
   "zero-magic-constant",
 ]);

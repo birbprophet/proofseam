@@ -25,6 +25,7 @@ import {
   type ImmutabilitySource,
   verifyAgainstBaseReceipt,
 } from "./contract-gates.ts";
+import { evaluateDecisionLockOnDisk } from "./decision-lock-gate.ts";
 import {
   applyStatefulDriftKnownViolations,
   loadKnownViolations,
@@ -94,6 +95,7 @@ const gateRep = (
 });
 const gateCode = (r: Sh.GateReport) => {
   if (r.error !== null) return 1;
+  if (r.gate === "decision-lock") return r.ok ? 0 : 1;
   if (r.gate === "stateful-drift" && S.is(C.GateVerdict)(r.verdict)) {
     if (r.knownViolations !== undefined) return r.ok ? 0 : 2;
     return C.gateExitCode(r.verdict);
@@ -576,6 +578,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "contract-lock": new Set(["manifest", "baseManifest", "observed", "cwd"]),
   "coverage-drop": new Set(),
   "seam-manifest": new Set(["baseManifest", "cwd"]),
+  "decision-lock": new Set(["manifest", "baseManifest", "cwd"]),
   "planted-fault": new Set(),
   "zero-magic-constant": new Set(),
 };
@@ -597,6 +600,7 @@ interface GateFlags extends Readonly<
   readonly name: O.Option<string>;
   readonly inputArg: O.Option<string>;
   readonly inputFlag: O.Option<string>;
+  readonly replace?: ReadonlyArray<string> | undefined;
 }
 
 type GateMode =
@@ -612,6 +616,13 @@ type GateMode =
       readonly gate: "seam-manifest";
       readonly input: string | undefined;
       readonly baseManifestPath: string | undefined;
+      readonly cwd: string;
+    }
+  | {
+      readonly gate: "decision-lock";
+      readonly input: string | undefined;
+      readonly baseManifestPath: string | undefined;
+      readonly replace: ReadonlyArray<string>;
       readonly cwd: string;
     }
   | { readonly gate: "zero-magic-constant"; readonly input: string | undefined }
@@ -647,10 +658,31 @@ const parseGateMode = (
         "usage",
         `Option ${disallowedFlag} is not allowed for gate ${name}`
       );
+    const replace = cfg.replace ?? [];
+    if (replace.length > 0 && name !== "decision-lock")
+      return yield* cf(
+        "usage",
+        `Option --replace is not allowed for gate ${name}`
+      );
     const [inFlag, inPos] = [g(cfg.inputFlag), g(cfg.inputArg)];
     if (inFlag !== undefined && inPos !== undefined)
       return yield* cf("usage", "Use either INPUT or --input, not both");
     const input = inFlag ?? inPos;
+    if (name === "decision-lock") {
+      const manifest = g(cfg.manifest);
+      if (manifest !== undefined && input !== undefined)
+        return yield* cf(
+          "usage",
+          "Use either INPUT, --input, or --manifest, not more than one"
+        );
+      return {
+        gate: name,
+        input: input ?? manifest,
+        baseManifestPath: g(cfg.baseManifest),
+        replace,
+        cwd: path.resolve(g(cfg.cwd) ?? "."),
+      };
+    }
     if (name === "immutability") {
       const files = {
         basePath: g(cfg.baseReceipt),
@@ -731,6 +763,15 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
         cwd: mode.cwd,
         baseManifestPath: mode.baseManifestPath,
         raw: raw.success,
+      });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "decision-lock") {
+      const verdict = evaluateDecisionLockOnDisk({
+        cwd: mode.cwd,
+        raw: raw.success,
+        baseManifestPath: mode.baseManifestPath,
+        replace: mode.replace,
       });
       return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
