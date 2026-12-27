@@ -16,6 +16,7 @@ import {
   RustCrateIdent,
   sha256Digest,
 } from "../contract/index.ts";
+import { readUtf8Strict, unlinkedPath } from "../strict-utf8.ts";
 import { lst, OPEN_FLAGS, within } from "./proc.ts";
 import { codeDiag, type CrateDiagnostic } from "./rust-diagnostics.ts";
 import { resolveInsideWorkspace as inWs } from "./rust-guard.ts";
@@ -358,9 +359,7 @@ const readS = (root: string, p: string, maxBytes = 262_144): OptS => {
   try {
     fd = fs.openSync(p, OPEN_FLAGS);
     const s = fs.fstatSync(fd);
-    return s.isFile() && s.size <= maxBytes
-      ? fs.readFileSync(fd, "utf8")
-      : undefined;
+    return s.isFile() && s.size <= maxBytes ? readUtf8Strict(fd) : undefined;
   } catch {
     return undefined;
   } finally {
@@ -420,7 +419,7 @@ export const resolveLocalPathDepClosure = (i: {
   readonly crateRoot: string;
   readonly excludeCfgTest?: boolean | undefined;
 }): Res.Result<SArr, string> => {
-  const real = Res.try(() => fs.realpathSync(i.workspaceRoot));
+  const real = Res.try(() => unlinkedPath(i.workspaceRoot));
   if (bad(real)) return f("Workspace");
   const [root, dev] = [real.success, i.excludeCfgTest === true];
   const wd = wsDeps(

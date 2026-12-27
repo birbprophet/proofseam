@@ -16,6 +16,7 @@ import * as Toml from "smol-toml";
 
 import * as C from "../contract/index.ts";
 import type { MemGuard } from "../mem.ts";
+import { readUtf8Strict } from "../strict-utf8.ts";
 import { scanLeanTokens } from "./dx.ts";
 import { WitnessReproSnippet } from "./repro.ts";
 
@@ -24,7 +25,7 @@ export const j = p.join;
 export const ex = fs.existsSync;
 export const rpl = Str.replace;
 const sa = S.Array(s);
-export const rd = (f: string) => fs.readFileSync(f, "utf8");
+export const rd = (f: string) => readUtf8Strict(f);
 export const rm = (d: string) => fs.rmSync(d, { recursive: true, force: true });
 
 export type SMap = Map<string, string>;
@@ -525,7 +526,7 @@ export const scanDir = (d0: string): SMap => {
       throw new Error(`Duplicate Lean module ${mod}: ${a}, ${b}`);
     }
     own.set(mod, disp);
-    out.set(mod, rd(j(d, raw)));
+    out.set(mod, rd(fs.realpathSync.native(j(d, raw))));
   }
   return out;
 };

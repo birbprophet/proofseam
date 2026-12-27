@@ -21,6 +21,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
+import { readUtf8Strict } from "../strict-utf8.ts";
+
 const DONE = "/usr/bin/true";
 const REUSE_MS = 6 * 60 * 60 * 1000;
 const EXPIRE_MS = 2 * REUSE_MS;
@@ -485,7 +487,7 @@ const checkedEntries = ({
 const unpack = (file: string, expected: Expected): void => {
   const entries = checkedEntries({
     archive: Schema.decodeSync(Schema.fromJsonString(Archive))(
-      fs.readFileSync(file, "utf8")
+      readUtf8Strict(file)
     ),
     expected,
   });

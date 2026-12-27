@@ -1,6 +1,5 @@
 import { Buffer } from "node:buffer";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,6 +11,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { decodeStrictUtf8, readUnlinkedBytes } from "../strict-utf8.ts";
 import {
   type AntiTheaterCandidate,
   assembleAntiTheaterCandidate,
@@ -98,8 +98,11 @@ const withHostServices = <A, E>(
   );
 
 const artifactDigest = (path: string): C.Sha256Digest => {
-  const bytes = readFileSync(path);
-  if (bytes.length === 0 || !Buffer.from(bytes.toString("utf8")).equals(bytes))
+  const bytes = readUnlinkedBytes(path);
+  if (
+    bytes.length === 0 ||
+    Result.isFailure(Result.try(() => decodeStrictUtf8(bytes)))
+  )
     fail({ msg: `Artifact is empty or not UTF-8: ${path}` });
   return C.sha256Digest(bytes);
 };

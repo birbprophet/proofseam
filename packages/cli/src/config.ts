@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
@@ -34,7 +33,7 @@ export const readConfig = E.fnUntraced(function* (
   if (!ok && explicit === undefined) return undefined;
   if (!ok) return yield* cf("config", `Config not found: ${explicit ?? ""}`);
   const raw = yield* E.try({
-    try: () => fs.readFileSync(file, "utf8"),
+    try: () => Sh.readUtf8Strict(file),
     catch: () => cf("io", `Config unreadable: ${file}`),
   });
   const dec = C.decodeProofseamConfig(raw);

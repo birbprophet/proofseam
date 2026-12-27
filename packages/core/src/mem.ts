@@ -1,10 +1,4 @@
-import {
-  accessSync,
-  constants,
-  readdirSync,
-  readFileSync,
-  statSync,
-} from "node:fs";
+import { accessSync, constants, readdirSync, statSync } from "node:fs";
 
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
@@ -15,6 +9,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
+
+import { readUtf8Strict } from "./strict-utf8.ts";
 
 type Spawner = CPS.ChildProcessSpawner["Service"];
 type Env = Readonly<Record<string, string>>;
@@ -209,7 +205,7 @@ const procRows = () => {
   const rows: Array<ProcRow> = [];
   for (const d of readdirSync("/proc")) {
     if (!/^\d+$/.test(d)) continue;
-    const read = Result.try(() => readFileSync(`/proc/${d}/status`, "utf8"));
+    const read = Result.try(() => readUtf8Strict(`/proc/${d}/status`));
     const r = Result.isSuccess(read)
       ? parseProcStatus(read.success)
       : undefined;

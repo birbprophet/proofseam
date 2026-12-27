@@ -297,29 +297,14 @@ export const regularFile = (i: {
   readonly cwd: string;
   readonly rel: string;
 }): E.Effect<boolean, ProofseamCliError> => {
-  const parts = T.split(path.sep)(i.rel);
-  let at = i.cwd;
-  for (const [idx, part] of parts.entries()) {
-    at = path.join(at, part);
-    const st = fs.lstatSync(at, { throwIfNoEntry: false });
-    if (st === undefined) return E.succeed(false);
-    if (st.isSymbolicLink())
-      return E.fail(
-        fail({
-          code: "config",
-          message: `${i.rel} must not traverse a symlink: ${at}`,
-        })
-      );
-    if (idx === parts.length - 1 && !st.isFile())
-      return E.fail(
-        fail({
-          code: "config",
-          message: `${i.rel} is not a regular file: ${at}`,
-        })
-      );
-    if (idx < parts.length - 1 && !st.isDirectory()) return E.succeed(false);
-  }
-  return E.succeed(true);
+  const file = inspectUnlinkedPath({
+    targetPath: path.resolve(i.cwd, i.rel),
+    kind: "file",
+    label: i.rel,
+  });
+  return R.isFailure(file)
+    ? E.fail(fail({ code: "config", message: file.failure }))
+    : E.succeed(file.success !== undefined);
 };
 export const errorMessage = (c: Cause.Cause<unknown>) =>
   causeMsg(Cause.squash(c));
@@ -510,11 +495,15 @@ export const decodeStrictUtf8 = (i: {
     catch: () => `Invalid UTF-8 encoding: ${i.label}`,
   });
 
-export const verifyUnlinkedPath = (i: {
+interface PathInput {
   readonly targetPath: string;
   readonly kind: "file" | "directory";
   readonly label: string;
-}): R.Result<string, string> => {
+}
+
+export const inspectUnlinkedPath = (
+  i: PathInput
+): R.Result<string | undefined, string> => {
   const { targetPath, kind, label } = i;
   const abs = path.resolve(targetPath);
   const { root } = path.parse(abs);
@@ -547,7 +536,7 @@ export const verifyUnlinkedPath = (i: {
     });
     if (R.isFailure(stRes)) return R.fail(stRes.failure);
     const st = stRes.success;
-    if (st === undefined) return R.fail(`${label} is missing: ${targetPath}`);
+    if (st === undefined) return R.succeed(undefined);
     if (st.isSymbolicLink())
       return R.fail(`${label} traverses a symlink: ${targetPath}`);
     const isLeaf = idx === parts.length - 1;
@@ -568,31 +557,45 @@ export const verifyUnlinkedPath = (i: {
   return R.succeed(abs);
 };
 
+export const verifyUnlinkedPath = (i: PathInput): R.Result<string, string> =>
+  R.flatMap(inspectUnlinkedPath(i), (file) =>
+    file === undefined
+      ? R.fail(`${i.label} is missing: ${i.targetPath}`)
+      : R.succeed(file)
+  );
+
+export const requireUnlinkedPath = ({
+  targetPath,
+  kind,
+}: Omit<PathInput, "label">) =>
+  R.getOrThrowWith(
+    verifyUnlinkedPath({ targetPath, kind, label: "Input" }),
+    (message) => new Error(message)
+  );
+
+export const readUtf8Strict = (file: string | number) => {
+  const target =
+    typeof file === "number"
+      ? file
+      : requireUnlinkedPath({ targetPath: file, kind: "file" });
+  return R.getOrThrowWith(
+    decodeStrictUtf8({ bytes: fs.readFileSync(target), label: String(file) }),
+    (message) => new Error(message)
+  );
+};
+
 export const readGateInput = E.fnUntraced(function* (
   input: string | undefined
 ) {
   const stdin = input === undefined || input === "-";
   const label = stdin ? "stdin" : input;
   const unreadable = `Input unreadable: ${label}`;
-  const read = (target: number | string) =>
-    E.result(
-      E.try({
-        try: () => fs.readFileSync(target),
-        catch: () => unreadable,
-      })
-    );
-  if (stdin) {
-    const raw = yield* read(0);
-    return R.flatMap(raw, (bytes) => decodeStrictUtf8({ bytes, label }));
-  }
-  const verified = verifyUnlinkedPath({
-    targetPath: input,
-    kind: "file",
-    label: "Input",
-  });
-  if (R.isFailure(verified)) return verified;
-  const raw = yield* read(verified.success);
-  return R.flatMap(raw, (bytes) => decodeStrictUtf8({ bytes, label }));
+  return yield* E.result(
+    E.try({
+      try: () => readUtf8Strict(stdin ? 0 : input),
+      catch: (cause) => `${unreadable}: ${causeMsg(cause)}`,
+    })
+  );
 });
 
 export const cliTerminalLayer = Layer.merge(

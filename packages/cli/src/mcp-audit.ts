@@ -12,7 +12,7 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import { STRICT } from "./cli-shared.ts";
+import { STRICT, readUtf8Strict, requireUnlinkedPath } from "./cli-shared.ts";
 
 const text = C.WellFormedString.check(S.isPattern(/\S/u));
 const common = { cwd: S.optionalKey(text), target: S.optionalKey(text) };
@@ -108,7 +108,7 @@ const mask = (source: string, rust: boolean) => {
   return out + T.slice(pos)(source);
 };
 const declarations = (root: string, file: string) => {
-  const source = fs.readFileSync(path.join(root, file), "utf8");
+  const source = readUtf8Strict(path.join(root, file));
   const rust = T.endsWith(".rs")(file);
   const code = mask(source, rust);
   const pattern = rust
@@ -374,7 +374,10 @@ export const runAudit = ({
         message: decoded.failure.message,
       };
     const args = decoded.success;
-    const root = args.cwd ?? ".";
+    const root = requireUnlinkedPath({
+      targetPath: args.cwd ?? ".",
+      kind: "directory",
+    });
     const files = A.sort(filesIn(root), T.Order);
     const all = A.flatMap(files, (file) => declarations(root, file));
     if (name === "audit_assumptions") return audit(all, files.length, args);

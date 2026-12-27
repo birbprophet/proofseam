@@ -16,6 +16,7 @@ import type * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { readUtf8Strict } from "../strict-utf8.ts";
 import * as Q from "./nanoda-quorum.ts";
 import { resolveExecutableIdentity } from "./sandbox.ts";
 
@@ -445,14 +446,13 @@ export const createIndependentKernelVerifierLayer =
                       prefix: "ps-quorum-",
                     });
                     const qDir = realpathSync(qRaw);
-                    const rawCmp = cfg.compareExportPath
-                      ? yield* fs
-                          .readFileString(cfg.compareExportPath)
-                          .pipe(
-                            Effect.mapError((e) =>
-                              host.makeError(m, "invalid-input", e.message)
-                            )
-                          )
+                    const comparePath = cfg.compareExportPath;
+                    const rawCmp = comparePath
+                      ? yield* Effect.try({
+                          try: () => readUtf8Strict(comparePath),
+                          catch: (e) =>
+                            host.makeError(m, "invalid-input", String(e)),
+                        })
                       : undefined;
                     const cmp =
                       rawCmp !== undefined

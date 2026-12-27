@@ -101,7 +101,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<ImmutabilityCase>();
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ps-imm-cli-"));
+      const dir = fs.mkdtempSync(
+        path.join(fs.realpathSync(os.tmpdir()), "ps-imm-cli-")
+      );
       try {
         const verdict = yield* checkTape({
           seed: 0xc11_0001,
@@ -414,7 +416,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<ContractCase>();
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ps-cl-cli-"));
+      const dir = fs.mkdtempSync(
+        path.join(fs.realpathSync(os.tmpdir()), "ps-cl-cli-")
+      );
       try {
         const verdict = yield* checkTape({
           seed: 0xc11_0002,
@@ -830,7 +834,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<DriftCase>();
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ps-drift-mem-"));
+      const dir = fs.mkdtempSync(
+        path.join(fs.realpathSync(os.tmpdir()), "ps-drift-mem-")
+      );
       try {
         const writeSpec = (
           name: string,

@@ -79,16 +79,10 @@ const skipKey = (n: Record<string, unknown>) => {
   return t === "MemberExpression" ? "property" : "";
 };
 const confined = (root: string, cand: string) => {
-  try {
-    if (!fs.statSync(cand).isFile()) return null;
-    const real = fs.realpathSync(cand);
-    const rel = norm(path.relative(root, real));
-    return rel === ".." || T.startsWith("../")(rel) || path.isAbsolute(rel)
-      ? null
-      : real;
-  } catch {
-    return null;
-  }
+  if (Sh.insideCwd({ cwd: root, file: cand }) === undefined) return null;
+  const st = fs.lstatSync(cand, { throwIfNoEntry: false });
+  if (st === undefined || st.isDirectory()) return null;
+  return Sh.requireUnlinkedPath({ targetPath: cand, kind: "file" });
 };
 const FLOAT_M = Sh.ws(
   "Math.sin Math.cos Math.tan Math.asin Math.acos Math.atan Math.atan2 Math.sqrt Math.cbrt Math.pow Math.exp Math.expm1 Math.log Math.log10 Math.log2 Math.log1p Math.fround Math.hypot Number.parseFloat Number.NaN Number.EPSILON Number.POSITIVE_INFINITY Number.NEGATIVE_INFINITY Number.MAX_VALUE Number.MIN_VALUE"
@@ -192,7 +186,7 @@ const makeResolver = (root: string) => {
   const pkgs = new Map<string, { dir: string; exp: Map<string, string> }>();
   const jsonOf = (f: string | null) => {
     if (f === null) return null;
-    const r = Sh.decJson(fs.readFileSync(f, "utf8"));
+    const r = Sh.decJson(Sh.readUtf8Strict(f));
     return R.isSuccess(r) && Sh.isRec(r.success) ? r.success : null;
   };
   const fileAt = (base: string) => {
@@ -214,7 +208,10 @@ const makeResolver = (root: string) => {
     if (typeof pat !== "string") continue;
     const glob = T.endsWith("/*")(pat);
     const base = path.resolve(root, glob ? T.slice(0, -2)(pat) : pat);
+    if (base !== root && Sh.insideCwd({ cwd: root, file: base }) === undefined)
+      continue;
     if (!Sh.isDir(base)) continue;
+    Sh.requireUnlinkedPath({ targetPath: base, kind: "directory" });
     const dirs = glob
       ? A.flatMap(fs.readdirSync(base, { withFileTypes: true }), (e) =>
           e.isDirectory() ? [path.join(base, e.name)] : []
@@ -246,10 +243,13 @@ const makeResolver = (root: string) => {
   };
 };
 
-export const evaluateBoundaryGate = (input: typeof BoundaryGateInput.Type) => {
+const evaluateBoundary = (input: typeof BoundaryGateInput.Type) => {
   const rawCwd = path.resolve(input.cwd);
   if (!Sh.isDir(rawCwd)) return R.fail(`Invalid cwd: ${input.cwd}`);
-  const root = fs.realpathSync(rawCwd);
+  const root = Sh.requireUnlinkedPath({
+    targetPath: rawCwd,
+    kind: "directory",
+  });
   const relOf = (p: string) => norm(path.relative(root, p));
   const resolve = makeResolver(root);
   const policy = input.seamDependencies.allow ?? [];
@@ -260,7 +260,7 @@ export const evaluateBoundaryGate = (input: typeof BoundaryGateInput.Type) => {
     const af = confined(root, path.resolve(root, input.assurancePath));
     if (af === null) return R.fail(`Bad assurance: ${input.assurancePath}`);
     const dec = S.decodeResult(S.fromJsonString(C.AssuranceManifest))(
-      fs.readFileSync(af, "utf8"),
+      Sh.readUtf8Strict(af),
       Sh.STRICT
     );
     if (R.isFailure(dec))
@@ -301,7 +301,7 @@ export const evaluateBoundaryGate = (input: typeof BoundaryGateInput.Type) => {
   for (let i = 0; i < q.length; i += 1) {
     const mod = q[i] ?? "";
     const abs = path.resolve(root, mod);
-    const scan = scanSource(abs, fs.readFileSync(abs, "utf8"));
+    const scan = scanSource(abs, Sh.readUtf8Strict(abs));
     const deps: Array<string> = [];
     for (const spec of scan.specifiers) {
       const hit = resolve(abs, spec);
@@ -365,3 +365,9 @@ export const evaluateBoundaryGate = (input: typeof BoundaryGateInput.Type) => {
     })),
   });
 };
+
+export const evaluateBoundaryGate = (input: typeof BoundaryGateInput.Type) =>
+  R.flatMap(
+    R.try({ try: () => evaluateBoundary(input), catch: Sh.causeMsg }),
+    (result) => result
+  );

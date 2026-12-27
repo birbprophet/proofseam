@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
@@ -60,7 +59,7 @@ export const mintEvidence = (i: {
         )}`
       );
     const committed = yield* E.try({
-      try: () => fs.readFileSync(artifactPath),
+      try: () => Sh.readUtf8Strict(artifactPath),
       catch: (e) => refuse(Sh.causeMsg(e)),
     });
     const attributed = attributeMint({
@@ -90,7 +89,7 @@ export const readBinding = (i: {
     if (!present)
       return yield* refuse(`Anti-theater binding not found: ${i.file}`);
     const raw = yield* E.try({
-      try: () => fs.readFileSync(path.join(i.cwd, rel), "utf8"),
+      try: () => Sh.readUtf8Strict(path.join(i.cwd, rel)),
       catch: (e) => refuse(Sh.causeMsg(e)),
     });
     const decoded = C.decodeAntiTheaterBindingJson(raw);

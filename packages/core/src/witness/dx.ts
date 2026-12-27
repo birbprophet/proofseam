@@ -12,6 +12,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { readUtf8Strict, unlinkedPath } from "../strict-utf8.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
 import {
   type JsParseResult,
@@ -730,7 +731,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   const scope = yield* decodeSourceScope(o);
   const root = p.resolve(o.cwd);
   const bf = p.resolve(root, "proofseam-baseline.json");
-  const rootReal = fs.realpathSync.native(root);
+  const rootReal = unlinkedPath(root);
   const rootPre = Str.endsWith(p.sep)(rootReal)
     ? rootReal
     : `${rootReal}${p.sep}`;
@@ -784,7 +785,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   const scanned = A.filter(files, (file) => C.isInSourceScope({ scope, file }));
   const fs0 = A.flatMap(A.sort(Order.String)(scanned), (file) =>
     collectDiagnostics({
-      source: fs.readFileSync(p.resolve(root, file), "utf8"),
+      source: readUtf8Strict(fs.realpathSync.native(p.resolve(root, file))),
       filename: file,
     })
   );
@@ -814,11 +815,11 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     yield* wr(bf, `${yield* encB(m)}\n`);
     return done(`Wrote ${bf} (${String(m.entries.length)}).`, 0);
   }
-  const hasB = fs.existsSync(bf);
+  const hasB = fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined;
   if (operation === "update" || (operation === "check" && hasB)) {
     if (!hasB) return done(`Baseline not found: ${bf}`, 2);
     const r = C.ratchetBaseline({
-      baseline: yield* decB(fs.readFileSync(bf, "utf8")),
+      baseline: yield* decB(readUtf8Strict(bf)),
       findings: fs0,
       scope,
       separator: p.sep,

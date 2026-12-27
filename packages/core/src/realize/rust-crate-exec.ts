@@ -19,6 +19,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as S from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { readUtf8Strict } from "../strict-utf8.ts";
 import {
   byKey,
   type ProcResult,
@@ -205,10 +206,7 @@ const runAeneas = (
       A.map(
         mods,
         (m) =>
-          [
-            m,
-            leadingLeanImports(readFileSync(byMod.get(m) ?? "", "utf8")),
-          ] as const
+          [m, leadingLeanImports(readUtf8Strict(byMod.get(m) ?? ""))] as const
       )
     );
     const topo = topoLeanModuleOrder({ names: mods, deps });
@@ -222,7 +220,7 @@ const runAeneas = (
       encJ(
         A.map(files, (f) => ({
           path: rel(f),
-          digest: C.sha256Digest(readFileSync(f, "utf8")),
+          digest: C.sha256Digest(readUtf8Strict(f)),
         }))
       )
     );

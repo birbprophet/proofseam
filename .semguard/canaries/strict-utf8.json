@@ -1,0 +1,8 @@
+{
+  "files": [
+    {
+      "path": "packages/cli/src/semguard-canary.ts",
+      "content": "import * as fs from \"node:fs\";\n\nexport const canary = fs.readFileSync(\"config.json\", { encoding: \"utf8\" });\n"
+    }
+  ]
+}

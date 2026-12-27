@@ -100,7 +100,10 @@ const enforceAgainst = (input: {
     const { root, loaded, base, relocked } = input;
     const observed = yield* lockResult(observeLock(loaded));
     const fs = yield* FileSystem.FileSystem;
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "contract-lock-" });
+    const temp = yield* fs.makeTempDirectoryScoped({
+      prefix: "contract-lock-",
+    });
+    const dir = yield* fs.realPath(temp);
     const files = {
       observed: join(dir, "observed.json"),
       base: join(dir, "base.json"),

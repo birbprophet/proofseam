@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
@@ -169,7 +168,7 @@ const verifyArgs = E.fnUntraced(function* (
     return yield* cf("config", `Realize request not found: ${rel}`);
   const workspace = repoDir(crate.workspace ?? ".");
   const raw = yield* E.try({
-    try: () => fs.readFileSync(path.join(cwd, rel), "utf8"),
+    try: () => Sh.readUtf8Strict(path.join(cwd, rel)),
     catch: () => cf("io", `Realize request unreadable: ${rel}`),
   });
   const root = requestedCrateRoot(raw);
@@ -426,8 +425,12 @@ const runVerifier = (
     );
   const parsed = A.map(roots, ({ root }) =>
     R.mapBoth(
-      parseLibRoots(
-        fs.readFileSync(path.join(cwd, root, "lakefile.toml"), "utf8")
+      R.flatMap(
+        R.try({
+          try: () => Sh.readUtf8Strict(path.join(cwd, root, "lakefile.toml")),
+          catch: Sh.causeMsg,
+        }),
+        parseLibRoots
       ),
       {
         onFailure: (e) => `${lakefileOf(root)}: ${e}`,
@@ -559,7 +562,11 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
 ): E.fn.Return<CheckReport, Sh.ProofseamCliError, Sh.CliServices> {
   const rawCwd = path.resolve(input.cwd);
   if (!Sh.isDir(rawCwd)) return yield* cf("io", `Not a directory: ${rawCwd}`);
-  const cwd = fs.realpathSync(rawCwd);
+  const cwd = yield* E.try({
+    try: () =>
+      Sh.requireUnlinkedPath({ targetPath: rawCwd, kind: "directory" }),
+    catch: (e) => cf("io", Sh.causeMsg(e)),
+  });
   const loaded = yield* loadConfig(cwd, input.config, rawCwd);
   const cfg = loaded?.config;
   const rootSpecs = yield* Sh.regularFile({ cwd, rel: "specs.json" });

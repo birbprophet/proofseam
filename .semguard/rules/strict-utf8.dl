@@ -1,0 +1,28 @@
+production(File) :-
+  ts:file(File),
+  matchesRegex(File, "^packages/(cli|core)/src/"),
+  notMatchesRegex(File, "[.]test[.]ts$").
+
+utf8(Value) :-
+  ts:expr(Value, _, "string", Encoding, _, _),
+  matchesRegex(Encoding, "(?i)^utf-?8$").
+
+lossy_read(Call, "readFileSync") :-
+  ts:argument(Call, 1, Encoding),
+  utf8(Encoding).
+
+lossy_read(Call, "readFileSync") :-
+  ts:argument(Call, 1, Options),
+  ts:property(Options, "encoding", Encoding),
+  utf8(Encoding).
+
+lossy_read(Call, "toString") :-
+  ts:argument(Call, 0, Encoding),
+  utf8(Encoding).
+
+violation(File, Line, Method) :-
+  production(File),
+  ts:expr(Call, _, "call", Method, File, Line),
+  lossy_read(Call, Method).
+
+violation(File, Line, Method)
