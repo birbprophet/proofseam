@@ -1605,12 +1605,72 @@ it.effect(
       });
       assert.strictEqual(fullDog.length, DOGFOOD_SHARD_COUNT);
       assert.strictEqual(Arr.filter(fullDog, (s) => s.extras).length, 1);
+      const extrasShard = fullDog.find((s) => s.extras);
+      assert.isDefined(extrasShard);
+      assert.isFalse(
+        extrasShard.modules.some(
+          (m) =>
+            m === "proofseam.tsconformance" ||
+            m === "proofseam.kcheck.conformance"
+        )
+      );
+      assert.isAtMost(packFormalShards(SUITES).length, 28);
       assert.deepStrictEqual(
         Arr.sort(
           Arr.flatMap(fullDog, (s) => [...s.modules]),
           Order.String
         ),
         [...leanModules]
+      );
+
+      const dogfoodVerdict = yield* checkTape({
+        seed: 0x222_d06f,
+        runs: 64,
+        gen: (t) => {
+          const picked = Arr.filter(leanModules, () => t.int(0, 1) === 1);
+          const withMints =
+            t.int(0, 1) === 1
+              ? [
+                  ...picked,
+                  "proofseam.tsconformance",
+                  "proofseam.kcheck.conformance",
+                ]
+              : picked;
+          return withMints;
+        },
+        prop: (mods) =>
+          Effect.sync(() => {
+            const shards = packDogfoodShards({
+              modules: mods,
+              maxShards: DOGFOOD_SHARD_COUNT,
+              includeExtras: true,
+            });
+            assert.strictEqual(Arr.filter(shards, (s) => s.extras).length, 1);
+            const hasMint = (s: { readonly modules: ReadonlyArray<string> }) =>
+              s.modules.some(
+                (m) =>
+                  m === "proofseam.tsconformance" ||
+                  m === "proofseam.kcheck.conformance"
+              );
+            const mintPenalty = (s: {
+              readonly modules: ReadonlyArray<string>;
+            }): number => (hasMint(s) ? 30 : 0);
+            const extrasBin = shards.find((s) => s.extras);
+            assert.isDefined(extrasBin);
+            const extrasBase = extrasBin.seconds - 30;
+            for (const s of shards) {
+              if (s === extrasBin) continue;
+              assert.isAtMost(
+                extrasBase + mintPenalty(extrasBin),
+                s.seconds + mintPenalty(s)
+              );
+            }
+          }),
+      });
+      assert.strictEqual(
+        dogfoodVerdict._tag,
+        "Passed",
+        JSON.stringify(dogfoodVerdict)
       );
 
       assert.deepStrictEqual(
