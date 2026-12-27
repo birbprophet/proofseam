@@ -148,6 +148,7 @@ pub(super) struct Constant {
 
 const PROJ_CACHE_SLOTS: usize = 32;
 const PROJ_CACHE_VALS: usize = 1 << 16;
+const SHARED_APP_SIZE: u32 = 8;
 
 #[derive(Clone, Debug)]
 pub(super) struct ProjEntry {
@@ -330,9 +331,14 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
     root: u32,
     vars: &[Val],
 ) -> Res<Val> {
-    let (node, closed) = {
-        let info = host.heap_ref().terms.get(term);
-        (info.node, info.closed())
+    let (node, closed, shared_app) = {
+        let terms = &host.heap_ref().terms;
+        let info = terms.get(term);
+        let shared = matches!(info.node, Node::App(..))
+            && info.size() > SHARED_APP_SIZE
+            && !info.closed()
+            && terms.shared(term, info);
+        (info.node, info.closed(), shared)
     };
     if let Node::BVar(idx) = node {
         let at = vars
@@ -349,14 +355,31 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
     if closed {
         return eval_closed(host, term, root);
     }
-    host.tick_op(TickOp::Tick)?;
     match node {
-        Node::App(f, x) => eval_app_vars(host, f, x, root, vars),
-        Node::Const { name, levels } => host.val_op(ValOp::MakeConst(name, levels, root)),
-        Node::Sort(level) => host.val_op(ValOp::MakeSort(level, root)),
-        Node::Nat(id) => host.heap_and_args().0.make(Cell::Nat(id)),
-        Node::Str(id) => host.heap_and_args().0.make(Cell::Str(id)),
-        Node::Bytes(id) => host.heap_and_args().0.make(Cell::Bytes(id)),
+        Node::App(f, x) if !shared_app => {
+            host.tick_op(TickOp::Tick)?;
+            eval_app_vars(host, f, x, root, vars)
+        }
+        Node::Const { name, levels } => {
+            host.tick_op(TickOp::Tick)?;
+            host.val_op(ValOp::MakeConst(name, levels, root))
+        }
+        Node::Sort(level) => {
+            host.tick_op(TickOp::Tick)?;
+            host.val_op(ValOp::MakeSort(level, root))
+        }
+        Node::Nat(id) => {
+            host.tick_op(TickOp::Tick)?;
+            host.heap_and_args().0.make(Cell::Nat(id))
+        }
+        Node::Str(id) => {
+            host.tick_op(TickOp::Tick)?;
+            host.heap_and_args().0.make(Cell::Str(id))
+        }
+        Node::Bytes(id) => {
+            host.tick_op(TickOp::Tick)?;
+            host.heap_and_args().0.make(Cell::Bytes(id))
+        }
         _ => {
             let saved = host.heap_ref().vars_len();
             let res = (|| {
@@ -507,7 +530,6 @@ fn step_hit<'a, H: ProjHost<'a>>(
     } = *query;
     let idx_usize = index(idx);
     let cached = entry.domains.get(idx_usize).copied().unwrap_or(Val::NONE);
-    host.tick_op(TickOp::Tick)?;
     let domain = if cached == Val::NONE {
         let meta = fields.get(idx_usize).copied().ok_or(fail)?;
         let params_len = entry
@@ -523,6 +545,7 @@ fn step_hit<'a, H: ProjHost<'a>>(
         }
         computed
     } else {
+        host.tick_op(TickOp::Tick)?;
         cached
     };
     if strict {
@@ -676,7 +699,6 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
         && (!strict || idx <= proj.first_dependent)
     {
         let fast = if fmeta.has(ProjField::CLOSED) {
-            host.tick_op(TickOp::Tick)?;
             Some(eval_closed(host, fmeta.domain, root)?)
         } else if fmeta.has(ProjField::PARAM)
             && let Node::BVar(bvar) = host.heap_ref().terms.node(fmeta.domain)
