@@ -6068,7 +6068,279 @@ checkTape({
 });`,
     [UNRESOLVED],
   ],
+  [
+    "loop-roaming-push-then-break-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+      ext(h1());
+      jobs.push(op);
+      break;
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-then-return-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+      ext(h1());
+      jobs.push(op);
+      return;
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-then-throw-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+      ext(h1());
+      jobs.push(op);
+      throw 1;
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-then-pop-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+        jobs.pop();
+      } else if (jobs.length > 0) {
+        expect(jobs[0]).toBe(op);
+      }
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-then-shift-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+        jobs.shift();
+      } else if (jobs.length > 0) {
+        expect(jobs[0]).toBe(op);
+      }
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-then-splice-delete-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+        jobs.splice(0, 1);
+      } else if (jobs.length > 0) {
+        expect(jobs[0]).toBe(op);
+      }
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-then-continue-valid",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      if (jobs.length > 0) expect(jobs[0]).toBe(op);
+      if (op === 0) {
+        ext(h1());
+        jobs.push(op);
+        continue;
+      }
+    }
+  },
+});`,
+    [],
+  ],
+  [
+    "loop-roaming-push-then-continue-outer-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    outer: for (const _a of cmds) {
+      const jobs: Array<number> = [];
+      for (const op of cmds) {
+        if (jobs.length > 0) expect(jobs[0]).toBe(op);
+        ext(h1());
+        jobs.push(op);
+        continue outer;
+      }
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-then-do-while-false-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    do {
+      if (jobs.length > 0) expect(jobs[0]).toBe(cmds[0]);
+      ext(h1());
+      jobs.push(cmds[0] ?? 0);
+    } while (false);
+  },
+});`,
+    [UNRESOLVED],
+  ],
+  [
+    "loop-roaming-push-continue-try-finally-pop-unresolved",
+    `import { checkTape } from "@milkenjoyer/formal/mbt";
+declare const ext: (x: any) => void;
+const h1 = () => h2();
+const h2 = () => h3();
+const h3 = () => h4();
+const h4 = () => h5();
+const h5 = () => h6();
+const h6 = () => h7();
+const h7 = () => ({});
+checkTape({
+  gen: (t: any) => [t.int(0, 2)],
+  prop: (cmds: ReadonlyArray<number>) => {
+    const jobs: Array<number> = [];
+    for (const op of cmds) {
+      try {
+        if (jobs.length > 0) expect(jobs[0]).toBe(op);
+        ext(h1());
+        jobs.push(op);
+        continue;
+      } finally {
+        jobs.pop();
+      }
+    }
+  },
+});`,
+    [UNRESOLVED],
+  ],
 ];
+
+const toCode = (kind: W.ObligationFindingKind): string => {
+  if (kind === "circular-alias") return CIRCULAR;
+  if (kind === "unresolved") return UNRESOLVED;
+  return VACUOUS;
+};
 
 it.effect(
   "resolves sound MBT helper patterns while still catching vacuous and unresolved obligations",
@@ -6087,6 +6359,43 @@ it.effect(
               (f) => f.code
             );
             assert.deepStrictEqual(actual, expected, name);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  30_000
+);
+
+const BACK_EDGE_CASES = HELPER_CASES.slice(-10);
+
+it.effect(
+  "enforces loop back-edge and balanced mutation soundness identically under shared and eager state copies",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          index: Arr.makeBy(BACK_EDGE_CASES.length, (i) => i),
+          eager: [0, 1],
+        },
+        prop: ({ eager, index }) =>
+          Effect.sync(() => {
+            const [name, source, expected] = Arr.getUnsafe(
+              BACK_EDGE_CASES,
+              Number(index)
+            );
+            const actual = Arr.map(
+              W.detectTautologicalObligations({
+                filename: `${name}.mbt.test.ts`,
+                source,
+                copiesEagerly: Number(eager) === 1,
+              }),
+              (f) => toCode(f.kind)
+            );
+            assert.deepStrictEqual<ReadonlyArray<string>>(
+              actual,
+              expected,
+              `${name} (eager=${String(eager)})`
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

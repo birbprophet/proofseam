@@ -269,26 +269,12 @@ export interface State {
 
 export const NO_FIELDS: ReadonlyMap<string, Val> = new Map();
 export const NO_TRAPS: ReadonlySet<Val> = new Set();
-export const clearFormerLength = (cell: Cell): void => {
-  cell.grown = true;
-  if (!cell.former.has("length")) return;
-  cell.wasComplete = false;
-  if (cell.former.size === 1) {
-    cell.former = NO_FIELDS;
-    return;
-  }
-  const next = new Map(cell.former);
-  next.delete("length");
-  cell.former = next;
-};
 export const recall = (cell: Cell): void => {
   if (cell.fields.size === 0 && !cell.complete) return;
   cell.wasComplete =
-    cell.grown !== true &&
-    (cell.complete || (cell.wasComplete && cell.fields.size > 0));
+    cell.complete || (cell.wasComplete && cell.fields.size > 0);
   if (cell.fields.size === 0) return;
   cell.former = new Map([...cell.former, ...cell.fields]);
-  if (cell.grown === true) clearFormerLength(cell);
 };
 export const holds = (c: Cell): boolean =>
   c.complete || c.fields.size > 0 || c.memos.size > 0;
