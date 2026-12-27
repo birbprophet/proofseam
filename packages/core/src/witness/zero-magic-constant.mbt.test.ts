@@ -2627,7 +2627,15 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         });
         const mismatchVerdict = yield* exhaustive({
           axes: {
-            kind: ["source", "clone", "path", "mode", "jsx-fallback"] as const,
+            kind: [
+              "source",
+              "clone",
+              "path",
+              "mode",
+              "jsx-fallback",
+              "getter-race",
+              "program-swap",
+            ] as const,
           },
           prop: ({ kind }) =>
             Effect.sync(() => {
@@ -2688,6 +2696,56 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                   }),
                   cleanParsed
                 );
+                return;
+              }
+              if (kind === "getter-race") {
+                let reads = 0;
+                const racing = {
+                  filename,
+                  get source() {
+                    reads += 1;
+                    return reads === 1 ? cleanSource : brokenSource;
+                  },
+                };
+                const parsedRace = parseJsSync(racing);
+                assert.strictEqual(reads, 1);
+                assert.strictEqual(parsedRace.errors.length, 0);
+                const diags = W.collectDiagnostics({
+                  filename,
+                  source: brokenSource,
+                  parsed: parsedRace,
+                  mathPaths,
+                });
+                assert.deepStrictEqual(
+                  diags,
+                  W.collectDiagnostics({
+                    filename,
+                    source: brokenSource,
+                    mathPaths,
+                  })
+                );
+                assert.isTrue(
+                  Arr.some(
+                    diags,
+                    (d) => d.code === "PROOFSEAM_ANALYZER_REFUSAL"
+                  )
+                );
+                return;
+              }
+              if (kind === "program-swap") {
+                const brokenParsed = parseJsSync({
+                  filename,
+                  source: brokenSource,
+                });
+                const originalProgram = cleanParsed.program;
+                assert.isTrue(Object.isFrozen(cleanParsed));
+                assert.isTrue(Object.isFrozen(cleanParsed.errors));
+                assert.throws(() => {
+                  Object.assign(cleanParsed, {
+                    program: brokenParsed.program,
+                  });
+                });
+                assert.strictEqual(cleanParsed.program, originalProgram);
                 return;
               }
               assert.strictEqual(jsxFallback.errors.length, 0);

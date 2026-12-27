@@ -153,6 +153,8 @@ interface ParseOrigin {
   readonly source: string;
   readonly modeKey: number;
   readonly jsxFallback: boolean;
+  readonly program: JsProgram;
+  readonly errors: ReadonlyArray<JsParseError>;
 }
 
 const PARSE_ORIGINS = new WeakMap<JsParseResult, ParseOrigin>();
@@ -203,13 +205,14 @@ const makeParseResult = (
   source: string
 ): JsParseResult => {
   let cachedModule: JsModuleRecord | undefined;
-  return {
-    errors,
+  const frozenErrors = Object.freeze(errors);
+  return Object.freeze({
+    errors: frozenErrors,
     program,
     get module(): JsModuleRecord {
       return (cachedModule ??= buildModule(program.body, source));
     },
-  };
+  });
 };
 
 const parseJsInternal = (
@@ -217,29 +220,33 @@ const parseJsInternal = (
     readonly filename: string;
     readonly source: string;
   },
-  originFilename = input.filename,
+  originFilename?: string,
   jsxFallback = false
 ): JsParseResult => {
+  const { filename, source } = input;
+  const logicalFilename = originFilename ?? filename;
   let result: JsParseResult;
   try {
-    const parsed = parse(input.source, optionsFor(input.filename));
+    const parsed = parse(source, optionsFor(filename));
     result = makeParseResult(
       A.map(parsed.errors, toParseError),
       parsed.program,
-      input.source
+      source
     );
   } catch (e) {
-    result = {
-      errors: [toParseError(e)],
+    result = Object.freeze({
+      errors: Object.freeze([toParseError(e)]),
       module: EMPTY_MODULE,
       program: EMPTY_PROGRAM,
-    };
+    });
   }
   PARSE_ORIGINS.set(result, {
-    filename: originFilename,
-    source: input.source,
-    modeKey: modeKeyFor(originFilename),
+    filename: logicalFilename,
+    source,
+    modeKey: modeKeyFor(logicalFilename),
     jsxFallback,
+    program: result.program,
+    errors: result.errors,
   });
   return result;
 };
@@ -255,7 +262,9 @@ const matchesOrigin = (input: {
     origin === undefined ||
     origin.filename !== input.filename ||
     origin.source !== input.source ||
-    origin.modeKey !== modeKeyFor(input.filename)
+    origin.modeKey !== modeKeyFor(input.filename) ||
+    input.parsed.program !== origin.program ||
+    input.parsed.errors !== origin.errors
   )
     return undefined;
   if (
@@ -271,17 +280,18 @@ export const parseJsSync = (input: {
   readonly source: string;
   readonly parsed?: JsParseResult | undefined;
 }): JsParseResult => {
+  const { filename, source, parsed } = input;
   if (
-    input.parsed !== undefined &&
+    parsed !== undefined &&
     matchesOrigin({
-      filename: input.filename,
-      source: input.source,
-      parsed: input.parsed,
+      filename,
+      source,
+      parsed,
       allowJsxFallback: false,
     }) !== undefined
   )
-    return input.parsed;
-  return parseJsInternal(input);
+    return parsed;
+  return parseJsInternal({ filename, source });
 };
 
 const JSX_FALLBACK_CACHE = new WeakMap<
@@ -343,8 +353,14 @@ export const resolveJsxFallback = (input: {
 export const parseSourceSync = (input: {
   readonly filename: string;
   readonly source: string;
-}): JsParseResult =>
-  resolveJsxFallback({ ...input, parsed: parseJsInternal(input) });
+}): JsParseResult => {
+  const { filename, source } = input;
+  return resolveJsxFallback({
+    filename,
+    source,
+    parsed: parseJsInternal({ filename, source }),
+  });
+};
 
 const builtinRows = new Map([
   ["eval", "typescript.code"],
