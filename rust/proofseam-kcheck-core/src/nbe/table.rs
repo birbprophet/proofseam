@@ -577,6 +577,7 @@ const _: () = assert!(core::mem::size_of::<TaggedPairSlot>() == 16);
 
 const MOST_KEPT: usize = 1 << 22;
 const FAR_START: usize = 1 << 10;
+const FAR_WINDOW: usize = 1 << 12;
 const FAR_MOST_KEPT: usize = 1 << 18;
 const SLOTS_MOST_KEPT: usize = 1 << 16;
 const ENTRIES_MOST_KEPT: usize = 1 << 15;
@@ -791,8 +792,22 @@ impl FarMap {
     #[cold]
     fn grow(&mut self) {
         let size = self.slots.len().wrapping_mul(2).max(FAR_START);
-        let old = core::mem::replace(&mut self.slots, vec![0; size]);
         let mask = size.wrapping_sub(1);
+        if self.slots.capacity() >= size {
+            let mut old = Vec::with_capacity(self.len);
+            for &raw in &self.slots {
+                if raw != 0 {
+                    old.push(raw);
+                }
+            }
+            self.slots.fill(0);
+            self.slots.resize(size, 0);
+            for raw in old {
+                self.place(raw, mask);
+            }
+            return;
+        }
+        let old = core::mem::replace(&mut self.slots, vec![0; size]);
         for raw in old {
             if raw != 0 {
                 self.place(raw, mask);
@@ -820,6 +835,10 @@ impl FarMap {
         }
         if self.len == 0 {
             return;
+        }
+        let prev_len = self.len;
+        if self.slots.len() > FAR_WINDOW && prev_len < FAR_WINDOW.wrapping_shr(1) {
+            self.slots.truncate(FAR_WINDOW);
         }
         self.slots.fill(0);
         self.len = 0;
@@ -1532,6 +1551,45 @@ mod tests {
             assert_eq!(far.get(round), Some(round.wrapping_add(100)));
             far.clear();
             assert_eq!(far.get(round), None);
+        }
+    }
+
+    #[test]
+    fn far_map_window_shrink_and_reexpand_matches_model() {
+        use super::{FAR_WINDOW, FarMap};
+
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut far = FarMap::new();
+        let mut model: BTreeMap<u32, u32> = BTreeMap::new();
+        for round in 0..6_u32 {
+            let count = match round {
+                0 | 3 => 12_000_u32,
+                1 | 4 => 300_u32,
+                _ => 5_000_u32,
+            };
+            let base = round.wrapping_mul(20_000);
+            for step in 0..count {
+                let key = base.wrapping_add(xorshift(&mut state) & 0x7fff);
+                let val = step.wrapping_mul(7).wrapping_add(round);
+                far.set(key, val);
+                model.insert(key, val);
+                if step.trailing_zeros() >= 5 {
+                    assert_eq!(far.get(key), Some(val));
+                }
+            }
+            for (&k, &v) in &model {
+                assert_eq!(far.get(k), Some(v));
+            }
+            let cap_before = far.slots.capacity();
+            far.clear();
+            if count < u32::try_from(FAR_WINDOW.wrapping_shr(1)).unwrap_or(0) {
+                assert!(far.slots.len() <= FAR_WINDOW);
+                assert_eq!(far.slots.capacity(), cap_before);
+            }
+            for &k in model.keys().step_by(17) {
+                assert_eq!(far.get(k), None);
+            }
+            model.clear();
         }
     }
 }
