@@ -38,12 +38,15 @@ const FAR_MAX_RANGE: u32 = 4096;
 const FAR_HEADER: usize = 3;
 const CHUNK: usize = WIDE - 2;
 const FAR_SLOTS: usize = 512;
+const FAR_VAL_SLOTS: usize = 1024;
+const EMPTY_VAL_SLOT: u16 = u16::MAX;
 const FAR_PROBE: usize = 8;
 const FAR_SCRATCH_WORDS: usize = 1 << 18;
 
 #[derive(Clone, Debug)]
 struct FarKey {
     hash: u32,
+    target: Val,
     words: Box<[u32]>,
 }
 
@@ -57,16 +60,20 @@ struct FarEntry {
 #[derive(Clone, Debug)]
 struct FarTable {
     slots: Vec<Option<FarEntry>>,
+    val_slots: Vec<u16>,
     words: usize,
     staged: Vec<u32>,
+    staged_target: Val,
 }
 
 impl FarTable {
     const fn new() -> Self {
         Self {
             slots: Vec::new(),
+            val_slots: Vec::new(),
             words: 0,
             staged: Vec::new(),
+            staged_target: Val::NONE,
         }
     }
 
@@ -75,12 +82,68 @@ impl FarTable {
         (0..FAR_PROBE).map(move |i| home.wrapping_add(i) & FAR_SLOTS.wrapping_sub(1))
     }
 
-    fn find(&self, hash: u32, words: &(impl Iterator<Item = u32> + Clone)) -> Option<LevelId> {
+    #[inline]
+    fn val_index(target: Val) -> usize {
+        index(hash1(u64::from(target.0))) & FAR_VAL_SLOTS.wrapping_sub(1)
+    }
+
+    #[inline]
+    fn find_by_val(&self, target: Val, term: TermId, root: u32, max_level: u32) -> Option<LevelId> {
+        if target == Val::NONE {
+            return None;
+        }
+        let raw = *self.val_slots.get(Self::val_index(target))?;
+        if raw == EMPTY_VAL_SLOT {
+            return None;
+        }
+        let entry = self.slots.get(usize::from(raw))?.as_ref()?;
+        (entry.key.target == target
+            && entry.key.words.first() == Some(&term.0)
+            && entry.key.words.get(1) == Some(&root)
+            && entry.key.words.get(2) == Some(&max_level))
+        .then_some(entry.level)
+    }
+
+    fn find_slice(&self, hash: u32, words: &[u32]) -> Option<LevelId> {
+        if self.slots.is_empty() {
+            return None;
+        }
         Self::window(hash).find_map(|at| {
             let entry = self.slots.get(at)?.as_ref()?;
-            (entry.key.hash == hash && entry.key.words.iter().copied().eq(words.clone()))
-                .then_some(entry.level)
+            (entry.key.hash == hash && entry.key.words.as_ref() == words).then_some(entry.level)
         })
+    }
+
+    fn note_val(&mut self, target: Val, at: usize, pending: bool) {
+        if target == Val::NONE {
+            return;
+        }
+        let Ok(raw) = u16::try_from(at) else {
+            return;
+        };
+        if raw == EMPTY_VAL_SLOT {
+            return;
+        }
+        if self.val_slots.is_empty() {
+            self.val_slots.resize(FAR_VAL_SLOTS, EMPTY_VAL_SLOT);
+        }
+        let vslot = Self::val_index(target);
+        let Some(dst) = self.val_slots.get(vslot).copied() else {
+            return;
+        };
+        if pending && dst != EMPTY_VAL_SLOT {
+            let keeps_committed = self
+                .slots
+                .get(usize::from(dst))
+                .and_then(Option::as_ref)
+                .is_some_and(|entry| !entry.pending);
+            if keeps_committed {
+                return;
+            }
+        }
+        if let Some(slot) = self.val_slots.get_mut(vslot) {
+            *slot = raw;
+        }
     }
 
     fn store_chunk(&mut self, chunk: &Key, level: LevelId, pending: bool) {
@@ -88,6 +151,9 @@ impl FarTable {
         let (len, start) = (index(*len), index(*start));
         if start == 0 {
             self.staged.clear();
+            self.staged_target = chunk.cell;
+        } else if chunk.cell != self.staged_target {
+            return;
         }
         if start != self.staged.len()
             || start >= len
@@ -101,13 +167,15 @@ impl FarTable {
         };
         self.staged.extend_from_slice(words);
         if self.staged.len() == len {
-            self.publish(chunk.hash, level, pending);
+            let target = self.staged_target;
+            self.publish(chunk.hash, target, level, pending);
             self.staged.clear();
+            self.staged_target = Val::NONE;
         }
     }
 
-    fn publish(&mut self, hash: u32, level: LevelId, pending: bool) {
-        if self.find(hash, &self.staged.iter().copied()).is_some() {
+    fn publish(&mut self, hash: u32, target: Val, level: LevelId, pending: bool) {
+        if self.find_slice(hash, &self.staged).is_some() {
             return;
         }
         if self.slots.is_empty() {
@@ -124,10 +192,13 @@ impl FarTable {
             }
             false
         });
-        let at = empty.or(victim);
-        if let Some(slot) = at.and_then(|at| self.slots.get_mut(at)) {
+        let Some(at) = empty.or(victim) else {
+            return;
+        };
+        if let Some(slot) = self.slots.get_mut(at) {
             let key = FarKey {
                 hash,
+                target,
                 words: self.staged.as_slice().into(),
             };
             self.words = self.words.saturating_add(key.words.len());
@@ -138,6 +209,7 @@ impl FarTable {
             }) {
                 self.words = self.words.saturating_sub(old.key.words.len());
             }
+            self.note_val(target, at, pending);
         }
     }
 
@@ -153,8 +225,10 @@ impl FarTable {
 
     fn clear(&mut self) {
         self.staged.clear();
+        self.staged_target = Val::NONE;
         if self.words != 0 {
             self.slots.fill(None);
+            self.val_slots.fill(EMPTY_VAL_SLOT);
             self.words = 0;
         }
     }
@@ -205,6 +279,7 @@ impl InferPiCache {
         self.entries
             .len()
             .saturating_add(self.far.slots.len())
+            .saturating_add(self.far.val_slots.len())
             .saturating_add(self.far.staged.capacity())
             .saturating_add(self.far.words)
     }
@@ -361,6 +436,7 @@ enum Probe {
 pub(super) struct Missed {
     keys: Vec<(usize, PiKey)>,
     words: usize,
+    buf: Vec<u32>,
 }
 
 impl Missed {
@@ -368,6 +444,7 @@ impl Missed {
         Self {
             keys: Vec::new(),
             words: 0,
+            buf: Vec::new(),
         }
     }
 }
@@ -411,8 +488,35 @@ fn inline(info: &Term) -> bool {
     !info.uses_far() && index(info.mask.count_ones()) <= WIDE.saturating_sub(2)
 }
 
+fn fill_far(
+    (heap, scope): (&Heap<'_>, &Scope),
+    info: &Term,
+    (term, root, max_level, range): (TermId, u32, u32, u32),
+    mut state: u64,
+    buf: &mut Vec<u32>,
+) -> u32 {
+    buf.clear();
+    buf.push(term.0);
+    buf.push(root);
+    buf.push(max_level);
+    let mut mask = info.mask & !FAR_BIT;
+    while mask != 0 {
+        let value = heap.peek(scope, mask.trailing_zeros()).0;
+        buf.push(value);
+        state = mix(state, value);
+        mask &= mask.wrapping_sub(1);
+    }
+    for idx in NEAR_VARS..range {
+        let value = heap.peek(scope, idx).0;
+        buf.push(value);
+        state = mix(state, value);
+    }
+    hash1(state)
+}
+
 fn probe(
     (heap, recall, pi_cache): (&Heap<'_>, &Recall, &InferPiCache),
+    target: Val,
     term: TermId,
     info: &Term,
     scope: &Scope,
@@ -434,10 +538,21 @@ fn probe(
         if range > FAR_MAX_RANGE || missed.words.saturating_add(len) > FAR_SCRATCH_WORDS {
             return Probe::Skip;
         }
-        let values = captures(info, range).map(|idx| heap.peek(scope, idx).0);
-        let hash = hash1(values.clone().fold(state, mix));
-        let words = [term.0, root, max_level].into_iter().chain(values);
-        if let Some(level) = pi_cache.far.find(hash, &words) {
+        if let Some(level) = pi_cache.far.find_by_val(target, term, root, max_level) {
+            return Probe::Hit(level);
+        }
+        missed.buf.clear();
+        if missed.buf.capacity() < len {
+            missed.buf.reserve(len);
+        }
+        let hash = fill_far(
+            (heap, scope),
+            info,
+            (term, root, max_level, range),
+            state,
+            &mut missed.buf,
+        );
+        if let Some(level) = pi_cache.far.find_slice(hash, &missed.buf) {
             return Probe::Hit(level);
         }
         let touches = pi_cache.inline_touches.count();
@@ -445,12 +560,11 @@ fn probe(
             return Probe::Skip;
         }
         missed.words = missed.words.saturating_add(len);
-        let mut owned = Vec::with_capacity(len);
-        owned.extend(words);
         return Probe::Miss(PiKey::Far(
             FarKey {
                 hash,
-                words: owned.into_boxed_slice(),
+                target,
+                words: missed.buf.as_slice().into(),
             },
             touches,
         ));
@@ -482,6 +596,7 @@ fn cache_far<'a>(host: &mut impl Host<'a>, key: &FarKey, level: LevelId) {
     };
     let mut chunk = Key {
         hash: key.hash,
+        cell: key.target,
         ..Key::EMPTY
     };
     for (at, words) in key.words.chunks(CHUNK).enumerate() {
@@ -612,14 +727,16 @@ fn walk_inner<'a>(
             let (heap, recall, pi_cache) = host.parts();
             let info = *heap.terms.get(body);
             if heap.terms.shared(body, &info) {
-                let first = if inline(&info) {
+                let first_term = if inline(&info) {
                     heap.terms.first_copy(body, &info)
                 } else {
                     body
                 };
+                let probe_target = if first { target } else { Val::NONE };
                 match probe(
                     (heap, recall, pi_cache),
-                    first,
+                    probe_target,
+                    first_term,
                     &info,
                     frame.scope(),
                     max_level,
