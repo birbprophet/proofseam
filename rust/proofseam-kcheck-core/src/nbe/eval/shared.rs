@@ -2,12 +2,13 @@ use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::{Found, Key, Recall, SoftFar, WIDE};
-use super::super::table::{hash1, pair};
+use super::super::table::{hash1, index, pair};
 use super::super::tally::{Event, hit};
 use super::super::term::{Term, TermId};
 use super::super::value::{Cell, Heap, Scope, Val};
 use crate::level::NameId;
 
+const ACTIVE_FRAME: u32 = 1 << 31;
 const LARGE: u32 = 8;
 const FAR_BIT: u32 = 1 << 31;
 const NEAR_VARS: u32 = 31;
@@ -106,9 +107,81 @@ pub(super) fn store_far(
     sf.store(span, hash, value, pending)
 }
 
+enum FarProbe {
+    Hit(Val),
+    Miss(FarFrame),
+    Skip,
+}
+
+struct FarFrame {
+    parent: Option<u32>,
+    prefix: Vec<u32>,
+    spill: bool,
+}
+
+impl FarFrame {
+    fn probe(sf: &mut SoftFar, base: usize, hash: u32) -> FarProbe {
+        let Some((scratch, key)) = sf.buf.split_at_checked(base) else {
+            return FarProbe::Skip;
+        };
+        let parent = scratch
+            .first()
+            .copied()
+            .filter(|word| word & ACTIVE_FRAME != 0 && index(word & !ACTIVE_FRAME) <= sf.buf_cap());
+        let live_words = parent.map_or(base, |word| index(word & !ACTIVE_FRAME));
+        let next = live_words.saturating_add(key.len());
+        let spill = next > sf.buf_cap();
+        let mut known = sf.find(key, hash);
+        if spill
+            && parent.is_some()
+            && known == Val::NONE
+            && let [_, value, saved @ ..] = scratch
+            && saved == key
+        {
+            known = Val(*value);
+        }
+        sf.buf.truncate(base);
+        if known != Val::NONE {
+            return FarProbe::Hit(known);
+        }
+        let Ok(depth) = u32::try_from(if spill { live_words } else { next }) else {
+            return FarProbe::Skip;
+        };
+        let prefix = if parent.is_none() && base != 0 {
+            core::mem::take(&mut sf.buf)
+        } else {
+            Vec::new()
+        };
+        sf.buf.clear();
+        sf.buf.push(ACTIVE_FRAME | depth);
+        FarProbe::Miss(Self {
+            parent,
+            prefix,
+            spill,
+        })
+    }
+
+    fn restore(self, sf: &mut SoftFar) {
+        sf.buf.clear();
+        if let Some(parent) = self.parent {
+            sf.buf.push(parent);
+        } else if !self.prefix.is_empty() {
+            sf.buf = self.prefix;
+        }
+    }
+}
+
+const fn far_table(recall: &mut Recall, deep: bool) -> &mut SoftFar {
+    if deep {
+        &mut recall.soft_deep
+    } else {
+        &mut recall.soft_far
+    }
+}
+
 fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: Op) -> Res<Val> {
     hit(Event::EvalShared);
-    let (deep, base, first, info, range) = {
+    let (deep, frame, first, info, range) = {
         let (heap, recall, _, _) = host.parts();
         let info = *heap.terms.get(term);
         let range = heap.terms.range(term, &info);
@@ -120,39 +193,39 @@ fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: O
             return run(host, scope, op);
         };
         let deep = range > FAR_MAX_RANGE || needed > FAR_MAX_KEY;
-        let (sf, max_key) = if deep {
-            (&mut recall.soft_deep, DEEP_MAX_KEY)
-        } else {
-            (&mut recall.soft_far, FAR_MAX_KEY)
-        };
-        if needed > max_key || sf.buf.len().saturating_add(needed) > sf.buf_cap() {
+        let sf = far_table(recall, deep);
+        let base = sf.buf.len();
+        if needed > DEEP_MAX_KEY || base.saturating_add(needed) > sf.buf_cap() {
             return run(host, scope, op);
         }
         let first = heap.terms.first_copy(term, &info);
-        let base = sf.buf.len();
-        sf.buf.reserve(needed);
+        sf.buf.reserve_exact(needed);
         let hash = fill_far_key(heap, first, &info, range, scope, &mut sf.buf);
-        let known = sf
-            .buf
-            .get(base..)
-            .map_or(Val::NONE, |key| sf.find(key, hash));
-        sf.buf.truncate(base);
-        if known != Val::NONE {
-            hit(Event::EvalSharedHit);
-            return Ok(known);
-        }
-        (deep, base, first, info, range)
+        let frame = match FarFrame::probe(sf, base, hash) {
+            FarProbe::Hit(value) => {
+                hit(Event::EvalSharedHit);
+                return Ok(value);
+            }
+            FarProbe::Skip => return run(host, scope, op),
+            FarProbe::Miss(frame) => frame,
+        };
+        (deep, frame, first, info, range)
     };
-    let value = run(host, scope, op)?;
+    let result = run(host, scope, op);
     let (heap, recall, on, pending) = host.parts();
+    let sf = far_table(recall, deep);
+    let spill = frame.spill;
+    frame.restore(sf);
+    let value = result?;
     if !on {
         return Ok(value);
     }
-    let sf = if deep {
-        &mut recall.soft_deep
-    } else {
-        &mut recall.soft_far
-    };
+    if spill {
+        sf.buf.push(value.0);
+        fill_far_key(heap, first, &info, range, scope, &mut sf.buf);
+        return Ok(value);
+    }
+    let base = sf.buf.len();
     let hash = fill_far_key(heap, first, &info, range, scope, &mut sf.buf);
     let evicted = store_far(sf, (base, sf.buf.len()), hash, value, pending);
     sf.buf.truncate(base);
