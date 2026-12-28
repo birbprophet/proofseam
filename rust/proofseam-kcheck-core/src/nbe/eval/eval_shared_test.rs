@@ -3373,6 +3373,166 @@ fn nested_shared_far_keys_proj_1024_200_match_uncached_at_exact_limits() -> Made
     check_wrapped_cliffs(1024, 200, true)
 }
 
+fn alternating_dag(channels: u32, layers: u32) -> Made<(Tables, Library, TermId, TermId)> {
+    let (mut tables, library, comb, _, prop) = setup_base(LIMITS)?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
+    let body = push_node(&mut tables, ExportNode::BVar(0))?;
+    let mut terms = (0..channels)
+        .map(|i| push_node(&mut tables, ExportNode::BVar(511_u32.saturating_sub(i))))
+        .collect::<Made<Vec<_>>>()?;
+    for _ in 0..layers {
+        let mut next = Vec::new();
+        for (&left, &right) in terms.iter().zip(terms.iter().cycle().skip(1)) {
+            let app = push_node(&mut tables, ExportNode::App(f, left))?;
+            let value = push_node(&mut tables, ExportNode::App(app, right))?;
+            next.push(push_node(&mut tables, ExportNode::Let(prop, value, body))?);
+        }
+        terms = next;
+    }
+    let mut root = *terms.first().ok_or("channels")?;
+    for _ in 0..136 {
+        let _ = push_node(&mut tables, ExportNode::App(f, root))?;
+        root = push_node(&mut tables, ExportNode::Let(prop, root, body))?;
+    }
+    let _ = push_node(&mut tables, ExportNode::App(f, root))?;
+    let term = term_of(&tables, root)?;
+    let ty = term_of(&tables, prop)?;
+    Ok((tables, library, term, ty))
+}
+
+#[test]
+fn alternating_spills_match_uncached_values_and_survive_pending_rollback() -> Made<()> {
+    for (channels, max_steps, max_nodes) in [(2, 270, 582), (4, 389, 644)] {
+        let (tables, library, term, ty) = alternating_dag(channels, 10)?;
+        let mut none = make_core(&tables, &library, LIMITS, Switches::NONE);
+        let scope = wrapped_scope(&mut none, ty, 512)?;
+        let expected = none.eval(term, &scope).map_err(|e| format!("{e:?}"))?;
+        let mut all = make_core(&tables, &library, LIMITS, Switches::ALL);
+        let scope = wrapped_scope(&mut all, ty, 512)?;
+        for pending in [true, false] {
+            if pending {
+                all.caches.begin_pending();
+                assert_eq!(all.attempt(165, |c| c.eval(term, &scope)), Ok(None));
+                assert_eq!(all.caches.recall.soft_far.buf.len(), 0);
+                assert_eq!(
+                    (all.depth, all.outer_eval_frames, all.heap.vars_len()),
+                    (0, 0, 512)
+                );
+            }
+            let before = all.steps;
+            let got = all.eval(term, &scope).map_err(|e| format!("{e:?}"))?;
+            let steps = all.steps.saturating_sub(before);
+            assert!(steps > 136 && steps < 300 && steps < none.steps);
+            assert!(val_tree_eq(&all, got, &none, expected));
+            let sf = &all.caches.recall.soft_far;
+            assert_eq!(sf.buf.len(), 0);
+            assert!(sf.buf.capacity() <= 488);
+            if pending {
+                assert!(sf.held_pending() > 0);
+                all.caches.end_pending();
+                assert_eq!(all.caches.recall.soft_far.held(), 0);
+            }
+        }
+        let (tables, library, term, ty) = alternating_dag(channels, 23)?;
+        let mut core = make_core(
+            &tables,
+            &library,
+            Limits {
+                max_steps,
+                max_nodes,
+                max_depth: 46,
+            },
+            Switches::ALL,
+        );
+        let scope = wrapped_scope(&mut core, ty, 512)?;
+        core.eval(term, &scope).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
+        assert!(core.caches.recall.soft_far.buf.capacity() <= 488);
+    }
+    Ok(())
+}
+
+#[test]
+fn spill_fifo_matches_exact_captures_across_eviction_errors_and_reset() -> Made<()> {
+    use super::shared::ACTIVE_FRAME;
+    let (mut tables, library, _, name, prop) = setup_base(LIMITS)?;
+    let body = push_node(&mut tables, ExportNode::BVar(0))?;
+    let far = push_node(&mut tables, ExportNode::BVar(511))?;
+    let mut terms = Vec::new();
+    for i in 0..65 {
+        let mut term = push_node(&mut tables, ExportNode::Proj(name, i, far))?;
+        for _ in 0..4 {
+            term = push_node(&mut tables, ExportNode::Let(prop, term, body))?;
+        }
+        let _ = push_node(&mut tables, ExportNode::App(term, term))?;
+        terms.push(term_of(&tables, term)?);
+    }
+    let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
+    let ty = term_of(&tables, prop)?;
+    let scope = wrapped_scope(&mut core, ty, 512)?;
+    let live = 65_400;
+    let header = ACTIVE_FRAME | live;
+    core.caches.recall.soft_far.buf.push(header);
+    let check = |core: &mut Core<'_>, i: usize, scope: &Scope, cost| -> Made<()> {
+        let before = core.steps;
+        let term = *terms.get(i).ok_or("channel")?;
+        let got = core.eval(term, scope).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(core.steps.saturating_sub(before), cost);
+        assert_eq!(
+            core.heap.cell(got),
+            Cell::Proj {
+                name,
+                idx: u32::try_from(i).map_err(|_| "index")?,
+                value: core.heap.peek(scope, 511),
+            }
+        );
+        let sf = &core.caches.recall.soft_far;
+        assert_eq!(sf.buf.first(), Some(&header));
+        assert!(sf.buf.capacity() <= 488);
+        assert_eq!(sf.held(), 0);
+        Ok(())
+    };
+    for i in 0..65 {
+        check(&mut core, i, &scope, 5)?;
+    }
+    for i in 1..65 {
+        check(&mut core, i, &scope, 1)?;
+    }
+    check(&mut core, 0, &scope, 5)?;
+    let shifted = core
+        .heap
+        .bind(&scope, core.heap.peek(&scope, 0))
+        .map_err(|e| format!("{e:?}"))?;
+    for (s, cost) in [(&shifted, 5), (&scope, 1)] {
+        check(&mut core, 0, s, cost)?;
+    }
+    let term = *terms.get(1).ok_or("evicted")?;
+    assert_eq!(core.attempt(2, |c| c.eval(term, &scope)), Ok(None));
+    assert_eq!(core.caches.recall.soft_far.buf, [header]);
+    check(&mut core, 0, &scope, 5)?;
+    check(&mut core, 1, &scope, 5)?;
+    core.caches.recall.evictions = core.caches.recall.evictions.wrapping_add(1);
+    check(&mut core, 0, &scope, 5)?;
+    check(&mut core, 1, &scope, 5)?;
+    let mut repeated = Scope::empty();
+    for _ in 0..512 {
+        repeated = core
+            .heap
+            .bind(&repeated, core.heap.peek(&scope, 0))
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    for (s, cost) in [(&repeated, 5), (&repeated, 1), (&scope, 5), (&scope, 1)] {
+        check(&mut core, 0, s, cost)?;
+    }
+    core.reset();
+    assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
+    let scope = wrapped_scope(&mut core, ty, 512)?;
+    core.caches.recall.soft_far.buf.push(header);
+    check(&mut core, 0, &scope, 5)?;
+    Ok(())
+}
+
 #[test]
 fn nested_far_keys_match_the_original_scope_and_rollback_pending_stores() -> Made<()> {
     for (range, deep) in [(512, false), (1024, true)] {
@@ -3504,7 +3664,7 @@ fn far_overflow_preserves_hot_entries_and_primary_admission_limits() -> Made<()>
                     .saturating_add(sf.buf.capacity())
                     .saturating_mul(size_of::<u32>()),
             );
-        assert!(bytes <= 1_491_968);
+        assert!(bytes <= 999_324);
         let tighter = Limits {
             max_steps: steps.saturating_sub(1),
             ..limits
