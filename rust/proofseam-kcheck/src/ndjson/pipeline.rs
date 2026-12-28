@@ -1,3 +1,5 @@
+mod direct;
+
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read};
 use std::sync::Mutex;
@@ -78,7 +80,7 @@ impl<R: Read> Source<R> {
 }
 
 fn starts_run(bytes: &[u8]) -> bool {
-    matches!(bytes.get(2), Some(b'a' | b'f' | b'i')) && bytes.get(3) != Some(&b'n')
+    matches!(bytes.get(2), Some(b'a' | b'f')) || bytes.get(2..4) == Some(b"ie")
 }
 
 struct Feeder<'a, S> {
@@ -109,7 +111,7 @@ impl<'a, S: Store> Feeder<'a, S> {
             }
             if self.spill.is_empty() {
                 if starts_run(rest) {
-                    let (next, count) = self.state.read_run(rest, self.line_no)?;
+                    let (next, count) = self.state.consume_run(rest, self.line_no)?;
                     if count != 0 {
                         hit_many(Event::ReadRun, count);
                         self.line_no = self.line_no.saturating_add(count);
@@ -120,7 +122,7 @@ impl<'a, S: Store> Feeder<'a, S> {
                     }
                 }
                 let mut direct = false;
-                while let Some(next) = self.state.read_record(rest) {
+                while let Some(next) = self.state.consume_record(rest) {
                     hit(Event::ReadDirect);
                     rest = next;
                     self.line_no = self.line_no.saturating_add(1);
