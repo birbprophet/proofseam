@@ -36,11 +36,6 @@ pub(super) fn fits_inline(info: &Term) -> bool {
 }
 
 #[inline]
-const fn mix(state: u64, value: u64) -> u64 {
-    (state.rotate_left(29) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-}
-
-#[inline]
 fn needed_far_key(info: &Term, range: u32) -> Option<usize> {
     let near_mask = info.mask & !FAR_BIT;
     let far_count = if info.uses_far() {
@@ -78,15 +73,26 @@ impl FarKey {
         .chain(heap.peek_range(scope, NEAR_VARS, self.far_end).map(|v| v.0))
     }
 
-    fn fill(&self, heap: &Heap<'_>, scope: &Scope, buf: &mut Vec<u32>) -> u32 {
-        buf.push(self.first.0);
-        buf.push(self.root);
-        let mut state = pair(self.first.0, self.root);
-        for value in self.captures(heap, scope) {
-            buf.push(value);
-            state = mix(state, u64::from(value));
-        }
-        hash1(state)
+    fn fill_fallible(&self, heap: &Heap<'_>, scope: &Scope, buf: &mut Vec<u32>) -> Option<u32> {
+        let base = buf.len();
+        let end = base.checked_add(self.needed)?;
+        buf.try_reserve_exact(self.needed).ok()?;
+        buf.resize(end, 0);
+        let out = buf.get_mut(base..end)?;
+        let (prefix, tail) = out.split_at_mut_checked(2)?;
+        let [first, root] = prefix else {
+            buf.truncate(base);
+            return None;
+        };
+        *first = self.first.0;
+        *root = self.root;
+        let state = pair(self.first.0, self.root);
+        let state = if tail.is_empty() {
+            state
+        } else {
+            heap.fill_far_words(scope, self.near, self.far_end, tail, state)
+        };
+        Some(hash1(state))
     }
 }
 
@@ -110,6 +116,7 @@ struct FarFrame {
     parent: Option<u32>,
     prefix: Vec<u32>,
     spill: Option<SpillStamp>,
+    saved_key: Option<(usize, u32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -273,21 +280,30 @@ impl FarFrame {
         let Ok(depth) = u32::try_from(depth) else {
             return FarProbe::Skip;
         };
-        let known = if let Some(stamp) = spill {
-            stamp.find(&sf.buf, key, heap, scope)
+        let (known, saved_key) = if let Some(stamp) = spill {
+            (stamp.find(&sf.buf, key, heap, scope), None)
         } else {
             if parent.is_some() {
                 sf.buf.truncate(1);
             }
             let base = sf.buf.len();
-            sf.buf.reserve_exact(key.needed);
-            let hash = key.fill(heap, scope, &mut sf.buf);
+            let Some(hash) = key.fill_fallible(heap, scope, &mut sf.buf) else {
+                return FarProbe::Skip;
+            };
             let found = sf
                 .buf
                 .get(base..)
                 .map_or(Val::NONE, |words| sf.find(words, hash));
-            sf.buf.truncate(base);
-            found
+            if found != Val::NONE {
+                sf.buf.truncate(base);
+                return FarProbe::Hit(found);
+            }
+            if parent.is_none() && base > 0 {
+                (Val::NONE, Some((base, hash)))
+            } else {
+                sf.buf.truncate(base);
+                (Val::NONE, None)
+            }
         };
         if known != Val::NONE {
             return FarProbe::Hit(known);
@@ -299,17 +315,26 @@ impl FarFrame {
         };
         if let Some(header) = sf.buf.first_mut() {
             *header = ACTIVE_FRAME | depth;
-        } else {
+        } else if sf.buf.try_reserve_exact(1).is_ok() {
             sf.buf.push(ACTIVE_FRAME | depth);
+        } else {
+            if !prefix.is_empty() {
+                sf.buf = prefix;
+                if let Some((base, _)) = saved_key {
+                    sf.buf.truncate(base);
+                }
+            }
+            return FarProbe::Skip;
         }
         FarProbe::Miss(Self {
             parent,
             prefix,
             spill,
+            saved_key,
         })
     }
 
-    fn restore(self, sf: &mut SoftFar) -> bool {
+    fn restore(self, sf: &mut SoftFar) -> (bool, Option<(usize, u32)>) {
         let clean = sf.buf.first().is_some_and(|word| word & INVALIDATED == 0);
         if let Some(parent) = self.parent
             && self.spill.is_some()
@@ -317,16 +342,19 @@ impl FarFrame {
             && let Some(header) = sf.buf.first_mut()
         {
             *header = parent;
-            return true;
+            return (true, None);
         }
         sf.buf.clear();
         if let Some(parent) = self.parent {
             sf.buf
                 .push(if clean { parent } else { parent | INVALIDATED });
+            (clean, None)
         } else if !self.prefix.is_empty() {
             sf.buf = self.prefix;
+            (clean, self.saved_key)
+        } else {
+            (clean, None)
         }
-        clean
     }
 }
 
@@ -437,6 +465,7 @@ fn probe_chain(
         }))
 }
 
+#[inline(never)]
 fn probe_far(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
     let info = *core.heap.terms.get(term);
     let range = core.heap.terms.range(term, &info);
@@ -447,7 +476,7 @@ fn probe_far(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
         return probe_chain(&core.heap, &mut core.caches.recall, term, scope, range);
     }
     let (heap, recall) = (&mut core.heap, &mut core.caches.recall);
-    heap.reach(term, scope)?;
+    heap.check_usable(term, scope)?;
     let Some(needed) = needed_far_key(&info, range) else {
         return Ok(Probe::Miss(Memo::Skip));
     };
@@ -487,7 +516,7 @@ fn finish_far(
     let evictions = recall.evictions;
     let (sf, _) = far_tables(recall, deep);
     let spill = frame.spill;
-    let clean = frame.restore(sf);
+    let (clean, saved_key) = frame.restore(sf);
     if let Some(stamp) = spill {
         if clean
             && stamp.evictions == evictions
@@ -500,12 +529,30 @@ fn finish_far(
         }
         return result;
     }
-    let value = result?;
+    let value = match result {
+        Ok(v) => v,
+        Err(err) => {
+            if let Some((base, _)) = saved_key {
+                sf.buf.truncate(base);
+            }
+            return Err(err);
+        }
+    };
     if !on {
+        if let Some((base, _)) = saved_key {
+            sf.buf.truncate(base);
+        }
         return Ok(value);
     }
-    let base = sf.buf.len();
-    let hash = key.fill(heap, scope, &mut sf.buf);
+    let (base, hash) = if let Some((base, hash)) = saved_key {
+        (base, hash)
+    } else {
+        let base = sf.buf.len();
+        let Some(hash) = key.fill_fallible(heap, scope, &mut sf.buf) else {
+            return Ok(value);
+        };
+        (base, hash)
+    };
     let evicted = store_far(sf, (base, sf.buf.len()), hash, value, pending);
     let refused = pending
         && sf

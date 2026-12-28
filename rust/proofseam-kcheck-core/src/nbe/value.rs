@@ -1625,6 +1625,184 @@ impl<'a> Heap<'a> {
         }
     }
 
+    #[inline]
+    const fn mix_far(state: u64, value: u64) -> u64 {
+        (state.rotate_left(29) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+
+    pub(super) fn fill_far_words(
+        &self,
+        scope: &Scope,
+        near: u32,
+        far_end: u32,
+        out: &mut [u32],
+        mut state: u64,
+    ) -> u64 {
+        if !self.current(scope) {
+            for slot in out.iter_mut() {
+                *slot = 0;
+                state = Self::mix_far(state, 0);
+            }
+            return state;
+        }
+        let mut used = 0_usize;
+        let bound = if scope.count >= NEAR {
+            u32::MAX
+        } else {
+            1_u32.wrapping_shl(scope.count).wrapping_sub(1)
+        };
+        let mut local = near & bound;
+        let top = scope.top.wrapping_sub(1);
+        while local != 0 {
+            let at = top.wrapping_sub(index(local.trailing_zeros()));
+            let value = self.vars.get(at).copied().unwrap_or(Val::NONE).0;
+            if let Some(slot) = out.get_mut(used) {
+                *slot = value;
+            }
+            used = used.wrapping_add(1);
+            state = Self::mix_far(state, u64::from(value));
+            local &= local.wrapping_sub(1);
+        }
+        let mut outer = near & !bound;
+        while outer != 0 {
+            let idx = outer.trailing_zeros();
+            let value = self.peek_env(scope, idx.wrapping_sub(scope.count)).0;
+            if let Some(slot) = out.get_mut(used) {
+                *slot = value;
+            }
+            used = used.wrapping_add(1);
+            state = Self::mix_far(state, u64::from(value));
+            outer &= outer.wrapping_sub(1);
+        }
+        if far_end <= NEAR {
+            return state;
+        }
+        let vars_end = far_end.min(scope.count);
+        if NEAR < vars_end {
+            let count = index(vars_end.wrapping_sub(NEAR));
+            let hi = scope.top.wrapping_sub(index(NEAR));
+            let slice_ok = hi <= self.vars.len() && count <= hi;
+            if slice_ok && let Some(src) = self.vars.get(hi.wrapping_sub(count)..hi) {
+                for (&Val(value), slot) in src.iter().rev().zip(out.iter_mut().skip(used)) {
+                    *slot = value;
+                    state = Self::mix_far(state, u64::from(value));
+                }
+                used = used.saturating_add(count);
+            } else {
+                for idx in NEAR..vars_end {
+                    let at = scope.top.wrapping_sub(index(idx)).wrapping_sub(1);
+                    let value = self.vars.get(at).copied().unwrap_or(Val::NONE).0;
+                    if let Some(slot) = out.get_mut(used) {
+                        *slot = value;
+                    }
+                    used = used.wrapping_add(1);
+                    state = Self::mix_far(state, u64::from(value));
+                }
+            }
+        }
+        let rest_start = NEAR.max(scope.count);
+        if far_end <= rest_start {
+            return state;
+        }
+        let Some(tail) = out.get_mut(used..) else {
+            return state;
+        };
+        self.fill_far_env(scope, rest_start, far_end, tail, state)
+    }
+
+    #[inline(never)]
+    fn fill_far_env(
+        &self,
+        scope: &Scope,
+        rest_start: u32,
+        far_end: u32,
+        tail: &mut [u32],
+        mut state: u64,
+    ) -> u64 {
+        let rest_count = index(far_end.wrapping_sub(rest_start));
+        let offset = rest_start.wrapping_sub(scope.count);
+        if scope.chain != 0 {
+            let live_chain = index(scope.extent.saturating_sub(offset)).min(rest_count);
+            let mut chain = if live_chain != 0 {
+                self.walk_chain(scope.chain, offset)
+            } else {
+                0
+            };
+            let mut filled = 0_usize;
+            for slot in tail.iter_mut().take(live_chain) {
+                let Some(ctx) = (chain != 0)
+                    .then(|| self.contexts.get(index(chain)))
+                    .flatten()
+                else {
+                    break;
+                };
+                let value = ctx.value.0;
+                *slot = value;
+                state = Self::mix_far(state, u64::from(value));
+                chain = ctx.parent;
+                filled = filled.wrapping_add(1);
+            }
+            for slot in tail
+                .iter_mut()
+                .skip(filled)
+                .take(rest_count.saturating_sub(filled))
+            {
+                *slot = 0;
+                state = Self::mix_far(state, 0);
+            }
+            return state;
+        }
+        let mut idx = rest_start;
+        if idx < NEAR.saturating_add(scope.count) {
+            let env_near_end = far_end.min(NEAR.saturating_add(scope.count));
+            while idx < env_near_end
+                && let Some(slot) = tail.get_mut(index(idx.wrapping_sub(rest_start)))
+            {
+                let value = self.peek_env(scope, idx.wrapping_sub(scope.count)).0;
+                *slot = value;
+                state = Self::mix_far(state, u64::from(value));
+                idx = idx.wrapping_add(1);
+            }
+        }
+        if idx >= far_end {
+            return state;
+        }
+        let done = index(idx.wrapping_sub(rest_start));
+        let left = rest_count.saturating_sub(done);
+        let Some(pool_tail) = tail.get_mut(done..) else {
+            return state;
+        };
+        if scope.mask & FAR == 0 || offset.max(idx.wrapping_sub(scope.count)) >= scope.extent {
+            for slot in pool_tail.iter_mut().take(left) {
+                *slot = 0;
+                state = Self::mix_far(state, 0);
+            }
+            return state;
+        }
+        let first_env = idx.wrapping_sub(scope.count);
+        let live_env = index(scope.extent.saturating_sub(first_env)).min(left);
+        let before = (scope.mask & !FAR)
+            .count_ones()
+            .wrapping_add(first_env.wrapping_sub(NEAR));
+        let at = index(scope.env).wrapping_add(index(before)).wrapping_add(1);
+        let avail = self.pool.len().saturating_sub(at).min(live_env);
+        if let Some(src) = self.pool.get(at..at.saturating_add(avail)) {
+            for (&value, slot) in src.iter().zip(pool_tail.iter_mut()) {
+                *slot = value;
+                state = Self::mix_far(state, u64::from(value));
+            }
+        }
+        for slot in pool_tail
+            .iter_mut()
+            .skip(avail)
+            .take(left.saturating_sub(avail))
+        {
+            *slot = 0;
+            state = Self::mix_far(state, 0);
+        }
+        state
+    }
+
     pub(super) fn peek_range(
         &self,
         scope: &Scope,
@@ -2105,6 +2283,12 @@ impl<'a> Heap<'a> {
             key.used = 0;
             key.cell = self.close_with_info(Shape::Thunk, term, &info, first, scope)?;
         }
+        Ok(())
+    }
+
+    #[inline]
+    pub(in crate::nbe) fn check_usable(&self, term: TermId, scope: &Scope) -> Result<(), Code> {
+        self.usable(term, scope)?;
         Ok(())
     }
 

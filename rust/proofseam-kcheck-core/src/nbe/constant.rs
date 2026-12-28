@@ -435,7 +435,14 @@ fn consume_non_proj(terms: &Terms<'_>, root: TermId, mut budget: u32) -> Option<
         let term = peel_proj(terms, cur)?;
         budget = budget.checked_sub(1)?;
         match terms.get(term).node {
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+            Node::App(a, b) => {
+                let slot = pending.get_mut(sp)?;
+                *slot = b;
+                sp = sp.wrapping_add(1);
+                cur = a;
+                continue;
+            }
+            Node::Lam(a, b) | Node::Pi(a, b) => {
                 let slot = pending.get_mut(sp)?;
                 *slot = a;
                 sp = sp.wrapping_add(1);
@@ -483,6 +490,7 @@ fn fits_small_template(terms: &Terms<'_>, term: TermId, max_size: u32) -> bool {
     consume_non_proj(terms, term, max_size).is_some()
 }
 
+#[inline]
 fn fits_val_entry<'a, H: TelHost<'a>>(
     host: &mut H,
     wanted: TermId,
@@ -494,13 +502,51 @@ fn fits_val_entry<'a, H: TelHost<'a>>(
     if info.size() <= fit_size {
         return fits_entry(host, wanted, scope, actual);
     }
-    if matches!(
-        info.node,
-        Node::Proj { .. } | Node::App(..) | Node::Lam(..) | Node::Pi(..)
-    ) {
-        return fits_mixed_entry(host, wanted, scope, actual, fit_size);
+    fits_mixed_guarded(host, wanted, scope, actual, fit_size)
+}
+
+#[inline(never)]
+fn fits_mixed_guarded<'a, H: TelHost<'a>>(
+    host: &mut H,
+    wanted: TermId,
+    scope: &Scope,
+    actual: Val,
+    fit_size: u32,
+) -> Res<bool> {
+    let node = host.tel_heap().terms.get(wanted).node;
+    let matches_root = matches!(
+        (node, host.tel_heap().cell(actual)),
+        (Node::Proj { .. }, Cell::Proj { .. })
+            | (Node::App(..), Cell::App { .. } | Cell::AppStep { .. })
+            | (Node::Lam(..), Cell::Lam { .. })
+            | (Node::Pi(..), Cell::Pi { .. })
+    );
+    if !matches_root || consume_non_proj(&host.tel_heap().terms, wanted, fit_size).is_none() {
+        return Ok(false);
     }
-    Ok(false)
+    fits_mixed_entry(host, wanted, scope, actual, fit_size)
+}
+
+#[cfg(test)]
+pub(super) fn fits_mixed_guarded_for_test<'a, H: TelHost<'a>>(
+    host: &mut H,
+    wanted: TermId,
+    scope: &Scope,
+    actual: Val,
+    fit_size: u32,
+) -> Res<bool> {
+    fits_mixed_guarded(host, wanted, scope, actual, fit_size)
+}
+
+#[cfg(test)]
+pub(super) fn fits_mixed_entry_for_test<'a, H: TelHost<'a>>(
+    host: &mut H,
+    wanted: TermId,
+    scope: &Scope,
+    actual: Val,
+    fit_size: u32,
+) -> Res<bool> {
+    fits_mixed_entry(host, wanted, scope, actual, fit_size)
 }
 
 fn fits_mixed_leaf<'a, H: TelHost<'a>>(
