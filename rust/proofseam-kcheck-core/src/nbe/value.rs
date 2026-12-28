@@ -25,6 +25,8 @@ const UNOPENED: u64 = 0;
 
 const KNOWN_MOST_KEPT: usize = 1 << 22;
 const CTX_MOST_KEPT: usize = 1 << 16;
+const ANCHOR_CONTEXT_CAP: usize = 1 << 20;
+const ANCHOR_BIT: u32 = 1 << 31;
 const ROOT_MOST_KEPT: usize = 1 << 14;
 const APP1_L1_CAP: usize = 1 << 13;
 const CELL_L1_CAP: usize = 1 << 12;
@@ -168,6 +170,23 @@ struct Context {
     level: u32,
 }
 
+impl Context {
+    #[inline]
+    const fn level(self) -> u32 {
+        self.level & !ANCHOR_BIT
+    }
+
+    #[inline]
+    const fn is_anchor(self) -> bool {
+        self.level & ANCHOR_BIT != 0
+    }
+
+    #[inline]
+    const fn clear_anchor(&mut self) {
+        self.level &= !ANCHOR_BIT;
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Spare {
     terms: term::Spare,
@@ -209,6 +228,7 @@ pub struct Heap<'a> {
     pub(super) spines: Spines,
     max_nodes: usize,
     share_locals: bool,
+    anchor_contexts: u32,
 }
 
 #[inline]
@@ -282,6 +302,7 @@ impl<'a> Heap<'a> {
             spines: Spines::default(),
             max_nodes: index(max_nodes.min(ID_LIMIT)),
             share_locals,
+            anchor_contexts: 0,
         };
         heap.clear();
         heap
@@ -342,6 +363,7 @@ impl<'a> Heap<'a> {
         self.contexts.clear();
         self.contexts.shrink_to(1 << 16);
         self.known_contexts.clear();
+        self.anchor_contexts = 0;
         self.contexts.push(Context {
             parent: 0,
             jump: 0,
@@ -1171,11 +1193,103 @@ impl<'a> Heap<'a> {
         Ok(next)
     }
 
+    #[inline]
+    fn mandatory_contexts(&self) -> usize {
+        self.contexts
+            .len()
+            .saturating_sub(index(self.anchor_contexts))
+    }
+
+    #[inline]
+    fn anchor_cap(&self) -> usize {
+        self.max_nodes.clamp(CTX_MOST_KEPT, ANCHOR_CONTEXT_CAP)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(super) const fn anchor_contexts(&self) -> u32 {
+        self.anchor_contexts
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn anchor_context_cap(&self) -> usize {
+        self.anchor_cap()
+    }
+
+    fn anchor_ancestors(&self, mut at: u32) -> usize {
+        let mut count = 0_usize;
+        while at != 0 {
+            let Some(ctx) = self.contexts.get(index(at)) else {
+                break;
+            };
+            if !ctx.is_anchor() {
+                break;
+            }
+            count = count.saturating_add(1);
+            at = ctx.parent;
+        }
+        count
+    }
+
+    fn promote_anchor(&mut self, mut at: u32) -> Result<(), Code> {
+        if !self
+            .contexts
+            .get(index(at))
+            .is_some_and(|ctx| ctx.is_anchor())
+        {
+            return Ok(());
+        }
+        let needed = self.anchor_ancestors(at);
+        if self.mandatory_contexts().saturating_add(needed) > self.max_nodes {
+            return Err(Fail::Nodes.into());
+        }
+        while at != 0 {
+            let Some(ctx) = self.contexts.get_mut(index(at)) else {
+                break;
+            };
+            if !ctx.is_anchor() {
+                break;
+            }
+            ctx.clear_anchor();
+            self.anchor_contexts = self.anchor_contexts.saturating_sub(1);
+            at = ctx.parent;
+        }
+        Ok(())
+    }
+
+    fn context_jump(&self, parent: u32, parent_ctx: Context) -> Result<u32, Code> {
+        if parent == 0 {
+            return Ok(0);
+        }
+        let j1 = self
+            .contexts
+            .get(index(parent_ctx.jump))
+            .copied()
+            .ok_or(Fail::Invalid)?;
+        let j2 = self
+            .contexts
+            .get(index(j1.jump))
+            .copied()
+            .ok_or(Fail::Invalid)?;
+        if parent_ctx.depth.wrapping_sub(j1.depth) == j1.depth.wrapping_sub(j2.depth) {
+            Ok(j1.jump)
+        } else {
+            Ok(parent)
+        }
+    }
+
     fn link(&mut self, parent: u32, value: Val) -> Result<u32, Code> {
         match self.known_contexts.seek(parent, value.0) {
-            Ok(id) => Ok(id),
+            Ok(id) => {
+                self.promote_anchor(id)?;
+                Ok(id)
+            }
             Err(at) => {
-                if self.contexts.len() >= self.max_nodes {
+                let parent_needed = self.anchor_ancestors(parent);
+                if self.mandatory_contexts().saturating_add(parent_needed) >= self.max_nodes
+                    || self.contexts.len() >= index(ID_LIMIT)
+                {
                     return Err(Fail::Nodes.into());
                 }
                 let id = u32::try_from(self.contexts.len()).map_err(|_| Fail::Nodes)?;
@@ -1185,31 +1299,14 @@ impl<'a> Heap<'a> {
                     .copied()
                     .ok_or(Fail::Invalid)?;
                 let depth = parent_ctx.depth.checked_add(1).ok_or(Fail::Nodes)?;
-                let jump = if parent == 0 {
-                    0
-                } else {
-                    let j1 = self
-                        .contexts
-                        .get(index(parent_ctx.jump))
-                        .copied()
-                        .ok_or(Fail::Invalid)?;
-                    let j2 = self
-                        .contexts
-                        .get(index(j1.jump))
-                        .copied()
-                        .ok_or(Fail::Invalid)?;
-                    if parent_ctx.depth.wrapping_sub(j1.depth) == j1.depth.wrapping_sub(j2.depth) {
-                        j1.jump
-                    } else {
-                        parent
-                    }
-                };
+                let jump = self.context_jump(parent, parent_ctx)?;
                 let own = if value == Val::NONE {
                     0
                 } else {
                     self.level(value)
                 };
-                let level = parent_ctx.level.max(own);
+                let level = parent_ctx.level().max(own);
+                self.promote_anchor(parent)?;
                 self.contexts.push(Context {
                     parent,
                     jump,
@@ -1223,6 +1320,59 @@ impl<'a> Heap<'a> {
         }
     }
 
+    fn link_anchor(&mut self, parent: u32, value: Val) -> Result<Option<u32>, Code> {
+        match self.known_contexts.seek(parent, value.0) {
+            Ok(id) => Ok(Some(id)),
+            Err(at) => {
+                let anchor_cap = self.anchor_cap();
+                if index(self.anchor_contexts) >= anchor_cap
+                    || self.contexts.len() >= index(ID_LIMIT)
+                {
+                    return Ok(None);
+                }
+                let Ok(id) = u32::try_from(self.contexts.len()) else {
+                    return Ok(None);
+                };
+                let parent_ctx = self
+                    .contexts
+                    .get(index(parent))
+                    .copied()
+                    .ok_or(Fail::Invalid)?;
+                let Some(depth) = parent_ctx.depth.checked_add(1) else {
+                    return Ok(None);
+                };
+                let jump = self.context_jump(parent, parent_ctx)?;
+                let own = if value == Val::NONE {
+                    0
+                } else {
+                    self.level(value)
+                };
+                if own >= ID_LIMIT {
+                    return Ok(None);
+                }
+                let level = parent_ctx.level().max(own);
+                if self.contexts.len() == self.contexts.capacity() {
+                    let remaining = anchor_cap.saturating_sub(index(self.anchor_contexts));
+                    let id_room = index(ID_LIMIT).saturating_sub(self.contexts.len());
+                    let grow = self.contexts.len().max(64).min(remaining).min(id_room);
+                    if grow == 0 || self.contexts.try_reserve_exact(grow).is_err() {
+                        return Ok(None);
+                    }
+                }
+                self.contexts.push(Context {
+                    parent,
+                    jump,
+                    depth,
+                    value,
+                    level: level | ANCHOR_BIT,
+                });
+                self.anchor_contexts = self.anchor_contexts.saturating_add(1);
+                self.known_contexts.put(at, parent, value.0, id);
+                Ok(Some(id))
+            }
+        }
+    }
+
     pub fn extend_chain(&mut self, base: u32, values: &[Val]) -> Result<Option<u32>, Code> {
         if index(base) >= self.contexts.len() {
             return Err(Fail::Invalid.into());
@@ -1230,16 +1380,15 @@ impl<'a> Heap<'a> {
         if values.is_empty() {
             return Ok(Some(base));
         }
-        let needed = self.contexts.len().saturating_add(values.len());
-        if needed > self.max_nodes.wrapping_shr(1) {
-            return Ok(None);
-        }
         for &value in values {
             self.held(value)?;
         }
         let mut at = base;
         for &value in values {
-            at = self.link(at, value)?;
+            let Some(next) = self.link_anchor(at, value)? else {
+                return Ok(None);
+            };
+            at = next;
         }
         Ok(Some(at))
     }
@@ -1322,6 +1471,7 @@ impl<'a> Heap<'a> {
         }
         let visible = scope.count.saturating_add(scope.extent);
         let (mut at, count) = if scope.chain != 0 && range <= visible {
+            self.promote_anchor(scope.chain)?;
             (scope.chain, scope.count)
         } else {
             (0, range)
@@ -1335,7 +1485,7 @@ impl<'a> Heap<'a> {
     fn context_level(&self, at: u32) -> u32 {
         self.contexts
             .get(index(at))
-            .map_or(u32::MAX, |context| context.level)
+            .map_or(u32::MAX, |context| context.level())
     }
 
     fn closure(&self, at: Val) -> Option<(TermId, u32)> {
@@ -2719,7 +2869,7 @@ mod tests {
         }
         assert_eq!(sizes(heap), before);
         for (id, context) in (0_u32..).zip(&heap.contexts).skip(1) {
-            assert!(context.parent < id && context.level < ID_LIMIT);
+            assert!(context.parent < id && context.level() < ID_LIMIT);
         }
     }
 
