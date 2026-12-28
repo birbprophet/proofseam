@@ -15,22 +15,22 @@ pub(super) const LOCAL: u32 = !FLAGS & !SECOND;
 const LATE: u32 = LOCAL >> LOCAL_AT;
 const BLOCK_BITS: u32 = 5;
 
-const APP: u32 = 0;
-const LAM: u32 = 1;
-const PI: u32 = 2;
-const BVAR: u32 = 3;
+pub(in crate::nbe) const APP: u32 = 0;
+pub(in crate::nbe) const LAM: u32 = 1;
+pub(in crate::nbe) const PI: u32 = 2;
+pub(in crate::nbe) const BVAR: u32 = 3;
 const FVAR: u32 = 4;
 const SORT: u32 = 5;
 const CONST: u32 = 6;
 const NAT: u32 = 7;
 const STR: u32 = 8;
 const BYTES: u32 = 9;
-const LET: u32 = 10;
-const PROJ: u32 = 11;
+pub(in crate::nbe) const LET: u32 = 10;
+pub(in crate::nbe) const PROJ: u32 = 11;
 const WIDE: u32 = 15;
 
 type Aside = [u32; 3];
-pub(super) type Parts = [u32; 4];
+pub(in crate::nbe) type Parts = [u32; 4];
 
 #[inline]
 pub(super) const fn node([kind, first, second, third]: Parts) -> Option<Node> {
@@ -143,14 +143,6 @@ const fn couple(kind: u32, first: u32, second: u32) -> (PackedTerm, Option<Aside
 #[inline]
 const fn beside(kind: u32, aside: Aside) -> (PackedTerm, Option<Aside>) {
     (PackedTerm::new(WIDE, kind, 0), Some(aside))
-}
-
-#[inline]
-const fn link(at: u32, kind: u32, left: u32, right: u32) -> Option<(PackedTerm, Option<Aside>)> {
-    if left >= at || right >= at {
-        return None;
-    }
-    Some(couple(kind, left, right))
 }
 
 fn pack(at: u32, node: Node) -> Option<(PackedTerm, Option<Aside>)> {
@@ -295,27 +287,31 @@ impl Base {
 
     #[inline]
     pub(super) fn node_of(&self, word: PackedTerm) -> Option<Node> {
-        if let Some(parts) = word.parts() {
-            return node(parts);
-        }
-        node(self.outlying(word)?)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn outlying(&self, word: PackedTerm) -> Option<Parts> {
-        self.beside(word)
+        node(self.parts_of(word)?)
     }
 
     #[inline]
+    fn parts_of(&self, word: PackedTerm) -> Option<Parts> {
+        if let Some(parts) = word.parts() {
+            return Some(parts);
+        }
+        self.beside(word)
+    }
+
+    #[inline(never)]
     pub(super) fn beside(&self, word: PackedTerm) -> Option<Parts> {
-        if word.kind() != WIDE {
+        let first = word.left & FIRST;
+        if word.kind() != WIDE || first & 15 > PROJ {
             return None;
         }
-        let first = word.left & FIRST;
         let row = first.wrapping_shr(4).wrapping_shl(LOCAL_AT) | word.right & SECOND;
         let &[one, two, three] = self.asides.get(index(row))?;
         Some([first & 15, one, two, three])
+    }
+
+    #[inline]
+    pub(super) fn holds(&self, word: PackedTerm) -> bool {
+        word.kind() < LET || self.beside(word).is_some()
     }
 
     #[inline]
@@ -355,21 +351,21 @@ impl Base {
     }
 
     #[inline]
-    pub(in crate::nbe) fn row(&self, at: u32) -> Option<(Node, u32)> {
+    pub(in crate::nbe) fn row(&self, at: u32) -> Option<(Parts, u32)> {
         let &word = self.words.get(index(at))?;
-        Some((self.node_of(word)?, word.mask))
+        Some((self.parts_of(word)?, word.mask))
     }
 
     #[inline]
     pub(in crate::nbe) fn rows(
         &self,
         range: Range<usize>,
-    ) -> impl Iterator<Item = (u32, (Node, u32))> {
+    ) -> impl Iterator<Item = (u32, (Parts, u32))> {
         let start = u32::try_from(range.start).unwrap_or(u32::MAX);
         let own = self.words.get(range).unwrap_or_default();
         (start..)
             .zip(own)
-            .map_while(|(at, &word)| Some((at, (self.node_of(word)?, word.mask))))
+            .map_while(|(at, &word)| Some((at, (self.parts_of(word)?, word.mask))))
     }
 
     #[must_use]
@@ -472,7 +468,7 @@ impl Base {
         let local = self.sets.blend(meta, at, one, two)?;
         let size = self.size(left)?.wrapping_add(self.size(right)?);
         let size = size.wrapping_add(1).min(SIZE_MAX);
-        let row = link(at, kind, left, right)?;
+        let row = couple(kind, left, right);
         if mask & FAR != 0 {
             let range = self
                 .ranges

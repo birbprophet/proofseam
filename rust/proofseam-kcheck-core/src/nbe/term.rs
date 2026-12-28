@@ -1,5 +1,5 @@
 mod level_params;
-mod packed;
+pub(super) mod packed;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -8,7 +8,7 @@ use core::ops::{Deref, Range};
 
 use self::level_params::{LevelCache, Resolved};
 pub use self::packed::Base;
-use self::packed::{LOCAL, PackedTerm};
+use self::packed::{LOCAL, PackedTerm, Parts};
 use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::layer::Layer;
@@ -28,6 +28,7 @@ const SEEN: u32 = 1 << 30;
 const FLAGS: u32 = SHARED | SEEN;
 const PARAMS_MAX: u32 = (1 << 22) - 1;
 const FEW: usize = 64;
+const LOST: Parts = packed::parts(INVALID.node);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct TermId(pub(super) u32);
@@ -825,7 +826,8 @@ impl<'a> Terms<'a> {
     #[inline]
     pub(super) fn known_facts(&self, id: TermId) -> Option<Facts> {
         if let Some(&word) = self.base.get(index(id.0)) {
-            return Some(word.facts());
+            let found = self.source.base().holds(word);
+            return found.then(|| word.facts());
         }
         self.scratch.get(id.0 ^ SCRATCH).map(Facts::from)
     }
@@ -866,6 +868,9 @@ impl<'a> Terms<'a> {
             return View(self.made(id));
         };
         let base = self.source.base();
+        if !base.holds(word) {
+            return View(INVALID);
+        }
         let params = base.params(id.0, word).unwrap_or(PARAMS_MAX);
         let size = base.size(id.0).unwrap_or(SIZE_MAX);
         View(Term {
@@ -906,16 +911,16 @@ impl<'a> Terms<'a> {
         packed::node(parts).unwrap_or(INVALID.node)
     }
 
-    #[cold]
     #[inline(never)]
-    fn apart(&self, id: TermId) -> packed::Parts {
-        let found = if let Some(&word) = self.base.get(index(id.0)) {
-            self.source.base().beside(word)
-        } else {
-            let made = id.scratch_index().and_then(|at| self.scratch.terms.get(at));
+    fn apart(&self, id: TermId) -> Parts {
+        let found = if let Some(at) = id.scratch_index() {
+            let made = self.scratch.terms.get(at);
             made.map(|term| packed::parts(term.node))
+        } else {
+            let word = self.base.get(index(id.0));
+            word.and_then(|&word| self.source.base().beside(word))
         };
-        found.unwrap_or_else(|| packed::parts(INVALID.node))
+        found.unwrap_or(LOST)
     }
 
     #[inline]

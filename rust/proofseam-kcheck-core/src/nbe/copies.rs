@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::table::{FarMap, Kept, OutlineTable, index, pair, ranks, split};
-use super::term::{Base, Node, TermId};
+use super::term::packed::{self, APP, BVAR, LAM, LET, PROJ};
+use super::term::{Base, TermId};
 
 const FAR: u32 = 1 << 31;
 const LAMBDA: u64 = 1 << 63;
@@ -22,11 +23,8 @@ pub struct Copies {
 }
 
 #[inline]
-const fn skippable(node: Node, mask: u32) -> bool {
-    mask == 0
-        || mask & FAR != 0
-        || matches!(node, Node::Let(..))
-        || matches!(node, Node::Proj { idx, .. } if idx >= PROJECTIONS)
+const fn skippable([kind, _, idx, _]: packed::Parts, mask: u32) -> bool {
+    mask == 0 || mask & FAR != 0 || kind == LET || kind == PROJ && idx >= PROJECTIONS
 }
 
 impl Copies {
@@ -81,7 +79,7 @@ impl Copies {
         &mut self,
         terms: &Base,
         id: u32,
-        (node, mask): (Node, u32),
+        (node, mask): (packed::Parts, u32),
         depth: u32,
     ) -> u32 {
         let Some(depth) = depth.checked_sub(1) else {
@@ -117,13 +115,13 @@ impl Copies {
         &mut self,
         terms: &Base,
         at: TermId,
-        row: (Node, u32),
+        row: (packed::Parts, u32),
         depth: u32,
     ) -> u32 {
         if NEAR && let Some(entry) = self.close(at) {
             return split(entry).1 & !COPIED;
         }
-        if matches!(row.0, Node::BVar(_)) {
+        if row.0[0] == BVAR {
             VARIABLE
         } else if skippable(row.0, row.1) {
             at.0
@@ -158,7 +156,7 @@ impl Copies {
         let mut near = core::mem::take(&mut self.near);
         for (id, (node, mask)) in terms.rows(range) {
             let entry = match Parts::of(node) {
-                _ if matches!(node, Node::BVar(_)) => VARIABLE,
+                _ if node[0] == BVAR => VARIABLE,
                 Some(parts) if !skippable(node, mask) => {
                     let left = self.child(terms, &near, start, parts.lhs);
                     let right = if parts.single {
@@ -193,28 +191,26 @@ struct Parts {
 
 impl Parts {
     #[inline]
-    fn of(node: Node) -> Option<Self> {
-        let (lhs, rhs, binds, tag) = match node {
-            Node::App(f, x) => (f, x, 0, 0),
-            Node::Lam(ty, body) => (ty, body, 1, LAMBDA),
-            Node::Pi(ty, body) => (ty, body, 1, PI),
-            Node::Proj { name, idx, value } if idx < PROJECTIONS => {
-                return Some(Self {
-                    lhs: value,
-                    rhs: TermId(name.0),
-                    binds: 0,
-                    single: true,
-                    tag: LAMBDA | PI | u64::from(idx),
-                });
-            }
-            _ => return None,
-        };
-        Some(Self {
-            lhs,
-            rhs,
-            binds,
-            single: false,
-            tag,
+    fn of([kind, first, second, third]: packed::Parts) -> Option<Self> {
+        if kind <= packed::PI {
+            return Some(Self {
+                lhs: TermId(first),
+                rhs: TermId(second),
+                binds: u32::from(kind != APP),
+                single: false,
+                tag: match kind {
+                    APP => 0,
+                    LAM => LAMBDA,
+                    _ => PI,
+                },
+            });
+        }
+        (kind == PROJ && second < PROJECTIONS).then(|| Self {
+            lhs: TermId(third),
+            rhs: TermId(first),
+            binds: 0,
+            single: true,
+            tag: LAMBDA | PI | u64::from(second),
         })
     }
 

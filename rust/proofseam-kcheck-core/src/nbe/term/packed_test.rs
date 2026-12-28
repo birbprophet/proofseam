@@ -2,8 +2,8 @@ use alloc::vec::Vec;
 
 use super::super::{INVALID, Meta, SCRATCH, SEEN, SHARED, ScratchBase, Spare, Terms, View};
 use super::{
-    APP, Aside, Base, FAR, FIRST, FLAGS, Facts, LAM, LATE, LET, LOCAL, LOCAL_AT, Measured, Node,
-    PI, PROJ, PackedTerm, SECOND, SIZE_BITS, SIZE_MAX, Sets, Term, TermId, WIDE, index, link, pack,
+    Aside, Base, FAR, FIRST, FLAGS, Facts, LATE, LET, LOCAL, LOCAL_AT, Measured, Node, PROJ,
+    PackedTerm, SECOND, SIZE_BITS, SIZE_MAX, Sets, Term, TermId, WIDE, index, node, pack,
 };
 use crate::expr::ExportNode;
 use crate::level::{LevelArena, LevelId, NameId};
@@ -80,13 +80,8 @@ fn links_round_trip_at_every_distance_and_id_boundary() {
         for &left in &children {
             for &right in &children {
                 let (one, two) = (TermId(left), TermId(right));
-                for (kind, node) in [
-                    (APP, Node::App(one, two)),
-                    (LAM, Node::Lam(one, two)),
-                    (PI, Node::Pi(one, two)),
-                ] {
-                    let row = link(at, kind, left, right);
-                    assert_eq!(row, pack(at, node));
+                for node in [Node::App(one, two), Node::Lam(one, two), Node::Pi(one, two)] {
+                    let row = pack(at, node);
                     assert_eq!(row.and_then(unlink), Some(node), "{at}");
                     let fits = left <= FIRST && right < PACKED;
                     let beside = row.is_some_and(|(_, aside)| aside.is_some());
@@ -97,9 +92,10 @@ fn links_round_trip_at_every_distance_and_id_boundary() {
         }
         for bad in [at, at + 1, SCRATCH, u32::MAX] {
             for good in [0, at - 1] {
-                assert_eq!(link(at, APP, bad, good), None);
-                assert_eq!(link(at, PI, good, bad), None);
                 for node in [
+                    Node::App(TermId(bad), TermId(good)),
+                    Node::Lam(TermId(good), TermId(bad)),
+                    Node::Pi(TermId(good), TermId(bad)),
                     Node::Let(TermId(bad), TermId(good), TermId(good)),
                     Node::Let(TermId(good), TermId(bad), TermId(good)),
                     Node::Let(TermId(good), TermId(good), TermId(bad)),
@@ -294,7 +290,10 @@ fn packed_rows_match_plain_rows_for_every_variant_and_flag_change() -> Made {
             .zip(model.terms.get(range.clone()).unwrap_or_default())
             .map(|(at, term)| (at, (term.node, term.mask)))
             .collect();
-        let found: Vec<_> = base.rows(range).collect();
+        let found: Vec<_> = base
+            .rows(range)
+            .filter_map(|(at, (parts, mask))| Some((at, (node(parts)?, mask))))
+            .collect();
         assert_eq!(found, wanted);
     }
     assert_eq!(base.rows(0..70_001).count(), 0);
@@ -400,8 +399,8 @@ fn malformed_words_fail_closed() -> Made {
     let source = Source::new(8);
     let invalid = facts(&INVALID);
     let closed = |view: View| {
-        assert_eq!(facts(&view).0, invalid.0);
-        assert_eq!(view.uses_bound(), view.mask & 1 != 0);
+        assert_eq!(facts(&view), invalid);
+        assert!(view.uses_far() && !view.closed());
     };
     let unassigned = [LET, PROJ, 12, 13, 14].map(|kind| PackedTerm::new(kind, 0, 0));
     let missing = (0..16).map(|kind| PackedTerm::new(WIDE, kind, 0));
@@ -418,6 +417,8 @@ fn malformed_words_fail_closed() -> Made {
         terms.base = &base.words;
         closed(terms.get(TermId(0)));
         assert!(terms.known(TermId(0)).is_none());
+        assert!(terms.known_facts(TermId(0)).is_none());
+        assert_eq!(terms.range(TermId(0), terms.get(TermId(0))), u32::MAX);
         assert_eq!(terms.node(TermId(0)), INVALID.node);
         assert!(!terms.params_declared(TermId(0), &[]));
     }
