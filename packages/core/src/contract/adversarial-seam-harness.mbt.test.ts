@@ -1,13 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
-import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as S from "effect/Schema";
 
+import { exhaustive } from "../exhaustive.fake.ts";
 import { checkTapeRuns, type Tape } from "../tape-replay.fake.ts";
+import * as C from "./adversarial-seam-harness.ts";
 
 const Ledger = S.Struct({
   journal: S.NullOr(S.Record(S.String, S.Json)),
@@ -823,82 +823,84 @@ describe("adversarial seam harness", () => {
     90_000
   );
 
-  it.effect(
-    "names exactly the breaches of each broken seam with a replayable shortest witness",
-    () =>
-      checkTapeRuns({
-        seed: 0x0287_1001,
-        runs: EXPECTED.length,
-        concurrency: 1,
-        gen: (_t, i) => Arr.getUnsafe(EXPECTED, i),
-        prop: ([fault, at, codes]) =>
-          Effect.gen(function* () {
-            const scenario = {
-              ...Arr.getUnsafe(SCENARIOS, at),
-              ...(fault === "countsForever" ? { maxStepsPerAttempt: 3 } : {}),
-            };
-            const v = yield* run(fault, scenario);
-            const label = `${fault} ${String(at)}`;
-            assert.deepStrictEqual(codesOf(v), [...codes], label);
-            if (
-              fault === "trustsPendingResume" ||
-              fault === "trustsStaleResume"
-            )
-              for (const { witness } of v.violations) {
-                assert.deepInclude(
-                  witness.at(-1),
-                  { action: "crash-before-reply", attempt: 0 },
-                  label
-                );
-                assert.isTrue(
-                  Arr.some(witness, (x) => x.attempt === 2),
-                  label
-                );
-              }
-            yield* Effect.forEach(
-              v.violations,
-              ({ code, witness }) =>
-                Effect.gen(function* () {
-                  const again = yield* replay(fault, scenario, witness);
-                  assert.include(again, code, `${label} replay`);
-                  assert.notInclude(again, "unrealizable-witness", label);
-                  const [head] = witness;
-                  for (const tampered of [
-                    ...(witness.length === 0 ? [] : [[]]),
-                    [...witness, { action: "step", attempt: 99, nowMs: 0 }],
-                    [
-                      { action: "start", attempt: 99, nowMs: 0 },
-                      ...witness.slice(1),
-                    ],
-                    ...(head === undefined ? [] : [[head, head, ...witness]]),
-                  ] as const)
-                    assert.include(
-                      yield* replay(fault, scenario, tampered),
-                      "unrealizable-witness",
-                      label
-                    );
-                  yield* Effect.forEach(
-                    witness,
-                    (_step, cut) =>
-                      Effect.map(
-                        replay(
-                          fault,
-                          scenario,
-                          Arr.filter(witness, (_s, i) => i !== cut)
-                        ),
-                        (less) => {
-                          assert.notInclude(less, code, `${label} minimal`);
-                        }
-                      ),
-                    { concurrency: 1, discard: true }
+  for (const [index, entry] of EXPECTED.entries()) {
+    it.effect(
+      `names exactly the breaches of each broken seam with a replayable shortest witness for ${entry[0]} scenario ${String(entry[1])}`,
+      () =>
+        checkTapeRuns({
+          seed: 0x0287_1001 + index,
+          runs: 1,
+          concurrency: 1,
+          gen: () => entry,
+          prop: ([fault, at, codes]) =>
+            Effect.gen(function* () {
+              const scenario = {
+                ...Arr.getUnsafe(SCENARIOS, at),
+                ...(fault === "countsForever" ? { maxStepsPerAttempt: 3 } : {}),
+              };
+              const v = yield* run(fault, scenario);
+              const label = `${fault} ${String(at)}`;
+              assert.deepStrictEqual(codesOf(v), [...codes], label);
+              if (
+                fault === "trustsPendingResume" ||
+                fault === "trustsStaleResume"
+              )
+                for (const { witness } of v.violations) {
+                  assert.deepInclude(
+                    witness.at(-1),
+                    { action: "crash-before-reply", attempt: 0 },
+                    label
                   );
-                }),
-              { concurrency: 1, discard: true }
-            );
-          }),
-      }),
-    90_000
-  );
+                  assert.isTrue(
+                    Arr.some(witness, (x) => x.attempt === 2),
+                    label
+                  );
+                }
+              yield* Effect.forEach(
+                v.violations,
+                ({ code, witness }) =>
+                  Effect.gen(function* () {
+                    const again = yield* replay(fault, scenario, witness);
+                    assert.include(again, code, `${label} replay`);
+                    assert.notInclude(again, "unrealizable-witness", label);
+                    const [head] = witness;
+                    for (const tampered of [
+                      ...(witness.length === 0 ? [] : [[]]),
+                      [...witness, { action: "step", attempt: 99, nowMs: 0 }],
+                      [
+                        { action: "start", attempt: 99, nowMs: 0 },
+                        ...witness.slice(1),
+                      ],
+                      ...(head === undefined ? [] : [[head, head, ...witness]]),
+                    ] as const)
+                      assert.include(
+                        yield* replay(fault, scenario, tampered),
+                        "unrealizable-witness",
+                        label
+                      );
+                    yield* Effect.forEach(
+                      witness,
+                      (_step, cut) =>
+                        Effect.map(
+                          replay(
+                            fault,
+                            scenario,
+                            Arr.filter(witness, (_s, i) => i !== cut)
+                          ),
+                          (less) => {
+                            assert.notInclude(less, code, `${label} minimal`);
+                          }
+                        ),
+                      { concurrency: 1, discard: true }
+                    );
+                  }),
+                { concurrency: 1, discard: true }
+              );
+            }),
+        }),
+      90_000
+    );
+  }
 
   it.effect(
     "accepts a journaled ledger under every standard scenario with each fault exercised",

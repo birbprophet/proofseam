@@ -1,6 +1,4 @@
 import { assert, describe, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
-import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -10,7 +8,9 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.fake.ts";
 import { checkTapeRuns } from "../tape-replay.fake.ts";
+import * as C from "./reconciliation-convergence-seam.ts";
 
 const HOUR = 3_600_000;
 const SMALL: C.ReconciliationScenario = {
@@ -52,7 +52,7 @@ interface Memory {
 }
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
-const readMemory = (v: unknown): Memory => {
+const readMemory = (v: unknown) => {
   if (!isPlainRecord(v)) throw new Error("invalid memory");
   const { cursor, known, latched, settledAt } = v;
   if (
@@ -64,7 +64,9 @@ const readMemory = (v: unknown): Memory => {
   )
     throw new Error("invalid memory");
   const knownOut: Record<string, string | null> = {};
-  for (const [k, val] of Rec.toEntries(known)) {
+  for (const k in known) {
+    if (!Rec.has(known, k)) continue;
+    const val = known[k];
     if (val !== null && typeof val !== "string")
       throw new Error("invalid known");
     knownOut[k] = val;
@@ -75,7 +77,9 @@ const readMemory = (v: unknown): Memory => {
     latchedOut.push(val);
   }
   const settledOut: Record<string, number> = {};
-  for (const [k, val] of Rec.toEntries(settledAt)) {
+  for (const k in settledAt) {
+    if (!Rec.has(settledAt, k)) continue;
+    const val = settledAt[k];
     if (typeof val !== "number" || !Number.isInteger(val))
       throw new Error("invalid settledAt");
     settledOut[k] = val;
@@ -189,8 +193,11 @@ const worker = (
         );
       return write(request);
     };
-    const known = { ...memory.known };
-    const settledAt = { ...memory.settledAt };
+    const known =
+      kind === "assumesDone" || kind === "createsBlind"
+        ? { ...memory.known }
+        : memory.known;
+    const settledAt = memory.settledAt;
     const latched = usesLatch ? new Set(memory.latched) : null;
     const snapshot = (): S.Json => ({
       cursor: nowMs,
@@ -1159,63 +1166,70 @@ describe("reconciliation convergence seam", () => {
     90_000
   );
 
-  it.effect(
-    "names exactly the laws each broken reconciler violates with a minimal replayable witness",
-    () =>
-      checkTapeRuns({
-        seed: 0x0337_0001,
-        runs: EXPECTED.length,
-        concurrency: 1,
-        gen: (_t, i) => Arr.getUnsafe(EXPECTED, i),
-        prop: ([kind, scenario, codes]) =>
-          Effect.gen(function* () {
-            const v = yield* run(worker(kind, scenario), scenario);
-            assert.deepStrictEqual(codesOf(v), [...codes], kind);
-            assert.isFalse(v.accepted);
-            if (kind === "hidden") return;
-            const needed = FAULT_NEEDED.get(kind);
-            if (needed !== undefined) {
-              const lost = Arr.filter(v.violations, (f) => f.code === LOST);
-              assert.deepStrictEqual(
-                Arr.flatMap(lost, ({ witness }) =>
-                  Arr.flatMap(witness, (step) =>
-                    step._tag === "tick" && step.fault !== null
-                      ? [step.fault.kind]
-                      : []
-                  )
-                ),
-                [needed],
-                kind
-              );
-            }
-            const laws = Arr.filter(v.violations, ({ code }) =>
-              [LOST, COLD, FLIP, DRIFT].includes(code)
-            );
-            yield* Effect.forEach(
-              laws,
-              Effect.fnUntraced(function* (finding) {
-                const { code, witness } = finding;
-                const label = `${kind} ${code} ${JSON.stringify(witness)}`;
-                const again = yield* replay(kind, scenario, finding, witness);
-                assert.include(again, code, label);
-                yield* Effect.forEach(
-                  witness,
-                  (_step, cut) =>
-                    Effect.map(
-                      replay(kind, scenario, finding, Arr.remove(witness, cut)),
-                      (less) => {
-                        assert.notInclude(less, code, `${label} cut ${cut}`);
-                      }
-                    ),
-                  { concurrency: 1, discard: true }
+  for (const [index, entry] of EXPECTED.entries()) {
+    it.effect(
+      `names exactly the laws each broken reconciler violates with a minimal replayable witness for ${entry[0]}`,
+      () =>
+        checkTapeRuns({
+          seed: 0x0337_0001 + index,
+          runs: 1,
+          concurrency: 1,
+          gen: () => entry,
+          prop: ([kind, scenario, codes]) =>
+            Effect.gen(function* () {
+              const v = yield* run(worker(kind, scenario), scenario);
+              assert.deepStrictEqual(codesOf(v), [...codes], kind);
+              assert.isFalse(v.accepted);
+              if (kind === "hidden") return;
+              const needed = FAULT_NEEDED.get(kind);
+              if (needed !== undefined) {
+                const lost = Arr.filter(v.violations, (f) => f.code === LOST);
+                assert.deepStrictEqual(
+                  Arr.flatMap(lost, ({ witness }) =>
+                    Arr.flatMap(witness, (step) =>
+                      step._tag === "tick" && step.fault !== null
+                        ? [step.fault.kind]
+                        : []
+                    )
+                  ),
+                  [needed],
+                  kind
                 );
-              }),
-              { concurrency: 1, discard: true }
-            );
-          }),
-      }),
-    90_000
-  );
+              }
+              const laws = Arr.filter(v.violations, ({ code }) =>
+                [LOST, COLD, FLIP, DRIFT].includes(code)
+              );
+              yield* Effect.forEach(
+                laws,
+                Effect.fnUntraced(function* (finding) {
+                  const { code, witness } = finding;
+                  const label = `${kind} ${code} ${JSON.stringify(witness)}`;
+                  const again = yield* replay(kind, scenario, finding, witness);
+                  assert.include(again, code, label);
+                  yield* Effect.forEach(
+                    witness,
+                    (_step, cut) =>
+                      Effect.map(
+                        replay(
+                          kind,
+                          scenario,
+                          finding,
+                          Arr.remove(witness, cut)
+                        ),
+                        (less) => {
+                          assert.notInclude(less, code, `${label} cut ${cut}`);
+                        }
+                      ),
+                    { concurrency: 1, discard: true }
+                  );
+                }),
+                { concurrency: 1, discard: true }
+              );
+            }),
+        }),
+      90_000
+    );
+  }
 
   it.effect(
     "accepts every level-triggered reconciler with faults and returning flips exercised",

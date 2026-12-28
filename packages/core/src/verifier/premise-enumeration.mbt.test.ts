@@ -11,6 +11,7 @@ import {
   type Tape,
 } from "../tape-replay.fake.ts";
 import { runDriverBatch } from "./driver-batch.fake.ts";
+import { probeTheorems } from "./driver-probe.fake.ts";
 
 const TIMEOUT = 120_000;
 const RUNS = 70;
@@ -172,106 +173,106 @@ const Rows = Schema.fromJsonString(
   Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String]))
 );
 
+const premises = (direct: boolean) =>
+  Effect.gen(function* () {
+    const gen = (t: Tape) => ({
+      prefix: t.int(0, PREFIXES.length - 1),
+      goal: goalOf(t, 4),
+    });
+    const drawn = drawTapeRuns({ seed: 0x243_004, runs: RUNS, gen });
+    const text = `${PRELUDE}${Arr.join(
+      Arr.map(drawn, ({ value }, run) =>
+        render(`t${String(run)}`, PREFIXES[value.prefix]?.[0] ?? "", value.goal)
+      ),
+      "\n"
+    )}\n`;
+    const out = direct
+      ? yield* probeTheorems("premises")(text)
+      : yield* Effect.flatMap(
+          runDriverBatch([{ text, audit: true }]),
+          ([outcome]) =>
+            Effect.fromResult(outcome ?? Result.fail("missing outcome"))
+        );
+    const found = new Map<
+      string,
+      ReadonlyArray<readonly [string, string, string]>
+    >();
+    for (const line of Str.split("\n")(out)) {
+      const [, name = "", raw = ""] = /^n:PREM:([^:]+):(.*)$/u.exec(line) ?? [];
+      if (name === "") continue;
+      assert.isFalse(found.has(name), name);
+      found.set(name, yield* Schema.decodeEffect(Rows)(raw));
+    }
+    const texts = new Map<string, string>();
+    const sizes = new Set<number>();
+    const repeated = new Set<string>();
+    yield* replayTapeRuns({
+      drawn,
+      gen,
+      prop: ({ prefix, goal }, run) =>
+        Effect.sync(() => {
+          const id = `t${String(run)}`;
+          const label = `${id} ${JSON.stringify({ prefix, goal })}`;
+          const expected = Arr.map(
+            Arr.dedupeWith(
+              listed(
+                goal,
+                Arr.map(PREFIXES[prefix]?.[1] ?? [], (premise, i) => ({
+                  place: `prefix ${String(i)}`,
+                  premise,
+                }))
+              ),
+              (a, b) => a.place === b.place
+            ),
+            ({ premise }) => premise
+          );
+          const rows = found.get(id) ?? [["", "missing", ""] as const];
+          sizes.add(rows.length);
+          assert.deepStrictEqual(
+            Arr.map(rows, ([binder, text]) => [binder, text]),
+            Arr.map(expected, ([binder, text]) => [binder, text]),
+            label
+          );
+          const raws = Arr.map(rows, ([, , raw]) => raw);
+          assert.strictEqual(new Set(raws).size, rows.length, label);
+          if (new Set(Arr.map(rows, ([, text]) => text)).size < rows.length)
+            repeated.add(id);
+          for (const [, text, raw] of rows) {
+            const key = `${String(prefix)} ${raw}`;
+            assert.strictEqual(texts.get(key) ?? text, text, label);
+            texts.set(key, text);
+          }
+        }),
+    });
+    for (const size of [0, 1, 2, 3]) assert.isTrue(sizes.has(size));
+    assert.isAbove(repeated.size, 4);
+    const [distinct, doubled, branches] = Arr.map(
+      ["distinct", "doubled", "branches"],
+      (name) => found.get(name) ?? []
+    );
+    const shown = Arr.map([distinct, doubled, branches], (rows) =>
+      Arr.map(rows ?? [], ([binder, text]) => `${binder} : ${text}`)
+    );
+    assert.deepStrictEqual(shown, [
+      ["hx : x > 0", "hy : y > 0"],
+      ["hx : x > 0", "hy : x > 0"],
+      ["a : x < 3", "a : x < 3"],
+    ]);
+    assert.strictEqual(distinct?.[0]?.[2], doubled?.[0]?.[2]);
+    assert.notStrictEqual(distinct?.[1]?.[2], doubled?.[1]?.[2]);
+    assert.notStrictEqual(branches?.[0]?.[2], branches?.[1]?.[2]);
+    assert.deepStrictEqual(
+      Arr.map(found.get("Bundle.small") ?? [], ([, text]) => text),
+      ["Bundle"]
+    );
+  });
 it.live(
   "lists every premise binder that a theorem still assumes exactly once, in order, through definitions, conjunctions, and refutations",
-  () =>
-    Effect.gen(function* () {
-      const gen = (t: Tape) => ({
-        prefix: t.int(0, PREFIXES.length - 1),
-        goal: goalOf(t, 4),
-      });
-      const drawn = drawTapeRuns({ seed: 0x243_004, runs: RUNS, gen });
-      const [outcome] = yield* runDriverBatch([
-        {
-          text: `${PRELUDE}${Arr.join(
-            Arr.map(drawn, ({ value }, run) =>
-              render(
-                `t${String(run)}`,
-                PREFIXES[value.prefix]?.[0] ?? "",
-                value.goal
-              )
-            ),
-            "\n"
-          )}\n`,
-          audit: true,
-        },
-      ]);
-      const out = yield* Effect.fromResult(
-        outcome ?? Result.fail("missing outcome")
-      );
-      const found = new Map<
-        string,
-        ReadonlyArray<readonly [string, string, string]>
-      >();
-      for (const line of Str.split("\n")(out)) {
-        const [, name = "", raw = ""] =
-          /^n:PREM:([^:]+):(.*)$/u.exec(line) ?? [];
-        if (name === "") continue;
-        assert.isFalse(found.has(name), name);
-        found.set(name, yield* Schema.decodeEffect(Rows)(raw));
-      }
-      const texts = new Map<string, string>();
-      const sizes = new Set<number>();
-      const repeated = new Set<string>();
-      yield* replayTapeRuns({
-        drawn,
-        gen,
-        prop: ({ prefix, goal }, run) =>
-          Effect.sync(() => {
-            const id = `t${String(run)}`;
-            const label = `${id} ${JSON.stringify({ prefix, goal })}`;
-            const expected = Arr.map(
-              Arr.dedupeWith(
-                listed(
-                  goal,
-                  Arr.map(PREFIXES[prefix]?.[1] ?? [], (premise, i) => ({
-                    place: `prefix ${String(i)}`,
-                    premise,
-                  }))
-                ),
-                (a, b) => a.place === b.place
-              ),
-              ({ premise }) => premise
-            );
-            const rows = found.get(id) ?? [["", "missing", ""] as const];
-            sizes.add(rows.length);
-            assert.deepStrictEqual(
-              Arr.map(rows, ([binder, text]) => [binder, text]),
-              Arr.map(expected, ([binder, text]) => [binder, text]),
-              label
-            );
-            const raws = Arr.map(rows, ([, , raw]) => raw);
-            assert.strictEqual(new Set(raws).size, rows.length, label);
-            if (new Set(Arr.map(rows, ([, text]) => text)).size < rows.length)
-              repeated.add(id);
-            for (const [, text, raw] of rows) {
-              const key = `${String(prefix)} ${raw}`;
-              assert.strictEqual(texts.get(key) ?? text, text, label);
-              texts.set(key, text);
-            }
-          }),
-      });
-      for (const size of [0, 1, 2, 3]) assert.isTrue(sizes.has(size));
-      assert.isAbove(repeated.size, 4);
-      const [distinct, doubled, branches] = Arr.map(
-        ["distinct", "doubled", "branches"],
-        (name) => found.get(name) ?? []
-      );
-      const shown = Arr.map([distinct, doubled, branches], (rows) =>
-        Arr.map(rows ?? [], ([binder, text]) => `${binder} : ${text}`)
-      );
-      assert.deepStrictEqual(shown, [
-        ["hx : x > 0", "hy : y > 0"],
-        ["hx : x > 0", "hy : x > 0"],
-        ["a : x < 3", "a : x < 3"],
-      ]);
-      assert.strictEqual(distinct?.[0]?.[2], doubled?.[0]?.[2]);
-      assert.notStrictEqual(distinct?.[1]?.[2], doubled?.[1]?.[2]);
-      assert.notStrictEqual(branches?.[0]?.[2], branches?.[1]?.[2]);
-      assert.deepStrictEqual(
-        Arr.map(found.get("Bundle.small") ?? [], ([, text]) => text),
-        ["Bundle"]
-      );
-    }),
+  () => premises(false),
+  TIMEOUT
+);
+it.live(
+  "enumerates the generated binder trees directly with the surviving premise predicate",
+  () => premises(true),
   TIMEOUT
 );

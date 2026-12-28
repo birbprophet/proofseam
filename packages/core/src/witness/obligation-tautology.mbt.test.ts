@@ -6,7 +6,6 @@ import * as vm from "node:vm";
 import { assert } from "@effect/vitest";
 import { checkTape, exploreModel } from "@milkenjoyer/formal/mbt";
 import type * as C from "@proofseam/core/contract";
-import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Num from "effect/Number";
@@ -19,6 +18,8 @@ import * as Str from "effect/String";
 import { exhaustive } from "../exhaustive.fake.ts";
 import { it } from "../split-suite.fake.ts";
 import { checkTapeRuns, type Tape } from "../tape-replay.fake.ts";
+import { collectDiagnostics, runAnalyze } from "./dx.ts";
+import * as W from "./obligation-tautology.ts";
 
 const IMPORTS = `import { Verify, checkTape } from "@milkenjoyer/formal/mbt";
 import * as fc from "fast-check";
@@ -2657,7 +2658,7 @@ const caseAt = <T>(cases: ReadonlyArray<T>, run: number): T =>
   Arr.getUnsafe(cases, run % cases.length);
 const scan = (source: string) =>
   Arr.map(
-    W.collectDiagnostics({ source, filename: "suite.mbt.test.ts" }),
+    collectDiagnostics({ source, filename: "suite.mbt.test.ts" }),
     ({ code, line }) => ({ code, line })
   );
 type Expr =
@@ -3051,72 +3052,110 @@ const k = ${captured ? "m.r" : "target"}; ${lost}\nassert(m.r === k);`)}`;
   30_000
 );
 
+const negativeCases = ({
+  start,
+  runs,
+}: {
+  readonly start: number;
+  readonly runs: number;
+}) =>
+  checkTapeRuns({
+    seed: 0x0246_0002 + start,
+    runs,
+    concurrency: 1,
+    gen: (t, run) => ({
+      make: caseAt(NEGATIVE, start + run),
+      depth: t.int(1, 6),
+    }),
+    prop: ({ make, depth }) =>
+      Effect.sync(() => {
+        const source = `${IMPORTS}${make(depth)}`;
+        assert.deepStrictEqual(scan(source), [], source);
+      }),
+  });
+
 it.effect(
   "accepts falsifiable obligations that share the syntax of a tautology",
+  () => negativeCases({ start: 0, runs: NEGATIVE.length * 2 }),
+  30_000
+);
+it.effect(
+  "checks representative falsifiable obligations at their replay seeds",
   () =>
-    checkTapeRuns({
-      seed: 0x0246_0002,
-      runs: NEGATIVE.length * 2,
-      concurrency: 1,
-      gen: (t, run) => ({
-        make: caseAt(NEGATIVE, run),
-        depth: t.int(1, 6),
-      }),
-      prop: ({ make, depth }) =>
-        Effect.sync(() => {
-          const source = `${IMPORTS}${make(depth)}`;
-          assert.deepStrictEqual(scan(source), [], source);
-        }),
-    }),
+    Effect.forEach(
+      [0, 1, 4, 31, 38, 48, 62, 67, 73, 82, 102, 136],
+      (start) => negativeCases({ start, runs: 1 }),
+      { concurrency: 1, discard: true }
+    ),
   30_000
 );
 
+const positiveCases = ({
+  start,
+  runs,
+}: {
+  readonly start: number;
+  readonly runs: number;
+}) =>
+  checkTapeRuns({
+    seed: 0x0246_0001 + start,
+    runs,
+    concurrency: 1,
+    gen: (t, run) => ({
+      entry: caseAt(POSITIVE, start + run),
+      depth: t.int(1, 6),
+      pad: t.int(0, 5),
+    }),
+    prop: ({ entry, depth, pad }) =>
+      Effect.sync(() => {
+        const [code, make] = entry;
+        const marked = `${IMPORTS}${Str.repeat(pad)("\n")}${make(depth)}`;
+        const lineAt = (mark: string) =>
+          Arr.findFirstIndex(Str.split("\n")(marked), Str.includes(mark)).pipe(
+            Option.map(Num.increment)
+          );
+        const [at, open] = [lineAt(MARK), lineAt(OPEN_MARK)];
+        const source = Str.replace(
+          OPEN_MARK,
+          ""
+        )(Str.replace(MARK, "")(marked));
+        assert.isTrue(Option.isSome(at), marked);
+        const key = (f: {
+          readonly code: string;
+          readonly line: number | undefined;
+        }) => `${f.code}:${String(f.line)}`;
+        assert.deepStrictEqual(
+          Arr.sort(Arr.map(scan(source), key), Order.String),
+          Arr.sort(
+            [
+              ...Arr.map(Option.toArray(at), (line) => key({ code, line })),
+              ...Arr.map(Option.toArray(open), (line) =>
+                key({ code: UNRESOLVED, line })
+              ),
+            ],
+            Order.String
+          ),
+          source
+        );
+      }),
+  });
+
 it.effect(
   "flags every circular and vacuous obligation form at its exact line through random alias depths",
+  () => positiveCases({ start: 0, runs: POSITIVE.length * 2 }),
+  30_000
+);
+it.effect(
+  "checks representative circular and vacuous obligations at their replay seeds",
   () =>
-    checkTapeRuns({
-      seed: 0x0246_0001,
-      runs: POSITIVE.length * 2,
-      concurrency: 1,
-      gen: (t, run) => ({
-        entry: caseAt(POSITIVE, run),
-        depth: t.int(1, 6),
-        pad: t.int(0, 5),
-      }),
-      prop: ({ entry, depth, pad }) =>
-        Effect.sync(() => {
-          const [code, make] = entry;
-          const marked = `${IMPORTS}${Str.repeat(pad)("\n")}${make(depth)}`;
-          const lineAt = (mark: string) =>
-            Arr.findFirstIndex(
-              Str.split("\n")(marked),
-              Str.includes(mark)
-            ).pipe(Option.map(Num.increment));
-          const [at, open] = [lineAt(MARK), lineAt(OPEN_MARK)];
-          const source = Str.replace(
-            OPEN_MARK,
-            ""
-          )(Str.replace(MARK, "")(marked));
-          assert.isTrue(Option.isSome(at), marked);
-          const key = (f: {
-            readonly code: string;
-            readonly line: number | undefined;
-          }) => `${f.code}:${String(f.line)}`;
-          assert.deepStrictEqual(
-            Arr.sort(Arr.map(scan(source), key), Order.String),
-            Arr.sort(
-              [
-                ...Arr.map(Option.toArray(at), (line) => key({ code, line })),
-                ...Arr.map(Option.toArray(open), (line) =>
-                  key({ code: UNRESOLVED, line })
-                ),
-              ],
-              Order.String
-            ),
-            source
-          );
-        }),
-    }),
+    Effect.forEach(
+      [
+        8, 21, 32, 34, 50, 53, 55, 69, 71, 76, 78, 80, 84, 114, 142, 145, 151,
+        169, 186,
+      ],
+      (start) => positiveCases({ start, runs: 1 }),
+      { concurrency: 1, discard: true }
+    ),
   30_000
 );
 
@@ -3168,7 +3207,7 @@ it.effect(
           const { filename = "suite.mbt.test.ts", ...rest } = surface;
           const source = rest.source(depth);
           assert.deepStrictEqual(
-            Arr.map(W.collectDiagnostics({ source, filename }), (f) => f.code),
+            Arr.map(collectDiagnostics({ source, filename }), (f) => f.code),
             rest.codes,
             source
           );
@@ -3727,7 +3766,7 @@ it.effect(
             const from = circular ? "target" : "f(target)";
             const body = `${chain(depth, from)}assert(${last(depth)} === target);`;
             fs.writeFileSync(file, `${IMPORTS}${prop(body)}`);
-            const run = yield* W.runAnalyze({ cwd: dir, operation: "check" });
+            const run = yield* runAnalyze({ cwd: dir, operation: "check" });
             assert.strictEqual(run.exitCode, circular ? 2 : 0, run.output);
             assert.strictEqual(Str.includes(CIRCULAR)(run.output), circular);
           }),
@@ -6531,7 +6570,7 @@ it.effect(
               });
             assert.deepStrictEqual(analyze(false), analyze(true), name);
             const actual = Arr.map(
-              W.collectDiagnostics({ filename, source }),
+              collectDiagnostics({ filename, source }),
               (f) => f.code
             );
             assert.deepStrictEqual(actual, expected, name);
