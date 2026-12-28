@@ -415,8 +415,142 @@ fn is_prefix_entry<'a, H: TelHost<'a>>(
 const FIT_STACK: usize = 9;
 const _: () = assert!(FIT_SIZE == 9);
 
+#[cfg(test)]
+pub(super) mod proj_probe {
+    extern crate std;
+
+    use core::cell::Cell;
+
+    std::thread_local! {
+        static COUNT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct Guard(usize);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            COUNT.with(|cell| cell.set(self.0));
+        }
+    }
+
+    pub(super) fn record() {
+        COUNT.with(|cell| cell.set(cell.get().saturating_add(1)));
+    }
+
+    pub(in crate::nbe) fn with<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        let prev = COUNT.with(|cell| cell.replace(0));
+        let _guard = Guard(prev);
+        let out = f();
+        let visits = COUNT.with(Cell::get);
+        (out, visits)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FitCheck {
+    Fits,
+    Exceeds,
+    Unknown,
+}
+
+enum PeelStep {
+    Term(TermId),
+    Exceeds,
+    Unknown,
+}
+
+pub(super) const FIT_PRECHECK_VISITS: u32 = FIT_SIZE * 2;
+
+fn peel_proj_limited(terms: &Terms<'_>, mut term: TermId, visits: &mut u32) -> PeelStep {
+    while let Node::Proj { value, .. } = terms.get(term).node {
+        #[cfg(test)]
+        proj_probe::record();
+        let Some(left) = visits.checked_sub(1) else {
+            return PeelStep::Unknown;
+        };
+        *visits = left;
+        let forward = (!term.is_base() && value.is_base())
+            || (term.is_base() == value.is_base() && value.0 < term.0);
+        if !forward {
+            return PeelStep::Exceeds;
+        }
+        term = value;
+    }
+    PeelStep::Term(term)
+}
+
+fn precheck_non_proj(
+    terms: &Terms<'_>,
+    root: TermId,
+    mut budget: u32,
+    max_visits: u32,
+) -> FitCheck {
+    let mut pending = [TermId(0); FIT_STACK];
+    let mut sp = 0_usize;
+    let mut cur = root;
+    let mut visits = max_visits;
+    loop {
+        let term = match peel_proj_limited(terms, cur, &mut visits) {
+            PeelStep::Term(term) => term,
+            PeelStep::Exceeds => return FitCheck::Exceeds,
+            PeelStep::Unknown => return FitCheck::Unknown,
+        };
+        let Some(left_visits) = visits.checked_sub(1) else {
+            return FitCheck::Unknown;
+        };
+        visits = left_visits;
+        let Some(left) = budget.checked_sub(1) else {
+            return FitCheck::Exceeds;
+        };
+        budget = left;
+        match terms.get(term).node {
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                let Some(slot) = pending.get_mut(sp) else {
+                    return FitCheck::Exceeds;
+                };
+                *slot = a;
+                sp = sp.wrapping_add(1);
+                cur = b;
+                continue;
+            }
+            Node::Let(a, b, c) => {
+                let Some(first) = pending.get_mut(sp) else {
+                    return FitCheck::Exceeds;
+                };
+                *first = a;
+                sp = sp.wrapping_add(1);
+                let Some(second) = pending.get_mut(sp) else {
+                    return FitCheck::Exceeds;
+                };
+                *second = b;
+                sp = sp.wrapping_add(1);
+                cur = c;
+                continue;
+            }
+            Node::Proj { .. } => return FitCheck::Exceeds,
+            Node::BVar(_)
+            | Node::FVar { .. }
+            | Node::Sort(_)
+            | Node::Const { .. }
+            | Node::Nat(_)
+            | Node::Str(_)
+            | Node::Bytes(_) => {}
+        }
+        let Some(next) = sp.checked_sub(1) else {
+            return FitCheck::Fits;
+        };
+        sp = next;
+        let Some(&item) = pending.get(sp) else {
+            return FitCheck::Exceeds;
+        };
+        cur = item;
+    }
+}
+
 fn peel_proj(terms: &Terms<'_>, mut term: TermId) -> Option<TermId> {
     while let Node::Proj { value, .. } = terms.get(term).node {
+        #[cfg(test)]
+        proj_probe::record();
         let forward = (!term.is_base() && value.is_base())
             || (term.is_base() == value.is_base() && value.0 < term.0);
         if !forward {
@@ -435,14 +569,7 @@ fn consume_non_proj(terms: &Terms<'_>, root: TermId, mut budget: u32) -> Option<
         let term = peel_proj(terms, cur)?;
         budget = budget.checked_sub(1)?;
         match terms.get(term).node {
-            Node::App(a, b) => {
-                let slot = pending.get_mut(sp)?;
-                *slot = b;
-                sp = sp.wrapping_add(1);
-                cur = a;
-                continue;
-            }
-            Node::Lam(a, b) | Node::Pi(a, b) => {
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
                 let slot = pending.get_mut(sp)?;
                 *slot = a;
                 sp = sp.wrapping_add(1);
@@ -521,7 +648,17 @@ fn fits_mixed_guarded<'a, H: TelHost<'a>>(
             | (Node::Lam(..), Cell::Lam { .. })
             | (Node::Pi(..), Cell::Pi { .. })
     );
-    if !matches_root || consume_non_proj(&host.tel_heap().terms, wanted, fit_size).is_none() {
+    if !matches_root
+        || matches!(
+            precheck_non_proj(
+                &host.tel_heap().terms,
+                wanted,
+                fit_size,
+                FIT_PRECHECK_VISITS,
+            ),
+            FitCheck::Exceeds
+        )
+    {
         return Ok(false);
     }
     fits_mixed_entry(host, wanted, scope, actual, fit_size)
@@ -637,6 +774,8 @@ fn fits_mixed_entry<'a, H: TelHost<'a>>(
                 if name != other || idx != at {
                     return Ok(false);
                 }
+                #[cfg(test)]
+                proj_probe::record();
                 term = value;
                 actual = inner;
                 continue;
