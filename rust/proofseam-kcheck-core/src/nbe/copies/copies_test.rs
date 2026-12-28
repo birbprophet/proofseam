@@ -1,7 +1,8 @@
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use super::super::table::{Paged, hash2, index, pair, ranks, split};
+use super::super::table::{Kept, Paged, hash2, index, pair, ranks, split};
 use super::super::term::{Node, Term, TermId};
 use super::{COPIED, Copies, DEPTH, FAR, LAMBDA, PI, PROJECTIONS, VARIABLE};
 use crate::level::{LevelId, NameId};
@@ -16,6 +17,8 @@ struct ReferenceCopies {
     outlines: Vec<(u64, u64)>,
     far: Paged,
     slots: Vec<u64>,
+    known: BTreeMap<(u64, u64), u32>,
+    kept: Kept,
 }
 
 impl ReferenceCopies {
@@ -97,8 +100,10 @@ impl ReferenceCopies {
         Some((pair(first, second), marks | tag))
     }
 
-    fn note(&mut self, terms: &[Term], range: Range<usize>) {
+    fn note(&mut self, terms: &[Term], range: Range<usize>, kept: Kept) {
         self.enabled = true;
+        self.kept = kept;
+        self.known.clear();
         self.near.clear();
         self.outlines.clear();
         self.far.clear();
@@ -142,6 +147,10 @@ impl ReferenceCopies {
 
     fn find(&mut self, terms: &[Term], id: u32, term: &Term, depth: u32) -> Option<u32> {
         let outline = self.outline(terms, term, depth)?;
+        if self.kept == Kept::Every {
+            let first = *self.known.entry(outline).or_insert(id);
+            return Some(first).filter(|&first| first != id);
+        }
         let hash = hash2(outline.0, outline.1);
         let slot = index(hash) & self.slots.len().wrapping_sub(1);
         let (tag, known) = split(*self.slots.get(slot)?);
@@ -240,60 +249,148 @@ fn first_of(copies: &mut Copies, terms: &[Term], tid: TermId) -> TermId {
         .map_or(tid, |info| copies.first_known(terms, tid, info))
 }
 
+type Renaming = BTreeMap<u32, u32>;
+
+fn merged(first: &Renaming, second: &Renaming, binds: u32) -> Option<Renaming> {
+    let mut all = first.clone();
+    for (&left, &right) in second {
+        match (left.checked_sub(binds), right.checked_sub(binds)) {
+            (None, None) if left == right => {}
+            (Some(left), Some(right)) => {
+                if *all.entry(left).or_insert(right) != right {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    all.values().is_sorted_by(|a, b| a < b).then_some(all)
+}
+
+fn renaming(
+    terms: &[Term],
+    left: TermId,
+    right: TermId,
+    known: &mut BTreeMap<(u32, u32), Option<Renaming>>,
+) -> Option<Renaming> {
+    if let Some(found) = known.get(&(left.0, right.0)) {
+        return found.clone();
+    }
+    let node = |at: TermId| terms.get(index(at.0)).map(|term| term.node);
+    let mut both = |a, b, c, d, binds| {
+        let first = renaming(terms, a, b, known)?;
+        merged(&first, &renaming(terms, c, d, known)?, binds)
+    };
+    let found = match (node(left)?, node(right)?) {
+        (Node::BVar(a), Node::BVar(b)) => Some(Renaming::from([(a, b)])),
+        (Node::App(a, c), Node::App(b, d)) => both(a, b, c, d, 0),
+        (Node::Lam(a, c), Node::Lam(b, d)) | (Node::Pi(a, c), Node::Pi(b, d)) => {
+            both(a, b, c, d, 1)
+        }
+        (
+            Node::Proj { name, idx, value },
+            Node::Proj {
+                name: other,
+                idx: at,
+                value: inner,
+            },
+        ) if (name, idx) == (other, at) => renaming(terms, value, inner, known),
+        _ if left == right => {
+            let mask = terms.get(index(left.0))?.mask;
+            let free = (0..31).filter(|&at| mask.wrapping_shr(at) & 1 != 0);
+            Some(free.map(|at| (at, at)).collect())
+        }
+        _ => None,
+    };
+    known.insert((left.0, right.0), found.clone());
+    found
+}
+
+const RANGES: [Range<usize>; 9] = [
+    0..0,
+    0..200,
+    200..400,
+    400..600,
+    600..800,
+    100..500,
+    300..750,
+    0..800,
+    700..800,
+];
+
 #[test]
-fn copies_matches_reference_across_batches_distant_dags_and_wraparound() {
+fn copies_matches_reference_across_batches_and_distant_dags() {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     let terms = build_random_terms(&mut state);
     let mut fast = Copies::default();
     let mut ref_copies = ReferenceCopies::default();
     fast.fit(terms.len());
     ref_copies.fit(terms.len());
-    fast.slots.stamp = u32::MAX.wrapping_sub(2);
+    let mut matched = [0_usize; 2];
+    let mut distant_hits = [0_usize; 2];
+    for (mode, kept) in [Kept::Latest, Kept::Every].into_iter().enumerate() {
+        for range in RANGES {
+            fast.note(&terms, range.clone(), kept);
+            ref_copies.note(&terms, range.clone(), kept);
+            for id in 0..u32::try_from(terms.len()).unwrap_or(0) {
+                let tid = TermId(id);
+                assert_eq!(
+                    fast.copied(tid),
+                    ref_copies.copied(tid),
+                    "copied {id} {range:?} {kept:?}"
+                );
+                let got = first_of(&mut fast, &terms, tid);
+                let expected = ref_copies.first(&terms, tid);
+                assert_eq!(got, expected, "first {id} {range:?} {kept:?}");
+                if got != tid {
+                    let far = usize::from(!range.contains(&index(id)));
+                    for (tally, more) in [(&mut matched, 1), (&mut distant_hits, far)] {
+                        if let Some(count) = tally.get_mut(mode) {
+                            *count = count.saturating_add(more);
+                        }
+                    }
+                }
+            }
+            for _ in 0..300 {
+                let id = next_rand(&mut state, terms.len());
+                let tid = TermId(id);
+                let got = first_of(&mut fast, &terms, tid);
+                let expected = ref_copies.first(&terms, tid);
+                assert_eq!(got, expected, "repeat {id} {range:?} {kept:?}");
+            }
+        }
+    }
+    let [latest, every] = matched;
+    assert!(latest > 0 && every > latest, "{latest} {every}");
+    assert!(distant_hits.iter().all(|&hits| hits > 0));
+}
 
-    let ranges = [
-        0..0,
-        0..200,
-        200..400,
-        400..600,
-        600..800,
-        100..500,
-        300..750,
-        0..800,
-        700..800,
-    ];
-    let mut matched = 0_usize;
-    let mut distant_hits = 0_usize;
-    for range in ranges {
-        fast.note(&terms, range.clone());
-        ref_copies.note(&terms, range.clone());
-        for id in 0..u32::try_from(terms.len()).unwrap_or(0) {
-            let tid = TermId(id);
-            assert_eq!(
-                fast.copied(tid),
-                ref_copies.copied(tid),
-                "copied {id} {range:?}"
-            );
-            let got = first_of(&mut fast, &terms, tid);
-            let expected = ref_copies.first(&terms, tid);
-            assert_eq!(got, expected, "first {id} {range:?}");
-            if got != tid {
-                matched = matched.saturating_add(1);
-                if !range.contains(&index(id)) {
-                    distant_hits = distant_hits.saturating_add(1);
+#[test]
+fn every_copy_is_an_order_preserving_renaming_of_its_first() {
+    let mut copies = Copies::default();
+    let mut found = 0_usize;
+    for seed in 1..=12_u64 {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let terms = build_random_terms(&mut state);
+        let mut known = BTreeMap::new();
+        copies.fit(terms.len());
+        for range in RANGES {
+            for kept in [Kept::Latest, Kept::Every] {
+                copies.note(&terms, range.clone(), kept);
+                for id in (0..u32::try_from(terms.len()).unwrap_or(0)).map(TermId) {
+                    let first = first_of(&mut copies, &terms, id);
+                    if first != id {
+                        assert!(
+                            renaming(&terms, id, first, &mut known).is_some(),
+                            "seed {seed} {range:?} {kept:?}: {id:?} is not {first:?}"
+                        );
+                        found = found.saturating_add(1);
+                    }
                 }
             }
         }
-        for _ in 0..300 {
-            let id = next_rand(&mut state, terms.len());
-            let tid = TermId(id);
-            let got = first_of(&mut fast, &terms, tid);
-            let expected = ref_copies.first(&terms, tid);
-            assert_eq!(got, expected, "repeat {id} {range:?}");
-        }
     }
-    assert!(matched > 0);
-    assert!(distant_hits > 0);
-    assert!(fast.slots.stamp >= 1 && fast.slots.stamp < 16);
+    assert!(found > 1_000, "{found}");
 }
 
 #[test]
@@ -331,7 +428,7 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
     );
 
     let mut terms = Terms::new(&source, 1 << 10, true, Spare::default());
-    terms.note_copies(2..3);
+    terms.note_copies(2..3, Kept::Every);
 
     let base_lam = TermId(1);
     let base_lam_info = *source.base().get(1).ok_or("missing base lambda")?;
@@ -348,7 +445,7 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
     );
 
     let mut direct = Copies::default();
-    direct.note(source.base().all(), 2..3);
+    direct.note(source.base().all(), 2..3, Kept::Every);
     assert_eq!(
         direct.first_known(source.base().all(), base_lam, &base_lam_info),
         base_lam

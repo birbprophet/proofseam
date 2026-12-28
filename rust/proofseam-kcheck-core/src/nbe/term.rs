@@ -10,7 +10,7 @@ use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::layer::Layer;
 use super::source::{Source, hash_nat};
-use super::table::{Interner, Memo, hash2, index, pair, split};
+use super::table::{Interner, Kept, Memo, hash2, index, pair, split};
 use crate::level::{LevelArena, LevelId, NameId};
 use crate::nat::Nat;
 
@@ -752,8 +752,8 @@ impl<'a> Terms<'a> {
         info.shared() || self.copies.copied(term)
     }
 
-    pub fn note_copies(&mut self, range: Range<usize>) {
-        self.copies.note(self.base, range);
+    pub fn note_copies(&mut self, range: Range<usize>, kept: Kept) {
+        self.copies.note(self.base, range, kept);
     }
 
     pub fn clear_scratch(&mut self) {
