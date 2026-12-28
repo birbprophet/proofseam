@@ -10,12 +10,16 @@ use crate::limits::Limits;
 const TYPES: &str = r"
 (axiom A () Type)
 (axiom x () A)
+(axiom y () A)
 (def Alias () Type A)
 (axiom P () Prop)
 (axiom p () P)
 (data Wrap () 1 0 0 - (-> Type Type) ((Wrap.mk 1 (! (X Type) (-> X (Wrap X)))))
  ((Wrap.rec (u) n 1 1 ((X Type) (m (-> (Wrap X) (S u))) (i (! (v X) (m (Wrap.mk X v)))))
   (! (t (Wrap X)) (m t)) ((Wrap.mk 1 (\ (v X) (i v)))))))
+(data Pair () 2 0 0 - (-> Type Type Type) ((Pair.mk 2 (! (X Type) (Y Type) (-> X Y (Pair X Y)))))
+ ((Pair.rec (u) n 1 1 ((X Type) (Y Type) (m (-> (Pair X Y) (S u))) (i (! (a X) (b Y) (m (Pair.mk X Y a b)))))
+  (! (t (Pair X Y)) (m t)) ((Pair.mk 2 (\ (a X) (b Y) (i a b)))))))
 (data Triple () 0 0 0 - Type ((Triple.mk 3 (! (a A) (b A) (c A) Triple)))
  ((Triple.rec (u) n 1 1 ((m (-> Triple (S u))) (i (! (a A) (b A) (c A) (m (Triple.mk a b c)))))
   (! (t Triple) (m t)) ((Triple.mk 3 (\ (a A) (b A) (c A) (i a b c)))))))
@@ -660,6 +664,329 @@ fn tight_max_nodes_bounds_nested_seen_storage_and_restores_counters() -> Made<()
             c.outer_eval_frames = 0;
             Ok(())
         })?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Nest {
+    Left,
+    Right,
+    Mixed,
+}
+
+fn pair_tower(c: &mut Core<'_>, count: usize, nest: Nest, bad: bool) -> Res<Vec<Pair>> {
+    let pair = constant(c, "Pair")?;
+    let mk = constant(c, "Pair.mk")?;
+    let name = c.names.lookup("Pair").ok_or(Fail::Invalid)?;
+    let base = constant(c, "A")?;
+    let mut ty = base;
+    let mut levels = Vec::with_capacity(count);
+    for i in 0..count {
+        let left = match nest {
+            Nest::Left => true,
+            Nest::Right => false,
+            Nest::Mixed => i % 2 == 0,
+        };
+        levels.push((ty, left));
+        ty = if left {
+            c.heap.apply(pair, &[base, ty])?
+        } else {
+            c.heap.apply(pair, &[ty, base])?
+        };
+    }
+    let mut fields = Vec::with_capacity(count);
+    let mut sibs = Vec::with_capacity(count);
+    let mut at = c.heap.local(0, ty)?;
+    for &(_, left) in levels.iter().rev() {
+        fields.push(at);
+        if left {
+            sibs.push(c.projection(name, 1, at)?);
+            at = c.projection(name, 0, at)?;
+        } else {
+            sibs.push(c.projection(name, 0, at)?);
+            at = c.projection(name, 1, at)?;
+        }
+    }
+    let mut arg = if bad { constant(c, "y")? } else { at };
+    let mut pairs = Vec::with_capacity(count);
+    for (((level, left), field), sib) in levels
+        .into_iter()
+        .zip(fields.into_iter().rev())
+        .zip(sibs.into_iter().rev())
+    {
+        arg = if left {
+            c.heap.apply(mk, &[sib, arg, base, level])?
+        } else {
+            c.heap.apply(mk, &[arg, sib, level, base])?
+        };
+        pairs.push((arg, field));
+    }
+    Ok(pairs)
+}
+
+#[test]
+fn deep_left_right_and_mixed_pair_eta_stay_in_constant_depth() -> Made<()> {
+    for (nest, count) in [
+        (Nest::Left, 33_000),
+        (Nest::Right, 33_000),
+        (Nest::Mixed, 33_000),
+    ] {
+        for bad in [false, true] {
+            fresh(Switches::ALL, Limits::DEFAULT.max_nodes, |c| {
+                let pairs = pair_tower(c, count, nest, bad)?;
+                let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
+                let max_nodes = usize::try_from(c.limits.max_nodes).map_err(|_| Fail::Invalid)?;
+                c.limits.max_depth = 16;
+                let (res, stats) = super::seen_probe::with(Some(max_nodes), None, || c.conv(a, b));
+                assert_eq!(res, Ok(!bad));
+                assert!(!stats.budget_mismatch);
+                assert!(stats.events >= count, "{} < {count}", stats.events);
+                assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (0, 0, 0));
+                assert_eq!(c.caches.conv.get(key(a, b)), Some(u64::from(!bad)));
+                for (left, right) in pairs {
+                    assert_eq!(c.caches.conv.get(key(left, right)), Some(u64::from(!bad)));
+                }
+                Ok(())
+            })?;
+        }
+    }
+    for (nest, count) in [
+        (Nest::Left, 512_usize),
+        (Nest::Right, 512),
+        (Nest::Mixed, 512),
+    ] {
+        for bad in [false, true] {
+            let max_depth = if matches!(nest, Nest::Left) && bad {
+                count.saturating_add(16)
+            } else {
+                16
+            };
+            fresh(Switches::NONE, Limits::DEFAULT.max_nodes, |c| {
+                let pairs = pair_tower(c, count, nest, bad)?;
+                let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
+                let max_nodes = usize::try_from(c.limits.max_nodes).map_err(|_| Fail::Invalid)?;
+                c.limits.max_depth = u32::try_from(max_depth).map_err(|_| Fail::Invalid)?;
+                let (res, stats) = super::seen_probe::with(Some(max_nodes), None, || c.conv(a, b));
+                assert_eq!(
+                    res,
+                    Ok(!bad),
+                    "{nest:?} bad={bad} depth={} elided={}",
+                    c.depth,
+                    c.elided_depth
+                );
+                assert!(!stats.budget_mismatch);
+                assert_eq!(stats.peak_cap, 0);
+                assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (0, 0, 0));
+                assert_eq!(c.caches.conv.get(key(a, b)), None);
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn multi_field_mismatch_and_errors_never_commit_parent_or_visit_later_fields() -> Made<()> {
+    for bad_field in [0_u32, 1, 2] {
+        for switches in [Switches::ALL, Switches::NONE] {
+            for context in [
+                Context::Ordinary,
+                Context::Attempt(u64::MAX),
+                Context::Pending,
+            ] {
+                fresh(switches, Limits::DEFAULT.max_nodes, |c| {
+                    let (a, b) = build(c, Shape::Triple(Some(bad_field)))?;
+                    let name = c.names.lookup("Triple").ok_or(Fail::Invalid)?;
+                    let mut fields = Vec::new();
+                    for i in 0_u32..3 {
+                        let past = usize::try_from(2 - i).map_err(|_| Fail::Invalid)?;
+                        let arg = c.heap.app_field(a, 3, past).ok_or(Fail::Invalid)?;
+                        let proj = c.projection(name, i, b)?;
+                        fields.push((arg, proj));
+                    }
+                    if matches!(context, Context::Pending) {
+                        c.caches.begin_pending();
+                    }
+                    let answer = match context {
+                        Context::Ordinary | Context::Pending => c.conv(a, b).map(Some),
+                        Context::Attempt(budget) => c.attempt(budget, |c| c.conv(a, b)),
+                    };
+                    assert_eq!(answer, Ok(Some(false)));
+                    if switches == Switches::ALL {
+                        assert_eq!(c.caches.conv.get(key(a, b)), Some(0));
+                        for (i, &(arg, proj)) in fields.iter().enumerate() {
+                            let idx = u32::try_from(i).map_err(|_| Fail::Invalid)?;
+                            let expected = if arg == proj {
+                                None
+                            } else if idx < bad_field {
+                                Some(1)
+                            } else if idx == bad_field {
+                                Some(0)
+                            } else {
+                                None
+                            };
+                            assert_eq!(c.caches.conv.get(key(arg, proj)), expected);
+                        }
+                    } else {
+                        assert_eq!(c.caches.conv.get(key(a, b)), None);
+                    }
+                    if matches!(context, Context::Pending) {
+                        c.caches.end_pending();
+                        assert_eq!(c.caches.conv.get(key(a, b)), None);
+                    }
+                    assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (0, 0, 0));
+                    Ok(())
+                })?;
+            }
+        }
+    }
+    for switches in [Switches::ALL, Switches::NONE] {
+        fresh(switches, Limits::DEFAULT.max_nodes, |c| {
+            let (a, b) = build(c, Shape::Triple(None))?;
+            let max_nodes = usize::try_from(c.limits.max_nodes).map_err(|_| Fail::Invalid)?;
+            c.outer_eval_frames = max_nodes.saturating_sub(1);
+            assert_eq!(c.conv(a, b), Ok(true));
+            assert_eq!(
+                (c.outer_eval_frames, c.depth, c.elided_depth),
+                (max_nodes.saturating_sub(1), 0, 0)
+            );
+            c.outer_eval_frames = 0;
+            Ok(())
+        })?;
+    }
+    for bad in [false, true] {
+        for switches in [Switches::ALL, Switches::NONE] {
+            fresh(switches, Limits::DEFAULT.max_nodes, |c| {
+                let (a, b) = build(c, Shape::Triple(bad.then_some(1)))?;
+                let base_steps = {
+                    c.steps = 0;
+                    assert_eq!(c.conv(a, b), Ok(!bad));
+                    c.caches.conv.clear();
+                    c.steps = 0;
+                    assert_eq!(c.conv(a, b), Ok(!bad));
+                    c.steps
+                };
+                for limit in 0..base_steps {
+                    c.caches.conv.clear();
+                    c.steps = 0;
+                    c.limits.max_steps = limit;
+                    c.ceiling = limit;
+                    let res = c.conv(a, b);
+                    assert_eq!(res, Err(Code::STEPS));
+                    assert_eq!(c.caches.conv.get(key(a, b)), None);
+                    assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (0, 0, 0));
+                }
+                c.limits.max_steps = Limits::DEFAULT.max_steps;
+                c.ceiling = c.limits.max_steps;
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pair_eta_cliffs_are_monotone_across_switches_and_nested_errors() -> Made<()> {
+    for nest in [Nest::Left, Nest::Right, Nest::Mixed] {
+        let mut uncached_steps = None;
+        let mut uncached_frames = None;
+        for switches in [Switches::NONE, Switches::ALL] {
+            let (steps, frames) = fresh(switches, Limits::DEFAULT.max_nodes, |c| {
+                let pairs = pair_tower(c, 24, nest, false)?;
+                let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
+                c.steps = 0;
+                assert_eq!(c.conv(a, b), Ok(true));
+                let full_steps = c.steps;
+                let max_nodes = usize::try_from(c.limits.max_nodes).map_err(|_| Fail::Invalid)?;
+                let mut first_ok = None;
+                for rem in 0_usize..=48 {
+                    c.caches.conv.clear();
+                    let held = max_nodes.saturating_sub(rem);
+                    c.outer_eval_frames = held;
+                    c.steps = 0;
+                    let res = c.conv(a, b);
+                    assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (held, 0, 0));
+                    if first_ok.is_none() {
+                        if res == Ok(true) {
+                            first_ok = Some(rem);
+                        } else {
+                            assert_eq!(res, Err(Code::from(Fail::Nodes)));
+                            assert_eq!(c.caches.conv.get(key(a, b)), None);
+                        }
+                    } else {
+                        assert_eq!(res, Ok(true));
+                    }
+                }
+                c.outer_eval_frames = 0;
+                let frames = first_ok.ok_or(Fail::Invalid)?;
+                for max_depth in 1_u32..=32 {
+                    c.caches.conv.clear();
+                    c.caches.begin_pending();
+                    c.limits.max_depth = max_depth;
+                    let res = c.conv(a, b);
+                    c.caches.end_pending();
+                    assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (0, 0, 0));
+                    if max_depth < 24 {
+                        assert_eq!(res, Err(Code::DEPTH));
+                    }
+                }
+                c.limits.max_depth = Limits::DEFAULT.max_depth;
+                Ok((full_steps, frames))
+            })?;
+            if let Some(prev_s) = uncached_steps {
+                assert!(steps <= prev_s);
+            } else {
+                uncached_steps = Some(steps);
+            }
+            if let Some(prev_f) = uncached_frames {
+                assert!(frames <= prev_f);
+            } else {
+                uncached_frames = Some(frames);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pair_eta_tight_max_nodes_bounds_seen_capacity() -> Made<()> {
+    for nest in [Nest::Left, Nest::Right, Nest::Mixed] {
+        for (switches, bad) in [
+            (Switches::ALL, false),
+            (Switches::ALL, true),
+            (Switches::NONE, false),
+            (Switches::NONE, true),
+        ] {
+            fresh(switches, Limits::DEFAULT.max_nodes, |c| {
+                let pairs = pair_tower(c, 32, nest, bad)?;
+                let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
+                assert_eq!(c.conv(a, b), Ok(!bad));
+                c.caches.conv.clear();
+                let baseline = c.heap.size();
+                let remaining = 48_usize;
+                c.limits.max_nodes =
+                    u32::try_from(baseline.max(remaining)).map_err(|_| Fail::Invalid)?;
+                let max_nodes = usize::try_from(c.limits.max_nodes).map_err(|_| Fail::Invalid)?;
+                let held = max_nodes.saturating_sub(remaining);
+                c.outer_eval_frames = held;
+                let (res, stats) = super::seen_probe::with(Some(max_nodes), None, || c.conv(a, b));
+                let expected = if switches == Switches::ALL {
+                    Ok(!bad)
+                } else {
+                    Err(Code::from(Fail::Nodes))
+                };
+                assert_eq!(res, expected, "{nest:?} {switches:?} bad={bad}");
+                assert!(!stats.budget_mismatch);
+                assert!(stats.events > 0);
+                assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (held, 0, 0));
+                if switches == Switches::NONE {
+                    assert_eq!(stats.peak_cap, 0);
+                }
+                c.outer_eval_frames = 0;
+                Ok(())
+            })?;
+        }
     }
     Ok(())
 }

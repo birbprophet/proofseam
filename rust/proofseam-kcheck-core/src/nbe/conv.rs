@@ -53,6 +53,10 @@ enum Step {
 struct EtaRetry {
     left: Val,
     right: Val,
+    induct: NameId,
+    total: u32,
+    past: u32,
+    idx: u32,
     reverse: bool,
 }
 
@@ -326,6 +330,7 @@ impl Core<'_> {
             (self.depth, self.elided_depth) = frame.depth;
             self.finish_chain(&mut seen, frame.base, MAX_MEMO + 1, result);
             outcome = match result {
+                Ok(true) if frame.retry.past > 0 => self.eta_field(frame.retry),
                 Ok(false) => self.retry_eta(frame.retry),
                 other => other.map(|equal| (Outcome::Decided(equal), None)),
             };
@@ -549,10 +554,14 @@ impl Core<'_> {
         let next = EtaRetry {
             left,
             right,
+            induct: NAMELESS,
+            total: 0,
+            past: 0,
+            idx: 0,
             reverse: true,
         };
-        if let Some(outcome) = self.struct_eta(left, right)? {
-            return Ok((outcome, Some(next)));
+        if let Some(outcome) = self.struct_eta(left, right, next)? {
+            return Ok(outcome);
         }
         self.retry_eta(next)
     }
@@ -562,15 +571,19 @@ impl Core<'_> {
             left,
             right,
             reverse,
+            ..
         } = next;
-        if reverse && let Some(outcome) = self.struct_eta(right, left)? {
-            return Ok((
-                outcome,
-                Some(EtaRetry {
+        if reverse
+            && let Some(outcome) = self.struct_eta(
+                right,
+                left,
+                EtaRetry {
                     reverse: false,
                     ..next
-                }),
-            ));
+                },
+            )?
+        {
+            return Ok(outcome);
         }
         let equal = self.partial_eta(left, right)?
             || self.partial_eta(right, left)?
@@ -1046,7 +1059,30 @@ impl Core<'_> {
         run_eta(self, a, b)
     }
 
-    fn struct_eta(&mut self, a: Val, b: Val) -> Res<Option<Outcome>> {
+    fn eta_field(&mut self, retry: EtaRetry) -> Res<Next> {
+        let (a, b) = if retry.reverse {
+            (retry.left, retry.right)
+        } else {
+            (retry.right, retry.left)
+        };
+        let past = retry.past.wrapping_sub(1);
+        let arg = self
+            .heap
+            .app_field(a, index(retry.total), index(past))
+            .ok_or(Fail::Invalid)?;
+        let field = self.projection(retry.induct, retry.idx, b)?;
+        let idx = if past > 0 {
+            retry.idx.checked_add(1).ok_or(Fail::Invalid)?
+        } else {
+            0
+        };
+        Ok((
+            Outcome::Tail(arg, field),
+            Some(EtaRetry { past, idx, ..retry }),
+        ))
+    }
+
+    fn struct_eta(&mut self, a: Val, b: Val, retry: EtaRetry) -> Res<Option<Next>> {
         let Some(ctor) = self.as_ctor(a) else {
             return Ok(None);
         };
@@ -1066,17 +1102,24 @@ impl Core<'_> {
         if !self.conv(ty, other)? {
             return Ok(None);
         }
-        for (idx, past) in (0_u32..).zip((0..ctor.fields).rev()) {
-            let arg = self.heap.app_field(a, total, past).ok_or(Fail::Invalid)?;
-            let field = self.projection(ctor.induct, idx, b)?;
-            if past == 0 {
-                return Ok(Some(Outcome::Tail(arg, field)));
-            }
-            if !self.conv(arg, field)? {
-                return Ok(None);
-            }
+        if ctor.fields == 0 {
+            return Ok(Some((Outcome::Decided(true), None)));
         }
-        Ok(Some(Outcome::Decided(true)))
+        let past = ctor.fields.saturating_sub(1);
+        let total_u32 = u32::try_from(total).map_err(|_| Fail::Invalid)?;
+        let past_u32 = u32::try_from(past).map_err(|_| Fail::Invalid)?;
+        let arg = self.heap.app_field(a, total, past).ok_or(Fail::Invalid)?;
+        let field = self.projection(ctor.induct, 0, b)?;
+        Ok(Some((
+            Outcome::Tail(arg, field),
+            Some(EtaRetry {
+                induct: ctor.induct,
+                total: total_u32,
+                past: past_u32,
+                idx: u32::from(past_u32 > 0),
+                ..retry
+            }),
+        )))
     }
 
     fn partial_eta(&mut self, a: Val, b: Val) -> Res<bool> {
