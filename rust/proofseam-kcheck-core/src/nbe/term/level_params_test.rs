@@ -1045,3 +1045,225 @@ fn distinct_overlapping_roots_keep_only_the_wide_union() -> Result<(), Code> {
     }
     Ok(())
 }
+
+fn compare_walk(meta: &mut Meta<'_>, arena: &LevelArena, root: LevelId) -> Result<(), Code> {
+    let (actual, expected) = super::level_params::walk_pair(
+        arena,
+        &meta.sets,
+        &mut meta.level_cache,
+        meta.max_nodes,
+        root,
+    )?;
+    let names = |value| match value {
+        super::Resolved::Set(id) => meta.sets.get(id).map(<[_]>::to_vec).ok_or(Fail::Invalid),
+        super::Resolved::One(name) => Ok(vec![name]),
+        super::Resolved::Owned(set) => {
+            assert_eq!(set.capacity(), set.len());
+            Ok(set)
+        }
+    };
+    let reference = names(expected)?;
+    assert_eq!(names(actual)?, reference);
+    assert_eq!(reference, ref_collect(arena, root)?);
+    Ok(())
+}
+
+#[test]
+fn shared_prefixes_match_uncached_across_name_and_spill_limits() -> Result<(), Code> {
+    for count in (360_u32..=365).chain([400, 511, 512, 513]) {
+        let mut arena = LevelArena::with_limits(Limits {
+            max_depth: crate::limits::MAX_LEVEL_HEIGHT,
+            ..Limits::DEFAULT
+        });
+        let first = arena.param(NameId(1)).ok_or(Fail::Nodes)?;
+        let mut chain = first;
+        for i in 2..=count {
+            let next = arena.param(NameId(i)).ok_or(Fail::Nodes)?;
+            chain = arena.max(chain, next).ok_or(Fail::Nodes)?;
+        }
+        let succ = arena.succ(chain).ok_or(Fail::Nodes)?;
+        let shared = arena.imax(succ, chain).ok_or(Fail::Nodes)?;
+        let duplicate = arena.max(first, shared).ok_or(Fail::Nodes)?;
+        let high = arena.param(NameId(u32::MAX)).ok_or(Fail::Nodes)?;
+        let root = arena.max(high, duplicate).ok_or(Fail::Nodes)?;
+        let zero = arena.zero();
+        let empty = arena.succ(zero).ok_or(Fail::Nodes)?;
+        let base = Meta::new(arena.len(), 1 << 20);
+        for switches in [Switches::NONE, Switches::ALL] {
+            let mut meta = Meta::over(&base, switches.has(5));
+            for limit in [arena.len(), 2] {
+                meta.max_nodes = limit;
+                compare_walk(&mut meta, &arena, root)?;
+                if count >= 362 {
+                    assert_eq!(meta.level_cache.inter_stats(), (360, 65_340));
+                    assert!(meta.level_cache.own_len() <= index(succ.0).min(limit));
+                }
+                for level in [
+                    root, duplicate, shared, succ, chain, first, high, empty, zero,
+                ] {
+                    compare_walk(&mut meta, &arena, level)?;
+                }
+                meta.forget();
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_shared_dags_match_uncached_across_set_limits() -> Result<(), Code> {
+    let mut arena = LevelArena::new();
+    let mut leaves = Vec::new();
+    for i in 0..4097_u32 {
+        let name = NameId(u32::MAX.saturating_sub(i));
+        leaves.push(arena.param(name).ok_or(Fail::Nodes)?);
+    }
+    for count in [2047, 2048, 2049, 4095, 4096, 4097] {
+        let wide = balanced_max(&mut arena, leaves.get(..count).ok_or(Fail::Invalid)?)?;
+        let next = arena.succ(wide).ok_or(Fail::Nodes)?;
+        let root = arena.imax(next, wide).ok_or(Fail::Nodes)?;
+        let mut meta = Meta::new(arena.len(), 1 << 20);
+        compare_walk(&mut meta, &arena, root)?;
+        let (sets, names) = meta.level_cache.inter_stats();
+        assert_eq!(sets, count.saturating_mul(2).saturating_sub(1).min(4096));
+        assert!(names <= 65_536);
+        let before = meta.level_cache.own_len();
+        compare_walk(&mut meta, &arena, root)?;
+        assert_eq!(meta.level_cache.own_len(), before);
+        assert_eq!(meta.level_cache.inter_stats(), (sets, names));
+    }
+    Ok(())
+}
+
+fn assert_overlap_capacity(
+    base: &Meta<'static>,
+    arena: &LevelArena,
+    root: LevelId,
+    expected_len: usize,
+    expected_inter: (usize, usize),
+) -> Result<(), Code> {
+    let reference = ref_collect(arena, root)?;
+    assert_eq!(reference.len(), expected_len);
+    for switches in [Switches::NONE, Switches::ALL] {
+        for limit in [arena.len(), 2] {
+            let mut walk_meta = Meta::over(base, switches.has(5));
+            walk_meta.max_nodes = limit;
+            let (actual, expected) = super::level_params::walk_pair(
+                arena,
+                &walk_meta.sets,
+                &mut walk_meta.level_cache,
+                walk_meta.max_nodes,
+                root,
+            )?;
+            let (super::Resolved::Owned(actual_vec), super::Resolved::Owned(expected_vec)) =
+                (actual, expected)
+            else {
+                return Err(Fail::Invalid.into());
+            };
+            assert_eq!(actual_vec, reference);
+            assert_eq!(expected_vec, reference);
+            assert_eq!(actual_vec.capacity(), actual_vec.len());
+            assert_eq!(expected_vec.capacity(), expected_vec.len());
+            assert_eq!(actual_vec.capacity(), expected_vec.capacity());
+            if limit == arena.len() {
+                assert_eq!(walk_meta.level_cache.inter_stats(), expected_inter);
+            }
+
+            let mut resolve_meta = Meta::over(base, switches.has(5));
+            resolve_meta.max_nodes = limit;
+            let resolved = super::level_params::resolve(
+                arena,
+                &resolve_meta.sets,
+                &mut resolve_meta.level_cache,
+                resolve_meta.max_nodes,
+                root,
+            )?;
+            let super::Resolved::Owned(owned) = resolved else {
+                return Err(Fail::Invalid.into());
+            };
+            assert_eq!(owned, reference);
+            assert_eq!(owned.capacity(), expected_len);
+            assert_eq!(
+                owned
+                    .capacity()
+                    .saturating_mul(core::mem::size_of::<NameId>()),
+                expected_len.saturating_mul(core::mem::size_of::<NameId>())
+            );
+            let id = resolve_meta.param_set(owned)?;
+            assert_eq!(resolve_meta.sets.get(id), Some(reference.as_slice()));
+            resolve_meta
+                .level_cache
+                .cache_set(arena, resolve_meta.max_nodes, root, id);
+
+            let mut meta = Meta::over(base, switches.has(5));
+            meta.max_nodes = limit;
+            let meta_id = meta.level_params(arena, root)?;
+            assert_eq!(meta_id, id);
+            assert_eq!(meta.sets.get(meta_id), Some(reference.as_slice()));
+            assert_eq!(meta.payload, resolve_meta.payload);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn overlapping_root_unions_shrink_to_exact_capacity() -> Result<(), Code> {
+    let mut arena = LevelArena::with_limits(Limits {
+        max_depth: crate::limits::MAX_LEVEL_HEIGHT,
+        ..Limits::DEFAULT
+    });
+    let mut params = Vec::new();
+    for i in 1..=514_u32 {
+        params.push(arena.param(NameId(i)).ok_or(Fail::Nodes)?);
+    }
+    let param = |idx: usize| params.get(idx).copied().ok_or(Fail::Invalid);
+    let mut chain_362 = param(0)?;
+    for idx in 1..362 {
+        chain_362 = arena.max(chain_362, param(idx)?).ok_or(Fail::Nodes)?;
+    }
+    let mut chain_512 = chain_362;
+    for idx in 362..512 {
+        chain_512 = arena.max(chain_512, param(idx)?).ok_or(Fail::Nodes)?;
+    }
+    let p1 = param(0)?;
+    let p2 = param(1)?;
+    let p3 = param(2)?;
+    let p362 = param(361)?;
+    let p363 = param(362)?;
+    let p364 = param(363)?;
+    let p513 = param(512)?;
+    let p514 = param(513)?;
+
+    let small_left = arena.max(p1, p3).ok_or(Fail::Nodes)?;
+    let small_right = arena.max(p2, p3).ok_or(Fail::Nodes)?;
+    let small_overlap = arena.max(small_left, small_right).ok_or(Fail::Nodes)?;
+
+    let astra_pair = arena.max(p362, p363).ok_or(Fail::Nodes)?;
+    let astra_root = arena.max(astra_pair, chain_362).ok_or(Fail::Nodes)?;
+    let astra_rev = arena.max(chain_362, astra_pair).ok_or(Fail::Nodes)?;
+
+    let overlap_362_l = arena.max(chain_362, p363).ok_or(Fail::Nodes)?;
+    let overlap_362_r = arena.max(chain_362, p364).ok_or(Fail::Nodes)?;
+    let overlap_362 = arena.max(overlap_362_l, overlap_362_r).ok_or(Fail::Nodes)?;
+    let overlap_362_imax = arena
+        .imax(overlap_362_l, overlap_362_r)
+        .ok_or(Fail::Nodes)?;
+
+    let overlap_512_l = arena.max(chain_512, p513).ok_or(Fail::Nodes)?;
+    let overlap_512_r = arena.max(chain_512, p514).ok_or(Fail::Nodes)?;
+    let overlap_512 = arena.max(overlap_512_l, overlap_512_r).ok_or(Fail::Nodes)?;
+
+    let cases = [
+        (small_overlap, 3, (2, 4)),
+        (astra_root, 363, (360, 65_340)),
+        (astra_rev, 363, (361, 65_342)),
+        (overlap_362, 364, (360, 65_340)),
+        (overlap_362_imax, 364, (360, 65_340)),
+        (overlap_512, 514, (360, 65_340)),
+    ];
+    let base = Meta::new(arena.len(), 1 << 20);
+    for (root, expected_len, expected_inter) in cases {
+        assert_overlap_capacity(&base, &arena, root, expected_len, expected_inter)?;
+    }
+    Ok(())
+}
