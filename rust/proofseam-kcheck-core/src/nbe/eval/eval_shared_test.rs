@@ -8,7 +8,7 @@ use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made};
 use super::super::state::{Core, Switches};
 use super::super::tables::Tables;
-use super::super::term::{Node, TermId};
+use super::super::term::{Node, SIZE_MAX, TermId};
 use super::super::value::{Cell, Scope, Val};
 use super::super::{Checker, Entry};
 use crate::env::{Declaration, DeclarationHeader, InductiveFlags, RecursorRule, ReducibilityHint};
@@ -4951,6 +4951,187 @@ fn checker_accepts_deep_let_bodies_and_rejects_changed_witnesses() -> Made<()> {
             ));
             assert_eq!(checker.checked(), 2);
         }
+    }
+    Ok(())
+}
+
+fn pure_proj_spine(
+    tables: &mut Tables,
+    struct_name: NameId,
+    root: ExportId,
+    depth: usize,
+) -> Made<Vec<ExportId>> {
+    let mut ids = Vec::with_capacity(depth.saturating_add(1));
+    let mut cur = root;
+    ids.push(cur);
+    for _ in 0..depth {
+        cur = push_node(tables, ExportNode::Proj(struct_name, 0, cur))?;
+        ids.push(cur);
+    }
+    Ok(ids)
+}
+
+#[test]
+fn proj_spine_increments_size_saturates_and_clears_flags() -> Made<()> {
+    let depth = usize::try_from(SIZE_MAX)
+        .map_err(|_| "size_max")?
+        .saturating_add(64);
+    let (mut tables, library, comb, struct_name, _) = setup_base(LIMITS)?;
+    let u = tables.intern_name("u").ok_or("u")?;
+    let pu = tables.push_level(Level::Param(u)).ok_or("pu")?;
+    let levels = tables.intern_levels(&[pu]).ok_or("levels")?;
+    let open_root = push_node(&mut tables, ExportNode::BVar(0))?;
+    let poly_root = push_node(&mut tables, ExportNode::Const(comb, levels))?;
+    let open_spine = pure_proj_spine(&mut tables, struct_name, open_root, depth)?;
+    let poly_spine = pure_proj_spine(&mut tables, struct_name, poly_root, depth)?;
+    let shared_child = push_node(&mut tables, ExportNode::Proj(struct_name, 0, open_root))?;
+    let _ = push_node(&mut tables, ExportNode::App(shared_child, shared_child))?;
+    let single_proj = push_node(&mut tables, ExportNode::Proj(struct_name, 0, shared_child))?;
+    let core = make_core(&tables, &library, LIMITS, Switches::ALL);
+    let base_params = core.heap.terms.get(term_of(&tables, poly_root)?).params();
+    assert_ne!(base_params, 0);
+    for (k, (&open_id, &poly_id)) in open_spine.iter().zip(&poly_spine).enumerate() {
+        let expected_size = u32::try_from(k.saturating_add(1))
+            .unwrap_or(SIZE_MAX)
+            .min(SIZE_MAX);
+        let open_info = core.heap.terms.get(term_of(&tables, open_id)?);
+        let poly_info = core.heap.terms.get(term_of(&tables, poly_id)?);
+        assert_eq!(open_info.size(), expected_size, "open k={k}");
+        assert_eq!(open_info.params(), 0, "open k={k}");
+        assert!(!open_info.closed(), "open k={k}");
+        assert_eq!(poly_info.size(), expected_size, "poly k={k}");
+        assert_eq!(poly_info.params(), base_params, "poly k={k}");
+        assert!(poly_info.closed(), "poly k={k}");
+    }
+    let child_info = core.heap.terms.get(term_of(&tables, shared_child)?);
+    let single_info = core.heap.terms.get(term_of(&tables, single_proj)?);
+    assert!(child_info.shared());
+    assert!(!single_info.shared());
+    assert_eq!(single_info.size(), 3);
+    assert_eq!(single_info.params(), 0);
+    Ok(())
+}
+
+fn measure_pure_proj_spine(
+    tables: &Tables,
+    library: &Library,
+    prop: ExportId,
+    root: TermId,
+    limits: Limits,
+    switches: Switches,
+) -> Made<(u64, u64, u64, Val)> {
+    let mut core = make_core(tables, library, limits, switches);
+    let scope = wrapped_scope(&mut core, term_of(tables, prop)?, 1)?;
+    let val = core
+        .eval(root, &scope)
+        .map_err(|e| format!("eval {switches:?}: {e:?}"))?;
+    let mut probe = make_core(tables, library, limits, switches);
+    let mut min_steps = None;
+    let mut lo = 0_u64;
+    let mut hi = core.steps.max(1);
+    while lo <= hi {
+        let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
+        probe.reset();
+        let pscope = wrapped_scope(&mut probe, term_of(tables, prop)?, 1)?;
+        if probe.attempt(mid, |c| c.eval(root, &pscope)) == Ok(Some(val)) {
+            min_steps = Some(mid);
+            let Some(next) = mid.checked_sub(1) else {
+                break;
+            };
+            hi = next;
+        } else {
+            lo = mid.saturating_add(1);
+        }
+    }
+    let min_steps = min_steps.ok_or("min_steps")?;
+    Ok((core.steps, min_steps, u64::from(core.depth), val))
+}
+
+#[test]
+fn deep_shared_proj_spine_memoizes_and_matches_none_and_rejects_tamper() -> Made<()> {
+    let depth = 3_200_usize;
+    let fanout = 16_usize;
+    let limits = Limits {
+        max_depth: 32_768,
+        max_steps: 2_000_000,
+        ..LIMITS
+    };
+    let (mut tables, library, comb, struct_name, prop) = setup_base(limits)?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
+    let var = push_node(&mut tables, ExportNode::BVar(0))?;
+    let spine_ids = pure_proj_spine(&mut tables, struct_name, var, depth)?;
+    let &tip = spine_ids.last().ok_or("tip")?;
+    let tip_term = term_of(&tables, tip)?;
+    let mut root = tip;
+    for _ in 0..fanout {
+        let a = push_node(&mut tables, ExportNode::App(f, root))?;
+        root = push_node(&mut tables, ExportNode::App(a, tip))?;
+    }
+    let root_term = term_of(&tables, root)?;
+    let (steps_all, min_all, depth_all, val_all) =
+        measure_pure_proj_spine(&tables, &library, prop, root_term, limits, Switches::ALL)?;
+    let (steps_none, min_none, depth_none, val_none) =
+        measure_pure_proj_spine(&tables, &library, prop, root_term, limits, Switches::NONE)?;
+    let mut core_all = make_core(&tables, &library, limits, Switches::ALL);
+    let mut core_none = make_core(&tables, &library, limits, Switches::NONE);
+    let scope_all = wrapped_scope(&mut core_all, term_of(&tables, prop)?, 1)?;
+    let scope_none = wrapped_scope(&mut core_none, term_of(&tables, prop)?, 1)?;
+    let tip_info = core_all.heap.terms.get(tip_term);
+    assert_eq!(tip_info.size(), SIZE_MAX);
+    assert!(tip_info.shared());
+    let eval_all = core_all
+        .eval(root_term, &scope_all)
+        .map_err(|e| format!("all: {e:?}"))?;
+    let eval_none = core_none
+        .eval(root_term, &scope_none)
+        .map_err(|e| format!("none: {e:?}"))?;
+    assert_eq!(eval_all, val_all);
+    assert_eq!(eval_none, val_none);
+    assert!(val_tree_eq(&core_all, eval_all, &core_none, eval_none));
+    assert!(steps_all <= steps_none, "all={steps_all} none={steps_none}");
+    assert!(min_all <= min_none, "min_all={min_all} min_none={min_none}");
+    assert!(
+        depth_all <= depth_none,
+        "depth_all={depth_all} depth_none={depth_none}"
+    );
+    assert!(
+        steps_all.saturating_mul(10) < steps_none,
+        "expected >=10x step reduction: all={steps_all} none={steps_none}"
+    );
+    let alt_spine = {
+        let mut cur = var;
+        for step in 0..depth {
+            let field = u32::from(step == depth.saturating_sub(1));
+            cur = push_node(&mut tables, ExportNode::Proj(struct_name, field, cur))?;
+        }
+        cur
+    };
+    let mut tampered = tip;
+    for step in 0..fanout {
+        let a = push_node(&mut tables, ExportNode::App(f, tampered))?;
+        let leaf = if step == fanout.saturating_sub(1) {
+            alt_spine
+        } else {
+            tip
+        };
+        tampered = push_node(&mut tables, ExportNode::App(a, leaf))?;
+    }
+    let tampered_term = term_of(&tables, tampered)?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        let mut core = make_core(&tables, &library, limits, switches);
+        let scope = wrapped_scope(&mut core, term_of(&tables, prop)?, 1)?;
+        let good_val = core
+            .eval(root_term, &scope)
+            .map_err(|e| format!("good {switches:?}: {e:?}"))?;
+        let bad_val = core
+            .eval(tampered_term, &scope)
+            .map_err(|e| format!("bad {switches:?}: {e:?}"))?;
+        assert_ne!(good_val, bad_val, "tamper aliased under {switches:?}");
+        assert!(
+            !val_tree_eq(&core, good_val, &core, bad_val),
+            "tamper matched structurally under {switches:?}"
+        );
     }
     Ok(())
 }
