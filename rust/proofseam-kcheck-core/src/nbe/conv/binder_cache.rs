@@ -2,7 +2,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use super::super::fail::{Fail, Res};
-use super::super::recall::Fixed;
+use super::super::recall::{Fixed, WarmBinders};
 use super::super::table::{Memo, hash1, index, pair, split};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, Term, TermId, Terms};
@@ -14,7 +14,9 @@ const DENSE_CAP: usize = 256;
 const NEAR_VARS: u32 = 31;
 const NEAR_MASK: u32 = u32::MAX.wrapping_shr(1);
 const TAG_SPARSE: u32 = u32::MAX;
-const SPARSE_CAP: usize = 128;
+const SMALL_CAP: usize = 128;
+const SMALL_WORDS: usize = 2 + 2 * SMALL_CAP;
+const SPARSE_CAP: usize = (WARM_RUN >> 1) - 1;
 const SEEN_SMALL_CAP: usize = 16;
 const FV_VISIT_CAP: usize = 1 << 18;
 const DOM_CACHE_ENTRIES: usize = 1 << 12;
@@ -65,37 +67,91 @@ struct FarRun {
     locals: Vec<Val>,
 }
 
-fn insert_coord(target: &mut Vec<u32>, coord: u32) -> bool {
-    match target.binary_search(&coord) {
-        Ok(_) => true,
-        Err(at) => {
-            if target.len() >= SPARSE_CAP {
-                return false;
-            }
-            target.insert(at, coord);
-            true
-        }
-    }
+enum Coords {
+    Small(Vec<u32>),
+    Large(BTreeSet<u32>),
 }
 
-fn insert_all_shifted(target: &mut Vec<u32>, indices: &[u32], base_shift: u32) -> bool {
-    for &idx in indices {
-        let Some(coord) = base_shift.checked_add(idx) else {
-            return false;
-        };
-        if !insert_coord(target, coord) {
-            return false;
+impl Coords {
+    const fn new() -> Self {
+        Self::Small(Vec::new())
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Small(coords) => coords.len(),
+            Self::Large(coords) => coords.len(),
         }
     }
-    true
+
+    fn iter(&self) -> impl Iterator<Item = &u32> {
+        let (small, large) = match self {
+            Self::Small(coords) => (coords.as_slice(), None),
+            Self::Large(coords) => ([].as_slice(), Some(coords)),
+        };
+        small.iter().chain(large.into_iter().flatten())
+    }
+
+    fn insert(&mut self, coord: u32) -> bool {
+        if let Self::Small(coords) = self {
+            let Err(at) = coords.binary_search(&coord) else {
+                return true;
+            };
+            if coords.len() < SMALL_CAP {
+                coords.insert(at, coord);
+                return true;
+            }
+            *self = Self::Large(coords.iter().copied().collect());
+        }
+        let Self::Large(coords) = self else {
+            return false;
+        };
+        if coords.len() >= SPARSE_CAP {
+            return coords.contains(&coord);
+        }
+        coords.insert(coord);
+        true
+    }
+
+    fn clear(&mut self) {
+        match self {
+            Self::Small(coords) => coords.clear(),
+            Self::Large(coords) => coords.clear(),
+        }
+    }
+
+    fn insert_all<'a>(
+        &mut self,
+        mut indices: impl Iterator<Item = &'a u32>,
+        base_shift: u32,
+    ) -> bool {
+        indices.all(|idx| {
+            base_shift
+                .checked_add(*idx)
+                .is_some_and(|coord| self.insert(coord))
+        })
+    }
+
+    fn remove_bound(&mut self, removed: u32) {
+        match self {
+            Self::Small(coords) => {
+                if coords.first() == Some(&removed) {
+                    coords.remove(0);
+                }
+            }
+            Self::Large(coords) => {
+                coords.remove(&removed);
+            }
+        }
+    }
 }
 
 struct FvWork {
-    active: Vec<u32>,
+    active: Coords,
     seen_small: Vec<(TermId, u32)>,
     seen_large: BTreeSet<(TermId, u32)>,
     stack: Vec<(TermId, u32)>,
-    dom_scratch: Vec<u32>,
+    dom_scratch: Coords,
     dom_words: Vec<u32>,
     dom_spans: BTreeMap<TermId, (usize, usize)>,
     visits: usize,
@@ -104,11 +160,11 @@ struct FvWork {
 impl FvWork {
     const fn new() -> Self {
         Self {
-            active: Vec::new(),
+            active: Coords::new(),
             seen_small: Vec::new(),
             seen_large: BTreeSet::new(),
             stack: Vec::new(),
-            dom_scratch: Vec::new(),
+            dom_scratch: Coords::new(),
             dom_words: Vec::new(),
             dom_spans: BTreeMap::new(),
             visits: 0,
@@ -152,7 +208,7 @@ impl FvWork {
             let Some(cached) = self.dom_words.get(start..start.saturating_add(len)) else {
                 return false;
             };
-            return insert_all_shifted(&mut self.active, cached, base_shift);
+            return self.active.insert_all(cached.iter(), base_shift);
         }
         self.clear_seen();
         self.stack.clear();
@@ -176,33 +232,27 @@ impl FvWork {
         {
             let start = self.dom_words.len();
             let len = self.dom_scratch.len();
-            self.dom_words.extend_from_slice(&self.dom_scratch);
+            match &self.dom_scratch {
+                Coords::Small(coords) => self.dom_words.extend_from_slice(coords),
+                Coords::Large(coords) => self.dom_words.extend(coords),
+            }
             self.dom_spans.insert(root, (start, len));
         }
-        insert_all_shifted(&mut self.active, &self.dom_scratch, base_shift)
+        self.active.insert_all(self.dom_scratch.iter(), base_shift)
     }
 
     fn insert_shifted(&mut self, shifted: u32, base_shift: u32) -> bool {
         let Some(coord) = base_shift.checked_add(shifted) else {
             return false;
         };
-        insert_coord(&mut self.active, coord)
-    }
-
-    fn remove_bound(&mut self, removed: u32) {
-        if self.active.first() == Some(&removed) {
-            self.active.remove(0);
-        }
+        self.active.insert(coord)
     }
 
     fn push_children(&mut self, node: Node, depth: u32) -> bool {
         match node {
-            Node::BVar(idx) => {
-                if let Some(shifted) = idx.checked_sub(depth) {
-                    return insert_coord(&mut self.dom_scratch, shifted);
-                }
-                true
-            }
+            Node::BVar(idx) => idx
+                .checked_sub(depth)
+                .is_none_or(|shifted| self.dom_scratch.insert(shifted)),
             Node::App(f, x) => {
                 self.stack.push((f, depth));
                 self.stack.push((x, depth));
@@ -273,20 +323,77 @@ fn grow(slots: &mut Vec<Slot>) {
     }
 }
 
+impl WarmBinders {
+    fn split_wide(&self) -> (&[Slot], Option<&Slot>) {
+        match self.slots.split_last() {
+            Some((slot @ [_, _, _, _, len], slots)) if index(*len) > SMALL_WORDS => {
+                (slots, Some(slot))
+            }
+            _ => (&self.slots, None),
+        }
+    }
+
+    fn drop_wide(&mut self) {
+        if let (_, Some(&[_, _, _, start, _])) = self.split_wide() {
+            self.words.truncate(index(start));
+            self.slots.pop();
+        }
+    }
+
+    fn store_wide(&mut self, item: &Staged, fresh: &[u32], evictions: u64) {
+        self.drop_wide();
+        if self.slots.len() >= WARM_SLOTS
+            || self.words.len().saturating_add(fresh.len()) > WARM_WORDS
+            || fresh.len() > WARM_RUN
+            || (!self.slots.is_empty() && self.evictions != evictions)
+        {
+            return;
+        }
+        let (Ok(start), Ok(len)) = (u32::try_from(self.words.len()), u32::try_from(fresh.len()))
+        else {
+            return;
+        };
+        self.evictions = evictions;
+        self.slots.reserve_exact(1);
+        self.slots
+            .push([item.term.0, item.scope.root(), item.level, start, len]);
+        self.words.reserve_exact(fresh.len());
+        self.words.extend_from_slice(fresh);
+    }
+}
+
 struct CommitState {
     budget: usize,
     outer: bool,
 }
 
 struct FarPool {
+    outer_cache: Vec<(u32, Option<u32>)>,
     words: Vec<u32>,
+    discarded: usize,
     spans: Vec<Option<(usize, usize)>>,
 }
 
 impl FarPool {
     fn get(&self, pos: usize) -> Option<&[u32]> {
-        let &(start, len) = self.spans.get(pos)?.as_ref()?;
+        let &(offset, len) = self.spans.get(pos)?.as_ref()?;
+        let start = offset.checked_sub(self.discarded)?;
         self.words.get(start..start.saturating_add(len))
+    }
+
+    fn discarded_entry(&self, pos: usize) -> bool {
+        self.spans
+            .get(pos)
+            .is_some_and(|span| span.is_some_and(|(offset, _)| offset < self.discarded))
+    }
+
+    fn prepare(&mut self, len: usize) -> usize {
+        if self.words.len().saturating_add(len) > WARM_RUN.saturating_mul(2) {
+            let excess = self.words.len().saturating_sub(WARM_RUN);
+            self.words.drain(..excess);
+            self.discarded = self.discarded.saturating_add(excess);
+        }
+        self.words.len()
     }
 }
 
@@ -377,10 +484,11 @@ impl Heap<'_> {
         evictions: u64,
     ) -> Option<u32> {
         let warm = &self.warm_binders;
-        let slots = &warm.slots;
+        let (slots, wide) = warm.split_wide();
         let root = scope.root();
         window(slots.len(), home(term.0, root))
             .filter_map(|at| slots.get(at))
+            .chain(wide.filter(|_| warm.evictions == evictions))
             .filter(|&&[seen, owner, incoming, start, len]| {
                 len != 0
                     && seen == term.0
@@ -445,53 +553,57 @@ impl Heap<'_> {
         work.collect(&self.terms, exit_term, 0)
     }
 
-    fn push_sparse_entry(
+    fn push_far_entry(
         &self,
-        active: &[u32],
-        rel: usize,
+        active: &Coords,
+        item: &Staged,
         base_shift: u32,
         far_run: &FarRun,
-        outer_cache: &mut Vec<(u32, Option<u32>)>,
-        words: &mut Vec<u32>,
+        pool: &mut FarPool,
     ) -> Option<(usize, usize)> {
-        let Ok(count) = u32::try_from(active.len()) else {
-            return None;
-        };
-        let start = words.len();
-        words.push(TAG_SPARSE);
-        words.push(count);
-        for &coord in active {
+        let len = active.len().saturating_mul(2).saturating_add(2);
+        if self.prefer_dense(item.term, len)
+            && let Some(dense) =
+                self.capture_dense(item.term, &item.scope, &item.frame, &mut [0; DENSE_CAP])
+        {
+            let start = pool.prepare(dense.len());
+            for &word in dense {
+                pool.words.push(word);
+            }
+            return Some((pool.discarded.saturating_add(start), dense.len()));
+        }
+        let count = u32::try_from(active.len()).ok()?;
+        let rel = item.step.checked_sub(far_run.start_step)?;
+        let start = pool.prepare(len);
+        pool.words.push(TAG_SPARSE);
+        pool.words.push(count);
+        for &coord in active.iter() {
             let Some(idx) = coord.checked_sub(base_shift) else {
-                words.truncate(start);
+                pool.words.truncate(start);
                 return None;
             };
-            let idx_usize = index(idx);
-            let word = if idx_usize < rel {
-                let pos = rel.wrapping_sub(idx_usize).wrapping_sub(1);
-                let Some(&val) = far_run.locals.get(pos) else {
-                    words.truncate(start);
-                    return None;
-                };
-                if val == Val::NONE || val.0 == TAG_SPARSE {
-                    words.truncate(start);
-                    return None;
-                }
-                val.0
+            let value = if active.len() > SMALL_CAP {
+                self.same(&item.scope, &item.frame, idx)
+            } else if let Some(outer) = index(idx).checked_sub(rel) {
+                u32::try_from(outer)
+                    .ok()
+                    .and_then(|at| cached_outer(self, &mut pool.outer_cache, far_run, at))
             } else {
-                let Ok(outer_idx) = u32::try_from(idx_usize.wrapping_sub(rel)) else {
-                    words.truncate(start);
-                    return None;
-                };
-                let Some(val) = cached_outer(self, outer_cache, far_run, outer_idx) else {
-                    words.truncate(start);
-                    return None;
-                };
-                val
+                let pos = rel.wrapping_sub(index(idx)).wrapping_sub(1);
+                far_run
+                    .locals
+                    .get(pos)
+                    .filter(|&&val| val != Val::NONE && val.0 != TAG_SPARSE)
+                    .map(|val| val.0)
             };
-            words.push(idx);
-            words.push(word);
+            let Some(word) = value else {
+                pool.words.truncate(start);
+                return None;
+            };
+            pool.words.push(idx);
+            pool.words.push(word);
         }
-        Some((start, words.len().wrapping_sub(start)))
+        Some((pool.discarded.saturating_add(start), len))
     }
 
     fn compute_far_entries(
@@ -502,7 +614,9 @@ impl Heap<'_> {
         matched: Option<u32>,
     ) -> FarPool {
         let mut pool = FarPool {
+            outer_cache: Vec::new(),
             words: Vec::new(),
+            discarded: 0,
             spans: alloc::vec![None; staged.len()],
         };
         let total = far_run.doms.len();
@@ -511,7 +625,6 @@ impl Heap<'_> {
             return pool;
         }
         let mut cursor = staged.len();
-        let mut outer_cache = Vec::new();
         for rel in (0..total).rev() {
             let Some(base_shift_usize) = total.checked_sub(rel) else {
                 break;
@@ -520,7 +633,7 @@ impl Heap<'_> {
                 break;
             };
             if let Some(removed) = base_shift.checked_sub(1) {
-                work.remove_bound(removed);
+                work.active.remove_bound(removed);
             }
             let Some(&dom) = far_run.doms.get(rel) else {
                 break;
@@ -539,14 +652,10 @@ impl Heap<'_> {
                 cursor = next_pos;
                 if item.far
                     && item.step == target_step
-                    && let Some(span) = self.push_sparse_entry(
-                        &work.active,
-                        rel,
-                        base_shift,
-                        far_run,
-                        &mut outer_cache,
-                        &mut pool.words,
-                    )
+                    && (matches!(work.active, Coords::Small(_))
+                        || (rel == 0 && work.active.len() > SMALL_CAP))
+                    && let Some(span) =
+                        self.push_far_entry(&work.active, item, base_shift, far_run, &mut pool)
                     && let Some(slot) = pool.spans.get_mut(cursor)
                 {
                     *slot = Some(span);
@@ -563,11 +672,14 @@ impl Heap<'_> {
         fresh: &[u32],
         evictions: u64,
     ) -> bool {
-        if fresh.len() > state.budget {
+        let Some(left) = state.budget.checked_sub(fresh.len()) else {
             return false;
-        }
-        state.budget = state.budget.saturating_sub(fresh.len());
+        };
+        state.budget = left;
         let warm = &mut self.warm_binders;
+        if state.outer {
+            warm.drop_wide();
+        }
         if warm.evictions != evictions || warm.words.len().saturating_add(fresh.len()) > WARM_WORDS
         {
             if !state.outer {
@@ -619,26 +731,36 @@ impl Heap<'_> {
             budget: WARM_RUN,
             outer: true,
         };
+        let mut wide = None;
         let mut dense_buf = [0_u32; DENSE_CAP];
         for (pos, item) in staged.iter().enumerate() {
-            let sparse = item
-                .far
-                .then(|| far_pool.as_ref().and_then(|pool| pool.get(pos)))
-                .flatten();
-            let dense = if sparse.is_none_or(|words| self.prefer_dense(item.term, words.len())) {
-                self.capture_dense(item.term, &item.scope, &item.frame, &mut dense_buf)
-            } else {
-                None
-            };
-            let fresh = match (dense, sparse) {
-                (Some(d), Some(s)) if d.len() <= s.len() => d,
-                (_, Some(s)) => s,
-                (Some(d), None) => d,
-                (None, None) => continue,
+            if far_pool
+                .as_ref()
+                .is_some_and(|pool| pool.discarded_entry(pos))
+            {
+                break;
+            }
+            let fresh = match far_pool.as_ref().and_then(|pool| pool.get(pos)) {
+                Some(words) if words.len() > SMALL_WORDS => {
+                    wide = Some((item, words));
+                    continue;
+                }
+                Some(words) => words,
+                None => {
+                    let Some(words) =
+                        self.capture_dense(item.term, &item.scope, &item.frame, &mut dense_buf)
+                    else {
+                        continue;
+                    };
+                    words
+                }
             };
             if !self.commit_one(&mut state, item, fresh, evictions) {
                 break;
             }
+        }
+        if let Some((item, words)) = wide {
+            self.warm_binders.store_wide(item, words, evictions);
         }
     }
 
@@ -871,8 +993,14 @@ pub(super) fn run<'a>(
                 matched,
                 generation,
             );
-        } else if matched.is_some() {
-            heap.warm_binders.last_outer = matched;
+        } else if let Some(start) = matched
+            && heap
+                .warm_binders
+                .split_wide()
+                .1
+                .is_none_or(|&[_, _, _, wide, _]| start != wide)
+        {
+            heap.warm_binders.last_outer = Some(start);
         }
     }
     heap.truncate_vars(start);
