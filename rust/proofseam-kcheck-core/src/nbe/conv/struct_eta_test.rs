@@ -487,10 +487,65 @@ fn pending_towers_isolate_positive_and_negative_memos() -> Made<()> {
     })
 }
 
+fn frame_threshold(switches: Switches, warm: bool) -> Made<usize> {
+    if warm {
+        return fresh(switches, Limits::DEFAULT.max_nodes, |c| {
+            let pairs = tower(c, 32, false, false)?;
+            let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
+            assert_eq!(c.conv(a, b), Ok(true));
+            c.limits.max_nodes = 1_024;
+            let mut first_ok = None;
+            for remaining in 0_usize..=80 {
+                c.caches.conv.clear();
+                let held = 1_024_usize.saturating_sub(remaining);
+                c.outer_eval_frames = held;
+                let res = c.conv(a, b);
+                assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (held, 0, 0));
+                if first_ok.is_none() {
+                    if res == Ok(true) {
+                        first_ok = Some(remaining);
+                    } else {
+                        assert_eq!(res, Err(Code::from(Fail::Nodes)));
+                        assert_eq!(c.caches.conv.get(key(a, b)), None);
+                    }
+                } else {
+                    assert_eq!(res, Ok(true));
+                }
+            }
+            c.outer_eval_frames = 0;
+            first_ok.ok_or_else(|| Fail::Invalid.into())
+        });
+    }
+    let mut first_ok = None;
+    for remaining in 0_usize..=80 {
+        let ok = fresh(switches, Limits::DEFAULT.max_nodes, |c| {
+            let pairs = tower(c, 32, false, false)?;
+            let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
+            c.limits.max_nodes = 1_024;
+            let held = 1_024_usize.saturating_sub(remaining);
+            c.outer_eval_frames = held;
+            let res = c.conv(a, b);
+            assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (held, 0, 0));
+            if res != Ok(true) {
+                assert_eq!(res, Err(Code::from(Fail::Nodes)));
+                assert_eq!(c.caches.conv.get(key(a, b)), None);
+            }
+            c.outer_eval_frames = 0;
+            Ok(res == Ok(true))
+        })?;
+        if first_ok.is_none() {
+            if ok {
+                first_ok = Some(remaining);
+            }
+        } else {
+            assert!(ok);
+        }
+    }
+    first_ok.ok_or_else(|| "no cold threshold".into())
+}
+
 #[test]
 fn eta_frames_and_seen_respect_outer_eval_frame_budget() -> Made<()> {
-    let mut need_none = None;
-    let mut need_all = None;
     for switches in [Switches::NONE, Switches::ALL] {
         for bad in [false, true] {
             for context in [
@@ -505,7 +560,7 @@ fn eta_frames_and_seen_respect_outer_eval_frame_budget() -> Made<()> {
                     c.limits.max_nodes = 1_024;
                     for remaining in [0_usize, 1, 2, 4, 8, 16] {
                         c.caches.conv.clear();
-                        let held = 1_024 - remaining;
+                        let held = 1_024_usize.saturating_sub(remaining);
                         c.outer_eval_frames = held;
                         if matches!(context, Context::Pending) {
                             c.caches.begin_pending();
@@ -530,67 +585,59 @@ fn eta_frames_and_seen_respect_outer_eval_frame_budget() -> Made<()> {
                 })?;
             }
         }
-        let threshold = fresh(switches, Limits::DEFAULT.max_nodes, |c| {
-            let pairs = tower(c, 32, false, false)?;
-            let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
-            assert_eq!(c.conv(a, b), Ok(true));
-            c.limits.max_nodes = 1_024;
-            let mut first_ok = None;
-            for remaining in 0_usize..=80 {
-                c.caches.conv.clear();
-                let held = 1_024 - remaining;
-                c.outer_eval_frames = held;
-                let res = c.conv(a, b);
-                assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (held, 0, 0));
-                if first_ok.is_none() {
-                    if res == Ok(true) {
-                        first_ok = Some(remaining);
-                    } else {
-                        assert_eq!(res, Err(Code::from(Fail::Nodes)));
-                        assert_eq!(c.caches.conv.get(key(a, b)), None);
-                    }
-                } else {
-                    assert_eq!(res, Ok(true));
-                }
-            }
-            c.outer_eval_frames = 0;
-            first_ok.ok_or_else(|| Fail::Invalid.into())
-        })?;
-        if switches == Switches::NONE {
-            need_none = Some(threshold);
-        } else {
-            need_all = Some(threshold);
-        }
     }
-    let (need_none, need_all) = (
-        need_none.ok_or("missing NONE threshold")?,
-        need_all.ok_or("missing ALL threshold")?,
-    );
-    assert!(
-        need_none >= 32 && need_all > need_none,
-        "{need_none} {need_all}"
-    );
+    for warm in [true, false] {
+        let need_none = frame_threshold(Switches::NONE, warm)?;
+        let need_all = frame_threshold(Switches::ALL, warm)?;
+        assert!(
+            need_none >= 32 && need_all <= need_none,
+            "warm={warm} {need_none} {need_all}"
+        );
+    }
     Ok(())
 }
 
 #[test]
 fn tight_max_nodes_bounds_nested_seen_storage_and_restores_counters() -> Made<()> {
-    fresh(Switches::ALL, Limits::DEFAULT.max_nodes, |c| {
-        let pairs = tower(c, 32, false, false)?;
-        let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
-        assert_eq!(c.conv(a, b), Ok(true));
-        c.caches.conv.clear();
-        let baseline = c.heap.size();
-        c.limits.max_nodes = u32::try_from(baseline.max(40)).map_err(|_| Fail::Invalid)?;
-        let held = usize::try_from(c.limits.max_nodes)
-            .map_err(|_| Fail::Invalid)?
-            .saturating_sub(40);
-        c.outer_eval_frames = held;
-        let res = c.conv(a, b);
-        assert_eq!(res, Err(Code::from(Fail::Nodes)));
-        assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (held, 0, 0));
-        assert_eq!(c.caches.conv.get(key(a, b)), None);
-        c.outer_eval_frames = 0;
-        Ok(())
-    })
+    for (switches, remaining) in [
+        (Switches::ALL, 40_usize),
+        (Switches::NONE, 62_usize),
+        (Switches::ALL, 62_usize),
+    ] {
+        fresh(switches, Limits::DEFAULT.max_nodes, |c| {
+            let pairs = tower(c, 32, false, false)?;
+            let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
+            assert_eq!(c.conv(a, b), Ok(true));
+            c.caches.conv.clear();
+            let baseline = c.heap.size();
+            c.limits.max_nodes =
+                u32::try_from(baseline.max(remaining)).map_err(|_| Fail::Invalid)?;
+            let held = usize::try_from(c.limits.max_nodes)
+                .map_err(|_| Fail::Invalid)?
+                .saturating_sub(remaining);
+            c.outer_eval_frames = held;
+            let res = c.conv(a, b);
+            assert_eq!(res, Ok(true), "{switches:?} rem={remaining}");
+            assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (held, 0, 0));
+            let inner = pairs
+                .iter()
+                .take(pairs.len().saturating_sub(1))
+                .filter(|&&(left, right)| c.caches.conv.get(key(left, right)).is_some())
+                .count();
+            if switches == Switches::ALL {
+                assert_eq!(c.caches.conv.get(key(a, b)), Some(1));
+                if remaining == 40 {
+                    assert!(inner > 0 && inner <= 20, "{inner}");
+                } else {
+                    assert!(inner > 0 && inner <= 31, "{inner}");
+                }
+            } else {
+                assert_eq!(c.caches.conv.get(key(a, b)), None);
+                assert_eq!(inner, 0);
+            }
+            c.outer_eval_frames = 0;
+            Ok(())
+        })?;
+    }
+    Ok(())
 }

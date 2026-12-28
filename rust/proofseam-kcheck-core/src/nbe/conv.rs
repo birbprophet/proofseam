@@ -12,6 +12,7 @@ use binder_cache::Outcome;
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
 use super::state::{Core, FrameDepth, Mode, Side};
+use super::table::index;
 use super::tally::{Event, hit};
 use super::value::{
     Cell, EtaEnv, Heap, Scope, Val, failed_key, pair_key as key, run_eta, run_partial_eta,
@@ -184,14 +185,12 @@ impl Core<'_> {
         limit: usize,
         result: Res<bool>,
     ) {
-        let dropped = seen.len().saturating_sub(base);
         if result.is_ok() {
             seen.truncate(base.saturating_add(limit));
         }
         for (a, b, start) in seen.drain(base..).rev() {
             self.finish_pair(a, b, start, result);
         }
-        self.outer_eval_frames = self.outer_eval_frames.saturating_sub(dropped);
     }
 
     fn advance(&mut self, step: Step) -> Res<Next> {
@@ -219,7 +218,13 @@ impl Core<'_> {
             self.elided_depth = self.elided_depth.saturating_add(1);
         }
         if self.caches.enabled(4) && memo {
-            self.push_frame(seen, (a, b, self.steps), FrameDepth::Root)?;
+            let room = index(self.limits.max_nodes)
+                .saturating_sub(self.outer_eval_frames)
+                .saturating_sub(seen.len());
+            let grow = seen.len().max(1).min(room);
+            if grow > 0 && (seen.len() < seen.capacity() || seen.try_reserve_exact(grow).is_ok()) {
+                seen.push((a, b, self.steps));
+            }
         }
         self.step(a, b)
     }
