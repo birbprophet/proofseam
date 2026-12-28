@@ -68,6 +68,9 @@ impl Core<'_> {
             _ => Event::EvalLeaf,
         });
         let value = match info.node {
+            Node::App(f, x) if !shared::eligible(true, info, true) => {
+                return self.eval_app(f, x, scope);
+            }
             Node::App(f, x) => return self.go(term, scope, shared::Op::App(f, x), false),
             Node::Lam(..) => self.heap.close(Shape::Lam, term, scope)?,
             Node::Pi(..) => self.heap.close(Shape::Pi, term, scope)?,
@@ -121,9 +124,13 @@ impl Core<'_> {
         let base = self.args.len();
         let result = (|| {
             let (mut head, mut last) = (f, x);
+            let live = self.heap.current(scope);
             let info = loop {
                 let own = self.heap.terms.get(last);
-                let mut arg = self.leaf_of(own, last, scope);
+                let mut arg = match own.node {
+                    Node::BVar(idx) if live => self.heap.read(scope, idx),
+                    _ => self.leaf_of(own, last, scope),
+                };
                 if arg == Val::NONE {
                     arg = if own.closed() {
                         self.eval_closed(last, scope)?

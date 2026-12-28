@@ -181,10 +181,8 @@ pub(super) const TEL_BODY_BVAR: u8 = 2;
 const EMPTY_TEL_NAME: NameId = NameId(u32::MAX);
 
 pub(super) enum TelOp<'a> {
-    Eval(TermId, &'a Scope),
     ListAt(u32, u32),
     ConstRoot(NameId, u32),
-    Check(TermId, &'a Scope, bool),
     CheckGoal(TermId, &'a Scope, Val, bool),
     Conv(Val, Val),
     Wrap(Val, usize),
@@ -230,6 +228,8 @@ pub(super) trait TelHost<'a> {
     fn tel_type_get(&self, val: Val) -> Val;
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)>;
     fn tel_peel_steps(&mut self, cur: Val) -> (Val, Val, usize);
+    fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val>;
+    fn tel_check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<(Val, Val)>;
     fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)>;
 }
 
@@ -275,7 +275,7 @@ fn eval_tel_result<'a, H: TelHost<'a>>(
                 return Ok(known);
             }
         }
-        return host.tel_op(TelOp::Eval(span.body, scope)).map(|(v, _)| v);
+        return host.tel_eval(span.body, scope);
     }
     if let Some(param) = host.tel_cache().param(span, consumed) {
         if param.has(TelParam::PI_ZERO_PARAMS) {
@@ -284,9 +284,9 @@ fn eval_tel_result<'a, H: TelHost<'a>>(
                 return Ok(known);
             }
         }
-        return host.tel_op(TelOp::Eval(param.pi, scope)).map(|(v, _)| v);
+        return host.tel_eval(param.pi, scope);
     }
-    host.tel_op(TelOp::Eval(span.body, scope)).map(|(v, _)| v)
+    host.tel_eval(span.body, scope)
 }
 
 fn eval_tel_domain<'a, H: TelHost<'a>>(host: &mut H, param: TelParam, scope: &Scope) -> Res<Val> {
@@ -301,8 +301,7 @@ fn eval_tel_domain<'a, H: TelHost<'a>>(host: &mut H, param: TelParam, scope: &Sc
             return Ok(known);
         }
     }
-    host.tel_op(TelOp::Eval(param.domain, scope))
-        .map(|(v, _)| v)
+    host.tel_eval(param.domain, scope)
 }
 
 #[inline(never)]
@@ -331,7 +330,7 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
             return Ok(());
         }
     } else if info.closed() {
-        let expected = host.tel_op(TelOp::Eval(wanted, scope))?.0;
+        let expected = host.tel_eval(wanted, scope)?;
         if expected == actual {
             return Ok(());
         }
@@ -339,7 +338,7 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
     } else if info.size() <= fit_size && fits_entry(host, wanted, scope, actual)? {
         return Ok(());
     }
-    let expected = host.tel_op(TelOp::Eval(wanted, scope))?.0;
+    let expected = host.tel_eval(wanted, scope)?;
     reconcile_val_entry(host, actual, expected)
 }
 
@@ -358,19 +357,19 @@ fn expect_tel<'a, H: TelHost<'a>>(
         if expected != Val::NONE {
             return reconcile_val_entry(host, actual, expected);
         }
-        let wanted = host.tel_op(TelOp::Eval(param.domain, scope))?.0;
+        let wanted = host.tel_eval(param.domain, scope)?;
         return reconcile_val_entry(host, actual, wanted);
     }
     if param.has(TelParam::CLOSED) {
         let expected = if param.has(TelParam::ZERO_PARAMS) {
             let known = host.tel_fixed_get(param.domain);
             if known == Val::NONE {
-                host.tel_op(TelOp::Eval(param.domain, scope))?.0
+                host.tel_eval(param.domain, scope)?
             } else {
                 known
             }
         } else {
-            host.tel_op(TelOp::Eval(param.domain, scope))?.0
+            host.tel_eval(param.domain, scope)?
         };
         if expected == actual {
             return Ok(());
@@ -380,7 +379,7 @@ fn expect_tel<'a, H: TelHost<'a>>(
     if param.has(TelParam::SMALL_FIT) && fits_entry(host, param.domain, scope, actual)? {
         return Ok(());
     }
-    let expected = host.tel_op(TelOp::Eval(param.domain, scope))?.0;
+    let expected = host.tel_eval(param.domain, scope)?;
     reconcile_val_entry(host, actual, expected)
 }
 
@@ -469,7 +468,7 @@ fn fits_entry<'a, H: TelHost<'a>>(
             | (Node::Nat(_), Cell::Nat(_))
             | (Node::Str(_), Cell::Str(_))
             | (Node::Bytes(_), Cell::Bytes(_)) => {
-                return Ok(host.tel_op(TelOp::Eval(term, scope))?.0 == actual);
+                return Ok(host.tel_eval(term, scope)? == actual);
             }
             (
                 Node::Proj { name, idx, value },
@@ -522,13 +521,13 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
             let used = want || host.tel_heap().terms.get(inner).uses_bound();
             let node = host.tel_heap().terms.node(arg);
             let found = if matches!(node, Node::Lam(..)) {
-                let expected = host.tel_op(TelOp::Eval(domain, frame.scope()))?.0;
+                let expected = host.tel_eval(domain, frame.scope())?;
                 host.tel_op(TelOp::CheckGoal(arg, scope, expected, used))?.0
             } else if let Some((val, aty)) = host.tel_ready(node, arg, scope) {
                 expect_val_entry(host, aty, domain, frame.scope(), FIT_SIZE)?;
                 val
             } else {
-                let (val, aty) = host.tel_op(TelOp::Check(arg, scope, used))?;
+                let (val, aty) = host.tel_check(arg, scope, used)?;
                 expect_val_entry(host, aty, domain, frame.scope(), FIT_SIZE)?;
                 val
             };
@@ -549,7 +548,7 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
         };
         ty = match known.some() {
             Some(known) => known,
-            None => host.tel_op(TelOp::Eval(body, frame.scope()))?.0,
+            None => host.tel_eval(body, frame.scope())?,
         };
         host.tel_parts().0.truncate_vars(vars);
     }
@@ -624,7 +623,7 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
                 expect_tel(host, ty, param, frame.scope())?;
                 value
             } else {
-                let (val, ty) = host.tel_op(TelOp::Check(arg, ctx.scope, used))?;
+                let (val, ty) = host.tel_check(arg, ctx.scope, used)?;
                 expect_tel(host, ty, param, frame.scope())?;
                 val
             };

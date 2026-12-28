@@ -295,12 +295,19 @@ impl<'a> TelHost<'a> for Core<'a> {
         self.heap
             .peel_app_steps_chunk(cur, &mut self.args, |v| self.caches.get(Side::Type, v))
     }
+    #[inline]
+    fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
+        self.eval(term, scope)
+    }
+    #[inline]
+    fn tel_check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<(Val, Val)> {
+        self.check(term, scope, want)
+            .map(|found| (found.value, found.ty))
+    }
     fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)> {
         match op {
-            TelOp::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
             TelOp::ListAt(ls, r) => self.list_at(ls, r).map(|l| (Val(l), Val::NONE)),
             TelOp::ConstRoot(n, l) => self.const_root(n, l).map(|r| (Val(r), Val::NONE)),
-            TelOp::Check(t, s, u) => self.check(t, s, u).map(|f| (f.value, f.ty)),
             TelOp::CheckGoal(t, s, e, u) => self.check_goal(t, s, e, u).map(|v| (v, Val::NONE)),
             TelOp::Conv(a, b) => self.conv(a, b).map(|r| (Val(u32::from(r)), Val::NONE)),
             TelOp::Wrap(h, b) => self.wrap(h, b).map(|v| (v, Val::NONE)),

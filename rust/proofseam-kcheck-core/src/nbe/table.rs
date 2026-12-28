@@ -596,6 +596,7 @@ const ENTRIES_MOST_KEPT: usize = 1 << 15;
 const OUTLINE_TAG_SHIFT: u32 = 24;
 const OUTLINE_INDEX_MASK: u32 = (1 << OUTLINE_TAG_SHIFT) - 1;
 const OUTLINE_MAX_ENTRIES: usize = (1 << OUTLINE_TAG_SHIFT) - 1;
+const NEARBY: u32 = 3;
 const HASH_MULT_32: u32 = 0x9e37_79b1;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
@@ -731,8 +732,9 @@ impl OutlineTable {
 
 #[inline]
 const fn hash_id(id: u32) -> u32 {
-    let mixed = id.wrapping_mul(HASH_MULT_32);
-    mixed ^ mixed.wrapping_shr(16)
+    let mixed = id.wrapping_shr(NEARBY).wrapping_mul(HASH_MULT_32);
+    let mixed = mixed ^ mixed.wrapping_shr(16);
+    mixed.wrapping_shl(NEARBY) | id & ((1 << NEARBY) - 1)
 }
 
 #[derive(Clone, Debug)]
