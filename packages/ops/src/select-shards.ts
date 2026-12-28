@@ -34,7 +34,7 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 236;
+export const FORMAL_SHARD_TARGET_SECONDS = 238;
 export const CORE_SHARD_COUNT = 6;
 export const CORE_SHARD_TARGET_SECONDS = 120;
 export const DOGFOOD_SHARD_COUNT = 2;
@@ -307,7 +307,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/witness/obligation-tautology-7.mbt.test.ts", 0.35],
   ["packages/core/src/witness/obligation-tautology-8.mbt.test.ts", 0.94],
   ["packages/core/src/witness/obligation-tautology-9.mbt.test.ts", 0.82],
-  ["packages/core/src/witness/obligation-tautology.mbt.test.ts", 1.81],
+  ["packages/core/src/witness/obligation-tautology.mbt.test.ts", 3.2],
   ["packages/core/src/witness/symlink-confinement.mbt.test.ts", 0.26],
   ["packages/core/src/witness/witness-staging.mbt.test.ts", 0.81],
   ["packages/core/src/witness/zero-magic-constant.mbt.test.ts", 0.93],
