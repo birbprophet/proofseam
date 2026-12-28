@@ -2,7 +2,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::fail::{Fail, Res};
-use super::recall::QuoteMap;
 use super::state::{Core, Mode, Side};
 use super::table::{hash1, index};
 use super::term::{Node, SCRATCH, TermId};
@@ -165,22 +164,23 @@ impl<'a> BinderView<'a> {
     }
 }
 
-const SESSION_ENTRIES: usize = 1 << 14;
-const QUOTE_LIMIT: usize = 1 << 22;
+const SESSION_ENTRIES: usize = 1;
+const PACKED_TAG: u32 = 1 << 31;
+const PACKED_DEPTH_MAX: u32 = (1 << 15) - 1;
 
 pub(super) struct TelescopeMemo {
-    map: QuoteMap,
     bound: Option<u16>,
-    overflow: QuoteMap,
+    started: bool,
+    overflowed: bool,
     entries: usize,
 }
 
 impl TelescopeMemo {
     pub(super) const fn new() -> Self {
         Self {
-            map: QuoteMap::new(QUOTE_LIMIT),
             bound: None,
-            overflow: QuoteMap::new(QUOTE_LIMIT),
+            started: false,
+            overflowed: false,
             entries: 0,
         }
     }
@@ -188,44 +188,39 @@ impl TelescopeMemo {
     pub(super) fn binder(&mut self, core: &mut Core<'_>, count: usize, root: TermId) {
         let previous = self.bound;
         self.bound = u16::try_from(count).ok().filter(|_| core.caches.enabled(7));
-        self.overflow.begin();
-        if previous.is_some() && self.bound <= previous
-            || (self.entries >= SESSION_ENTRIES && self.lookup(root, 1).is_none())
+        if !self.started
+            || self.bound.is_none()
+            || self.overflowed
+            || (previous.is_some() && self.bound <= previous)
+            || (self.entries >= SESSION_ENTRIES && self.find(core, root, 1).is_none())
         {
-            self.map.begin();
-            self.entries = 0;
-        }
-        if self.bound.is_none() {
             core.quote_map.begin();
+            self.started = true;
+            self.overflowed = false;
+            self.entries = 0;
         }
     }
 
     fn keys(&self, next: u32) -> Option<(u32, Option<u32>)> {
-        let bound = self.bound?;
-        if next == 0 {
-            return Some((0, None));
+        if next >= PACKED_TAG {
+            return None;
         }
-        let depth = u16::try_from(next).ok()?;
-        let exact = (u32::from(bound) << 16) | next;
-        let shifted = depth.checked_add(bound).map(|sum| u32::from(sum) << 16);
+        let Some(bound) = self.bound.filter(|_| next != 0 && next <= PACKED_DEPTH_MAX) else {
+            return Some((next, None));
+        };
+        let exact = PACKED_TAG | (u32::from(bound) << 15) | next;
+        let shifted = u16::try_from(next)
+            .ok()?
+            .checked_add(bound)
+            .map(|sum| PACKED_TAG | (u32::from(sum) << 15));
         Some((exact, shifted))
     }
 
-    fn lookup(&self, term: TermId, next: u32) -> Option<TermId> {
+    pub(super) fn find(&self, core: &Core<'_>, term: TermId, next: u32) -> Option<TermId> {
         let (exact, shifted) = self.keys(next)?;
         shifted
-            .and_then(|key| self.map.find(term, key))
-            .or_else(|| self.map.find(term, exact))
-    }
-
-    pub(super) fn find(&self, core: &Core<'_>, term: TermId, next: u32) -> Option<TermId> {
-        if self.bound.is_none() {
-            return core.quote_map.find(term, next);
-        }
-        if u16::try_from(next).is_err() {
-            return self.overflow.find(term, next);
-        }
-        self.lookup(term, next)
+            .and_then(|key| core.quote_map.find(term, key))
+            .or_else(|| core.quote_map.find(term, exact))
     }
 
     pub(super) fn note(
@@ -237,11 +232,6 @@ impl TelescopeMemo {
         shiftable: bool,
     ) {
         let Some((exact, shifted)) = self.keys(next) else {
-            if self.bound.is_some() {
-                self.overflow.note(term, next, result);
-            } else {
-                core.quote_map.note(term, next, result);
-            }
             return;
         };
         let key = if shiftable {
@@ -249,8 +239,11 @@ impl TelescopeMemo {
         } else {
             exact
         };
-        self.map.note(term, key, result);
-        self.entries = self.entries.saturating_add(1);
+        core.quote_map.note(term, key, result);
+        if self.bound.is_some() {
+            self.overflowed |= next > PACKED_DEPTH_MAX;
+            self.entries = self.entries.saturating_add(1);
+        }
     }
 
     fn note_abstraction(&mut self, core: &mut Core<'_>, term: TermId, next: u32, result: TermId) {

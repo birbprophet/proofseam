@@ -117,7 +117,11 @@ fn shared_telescope_round_trips_match_isolated_walks_and_budgets() -> Res<()> {
                         .sizes
                         .iter()
                         .zip(isolated.sizes)
-                        .all(|(&got, old)| got <= old)
+                        .all(|(&got, old)| got <= old),
+                    "width={width} mixed={mixed} enabled={} shared={:?} isolated={:?}",
+                    switches.has(7),
+                    shared.sizes,
+                    isolated.sizes
                 );
                 for ((got, old), none) in shared
                     .steps
@@ -194,7 +198,54 @@ fn prefix_keeps_future_locals_and_full_width_indices_distinct() -> Res<()> {
     Ok(())
 }
 
-fn deep_walk(switches: Switches, instantiate: bool) -> Res<(usize, usize)> {
+#[test]
+fn growing_prefix_matches_de_bruijn_offsets_across_depth_ranges() -> Res<()> {
+    let tables = Tables::new(Limits::DEFAULT, 1);
+    let library = Library::new(Vec::new());
+    for switches in [Switches::ALL, Switches::NONE] {
+        let mut core = Core::new(&tables, &library, Limits::DEFAULT, switches, true, None);
+        let sort = core.make(Node::Sort(core.levels.zero()))?;
+        let ty = core.sort(core.levels.zero())?;
+        let first = core.var_val(sort, ty)?;
+        let second = core.var_val(sort, ty)?;
+        let mut ids = Vec::new();
+        let mut memo = super::TelescopeMemo::new();
+        for (offset, var) in [(0, first), (1, second)] {
+            ids.push(fvar_val(&core, var)?.0);
+            let view = super::BinderView {
+                locals: &ids,
+                min_level: 1,
+                lookup: None,
+                outer: None,
+            };
+            memo.binder(&mut core, ids.len(), first);
+            for depth in [
+                0_u32,
+                1,
+                32_766,
+                32_767,
+                65_535,
+                0x7fff_fffe,
+                0x7fff_ffff,
+                0x8000_ffff,
+                0xffff_fffd,
+            ] {
+                let index = depth.checked_add(offset).ok_or(Fail::Nodes)?;
+                let before = core.steps;
+                for _ in 0..2 {
+                    let result = core.abstract_in(first, view, depth, &mut memo)?;
+                    assert_eq!(core.node(result), Node::BVar(index));
+                }
+                let steps = if depth < 0x7fff_ffff { 1 } else { 2 };
+                assert_eq!(core.steps.checked_sub(before), Some(steps));
+            }
+            balanced(&core);
+        }
+    }
+    Ok(())
+}
+
+fn deep_walk(switches: Switches, instantiate: bool, warm: bool) -> Res<(usize, usize)> {
     const DEPTH: u32 = 210_000;
     let limits = Limits {
         max_depth: DEPTH + 1,
@@ -203,6 +254,23 @@ fn deep_walk(switches: Switches, instantiate: bool) -> Res<(usize, usize)> {
     let tables = Tables::new(limits, 1);
     let library = Library::new(Vec::new());
     let mut core = Core::new(&tables, &library, limits, switches, true, None);
+    if warm {
+        let sort = core.make(Node::Sort(core.levels.zero()))?;
+        let ty = core.sort(core.levels.zero())?;
+        let first = core.var_val(sort, ty)?;
+        let id = fvar_val(&core, first)?.0;
+        let mut term = first;
+        for _ in 0..100_000 {
+            term = core.make(Node::Pi(sort, term))?;
+        }
+        core.abstracted(term, &[id])?;
+        assert_eq!(core.steps, 100_001);
+        balanced(&core);
+        core.reset();
+        assert_eq!(core.quote_map.size(), 262_144);
+        assert_eq!(core.quote_map.held(), 0);
+    }
+    let start = core.steps;
     let sort = core.make(Node::Sort(core.levels.zero()))?;
     let ty = core.sort(core.levels.zero())?;
     let first = core.var_val(sort, ty)?;
@@ -235,11 +303,10 @@ fn deep_walk(switches: Switches, instantiate: bool) -> Res<(usize, usize)> {
         assert_eq!(core.node(result), Node::BVar(DEPTH));
     }
     balanced(&core);
-    assert_eq!(core.steps, u64::from(DEPTH) + 1);
+    assert_eq!(core.steps.checked_sub(start), Some(u64::from(DEPTH) + 1));
     let sizes = (core.heap.size(), core.heap.terms.scratch_len());
-    if switches.has(7) {
-        assert_eq!(core.quote_map.size(), 0);
-    }
+    assert_eq!(core.quote_map.size(), 524_288);
+    assert_eq!(core.quote_map.held(), 210_001);
     core.reset();
     assert_eq!(core.quote_map.size(), 0);
     Ok(sizes)
@@ -252,10 +319,12 @@ fn deep_prefix_and_instantiation_match_without_retaining_overflow() -> Res<()> {
         .stack_size(256 << 20)
         .spawn(|| {
             for instantiate in [false, true] {
-                assert_eq!(
-                    deep_walk(Switches::ALL, instantiate)?,
-                    deep_walk(Switches::NONE, instantiate)?
-                );
+                for warm in [false, true] {
+                    assert_eq!(
+                        deep_walk(Switches::ALL, instantiate, warm)?,
+                        deep_walk(Switches::NONE, instantiate, warm)?
+                    );
+                }
             }
             Ok(())
         })
