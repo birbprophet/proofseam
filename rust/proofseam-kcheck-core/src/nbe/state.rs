@@ -148,6 +148,7 @@ impl Caches {
             .map(Memo::size)
             .chain(self.far.iter().flatten().map(Far::size))
             .chain([
+                self.recall.tables_size(),
                 self.proj.size(),
                 self.telescopes.size(),
                 self.infer_pi.size(),

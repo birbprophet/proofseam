@@ -2109,6 +2109,13 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
+    pub fn key_inline(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<bool, Code> {
+        let info = self.usable(term, scope)?;
+        let first = self.terms.first_copy(term, &info);
+        Ok(self.fill(&info, first, scope, key))
+    }
+
+    #[inline]
     fn fill(&self, info: &Term, first: TermId, scope: &Scope, key: &mut Key) -> bool {
         if info.mask & FAR != 0 {
             return false;

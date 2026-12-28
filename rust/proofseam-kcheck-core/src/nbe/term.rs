@@ -618,7 +618,7 @@ impl<'a> Meta<'a> {
                 Measured {
                     term: Term {
                         node,
-                        shape: info.term.shape & !FLAGS,
+                        shape: grown(info.term.shape & !FLAGS, 0),
                         ..info.term
                     },
                     ..info

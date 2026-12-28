@@ -331,7 +331,7 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
             return Ok(());
         }
         return reconcile_val_entry(host, actual, expected);
-    } else if info.size() <= fit_size && fits_entry(host, wanted, scope, actual)? {
+    } else if fits_val_entry(host, wanted, scope, actual, fit_size)? {
         return Ok(());
     }
     let expected = host.tel_eval(wanted, scope)?;
@@ -372,7 +372,9 @@ fn expect_tel<'a, H: TelHost<'a>>(
         }
         return reconcile_val_entry(host, actual, expected);
     }
-    if param.has(TelParam::SMALL_FIT) && fits_entry(host, param.domain, scope, actual)? {
+    if param.has(TelParam::SMALL_FIT)
+        && fits_val_entry(host, param.domain, scope, actual, FIT_SIZE)?
+    {
         return Ok(());
     }
     let expected = host.tel_eval(param.domain, scope)?;
@@ -408,6 +410,220 @@ fn is_prefix_entry<'a, H: TelHost<'a>>(
     host.tel_walk(rest)?;
     let heap = host.tel_heap();
     Ok(heap.app_suffix_eq(actual, past, known))
+}
+
+const FIT_STACK: usize = 9;
+const _: () = assert!(FIT_SIZE == 9);
+
+fn peel_proj(terms: &Terms<'_>, mut term: TermId) -> Option<TermId> {
+    while let Node::Proj { value, .. } = terms.get(term).node {
+        let forward = (!term.is_base() && value.is_base())
+            || (term.is_base() == value.is_base() && value.0 < term.0);
+        if !forward {
+            return None;
+        }
+        term = value;
+    }
+    Some(term)
+}
+
+fn consume_non_proj(terms: &Terms<'_>, root: TermId, mut budget: u32) -> Option<u32> {
+    let mut pending = [TermId(0); FIT_STACK];
+    let mut sp = 0_usize;
+    let mut cur = root;
+    loop {
+        let term = peel_proj(terms, cur)?;
+        budget = budget.checked_sub(1)?;
+        match terms.get(term).node {
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                let slot = pending.get_mut(sp)?;
+                *slot = a;
+                sp = sp.wrapping_add(1);
+                cur = b;
+                continue;
+            }
+            Node::Let(a, b, c) => {
+                let first = pending.get_mut(sp)?;
+                *first = a;
+                sp = sp.wrapping_add(1);
+                let second = pending.get_mut(sp)?;
+                *second = b;
+                sp = sp.wrapping_add(1);
+                cur = c;
+                continue;
+            }
+            Node::Proj { .. } => return None,
+            Node::BVar(_)
+            | Node::FVar { .. }
+            | Node::Sort(_)
+            | Node::Const { .. }
+            | Node::Nat(_)
+            | Node::Str(_)
+            | Node::Bytes(_) => {}
+        }
+        let Some(next) = sp.checked_sub(1) else {
+            return Some(budget);
+        };
+        sp = next;
+        cur = *pending.get(sp)?;
+    }
+}
+
+fn fits_small_template(terms: &Terms<'_>, term: TermId, max_size: u32) -> bool {
+    let info = terms.get(term);
+    if info.size() <= max_size {
+        return true;
+    }
+    if !matches!(
+        info.node,
+        Node::Proj { .. } | Node::App(..) | Node::Lam(..) | Node::Pi(..)
+    ) {
+        return false;
+    }
+    consume_non_proj(terms, term, max_size).is_some()
+}
+
+fn fits_val_entry<'a, H: TelHost<'a>>(
+    host: &mut H,
+    wanted: TermId,
+    scope: &Scope,
+    actual: Val,
+    fit_size: u32,
+) -> Res<bool> {
+    let info = host.tel_heap().terms.get(wanted);
+    if info.size() <= fit_size {
+        return fits_entry(host, wanted, scope, actual);
+    }
+    if matches!(
+        info.node,
+        Node::Proj { .. } | Node::App(..) | Node::Lam(..) | Node::Pi(..)
+    ) {
+        return fits_mixed_entry(host, wanted, scope, actual, fit_size);
+    }
+    Ok(false)
+}
+
+fn fits_mixed_leaf<'a, H: TelHost<'a>>(
+    host: &mut H,
+    term: TermId,
+    scope: &Scope,
+    actual: Val,
+    node: Node,
+    budget: &mut u32,
+) -> Res<bool> {
+    match (node, host.tel_heap().cell(actual)) {
+        (Node::Lam(..), Cell::Lam { .. }) | (Node::Pi(..), Cell::Pi { .. }) => {
+            let Some(left) = consume_non_proj(&host.tel_heap().terms, term, *budget) else {
+                return Ok(false);
+            };
+            *budget = left;
+            Ok(host.tel_parts().0.covers(term, scope, actual))
+        }
+        (Node::Const { name, .. }, Cell::Const { name: other, .. }) if name != other => Ok(false),
+        (Node::Const { .. }, Cell::Const { .. })
+        | (Node::Sort(_), Cell::Sort(_))
+        | (Node::Nat(_), Cell::Nat(_))
+        | (Node::Str(_), Cell::Str(_))
+        | (Node::Bytes(_), Cell::Bytes(_)) => {
+            let Some(left) = budget.checked_sub(1) else {
+                return Ok(false);
+            };
+            *budget = left;
+            Ok(host.tel_eval(term, scope)? == actual)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn fits_mixed_entry<'a, H: TelHost<'a>>(
+    host: &mut H,
+    term: TermId,
+    scope: &Scope,
+    actual: Val,
+    fit_size: u32,
+) -> Res<bool> {
+    let mut pending = [(TermId(0), Val::NONE, 0_usize); FIT_STACK];
+    let mut sp = 0_usize;
+    let (mut term, mut actual, mut past) = (term, actual, 0_usize);
+    let mut budget = fit_size;
+    loop {
+        let known = tel_leaf(host, term, scope);
+        let matched = if known == Val::NONE {
+            let node = host.tel_heap().terms.get(term).node;
+            let step = match host.tel_heap().cell(actual) {
+                Cell::AppStep { prev, arg, .. } => Some((arg, prev, 0)),
+                Cell::App { .. } => host
+                    .tel_heap()
+                    .args(actual)
+                    .get(past)
+                    .copied()
+                    .map(|arg| (arg, actual, past.wrapping_add(1))),
+                _ => None,
+            };
+            if let Some((arg, next_actual, next_past)) = step {
+                let Node::App(f, x) = node else {
+                    return Ok(false);
+                };
+                let Some(left) = budget.checked_sub(1) else {
+                    return Ok(false);
+                };
+                budget = left;
+                let Some(slot) = pending.get_mut(sp) else {
+                    return Ok(false);
+                };
+                *slot = (f, next_actual, next_past);
+                sp = sp.wrapping_add(1);
+                (term, actual, past) = (x, arg, 0);
+                continue;
+            }
+            if past != 0 {
+                (actual, past) = (host.tel_heap().head(actual), 0);
+            }
+            if let (
+                Node::Proj { name, idx, value },
+                Cell::Proj {
+                    name: other,
+                    idx: at,
+                    value: inner,
+                },
+            ) = (node, host.tel_heap().cell(actual))
+            {
+                if name != other || idx != at {
+                    return Ok(false);
+                }
+                term = value;
+                actual = inner;
+                continue;
+            }
+            fits_mixed_leaf(host, term, scope, actual, node, &mut budget)?
+        } else {
+            if !is_prefix_entry(host, known, actual, past)? {
+                return Ok(false);
+            }
+            let info = host.tel_heap().terms.get(term);
+            let next_budget = if info.size() == 1 {
+                budget.checked_sub(1)
+            } else {
+                consume_non_proj(&host.tel_heap().terms, term, budget)
+            };
+            let Some(left) = next_budget else {
+                return Ok(false);
+            };
+            budget = left;
+            true
+        };
+        if !matched {
+            return Ok(false);
+        }
+        let Some(next) = sp.checked_sub(1) else {
+            return Ok(true);
+        };
+        sp = next;
+        let Some(item) = pending.get(sp).copied() else {
+            return Ok(false);
+        };
+        (term, actual, past) = item;
+    }
 }
 
 fn fits_entry<'a, H: TelHost<'a>>(
@@ -913,7 +1129,7 @@ impl TelCache {
             if dom_info.params() == 0 {
                 flags |= TelParam::ZERO_PARAMS;
             }
-        } else if dom_info.size() <= FIT_SIZE {
+        } else if fits_small_template(terms, domain, FIT_SIZE) {
             flags |= TelParam::SMALL_FIT;
         }
         if pi_info.closed() && pi_info.params() == 0 {
