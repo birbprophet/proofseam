@@ -16,10 +16,13 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
-import { it } from "../split-suite.fake.ts";
+import { partitionControls } from "../split-suite.fake.ts";
 import { checkTapeRuns, type Tape } from "../tape-replay.fake.ts";
 import { collectDiagnostics, runAnalyze } from "./dx.ts";
+import { controls } from "./obligation-controls.fake.ts";
 import * as W from "./obligation-tautology.ts";
+
+const it = partitionControls(R.values(controls).flat());
 
 const IMPORTS = `import { Verify, checkTape } from "@milkenjoyer/formal/mbt";
 import * as fc from "fast-check";

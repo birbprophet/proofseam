@@ -1,4 +1,5 @@
 import { splitSuite } from "../split-suite.fake.ts";
+import { controls } from "./obligation-controls.fake.ts";
 
 await splitSuite({
   tests: [
@@ -7,7 +8,7 @@ await splitSuite({
     "honours the work limit, script flavours, and imported tape wrappers at every nesting depth",
     "treats a proven comparison and a plain literal alike under every operator and allocation order",
     "resolves values that double in size at every step within a work limit that grows linearly",
-    "claims a straight-line Boolean program over shared operands only when every input makes it true",
+    ...controls[4],
   ],
   suite: () => import("./obligation-tautology.mbt.test.ts"),
 });

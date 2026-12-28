@@ -13043,7 +13043,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -13304,7 +13305,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -13559,7 +13561,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14054,7 +14057,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14315,7 +14319,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14456,7 +14461,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14591,7 +14597,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14852,7 +14859,8 @@
         "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14993,7 +15001,8 @@
         "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-8.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {

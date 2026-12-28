@@ -41,6 +41,18 @@ export const it = {
   },
 };
 
+export const partitionControls = (delegated: ReadonlyArray<string>) => ({
+  effect: (...args: Parameters<typeof vitest.effect>): void => {
+    if (
+      current === undefined &&
+      process.env["FORMAL_MUTANT_PLAN"] !== undefined &&
+      delegated.includes(args[0])
+    )
+      return;
+    it.effect(...args);
+  },
+});
+
 export const casesOf = <const K extends string>(
   keys: ReadonlyArray<K>
 ): Arr.NonEmptyReadonlyArray<K> => {

@@ -175,6 +175,11 @@ const SPLIT_SUITES = {
   },
 };
 const EXTRACTED_SUITES = {
+  "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
+    helper: "packages/core/src/witness/obligation-controls.fake.ts",
+    suites: [],
+    breaks: 316,
+  },
   "packages/cli/src/verify-assay-integration.mbt.test.ts": {
     helper: "packages/cli/src/verify-assay-harness.fake.ts",
     suites: ["packages/cli/src/verify-assay-check-integration.mbt.test.ts"],
