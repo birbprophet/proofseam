@@ -114,12 +114,13 @@ struct FarFrame {
 
 #[derive(Clone, Copy)]
 struct SpillStamp {
-    headroom_pair: u32,
+    live_words: u32,
+    other_live_words: u32,
     evictions: u64,
 }
 
 const RUN_ENCODED: u32 = 1 << 31;
-const SPILL_HEADER: usize = 4;
+const SPILL_HEADER: usize = 5;
 const ENTRY_HEADER: usize = 4;
 const SPILL_WORDS: usize = 64 * (ENTRY_HEADER + 2);
 
@@ -147,27 +148,23 @@ fn active_live_words(sf: &SoftFar) -> (Option<u32>, usize) {
 }
 
 impl SpillStamp {
-    fn new(sf: &SoftFar, live: usize, other: &SoftFar, evictions: u64) -> Option<Self> {
-        let remaining = sf.buf_cap().checked_sub(live)?;
+    fn new(live: usize, other: &SoftFar, evictions: u64) -> Option<Self> {
         let (_, other_live) = active_live_words(other);
-        let other_remaining = other.buf_cap().checked_sub(other_live)?;
-        let radix = other.buf_cap().checked_add(1)?;
-        let pair = remaining.checked_mul(radix)?.checked_add(other_remaining)?;
-        let headroom_pair = u32::try_from(pair).ok()?;
-        (headroom_pair < RUN_ENCODED).then_some(Self {
-            headroom_pair,
+        Some(Self {
+            live_words: u32::try_from(live).ok()?,
+            other_live_words: u32::try_from(other_live).ok()?,
             evictions,
         })
     }
 
     fn find(self, scratch: &[u32], key: &FarKey, heap: &Heap<'_>, scope: &Scope) -> Val {
-        let [_, stored_pair, high, low, entries @ ..] = scratch else {
+        let [_, live, high, low, entries @ ..] = scratch else {
             return Val::NONE;
         };
-        if self.headroom_pair != stored_pair & !RUN_ENCODED || self.evictions != pair(*high, *low) {
+        if self.live_words != live & !RUN_ENCODED || self.evictions != pair(*high, *low) {
             return Val::NONE;
         }
-        if stored_pair & RUN_ENCODED == 0 {
+        if live & RUN_ENCODED == 0 {
             if let [value, first, root, saved @ ..] = entries
                 && key.first.0 == *first
                 && key.root == *root
@@ -177,12 +174,15 @@ impl SpillStamp {
             }
             return Val::NONE;
         }
-        let mut entries = entries;
+        let Some((other_live, mut entries)) = entries.split_first() else {
+            return Val::NONE;
+        };
         while let [len, value, first, root, tail @ ..] = entries {
             let Some((saved, rest)) = tail.split_at_checked(index(*len)) else {
                 break;
             };
-            if key.first.0 == *first
+            if (rest.is_empty() || self.other_live_words >= *other_live)
+                && key.first.0 == *first
                 && key.root == *root
                 && capture_runs(key.captures(heap, scope)).eq(saved.iter().copied())
             {
@@ -203,19 +203,18 @@ impl SpillStamp {
         if needed > limit {
             buf.truncate(1);
             buf.reserve_exact(key.needed.saturating_add(4));
-            buf.extend_from_slice(&[
-                self.headroom_pair,
-                high,
-                low,
-                value.0,
-                key.first.0,
-                key.root,
-            ]);
+            buf.extend_from_slice(&[self.live_words, high, low, value.0, key.first.0, key.root]);
             buf.extend(key.captures(heap, scope));
             return;
         }
-        let stamp = [self.headroom_pair | RUN_ENCODED, high, low];
-        if buf.get(1..SPILL_HEADER) != Some(&stamp) {
+        let stamp = [
+            self.live_words | RUN_ENCODED,
+            high,
+            low,
+            self.other_live_words,
+        ];
+        let retain_older = self.other_live_words == 0 && buf.get(1..SPILL_HEADER) == Some(&stamp);
+        if !retain_older {
             buf.truncate(1);
             buf.reserve_exact(needed.saturating_add(stamp.len()));
             buf.extend_from_slice(&stamp);
@@ -264,7 +263,7 @@ impl FarFrame {
         let (parent, live_words) = active_live_words(sf);
         let next = live_words.saturating_add(key.needed);
         let (depth, spill) = if next > sf.buf_cap() {
-            let Some(stamp) = SpillStamp::new(sf, live_words, other, evictions) else {
+            let Some(stamp) = SpillStamp::new(live_words, other, evictions) else {
                 return FarProbe::Skip;
             };
             (live_words, Some(stamp))
