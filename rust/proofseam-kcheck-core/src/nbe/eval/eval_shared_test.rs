@@ -2182,8 +2182,10 @@ fn mixed_range_deep_overflow_and_collisions_never_regress_legacy_far_cliffs() ->
         }
     }
     assert_eq!(all_cliffs, [313, 13, 16_539]);
-    assert!(none_cliffs[0] > all_cliffs[0]);
-    assert_eq!((none_cliffs[1], none_cliffs[2]), (19, 16_539));
+    let [steps, depth, nodes] = none_cliffs;
+    let [cached_steps, ..] = all_cliffs;
+    assert!(steps > cached_steps);
+    assert_eq!((depth, nodes), (13, 16_539));
 
     let (let_tables, let_library, let_prop, _, let_spine, _) =
         build_mixed_range_fixture(false, 65)?;
@@ -3227,7 +3229,7 @@ fn check_wrapped_cliffs(range: u32, wrappers: u32, is_proj: bool) -> Made<()> {
             .saturating_add(70)
             .saturating_add(u64::from(is_proj)),
         max_nodes: range.saturating_add(26).saturating_add(projections),
-        max_depth: wrappers.saturating_add(46),
+        max_depth: 46,
     };
     let uncached = Limits {
         max_steps: u64::from(wrappers).saturating_add(25_165_822),
@@ -3479,6 +3481,15 @@ fn far_overflow_preserves_hot_entries_and_primary_admission_limits() -> Made<()>
         assert!(val_tree_eq(&all, val, &none, val));
         assert_eq!(all.steps, steps);
         assert_eq!(none.steps, steps.saturating_add(39));
+        let nodes = if last == hot { 514 } else { 784 };
+        for (switches, max_steps) in [(Switches::ALL, steps), (Switches::NONE, none.steps)] {
+            let tight = Limits {
+                max_steps,
+                max_depth: 1,
+                max_nodes: nodes,
+            };
+            assert_eq!(run(switches, tight, last)?.1, Ok(val));
+        }
         assert_eq!(all.caches.recall.evictions, 10);
         let sf = &all.caches.recall.soft_far;
         assert_eq!((sf.slots.capacity(), sf.words.capacity()), (512, 247_296));
@@ -3536,7 +3547,7 @@ fn spilling_parent_preserves_smaller_descendant_admission_at_identical_limits() 
         let limits = Limits {
             max_steps,
             max_depth,
-            ..LIMITS
+            max_nodes: 784,
         };
         let mut core = make_core(&tables, &library, limits, switches);
         let scope = wrapped_scope(&mut core, term_of(&tables, prop)?, 512)?;
@@ -3566,7 +3577,8 @@ fn spilling_parent_preserves_smaller_descendant_admission_at_identical_limits() 
     assert!(val_tree_eq(&all, value, &none, value));
     assert_eq!((all.steps, none.steps), (624, 663));
     for (steps, depth, cached, uncached) in [
-        (663, 300, Ok(value), Err(Code::DEPTH)),
+        (663, 300, Ok(value), Ok(value)),
+        (663, 1, Ok(value), Ok(value)),
         (624, 300, Ok(value), Err(Code::STEPS)),
         (623, 300, Err(Code::STEPS), Err(Code::STEPS)),
     ] {
@@ -3681,6 +3693,438 @@ fn deep_evictions_and_refused_pending_stores_invalidate_spills_without_bumping_r
         }
         core.reset();
         assert_eq!(core.caches.recall.held(), 0);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Spine {
+    Value,
+    Body,
+    Projection,
+    Mixed,
+}
+
+fn shared_spine(
+    tables: &mut Tables,
+    prop: ExportId,
+    name: NameId,
+    shape: Spine,
+    depth: u32,
+) -> Made<TermId> {
+    let var = push_node(tables, ExportNode::BVar(0))?;
+    let mut term = var;
+    if matches!(shape, Spine::Projection) {
+        for _ in 0..3 {
+            term = push_node(tables, ExportNode::Let(prop, term, var))?;
+        }
+    }
+    for i in 0..depth {
+        let step = match shape {
+            Spine::Mixed if i % 3 == 0 => Spine::Body,
+            Spine::Mixed if i % 3 == 1 => Spine::Value,
+            _ => shape,
+        };
+        term = push_node(
+            tables,
+            match step {
+                Spine::Value => ExportNode::Let(prop, term, var),
+                Spine::Body => ExportNode::Let(prop, var, term),
+                Spine::Projection | Spine::Mixed => ExportNode::Proj(name, i, term),
+            },
+        )?;
+        let _ = push_node(tables, ExportNode::App(term, term))?;
+    }
+    term_of(tables, term)
+}
+
+#[test]
+fn shared_spines_match_the_projection_model_at_exact_budgets() -> Made<()> {
+    for (depth, max_depth) in [(12, 512), (512, 512), (32_770, 32_768)] {
+        for shape in [Spine::Value, Spine::Body, Spine::Projection, Spine::Mixed] {
+            let (mut tables, library, _, name, prop) = setup_base(LIMITS)?;
+            let term = shared_spine(&mut tables, prop, name, shape, depth)?;
+            let ty = term_of(&tables, prop)?;
+            let indices = (0..depth).filter(|i| match shape {
+                Spine::Projection => true,
+                Spine::Mixed => i % 3 == 2,
+                Spine::Value | Spine::Body => false,
+            });
+            let nodes = u32::try_from(indices.clone().count())
+                .map_err(|_| "nodes")?
+                .saturating_add(3);
+            let frames = depth.saturating_add(if matches!(shape, Spine::Projection) {
+                3
+            } else {
+                0
+            });
+            let work = u64::from(frames);
+            for switches in [Switches::ALL, Switches::NONE] {
+                let steps = work
+                    .saturating_add(1)
+                    .saturating_add(if switches == Switches::ALL { 1 } else { work });
+                let run = |limits| {
+                    let mut core = make_core(&tables, &library, limits, switches);
+                    let scope = wrapped_scope(&mut core, ty, 1)?;
+                    core.enter().map_err(|e| format!("{e:?}"))?;
+                    let result = eval_twice(&mut core, term, &scope);
+                    if limits.max_nodes == 3 {
+                        assert_eq!(core.steps, 5);
+                        assert_eq!(core.caches.recall.held(), 0);
+                    }
+                    assert_eq!(
+                        (core.depth, core.heap.vars_len(), core.args.len()),
+                        (1, 1, 0)
+                    );
+                    if let Ok((first, second, used)) = result {
+                        assert_eq!((second, used), (first, steps));
+                        assert_eq!(core.heap.size(), super::super::table::index(nodes));
+                        let mut cur = first;
+                        for i in indices.clone().rev() {
+                            let Cell::Proj {
+                                name: found,
+                                idx,
+                                value,
+                            } = core.heap.cell(cur)
+                            else {
+                                return Err(format!("missing projection {i} in {shape:?}"));
+                            };
+                            assert_eq!((found, idx), (name, i));
+                            cur = value;
+                        }
+                        assert_eq!(cur, core.heap.peek(&scope, 0));
+                    }
+                    Ok::<_, String>(result.map(|_| ()))
+                };
+                let exact = Limits {
+                    max_steps: steps,
+                    max_nodes: nodes.max(frames),
+                    max_depth: 2,
+                };
+                assert_eq!(
+                    run(Limits {
+                        max_depth,
+                        ..Limits::DEFAULT
+                    })?,
+                    Ok(())
+                );
+                assert_eq!(run(exact)?, Ok(()), "{shape:?} {depth} {switches:?}");
+                assert_eq!(
+                    run(Limits {
+                        max_depth: 1,
+                        ..exact
+                    })?,
+                    Err(Code::DEPTH)
+                );
+                assert_eq!(
+                    run(Limits {
+                        max_steps: steps.saturating_sub(1),
+                        ..exact
+                    })?,
+                    Err(Code::STEPS)
+                );
+                for max_nodes in [3, exact.max_nodes.saturating_sub(1)] {
+                    assert_eq!(
+                        run(Limits { max_nodes, ..exact })?,
+                        Err(Code::from(Fail::Nodes))
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ErasedLets {
+    Identity,
+    Allocating,
+    Open,
+}
+
+fn erased_let_pair(core: &mut Core<'_>, shape: ErasedLets) -> Res<(Val, Val)> {
+    use super::super::constant::{Constant, Kind, Proof};
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let prop = core.make(Node::Sort(zero))?;
+    let ty = core.make(Node::Sort(one))?;
+    let var = core.make(Node::BVar(0))?;
+    let open = matches!(shape, ErasedLets::Open);
+    let mut body = prop;
+    let mut pi = prop;
+    for _ in 0..if open { 1024 } else { 128 } {
+        body = match shape {
+            ErasedLets::Allocating => {
+                pi = core.make(Node::Pi(prop, pi))?;
+                core.make(Node::Let(ty, body, pi))?
+            }
+            ErasedLets::Open => core.make(Node::Let(ty, var, body))?,
+            ErasedLets::Identity => core.make(Node::Let(ty, body, var))?,
+        };
+    }
+    let dom = if open { ty } else { prop };
+    let simple = if matches!(shape, ErasedLets::Allocating) {
+        core.make(Node::Pi(prop, prop))?
+    } else {
+        prop
+    };
+    let left = core.make(Node::Pi(dom, simple))?;
+    let right = core.make(Node::Pi(dom, body))?;
+    let first = core.eval(left, &Scope::empty())?;
+    let second = core.eval(right, &Scope::empty())?;
+    let arrow = core.make(Node::Pi(ty, ty))?;
+    let value = core.make(Node::Lam(ty, prop))?;
+    let name = NameId(u32::MAX.saturating_sub(1));
+    core.own.by_name.insert(name, core.own.constants.len());
+    core.own.constants.push(Constant {
+        params: 0,
+        arity: 0,
+        ty: arrow,
+        kind: Kind::Definition {
+            value,
+            rank: u64::MAX,
+            native: None,
+            method: 0,
+        },
+        proof: Proof::Never,
+        skip: 0,
+    });
+    let erase = core.heap.make(Cell::Const { name, levels: 0 })?;
+    Ok((
+        core.heap.apply(erase, &[first])?,
+        core.heap.apply(erase, &[second])?,
+    ))
+}
+
+#[test]
+fn speculative_let_comparison_preserves_erasing_fallback() -> Res<()> {
+    let tables = Tables::new(Limits::DEFAULT, Limits::DEFAULT.max_nodes);
+    let library = Library::new(Vec::new());
+    for switches in [Switches::ALL, Switches::NONE] {
+        for (shape, cached, nodes) in [
+            (ErasedLets::Identity, 11, 1),
+            (ErasedLets::Allocating, 12, 2),
+            (ErasedLets::Open, 12, 3),
+        ] {
+            let steps = if switches == Switches::ALL {
+                cached
+            } else {
+                15_u64
+            };
+            for cap in [16, steps, steps.saturating_sub(1)] {
+                let mut core = make_core(&tables, &library, Limits::DEFAULT, switches);
+                let (left, right) = erased_let_pair(&mut core, shape)?;
+                core.steps = 0;
+                core.limits.max_depth = 4;
+                core.limits.max_steps = cap;
+                core.ceiling = cap;
+                let before = core.heap.size();
+                let recall = format!("{:?}", core.caches.recall);
+                let result = core.conv(left, right);
+                assert_eq!(
+                    result,
+                    if cap < steps {
+                        Err(Code::STEPS)
+                    } else {
+                        Ok(true)
+                    },
+                    "{shape:?} {switches:?} {cap}"
+                );
+                assert_eq!(core.steps, steps);
+                if result.is_ok() {
+                    assert_eq!(core.heap.size().saturating_sub(before), nodes);
+                }
+                assert_eq!(core.caches.recall.held(), 0);
+                assert_eq!(format!("{:?}", core.caches.recall), recall);
+                assert_eq!(
+                    (
+                        core.depth,
+                        core.elided_depth,
+                        core.outer_eval_frames,
+                        core.heap.vars_len()
+                    ),
+                    (0, 0, 0, 0)
+                );
+                assert!(!core.speculating);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_apps_and_beta_share_the_live_frame_budget() -> Made<()> {
+    for beta in [false, true] {
+        let (mut tables, library, _, _, prop) = setup_base(LIMITS)?;
+        let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+        let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+        let ty = push_node(&mut tables, ExportNode::Sort(one))?;
+        let var = push_node(&mut tables, ExportNode::BVar(0))?;
+        let mut inner = var;
+        for _ in 0..9 {
+            inner = push_node(&mut tables, ExportNode::Let(ty, var, inner))?;
+            let _ = push_node(&mut tables, ExportNode::Lam(ty, inner))?;
+        }
+        let lambda = push_node(
+            &mut tables,
+            ExportNode::Lam(ty, if beta { inner } else { var }),
+        )?;
+        let mut outer = push_node(
+            &mut tables,
+            ExportNode::App(var, if beta { prop } else { inner }),
+        )?;
+        for _ in 0..7 {
+            outer = push_node(&mut tables, ExportNode::Let(ty, outer, var))?;
+            let _ = push_node(&mut tables, ExportNode::Lam(ty, outer))?;
+        }
+        let lambda = term_of(&tables, lambda)?;
+        let prop = term_of(&tables, prop)?;
+        let outer = term_of(&tables, outer)?;
+        let inner = term_of(&tables, inner)?;
+        for switches in [Switches::ALL, Switches::NONE] {
+            for max_nodes in [9, 15, 16, 17] {
+                let mut core = make_core(
+                    &tables,
+                    &library,
+                    Limits {
+                        max_nodes,
+                        ..LIMITS
+                    },
+                    switches,
+                );
+                let setup = |c: &mut Core<'_>| -> Res<_> {
+                    let f = c.eval(lambda, &Scope::empty())?;
+                    let x = c.eval(prop, &Scope::empty())?;
+                    Ok((c.heap.bind(&Scope::empty(), f)?, if beta { x } else { f }))
+                };
+                let (scope, expected) = setup(&mut core).map_err(|e| format!("{e:?}"))?;
+                for _ in 0..2 {
+                    let result = core.eval(outer, &scope);
+                    assert_eq!(
+                        result,
+                        if max_nodes < 16 {
+                            Err(Fail::Nodes.into())
+                        } else {
+                            Ok(expected)
+                        }
+                    );
+                    assert_eq!(
+                        (
+                            core.outer_eval_frames,
+                            core.depth,
+                            core.args.len(),
+                            core.heap.vars_len()
+                        ),
+                        (0, 0, 0, 1)
+                    );
+                }
+                let scope = core
+                    .heap
+                    .bind(&scope, expected)
+                    .map_err(|e| format!("{e:?}"))?;
+                assert_eq!(core.eval(inner, &scope), Ok(expected));
+                assert_eq!(core.outer_eval_frames, 0);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pending_and_speculative_spines_keep_each_logical_depth_check() -> Made<()> {
+    for shape in [Spine::Value, Spine::Body, Spine::Projection, Spine::Mixed] {
+        let (mut tables, library, _, name, prop) = setup_base(LIMITS)?;
+        let term = shared_spine(&mut tables, prop, name, shape, 128)?;
+        for switches in [Switches::ALL, Switches::NONE] {
+            let mut core = make_core(
+                &tables,
+                &library,
+                Limits {
+                    max_depth: 4,
+                    ..LIMITS
+                },
+                switches,
+            );
+            let scope = wrapped_scope(&mut core, term_of(&tables, prop)?, 1)?;
+            for pending in [false, true] {
+                if pending {
+                    core.caches.begin_pending();
+                }
+                let before = core.steps;
+                assert_eq!(core.attempt(16, |c| c.eval(term, &scope)), Ok(None));
+                assert_eq!(core.steps.saturating_sub(before), 5);
+                if pending {
+                    assert_eq!(core.eval(term, &scope), Err(Code::DEPTH));
+                    core.caches.end_pending();
+                }
+                assert_eq!(core.caches.recall.held(), 0);
+                assert_eq!(
+                    (core.depth, core.outer_eval_frames, core.heap.vars_len()),
+                    (0, 0, 1)
+                );
+            }
+            assert!(core.eval(term, &scope).is_ok());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn checker_accepts_deep_let_bodies_and_rejects_changed_witnesses() -> Made<()> {
+    use crate::error::KernelError;
+    for (depth, max_depth) in [(512, 512), (32_770, 32_768)] {
+        for switches in [Switches::ALL, Switches::NONE] {
+            let limits = Limits {
+                max_depth,
+                ..Limits::DEFAULT
+            };
+            let mut tables = Tables::new(limits, limits.max_nodes);
+            let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+            let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+            let two = tables.push_level(Level::Succ(one)).ok_or("two")?;
+            let prop = push_node(&mut tables, ExportNode::Sort(zero))?;
+            let ty = push_node(&mut tables, ExportNode::Sort(one))?;
+            let domain = push_node(&mut tables, ExportNode::Sort(two))?;
+            let var = push_node(&mut tables, ExportNode::BVar(0))?;
+            let mut body = var;
+            for _ in 0..depth {
+                body = push_node(&mut tables, ExportNode::Let(domain, var, body))?;
+                let _ = push_node(&mut tables, ExportNode::Lam(domain, body))?;
+            }
+            let f = tables.intern_name("identity").ok_or("identity")?;
+            let good = tables.intern_name("good").ok_or("good")?;
+            let bad = tables.intern_name("bad").ok_or("bad")?;
+            let empty = tables.intern_levels(&[]).ok_or("empty")?;
+            let id = push_node(&mut tables, ExportNode::Const(f, empty))?;
+            let arrow = push_node(&mut tables, ExportNode::Forall(domain, domain))?;
+            let identity = push_node(&mut tables, ExportNode::Lam(domain, var))?;
+            let applied = push_node(&mut tables, ExportNode::App(identity, body))?;
+            let lambda = push_node(&mut tables, ExportNode::Lam(domain, applied))?;
+            let goal = push_node(&mut tables, ExportNode::App(id, ty))?;
+            let entry = |name, ty, value| Entry {
+                name,
+                params: &[],
+                ty,
+                value,
+                hints: Some(ReducibilityHint::Regular(0)),
+            };
+            let mut checker =
+                Checker::new(&mut tables, AxiomPolicy::strict(), limits, switches, true)
+                    .map_err(|e| format!("{e:?}"))?;
+            assert_eq!(
+                checker.admit_entry(&mut tables, &entry(f, arrow, lambda)),
+                Ok(())
+            );
+            assert_eq!(
+                checker.admit_entry(&mut tables, &entry(good, goal, prop)),
+                Ok(())
+            );
+            assert!(matches!(
+                checker.admit_entry(&mut tables, &entry(bad, goal, ty)),
+                Err(KernelError::TypeMismatch { .. })
+            ));
+            assert_eq!(checker.checked(), 2);
+        }
     }
     Ok(())
 }

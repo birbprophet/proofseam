@@ -2,12 +2,12 @@ mod level_dag;
 mod shared;
 
 use super::fail::{Fail, Res};
-use super::recall::Recall;
+use super::recall::{Found, Key};
 use super::state::{Core, Side};
 use super::table::{pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
-use super::value::{Cell, Heap, Scope, Shape, Val};
+use super::value::{Cell, Scope, Shape, Val};
 use crate::level::{LevelId, NameId};
 
 impl Core<'_> {
@@ -38,28 +38,33 @@ impl Core<'_> {
         }
     }
 
-    fn eval_closed(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
-        if scope.root() == 0 || self.heap.terms.get(term).params() == 0 {
-            let value = self.eval_node(term, scope)?;
-            if self.caches.enabled(7) {
-                self.fixed.set(term, value);
-            }
-            return Ok(value);
+    fn rooted_key(&self, term: TermId, scope: &Scope) -> Option<u64> {
+        (scope.root() != 0 && self.heap.terms.get(term).params() != 0)
+            .then(|| pair(term.0, scope.root()))
+    }
+
+    fn store_closed(&mut self, term: TermId, key: Option<u64>, value: Val) {
+        if let Some(key) = key {
+            self.caches.rooted.set(key, pair(0, value.0));
+        } else if self.caches.enabled(7) {
+            self.fixed.set(term, value);
         }
-        let key = pair(term.0, scope.root());
-        if let Some(known) = self.caches.rooted.get(key) {
+    }
+
+    fn eval_closed(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
+        let key = self.rooted_key(term, scope);
+        if let Some(known) = key.and_then(|k| self.caches.rooted.get(k)) {
             return Ok(Val(split(known).1));
         }
         let value = self.eval_node(term, scope)?;
-        self.caches.rooted.set(key, pair(0, value.0));
+        self.store_closed(term, key, value);
         Ok(value)
     }
 
-    #[inline(never)]
-    fn eval_node(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
+    fn charge_node(&mut self, term: TermId) -> Res<Node> {
         self.tick()?;
-        let info = self.heap.terms.get(term);
-        hit(match info.node {
+        let node = self.node(term);
+        hit(match node {
             Node::App(..) => Event::EvalApp,
             Node::Lam(..) => Event::EvalLam,
             Node::Pi(..) => Event::EvalPi,
@@ -67,11 +72,13 @@ impl Core<'_> {
             Node::Proj { .. } => Event::EvalProj,
             _ => Event::EvalLeaf,
         });
-        let value = match info.node {
-            Node::App(f, x) if !shared::eligible(true, info, true) => {
-                return self.eval_app(f, x, scope);
-            }
-            Node::App(f, x) => return self.go(term, scope, shared::Op::App(f, x), false),
+        Ok(node)
+    }
+
+    #[inline(never)]
+    fn eval_node(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
+        let value = match self.charge_node(term)? {
+            Node::App(f, x) => return self.eval_shared_app(term, f, x, scope),
             Node::Lam(..) => self.heap.close(Shape::Lam, term, scope)?,
             Node::Pi(..) => self.heap.close(Shape::Pi, term, scope)?,
             Node::Const { name, levels } => {
@@ -82,9 +89,8 @@ impl Core<'_> {
                 let level = self.level_at(level, scope.root())?;
                 self.sort(level)?
             }
-            Node::Let(_, v, b) => return self.go(term, scope, shared::Op::Let(v, b), true),
-            Node::Proj { name, idx, value } => {
-                return self.go(term, scope, shared::Op::Proj(name, idx, value), true);
+            Node::Let(..) | Node::Proj { .. } => {
+                return shared::spine(self, term, scope, shared::Entry::Charged);
             }
             Node::Nat(id) => self.heap.make(Cell::Nat(id))?,
             Node::Str(id) => self.heap.make(Cell::Str(id))?,
@@ -99,8 +105,29 @@ impl Core<'_> {
     }
 
     #[inline]
-    fn go(&mut self, t: TermId, s: &Scope, op: shared::Op, inline: bool) -> Res<Val> {
-        shared::dispatch(self, t, s, op, inline)
+    fn eval_shared_app(&mut self, term: TermId, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
+        if !shared::eligible(self, term) {
+            return self.eval_app(f, x, scope);
+        }
+        hit(Event::EvalShared);
+        let mut key = Key::EMPTY;
+        self.heap.key(term, scope, &mut key)?;
+        let known = self.caches.recall.find(&key).value;
+        if known != Val::NONE {
+            hit(Event::EvalSharedHit);
+            return Ok(known);
+        }
+        let value = self.eval_app(f, x, scope)?;
+        if self.caches.enabled(7) {
+            let found = Found {
+                value,
+                ty: Val::NONE,
+            };
+            self.caches
+                .recall
+                .store(&key, found, self.caches.pending.is_some());
+        }
+        Ok(value)
     }
 
     #[inline]
@@ -206,14 +233,19 @@ impl Core<'_> {
         let (Cell::Lam { term, .. } | Cell::Pi { term, .. }) = self.heap.cell(at) else {
             return Err(Fail::Invalid.into());
         };
-        let (Node::Lam(_, body) | Node::Pi(_, body)) = self.node(term) else {
+        let binder = self.node(term);
+        let (Node::Lam(_, body) | Node::Pi(_, body)) = binder else {
             return Err(Fail::Invalid.into());
         };
         let start = self.heap.vars_len();
         let result = (|| {
             let scope = self.heap.opened(at)?;
             let scope = self.heap.bind(&scope, value)?;
-            self.eval(body, &scope)
+            if matches!(binder, Node::Pi(..)) && matches!(self.node(body), Node::Let(..)) {
+                shared::spine(self, body, &scope, shared::Entry::Codomain)
+            } else {
+                self.eval(body, &scope)
+            }
         })();
         self.heap.truncate_vars(start);
         result
@@ -317,24 +349,6 @@ impl Core<'_> {
             return Ok(0);
         }
         self.root(constant.params, list)
-    }
-}
-
-impl<'a> shared::Host<'a> for Core<'a> {
-    fn parts(&mut self) -> (&mut Heap<'a>, &mut Recall, bool, bool) {
-        let (on, pend) = (self.caches.enabled(7), self.caches.pending.is_some());
-        (&mut self.heap, &mut self.caches.recall, on, pend)
-    }
-    fn req(&mut self, req: shared::Req<'_>) -> Res<Val> {
-        match req {
-            shared::Req::Eval(t, s) => self.eval(t, s),
-            shared::Req::EvalApp(f, x, s) => self.eval_app(f, x, s),
-            shared::Req::Enter => self.enter().map(|()| Val::NONE),
-            shared::Req::Leave => {
-                self.leave();
-                Ok(Val::NONE)
-            }
-        }
     }
 }
 
