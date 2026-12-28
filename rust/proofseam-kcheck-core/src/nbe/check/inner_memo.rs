@@ -1220,7 +1220,7 @@ fn uses_local_cached(
             return (true, false);
         }
     }
-    (true, true)
+    (true, false)
 }
 
 pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, _goal: bool) -> bool {

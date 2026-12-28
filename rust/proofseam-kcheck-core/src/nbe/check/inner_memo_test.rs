@@ -1275,7 +1275,72 @@ fn stitch_d29e00d5_depth_zero_short_circuit() -> Res<()> {
     Ok(())
 }
 
+#[test]
+fn stitch_d29e00d5_limit_exhaustion_is_not_cached() -> Res<()> {
+    let limits = Limits {
+        max_steps: 2_000_000,
+        max_depth: 65_536,
+        max_nodes: 1 << 21,
+    };
+    let lib = Library::new(Vec::new());
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or(Fail::Nodes)?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or(Fail::Nodes)?;
+    let prop = push_node(&mut tables, ExportNode::Sort(zero))?;
+    let ty0 = push_node(&mut tables, ExportNode::Sort(one))?;
+    let outer = 35_u32;
+    let depth = 33_000_u32;
+    let make_branch = |tables: &mut Tables, dom: ExportId| -> Res<(ExportId, TermId)> {
+        let bv = push_node(
+            tables,
+            ExportNode::BVar(outer.saturating_sub(1).saturating_add(depth)),
+        )?;
+        let mut cur = push_node(tables, ExportNode::Forall(bv, prop))?;
+        for _ in 0..depth {
+            cur = push_node(tables, ExportNode::Forall(dom, cur))?;
+        }
+        let _ = push_node(tables, ExportNode::Lam(prop, cur))?;
+        let _ = push_node(tables, ExportNode::Lam(ty0, cur))?;
+        let id = TermId(tables.resolve_export(cur).ok_or(Fail::Invalid)?.0);
+        Ok((cur, id))
+    };
+    let (left_exp, left) = make_branch(&mut tables, prop)?;
+    let (right_exp, right) = make_branch(&mut tables, ty0)?;
+    let root_exp = push_node(&mut tables, ExportNode::App(left_exp, right_exp))?;
+    let _ = push_node(&mut tables, ExportNode::Lam(prop, root_exp))?;
+    let _ = push_node(&mut tables, ExportNode::Lam(ty0, root_exp))?;
+    let root = TermId(tables.resolve_export(root_exp).ok_or(Fail::Invalid)?.0);
+    let parent_exp = push_node(&mut tables, ExportNode::Forall(root_exp, prop))?;
+    let _ = push_node(&mut tables, ExportNode::Lam(prop, parent_exp))?;
+    let _ = push_node(&mut tables, ExportNode::Lam(ty0, parent_exp))?;
+    let parent = TermId(tables.resolve_export(parent_exp).ok_or(Fail::Invalid)?.0);
+
+    let mut core = Core::new(&tables, &lib, limits, Switches::ALL, true, None);
+    let reserve = |words: &mut Vec<u64>, n| words.try_reserve_exact(n).ok();
+    assert!(super::bound(&mut core, root, true, true));
+    assert_eq!(core.caches.far[0][1].local_get(root), None);
+
+    assert!(!super::bound(&mut core, left, true, true));
+    assert_eq!(core.caches.far[0][1].local_get(left), Some(false));
+    assert!(!super::bound(&mut core, right, true, true));
+    assert_eq!(core.caches.far[0][1].local_get(right), Some(false));
+
+    assert_eq!(
+        super::uses_local_cached(&core.heap, root, Some(&core.caches.far[0][1]), reserve),
+        (false, true)
+    );
+    assert!(!super::bound(&mut core, root, true, true));
+    assert_eq!(core.caches.far[0][1].local_get(root), Some(false));
+
+    assert_eq!(
+        super::uses_local_cached(&core.heap, parent, Some(&core.caches.far[0][1]), reserve),
+        (false, true)
+    );
+    Ok(())
+}
+
 fn first_passing(mut lo: u64, mut hi: u64, mut check: impl FnMut(u64) -> bool) -> u64 {
+    assert!(check(hi));
     while lo < hi {
         let mid = lo.saturating_add(hi.wrapping_sub(lo).wrapping_shr(1));
         if check(mid) {
@@ -1336,7 +1401,7 @@ fn stitch_d29e00d5_nine_hundred_shared_pi_suffix_cliff_matches_main() -> Res<()>
     assert!(res_all.is_ok());
     assert!(res_none.is_ok());
     let nodes = |s| {
-        first_passing(1, 65_536, |mid| {
+        first_passing(1, u64::from(base_limits.max_nodes), |mid| {
             let max_nodes = u32::try_from(mid).unwrap_or(u32::MAX);
             run(
                 s,
@@ -1350,7 +1415,7 @@ fn stitch_d29e00d5_nine_hundred_shared_pi_suffix_cliff_matches_main() -> Res<()>
         })
     };
     let steps = |s| {
-        first_passing(1, 100_000, |max_steps| {
+        first_passing(1, base_limits.max_steps, |max_steps| {
             run(
                 s,
                 Limits {
@@ -1363,7 +1428,7 @@ fn stitch_d29e00d5_nine_hundred_shared_pi_suffix_cliff_matches_main() -> Res<()>
         })
     };
     let depth = |s| {
-        first_passing(1, 16_384, |mid| {
+        first_passing(1, u64::from(base_limits.max_depth), |mid| {
             let max_depth = u32::try_from(mid).unwrap_or(u32::MAX);
             run(
                 s,
@@ -1377,12 +1442,14 @@ fn stitch_d29e00d5_nine_hundred_shared_pi_suffix_cliff_matches_main() -> Res<()>
         })
     };
     let nodes_all = nodes(Switches::ALL);
-    assert!(nodes_all <= 903);
-    assert!(steps_all <= 1366);
-    assert!(heap_all <= 3350);
+    let depth_all = depth(Switches::ALL);
+    assert_eq!(nodes_all, 903);
+    assert_eq!(steps_all, 1_359);
+    assert_eq!(heap_all, 3_345);
+    assert_eq!(depth_all, 2);
     assert!(nodes_all <= nodes(Switches::NONE));
     assert!(steps(Switches::ALL) <= steps(Switches::NONE));
-    assert!(depth(Switches::ALL) <= depth(Switches::NONE));
+    assert!(depth_all <= depth(Switches::NONE));
     Ok(())
 }
 
