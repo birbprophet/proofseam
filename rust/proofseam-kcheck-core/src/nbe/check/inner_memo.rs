@@ -1,5 +1,4 @@
 use alloc::boxed::Box;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
@@ -111,17 +110,63 @@ impl Far {
         }
         let term = Capture::new(heap, term, scope);
         let goal = goal.map(|(id, frame)| Capture::new(heap, id, frame));
-        let len = term
-            .len()
-            .saturating_add(goal.as_ref().map_or(0, Capture::len));
-        let arena = self.arena(len > MAX_KEY);
-        let start = arena.buf.len();
-        if arena.live.saturating_add(len) > MAX_BUFFER {
+        let Some(len) = term.len().and_then(|n| {
+            n.checked_add(match &goal {
+                Some(goal) => goal.len()?,
+                None => 0,
+            })
+        }) else {
             return FitProbe::Skip;
+        };
+        let deep = len > MAX_KEY;
+        let term_chain = if deep { term.chain(heap) } else { None };
+        let goal_chain = if deep {
+            goal.as_ref().and_then(|goal| goal.chain(heap))
+        } else {
+            None
+        };
+        let Some(key_len) = term.key_len(term_chain).and_then(|n| {
+            n.checked_add(match &goal {
+                Some(goal) => goal.key_len(goal_chain)?,
+                None => 0,
+            })
+        }) else {
+            return FitProbe::Skip;
+        };
+        let compact = key_len < len;
+        let arena = self.arena(deep);
+        let fits = arena
+            .live
+            .checked_add(key_len)
+            .is_some_and(|total| total <= MAX_BUFFER);
+        if !fits {
+            return arena.lookup_only(heap, &term, term_chain, goal.as_ref(), goal_chain, compact);
         }
-        term.append(heap, &mut arena.buf, len > MAX_KEY);
+        let start = arena.buf.len();
+        let need = start.saturating_add(key_len);
+        if arena.buf.capacity() < need {
+            let target = need
+                .checked_next_power_of_two()
+                .unwrap_or(MAX_BUFFER)
+                .min(MAX_BUFFER);
+            if arena
+                .buf
+                .try_reserve_exact(target.saturating_sub(start))
+                .is_err()
+            {
+                return arena.lookup_only(
+                    heap,
+                    &term,
+                    term_chain,
+                    goal.as_ref(),
+                    goal_chain,
+                    compact,
+                );
+            }
+        }
+        term.append(heap, &mut arena.buf, term_chain);
         if let Some(goal) = goal {
-            goal.append(heap, &mut arena.buf, len > MAX_KEY);
+            goal.append(heap, &mut arena.buf, goal_chain);
         }
         arena.probe(heap, start, len)
     }
@@ -147,10 +192,20 @@ impl<'s> Capture<'s> {
         }
     }
 
-    fn len(&self) -> usize {
+    fn len(&self) -> Option<usize> {
         2_usize
-            .saturating_add(index(self.mask.count_ones()))
-            .saturating_add(index(self.range.saturating_sub(NEAR)))
+            .checked_add(index(self.mask.count_ones()))?
+            .checked_add(index(self.range.saturating_sub(NEAR)))
+    }
+
+    fn key_len(&self, chain: Option<u32>) -> Option<usize> {
+        2_usize
+            .checked_add(index(self.mask.count_ones()))?
+            .checked_add(if chain.is_some() {
+                1
+            } else {
+                index(self.range.saturating_sub(NEAR))
+            })
     }
 
     fn chain(&self, heap: &Heap<'_>) -> Option<u32> {
@@ -161,8 +216,44 @@ impl<'s> Capture<'s> {
         }
     }
 
-    fn append(self, heap: &Heap<'_>, buf: &mut Vec<u32>, deep: bool) {
-        let chain = if deep { self.chain(heap) } else { None };
+    fn words<'a>(
+        &'a self,
+        heap: &'a Heap<'_>,
+        chain: Option<u32>,
+    ) -> impl Iterator<Item = u32> + 'a {
+        let header = if chain.is_some() {
+            self.term.0 | TAG
+        } else {
+            self.term.0
+        };
+        let mut mask = self.mask;
+        let mut pending = chain;
+        let mut far = if chain.is_some() {
+            0..0
+        } else {
+            NEAR..self.range
+        };
+        let near = core::iter::from_fn(move || {
+            if mask == 0 {
+                return None;
+            }
+            let idx = mask.trailing_zeros();
+            mask &= mask.wrapping_sub(1);
+            Some(heap.peek(self.scope, idx).0)
+        });
+        let tail = core::iter::from_fn(move || {
+            if let Some(id) = pending.take() {
+                return Some(id);
+            }
+            far.next().map(|idx| heap.peek(self.scope, idx).0)
+        });
+        core::iter::once(header)
+            .chain(core::iter::once(self.root))
+            .chain(near)
+            .chain(tail)
+    }
+
+    fn append(self, heap: &Heap<'_>, buf: &mut Vec<u32>, chain: Option<u32>) {
         buf.push(if chain.is_some() {
             self.term.0 | TAG
         } else {
@@ -275,6 +366,90 @@ impl Arena {
             == Some(key)
     }
 
+    fn hinted_words(&self, hash: u32, key: impl Iterator<Item = u32>) -> bool {
+        let at = index(hash) & SLOTS.wrapping_sub(1);
+        let Some(hint) = self
+            .slots()
+            .get(at)
+            .and_then(|entry| entry.hint.checked_sub(1))
+        else {
+            return false;
+        };
+        self.slots()
+            .get(usize::from(hint))
+            .and_then(|entry| entry.key(&self.words))
+            .is_some_and(|found| found.iter().copied().eq(key))
+    }
+
+    fn hit_words(
+        &self,
+        heap: &Heap<'_>,
+        term: &Capture<'_>,
+        term_chain: Option<u32>,
+        goal: Option<&Capture<'_>>,
+        goal_chain: Option<u32>,
+        hash: u32,
+    ) -> bool {
+        for offset in 0..WINDOW {
+            let at = index(hash).wrapping_add(offset) & SLOTS.wrapping_sub(1);
+            let Some(found) = self
+                .slots()
+                .get(at)
+                .and_then(|entry| entry.key(&self.words))
+            else {
+                return false;
+            };
+            let direct = term
+                .words(heap, term_chain)
+                .chain(goal.into_iter().flat_map(|g| g.words(heap, goal_chain)));
+            if found.iter().copied().eq(direct) {
+                return true;
+            }
+            let full = term
+                .words(heap, None)
+                .chain(goal.into_iter().flat_map(|g| g.words(heap, None)));
+            if expanded(heap, found).eq(full) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn lookup_only(
+        &self,
+        heap: &Heap<'_>,
+        term: &Capture<'_>,
+        term_chain: Option<u32>,
+        goal: Option<&Capture<'_>>,
+        goal_chain: Option<u32>,
+        compact: bool,
+    ) -> FitProbe {
+        if self.slots.is_none() {
+            return FitProbe::Skip;
+        }
+        let key_words = || {
+            term.words(heap, term_chain)
+                .chain(goal.into_iter().flat_map(|g| g.words(heap, goal_chain)))
+        };
+        let key_hash = digest(key_words());
+        if compact && self.hinted_words(key_hash, key_words()) {
+            return FitProbe::Hit;
+        }
+        let hash = if compact {
+            digest(
+                term.words(heap, None)
+                    .chain(goal.into_iter().flat_map(|g| g.words(heap, None))),
+            )
+        } else {
+            key_hash
+        };
+        if self.hit_words(heap, term, term_chain, goal, goal_chain, hash) {
+            FitProbe::Hit
+        } else {
+            FitProbe::Skip
+        }
+    }
+
     fn probe(&mut self, heap: &Heap<'_>, start: usize, len: usize) -> FitProbe {
         let end = self.buf.len();
         let Some(key) = self.buf.get(start..) else {
@@ -294,11 +469,23 @@ impl Arena {
         let result = match self.locate(heap, key, hash, overflow) {
             Slot::Hit => FitProbe::Hit,
             Slot::Vacant(_) if !overflow => {
-                let Ok(span) = u16::try_from(len.wrapping_sub(1)) else {
+                let Some(next_live) = self
+                    .live
+                    .checked_add(key.len())
+                    .filter(|&total| total <= MAX_BUFFER)
+                else {
                     self.buf.truncate(start);
                     return FitProbe::Skip;
                 };
-                self.live = self.live.saturating_add(len);
+                let Ok(span) = len
+                    .checked_sub(1)
+                    .ok_or(())
+                    .and_then(|n| u16::try_from(n).map_err(|_| ()))
+                else {
+                    self.buf.truncate(start);
+                    return FitProbe::Skip;
+                };
+                self.live = next_live;
                 return FitProbe::Miss(FitKey::Far {
                     start,
                     end,
@@ -307,10 +494,15 @@ impl Arena {
                 });
             }
             Slot::Vacant(_)
-                if compact && self.words.len().saturating_add(key.len()) <= self.charged =>
+                if compact
+                    && self
+                        .words
+                        .len()
+                        .checked_add(key.len())
+                        .is_some_and(|total| total <= self.charged)
+                    && self.words.try_reserve_exact(key.len()).is_ok() =>
             {
                 let start = self.words.len();
-                self.words.reserve_exact(key.len());
                 self.words.extend_from_slice(key);
                 FitProbe::Miss(FitKey::Extra {
                     start,
@@ -354,16 +546,23 @@ impl Arena {
             return;
         };
         if self.slots.is_none() {
-            self.slots = vec![Entry::default(); SLOTS]
-                .into_boxed_slice()
-                .try_into()
-                .ok();
+            let mut slots = Vec::new();
+            if slots.try_reserve_exact(SLOTS).is_err() {
+                return;
+            }
+            slots.resize(SLOTS, Entry::default());
+            self.slots = slots.into_boxed_slice().try_into().ok();
         }
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
-        if len > MAX_KEY {
-            self.words.reserve_exact(key.len());
+        let reserved = if len > MAX_KEY {
+            self.words.try_reserve_exact(key.len())
+        } else {
+            self.words.try_reserve(key.len())
+        };
+        if reserved.is_err() {
+            return;
         }
         self.words.extend_from_slice(key);
         self.charged = total;
@@ -961,9 +1160,15 @@ fn memoized<'a, H: Host<'a>, T>(
     bodies: bool,
     run: impl FnOnce(&mut H, &mut Vec<FitKey>) -> Res<T>,
 ) -> Res<T> {
-    let (regular, deep, live) = host.memo(bodies).map_or((0, 0, 0), |(_, _, far)| {
-        (far.regular.buf.len(), far.deep.buf.len(), far.deep.live)
-    });
+    let (regular, deep, regular_live, deep_live) =
+        host.memo(bodies).map_or((0, 0, 0, 0), |(_, _, far)| {
+            (
+                far.regular.buf.len(),
+                far.deep.buf.len(),
+                far.regular.live,
+                far.deep.live,
+            )
+        });
     let mut missed = Vec::new();
     let result = run(host, &mut missed);
     if let Some((heap, memo, far)) = host.memo(bodies) {
@@ -995,8 +1200,8 @@ fn memoized<'a, H: Host<'a>, T>(
                 }
             }
         }
-        far.regular.live = regular;
-        far.deep.live = live;
+        far.regular.live = far.regular.live.min(regular_live);
+        far.deep.live = far.deep.live.min(deep_live);
         far.regular.buf.truncate(regular);
         far.deep.buf.truncate(deep);
     }
