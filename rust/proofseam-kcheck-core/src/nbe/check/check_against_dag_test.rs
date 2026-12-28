@@ -885,15 +885,16 @@ struct Tails {
     tables: Tables,
     prop: TermId,
     invalid: TermId,
+    last: u32,
     wrappers: Vec<(TermId, TermId)>,
 }
 
 impl Tails {
     fn new(n: u32, far: bool) -> Made<Self> {
-        Self::build(n, far, false)
+        Self::build(n, far, false, 64)
     }
 
-    fn build(n: u32, far: bool, distinct: bool) -> Made<Self> {
+    fn build(n: u32, far: bool, distinct: bool, last: u32) -> Made<Self> {
         let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
         let invalid = push_node(&mut tables, ExportNode::Lam(prop, prop))?;
         let (mut lam, mut pi) = (prop, ty);
@@ -904,7 +905,7 @@ impl Tails {
                     ExportNode::BVar(idx.saturating_mul(2).saturating_add(1)),
                 )?
             } else if far && idx == n.saturating_sub(1) {
-                push_node(&mut tables, ExportNode::BVar(n.saturating_add(64)))?
+                push_node(&mut tables, ExportNode::BVar(n.saturating_add(last)))?
             } else {
                 prop
             };
@@ -931,6 +932,7 @@ impl Tails {
         Ok(Self {
             prop: term_of(&tables, prop)?,
             invalid: term_of(&tables, invalid)?,
+            last,
             tables,
             wrappers,
         })
@@ -940,7 +942,7 @@ impl Tails {
         let value = core.eval(self.prop, &TOP)?;
         let invalid = core.eval(self.invalid, &TOP)?;
         let mut scope = TOP;
-        for i in (0..=64).rev() {
+        for i in (0..=self.last).rev() {
             core.heap
                 .extend(&mut scope, if Some(i) == bad { invalid } else { value })?;
         }
@@ -1105,12 +1107,17 @@ fn wide_tail_cliffs() -> Made<()> {
 #[test]
 fn wide_tail_steps_and_cache_lifecycle_match_uncached_checks() -> Made<()> {
     let lib = Library::new(Vec::new());
-    for far in [false, true] {
+    for (far, last) in [(false, 64), (true, 64), (true, 2049)] {
         for body in [false, true] {
             let mut fast = Vec::new();
             let mut slow = Vec::new();
-            for n in [64, 128, 256] {
-                let dag = Tails::new(n, far)?;
+            let sizes = if last == 64 {
+                [64, 128, 256]
+            } else {
+                [16, 32, 64]
+            };
+            for n in sizes {
+                let dag = Tails::build(n, far, false, last)?;
                 for switches in [Switches::NONE, Switches::ALL] {
                     let mut core = Core::new(&dag.tables, &lib, BIG_LIMITS, switches, true, None);
                     let run = |core: &mut Core<'_>| {
@@ -1178,11 +1185,11 @@ fn reject_twice(core: &mut Core<'_>, term: TermId, scope: &Scope, goal: Option<V
 #[test]
 fn wide_tail_each_capture_is_required_on_warm_and_fresh_checkers() -> Made<()> {
     let lib = Library::new(Vec::new());
-    for far in [false, true] {
-        let dag = Tails::new(72, far)?;
+    for (far, last) in [(false, 64), (true, 64), (true, 1025), (true, 2049)] {
+        let dag = Tails::build(72, far, false, last)?;
         let &(lam, pi) = dag.wrappers.first().ok_or("wrapper")?;
-        for idx in [0, 1, 2, 3, 64] {
-            if !far && idx == 64 {
+        for idx in [0, 1, 2, 3, last] {
+            if !far && idx == last {
                 continue;
             }
             for body in [false, true] {
@@ -1216,14 +1223,12 @@ fn wide_tail_each_capture_is_required_on_warm_and_fresh_checkers() -> Made<()> {
 
 fn key_boundaries(lib: &Library) -> Made<()> {
     let limit = u32::try_from(MAX_KEY).map_err(|e| format!("{e:?}"))?;
+    let max = 65_536_u32;
     for body in [false, true] {
-        for extra in [0, 1] {
+        for words in [limit, limit.saturating_add(1), max, max.saturating_add(1)] {
             let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
             let headers = if body { 2 } else { 4 };
-            let index = limit
-                .saturating_add(extra)
-                .saturating_sub(headers)
-                .saturating_add(30);
+            let index = words.saturating_sub(headers).saturating_add(30);
             let capture = push_node(&mut tables, ExportNode::BVar(index))?;
             let tail = push_node(&mut tables, ExportNode::Lam(capture, prop))?;
             let _ = push_node(&mut tables, ExportNode::Lam(ty, tail))?;
@@ -1246,15 +1251,15 @@ fn key_boundaries(lib: &Library) -> Made<()> {
                         Some(core.eval(pi, &scope)?)
                     };
                     let run = |core: &mut Core<'_>| inner_steps(core, lam, &scope, goal);
-                    let cached = switches == Switches::ALL && extra == 0;
+                    let cached = switches == Switches::ALL && words <= max;
                     assert!(run(core)? >= 2);
-                    assert_eq!(run(core)? == 1, cached, "{body} {extra} {switches:?}");
+                    assert_eq!(run(core)? == 1, cached, "{body} {words} {switches:?}");
                     let held = core.caches.far[0].each_ref().map(Far::held);
                     assert_eq!(
                         held,
                         [usize::from(cached && !body), usize::from(cached && body)]
                     );
-                    if body && extra == 1 {
+                    if body && words > limit {
                         let frame = core.heap.deepen(&scope, Val::NONE)?;
                         core.check(tail, &frame, false)?;
                         assert_eq!(run(core)? == 1, switches == Switches::ALL);
@@ -1419,7 +1424,7 @@ fn distinct_wrapper_domains_keep_far_pi_and_lambda_checks_linear() -> Made<()> {
     let lib = Library::new(Vec::new());
     let mut steps = Vec::new();
     for n in [64_u32, 128, 256] {
-        let dag = Tails::build(n, true, true)?;
+        let dag = Tails::build(n, true, true, 64)?;
         let check = |core: &mut Core<'_>| -> Res<()> {
             let prop = core.eval(dag.prop, &TOP)?;
             let mut scope = TOP;
@@ -1447,4 +1452,154 @@ fn distinct_wrapper_domains_keep_far_pi_and_lambda_checks_linear() -> Made<()> {
         assert!(core.steps < uncached.steps);
     }
     assert_linear_steps(&steps, 5, 2, "distinct domains")
+}
+
+fn deep_pair(
+    tables: &mut Tables,
+    prop: ExportId,
+    ty: ExportId,
+    n: u32,
+    words: u32,
+) -> Made<(TermId, TermId)> {
+    let capture = push_node(tables, ExportNode::BVar(words.saturating_add(26)))?;
+    let (mut lam, mut pi) = (prop, ty);
+    for i in (0..n).rev() {
+        let domain = if i == 25 { capture } else { prop };
+        lam = push_node(tables, ExportNode::Lam(domain, lam))?;
+        pi = push_node(tables, ExportNode::Forall(prop, pi))?;
+    }
+    let _ = push_node(tables, ExportNode::Lam(ty, lam))?;
+    let wrapper = push_node(tables, ExportNode::Lam(prop, lam))?;
+    let goal = push_node(tables, ExportNode::Forall(prop, pi))?;
+    Ok((term_of(tables, wrapper)?, term_of(tables, goal)?))
+}
+
+fn exact_cliffs(
+    tables: &Tables,
+    lib: &Library,
+    run: impl Fn(&mut Core<'_>) -> Res<()>,
+    all: (u64, u32, u32),
+    none: (u64, u32, u32),
+    main: (u64, u32, u32),
+) {
+    for (steps, nodes, depth) in [none, main] {
+        assert!(all.0 <= steps && all.1 <= nodes && all.2 <= depth);
+    }
+    for (switches, (max_steps, max_nodes, max_depth)) in
+        [(Switches::ALL, all), (Switches::NONE, none)]
+    {
+        let tight = Limits {
+            max_steps,
+            max_depth,
+            max_nodes,
+        };
+        let check = |limits| {
+            let mut core = Core::new(tables, lib, limits, switches, true, None);
+            run(&mut core).map_err(|code| code.fail(core.fault))
+        };
+        assert_eq!(check(tight), Ok(()));
+        assert_eq!(
+            check(Limits {
+                max_steps: max_steps.saturating_sub(1),
+                ..tight
+            }),
+            Err(Fail::Steps)
+        );
+        assert_eq!(
+            check(Limits {
+                max_nodes: max_nodes.saturating_sub(1),
+                ..tight
+            }),
+            Err(Fail::Nodes)
+        );
+        assert_eq!(
+            check(Limits {
+                max_depth: max_depth.saturating_sub(1),
+                ..tight
+            }),
+            Err(Fail::Depth)
+        );
+    }
+}
+
+#[test]
+fn deep_open_tail_budget_cliffs() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for (n, main_steps, none_steps) in [
+        (1024_u32, 2052, 4_200_450),
+        (1025, 1_051_654, 4_208_652),
+        (2048, 4_196_356, 16_789_506),
+    ] {
+        let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
+        let (lam, pi) = deep_pair(&mut tables, prop, ty, n, n)?;
+        let prop = term_of(&tables, prop)?;
+        let run = |core: &mut Core<'_>| -> Res<()> {
+            let value = core.eval(prop, &TOP)?;
+            let mut scope = TOP;
+            for _ in 0..=n {
+                scope = core.heap.deepen(&scope, value)?;
+            }
+            let goal = core.eval(pi, &scope)?;
+            for _ in 0..n {
+                core.check_goal(lam, &scope, goal, false)?;
+            }
+            Ok(())
+        };
+        let nodes = n.saturating_mul(3).saturating_add(4);
+        let steps = u64::from(n).saturating_mul(2).saturating_add(4);
+        exact_cliffs(
+            &tables,
+            &lib,
+            run,
+            (steps, nodes, 2),
+            (none_steps, nodes, 2),
+            (main_steps, nodes, 2),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_far_budget_cliffs() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
+    let small = deep_pair(&mut tables, prop, ty, 26, 1024)?;
+    let large = deep_pair(&mut tables, prop, ty, 26, 2048)?;
+    let prop = term_of(&tables, prop)?;
+    let run = |core: &mut Core<'_>| -> Res<()> {
+        let value = core.eval(prop, &TOP)?;
+        let mut outer = TOP;
+        for _ in 0..2008 {
+            core.heap.extend(&mut outer, value)?;
+        }
+        for pass in 0..2 {
+            for i in 0..256 {
+                let start = core.heap.vars_len();
+                let local = core.heap.local(i, value)?;
+                let mut scope = core.heap.bind(&outer, local)?;
+                for _ in 0..40 {
+                    core.heap.extend(&mut scope, value)?;
+                }
+                for (lam, pi) in [large, small] {
+                    let goal = core.eval(pi, &scope)?;
+                    let before = core.steps;
+                    core.check_goal(lam, &scope, goal, false)?;
+                    if pass == 1 && lam == small.0 && core.caches.enabled(0) {
+                        assert_eq!(core.steps.saturating_sub(before), 1);
+                    }
+                }
+                core.heap.truncate_vars(start);
+            }
+        }
+        Ok(())
+    };
+    exact_cliffs(
+        &tables,
+        &lib,
+        run,
+        (17_669, 261, 2),
+        (113_665, 517, 2),
+        (20_997, 261, 2),
+    );
+    Ok(())
 }
