@@ -393,6 +393,65 @@ fn every_copy_is_an_order_preserving_renaming_of_its_first() {
     assert!(found > 1_000, "{found}");
 }
 
+fn build_small_terms(state: &mut u64, len: u32) -> Vec<Term> {
+    let mut terms = Vec::new();
+    for at in 0..len {
+        let (a, b) = (
+            next_rand(state, index(at.max(1))),
+            next_rand(state, index(at.max(1))),
+        );
+        let kind = if at == 0 { 0 } else { next_rand(state, 8) };
+        let (node, mask) = match kind {
+            0 => (Node::BVar(at & 1), 1_u32.wrapping_shl(at & 1)),
+            1 => (
+                Node::Lam(TermId(a), TermId(b)),
+                mask_of(&terms, a, 0) | mask_of(&terms, b, 1),
+            ),
+            _ => (
+                Node::App(TermId(a), TermId(b)),
+                mask_of(&terms, a, 0) | mask_of(&terms, b, 0),
+            ),
+        };
+        terms.push(Term::for_test(node, mask));
+    }
+    terms
+}
+
+#[test]
+fn small_scopes_match_the_reference_and_report_only_order_preserving_copies() {
+    let mut state = 7_u64;
+    let mut found = 0_u32;
+    for round in 0..40_000 {
+        let terms = build_small_terms(&mut state, 9);
+        for start in 0..6 {
+            for kept in [Kept::Latest, Kept::Every] {
+                let mut copies = Copies::default();
+                copies.fit(terms.len());
+                copies.note(&terms, start..terms.len(), kept);
+                let mut reference = ReferenceCopies::default();
+                reference.fit(terms.len());
+                reference.note(&terms, start..terms.len(), kept);
+                let mut known = BTreeMap::new();
+                for at in (0..9).map(TermId) {
+                    let first = first_of(&mut copies, &terms, at);
+                    assert_eq!(
+                        (first, copies.copied(at)),
+                        (reference.first(&terms, at), reference.copied(at)),
+                        "round {round} start {start} {kept:?}: {at:?}"
+                    );
+                    let copy = first != at;
+                    assert!(
+                        !copy || renaming(&terms, at, first, &mut known).is_some(),
+                        "round {round} start {start} {kept:?}: {at:?} is not a copy of {first:?}"
+                    );
+                    found = found.saturating_add(u32::from(copy));
+                }
+            }
+        }
+    }
+    assert!(found > 40_000, "{found}");
+}
+
 #[test]
 fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'static str> {
     use super::super::source::{Binding, Records, Source};

@@ -783,6 +783,11 @@ impl OutlineTable {
         }
     }
 
+    #[must_use]
+    pub const fn kept(&self) -> Kept {
+        self.kept
+    }
+
     fn try_resize(&mut self, size: usize) -> bool {
         if self.slots.len() < size {
             let Some(slots) = try_vec(size, 0_u32) else {

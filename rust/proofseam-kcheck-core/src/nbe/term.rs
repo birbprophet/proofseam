@@ -245,6 +245,11 @@ impl Term {
     }
 
     #[must_use]
+    pub const fn weight(&self) -> u32 {
+        self.shape & !FLAGS
+    }
+
+    #[must_use]
     pub const fn closed(&self) -> bool {
         self.mask == 0
     }
