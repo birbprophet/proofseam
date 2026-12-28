@@ -13,7 +13,7 @@ use super::fail::{Code, Fail, Res};
 use super::infer::infer_pi_memo::InferPiCache;
 use super::library::{Certified, Draft, Library, Meter, Own};
 use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
-use super::table::{Kept, Memo, Paged, index, stacked};
+use super::table::{Kept, Memo, Paged, hash1, index, stacked};
 use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{self, Cell, EPOCH, Heap, Val};
@@ -21,9 +21,420 @@ use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
 const QUOTE_MAP_LIMIT: usize = 1 << 22;
-const RECENT: usize = 16;
+const RECENT_BUCKETS: usize = 512;
+const MAX_RECENT_ENTRIES: usize = 4096;
+const MAX_RECENT_LIMBS: usize = 1 << 20;
+const INITIAL_RECENT_ENTRIES: usize = 16;
+const NONE_ENTRY: u32 = u32::MAX;
 pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 22;
+
+#[derive(Clone, Debug)]
+struct RecentNatEntry {
+    at: Val,
+    value: Nat,
+    limbs_cap: usize,
+    prev: u32,
+    next: u32,
+    recent: bool,
+}
+
+#[derive(Clone, Debug)]
+struct RecentNatInner {
+    buckets: Box<[u32]>,
+    entries: Vec<RecentNatEntry>,
+    free_head: u32,
+    clock: usize,
+    limbs_cap_total: usize,
+}
+
+fn try_clone_nat_with(
+    value: &Nat,
+    mut reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+) -> Option<(Nat, usize)> {
+    let src = value.as_limbs();
+    if let [single] = src {
+        return Some((Nat::from_u64(*single), 0));
+    }
+    let mut limbs = Vec::new();
+    reserve(&mut limbs, src.len())?;
+    if limbs.capacity() < src.len() {
+        return None;
+    }
+    limbs.extend_from_slice(src);
+    let raw_cap = limbs.capacity();
+    let cloned = Nat::from_limbs(limbs);
+    let cap = if cloned.to_u64().is_some() {
+        0
+    } else {
+        raw_cap
+    };
+    Some((cloned, cap))
+}
+
+impl RecentNatInner {
+    fn bucket(at: Val) -> usize {
+        index(hash1(u64::from(at.0))) & RECENT_BUCKETS.wrapping_sub(1)
+    }
+
+    fn try_new_with(
+        reserve_inner: &mut impl FnMut(&mut Vec<Self>, usize) -> Option<()>,
+        reserve_buckets: &mut impl FnMut(&mut Vec<u32>, usize) -> Option<()>,
+        reserve_entries: &mut impl FnMut(&mut Vec<RecentNatEntry>, usize) -> Option<()>,
+    ) -> Option<Box<[Self; 1]>> {
+        let mut buckets = Vec::new();
+        reserve_buckets(&mut buckets, RECENT_BUCKETS)?;
+        if buckets.capacity() != RECENT_BUCKETS {
+            return None;
+        }
+        buckets.resize(RECENT_BUCKETS, NONE_ENTRY);
+        let mut entries = Vec::new();
+        reserve_entries(&mut entries, INITIAL_RECENT_ENTRIES)?;
+        if entries.capacity() < INITIAL_RECENT_ENTRIES {
+            return None;
+        }
+        let mut boxed = Vec::new();
+        reserve_inner(&mut boxed, 1)?;
+        if boxed.capacity() != 1 {
+            return None;
+        }
+        boxed.push(Self {
+            buckets: buckets.into_boxed_slice(),
+            entries,
+            free_head: NONE_ENTRY,
+            clock: 0,
+            limbs_cap_total: 0,
+        });
+        boxed.into_boxed_slice().try_into().ok()
+    }
+
+    const fn size(&self) -> usize {
+        size_of::<Self>()
+            .saturating_add(self.buckets.len().saturating_mul(size_of::<u32>()))
+            .saturating_add(
+                self.entries
+                    .capacity()
+                    .saturating_mul(size_of::<RecentNatEntry>()),
+            )
+            .saturating_add(self.limbs_cap_total.saturating_mul(size_of::<u64>()))
+    }
+
+    fn find_slot(&self, at: Val) -> Option<usize> {
+        let mut cur = *self.buckets.get(Self::bucket(at))?;
+        for _ in 0..self.entries.len() {
+            if cur == NONE_ENTRY {
+                return None;
+            }
+            let slot = index(cur);
+            let entry = self.entries.get(slot)?;
+            if entry.at == at {
+                return Some(slot);
+            }
+            cur = entry.next;
+        }
+        None
+    }
+
+    fn unlink(&mut self, at: Val, prev: u32, next: u32) {
+        if prev == NONE_ENTRY {
+            if let Some(head) = self.buckets.get_mut(Self::bucket(at)) {
+                *head = next;
+            }
+        } else if let Some(prev_entry) = self.entries.get_mut(index(prev)) {
+            prev_entry.next = next;
+        }
+        if next != NONE_ENTRY
+            && let Some(next_entry) = self.entries.get_mut(index(next))
+        {
+            next_entry.prev = prev;
+        }
+    }
+
+    fn link_head(&mut self, at: Val, slot: u32) {
+        let Some(head) = self.buckets.get_mut(Self::bucket(at)) else {
+            return;
+        };
+        let old_head = *head;
+        *head = slot;
+        if let Some(entry) = self.entries.get_mut(index(slot)) {
+            entry.prev = NONE_ENTRY;
+            entry.next = old_head;
+        }
+        if old_head != NONE_ENTRY
+            && let Some(old_entry) = self.entries.get_mut(index(old_head))
+        {
+            old_entry.prev = slot;
+        }
+    }
+
+    fn evict_one(&mut self, len: &mut usize, limbs: &mut usize) -> bool {
+        if *len == 0 || self.entries.is_empty() {
+            return false;
+        }
+        let total = self.entries.len();
+        let limit = total.saturating_mul(2);
+        let mut scanned = 0_usize;
+        while scanned < limit {
+            if self.clock >= total {
+                self.clock = 0;
+            }
+            let slot = self.clock;
+            self.clock = self.clock.wrapping_add(1);
+            if self.clock >= total {
+                self.clock = 0;
+            }
+            scanned = scanned.saturating_add(1);
+            let Some(entry) = self.entries.get_mut(slot) else {
+                return false;
+            };
+            if entry.at == Val::NONE {
+                continue;
+            }
+            if entry.recent {
+                entry.recent = false;
+                continue;
+            }
+            let Ok(slot_u32) = u32::try_from(slot) else {
+                return false;
+            };
+            let at = entry.at;
+            let prev = entry.prev;
+            let next = entry.next;
+            let entry_limbs = entry.value.as_limbs().len();
+            let entry_cap = entry.limbs_cap;
+            entry.at = Val::NONE;
+            entry.value = Nat::ZERO;
+            entry.limbs_cap = 0;
+            entry.recent = false;
+            entry.prev = NONE_ENTRY;
+            entry.next = self.free_head;
+            self.free_head = slot_u32;
+            self.unlink(at, prev, next);
+            *len = len.saturating_sub(1);
+            *limbs = limbs.saturating_sub(entry_limbs);
+            self.limbs_cap_total = self.limbs_cap_total.saturating_sub(entry_cap);
+            return true;
+        }
+        false
+    }
+
+    fn clear(&mut self) {
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            self.buckets.fill(NONE_ENTRY);
+        }
+        self.free_head = NONE_ENTRY;
+        self.clock = 0;
+        self.limbs_cap_total = 0;
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RecentNatCache {
+    inner: Option<Box<[RecentNatInner; 1]>>,
+    len: usize,
+    limbs: usize,
+}
+
+const _: () = assert!(size_of::<RecentNatCache>() == size_of::<Vec<(Val, Nat)>>());
+const _: () = assert!(align_of::<RecentNatCache>() == align_of::<Vec<(Val, Nat)>>());
+
+impl RecentNatCache {
+    const fn new() -> Self {
+        Self {
+            inner: None,
+            len: 0,
+            limbs: 0,
+        }
+    }
+
+    #[cfg(test)]
+    const fn len(&self) -> usize {
+        self.len
+    }
+
+    const fn size(&self) -> usize {
+        match &self.inner {
+            Some(boxed) => {
+                let [inner] = &**boxed;
+                inner.size()
+            }
+            None => 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        if let Some([inner]) = self.inner.as_deref_mut() {
+            inner.clear();
+        }
+        self.len = 0;
+        self.limbs = 0;
+    }
+
+    #[cfg(test)]
+    fn get(&mut self, at: Val) -> Option<&Nat> {
+        if at == Val::NONE {
+            return None;
+        }
+        let [inner] = self.inner.as_deref_mut()?;
+        let slot = inner.find_slot(at)?;
+        let entry = inner.entries.get_mut(slot)?;
+        entry.recent = true;
+        Some(&entry.value)
+    }
+
+    fn get_owned(&mut self, at: Val) -> Option<Nat> {
+        self.get_owned_with(at, |v, n| v.try_reserve_exact(n).ok())
+    }
+
+    fn get_owned_with(
+        &mut self,
+        at: Val,
+        reserve_limbs: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+    ) -> Option<Nat> {
+        if at == Val::NONE {
+            return None;
+        }
+        let [inner] = self.inner.as_deref_mut()?;
+        let slot = inner.find_slot(at)?;
+        let entry = inner.entries.get_mut(slot)?;
+        let (cloned, _) = try_clone_nat_with(&entry.value, reserve_limbs)?;
+        entry.recent = true;
+        Some(cloned)
+    }
+
+    fn insert(&mut self, at: Val, value: &Nat) {
+        let _ = self.insert_with(
+            at,
+            value,
+            |v, n| v.try_reserve_exact(n).ok(),
+            |v, n| v.try_reserve_exact(n).ok(),
+            |v, n| v.try_reserve_exact(n).ok(),
+            |v, n| v.try_reserve_exact(n).ok(),
+        );
+    }
+
+    fn place_entry(&mut self, at: Val, value: Nat, limbs_cap: usize) -> Option<usize> {
+        let [inner] = self.inner.as_deref_mut()?;
+        if inner.free_head == NONE_ENTRY {
+            if inner.entries.len() >= MAX_RECENT_ENTRIES
+                || inner.entries.len() == inner.entries.capacity()
+            {
+                return None;
+            }
+            let created = inner.entries.len();
+            u32::try_from(created).ok()?;
+            inner.entries.push(RecentNatEntry {
+                at,
+                value,
+                limbs_cap,
+                prev: NONE_ENTRY,
+                next: NONE_ENTRY,
+                recent: false,
+            });
+            Some(created)
+        } else {
+            let reused = index(inner.free_head);
+            let entry = inner.entries.get_mut(reused)?;
+            inner.free_head = entry.next;
+            entry.at = at;
+            entry.value = value;
+            entry.limbs_cap = limbs_cap;
+            entry.recent = false;
+            entry.prev = NONE_ENTRY;
+            entry.next = NONE_ENTRY;
+            Some(reused)
+        }
+    }
+
+    fn insert_with(
+        &mut self,
+        at: Val,
+        value: &Nat,
+        mut reserve_inner: impl FnMut(&mut Vec<RecentNatInner>, usize) -> Option<()>,
+        mut reserve_buckets: impl FnMut(&mut Vec<u32>, usize) -> Option<()>,
+        mut reserve_entries: impl FnMut(&mut Vec<RecentNatEntry>, usize) -> Option<()>,
+        reserve_limbs: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+    ) -> bool {
+        if at == Val::NONE {
+            return false;
+        }
+        let new_limbs = value.as_limbs().len();
+        if new_limbs == 0 || new_limbs > MAX_RECENT_LIMBS {
+            return false;
+        }
+        if let Some([inner]) = self.inner.as_deref_mut()
+            && let Some(slot) = inner.find_slot(at)
+        {
+            if let Some(entry) = inner.entries.get_mut(slot) {
+                entry.recent = true;
+                return true;
+            }
+            return false;
+        }
+        let Some((cloned, new_cap)) = try_clone_nat_with(value, reserve_limbs) else {
+            return false;
+        };
+        if new_cap > MAX_RECENT_LIMBS {
+            return false;
+        }
+        let cloned_limbs = cloned.as_limbs().len();
+        if self.inner.is_none() {
+            let Some(created) = RecentNatInner::try_new_with(
+                &mut reserve_inner,
+                &mut reserve_buckets,
+                &mut reserve_entries,
+            ) else {
+                return false;
+            };
+            self.inner = Some(created);
+        }
+        let Some([inner]) = self.inner.as_deref_mut() else {
+            return false;
+        };
+        let will_evict = self.len >= MAX_RECENT_ENTRIES
+            || self.limbs.saturating_add(cloned_limbs) > MAX_RECENT_LIMBS
+            || inner.limbs_cap_total.saturating_add(new_cap) > MAX_RECENT_LIMBS;
+        if !will_evict
+            && inner.free_head == NONE_ENTRY
+            && inner.entries.len() == inner.entries.capacity()
+        {
+            let remaining = MAX_RECENT_ENTRIES.saturating_sub(inner.entries.len());
+            if remaining == 0 {
+                return false;
+            }
+            let grow = inner
+                .entries
+                .len()
+                .max(INITIAL_RECENT_ENTRIES)
+                .min(remaining);
+            if reserve_entries(&mut inner.entries, grow).is_none()
+                || inner.entries.capacity() <= inner.entries.len()
+            {
+                return false;
+            }
+        }
+        while self.len >= MAX_RECENT_ENTRIES
+            || self.limbs.saturating_add(cloned_limbs) > MAX_RECENT_LIMBS
+            || inner.limbs_cap_total.saturating_add(new_cap) > MAX_RECENT_LIMBS
+        {
+            if !inner.evict_one(&mut self.len, &mut self.limbs) {
+                return false;
+            }
+        }
+        let Some(slot) = self.place_entry(at, cloned, new_cap) else {
+            return false;
+        };
+        let (Ok(slot_u32), Some([inner])) = (u32::try_from(slot), self.inner.as_deref_mut()) else {
+            return false;
+        };
+        inner.link_head(at, slot_u32);
+        self.len = self.len.saturating_add(1);
+        self.limbs = self.limbs.saturating_add(cloned_limbs);
+        inner.limbs_cap_total = inner.limbs_cap_total.saturating_add(new_cap);
+        true
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum FrameDepth {
@@ -101,7 +512,7 @@ pub(super) struct Caches {
     pub(super) infer_pi: InferPiCache,
     spare: (Memo, Memo, Memo),
     pub(super) stuck: Memo,
-    recent: Vec<(Val, Nat)>,
+    recent: RecentNatCache,
     pub(super) proj: ProjCache,
     pub(super) telescopes: TelCache,
     pub(super) pending: Option<Vec<(Side, Val)>>,
@@ -124,7 +535,7 @@ impl Caches {
             infer_pi: InferPiCache::new(),
             spare: (on.memo(4), on.memo(0), on.memo(0)),
             stuck: on.memo(2),
-            recent: Vec::new(),
+            recent: RecentNatCache::new(),
             proj: ProjCache::new(),
             telescopes: TelCache::new(),
             pending: None,
@@ -148,6 +559,7 @@ impl Caches {
             .map(Memo::size)
             .chain(self.far.iter().flatten().map(Far::size))
             .chain([
+                self.recent.size(),
                 self.recall.tables_size(),
                 self.proj.size(),
                 self.telescopes.size(),
@@ -242,19 +654,29 @@ impl Caches {
         self.recent.clear();
     }
 
-    pub(super) fn recent(&self, at: Val) -> Option<&Nat> {
-        let mut found = self.recent.iter().rev();
-        found.find(|(own, _)| *own == at).map(|(_, value)| value)
+    #[cfg(test)]
+    pub(super) fn recent(&mut self, at: Val) -> Option<&Nat> {
+        self.recent.get(at)
+    }
+
+    pub(super) fn recent_owned(&mut self, at: Val) -> Option<Nat> {
+        self.recent.get_owned(at)
+    }
+
+    #[cfg(test)]
+    pub(super) fn recent_owned_with(
+        &mut self,
+        at: Val,
+        reserve_limbs: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+    ) -> Option<Nat> {
+        self.recent.get_owned_with(at, reserve_limbs)
     }
 
     pub(super) fn remember(&mut self, at: Val, value: &Nat) {
         if !self.enabled(Side::Full.meta().1) {
             return;
         }
-        if self.recent.len() >= RECENT {
-            self.recent.remove(0);
-        }
-        self.recent.push((at, value.clone()));
+        self.recent.insert(at, value);
     }
 
     const fn swap_spare(&mut self) {
@@ -821,5 +1243,7 @@ impl<'a> Core<'a> {
     }
 }
 
+#[cfg(test)]
+mod recent_nat_test;
 #[cfg(test)]
 mod retire_test;
