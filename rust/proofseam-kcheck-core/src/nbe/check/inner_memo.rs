@@ -448,36 +448,158 @@ pub(super) trait Host<'a> {
 
 const USES_LOCAL_LIMIT: usize = 1 << 16;
 const VISITED_SLOTS: usize = 128;
+const REHASH_BIT: u64 = 1 << 31;
+const _: () = assert!(USES_LOCAL_LIMIT <= 1 << 31);
+
+struct Visited {
+    inline: [u64; VISITED_SLOTS],
+    spill: Vec<u64>,
+    len: usize,
+}
+
+impl Visited {
+    const fn new() -> Self {
+        Self {
+            inline: [0; VISITED_SLOTS],
+            spill: Vec::new(),
+            len: 0,
+        }
+    }
+
+    fn slots(&mut self) -> &mut [u64] {
+        if self.spill.is_empty() {
+            &mut self.inline
+        } else {
+            &mut self.spill
+        }
+    }
+
+    fn slot(slots: &mut [u64], key: u64) -> Option<&mut u64> {
+        let mut at = index(hash1(key));
+        let mask = slots.len().checked_sub(1)?;
+        for _ in 0..slots.len() {
+            at &= mask;
+            let found = *slots.get(at)?;
+            if found == 0 || found == key || found & REHASH_BIT != 0 {
+                return slots.get_mut(at);
+            }
+            at = at.wrapping_add(1);
+        }
+        None
+    }
+
+    fn grow(&mut self, reserve: &mut impl FnMut(&mut Vec<u64>, usize) -> Option<()>) -> Option<()> {
+        let old = self.slots().len();
+        let next = old.checked_mul(2)?;
+        if next > USES_LOCAL_LIMIT.saturating_mul(2) {
+            return None;
+        }
+        let additional = next.checked_sub(self.spill.len())?;
+        reserve(&mut self.spill, additional)?;
+        if self.spill.is_empty() {
+            self.spill.extend_from_slice(&self.inline);
+        }
+        for key in &mut self.spill {
+            if *key != 0 {
+                *key |= REHASH_BIT;
+            }
+        }
+        self.spill.resize(next, 0);
+        for i in 0..old {
+            let slot = self.spill.get_mut(i)?;
+            if *slot & REHASH_BIT == 0 {
+                continue;
+            }
+            let mut pending = core::mem::take(slot);
+            while pending & REHASH_BIT != 0 {
+                let key = pending & !REHASH_BIT;
+                pending = core::mem::replace(Self::slot(&mut self.spill, key)?, key);
+            }
+            if pending != 0 {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    fn insert(
+        &mut self,
+        key: u64,
+        reserve: &mut impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+    ) -> Option<bool> {
+        if key == 0 || key & REHASH_BIT != 0 {
+            return None;
+        }
+        let len = self.len;
+        let slots = self.slots();
+        let full = len >= slots.len().wrapping_shr(1);
+        let slot = Self::slot(slots, key)?;
+        if *slot == key {
+            return Some(false);
+        }
+        if full {
+            self.grow(reserve)?;
+            *Self::slot(&mut self.spill, key)? = key;
+        } else {
+            *slot = key;
+        }
+        self.len = len.saturating_add(1);
+        Some(true)
+    }
+}
+
+pub(super) fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
+    uses_local_with(heap, term, |words, n| words.try_reserve_exact(n).ok())
+}
 
 #[inline(never)]
-pub(super) fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
+pub(super) fn uses_local_with(
+    heap: &Heap<'_>,
+    term: TermId,
+    mut reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+) -> bool {
     if !heap.terms.get(term).uses_bound() {
         return false;
     }
-    let mut visited = [u64::MAX; VISITED_SLOTS];
+    let mut visited = Visited::new();
+    let mut inline = [(term, 0_u32); 128];
+    let mut len = 1_usize;
     let mut todo = Vec::new();
-    todo.push((term, 0_u32));
     for _ in 0..USES_LOCAL_LIMIT {
-        let Some((id, depth)) = todo.pop() else {
-            return false;
+        let (id, depth) = if let Some(item) = todo.pop() {
+            item
+        } else {
+            let Some(at) = len.checked_sub(1) else {
+                return false;
+            };
+            let Some(&item) = inline.get(at) else {
+                return true;
+            };
+            len = at;
+            item
         };
         let info = heap.terms.get(id);
         if info.shared() {
-            let key = pair(id.0, depth);
-            let at = index(hash1(key)) & VISITED_SLOTS.wrapping_sub(1);
-            if let Some(slot) = visited.get_mut(at) {
-                if *slot == key {
-                    continue;
-                }
-                *slot = key;
+            match visited.insert(pair(id.0.wrapping_add(1), depth), &mut reserve) {
+                Some(false) => continue,
+                Some(true) => {}
+                None => return true,
             }
         }
+        let mut failed = false;
         let mut push = |child, depth: u32| {
             let info = heap.terms.get(child);
             if info.mask & 1_u32.wrapping_shl(depth.min(31)) != 0
                 && (depth < 31 || depth < heap.terms.range(child, info))
             {
-                todo.push((child, depth));
+                if let Some(slot) = inline.get_mut(len) {
+                    *slot = (child, depth);
+                    len = len.saturating_add(1);
+                } else if todo.try_reserve(1).is_ok() {
+                    todo.push((child, depth));
+                } else {
+                    failed = true;
+                }
             }
         };
         let inner = depth.saturating_add(1);
@@ -498,6 +620,9 @@ pub(super) fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
             }
             Node::Proj { value, .. } => push(value, depth),
             _ => return true,
+        }
+        if failed {
+            return true;
         }
     }
     true
