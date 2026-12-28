@@ -488,6 +488,7 @@ const receiptPair =
 
 const BOUNDARIES = {
   abiSchemaDigest: C.evaluateAbiSchemaDigestJson,
+  adversarialRevertCost: C.evaluateAdversarialRevertCostSeamJson,
   conservationOutflow: C.evaluateConservationOutflowJson,
   contractLock: C.evaluateContractLockJson,
   contractLockManifest: (raw) =>
