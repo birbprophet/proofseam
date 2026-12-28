@@ -28,7 +28,6 @@ pub(super) const MAX_KEY: usize = 1024;
 const WINDOW: usize = 8;
 const INITIAL_LOCAL_SLOTS: usize = 64;
 const MAX_LOCAL_SLOTS: usize = 16_384;
-const MAX_LOCAL_WORK: u32 = 1 << 18;
 
 pub(super) type Tables<'s, 'a> = (&'s Heap<'a>, &'s mut Memo, &'s mut Far);
 
@@ -36,8 +35,7 @@ pub(super) type Tables<'s, 'a> = (&'s Heap<'a>, &'s mut Memo, &'s mut Far);
 pub(in crate::nbe) struct Far {
     regular: Arena,
     deep: Arena,
-    fast: u32,
-    work: u32,
+    fast: [u32; 2],
     local: Option<Box<[LocalCache; 1]>>,
     #[cfg(target_pointer_width = "32")]
     _pad: u32,
@@ -239,8 +237,7 @@ impl Far {
         Self {
             regular: Arena::new(),
             deep: Arena::new(),
-            fast: 0,
-            work: 0,
+            fast: [0; 2],
             local: None,
             #[cfg(target_pointer_width = "32")]
             _pad: 0,
@@ -250,8 +247,7 @@ impl Far {
     pub(in crate::nbe) fn clear(&mut self) {
         self.regular.clear();
         self.deep.clear();
-        self.fast = 0;
-        self.work = 0;
+        self.fast = [0; 2];
         if let Some([cache]) = self.local.as_deref_mut() {
             cache.clear();
         }
@@ -272,8 +268,10 @@ impl Far {
 
     fn local_get(&self, term: TermId) -> Option<bool> {
         let key = LocalCache::pack(term)?;
-        if self.fast != 0 && self.fast & !TAG == key {
-            return Some(self.fast & TAG != 0);
+        for &entry in &self.fast {
+            if entry != 0 && entry & !TAG == key {
+                return Some(entry & TAG != 0);
+            }
         }
         self.local
             .as_deref()
@@ -285,14 +283,18 @@ impl Far {
             return;
         };
         let entry = if used { key | TAG } else { key };
-        if self.fast == 0 {
-            self.fast = entry;
+        let [first, second] = self.fast;
+        if (first != 0 && first & !TAG == key) || (second != 0 && second & !TAG == key) {
             return;
         }
-        if self.fast & !TAG == key {
+        if first == 0 {
+            self.fast = [entry, second];
             return;
         }
-        let prev = self.fast;
+        if second == 0 {
+            self.fast = [first, entry];
+            return;
+        }
         if self.local.is_none() {
             let Some(mut created) =
                 LocalCache::try_new_with(|words, n| words.try_reserve_exact(n).ok())
@@ -300,7 +302,7 @@ impl Far {
                 return;
             };
             let [cache] = &mut *created;
-            if !cache.insert_packed(prev) {
+            if !cache.insert_packed(first) || !cache.insert_packed(second) {
                 return;
             }
             self.local = Some(created);
@@ -308,7 +310,7 @@ impl Far {
         if let Some([cache]) = self.local.as_deref_mut()
             && cache.insert_packed(entry)
         {
-            self.fast = entry;
+            self.fast = [second, entry];
         }
     }
 
@@ -1131,43 +1133,52 @@ pub(super) fn uses_local_with(
     term: TermId,
     reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
 ) -> bool {
-    uses_local_budget(heap, term, USES_LOCAL_LIMIT, reserve).0
+    uses_local_cached(heap, term, None, reserve).0
 }
 
 #[inline(never)]
-fn uses_local_budget(
+fn uses_local_cached(
     heap: &Heap<'_>,
     term: TermId,
-    limit: usize,
+    far: Option<&Far>,
     mut reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
-) -> (bool, usize, bool) {
+) -> (bool, bool) {
     if !heap.terms.get(term).uses_bound() {
-        return (false, 0, true);
+        return (false, true);
     }
     let mut visited = Visited::new();
     let mut inline = [(term, 0_u32); 128];
     let mut len = 1_usize;
     let mut todo = Vec::new();
-    for step in 0..limit {
-        let used_steps = step.saturating_add(1);
+    for _ in 0..USES_LOCAL_LIMIT {
         let (id, depth) = if let Some(item) = todo.pop() {
             item
         } else {
             let Some(at) = len.checked_sub(1) else {
-                return (false, step, true);
+                return (false, true);
             };
             let Some(&item) = inline.get(at) else {
-                return (true, used_steps, false);
+                return (true, false);
             };
             len = at;
             item
         };
         let info = heap.terms.get(id);
+        if depth == 0
+            && id != term
+            && info.shared()
+            && let Some(used) = far.and_then(|cache| cache.local_get(id))
+        {
+            if used {
+                return (true, true);
+            }
+            continue;
+        }
         if info.shared() {
             match visited.insert(pair(id.0.wrapping_add(1), depth), &mut reserve) {
                 Some(false) => continue,
                 Some(true) => {}
-                None => return (true, used_steps, false),
+                None => return (true, false),
             }
         }
         let mut failed = false;
@@ -1203,13 +1214,13 @@ fn uses_local_budget(
                 push(f, depth);
             }
             Node::Proj { value, .. } => push(value, depth),
-            _ => return (true, used_steps, true),
+            _ => return (true, true),
         }
         if failed {
-            return (true, used_steps, false);
+            return (true, false);
         }
     }
-    (true, limit, limit == USES_LOCAL_LIMIT)
+    (true, true)
 }
 
 pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, _goal: bool) -> bool {
@@ -1226,16 +1237,9 @@ pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, _goa
     if let Some(used) = far.local_get(term) {
         return used;
     }
-    let Some(budget) = MAX_LOCAL_WORK.checked_sub(far.work).filter(|&b| b > 0) else {
-        return true;
-    };
-    let limit = index(budget).min(USES_LOCAL_LIMIT);
-    let (used, steps, complete) = uses_local_budget(heap, term, limit, |words, n| {
+    let (used, complete) = uses_local_cached(heap, term, Some(far), |words, n| {
         words.try_reserve_exact(n).ok()
     });
-    far.work = far
-        .work
-        .saturating_add(u32::try_from(steps).unwrap_or(u32::MAX));
     if complete {
         far.local_insert(term, used);
         used
