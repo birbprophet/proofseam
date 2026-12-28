@@ -29,6 +29,8 @@ const FEW: usize = 64;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct TermId(pub(super) u32);
 
+pub(super) const FORGOTTEN: TermId = TermId(SCRATCH - 1);
+
 impl TermId {
     #[must_use]
     pub const fn is_base(self) -> bool {
@@ -74,6 +76,25 @@ pub enum Node {
 
 const _: () = assert!(core::mem::size_of::<Node>() <= 16);
 
+impl Node {
+    #[must_use]
+    #[inline]
+    pub(super) fn map(self, mut f: impl FnMut(TermId) -> TermId) -> Self {
+        match self {
+            Self::App(a, b) => Self::App(f(a), f(b)),
+            Self::Lam(a, b) => Self::Lam(f(a), f(b)),
+            Self::Pi(a, b) => Self::Pi(f(a), f(b)),
+            Self::Let(a, b, c) => Self::Let(f(a), f(b), f(c)),
+            Self::Proj { name, idx, value } => Self::Proj {
+                name,
+                idx,
+                value: f(value),
+            },
+            _ => self,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Term {
     pub node: Node,
@@ -90,6 +111,28 @@ pub struct Measured {
     level: u32,
 }
 
+impl Measured {
+    pub(super) const fn referred(self) -> Self {
+        Self {
+            term: Term {
+                shape: self.term.shape | FLAGS,
+                ..self.term
+            },
+            ..self
+        }
+    }
+
+    pub(super) fn over(self, f: impl FnMut(TermId) -> TermId) -> Self {
+        Self {
+            term: Term {
+                node: self.term.node.map(f),
+                ..self.term
+            },
+            ..self
+        }
+    }
+}
+
 const INVALID: Term = Term {
     node: Node::BVar(u32::MAX),
     mask: FAR,
@@ -101,6 +144,7 @@ pub struct Base {
     terms: Vec<Term>,
     far: Vec<u32>,
     marks: Vec<(u64, u32)>,
+    gap: BTreeMap<u32, u32>,
 }
 
 impl Base {
@@ -142,17 +186,19 @@ impl Base {
 
     #[inline(never)]
     fn reach(&self, at: u32) -> u32 {
+        let own = 1_u64.wrapping_shl(at);
         let mark = self.marks.get(index(at.wrapping_shr(6)));
-        let far = mark.and_then(|&(marks, start)| {
-            let own = 1_u64.wrapping_shl(at);
-            let before = (marks & own.wrapping_sub(1)).count_ones();
-            self.far.get(index(start.wrapping_add(before)))
-        });
+        let far = match mark {
+            Some(&(marks, start)) if marks & own != 0 => {
+                let before = (marks & own.wrapping_sub(1)).count_ones();
+                self.far.get(index(start.wrapping_add(before)))
+            }
+            _ => self.gap.get(&at),
+        };
         far.copied().unwrap_or(u32::MAX)
     }
 
-    fn mark(&mut self, range: u32) -> Option<()> {
-        let at = self.terms.len();
+    pub(super) fn mark(&mut self, at: usize, range: u32) -> Option<()> {
         let start = u32::try_from(self.far.len()).ok()?;
         let block = at.wrapping_shr(6);
         if self.marks.len() <= block {
@@ -167,9 +213,66 @@ impl Base {
     pub(super) fn gather(&self, ahead: &[[u32; 2]]) {
         let mut seen = 0;
         for at in ahead.as_flattened() {
-            seen |= self.get(at & !SCRATCH).map_or(0, |term| term.shape);
+            seen |= self.peek(at & !SCRATCH);
         }
         core::hint::black_box(seen);
+    }
+
+    #[inline]
+    pub(super) fn peek(&self, at: u32) -> u32 {
+        self.get(at).map_or(0, |term| term.shape)
+    }
+
+    #[inline]
+    pub(super) fn set(&mut self, at: u32, term: Term) -> Option<()> {
+        *self.terms.get_mut(index(at))? = term;
+        Some(())
+    }
+
+    pub(super) fn fill(&mut self, at: u32, made: &Measured) -> Option<()> {
+        if made.term.uses_far() {
+            self.gap.insert(at, made.range);
+        }
+        self.set(at, made.term)
+    }
+
+    pub(super) fn reopen(&mut self, from: usize, to: usize) {
+        self.terms.truncate(from);
+        self.terms.resize(to, INVALID);
+    }
+
+    pub(super) fn detach(&mut self, from: usize) -> Vec<(u32, u32)> {
+        let mut found = Vec::new();
+        let first = from.wrapping_shr(6);
+        let len = u32::try_from(self.far.len()).unwrap_or(u32::MAX);
+        let (marks, start) = self.marks.get(first).copied().unwrap_or((0, len));
+        let below = 1_u64
+            .wrapping_shl(u32::try_from(from & 63).unwrap_or(0))
+            .wrapping_sub(1);
+        let kept = start.wrapping_add((marks & below).count_ones());
+        let mut far = self.far.iter().skip(index(kept));
+        let mut block = u32::try_from(first).unwrap_or(0);
+        let mut left = !below;
+        for &(marks, _) in self.marks.iter().skip(first) {
+            let mut marks = marks & left;
+            while marks != 0 {
+                let at = block.wrapping_shl(6) | marks.trailing_zeros();
+                found.extend(far.next().map(|&range| (at, range)));
+                marks &= marks.wrapping_sub(1);
+            }
+            left = u64::MAX;
+            block = block.wrapping_add(1);
+        }
+        let truncated = self.marks.len() > first;
+        self.marks.truncate(first.saturating_add(1));
+        if let Some((marks, _)) = self.marks.last_mut() {
+            *marks &= if truncated { below } else { u64::MAX };
+        }
+        self.far.truncate(index(kept));
+        for (at, range) in core::mem::take(&mut self.gap) {
+            let _ = self.mark(index(at), range);
+        }
+        found
     }
 
     #[inline]
@@ -182,11 +285,12 @@ impl Base {
         self.terms.clear();
         self.far.clear();
         self.marks.clear();
+        self.gap.clear();
     }
 
     pub(super) fn push(&mut self, made: &Measured) -> Option<()> {
         if made.term.uses_far() {
-            self.mark(made.range)?;
+            self.mark(self.terms.len(), made.range)?;
         }
         self.terms.push(made.term);
         Some(())
@@ -212,7 +316,7 @@ impl Base {
         if mask & FAR != 0 {
             let range = |at| Some(self.range(at, self.get(at)?));
             let range = range(f)?.max(range(x)?);
-            self.mark(range)?;
+            self.mark(self.terms.len(), range)?;
         }
         self.terms.push(Term {
             node: Node::App(TermId(f), TermId(x)),
@@ -232,6 +336,11 @@ impl Term {
             mask,
             shape: 0,
         }
+    }
+
+    #[must_use]
+    pub(super) const fn with(self, node: Node) -> Self {
+        Self { node, ..self }
     }
 
     #[must_use]
@@ -564,7 +673,7 @@ impl<'a> Meta<'a> {
         Ok(Self::leaf(node, params))
     }
 
-    const fn leaf(node: Node, params: u32) -> Measured {
+    pub(super) const fn leaf(node: Node, params: u32) -> Measured {
         Measured {
             term: Term {
                 node,

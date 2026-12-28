@@ -503,6 +503,20 @@ fn only_a_bounded_number_of_jobs_is_taken() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn reclaiming_reports_exactly_what_a_plain_run_reports() -> Result<(), String> {
+    let forged = [FORGED_CHOICES_320, FORGED_NESTED_320];
+    let sound = [SCALING, FAMILIES, FLAGS_320, NESTED_320, CHOICES_320];
+    for stream in sound.into_iter().chain(forged) {
+        for jobs in ["1", "8"] {
+            let plain = run_standard(&["--jobs", jobs], stream)?;
+            let found = run_standard(&["--reclaim", "--jobs", jobs], stream)?;
+            assert_eq!(found, plain);
+        }
+    }
+    Ok(())
+}
+
 const SCALING: &str = include_str!("../vectors/scaling.ndjson");
 const SHIFT_RIGHT: &str = include_str!("../vectors/shift-right.ndjson");
 const FAMILIES: &str = include_str!("../vectors/families.ndjson");

@@ -7,6 +7,8 @@ use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nbe::{Checker, Tables, Verified};
 
 const BLOCK: usize = 1 << 20;
+const WINDOW: usize = 1 << 23;
+const SHORT: u32 = 1 << 18;
 const STACK_BASE: usize = 8 << 20;
 const STACK_PER_DEPTH: usize = 8 << 10;
 
@@ -17,6 +19,7 @@ pub struct Pool {
     pub stack: usize,
     pub items: usize,
     pub terms: u32,
+    pub window: Option<usize>,
     pub block: usize,
 }
 
@@ -52,7 +55,17 @@ impl Pool {
             stack,
             items: 1 << 12,
             terms: 1 << 19,
+            window: None,
             block: BLOCK,
+        }
+    }
+
+    #[must_use]
+    pub const fn reclaiming(self) -> Self {
+        Self {
+            terms: SHORT,
+            window: Some(WINDOW),
+            ..self
         }
     }
 

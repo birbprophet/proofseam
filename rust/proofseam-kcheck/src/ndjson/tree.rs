@@ -98,7 +98,7 @@ impl Store for Tree {
         self.exprs.export_id(at)
     }
 
-    fn export_is_closed(&self, id: ExportId) -> bool {
+    fn export_is_closed(&mut self, id: ExportId) -> bool {
         self.exprs.export_is_closed(id)
     }
 
@@ -144,7 +144,15 @@ impl Store for Tree {
         None
     }
 
+    fn ripe(&self) -> bool {
+        false
+    }
+
     fn settle(&mut self) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn reclaim(&mut self) -> Result<(), Fault> {
         Ok(())
     }
 }

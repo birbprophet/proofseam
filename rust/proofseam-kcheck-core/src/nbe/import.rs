@@ -54,6 +54,7 @@ pub struct Checker {
     library: Library,
     items: Vec<Item>,
     checked: usize,
+    reclaimed: usize,
     policy: AxiomPolicy,
     limits: Limits,
     switches: Switches,
@@ -228,6 +229,7 @@ impl Checker {
             library: Library::new(known),
             items: Vec::new(),
             checked: 0,
+            reclaimed: 0,
             policy,
             limits,
             switches,
@@ -336,6 +338,52 @@ impl Checker {
     }
 
     #[must_use]
+    pub const fn reclaimed(&self) -> usize {
+        self.reclaimed
+    }
+
+    pub fn reclaim(&mut self, tables: &mut Tables) -> Result<(), KernelError> {
+        self.guarded(tables, |own, tables| {
+            if own.checked != own.items.len() {
+                return Err(KernelError::InvalidExpr);
+            }
+            let (terms, unfolds) = (&mut tables.terms, !own.v320);
+            let Some(mut marks) = terms.marks() else {
+                return Ok(());
+            };
+            own.spare = None;
+            own.library.map_recent(unfolds, &mut |term| {
+                marks.keep(term);
+                term
+            });
+            let moves = terms.reclaim(marks).ok_or(KernelError::InvalidExpr)?;
+            let whole = own.library.relocate(unfolds, &moves);
+            whole.ok_or(KernelError::InvalidExpr)?;
+            let kept = u32::try_from(terms.base_len()).map_err(|_| KernelError::ArenaExhausted)?;
+            for item in own.items.iter_mut().skip(own.reclaimed) {
+                (item.terms, item.task) = (kept, Task::Done);
+            }
+            own.reclaimed = own.items.len();
+            Ok(())
+        })
+    }
+
+    #[must_use]
+    pub fn ripe(&self, tables: &Tables, window: usize) -> bool {
+        let terms = &tables.terms;
+        terms.reclaimable() && (self.pending(tables) >= window || terms.crowded())
+    }
+
+    fn pending(&self, tables: &Tables) -> usize {
+        let last = self
+            .checked
+            .checked_sub(1)
+            .and_then(|at| self.items.get(at));
+        let settled = last.map_or(0, |item| index(item.terms));
+        tables.terms.base_len().saturating_sub(settled)
+    }
+
+    #[must_use]
     pub const fn checked(&self) -> usize {
         self.checked
     }
@@ -385,6 +433,15 @@ impl Checker {
     ) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
             own.afford(declarations)?;
+            for decl in declarations {
+                if let &Declaration::Theorem {
+                    value: Proof::Export(id),
+                    ..
+                } = decl
+                {
+                    tables.thaw(id).ok_or(KernelError::InvalidExpr)?;
+                }
+            }
             own.enlist_all(tables, declarations)
         })
     }
@@ -396,6 +453,9 @@ impl Checker {
     ) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
             own.within([entry.params.len()])?;
+            for id in [entry.ty, entry.value] {
+                tables.thaw(id).ok_or(KernelError::InvalidExpr)?;
+            }
             own.enlist_known(tables, entry)?;
             let count = if entry.hints.is_some() {
                 &mut own.counts.definitions
@@ -547,6 +607,11 @@ impl Checker {
             self.library.certify(word);
         }
         self.push(tables, visible, task)
+    }
+
+    #[cfg(test)]
+    pub(super) fn constant(&self, name: NameId) -> Option<&super::constant::Constant> {
+        self.library.constants.get(self.library.place(name)?)
     }
 
     #[cfg(test)]

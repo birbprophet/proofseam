@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 pub(super) use self::proj_cache::{PROJ_CACHE_VALS, ProjAnchor, ProjCache, ProjEntry};
 use super::fail::{Fail, Res};
 use super::table::{hash1, index, pair};
-use super::term::{Node, TermId, Terms};
+use super::term::{FORGOTTEN, Node, TermId, Terms};
 use super::value::{Cell, DEEP, Heap, Scope, Val};
 use crate::env::QuotKind;
 use crate::level::{LevelId, NameId};
@@ -107,6 +107,22 @@ pub(super) struct ProjIndex {
     pub(super) fields: Arc<[ProjField]>,
 }
 
+impl ProjIndex {
+    fn map(&mut self, f: &mut impl FnMut(TermId) -> TermId) {
+        let Self {
+            body,
+            first_dependent: _,
+            fields,
+        } = self;
+        *body = f(*body);
+        let fresh = fields.iter().map(|&ProjField { domain, flags }| ProjField {
+            domain: f(domain),
+            flags,
+        });
+        *fields = fresh.collect();
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Inductive {
     pub(super) params: usize,
@@ -117,6 +133,24 @@ pub(super) struct Inductive {
     pub(super) v320: bool,
     pub(super) proof: Proof,
     pub(super) proj: Option<ProjIndex>,
+}
+
+impl Inductive {
+    pub(super) fn map(&mut self, f: &mut impl FnMut(TermId) -> TermId) {
+        let Self {
+            params: _,
+            indices: _,
+            ctors: _,
+            all: _,
+            traits: _,
+            v320: _,
+            proof: _,
+            proj,
+        } = self;
+        if let Some(proj) = proj {
+            proj.map(f);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,6 +181,36 @@ pub(super) struct Constant {
     pub(super) kind: Kind,
     pub(super) proof: Proof,
     pub(super) skip: u64,
+}
+
+impl Constant {
+    pub(super) fn map(&mut self, unfolds: bool, f: &mut impl FnMut(TermId) -> TermId) {
+        let Self {
+            params: _,
+            arity: _,
+            ty,
+            kind,
+            proof: _,
+            skip: _,
+        } = self;
+        *ty = f(*ty);
+        match kind {
+            Kind::Definition {
+                value,
+                rank: _,
+                native: _,
+                method: _,
+            } => *value = f(*value),
+            Kind::Theorem { value } => *value = if unfolds { f(*value) } else { FORGOTTEN },
+            Kind::Pending
+            | Kind::Axiom
+            | Kind::Opaque
+            | Kind::Quot(_)
+            | Kind::Inductive(_)
+            | Kind::Constructor(_)
+            | Kind::Recursor(_) => {}
+        }
+    }
 }
 
 pub(super) const FIT_SIZE: u32 = 9;

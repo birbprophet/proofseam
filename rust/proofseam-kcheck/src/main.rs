@@ -16,6 +16,12 @@ use crate::ndjson::{
     stack_for,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Memory {
+    Whole,
+    Reclaimed,
+}
+
 struct CliArgs {
     input: String,
     parse_only: bool,
@@ -24,6 +30,7 @@ struct CliArgs {
     limits: Limits,
     max_export: u32,
     jobs: usize,
+    memory: Memory,
     show_help: bool,
 }
 
@@ -82,6 +89,7 @@ where
     let mut limits = LIMITS;
     let mut max_export = DEFAULT_MAX_EXPORT_NODES;
     let mut jobs = default_jobs();
+    let mut memory = Memory::Whole;
     let mut show_help = false;
     let mut iter = args.into_iter();
     let _ = iter.next();
@@ -92,6 +100,9 @@ where
             }
             "--parse-only" => {
                 parse_only = true;
+            }
+            "--reclaim" => {
+                memory = Memory::Reclaimed;
             }
             "--strict-axioms" => {
                 strict_axioms = true;
@@ -149,30 +160,22 @@ where
             }
         }
     }
-    if show_help {
-        return Ok(CliArgs {
-            input: String::new(),
-            parse_only,
-            strict_axioms,
-            allowed_axioms,
-            limits,
-            max_export,
-            jobs,
-            show_help: true,
-        });
-    }
-    let Some(path) = input else {
-        return Err(String::from("missing input path (use '-' for stdin)"));
+    let input = match input {
+        None if !show_help => {
+            return Err(String::from("missing input path (use '-' for stdin)"));
+        }
+        found => found.unwrap_or_default(),
     };
     Ok(CliArgs {
-        input: path,
+        input,
         parse_only,
         strict_axioms,
         allowed_axioms,
         limits,
         max_export,
         jobs,
-        show_help: false,
+        memory,
+        show_help,
     })
 }
 
@@ -219,7 +222,7 @@ fn main() -> ExitCode {
     };
     if args.show_help {
         write_line_stdout(
-            "usage: proofseam-kcheck [--parse-only] [--strict-axioms] [--allow-axiom <name>]... [--max-steps <n>] [--max-depth <n>] [--max-nodes <n>] [--jobs <n>] (<file>|-)",
+            "usage: proofseam-kcheck [--parse-only] [--strict-axioms] [--allow-axiom <name>]... [--max-steps <n>] [--max-depth <n>] [--max-nodes <n>] [--jobs <n>] [--reclaim] (<file>|-)",
         );
         return ExitCode::SUCCESS;
     }
@@ -255,6 +258,10 @@ fn main() -> ExitCode {
 fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {
     let policy = build_policy(args.strict_axioms, &args.allowed_axioms);
     let pool = Pool::new(args.jobs, stack_for(args.limits));
+    let pool = match args.memory {
+        Memory::Whole => pool,
+        Memory::Reclaimed => pool.reclaiming(),
+    };
     if args.input == "-" {
         return check_ndjson_stream(
             io::stdin(),

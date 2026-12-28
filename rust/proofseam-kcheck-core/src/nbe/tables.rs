@@ -109,12 +109,12 @@ impl Tables {
     }
 
     #[must_use]
-    pub const fn export_len(&self) -> usize {
+    pub fn export_len(&self) -> usize {
         self.terms.export_len()
     }
 
     #[must_use]
-    pub const fn room(&self) -> usize {
+    pub fn room(&self) -> usize {
         self.terms.room()
     }
 
@@ -127,6 +127,11 @@ impl Tables {
     #[must_use]
     pub fn export_is_closed(&self, id: ExportId) -> bool {
         self.terms.export_is_closed(id)
+    }
+
+    #[inline]
+    pub fn thaw(&mut self, id: ExportId) -> Option<ExprId> {
+        self.terms.thaw(id.0).map(|term| ExprId(term.0))
     }
 
     #[must_use]
