@@ -11,7 +11,7 @@ use binder_cache::Outcome;
 
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
-use super::state::{Core, Mode, Side};
+use super::state::{Core, FrameDepth, Mode, Side};
 use super::tally::{Event, hit};
 use super::value::{
     Cell, EtaEnv, Heap, Scope, Val, failed_key, pair_key as key, run_eta, run_partial_eta,
@@ -138,12 +138,19 @@ impl Core<'_> {
                 Err(error) => Err(error),
                 Ok((Outcome::Tail(a, b), retry)) => {
                     let field = retry.is_some();
-                    if let Some(retry) = retry {
-                        frames.push(EtaFrame {
-                            retry,
-                            depth: (self.depth, self.elided_depth),
-                            base: seen.len(),
-                        });
+                    if let Some(retry) = retry
+                        && let Err(error) = self.push_frame(
+                            &mut frames,
+                            EtaFrame {
+                                retry,
+                                depth: (self.depth, self.elided_depth),
+                                base: seen.len(),
+                            },
+                            FrameDepth::Root,
+                        )
+                    {
+                        outcome = Err(error);
+                        continue;
                     }
                     let base = frames
                         .last()
@@ -156,7 +163,7 @@ impl Core<'_> {
                     continue;
                 }
             };
-            let Some(frame) = frames.pop() else {
+            let Some(frame) = self.pop_frame(&mut frames, FrameDepth::Root) else {
                 (self.depth, self.elided_depth) = depth;
                 self.finish_chain(&mut seen, 0, MAX_MEMO, result);
                 return result;
@@ -177,12 +184,14 @@ impl Core<'_> {
         limit: usize,
         result: Res<bool>,
     ) {
+        let dropped = seen.len().saturating_sub(base);
         if result.is_ok() {
             seen.truncate(base.saturating_add(limit));
         }
         for (a, b, start) in seen.drain(base..).rev() {
             self.finish_pair(a, b, start, result);
         }
+        self.outer_eval_frames = self.outer_eval_frames.saturating_sub(dropped);
     }
 
     fn advance(&mut self, step: Step) -> Res<Next> {
@@ -210,7 +219,7 @@ impl Core<'_> {
             self.elided_depth = self.elided_depth.saturating_add(1);
         }
         if self.caches.enabled(4) && memo {
-            seen.push((a, b, self.steps));
+            self.push_frame(seen, (a, b, self.steps), FrameDepth::Root)?;
         }
         self.step(a, b)
     }
