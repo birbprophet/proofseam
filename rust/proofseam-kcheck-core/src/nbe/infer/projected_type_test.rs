@@ -9,7 +9,8 @@ use super::super::fail::{Code, Fail, Res};
 use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
 use super::super::state::{Core, Mode, Switches};
 use super::super::table::index;
-use super::super::value::{Cell, Val};
+use super::super::term::{Node, TermId};
+use super::super::value::{Cell, Shape, Val};
 use crate::env::{Declaration, InductiveFlags};
 use crate::level::{Level as Known, LevelId, NameId};
 
@@ -1923,4 +1924,665 @@ fn mixed_deep_let_app_proj_pi_domains_preserve_exact_semantics() -> Made<()> {
         check_mixed_deep_domains(switches)?;
     }
     Ok(())
+}
+
+fn sample_indices(kept: usize, len: usize, rewind: usize) -> Vec<usize> {
+    let mut idxs: Vec<usize> = Vec::new();
+    if kept <= 512 {
+        idxs.extend(0..=kept.saturating_add(2));
+    } else {
+        idxs.extend(0..35);
+        let mid = kept.wrapping_shr(1);
+        idxs.extend(mid.saturating_sub(2)..=mid.saturating_add(2));
+        idxs.extend(kept.saturating_sub(35)..=kept.saturating_add(2));
+        let seed =
+            0x9e37_79b9 ^ u64::try_from(len).unwrap_or(0) ^ u64::try_from(rewind).unwrap_or(0);
+        let mut rng = Random::new(seed);
+        for _ in 0..64 {
+            idxs.push(rng.below(kept.saturating_add(3)));
+        }
+    }
+    idxs
+}
+
+fn check_scope_ranges_and_close(
+    core: &mut Core<'_>,
+    chain_scope: &super::super::value::Scope,
+    ref_scope: &super::super::value::Scope,
+    vars: &[Val],
+    len: usize,
+    rewind: usize,
+    probe_term: TermId,
+) -> Result<(), String> {
+    let kept = len.checked_sub(rewind).ok_or("rewind underflow")?;
+    let extra = [
+        vars.first().copied().unwrap_or(Val::NONE),
+        Val::NONE,
+        vars.last().copied().unwrap_or(Val::NONE),
+    ];
+    let mut chain_ext = *chain_scope;
+    let mut ref_ext = *ref_scope;
+    for &v in &extra {
+        core.heap
+            .extend(&mut chain_ext, v)
+            .map_err(|err| format!("extend chain failed: {err:?}"))?;
+        core.heap
+            .extend(&mut ref_ext, v)
+            .map_err(|err| format!("extend ref failed: {err:?}"))?;
+    }
+    for probe in [0_u32, 1, 2, 3, 4, 32] {
+        assert_eq!(
+            core.heap.peek(&chain_ext, probe),
+            core.heap.peek(&ref_ext, probe),
+            "extended peek mismatch len={len} rewind={rewind} probe={probe}"
+        );
+    }
+    let ext_end = u32::try_from(kept.saturating_add(6)).unwrap_or(u32::MAX);
+    let starts: &[u32] = if kept <= 512 {
+        &[0, 1, 2, 3, 31]
+    } else {
+        &[31]
+    };
+    for &raw_start in starts {
+        let start = raw_start.min(ext_end);
+        let got_ext: Vec<Val> = core.heap.peek_range(&chain_ext, start, ext_end).collect();
+        let want_ext: Vec<Val> = (start..ext_end)
+            .map(|i| core.heap.peek(&ref_ext, i))
+            .collect();
+        assert_eq!(
+            got_ext, want_ext,
+            "peek_range mismatch len={len} rewind={rewind} start={start}"
+        );
+        if kept <= 512 {
+            let got_base: Vec<Val> = core.heap.peek_range(chain_scope, start, ext_end).collect();
+            let want_base: Vec<Val> = (start..ext_end)
+                .map(|i| core.heap.peek(ref_scope, i))
+                .collect();
+            assert_eq!(
+                got_base, want_base,
+                "chain peek_range mismatch len={len} rewind={rewind} start={start}"
+            );
+        }
+    }
+    if kept >= 129 {
+        let reach_chain = core
+            .heap
+            .reach(probe_term, chain_scope)
+            .map_err(|err| format!("reach chain failed: {err:?}"))?;
+        let reach_ref = core
+            .heap
+            .reach(probe_term, ref_scope)
+            .map_err(|err| format!("reach ref failed: {err:?}"))?;
+        let max_all = vars
+            .get(..kept)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .filter(|&v| v != Val::NONE)
+            .map(|v| core.heap.level(v))
+            .fold(0_u32, u32::max);
+        assert_eq!(
+            reach_chain, max_all,
+            "chain_scope reach should equal chain max level len={len} rewind={rewind}"
+        );
+        assert!(
+            reach_chain >= reach_ref,
+            "reach_chain < reach_ref len={len} rewind={rewind}: {reach_chain} < {reach_ref}"
+        );
+        assert!(
+            core.heap.capture_chain(chain_scope, 129).is_some(),
+            "capture_chain should succeed for kept={kept}"
+        );
+        let lam_chain = core
+            .heap
+            .close(Shape::Lam, probe_term, chain_scope)
+            .map_err(|err| format!("close chain failed: {err:?}"))?;
+        let lam_ref = core
+            .heap
+            .close(Shape::Lam, probe_term, ref_scope)
+            .map_err(|err| format!("close ref failed: {err:?}"))?;
+        assert_eq!(
+            core.heap.level(lam_chain),
+            core.heap.level(lam_ref),
+            "close level mismatch len={len} rewind={rewind}"
+        );
+    }
+    Ok(())
+}
+
+fn check_scope_pair(
+    core: &mut Core<'_>,
+    root: u32,
+    chain: u32,
+    vars: &[Val],
+    len: usize,
+    rewind: usize,
+    probe_term: TermId,
+) -> Result<(), String> {
+    let kept = len.checked_sub(rewind).ok_or("rewind underflow")?;
+    let rewind_u32 = u32::try_from(rewind).map_err(|_| "rewind u32 overflow")?;
+    let saved = core.heap.vars_len();
+    let chain_scope = core
+        .heap
+        .chain_scope(root, chain, rewind_u32)
+        .map_err(|err| format!("chain_scope failed len={len} rewind={rewind}: {err:?}"))?;
+    let mut ref_frame = core
+        .heap
+        .root_frame(root)
+        .map_err(|err| format!("root_frame failed root={root}: {err:?}"))?;
+    for &v in vars.get(..kept).unwrap_or_default() {
+        core.heap
+            .grow(&mut ref_frame, v)
+            .map_err(|err| format!("grow failed: {err:?}"))?;
+    }
+    let ref_scope = *ref_frame.scope();
+    assert_eq!(
+        chain_scope.root(),
+        ref_scope.root(),
+        "root mismatch len={len} rewind={rewind}"
+    );
+    for idx in sample_indices(kept, len, rewind) {
+        let Ok(i) = u32::try_from(idx) else {
+            continue;
+        };
+        let expected = if idx < kept {
+            vars.get(kept.wrapping_sub(idx).wrapping_sub(1))
+                .copied()
+                .unwrap_or(Val::NONE)
+        } else {
+            Val::NONE
+        };
+        assert_eq!(
+            core.heap.peek(&chain_scope, i),
+            expected,
+            "chain_scope peek mismatch len={len} rewind={rewind} idx={i}"
+        );
+        assert_eq!(
+            core.heap.peek(&ref_scope, i),
+            expected,
+            "root_frame peek mismatch len={len} rewind={rewind} idx={i}"
+        );
+        assert_eq!(
+            core.heap.lookup(&chain_scope, i),
+            core.heap.lookup(&ref_scope, i),
+            "lookup mismatch len={len} rewind={rewind} idx={i}"
+        );
+    }
+    check_scope_ranges_and_close(
+        core,
+        &chain_scope,
+        &ref_scope,
+        vars,
+        len,
+        rewind,
+        probe_term,
+    )?;
+    core.heap.truncate_vars(saved);
+    if kept > 0 {
+        let want = vars.get(kept.wrapping_sub(1)).copied().unwrap_or(Val::NONE);
+        assert_eq!(
+            core.heap.peek(&chain_scope, 0),
+            want,
+            "chain_scope damaged by truncate_vars len={len} rewind={rewind}"
+        );
+    }
+    Ok(())
+}
+
+fn check_invalid_chain_calls(core: &mut Core<'_>, chain: u32) {
+    assert_eq!(
+        core.heap.chain_scope(0, chain, 34).err(),
+        Some(Code::from(Fail::Invalid))
+    );
+    assert_eq!(
+        core.heap.chain_scope(u32::MAX, chain, 0).err(),
+        Some(Code::from(Fail::Invalid))
+    );
+    assert_eq!(
+        core.heap.chain_scope(0, u32::MAX, 0).err(),
+        Some(Code::from(Fail::Invalid))
+    );
+    assert_eq!(
+        core.heap.extend_chain(u32::MAX, &[]).err(),
+        Some(Code::from(Fail::Invalid))
+    );
+    assert_eq!(
+        core.heap
+            .extend_chain(0, &[Val(u32::MAX.wrapping_sub(1))])
+            .err(),
+        Some(Code::from(Fail::Invalid))
+    );
+}
+
+fn populate_test_vars(core: &mut Core<'_>, a_val: Val) -> Result<Vec<Val>, String> {
+    let mut locals: Vec<Val> = Vec::new();
+    for i in 0..64_u32 {
+        locals.push(
+            core.heap
+                .local(i, a_val)
+                .map_err(|_| String::from("local failed"))?,
+        );
+    }
+    let mut vars: Vec<Val> = Vec::with_capacity(16_385);
+    for i in 0..16_385_usize {
+        let v = if i % 17 == 0 {
+            Val::NONE
+        } else if i % 5 == 0 {
+            locals.get(i % 64).copied().unwrap_or(Val::NONE)
+        } else {
+            core.heap
+                .make(Cell::Nat(u32::try_from(i % 256).unwrap_or(0)))
+                .unwrap_or(Val::NONE)
+        };
+        vars.push(v);
+    }
+    Ok(vars)
+}
+
+#[test]
+fn chain_scope_matches_root_frame_grow_across_lengths_rewinds_and_roots() -> Made<()> {
+    let script = Script::parse(
+        "(axiom A () Type)\n\
+         (axiom Pu (u) (S u))\n\
+         (def c0 (u) (S u) (@ Pu u))",
+    )?;
+    let big_limits = crate::limits::Limits {
+        max_steps: 20_000_000,
+        max_depth: 1 << 14,
+        max_nodes: 1 << 18,
+    };
+    let mut session = open_and_run(
+        &script,
+        Setup {
+            limits: big_limits,
+            ..Setup::PLAIN
+        },
+    )?;
+    let mut check_err: Option<String> = None;
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            core.reset();
+            core.steps = 0;
+            core.ceiling = big_limits.max_steps;
+            core.limits = big_limits;
+            let Ok((_, a_val)) = lookup_const(core, "A") else {
+                check_err = Some(String::from("lookup A failed"));
+                return;
+            };
+            let Ok(poly_root) = core.heap.root(1, 0) else {
+                check_err = Some(String::from("poly root failed"));
+                return;
+            };
+            assert_ne!(poly_root, 0);
+            let Ok(bvar_128) = core.make(Node::BVar(128)) else {
+                check_err = Some(String::from("bvar_128 failed"));
+                return;
+            };
+            let vars = match populate_test_vars(core, a_val) {
+                Ok(v) => v,
+                Err(err) => {
+                    check_err = Some(err);
+                    return;
+                }
+            };
+            for len in [0_usize, 1, 31, 32, 33, 128, 129, 512, 3_000, 16_385] {
+                let Ok(Some(chain)) = core
+                    .heap
+                    .extend_chain(0, vars.get(..len).unwrap_or_default())
+                else {
+                    check_err = Some(format!("extend_chain failed for len={len}"));
+                    return;
+                };
+                let mut rewinds = vec![0_usize, 1, len.wrapping_shr(1), len.saturating_sub(1), len];
+                rewinds.retain(|&r| r <= len);
+                rewinds.sort_unstable();
+                rewinds.dedup();
+                for root in [0_u32, poly_root] {
+                    for &rewind in &rewinds {
+                        if let Err(err) =
+                            check_scope_pair(core, root, chain, &vars, len, rewind, bvar_128)
+                        {
+                            check_err = Some(err);
+                            return;
+                        }
+                    }
+                }
+                if len == 33 {
+                    check_invalid_chain_calls(core, chain);
+                }
+            }
+            let stale = core.heap.chain_scope(0, 1, 0).ok();
+            core.heap.clear();
+            if let Some(s) = stale {
+                assert_eq!(core.heap.peek(&s, 0), Val::NONE);
+                assert_eq!(
+                    core.heap.peek_range(&s, 0, 4).collect::<Vec<_>>(),
+                    vec![Val::NONE; 4]
+                );
+                assert_eq!(
+                    core.heap.lookup(&s, 0).err(),
+                    Some(Code::from(Fail::Invalid))
+                );
+            }
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    check_err.map_or(Ok(()), Err)
+}
+
+fn verify_exact_half_headroom() -> Made<()> {
+    let tight_limits = crate::limits::Limits {
+        max_steps: 20_000_000,
+        max_depth: 1 << 14,
+        max_nodes: 100,
+    };
+    let mut headroom_session = open_and_run(
+        &Script::parse("(axiom A () Type)")?,
+        Setup {
+            limits: tight_limits,
+            ..Setup::PLAIN
+        },
+    )?;
+    let mut check_err: Option<String> = None;
+    headroom_session
+        .checker
+        .inside(&mut headroom_session.own.store, |core| {
+            core.reset();
+            core.steps = 0;
+            core.ceiling = tight_limits.max_steps;
+            core.limits = tight_limits;
+            let Ok((_, a_val)) = lookup_const(core, "A") else {
+                check_err = Some(String::from("lookup A failed"));
+                return;
+            };
+            let too_long = vec![a_val; 50];
+            assert_eq!(core.heap.extend_chain(0, &too_long), Ok(None));
+            let fits = vec![a_val; 49];
+            let Ok(Some(chain)) = core.heap.extend_chain(0, &fits) else {
+                check_err = Some(String::from("expected Ok(Some) at exact half headroom"));
+                return;
+            };
+            assert_eq!(core.heap.extend_chain(chain, &[a_val]), Ok(None));
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    check_err.map_or(Ok(()), Err)
+}
+
+fn find_proj_cliff(script: &Script, queries: &[(&str, u32)], switches: Switches, kind: u8) -> u64 {
+    let run_cap = |max_steps: u64, max_nodes: u32, max_depth: u32| -> Res<bool> {
+        let lim = crate::limits::Limits {
+            max_steps,
+            max_depth,
+            max_nodes,
+        };
+        let Ok(mut s) = open_and_run(
+            script,
+            Setup {
+                limits: lim,
+                switches,
+                ..Setup::PLAIN
+            },
+        ) else {
+            return Err(Fail::Nodes.into());
+        };
+        let out = run_sequence(&mut s, "LetDeep", queries, true, max_steps, max_nodes)
+            .map_err(|_| Code::from(Fail::Nodes))?;
+        for (res, ..) in out {
+            res?;
+        }
+        Ok(true)
+    };
+    let (mut lo, mut hi) = (
+        0_u64,
+        if kind == 0 {
+            2_000_000_u64
+        } else if kind == 1 {
+            200_000
+        } else {
+            4_096
+        },
+    );
+    while lo < hi {
+        let mid = lo.midpoint(hi);
+        let ok = match kind {
+            0 => run_cap(mid, 200_000, 4_096),
+            1 => run_cap(2_000_000, u32::try_from(mid).unwrap_or(u32::MAX), 4_096),
+            _ => run_cap(2_000_000, 200_000, u32::try_from(mid).unwrap_or(u32::MAX)),
+        }
+        .is_ok();
+        if ok {
+            hi = mid;
+        } else {
+            lo = mid.saturating_add(1);
+        }
+    }
+    lo
+}
+
+fn verify_let_deep_equivalence(script: &Script, queries: &[(&str, u32)]) -> Made<()> {
+    let mut fast = open_and_run(script, Setup::PLAIN)?;
+    let mut ref_s = open_and_run(script, Setup::PLAIN)?;
+    let fo = run_sequence(
+        &mut fast,
+        "LetDeep",
+        queries,
+        true,
+        LIMITS.max_steps,
+        LIMITS.max_nodes,
+    )?;
+    let ro = run_sequence(
+        &mut ref_s,
+        "LetDeep",
+        queries,
+        false,
+        LIMITS.max_steps,
+        LIMITS.max_nodes,
+    )?;
+    for (k, ((f, fs, ..), (r, rs, ..))) in fo.iter().zip(ro.iter()).enumerate() {
+        assert!(f.is_ok(), "LetDeep query {k} failed: {f:?}");
+        assert_eq!(f, r, "LetDeep query {k} mismatch");
+        assert!(fs <= rs, "LetDeep query {k} overcharged: {fs} > {rs}");
+    }
+    let mut none_s = open_and_run(
+        script,
+        Setup {
+            switches: Switches::NONE,
+            ..Setup::PLAIN
+        },
+    )?;
+    let no = run_sequence(
+        &mut none_s,
+        "LetDeep",
+        queries,
+        true,
+        LIMITS.max_steps,
+        LIMITS.max_nodes,
+    )?;
+    for (k, ((f, fs, ..), (n, ns, ..))) in fo.iter().zip(no.iter()).enumerate() {
+        assert_eq!(f, n, "LetDeep query {k} mismatch vs Switches::NONE");
+        assert!(fs <= ns, "LetDeep query {k} ALL={fs} > NONE={ns}");
+    }
+    none_s
+        .checker
+        .inside(&mut none_s.own.store, |core| {
+            assert_eq!(core.caches.proj.held(), 0);
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    let mut check_err: Option<String> = None;
+    fast.checker
+        .inside(&mut fast.own.store, |core| {
+            core.reset();
+            core.steps = 0;
+            core.ceiling = LIMITS.max_steps;
+            core.limits = LIMITS;
+            if let Err(err) = probe_proj_held(core, "LetDeep", "s0", 179) {
+                check_err = Some(err);
+                return;
+            }
+            core.reset();
+            assert_eq!(core.caches.proj.held(), 0);
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    check_err.map_or(Ok(()), Err)
+}
+
+#[test]
+fn extend_chain_headroom_fallback_and_unanchored_let_cli_budget() -> Made<()> {
+    let mut field_tys: Vec<String> = (0..180_usize)
+        .map(|i| {
+            if i == 0 {
+                String::from("A")
+            } else if i % 4 == 1 {
+                String::from("(let y A f0 (P f0))")
+            } else if i % 4 == 2 {
+                String::from("(P f0)")
+            } else if i % 4 == 3 {
+                String::from("(-> A (P f0))")
+            } else {
+                String::from("(let y A f0 (P y))")
+            }
+        })
+        .collect();
+    if let Some(slot) = field_tys.get_mut(179) {
+        *slot = String::from("(let y A f0 (P f0))");
+    }
+    let script = struct_script_ex(&StructSpec {
+        name: "LetDeep",
+        universe_params: "",
+        param_binders: &[],
+        field_tys: &field_tys,
+        target: "Type",
+        large_elim: true,
+        subject_args: "",
+        v320: false,
+        subject_count: 2,
+    })?;
+    verify_exact_half_headroom()?;
+    let queries = [
+        ("s0", 130_u32),
+        ("s0", 145),
+        ("s0", 179),
+        ("s0", 150),
+        ("s0", 131),
+        ("s0", 178),
+        ("s1", 179),
+    ];
+    let (all_steps, none_steps) = (
+        find_proj_cliff(&script, &queries, Switches::ALL, 0),
+        find_proj_cliff(&script, &queries, Switches::NONE, 0),
+    );
+    let (all_nodes, none_nodes) = (
+        find_proj_cliff(&script, &queries, Switches::ALL, 1),
+        find_proj_cliff(&script, &queries, Switches::NONE, 1),
+    );
+    let (all_depth, none_depth) = (
+        find_proj_cliff(&script, &queries, Switches::ALL, 2),
+        find_proj_cliff(&script, &queries, Switches::NONE, 2),
+    );
+    assert!(
+        all_steps < 2_000_000 && all_nodes < 200_000 && all_depth < 4_096,
+        "LetDeep cliff hit upper bound: ALL=({all_steps},{all_nodes},{all_depth})"
+    );
+    assert!(
+        all_steps <= none_steps && all_nodes <= none_nodes && all_depth <= none_depth,
+        "LetDeep budget regression: ALL=({all_steps},{all_nodes},{all_depth}) > NONE=({none_steps},{none_nodes},{none_depth})"
+    );
+    verify_let_deep_equivalence(&script, &queries)
+}
+
+#[test]
+fn unanchored_pure_let_deep_chain_extends_rewinds_and_isolates_epochs() -> Made<()> {
+    let mut field_tys: Vec<String> = (0..200_usize)
+        .map(|i| {
+            if i == 0 {
+                String::from("A")
+            } else {
+                String::from("(let y A f0 (P f0))")
+            }
+        })
+        .collect();
+    if let Some(slot) = field_tys.get_mut(199) {
+        *slot = String::from("(let y A f0 (P y))");
+    }
+    let script = struct_script_ex(&StructSpec {
+        name: "PureLetDeep",
+        universe_params: "",
+        param_binders: &[],
+        field_tys: &field_tys,
+        target: "Type",
+        large_elim: true,
+        subject_args: "",
+        v320: false,
+        subject_count: 2,
+    })?;
+    let deep_limits = crate::limits::Limits {
+        max_depth: 1 << 14,
+        max_steps: 20_000_000,
+        max_nodes: 500_000,
+    };
+    let queries = [
+        ("s0", 129_u32),
+        ("s0", 130),
+        ("s0", 145),
+        ("s0", 170),
+        ("s0", 199),
+        ("s0", 150),
+        ("s0", 130),
+        ("s0", 195),
+        ("s1", 199),
+    ];
+    let setup = Setup {
+        limits: deep_limits,
+        ..Setup::PLAIN
+    };
+    let mut fast = open_and_run(&script, setup)?;
+    let mut slow = open_and_run(&script, setup)?;
+    let fo = run_sequence(
+        &mut fast,
+        "PureLetDeep",
+        &queries,
+        true,
+        deep_limits.max_steps,
+        deep_limits.max_nodes,
+    )?;
+    let so = run_sequence(
+        &mut slow,
+        "PureLetDeep",
+        &queries,
+        false,
+        deep_limits.max_steps,
+        deep_limits.max_nodes,
+    )?;
+    for (k, ((f, fs, ..), (s, ss, ..))) in fo.iter().zip(so.iter()).enumerate() {
+        assert!(f.is_ok(), "PureLetDeep query {k} failed: {f:?}");
+        assert_eq!(f, s, "PureLetDeep query {k} mismatch");
+        assert!(fs <= ss, "PureLetDeep query {k} overcharged: {fs} > {ss}");
+    }
+    let mut check_err: Option<String> = None;
+    fast.checker
+        .inside(&mut fast.own.store, |core| {
+            core.reset();
+            core.steps = 0;
+            core.ceiling = deep_limits.max_steps;
+            core.limits = deep_limits;
+            if let Err(err) = probe_proj_held(core, "PureLetDeep", "s0", 195) {
+                check_err = Some(err);
+                return;
+            }
+            core.caches.begin_pending();
+            assert_eq!(core.caches.proj.held(), 0);
+            core.caches.end_pending();
+            assert_eq!(core.caches.proj.held(), 0);
+            if let Err(err) = probe_proj_held(core, "PureLetDeep", "s1", 150) {
+                check_err = Some(err);
+                return;
+            }
+            core.reset();
+            assert_eq!(core.caches.proj.held(), 0);
+            if let Err(err) = probe_proj_held(core, "PureLetDeep", "s0", 199) {
+                check_err = Some(err);
+            }
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    check_err.map_or(Ok(()), Err)
 }

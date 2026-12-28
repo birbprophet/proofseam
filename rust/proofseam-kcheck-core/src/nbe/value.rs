@@ -1223,6 +1223,69 @@ impl<'a> Heap<'a> {
         }
     }
 
+    pub fn extend_chain(&mut self, base: u32, values: &[Val]) -> Result<Option<u32>, Code> {
+        if index(base) >= self.contexts.len() {
+            return Err(Fail::Invalid.into());
+        }
+        if values.is_empty() {
+            return Ok(Some(base));
+        }
+        let needed = self.contexts.len().saturating_add(values.len());
+        if needed > self.max_nodes.wrapping_shr(1) {
+            return Ok(None);
+        }
+        for &value in values {
+            self.held(value)?;
+        }
+        let mut at = base;
+        for &value in values {
+            at = self.link(at, value)?;
+        }
+        Ok(Some(at))
+    }
+
+    pub fn chain_scope(&self, root: u32, chain: u32, rewind: u32) -> Result<Scope, Code> {
+        if index(root) >= self.roots.len() {
+            return Err(Fail::Invalid.into());
+        }
+        let ctx = self.contexts.get(index(chain)).ok_or(Fail::Invalid)?;
+        if rewind > ctx.depth {
+            return Err(Fail::Invalid.into());
+        }
+        let rewound = if rewind == 0 {
+            chain
+        } else {
+            self.walk_chain(chain, rewind)
+        };
+        let depth = self
+            .contexts
+            .get(index(rewound))
+            .ok_or(Fail::Invalid)?
+            .depth;
+        let scope = if rewound == 0 {
+            Scope {
+                top: self.vars.len(),
+                root,
+                epoch: self.epoch,
+                ..Scope::empty()
+            }
+        } else {
+            Scope {
+                top: self.vars.len(),
+                count: 0,
+                env: 0,
+                mask: 0,
+                extent: depth,
+                root,
+                context: UNKNOWN,
+                chain: rewound,
+                epoch: self.epoch,
+            }
+        };
+        self.live(&scope)?;
+        Ok(scope)
+    }
+
     fn chain(&mut self, range: u32, scope: &Scope) -> Result<u32, Code> {
         if scope.env == 0 && scope.context != UNKNOWN {
             return Ok(scope.context);
@@ -1315,6 +1378,55 @@ impl<'a> Heap<'a> {
         } else {
             Val::NONE
         }
+    }
+
+    pub(super) fn peek_range(
+        &self,
+        scope: &Scope,
+        start: u32,
+        end: u32,
+    ) -> impl Iterator<Item = Val> + '_ {
+        let scope = *scope;
+        let live = self.current(&scope);
+        let mut idx = start;
+        let mut chain = if live && scope.chain != 0 && end > start && end > scope.count {
+            let first = start.max(scope.count);
+            let offset = first.wrapping_sub(scope.count);
+            if offset < scope.extent {
+                self.walk_chain(scope.chain, offset)
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        core::iter::from_fn(move || {
+            if idx >= end {
+                return None;
+            }
+            let cur = idx;
+            idx = idx.wrapping_add(1);
+            if !live {
+                return Some(Val::NONE);
+            }
+            if cur < scope.count {
+                let at = scope.top.wrapping_sub(index(cur)).wrapping_sub(1);
+                return Some(self.vars.get(at).copied().unwrap_or(Val::NONE));
+            }
+            if scope.chain != 0 {
+                let offset = cur.wrapping_sub(scope.count);
+                if offset >= scope.extent || chain == 0 {
+                    return Some(Val::NONE);
+                }
+                let Some(ctx) = self.contexts.get(index(chain)) else {
+                    chain = 0;
+                    return Some(Val::NONE);
+                };
+                chain = ctx.parent;
+                return Some(ctx.value);
+            }
+            Some(self.peek_env(&scope, cur.wrapping_sub(scope.count)))
+        })
     }
 
     #[inline]
