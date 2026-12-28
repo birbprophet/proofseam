@@ -395,11 +395,34 @@ impl Core<'_> {
     }
 
     fn resolve(&mut self, step: Step) -> Res<bool> {
-        const MAX_MEMO: usize = 4096;
         let depth = (self.depth, self.elided_depth);
+        match step {
+            Step::Decided(result) => Ok(result),
+            Step::Binders(a, b) => match self.binders(a, b) {
+                Ok(Outcome::Decided(result)) => Ok(result),
+                Err(error) => Err(error),
+                Ok(Outcome::Tail(a, b)) => self.resolve_tail(a, b, None, depth),
+            },
+            Step::Stuck(a, b) => match self.late(a, b) {
+                Ok((Outcome::Decided(result), _)) => Ok(result),
+                Err(error) => Err(error),
+                Ok((Outcome::Tail(a, b), retry)) => self.resolve_tail(a, b, retry, depth),
+            },
+        }
+    }
+
+    #[inline(never)]
+    fn resolve_tail(
+        &mut self,
+        a: Val,
+        b: Val,
+        retry: Option<EtaRetry>,
+        depth: (u32, u32),
+    ) -> Res<bool> {
+        const MAX_MEMO: usize = 4096;
         let mut seen = Vec::new();
         let mut frames = Vec::new();
-        let mut outcome = self.advance(step);
+        let mut outcome: Res<Next> = Ok((Outcome::Tail(a, b), retry));
         loop {
             let result = match outcome {
                 Ok((Outcome::Decided(result), _)) => Ok(result),
@@ -565,15 +588,20 @@ impl Core<'_> {
             Cell::Lam { term: right, .. } | Cell::Pi { term: right, .. },
         ) = (self.heap.cell(a), self.heap.cell(b))
         else {
-            let (dom, exp) = (self.domain(a)?, self.domain(b)?);
-            if !self.conv(dom, exp)? {
-                return Ok(Outcome::Decided(false));
-            }
-            let local = self.open_with(&[a, b], dom)?;
-            let (first, second) = (self.codomain(a, local)?, self.codomain(b, local)?);
-            return Ok(Outcome::Tail(first, second));
+            return self.binders_slow(a, b);
         };
         binder_cache::run(self, a, b, left, right)
+    }
+
+    #[inline(never)]
+    fn binders_slow(&mut self, a: Val, b: Val) -> Res<Outcome> {
+        let (dom, exp) = (self.domain(a)?, self.domain(b)?);
+        if !self.conv(dom, exp)? {
+            return Ok(Outcome::Decided(false));
+        }
+        let local = self.open_with(&[a, b], dom)?;
+        let (first, second) = (self.codomain(a, local)?, self.codomain(b, local)?);
+        Ok(Outcome::Tail(first, second))
     }
 
     fn irrelevant(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
@@ -684,6 +712,7 @@ impl Core<'_> {
         Ok(result)
     }
 
+    #[inline(never)]
     fn late(&mut self, left: Val, right: Val) -> Res<Next> {
         if self.congruent(left, right)? {
             hit(Event::ConvCongruent);

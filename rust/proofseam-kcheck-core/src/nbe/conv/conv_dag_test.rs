@@ -1,3 +1,5 @@
+extern crate std;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -215,6 +217,18 @@ fn shared_pi_tower_matches_none_and_scales_linearly() -> Made<()> {
         "superlinear 400->1600: {steps_400} -> {steps_wide}"
     );
     Ok(())
+}
+
+#[test]
+fn shared_pi_tower_fits_within_reduced_stack_headroom() -> Made<()> {
+    const LIMIT: usize = 1280 * 1024;
+    let handle = std::thread::Builder::new()
+        .stack_size(LIMIT)
+        .spawn(shared_pi_tower_matches_none_and_scales_linearly)
+        .map_err(|err| format!("{err}"))?;
+    handle
+        .join()
+        .map_err(|_| String::from("shared_pi_tower overflowed reduced stack"))?
 }
 
 fn run_spine_order(
