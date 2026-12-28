@@ -514,6 +514,42 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:08cd470353a0583ca31cb878c50e8d74ce870e30bd6a2846902c53901406b628",
   },
+  {
+    suite: "mbt packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts",
+    from: 8,
+    to: 16,
+    digest:
+      "sha256:3d792dcfa435394f518aa4753d25a1418ade90cd58a69df0971788efe6de8bfb",
+  },
+  {
+    suite: "mbt packages/core/src/contract/shell-scan.mbt.test.ts",
+    from: 43,
+    to: 85,
+    digest:
+      "sha256:ee6f89de916d53cba55edb27f508e4797fe45c468c6240cacbb9d3f55e45041b",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/statement-closure-2.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:cea0f9a229f306f04f1d56784e4f3bc191c225079adc01fdc1458ecc6b8d042d",
+  },
+  {
+    suite:
+      "mbt packages/core/src/contract/adversarial-seam-harness.mbt.test.ts",
+    from: 42,
+    to: 84,
+    digest:
+      "sha256:644525eab792370256104ad76e30ca23b84c7256879f08be7e51ba7566f0b969",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/axiom-closure-2.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:e780005f592a00b4b88f1f08deb4fa7a93ddb49dfb3081f0d644cd56073c13e3",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>
