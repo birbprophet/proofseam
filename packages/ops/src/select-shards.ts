@@ -1608,6 +1608,7 @@ const routeFiles = (
         add("formal");
         if (lower.endsWith(".spock") || lower.endsWith(".spec.json"))
           flags.fullFormal = true;
+        else formalTargets.add(f);
       }
     }
     if (
@@ -1761,7 +1762,10 @@ const routeFiles = (
           dep === "packages/core/src/mem.ts"
         )
           continue;
-        if (triggers.has(dep)) add("formal");
+        if (triggers.has(dep)) {
+          add("formal");
+          formalTargets.add(dep);
+        }
         if (under(dep, "packages/core/src/contract")) continue;
         routeSingle(dep, true);
       }
@@ -1893,27 +1897,52 @@ export const buildSelectOutput = ({
   const core_mbt = selected.has("core-mbt");
   const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
   if (selected.has("formal")) {
-    const targetFiles =
-      formalTargets !== undefined && formalTargets.length > 0
-        ? formalTargets
-        : changed;
-    const declared = suites.filter(({ inputs, path: suitePath }) =>
-      targetFiles.some((file) => file === suitePath || inputs.has(file))
+    const hasTargets = formalTargets !== undefined && formalTargets.length > 0;
+    const matchesSuite = (
+      suite: FormalSuite,
+      file: string,
+      useClosure: boolean
+    ): boolean =>
+      file === suite.path ||
+      (useClosure ? (suite.closure ?? suite.inputs) : suite.inputs).has(file);
+    const extraChanged = hasTargets
+      ? changed.filter(
+          (file) =>
+            file !== "specs.json" &&
+            !formalTargets.includes(file) &&
+            suites.some((suite) => matchesSuite(suite, file, true))
+        )
+      : [];
+    const targetFiles = hasTargets
+      ? [...new Set([...formalTargets, ...extraChanged])].sort()
+      : changed;
+    const declared = suites.filter((suite) =>
+      targetFiles.some((file) => matchesSuite(suite, file, false))
     );
-    const reached = suites.filter(
-      ({ inputs, closure = inputs, path: suitePath }) =>
-        targetFiles.some((file) => file === suitePath || closure.has(file))
+    const reached = suites.filter((suite) =>
+      targetFiles.some((file) => matchesSuite(suite, file, true))
     );
-    const scoped =
-      !fullFormal &&
-      (formalTargets !== undefined || reached.length === declared.length);
-    const affected = fullFormal ? suites : reached;
+    const allTargetsSafe =
+      !hasTargets ||
+      targetFiles.every(
+        (target) =>
+          target !== "specs.json" &&
+          /^[a-zA-Z0-9._/-]+$/u.test(target) &&
+          !target.startsWith("-") &&
+          !target.startsWith("/") &&
+          !target.includes("..")
+      );
+    const effectiveFull =
+      fullFormal ||
+      (hasTargets &&
+        (!allTargetsSafe ||
+          reached.length !== declared.length ||
+          reached.length === 0));
+    const scoped = !effectiveFull && reached.length === declared.length;
+    const affected = effectiveFull ? suites : reached;
     const numbered = scoped ? affected : suites;
     const shards = packSlots({ suites: affected, numbered });
-    const targetArg =
-      formalTargets !== undefined && formalTargets.length > 0
-        ? formalTargets.join(" ")
-        : undefined;
+    const targetArg = scoped && hasTargets ? targetFiles.join(" ") : undefined;
     for (const [position, shard] of shards.entries())
       matrix.push({
         ...idle,
