@@ -5012,29 +5012,28 @@ fn proj_spine_increments_size_saturates_and_clears_flags() -> Made<()> {
     Ok(())
 }
 
-fn measure_pure_proj_spine(
+fn min_steps_for<F>(
     tables: &Tables,
     library: &Library,
-    prop: ExportId,
-    root: TermId,
     limits: Limits,
     switches: Switches,
-) -> Made<(u64, u64, u64, Val)> {
-    let mut core = make_core(tables, library, limits, switches);
-    let scope = wrapped_scope(&mut core, term_of(tables, prop)?, 1)?;
-    let val = core
-        .eval(root, &scope)
-        .map_err(|e| format!("eval {switches:?}: {e:?}"))?;
-    let mut probe = make_core(tables, library, limits, switches);
-    let mut min_steps = None;
+    hi: u64,
+    mut run: F,
+) -> Made<u64>
+where
+    F: FnMut(&mut Core<'_>, &Tables) -> Res<Val>,
+{
+    let mut best = None;
     let mut lo = 0_u64;
-    let mut hi = core.steps.max(1);
+    let mut hi = hi.max(1);
     while lo <= hi {
         let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
-        probe.reset();
-        let pscope = wrapped_scope(&mut probe, term_of(tables, prop)?, 1)?;
-        if probe.attempt(mid, |c| c.eval(root, &pscope)) == Ok(Some(val)) {
-            min_steps = Some(mid);
+        let mut probe = make_core(tables, library, limits, switches);
+        if probe
+            .attempt(mid, |c| run(c, tables))
+            .is_ok_and(|v| v.is_some())
+        {
+            best = Some(mid);
             let Some(next) = mid.checked_sub(1) else {
                 break;
             };
@@ -5043,8 +5042,102 @@ fn measure_pure_proj_spine(
             lo = mid.saturating_add(1);
         }
     }
-    let min_steps = min_steps.ok_or("min_steps")?;
-    Ok((core.steps, min_steps, u64::from(core.depth), val))
+    best.ok_or_else(|| String::from("min_steps"))
+}
+
+fn min_depth_for<F>(
+    tables: &Tables,
+    library: &Library,
+    limits: Limits,
+    switches: Switches,
+    mut run: F,
+) -> Made<u32>
+where
+    F: FnMut(&mut Core<'_>, &Tables) -> Res<Val>,
+{
+    let mut best = None;
+    let mut lo = 0_u32;
+    let mut hi = limits.max_depth;
+    while lo <= hi {
+        let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
+        let trial = Limits {
+            max_depth: mid,
+            ..limits
+        };
+        let mut probe = make_core(tables, library, trial, switches);
+        if run(&mut probe, tables).is_ok() {
+            best = Some(mid);
+            let Some(next) = mid.checked_sub(1) else {
+                break;
+            };
+            hi = next;
+        } else {
+            lo = mid.saturating_add(1);
+        }
+    }
+    best.ok_or_else(|| String::from("min_depth"))
+}
+
+fn min_nodes_for<F>(
+    tables: &Tables,
+    library: &Library,
+    limits: Limits,
+    switches: Switches,
+    mut run: F,
+) -> Made<u32>
+where
+    F: FnMut(&mut Core<'_>, &Tables) -> Res<Val>,
+{
+    let mut best = None;
+    let mut lo = 0_u32;
+    let mut hi = limits.max_nodes;
+    while lo <= hi {
+        let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
+        let trial = Limits {
+            max_nodes: mid,
+            ..limits
+        };
+        let mut probe = make_core(tables, library, trial, switches);
+        if run(&mut probe, tables).is_ok() {
+            best = Some(mid);
+            let Some(next) = mid.checked_sub(1) else {
+                break;
+            };
+            hi = next;
+        } else {
+            lo = mid.saturating_add(1);
+        }
+    }
+    best.ok_or_else(|| String::from("min_nodes"))
+}
+
+fn wrapped_scope_res(core: &mut Core<'_>, ty: TermId, range: u32) -> Res<Scope> {
+    core.eval(ty, &Scope::empty())
+        .and_then(|val| bind_locals(core, range, val))
+}
+
+fn measure_pure_proj_spine(
+    tables: &Tables,
+    library: &Library,
+    prop: ExportId,
+    root: TermId,
+    limits: Limits,
+    switches: Switches,
+) -> Made<(u64, u64, u32, u32, Val)> {
+    let prop_term = term_of(tables, prop)?;
+    let mut core = make_core(tables, library, limits, switches);
+    let scope = wrapped_scope(&mut core, prop_term, 1)?;
+    let val = core
+        .eval(root, &scope)
+        .map_err(|e| format!("eval {switches:?}: {e:?}"))?;
+    let eval_at = |c: &mut Core<'_>, _t: &Tables| {
+        let pscope = wrapped_scope_res(c, prop_term, 1)?;
+        c.eval(root, &pscope)
+    };
+    let min_steps = min_steps_for(tables, library, limits, switches, core.steps, eval_at)?;
+    let min_depth = min_depth_for(tables, library, limits, switches, eval_at)?;
+    let min_nodes = min_nodes_for(tables, library, limits, switches, eval_at)?;
+    Ok((core.steps, min_steps, min_depth, min_nodes, val))
 }
 
 #[test]
@@ -5069,9 +5162,9 @@ fn deep_shared_proj_spine_memoizes_and_matches_none_and_rejects_tamper() -> Made
         root = push_node(&mut tables, ExportNode::App(a, tip))?;
     }
     let root_term = term_of(&tables, root)?;
-    let (steps_all, min_all, depth_all, val_all) =
+    let (steps_all, min_all, depth_all, nodes_all, val_all) =
         measure_pure_proj_spine(&tables, &library, prop, root_term, limits, Switches::ALL)?;
-    let (steps_none, min_none, depth_none, val_none) =
+    let (steps_none, min_none, depth_none, nodes_none, val_none) =
         measure_pure_proj_spine(&tables, &library, prop, root_term, limits, Switches::NONE)?;
     let mut core_all = make_core(&tables, &library, limits, Switches::ALL);
     let mut core_none = make_core(&tables, &library, limits, Switches::NONE);
@@ -5091,9 +5184,15 @@ fn deep_shared_proj_spine_memoizes_and_matches_none_and_rejects_tamper() -> Made
     assert!(val_tree_eq(&core_all, eval_all, &core_none, eval_none));
     assert!(steps_all <= steps_none, "all={steps_all} none={steps_none}");
     assert!(min_all <= min_none, "min_all={min_all} min_none={min_none}");
+    assert!(depth_all > 0 && depth_none > 0);
     assert!(
         depth_all <= depth_none,
         "depth_all={depth_all} depth_none={depth_none}"
+    );
+    assert!(nodes_all > 0 && nodes_none > 0);
+    assert!(
+        nodes_all <= nodes_none,
+        "nodes_all={nodes_all} nodes_none={nodes_none}"
     );
     assert!(
         steps_all.saturating_mul(10) < steps_none,
@@ -5131,6 +5230,177 @@ fn deep_shared_proj_spine_memoizes_and_matches_none_and_rejects_tamper() -> Made
         assert!(
             !val_tree_eq(&core, good_val, &core, bad_val),
             "tamper matched structurally under {switches:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_far_app_with_proj_spine_does_not_raise_max_nodes_cliff() -> Made<()> {
+    let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
+    let v0 = push_node(&mut tables, ExportNode::BVar(0))?;
+    let v31 = push_node(&mut tables, ExportNode::BVar(31))?;
+    let proj_spine = pure_proj_spine(&mut tables, struct_name, v31, 6)?;
+    let &proj6 = proj_spine.last().ok_or("proj6")?;
+    let shared_app = push_node(&mut tables, ExportNode::App(proj6, v0))?;
+    let _ = push_node(&mut tables, ExportNode::App(f, shared_app))?;
+    let _ = push_node(&mut tables, ExportNode::App(f, shared_app))?;
+    let app_term = term_of(&tables, shared_app)?;
+    let follow_up = push_node(&mut tables, ExportNode::App(f, shared_app))?;
+    let follow_term = term_of(&tables, follow_up)?;
+    let prop_term = term_of(&tables, prop)?;
+    let eval_once = |c: &mut Core<'_>, _t: &Tables| {
+        let scope = wrapped_scope_res(c, prop_term, 32)?;
+        c.eval(app_term, &scope)
+    };
+    let eval_twice = |c: &mut Core<'_>, _t: &Tables| {
+        let scope = wrapped_scope_res(c, prop_term, 32)?;
+        let _ = c.eval(app_term, &scope)?;
+        c.eval(follow_term, &scope)
+    };
+    let nodes_all = min_nodes_for(&tables, &library, LIMITS, Switches::ALL, eval_once)?;
+    let nodes_none = min_nodes_for(&tables, &library, LIMITS, Switches::NONE, eval_once)?;
+    assert!(
+        nodes_all <= nodes_none,
+        "single eval nodes_all={nodes_all} nodes_none={nodes_none}"
+    );
+    let follow_all = min_nodes_for(&tables, &library, LIMITS, Switches::ALL, eval_twice)?;
+    let follow_none = min_nodes_for(&tables, &library, LIMITS, Switches::NONE, eval_twice)?;
+    assert!(
+        follow_all <= follow_none,
+        "follow-up eval follow_all={follow_all} follow_none={follow_none}"
+    );
+    let mut core_all = make_core(&tables, &library, LIMITS, Switches::ALL);
+    let mut core_none = make_core(&tables, &library, LIMITS, Switches::NONE);
+    let scope_all = wrapped_scope(&mut core_all, prop_term, 32)?;
+    let scope_none = wrapped_scope(&mut core_none, prop_term, 32)?;
+    let info = core_all.heap.terms.get(app_term);
+    assert_eq!(info.size(), 9);
+    assert!(info.shared());
+    assert!(info.uses_far());
+    let slots_before_all = core_all.heap.size();
+    let slots_before_none = core_none.heap.size();
+    let val_all = core_all
+        .eval(app_term, &scope_all)
+        .map_err(|e| format!("all: {e:?}"))?;
+    let val_none = core_none
+        .eval(app_term, &scope_none)
+        .map_err(|e| format!("none: {e:?}"))?;
+    assert!(val_tree_eq(&core_all, val_all, &core_none, val_none));
+    assert_eq!(
+        core_all.heap.size().saturating_sub(slots_before_all),
+        core_none.heap.size().saturating_sub(slots_before_none),
+        "eval_shared_app materialized an extra heap slot under ALL"
+    );
+    let steps_before_hit = core_all.steps;
+    let hit_val = core_all
+        .eval(app_term, &scope_all)
+        .map_err(|e| format!("all hit: {e:?}"))?;
+    assert_eq!(hit_val, val_all);
+    assert!(
+        core_all.steps.saturating_sub(steps_before_hit) <= 1,
+        "expected far-key memo hit on second eval"
+    );
+    Ok(())
+}
+
+#[test]
+fn expect_val_entry_keeps_zero_step_fit_for_proj_spines() -> Made<()> {
+    use super::super::constant::{FIT_SIZE, expect_val_entry};
+
+    let (mut tables, library, comb, struct_name, prop) = setup_base(LIMITS)?;
+    let other_name = tables.intern_name("Other").ok_or("Other")?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
+    let v0 = push_node(&mut tables, ExportNode::BVar(0))?;
+    let v1 = push_node(&mut tables, ExportNode::BVar(1))?;
+    let prop_term = term_of(&tables, prop)?;
+    let mut big_inner = v0;
+    for _ in 0..5 {
+        let a = push_node(&mut tables, ExportNode::App(f, big_inner))?;
+        big_inner = push_node(&mut tables, ExportNode::App(a, v1))?;
+    }
+    let big_proj9 = pure_proj_spine(&mut tables, struct_name, big_inner, 9)?;
+    let big_term = term_of(&tables, *big_proj9.last().ok_or("big_proj9")?)?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        for depth in [8_usize, 9, 10, 16] {
+            let spine = pure_proj_spine(&mut tables, struct_name, v0, depth)?;
+            let wanted = term_of(&tables, *spine.last().ok_or("tip")?)?;
+            let mut core = make_core(&tables, &library, LIMITS, switches);
+            let scope = wrapped_scope(&mut core, prop_term, 2)?;
+            let local0 = core.heap.peek(&scope, 0);
+            let local1 = core.heap.peek(&scope, 1);
+            let mut matching = local0;
+            let mut wrong_inner = local1;
+            let mut wrong_name = local0;
+            let mut wrong_idx = local0;
+            for step in 0..depth {
+                matching = core
+                    .heap
+                    .make(Cell::Proj {
+                        name: struct_name,
+                        idx: 0,
+                        value: matching,
+                    })
+                    .map_err(|e| format!("{e:?}"))?;
+                wrong_inner = core
+                    .heap
+                    .make(Cell::Proj {
+                        name: struct_name,
+                        idx: 0,
+                        value: wrong_inner,
+                    })
+                    .map_err(|e| format!("{e:?}"))?;
+                wrong_name = core
+                    .heap
+                    .make(Cell::Proj {
+                        name: if step == 0 { other_name } else { struct_name },
+                        idx: 0,
+                        value: wrong_name,
+                    })
+                    .map_err(|e| format!("{e:?}"))?;
+                wrong_idx = core
+                    .heap
+                    .make(Cell::Proj {
+                        name: struct_name,
+                        idx: u32::from(step == depth.saturating_sub(1)),
+                        value: wrong_idx,
+                    })
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            let before = core.steps;
+            expect_val_entry(&mut core, matching, wanted, &scope, FIT_SIZE)
+                .map_err(|e| format!("fit depth={depth} {switches:?}: {e:?}"))?;
+            assert_eq!(
+                core.steps.saturating_sub(before),
+                0,
+                "expected 0 steps for Proj^{depth}(BVar(0)) under {switches:?}"
+            );
+            for (label, bad) in [
+                ("inner", wrong_inner),
+                ("name", wrong_name),
+                ("idx", wrong_idx),
+                ("short", local0),
+            ] {
+                assert!(
+                    expect_val_entry(&mut core, bad, wanted, &scope, FIT_SIZE).is_err(),
+                    "false match on {label} for Proj^{depth} under {switches:?}"
+                );
+            }
+        }
+        let mut core = make_core(&tables, &library, LIMITS, switches);
+        let scope = wrapped_scope(&mut core, prop_term, 2)?;
+        let big_val = core
+            .eval(big_term, &scope)
+            .map_err(|e| format!("big eval {switches:?}: {e:?}"))?;
+        let before = core.steps;
+        expect_val_entry(&mut core, big_val, big_term, &scope, FIT_SIZE)
+            .map_err(|e| format!("big expect {switches:?}: {e:?}"))?;
+        assert!(
+            core.steps > before,
+            "oversized inner Proj^9 should not bypass eval under {switches:?}"
         );
     }
     Ok(())

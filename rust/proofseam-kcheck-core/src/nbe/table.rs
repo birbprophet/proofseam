@@ -1433,6 +1433,18 @@ impl Memo {
     }
 
     #[must_use]
+    pub const fn byte_size(&self) -> usize {
+        self.slots
+            .capacity()
+            .saturating_mul(core::mem::size_of::<MemoSlot>())
+            .saturating_add(
+                self.high
+                    .capacity()
+                    .saturating_mul(core::mem::size_of::<u32>()),
+            )
+    }
+
+    #[must_use]
     #[inline]
     pub fn get(&self, key: u64) -> Option<u64> {
         if self.len == 0 {

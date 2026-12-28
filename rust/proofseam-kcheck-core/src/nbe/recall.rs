@@ -371,6 +371,13 @@ impl TinyTable {
         }
     }
 
+    const fn tables_size(&self) -> usize {
+        self.entries
+            .capacity()
+            .saturating_mul(size_of::<TinyEntry>())
+            .saturating_add(self.noted.capacity().saturating_mul(size_of::<u32>()))
+    }
+
     #[inline]
     fn find(&self, key: &Key) -> Found {
         if self.size == 0 {
@@ -545,6 +552,17 @@ impl<const N: usize> Table<N> {
         }
     }
 
+    const fn tables_size(&self) -> usize {
+        self.meta
+            .capacity()
+            .saturating_add(
+                self.entries
+                    .capacity()
+                    .saturating_mul(size_of::<Entry<N>>()),
+            )
+            .saturating_add(self.noted.capacity().saturating_mul(size_of::<u32>()))
+    }
+
     #[inline]
     fn find(&self, key: &Key) -> Found {
         if self.size == 0 {
@@ -710,6 +728,15 @@ impl SoftFar {
             kept: 0,
             tier,
         }
+    }
+
+    pub(super) const fn tables_size(&self) -> usize {
+        self.slots
+            .capacity()
+            .saturating_mul(size_of::<[u32; 4]>())
+            .saturating_add(self.words.capacity().saturating_mul(size_of::<u32>()))
+            .saturating_add(self.noted.capacity().saturating_mul(size_of::<u32>()))
+            .saturating_add(self.buf.capacity().saturating_mul(size_of::<u32>()))
     }
 
     #[inline]
@@ -1077,6 +1104,32 @@ impl Recall {
             cells: Memo::new(MOST, true),
             noted: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub const fn tables_size(&self) -> usize {
+        let tiny = self
+            .tiny
+            .tables_size()
+            .saturating_add(self.soft_tiny.tables_size());
+        let near = self
+            .near
+            .tables_size()
+            .saturating_add(self.soft_near.tables_size());
+        let wide = self
+            .wide
+            .tables_size()
+            .saturating_add(self.soft_wide.tables_size());
+        let far = self
+            .soft_far
+            .tables_size()
+            .saturating_add(self.soft_deep.tables_size())
+            .saturating_add(self.soft_chain.tables_size());
+        tiny.saturating_add(near)
+            .saturating_add(wide)
+            .saturating_add(far)
+            .saturating_add(self.cells.byte_size())
+            .saturating_add(self.noted.capacity().saturating_mul(size_of::<u64>()))
     }
 
     #[must_use]

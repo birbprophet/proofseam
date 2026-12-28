@@ -331,7 +331,7 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
             return Ok(());
         }
         return reconcile_val_entry(host, actual, expected);
-    } else if info.size() <= fit_size && fits_entry(host, wanted, scope, actual)? {
+    } else if fits_val_entry(host, wanted, scope, actual, fit_size)? {
         return Ok(());
     }
     let expected = host.tel_eval(wanted, scope)?;
@@ -372,7 +372,9 @@ fn expect_tel<'a, H: TelHost<'a>>(
         }
         return reconcile_val_entry(host, actual, expected);
     }
-    if param.has(TelParam::SMALL_FIT) && fits_entry(host, param.domain, scope, actual)? {
+    if param.has(TelParam::SMALL_FIT)
+        && fits_val_entry(host, param.domain, scope, actual, FIT_SIZE)?
+    {
         return Ok(());
     }
     let expected = host.tel_eval(param.domain, scope)?;
@@ -408,6 +410,56 @@ fn is_prefix_entry<'a, H: TelHost<'a>>(
     host.tel_walk(rest)?;
     let heap = host.tel_heap();
     Ok(heap.app_suffix_eq(actual, past, known))
+}
+
+fn fits_val_entry<'a, H: TelHost<'a>>(
+    host: &mut H,
+    wanted: TermId,
+    scope: &Scope,
+    actual: Val,
+    fit_size: u32,
+) -> Res<bool> {
+    let info = host.tel_heap().terms.get(wanted);
+    if info.size() <= fit_size {
+        return fits_entry(host, wanted, scope, actual);
+    }
+    if matches!(info.node, Node::Proj { .. }) {
+        return fits_proj_entry(host, wanted, scope, actual, fit_size);
+    }
+    Ok(false)
+}
+
+fn fits_proj_entry<'a, H: TelHost<'a>>(
+    host: &mut H,
+    mut term: TermId,
+    scope: &Scope,
+    mut actual: Val,
+    fit_size: u32,
+) -> Res<bool> {
+    loop {
+        let heap = host.tel_heap();
+        let (
+            Node::Proj { name, idx, value },
+            Cell::Proj {
+                name: other,
+                idx: at,
+                value: inner,
+            },
+        ) = (heap.terms.get(term).node, heap.cell(actual))
+        else {
+            break;
+        };
+        if name != other || idx != at {
+            return Ok(false);
+        }
+        term = value;
+        actual = inner;
+    }
+    let info = host.tel_heap().terms.get(term);
+    if matches!(info.node, Node::Proj { .. }) || info.size() > fit_size {
+        return Ok(false);
+    }
+    fits_entry(host, term, scope, actual)
 }
 
 fn fits_entry<'a, H: TelHost<'a>>(
@@ -913,7 +965,7 @@ impl TelCache {
             if dom_info.params() == 0 {
                 flags |= TelParam::ZERO_PARAMS;
             }
-        } else if dom_info.size() <= FIT_SIZE {
+        } else if dom_info.size() <= FIT_SIZE || matches!(dom_info.node, Node::Proj { .. }) {
             flags |= TelParam::SMALL_FIT;
         }
         if pi_info.closed() && pi_info.params() == 0 {

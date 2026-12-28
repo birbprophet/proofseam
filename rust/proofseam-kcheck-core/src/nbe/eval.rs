@@ -137,8 +137,13 @@ impl Core<'_> {
             return self.eval_app(f, x, scope);
         }
         hit(Event::EvalShared);
+        if !shared::fits_inline(self.heap.terms.get(term)) {
+            return shared::eval_far_app(self, term, f, x, scope);
+        }
         let mut key = Key::EMPTY;
-        self.heap.key(term, scope, &mut key)?;
+        if !self.heap.key_inline(term, scope, &mut key)? {
+            return self.eval_app(f, x, scope);
+        }
         let known = self.caches.recall.find(&key).value;
         if known != Val::NONE {
             hit(Event::EvalSharedHit);
@@ -173,7 +178,7 @@ impl Core<'_> {
         Val::NONE
     }
 
-    fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
+    pub(super) fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
         self.enter()?;
         let base = self.args.len();
         let result = (|| {

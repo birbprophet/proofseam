@@ -30,7 +30,7 @@ pub(super) fn eligible(core: &Core<'_>, term: TermId) -> bool {
 }
 
 #[inline]
-fn fits_inline(info: &Term) -> bool {
+pub(super) fn fits_inline(info: &Term) -> bool {
     !info.uses_far()
         && usize::try_from(info.mask.count_ones()).is_ok_and(|n| n <= WIDE.saturating_sub(2))
 }
@@ -521,6 +521,24 @@ fn finish_far(
         recall.evictions = recall.evictions.wrapping_add(1);
     }
     Ok(value)
+}
+
+pub(super) fn eval_far_app(
+    core: &mut Core<'_>,
+    term: TermId,
+    f: TermId,
+    x: TermId,
+    scope: &Scope,
+) -> Res<Val> {
+    let memo = match probe_far(core, term, scope)? {
+        Probe::Hit(value) => {
+            hit(Event::EvalSharedHit);
+            return Ok(value);
+        }
+        Probe::Miss(memo) => memo,
+    };
+    let result = core.eval_app(f, x, scope);
+    memo.finish(core, scope, result)
 }
 
 fn probe(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
