@@ -1,6 +1,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+pub(super) mod placed;
+
 use super::table::{Memo, Paged, Val, hash1, index, pair, split};
 use super::term::TermId;
 

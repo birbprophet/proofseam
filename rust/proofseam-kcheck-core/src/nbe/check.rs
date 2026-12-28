@@ -49,6 +49,18 @@ impl Core<'_> {
             _ => {}
         }
         let shared = self.heap.terms.shared(term, info);
+        let context = if shared {
+            self.heap.context(scope)
+        } else {
+            None
+        };
+        if let Some(near) = self.caches.placed(term, context, want) {
+            hit(Event::CheckKnown);
+            return Ok(Typed {
+                ty: near.ty,
+                value: near.value,
+            });
+        }
         let mut key = Key::EMPTY;
         if shared {
             self.heap.key(term, scope, &mut key)?;
@@ -65,12 +77,14 @@ impl Core<'_> {
                     value = res?;
                     self.caches.recall(&key, value, Val::NONE);
                 }
+                self.caches.place(term, context, value, ty);
                 return Ok(Typed { ty, value });
             }
         }
         let found = self.nested(|core, _| core.check_step(term, scope, want))?;
         if shared {
             self.caches.recall(&key, found.value, found.ty);
+            self.caches.place(term, context, found.value, found.ty);
         }
         if found.value != Val::NONE {
             self.caches.set(Side::Type, found.value, found.ty);

@@ -158,7 +158,11 @@ fn nested(seed: u64, depth: usize) -> Made<Script> {
     Script::parse(&text)
 }
 
-fn attempted(script: &Script, max_steps: u64, kept: Option<Kept>) -> Made<(u64, Verdict)> {
+fn attempted(
+    script: &Script,
+    max_steps: u64,
+    rule: Option<(Kept, bool)>,
+) -> Made<(u64, bool, Verdict)> {
     let limits = Limits {
         max_steps,
         ..LIMITS
@@ -171,33 +175,44 @@ fn attempted(script: &Script, max_steps: u64, kept: Option<Kept>) -> Made<(u64, 
     session.enlist(script).map_err(|err| format!("{err:?}"))?;
     let (checker, tables) = (&session.checker, &session.own.store);
     let mut worker = checker.worker(tables).map_err(|err| format!("{err:?}"))?;
-    let (steps, found) = if let Some(kept) = kept {
-        worker.attempt(kept)
+    let (steps, carried, found) = if let Some((kept, carry)) = rule {
+        worker.attempt(kept, carry)
     } else {
         let found = worker.verify(0..checker.len()).map(|_| ());
-        (0, found.map_err(|(_, err)| err))
+        (0, false, found.map_err(|(_, err)| err))
     };
-    Ok((steps, Verdict::from(&found)))
+    Ok((steps, carried, Verdict::from(&found)))
 }
 
 #[test]
-fn replay_accepts_at_the_lower_cliff_of_both_rules() -> Made<()> {
-    let (mut saved, mut raised) = (0_usize, 0_usize);
+fn replay_accepts_at_the_lowest_cliff_of_every_rule() -> Made<()> {
+    let (mut saved, mut raised, mut spared, mut cost) = (0_usize, 0_usize, 0_usize, 0_usize);
     for seed in 1_800..2_300 {
         let script = folded(&nested(seed, 4)?)?;
-        let [latest, every] = [Kept::Latest, Kept::Every]
-            .map(|kept| attempted(&script, LIMITS.max_steps, Some(kept)));
-        let ((latest, first), (every, second)) = (latest?, every?);
-        assert_eq!([first, second], [Verdict::Accept; 2], "seed {seed}");
-        let least = latest.min(every);
-        let (_, found) = attempted(&script, least, None)?;
+        let [latest, every, carried] = [
+            (Kept::Latest, false),
+            (Kept::Every, false),
+            (Kept::Every, true),
+        ]
+        .map(|rule| attempted(&script, LIMITS.max_steps, Some(rule)));
+        let ((latest, _, first), (every, plain, second), (carried, used, third)) =
+            (latest?, every?, carried?);
+        assert_eq!([first, second, third], [Verdict::Accept; 3], "seed {seed}");
+        assert!(!plain && (used || carried == every), "seed {seed}");
+        let least = latest.min(every).min(carried);
+        let (_, _, found) = attempted(&script, least, None)?;
         assert_eq!(found, Verdict::Accept, "seed {seed}");
-        let (_, short) = attempted(&script, least.saturating_sub(1), None)?;
+        let (_, _, short) = attempted(&script, least.saturating_sub(1), None)?;
         assert_eq!(short, Verdict::Limit, "seed {seed}");
         saved = saved.saturating_add(usize::from(every < latest));
         raised = raised.saturating_add(usize::from(every > latest));
+        spared = spared.saturating_add(usize::from(carried < every));
+        cost = cost.saturating_add(usize::from(carried > every));
     }
-    assert!(saved > 100 && raised > 0, "{saved} {raised}");
+    assert!(
+        saved > 100 && raised > 0 && spared > 100 && cost > 0,
+        "{saved} {raised} {spared} {cost}"
+    );
     Ok(())
 }
 

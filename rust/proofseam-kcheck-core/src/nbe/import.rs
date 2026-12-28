@@ -159,10 +159,16 @@ impl Worker<'_> {
     }
 
     #[cfg(test)]
-    pub(super) fn attempt(&mut self, kept: Kept) -> (u64, Result<(), KernelError>) {
+    pub(super) fn attempt(
+        &mut self,
+        kept: Kept,
+        carry: bool,
+    ) -> (u64, bool, Result<(), KernelError>) {
         let batch = 0..self.inspector.items.len();
-        let found = self.inspector.attempt(batch, kept);
-        (self.inspector.core.steps, found.map_err(|(_, err)| err))
+        let found = self.inspector.attempt(batch, kept, carry);
+        let core = &self.inspector.core;
+        let carried = core.caches.placed.carried();
+        (core.steps, carried, found.map_err(|(_, err)| err))
     }
 
     #[cfg(test)]
@@ -182,34 +188,46 @@ impl Worker<'_> {
 impl Inspector<'_> {
     pub fn inspect(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
         if !self.core.caches.enabled(10) {
-            return self.attempt(batch, Kept::Latest);
+            return self.attempt(batch, Kept::Latest, false);
         }
-        match self.attempt(batch.clone(), Kept::Every) {
-            Ok(()) => Ok(()),
-            Err((
-                _,
-                KernelError::StepLimitExceeded
-                | KernelError::DepthLimitExceeded
-                | KernelError::ArenaExhausted,
-            )) => {
-                #[cfg(test)]
-                {
-                    self.replays = self.replays.saturating_add(1);
-                }
-                self.core = self.core.afresh();
-                self.attempt(batch, Kept::Latest)
+        for carry in [true, false] {
+            let found = self.attempt(batch.clone(), Kept::Every, carry);
+            if !matches!(
+                found,
+                Err((
+                    _,
+                    KernelError::StepLimitExceeded
+                        | KernelError::DepthLimitExceeded
+                        | KernelError::ArenaExhausted,
+                ))
+            ) {
+                return found;
             }
-            Err(err) => Err(err),
+            #[cfg(test)]
+            {
+                self.replays = self.replays.saturating_add(1);
+            }
+            let carried = self.core.caches.placed.carried();
+            self.core = self.core.afresh();
+            if !carried {
+                break;
+            }
         }
+        self.attempt(batch, Kept::Latest, false)
     }
 
-    fn attempt(&mut self, mut batch: Range<usize>, kept: Kept) -> Result<(), (usize, KernelError)> {
+    fn attempt(
+        &mut self,
+        mut batch: Range<usize>,
+        kept: Kept,
+        carry: bool,
+    ) -> Result<(), (usize, KernelError)> {
         let before = |at: usize| {
             let item = at.checked_sub(1).and_then(|at| self.items.get(at));
             item.map_or(0, |item| index(item.terms))
         };
         self.core
-            .renew(before(batch.start)..before(batch.end), kept);
+            .renew(before(batch.start)..before(batch.end), kept, carry);
         batch.try_for_each(|at| self.check(at).map_err(|err| (at, err)))
     }
 
@@ -611,7 +629,7 @@ impl Checker {
     ) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
             let core = &mut own.inspector(tables)?.core;
-            core.renew(0..tables.terms.base_len(), Kept::Every);
+            core.renew(0..tables.terms.base_len(), Kept::Every, true);
             core.look_back(own.library.constants.len());
             work(core);
             Ok(())

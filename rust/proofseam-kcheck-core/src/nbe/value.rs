@@ -235,11 +235,11 @@ pub struct Heap<'a> {
 #[cfg(all(not(test), target_pointer_width = "64"))]
 const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1448);
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5552);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5624);
 #[cfg(all(not(test), target_pointer_width = "32"))]
 const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 760);
 #[cfg(all(not(test), target_pointer_width = "32"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2952);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 3000);
 
 #[inline]
 const fn is_deep(range: u32) -> bool {
@@ -1099,6 +1099,12 @@ impl<'a> Heap<'a> {
     #[inline]
     pub(super) const fn current(&self, scope: &Scope) -> bool {
         scope.epoch == self.epoch || scope.epoch == UNOPENED && scope.root == 0 && scope.count == 0
+    }
+
+    #[inline]
+    pub(super) fn context(&self, scope: &Scope) -> Option<u32> {
+        (scope.context != UNKNOWN && scope.env == 0 && scope.root == 0 && self.current(scope))
+            .then_some(scope.context)
     }
 
     #[inline]

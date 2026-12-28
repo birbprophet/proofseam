@@ -4,7 +4,7 @@ mod shared;
 use super::fail::{Fail, Res};
 use super::recall::{Found, Key};
 use super::state::{Core, Side};
-use super::table::{index, pair, split};
+use super::table::{hash_pair, index, pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
 use super::value::{Cell, Scope, Shape, Val};
@@ -352,7 +352,21 @@ impl Core<'_> {
         Ok(value)
     }
 
+    #[inline]
     pub(super) fn const_root(&mut self, name: NameId, list: u32) -> Res<u32> {
+        let hash = hash_pair(name.0, list);
+        if let Some(root) = self.caches.rooting.get(hash, name.0, list) {
+            return Ok(root);
+        }
+        let root = self.find_root(name, list)?;
+        if self.caches.enabled(5) && self.library.place(name).is_some_and(|at| at < self.visible) {
+            self.caches.rooting.set(hash, name.0, list, root);
+        }
+        Ok(root)
+    }
+
+    #[inline(never)]
+    fn find_root(&mut self, name: NameId, list: u32) -> Res<u32> {
         let constant = *self.constant(name).ok_or(Fail::Unknown(name))?;
         let levels = self.heap.terms.levels(list);
         if levels.len() != constant.arity {

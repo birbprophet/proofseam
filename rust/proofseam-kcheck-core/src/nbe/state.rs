@@ -12,8 +12,9 @@ use super::constant::{Constant, Inductive, Kind, ProjCache, Recursor, TelCache};
 use super::fail::{Code, Fail, Res};
 use super::infer::infer_pi_memo::InferPiCache;
 use super::library::{Certified, Draft, Library, Meter, Own};
+use super::recall::placed::Placed;
 use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
-use super::table::{Kept, Memo, Paged, index, stacked};
+use super::table::{Kept, Memo, Paged, PairL1, index, stacked};
 use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{self, Cell, EPOCH, Heap, Val};
@@ -22,6 +23,7 @@ use super::words::Word;
 const MEMO_LIMIT: usize = 1 << 17;
 const QUOTE_MAP_LIMIT: usize = 1 << 22;
 const RECENT: usize = 16;
+const ROOTINGS: usize = 1 << 8;
 pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 22;
 
@@ -98,6 +100,8 @@ pub(super) struct Caches {
     pub(super) lists: Memo,
     pub(super) rooted: Memo,
     pub(super) recall: Recall,
+    pub(super) placed: Placed,
+    pub(super) rooting: PairL1<ROOTINGS>,
     pub(super) infer_pi: InferPiCache,
     spare: (Memo, Memo, Memo),
     pub(super) stuck: Memo,
@@ -121,6 +125,8 @@ impl Caches {
             lists: on.memo(5),
             rooted: on.memo(7),
             recall: Recall::new(),
+            placed: Placed::new(),
+            rooting: PairL1::new(),
             infer_pi: InferPiCache::new(),
             spare: (on.memo(4), on.memo(0), on.memo(0)),
             stuck: on.memo(2),
@@ -194,6 +200,8 @@ impl Caches {
         [a, b, c].into_iter().for_each(Memo::clear);
         self.far.iter_mut().flatten().for_each(Far::clear);
         self.recall.clear();
+        self.placed.forget(self.recall.evictions);
+        self.rooting.clear();
         self.infer_pi.clear();
         self.reset_ephemeral();
         if let Some(pending) = &mut self.pending {
@@ -233,6 +241,29 @@ impl Caches {
         };
         if (found.value, found.ty) != (Val::NONE, Val::NONE) {
             self.recall.store(key, found, self.pending.is_some());
+        }
+    }
+
+    #[inline]
+    pub(super) fn placed(
+        &mut self,
+        term: TermId,
+        context: Option<u32>,
+        want: bool,
+    ) -> Option<Found> {
+        self.placed
+            .find(term, context?, self.recall.evictions, want)
+    }
+
+    #[inline]
+    pub(super) fn place(&mut self, term: TermId, context: Option<u32>, value: Val, ty: Val) {
+        if let Some(context) = context
+            && self.enabled(0)
+            && self.enabled(7)
+        {
+            let found = Found { value, ty };
+            self.placed
+                .note(term, context, self.recall.evictions, found);
         }
     }
 
@@ -283,6 +314,7 @@ impl Caches {
         }
         self.far[0].iter_mut().for_each(Far::clear);
         self.recall.forget_noted();
+        self.placed.forget(self.recall.evictions);
         self.infer_pi.forget_noted();
         [&mut self.conv, &mut self.fits, &mut self.bodies]
             .into_iter()
@@ -451,7 +483,8 @@ impl<'a> Core<'a> {
         }))
     }
 
-    pub(super) fn renew(&mut self, terms: Range<usize>, kept: Kept) {
+    pub(super) fn renew(&mut self, terms: Range<usize>, kept: Kept, carry: bool) {
+        self.caches.placed.begin(carry);
         if self.wear != Wear::Fresh {
             self.reset();
             self.visible = 0;
@@ -820,5 +853,7 @@ impl<'a> Core<'a> {
     }
 }
 
+#[cfg(test)]
+mod placed_window_test;
 #[cfg(test)]
 mod retire_test;
