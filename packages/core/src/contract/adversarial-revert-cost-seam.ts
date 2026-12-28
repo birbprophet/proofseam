@@ -100,12 +100,15 @@ const RevertCostSymbol = NB.check(
 );
 
 export const RevertCostRepoPath = NB.check(
-  S.makeFilter(
-    (p: string) =>
+  S.makeFilter((p: string) => {
+    if (p.length > MAX_REVERT_COST_SOURCE_PATH_LENGTH)
+      return `path length must not exceed ${String(MAX_REVERT_COST_SOURCE_PATH_LENGTH)} characters`;
+    return (
       (isConfinedPath(p) &&
         Arr.every(Str.split("/")(p), (part) => PATH_PART.test(part))) ||
       "path must be a normalized repo-relative file"
-  )
+    );
+  })
 );
 export type RevertCostRepoPath = typeof RevertCostRepoPath.Type;
 
@@ -871,6 +874,35 @@ const rustRawStringPrefixOffset = (
   return -1;
 };
 
+const hasSameLineRegexClose = (content: string, start: number): boolean => {
+  const n = content.length;
+  let j = start;
+  let inCharClass = false;
+  while (j < n) {
+    const c = content[j];
+    if (c === "\\" && j + 1 < n) {
+      const esc = content[j + 1];
+      if (isTsLineTerminator(esc)) return false;
+      j += 2;
+      continue;
+    }
+    if (isTsLineTerminator(c)) return false;
+    if (inCharClass) {
+      if (c === "]") inCharClass = false;
+      j += 1;
+      continue;
+    }
+    if (c === "[") {
+      inCharClass = true;
+      j += 1;
+      continue;
+    }
+    if (c === "/") return true;
+    j += 1;
+  }
+  return false;
+};
+
 const stripCommentsAndStrings = (
   content: string,
   target: AdversarialRevertCostTargetKind
@@ -887,8 +919,7 @@ const stripCommentsAndStrings = (
   let regexAllowed = true;
   let prevWasDot = false;
   let lastKeyword = "";
-  let pendingLabelStmt = false;
-  let asiAfterLabel = false;
+  let sawLineTerminator = false;
   let i = 0;
 
   const pushBlank = (ch: string | undefined): void => {
@@ -917,8 +948,7 @@ const stripCommentsAndStrings = (
         regexAllowed = false;
         prevWasDot = false;
         lastKeyword = "";
-        pendingLabelStmt = false;
-        asiAfterLabel = false;
+        sawLineTerminator = false;
         continue;
       }
       if (ch === "$" && content[i + 1] === "{") {
@@ -930,8 +960,7 @@ const stripCommentsAndStrings = (
         regexAllowed = true;
         prevWasDot = false;
         lastKeyword = "";
-        pendingLabelStmt = false;
-        asiAfterLabel = false;
+        sawLineTerminator = false;
         continue;
       }
       pushBlank(ch);
@@ -952,8 +981,7 @@ const stripCommentsAndStrings = (
         regexAllowed = true;
         prevWasDot = false;
         lastKeyword = "";
-        pendingLabelStmt = false;
-        asiAfterLabel = false;
+        sawLineTerminator = false;
         continue;
       }
       if (ch === "}") {
@@ -966,8 +994,7 @@ const stripCommentsAndStrings = (
           regexAllowed = true;
           prevWasDot = false;
           lastKeyword = "";
-          pendingLabelStmt = false;
-          asiAfterLabel = false;
+          sawLineTerminator = false;
           continue;
         }
         templateBraceDepths.pop();
@@ -1033,11 +1060,7 @@ const stripCommentsAndStrings = (
           i += 2;
         } else {
           if (isTs && isTsLineTerminator(content[i])) {
-            pendingLabelStmt = false;
-            if (asiAfterLabel) {
-              regexAllowed = true;
-              asiAfterLabel = false;
-            }
+            sawLineTerminator = true;
           }
           pushBlank(content[i]);
           i += 1;
@@ -1046,7 +1069,12 @@ const stripCommentsAndStrings = (
       continue;
     }
 
-    if (isTs && ch === "/" && regexAllowed) {
+    if (
+      isTs &&
+      ch === "/" &&
+      (regexAllowed ||
+        (sawLineTerminator && hasSameLineRegexClose(content, i + 1)))
+    ) {
       pushBlank(ch);
       i += 1;
       let inCharClass = false;
@@ -1101,8 +1129,7 @@ const stripCommentsAndStrings = (
       regexAllowed = false;
       prevWasDot = false;
       lastKeyword = "";
-      pendingLabelStmt = false;
-      asiAfterLabel = false;
+      sawLineTerminator = false;
       continue;
     }
 
@@ -1197,8 +1224,7 @@ const stripCommentsAndStrings = (
       regexAllowed = false;
       prevWasDot = false;
       lastKeyword = "";
-      pendingLabelStmt = false;
-      asiAfterLabel = false;
+      sawLineTerminator = false;
       continue;
     }
 
@@ -1272,8 +1298,7 @@ const stripCommentsAndStrings = (
         regexAllowed = false;
         prevWasDot = false;
         lastKeyword = "";
-        pendingLabelStmt = false;
-        asiAfterLabel = false;
+        sawLineTerminator = false;
         continue;
       }
     }
@@ -1281,11 +1306,7 @@ const stripCommentsAndStrings = (
     if (isTs) {
       if (isLexWhitespace(ch)) {
         if (isTsLineTerminator(ch)) {
-          pendingLabelStmt = false;
-          if (asiAfterLabel) {
-            regexAllowed = true;
-            asiAfterLabel = false;
-          }
+          sawLineTerminator = true;
         }
         if (ch !== undefined) out.push(ch);
         i += 1;
@@ -1303,26 +1324,15 @@ const stripCommentsAndStrings = (
           i += cpLen;
         }
         const word = Str.slice(start, i)(content);
-        if (!prevWasDot && pendingLabelStmt) {
-          pendingLabelStmt = false;
-          asiAfterLabel = true;
-          regexAllowed = false;
-          lastKeyword = "";
-        } else {
-          pendingLabelStmt =
-            !prevWasDot && (word === "break" || word === "continue");
-          asiAfterLabel = false;
-          regexAllowed = !prevWasDot && TS_REGEX_PRECEDING_KEYWORDS.has(word);
-          if (prevWasDot) lastKeyword = "";
-          else if (lastKeyword === "for" && word === "await")
-            lastKeyword = "for";
-          else lastKeyword = word;
-        }
+        regexAllowed = !prevWasDot && TS_REGEX_PRECEDING_KEYWORDS.has(word);
+        if (prevWasDot) lastKeyword = "";
+        else if (lastKeyword === "for" && word === "await") lastKeyword = "for";
+        else lastKeyword = word;
         prevWasDot = false;
+        sawLineTerminator = false;
         continue;
       }
-      pendingLabelStmt = false;
-      asiAfterLabel = false;
+      sawLineTerminator = false;
       if (ch === "(") {
         parenStack.push(TS_CONTROL_HEADER_KEYWORDS.has(lastKeyword));
         regexAllowed = true;

@@ -57,9 +57,12 @@ export const readUnlinkedFile = (
     : R.fail(`Parent is missing or not a real directory: ${filePath}`);
 };
 
+const SOURCE_FILE_SIZE_EXCEEDS_CAP_PREFIX = "Source file size exceeds cap:";
+
 const readConfinedBuffer = (
   cwd: string,
-  relPath: string
+  relPath: string,
+  maxBytes?: number
 ): R.Result<Buffer, string> => {
   const verifiedCwd = Sh.verifyUnlinkedPath({
     targetPath: cwd,
@@ -88,11 +91,79 @@ const readConfinedBuffer = (
       return R.fail(`Workflow path is not a regular file: ${relPath}`);
     if (i < parts.length - 1 && !st.isDirectory())
       return R.fail(`Workflow parent is not a directory: ${relPath}`);
+    if (i === parts.length - 1 && maxBytes !== undefined && st.size > maxBytes)
+      return R.fail(
+        `${SOURCE_FILE_SIZE_EXCEEDS_CAP_PREFIX} ${relPath} (${String(st.size)} bytes > ${String(maxBytes)})`
+      );
+  }
+  if (maxBytes !== undefined) {
+    const fdRes = R.try({
+      try: () => fs.openSync(abs, "r"),
+      catch: () => `Unable to read workflow file: ${relPath}`,
+    });
+    if (R.isFailure(fdRes)) return R.fail(fdRes.failure);
+    const fd = fdRes.success;
+    const readRes = R.try({
+      try: (): R.Result<Buffer, string> => {
+        const fst = fs.fstatSync(fd);
+        if (!fst.isFile())
+          return R.fail(`Workflow path is not a regular file: ${relPath}`);
+        if (fst.size > maxBytes)
+          return R.fail(
+            `${SOURCE_FILE_SIZE_EXCEEDS_CAP_PREFIX} ${relPath} (${String(fst.size)} bytes > ${String(maxBytes)})`
+          );
+        const chunks: Array<Buffer> = [];
+        let total = 0;
+        const chunkSize = 65_536;
+        while (total <= maxBytes) {
+          const toRead = Math.min(chunkSize, maxBytes + 1 - total);
+          const buf = Buffer.allocUnsafe(toRead);
+          const n = fs.readSync(fd, buf, 0, toRead, null);
+          if (n === 0) break;
+          chunks.push(buf.subarray(0, n));
+          total += n;
+        }
+        if (total > maxBytes)
+          return R.fail(
+            `${SOURCE_FILE_SIZE_EXCEEDS_CAP_PREFIX} ${relPath} (>${String(maxBytes)} bytes)`
+          );
+        return R.succeed(Buffer.concat(chunks, total));
+      },
+      catch: () => `Unable to read workflow file: ${relPath}`,
+    });
+    R.try(() => fs.closeSync(fd));
+    return R.isFailure(readRes) ? R.fail(readRes.failure) : readRes.success;
   }
   return R.try({
     try: () => fs.readFileSync(abs),
     catch: () => `Unable to read workflow file: ${relPath}`,
   });
+};
+
+type BoundedConfinedRead =
+  | { readonly _tag: "ok"; readonly content: string }
+  | { readonly _tag: "oversized"; readonly message: string }
+  | { readonly _tag: "unreadable" };
+
+const readBoundedConfinedFile = ({
+  cwd,
+  file,
+  maxBytes,
+}: {
+  readonly cwd: string;
+  readonly file: string;
+  readonly maxBytes: number;
+}): BoundedConfinedRead => {
+  const buf = readConfinedBuffer(cwd, file, maxBytes);
+  if (R.isFailure(buf)) {
+    return Str.startsWith(SOURCE_FILE_SIZE_EXCEEDS_CAP_PREFIX)(buf.failure)
+      ? { _tag: "oversized", message: buf.failure }
+      : { _tag: "unreadable" };
+  }
+  const text = Sh.decodeStrictUtf8({ bytes: buf.success, label: file });
+  return R.isSuccess(text)
+    ? { _tag: "ok", content: text.success }
+    : { _tag: "unreadable" };
 };
 
 const readConfinedBytes = (cwd: string, file: string) =>
@@ -799,6 +870,8 @@ export const evaluateRefinementPreconditionOnDisk = ({
   });
 };
 
+const MAX_REVERT_COST_SOURCE_BYTES = C.MAX_REVERT_COST_SOURCE_CHARS * 4;
+
 export const evaluateAdversarialRevertCostOnDisk = ({
   cwd,
   raw,
@@ -817,17 +890,22 @@ export const evaluateAdversarialRevertCostOnDisk = ({
   const decoded = C.decodeAdversarialRevertCostInputJson(raw);
   if (R.isFailure(decoded))
     return C.refuseAdversarialRevertCost(decoded.failure);
+  const sources: Array<C.AdversarialRevertCostSource> = [];
+  for (const file of C.adversarialRevertCostSourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_REVERT_COST_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseAdversarialRevertCost(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
   return C.evaluateAdversarialRevertCostSeamWithSources({
     input: decoded.success,
-    sources: Arr.map(
-      C.adversarialRevertCostSourcePaths(decoded.success),
-      (file): C.AdversarialRevertCostSource => ({
-        path: file,
-        content: R.getOrElse(
-          readConfinedFile({ cwd: rootCwd, file }),
-          () => null
-        ),
-      })
-    ),
+    sources,
   });
 };

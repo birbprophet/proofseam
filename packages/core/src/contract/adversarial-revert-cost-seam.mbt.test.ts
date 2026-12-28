@@ -1462,6 +1462,17 @@ it.effect(
         }),
         JSON.stringify({
           ...SOUND_INPUT,
+          sources: [
+            {
+              path: `src/${Str.repeat(C.MAX_REVERT_COST_SOURCE_PATH_LENGTH - 6)("p")}.rs`,
+              target: "rust",
+              symbol: "guard",
+              role: "settle-revert",
+            },
+          ],
+        }),
+        JSON.stringify({
+          ...SOUND_INPUT,
           limits: { maxStates: C.MAX_REVERT_COST_STATES + 1 },
         }),
       ];
@@ -1471,6 +1482,61 @@ it.effect(
         assert.isFalse(res.accepted);
         assert.include(codesOf(res), "invalid-input");
       }
+
+      const maxPathExact = `src/${Str.repeat(C.MAX_REVERT_COST_SOURCE_PATH_LENGTH - 7)("p")}.rs`;
+      assert.strictEqual(
+        maxPathExact.length,
+        C.MAX_REVERT_COST_SOURCE_PATH_LENGTH
+      );
+      const maxPathOver = `src/${Str.repeat(C.MAX_REVERT_COST_SOURCE_PATH_LENGTH - 6)("p")}.rs`;
+      assert.strictEqual(
+        maxPathOver.length,
+        C.MAX_REVERT_COST_SOURCE_PATH_LENGTH + 1
+      );
+      const exactPathRes = C.evaluateAdversarialRevertCostSeam({
+        ...SOUND_INPUT,
+        sources: [
+          {
+            path: maxPathExact,
+            target: "rust",
+            symbol: "guard",
+            role: "settle-revert",
+          },
+        ],
+      });
+      assertValidVerdict(exactPathRes);
+      assert.isTrue(exactPathRes.accepted);
+
+      const overPathInput = {
+        ...SOUND_INPUT,
+        sources: [
+          {
+            path: maxPathOver,
+            target: "rust" as const,
+            symbol: "guard",
+            role: "settle-revert" as const,
+          },
+        ],
+      };
+      const overPathOrdinary =
+        C.evaluateAdversarialRevertCostSeam(overPathInput);
+      const overPathWithSources =
+        C.evaluateAdversarialRevertCostSeamWithSources({
+          input: overPathInput,
+          sources: [],
+        });
+      assertValidVerdict(overPathOrdinary);
+      assertValidVerdict(overPathWithSources);
+      assert.isFalse(overPathOrdinary.accepted);
+      assert.isFalse(overPathWithSources.accepted);
+      assert.include(codesOf(overPathOrdinary), "invalid-input");
+      assert.strictEqual(
+        overPathOrdinary.verdictDigest,
+        overPathWithSources.verdictDigest
+      );
+      assert.isTrue(
+        Result.isFailure(C.decodeAdversarialRevertCostInput(overPathInput))
+      );
 
       const rawSourceBoundCases = {
         tooManySources: Arr.makeBy(C.MAX_REVERT_COST_SOURCES + 1, (i) => ({
@@ -1820,9 +1886,52 @@ it.effect(
             'outer: while (true) {\n  continue outer /*\n*/ /debit_revert/.test("x")\n}',
           expected: false,
         },
+        tsAsiLetRegex: {
+          target: "ts" as const,
+          content: 'function f() {\n  let x\n  /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiVarRegex: {
+          target: "ts" as const,
+          content: 'function f() {\n  var x\n  /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiConstRegex: {
+          target: "ts" as const,
+          content:
+            'function f() {\n  const a = 1\n  /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiLetBlockCommentNewlineRegex: {
+          target: "ts" as const,
+          content: 'function f() {\n  let x /*\n*/ /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiLetLineCommentRegex: {
+          target: "ts" as const,
+          content:
+            'function f() {\n  let x // note\n  /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiLetRegexEscapeAndCharClass: {
+          target: "ts" as const,
+          content:
+            'function f() {\n  let x\n  /a\\/b[c/d]debit_revert/.test("x")\n}',
+          expected: false,
+        },
         tsDivisionAcrossNewline: {
           target: "ts" as const,
-          content: "const x = a\n/ b + debit_revert() / c;",
+          content: "const x = a\n/ b;\ndebit_revert();",
+          expected: true,
+        },
+        tsDivisionAcrossNewlineSameLine: {
+          target: "ts" as const,
+          content: "const x = a\n/ b + debit_revert();",
+          expected: true,
+        },
+        tsDivisionAcrossNewlineCharClass: {
+          target: "ts" as const,
+          content: "const x = a\n/ arr[a / b] + debit_revert();",
           expected: true,
         },
         tsPropertyDebuggerDivision: {

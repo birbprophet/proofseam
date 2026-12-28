@@ -133,6 +133,18 @@ const OVERSIZED_SYMBOL_INPUT = {
   ],
 };
 
+const OVERSIZED_PATH_INPUT = {
+  ...VALID_INPUT,
+  sources: [
+    {
+      path: `src/${Str.repeat(C.MAX_REVERT_COST_SOURCE_PATH_LENGTH - 6)("p")}.rs`,
+      target: "rust",
+      symbol: "debit_revert_budget",
+      role: "settle-revert",
+    },
+  ],
+};
+
 type InputFixture =
   | { readonly _tag: "text"; readonly raw: string }
   | { readonly _tag: "bytes"; readonly raw: Buffer }
@@ -170,6 +182,11 @@ const JSON_CASES = {
   ],
   oversizedGuardSymbol: [
     { _tag: "text", raw: JSON.stringify(OVERSIZED_SYMBOL_INPUT) },
+    2,
+    ["invalid-input"],
+  ],
+  oversizedSourcePath: [
+    { _tag: "text", raw: JSON.stringify(OVERSIZED_PATH_INPUT) },
     2,
     ["invalid-input"],
   ],
@@ -215,6 +232,7 @@ const JSON_CASE_NAMES = [
   "unchargedRevert",
   "unboundedConcurrent",
   "oversizedGuardSymbol",
+  "oversizedSourcePath",
   "negativeAmount",
   "duplicateKey",
   "unknownKey",
@@ -364,6 +382,8 @@ const DISK_FAULTS = [
   "symlinkSource",
   "symlinkSourceAncestor",
   "invalidUtf8Source",
+  "oversizedSource",
+  "oversizedInvalidUtf8Source",
   "symlinkCwd",
   "symlinkCwdAncestor",
   "malformedJson",
@@ -383,6 +403,8 @@ const DISK_EXPECTED: Readonly<
   symlinkSource: [2, ["unresolved-source"]],
   symlinkSourceAncestor: [2, ["unresolved-source"]],
   invalidUtf8Source: [2, ["unresolved-source"]],
+  oversizedSource: [2, ["invalid-input"]],
+  oversizedInvalidUtf8Source: [2, ["invalid-input"]],
   symlinkCwd: [2, ["invalid-input"]],
   symlinkCwdAncestor: [2, ["invalid-input"]],
   malformedJson: [2, ["invalid-input"]],
@@ -436,6 +458,13 @@ it.effect(
                     Buffer.from([0xff]),
                   ])
                 );
+              } else if (fault === "oversizedSource") {
+                const target = path.join(repo, "src/worker.rs");
+                fs.truncateSync(target, C.MAX_REVERT_COST_SOURCE_CHARS * 4 + 1);
+              } else if (fault === "oversizedInvalidUtf8Source") {
+                const target = path.join(repo, "src/worker.rs");
+                fs.writeFileSync(target, Buffer.from([0xff]));
+                fs.truncateSync(target, C.MAX_REVERT_COST_SOURCE_CHARS * 4 + 1);
               } else if (fault === "symlinkCwd") {
                 cwd = path.join(caseDir, "repo-link");
                 fs.symlinkSync(repo, cwd);

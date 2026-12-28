@@ -23868,6 +23868,12 @@
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (p.length > MAX_REVERT_COST_SOURCE_PATH_LENGTH)\n      return `path length must not exceed ${String(MAX_REVERT_COST_SOURCE_PATH_LENGTH)} characters`;",
+          "replace": "    if (false)\n      return `path length must not exceed ${String(MAX_REVERT_COST_SOURCE_PATH_LENGTH)} characters`;",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
           "find": "    if (s[\"path\"].length > MAX_REVERT_COST_SOURCE_PATH_LENGTH) {",
           "replace": "    if (false) {",
           "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
@@ -23886,20 +23892,32 @@
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "    if (isTs && ch === \"/\" && regexAllowed) {",
+          "find": "    if (\n      isTs &&\n      ch === \"/\" &&\n      (regexAllowed ||\n        (sawLineTerminator && hasSameLineRegexClose(content, i + 1)))\n    ) {",
           "replace": "    if (false) {",
           "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "  \"debugger\",\n  \"break\",\n  \"continue\",",
-          "replace": "",
+          "find": "(sawLineTerminator && hasSameLineRegexClose(content, i + 1))",
+          "replace": "false",
           "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "        if (!prevWasDot && pendingLabelStmt) {",
-          "replace": "        if (false) {",
+          "find": "(sawLineTerminator && hasSameLineRegexClose(content, i + 1))",
+          "replace": "sawLineTerminator",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (inCharClass) {\n      if (c === \"]\") inCharClass = false;\n      j += 1;\n      continue;\n    }",
+          "replace": "    if (false && inCharClass) {\n      if (c === \"]\") inCharClass = false;\n      j += 1;\n      continue;\n    }",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "          if (isTs && isTsLineTerminator(content[i])) {\n            sawLineTerminator = true;\n          }",
+          "replace": "          if (false) {\n            sawLineTerminator = true;\n          }",
           "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
         },
         {
@@ -24060,8 +24078,20 @@
         },
         {
           "file": "packages/cli/src/contract-gates.ts",
-          "find": "      C.adversarialRevertCostSourcePaths(decoded.success),\n      (file): C.AdversarialRevertCostSource => ({\n        path: file,\n        content: R.getOrElse(\n          readConfinedFile({ cwd: rootCwd, file }),",
-          "replace": "      C.adversarialRevertCostSourcePaths(decoded.success),\n      (file): C.AdversarialRevertCostSource => ({\n        path: file,\n        content: R.getOrElse(\n          R.try(() => fs.readFileSync(path.resolve(rootCwd, file), \"utf8\")),",
+          "find": "    const outcome = readBoundedConfinedFile({\n      cwd: rootCwd,\n      file,\n      maxBytes: MAX_REVERT_COST_SOURCE_BYTES,\n    });",
+          "replace": "    const rawText = R.try(() => fs.readFileSync(path.resolve(rootCwd, file), \"utf8\"));\n    const outcome: BoundedConfinedRead = R.isSuccess(rawText) ? { _tag: \"ok\", content: rawText.success } : { _tag: \"unreadable\" };",
+          "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "  const buf = readConfinedBuffer(cwd, file, maxBytes);",
+          "replace": "  const buf = readConfinedBuffer(cwd, file);",
+          "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseAdversarialRevertCost(outcome.message);",
+          "replace": "    if (false)\n      return C.refuseAdversarialRevertCost(\"\");",
           "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
         }
       ]
