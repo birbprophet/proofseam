@@ -108,7 +108,7 @@ pub(super) fn store_far(
 
 fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: Op) -> Res<Val> {
     hit(Event::EvalShared);
-    let (deep, base, end, hash) = {
+    let (deep, base, first, info, range) = {
         let (heap, recall, _, _) = host.parts();
         let info = *heap.terms.get(term);
         let range = heap.terms.range(term, &info);
@@ -132,35 +132,34 @@ fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: O
         let base = sf.buf.len();
         sf.buf.reserve(needed);
         let hash = fill_far_key(heap, first, &info, range, scope, &mut sf.buf);
-        let end = sf.buf.len();
         let known = sf
             .buf
-            .get(base..end)
+            .get(base..)
             .map_or(Val::NONE, |key| sf.find(key, hash));
+        sf.buf.truncate(base);
         if known != Val::NONE {
-            sf.buf.truncate(base);
             hit(Event::EvalSharedHit);
             return Ok(known);
         }
-        (deep, base, end, hash)
+        (deep, base, first, info, range)
     };
-    let result = run(host, scope, op);
-    let (_, recall, on, pending) = host.parts();
+    let value = run(host, scope, op)?;
+    let (heap, recall, on, pending) = host.parts();
+    if !on {
+        return Ok(value);
+    }
     let sf = if deep {
         &mut recall.soft_deep
     } else {
         &mut recall.soft_far
     };
-    let evicted = if on && let Ok(value) = result {
-        store_far(sf, (base, end), hash, value, pending)
-    } else {
-        false
-    };
+    let hash = fill_far_key(heap, first, &info, range, scope, &mut sf.buf);
+    let evicted = store_far(sf, (base, sf.buf.len()), hash, value, pending);
     sf.buf.truncate(base);
     if evicted && !deep {
         recall.evictions = recall.evictions.wrapping_add(1);
     }
-    result
+    Ok(value)
 }
 
 #[inline]

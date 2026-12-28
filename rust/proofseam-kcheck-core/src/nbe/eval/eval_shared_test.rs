@@ -144,7 +144,11 @@ fn eval_twice(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<(Val, Val
 
 fn val_tree_eq(left: &Core<'_>, a: Val, right: &Core<'_>, b: Val) -> bool {
     let mut stack = vec![(a, b)];
+    let mut seen = alloc::collections::BTreeSet::new();
     while let Some((x, y)) = stack.pop() {
+        if !seen.insert((x.0, y.0)) {
+            continue;
+        }
         match (left.heap.cell(x), right.heap.cell(y)) {
             (Cell::Sort(l1), Cell::Sort(l2)) => {
                 if left.levels.get(l1) != right.levels.get(l2) {
@@ -3175,4 +3179,161 @@ fn soft_far_matches_an_exact_model_across_pending_rollback_growth_and_clear() {
         verify_interleaved_collision_and_overflow_model(deep);
     }
     verify_cross_table_isolation();
+}
+
+fn wrapped_dag(
+    range: u32,
+    wrappers: u32,
+    is_proj: bool,
+) -> Made<(Tables, Library, TermId, TermId)> {
+    let (mut tables, library, comb, pair, prop) = setup_base(LIMITS)?;
+    let far = range.saturating_sub(1);
+    let mut root = if is_proj {
+        build_proj_dag(&mut tables, comb, pair, far, 23)?
+    } else {
+        build_let_dag(&mut tables, comb, prop, far, 23)?
+    };
+    let body = push_node(&mut tables, ExportNode::BVar(0))?;
+    for _ in 0..wrappers {
+        let _ = push_node(&mut tables, ExportNode::App(prop, root))?;
+        root = if is_proj {
+            push_node(&mut tables, ExportNode::Proj(pair, 0, root))?
+        } else {
+            push_node(&mut tables, ExportNode::Let(prop, root, body))?
+        };
+    }
+    let _ = push_node(&mut tables, ExportNode::App(root, root))?;
+    let term = term_of(&tables, root)?;
+    let ty = term_of(&tables, prop)?;
+    Ok((tables, library, term, ty))
+}
+
+fn wrapped_scope(core: &mut Core<'_>, ty: TermId, range: u32) -> Made<Scope> {
+    core.eval(ty, &Scope::empty())
+        .and_then(|val| bind_locals(core, range, val))
+        .map_err(|e| format!("{e:?}"))
+}
+
+fn check_wrapped_cliffs(range: u32, wrappers: u32, is_proj: bool) -> Made<()> {
+    let (tables, library, term, ty) = wrapped_dag(range, wrappers, is_proj)?;
+    let deep = range > 512;
+    let projections = if is_proj {
+        wrappers.saturating_add(23)
+    } else {
+        0
+    };
+    let exact = Limits {
+        max_steps: u64::from(wrappers)
+            .saturating_add(70)
+            .saturating_add(u64::from(is_proj)),
+        max_nodes: range.saturating_add(26).saturating_add(projections),
+        max_depth: wrappers.saturating_add(46),
+    };
+    let mut all = make_core(&tables, &library, exact, Switches::ALL);
+    let scope = wrapped_scope(&mut all, ty, range)?;
+    let value = all.eval(term, &scope).map_err(|e| format!("{e:?}"))?;
+    let sf = target_far(&all.caches.recall, deep);
+    assert_eq!(sf.buf.len(), 0);
+    assert_eq!(
+        sf.buf.capacity(),
+        usize::try_from(range.saturating_sub(29)).map_err(|_| "range")?
+    );
+    assert_eq!(target_far(&all.caches.recall, !deep).held(), 0);
+    let uncached = Limits {
+        max_steps: u64::from(wrappers).saturating_add(25_165_822),
+        ..exact
+    };
+    let mut none = make_core(&tables, &library, uncached, Switches::NONE);
+    let other = wrapped_scope(&mut none, ty, range)?;
+    let reference = none.eval(term, &other).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(value, reference);
+    assert!(val_tree_eq(&all, value, &none, reference));
+    assert_eq!(all.heap.size(), none.heap.size());
+    assert_eq!(none.steps, uncached.max_steps);
+    assert!(all.steps.saturating_mul(10_000) < none.steps);
+    for (limits, error) in [
+        (
+            Limits {
+                max_steps: exact.max_steps.saturating_sub(1),
+                ..exact
+            },
+            Fail::Steps,
+        ),
+        (
+            Limits {
+                max_nodes: exact.max_nodes.saturating_sub(1),
+                ..exact
+            },
+            Fail::Nodes,
+        ),
+        (
+            Limits {
+                max_depth: exact.max_depth.saturating_sub(1),
+                ..exact
+            },
+            Fail::Depth,
+        ),
+    ] {
+        let mut core = make_core(&tables, &library, limits, Switches::ALL);
+        let scope = wrapped_scope(&mut core, ty, range)?;
+        let base = core.heap.vars_len();
+        target_far_mut(&mut core.caches.recall, deep).buf.push(123);
+        assert_eq!(core.eval(term, &scope), Err(Code::from(error)));
+        assert_eq!(target_far(&core.caches.recall, deep).buf, [123]);
+        assert_eq!(
+            (core.depth, core.args.len(), core.heap.vars_len()),
+            (0, 0, base)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_shared_far_keys_match_uncached_dags_at_exact_limits() -> Made<()> {
+    for is_proj in [false, true] {
+        for wrappers in [135, 136, 137, 138, 139, 140, 200] {
+            check_wrapped_cliffs(512, wrappers, is_proj)?;
+        }
+        check_wrapped_cliffs(1024, 200, is_proj)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_far_keys_match_the_original_scope_and_rollback_pending_stores() -> Made<()> {
+    for (range, deep) in [(512, false), (1024, true)] {
+        for is_proj in [false, true] {
+            let (tables, library, term, ty) = wrapped_dag(range, 200, is_proj)?;
+            let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
+            let scope = wrapped_scope(&mut core, ty, range)?;
+            let mut key = vec![term.0, scope.root()];
+            key.extend((31..range).map(|idx| core.heap.peek(&scope, idx).0));
+            let sf = target_far_mut(&mut core.caches.recall, deep);
+            sf.buf.resize(sf.buf_cap().saturating_sub(key.len()), 123);
+            let prefix = sf.buf.clone();
+            core.caches.begin_pending();
+            let value = core.eval(term, &scope).map_err(|e| format!("{e:?}"))?;
+            let sf = target_far(&core.caches.recall, deep);
+            assert_eq!(sf.buf, prefix);
+            assert!(sf.words.ends_with(&key));
+            assert!(sf.held_pending() > 0);
+            let before = core.steps;
+            assert_eq!(core.eval(term, &scope), Ok(value));
+            assert_eq!(core.steps, before.saturating_add(1));
+            let generation = core.caches.recall.evictions;
+            core.caches.end_pending();
+            let sf = target_far(&core.caches.recall, deep);
+            assert_eq!(sf.buf, prefix);
+            assert_eq!(sf.held(), 0);
+            assert_eq!(sf.words.len(), 0);
+            assert_eq!(
+                core.caches.recall.evictions,
+                generation.wrapping_add(u64::from(!deep))
+            );
+            assert_eq!(core.eval(term, &scope), Ok(value));
+            assert!(core.steps > before.saturating_add(2));
+            assert_eq!(target_far(&core.caches.recall, deep).buf, prefix);
+        }
+    }
+    Ok(())
 }
