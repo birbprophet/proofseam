@@ -2,7 +2,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use super::super::fail::{Fail, Res};
-use super::super::recall::Fixed;
+use super::super::recall::{Fixed, WarmBinders};
 use super::super::table::{Memo, hash1, index, pair, split};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, Term, TermId, Terms};
@@ -15,6 +15,7 @@ const NEAR_VARS: u32 = 31;
 const NEAR_MASK: u32 = u32::MAX.wrapping_shr(1);
 const TAG_SPARSE: u32 = u32::MAX;
 const SMALL_CAP: usize = 128;
+const SMALL_WORDS: usize = 2 + 2 * SMALL_CAP;
 const SPARSE_CAP: usize = (WARM_RUN >> 1) - 1;
 const SEEN_SMALL_CAP: usize = 16;
 const FV_VISIT_CAP: usize = 1 << 18;
@@ -322,9 +323,47 @@ fn grow(slots: &mut Vec<Slot>) {
     }
 }
 
+impl WarmBinders {
+    fn split_wide(&self) -> (&[Slot], Option<&Slot>) {
+        match self.slots.split_last() {
+            Some((slot @ [_, _, _, _, len], slots)) if index(*len) > SMALL_WORDS => {
+                (slots, Some(slot))
+            }
+            _ => (&self.slots, None),
+        }
+    }
+
+    fn drop_wide(&mut self) {
+        if let (_, Some(&[_, _, _, start, _])) = self.split_wide() {
+            self.words.truncate(index(start));
+            self.slots.pop();
+        }
+    }
+
+    fn store_wide(&mut self, item: &Staged, fresh: &[u32], evictions: u64) {
+        self.drop_wide();
+        if self.slots.len() >= WARM_SLOTS
+            || self.words.len().saturating_add(fresh.len()) > WARM_WORDS
+            || fresh.len() > WARM_RUN
+            || (!self.slots.is_empty() && self.evictions != evictions)
+        {
+            return;
+        }
+        let (Ok(start), Ok(len)) = (u32::try_from(self.words.len()), u32::try_from(fresh.len()))
+        else {
+            return;
+        };
+        self.evictions = evictions;
+        self.slots.reserve_exact(1);
+        self.slots
+            .push([item.term.0, item.scope.root(), item.level, start, len]);
+        self.words.reserve_exact(fresh.len());
+        self.words.extend_from_slice(fresh);
+    }
+}
+
 struct CommitState {
     budget: usize,
-    wide_budget: usize,
     outer: bool,
 }
 
@@ -445,10 +484,11 @@ impl Heap<'_> {
         evictions: u64,
     ) -> Option<u32> {
         let warm = &self.warm_binders;
-        let slots = &warm.slots;
+        let (slots, wide) = warm.split_wide();
         let root = scope.root();
         window(slots.len(), home(term.0, root))
             .filter_map(|at| slots.get(at))
+            .chain(wide.filter(|_| warm.evictions == evictions))
             .filter(|&&[seen, owner, incoming, start, len]| {
                 len != 0
                     && seen == term.0
@@ -612,7 +652,8 @@ impl Heap<'_> {
                 cursor = next_pos;
                 if item.far
                     && item.step == target_step
-                    && (rel == 0 || work.active.len() <= SMALL_CAP)
+                    && (matches!(work.active, Coords::Small(_))
+                        || (rel == 0 && work.active.len() > SMALL_CAP))
                     && let Some(span) =
                         self.push_far_entry(&work.active, item, base_shift, far_run, &mut pool)
                     && let Some(slot) = pool.spans.get_mut(cursor)
@@ -631,16 +672,14 @@ impl Heap<'_> {
         fresh: &[u32],
         evictions: u64,
     ) -> bool {
-        let budget = if fresh.len() > SMALL_CAP.saturating_mul(2).saturating_add(2) {
-            &mut state.wide_budget
-        } else {
-            &mut state.budget
-        };
-        let Some(left) = budget.checked_sub(fresh.len()) else {
+        let Some(left) = state.budget.checked_sub(fresh.len()) else {
             return false;
         };
-        *budget = left;
+        state.budget = left;
         let warm = &mut self.warm_binders;
+        if state.outer {
+            warm.drop_wide();
+        }
         if warm.evictions != evictions || warm.words.len().saturating_add(fresh.len()) > WARM_WORDS
         {
             if !state.outer {
@@ -690,9 +729,9 @@ impl Heap<'_> {
         let far_pool = far_run.map(|fr| self.compute_far_entries(staged, fr, exit_term, matched));
         let mut state = CommitState {
             budget: WARM_RUN,
-            wide_budget: WARM_RUN,
             outer: true,
         };
+        let mut wide = None;
         let mut dense_buf = [0_u32; DENSE_CAP];
         for (pos, item) in staged.iter().enumerate() {
             if far_pool
@@ -701,18 +740,27 @@ impl Heap<'_> {
             {
                 break;
             }
-            let Some(fresh) = far_pool
-                .as_ref()
-                .and_then(|pool| pool.get(pos))
-                .or_else(|| {
-                    self.capture_dense(item.term, &item.scope, &item.frame, &mut dense_buf)
-                })
-            else {
-                continue;
+            let fresh = match far_pool.as_ref().and_then(|pool| pool.get(pos)) {
+                Some(words) if words.len() > SMALL_WORDS => {
+                    wide = Some((item, words));
+                    continue;
+                }
+                Some(words) => words,
+                None => {
+                    let Some(words) =
+                        self.capture_dense(item.term, &item.scope, &item.frame, &mut dense_buf)
+                    else {
+                        continue;
+                    };
+                    words
+                }
             };
             if !self.commit_one(&mut state, item, fresh, evictions) {
                 break;
             }
+        }
+        if let Some((item, words)) = wide {
+            self.warm_binders.store_wide(item, words, evictions);
         }
     }
 
@@ -945,8 +993,14 @@ pub(super) fn run<'a>(
                 matched,
                 generation,
             );
-        } else if matched.is_some() {
-            heap.warm_binders.last_outer = matched;
+        } else if let Some(start) = matched
+            && heap
+                .warm_binders
+                .split_wide()
+                .1
+                .is_none_or(|&[_, _, _, wide, _]| start != wide)
+        {
+            heap.warm_binders.last_outer = Some(start);
         }
     }
     heap.truncate_vars(start);

@@ -976,9 +976,21 @@ fn wide_capture_boundaries_match_uncached_and_keep_shared_suffixes() -> Res<()> 
             let (a, b) = wrap_pair(&mut core, spec(0, tail, dom))?;
             assert!(core.conv(a, b)?);
             let admitted = switches == Switches::ALL && count <= 2047;
-            let words = &core.heap.warm_binders.words;
+            let warm = &core.heap.warm_binders;
+            let protected = warm.last_outer;
+            let words = &warm.words;
             assert!(words.len() <= super::WARM_RUN.saturating_mul(2));
             if admitted {
+                let start = if count > 128 {
+                    let &[term, _, _, at, len] = warm.split_wide().1.ok_or(Fail::Invalid)?;
+                    assert_eq!(term, tail.0);
+                    assert_eq!(len, count.saturating_mul(2).saturating_add(2));
+                    assert_ne!(protected, Some(at));
+                    usize::try_from(at).map_err(|_| Fail::Nodes)?
+                } else {
+                    0
+                };
+                let words = words.get(start..).ok_or(Fail::Invalid)?;
                 assert_eq!(words.get(..2), Some([TAG_SPARSE, count].as_slice()));
                 let end = usize::try_from(count.saturating_mul(2).saturating_add(2))
                     .map_err(|_| Fail::Nodes)?;
@@ -996,6 +1008,9 @@ fn wide_capture_boundaries_match_uncached_and_keep_shared_suffixes() -> Res<()> 
             let (eq, steps, nodes) = measure_conv(&mut core, a, b)?;
             assert!(eq);
             assert_eq!((steps, nodes) == (4, 0), admitted);
+            if admitted {
+                assert_eq!(core.heap.warm_binders.last_outer, protected);
+            }
             let (a, b) = wrap_pair(&mut core, spec(2, changed, dom))?;
             let (eq, steps, _) = measure_conv(&mut core, a, b)?;
             assert!(eq);
@@ -1012,6 +1027,92 @@ fn wide_capture_boundaries_match_uncached_and_keep_shared_suffixes() -> Res<()> 
             assert_eq!(core.conv(a, b), Err(Fail::Loose.into()));
             core.reset();
             assert_eq!(core.heap.warm_binders, WarmBinders::default());
+        }
+    }
+    Ok(())
+}
+
+fn cleared_suffix_run(
+    core: &mut Core<'_>,
+    count: u32,
+    switches: Switches,
+    fill: (usize, usize),
+) -> Res<()> {
+    let (prop, original, changed) = build_dense_capture_pair(core, count, 301, 0)?;
+    let dom = core.sort(core.levels.zero())?;
+    if fill != (0, 0) {
+        let warm = &mut core.heap.warm_binders;
+        warm.evictions = core.caches.recall.evictions;
+        warm.words.resize(fill.0, 0);
+        warm.slots.resize(fill.1, [0; 5]);
+    }
+    for (tag, tail) in [(0, original), (1, changed)] {
+        let (a, b) = wrap_pair(
+            core,
+            PairSpec {
+                root: 0,
+                tail,
+                prop,
+                tag,
+                step0: dom,
+                filler: dom,
+                left_cap: dom,
+                right_cap: dom,
+                depth: count.saturating_add(298),
+                lam: false,
+            },
+        )?;
+        assert!(core.conv(a, b)?);
+        if tag == 0 {
+            let warm = &core.heap.warm_binders;
+            if switches == Switches::ALL {
+                let start = usize::try_from(warm.last_outer.ok_or(Fail::Invalid)?)
+                    .map_err(|_| Fail::Nodes)?;
+                assert_eq!(
+                    warm.words.get(start..start.saturating_add(2)),
+                    Some([TAG_SPARSE, 128].as_slice())
+                );
+                assert_eq!(warm.split_wide().1.is_some(), fill == (0, 0));
+                assert_eq!(warm.evictions, core.caches.recall.evictions);
+            } else {
+                assert_eq!(warm, &WarmBinders::default());
+            }
+            core.caches.recall.clear();
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cleared_wide_prefix_preserves_shared_suffix_at_exact_limits() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    for (count, all, none, nodes) in [(129_u32, 142_u64, 279_u64, 430_u32), (144, 172, 309, 445)] {
+        for (switches, steps) in [(Switches::ALL, all), (Switches::NONE, none)] {
+            let run = |limits: Limits, fill| {
+                let mut core = Core::new(&tables, &library, limits, switches, true, None);
+                cleared_suffix_run(&mut core, count, switches, fill)
+            };
+            let exact = Limits {
+                max_steps: steps,
+                max_nodes: nodes,
+                max_depth: 2,
+            };
+            let empty = (0, 0);
+            run(exact, empty)?;
+            if switches == Switches::ALL {
+                run(exact, (WARM_WORDS.saturating_sub(super::WARM_RUN), 0))?;
+                run(exact, (0, super::WARM_SLOTS))?;
+            }
+            let mut low = exact;
+            low.max_steps = steps.saturating_sub(1);
+            assert_eq!(run(low, empty), Err(Fail::Steps.into()));
+            low = exact;
+            low.max_nodes = nodes.saturating_sub(1);
+            assert_eq!(run(low, empty), Err(Fail::Nodes.into()));
+            low = exact;
+            low.max_depth = 1;
+            assert_eq!(run(low, empty), Err(Fail::Depth.into()));
         }
     }
     Ok(())
