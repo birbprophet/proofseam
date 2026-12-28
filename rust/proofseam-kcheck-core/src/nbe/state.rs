@@ -24,6 +24,7 @@ const QUOTE_MAP_LIMIT: usize = 1 << 22;
 const RECENT: usize = 16;
 pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 22;
+const LEAST_KEPT: usize = EPOCH >> 3;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum FrameDepth {
@@ -330,6 +331,13 @@ enum Wear {
     Used,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Stay {
+    Usual,
+    Longer,
+    Replay,
+}
+
 pub struct Core<'a> {
     wear: Wear,
     pub(super) heap: Heap<'a>,
@@ -359,6 +367,8 @@ pub struct Core<'a> {
     pub(super) retreats: u32,
     pub(super) fresh_level: u32,
     pub(super) persist: bool,
+    pub(super) kept: (usize, usize),
+    pub(super) stay: Stay,
     pub(super) list_buffer: Vec<LevelId>,
     pub(super) quote_map: QuoteMap,
     pub(super) import_cache: QuoteMap,
@@ -414,6 +424,11 @@ impl<'a> Core<'a> {
             retreats: 0,
             fresh_level: 0,
             persist: on.has(9),
+            kept: (
+                LEAST_KEPT,
+                index(nodes.wrapping_shr(7)).clamp(LEAST_KEPT, EPOCH),
+            ),
+            stay: Stay::Usual,
             list_buffer: spare.list_buffer,
             quote_map: spare.quote_map,
             import_cache: spare.import_cache,
@@ -454,6 +469,7 @@ impl<'a> Core<'a> {
             self.heap.terms.forget();
             self.wear = Wear::Fresh;
         }
+        self.stay = Stay::Usual;
         if self.caches.enabled(10) {
             self.heap.terms.note_copies(terms);
         }
@@ -543,10 +559,34 @@ impl<'a> Core<'a> {
         self.heap.root(params, levels)
     }
 
+    pub(super) fn afresh(&self, terms: Range<usize>) -> Self {
+        let mut core = Self::new(
+            self.tables,
+            self.library,
+            self.limits,
+            self.caches.switches,
+            self.v320,
+            None,
+        );
+        core.kept = self.kept;
+        core.renew(terms);
+        core.stay = Stay::Replay;
+        core
+    }
+
     pub(super) fn begin(&mut self) {
         let used = core::mem::replace(&mut self.wear, Wear::Used) == Wear::Used;
-        let kept = self.persist && self.heap.size() <= EPOCH >> 3;
-        if used && !kept {
+        if !used {
+            return;
+        }
+        let (least, most) = self.kept;
+        let size = self.heap.size();
+        if self.persist && size <= least {
+            return;
+        }
+        if self.persist && size <= most && self.stay != Stay::Replay {
+            self.stay = Stay::Longer;
+        } else {
             self.reset();
         }
     }

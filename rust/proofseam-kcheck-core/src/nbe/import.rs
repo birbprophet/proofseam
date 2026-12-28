@@ -10,7 +10,7 @@ use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_famil
 use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
-use super::state::{Core, Spare, Switches};
+use super::state::{Core, Spare, Stay, Switches};
 use super::table::index;
 use super::tables::Tables;
 use super::term::TermId;
@@ -69,6 +69,7 @@ pub struct Checker {
 pub struct Inspector<'a> {
     core: Core<'a>,
     items: &'a [Item],
+    batch: Range<usize>,
 }
 
 pub struct Worker<'a> {
@@ -152,13 +153,18 @@ impl Worker<'_> {
     }
 
     #[cfg(test)]
+    pub(super) const fn keep(&mut self, least: usize, most: usize) {
+        self.inspector.core.kept = (least, most);
+    }
+
+    #[cfg(test)]
     pub(super) fn spent(
         &mut self,
         items: impl Iterator<Item = usize>,
     ) -> Vec<(u64, Result<(), KernelError>)> {
         let _ = self.verify(0..0);
         let checked = items.map(|at| {
-            let found = self.inspector.check(at);
+            let found = self.inspector.check(at).map_err(|(_, err)| err);
             (self.inspector.core.steps, found)
         });
         checked.collect()
@@ -167,20 +173,38 @@ impl Worker<'_> {
 
 impl Inspector<'_> {
     pub fn inspect(&mut self, mut batch: Range<usize>) -> Result<(), (usize, KernelError)> {
+        self.batch = batch.clone();
+        self.core.renew(self.terms());
+        batch.try_for_each(|at| self.check(at))
+    }
+
+    fn terms(&self) -> Range<usize> {
         let before = |at: usize| {
             let item = at.checked_sub(1).and_then(|at| self.items.get(at));
             item.map_or(0, |item| index(item.terms))
         };
-        self.core.renew(before(batch.start)..before(batch.end));
-        batch.try_for_each(|at| self.check(at).map_err(|err| (at, err)))
+        before(self.batch.start)..before(self.batch.end)
     }
 
-    fn check(&mut self, at: usize) -> Result<(), KernelError> {
-        let item = self.items.get(at).ok_or(KernelError::InvalidExpr)?;
-        self.judge(item).map_err(|code| report(&self.core, code))
+    fn check(&mut self, at: usize) -> Result<(), (usize, KernelError)> {
+        let judged = match self.judge(at) {
+            Err(code)
+                if self.core.stay == Stay::Longer && code.fail(self.core.fault).exhausted() =>
+            {
+                self.replay(at)
+            }
+            other => other.map_err(|code| (at, code)),
+        };
+        judged.map_err(|(at, code)| (at, report(&self.core, code)))
     }
 
-    fn judge(&mut self, item: &Item) -> Res<()> {
+    fn replay(&mut self, last: usize) -> Result<(), (usize, Code)> {
+        self.core = self.core.afresh(self.terms());
+        (self.batch.start..=last).try_for_each(|at| self.judge(at).map_err(|code| (at, code)))
+    }
+
+    fn judge(&mut self, at: usize) -> Res<()> {
+        let item = self.items.get(at).ok_or(Fail::Invalid)?;
         let core = &mut self.core;
         match &item.task {
             Task::Done => Ok(()),
@@ -314,6 +338,7 @@ impl Checker {
         Ok(Inspector {
             core: Core::new(tables, library, limits, on, self.v320, spare),
             items: &self.items,
+            batch: 0..0,
         })
     }
 

@@ -3073,7 +3073,7 @@ fn sharing(script: &mut Script) {
     }
 }
 
-fn orchard(heights: &[usize]) -> Made<Script> {
+fn grove(heights: &[usize]) -> Made<String> {
     let mut text = String::new();
     for (tree, &height) in heights.iter().enumerate() {
         write!(
@@ -3122,7 +3122,157 @@ fn orchard(heights: &[usize]) -> Made<Script> {
         )
         .map_err(|err| format!("{err}"))?;
     }
+    Ok(text)
+}
+
+fn orchard(heights: &[usize]) -> Made<Script> {
+    Script::parse(&grove(heights)?)
+}
+
+fn grafted(height: usize, trees: usize) -> Made<Script> {
+    let goal = |name: &str, tree: usize| {
+        let grow = format!("{name}{tree}x{height}");
+        format!(
+            "(P{tree} (node{tree} ({grow} O{tree} O{tree}) ({grow} (l{tree} O{tree}) O{tree})))"
+        )
+    };
+    let (first, second) = (trees.saturating_sub(2), trees.saturating_sub(1));
+    let mut text = grove(&alloc::vec![height; trees])?;
+    write!(
+        text,
+        "(axiom Q () Prop) (axiom both () (-> {} {} Q))
+        (thm last () (-> {} {} Q) (\\ (h {}) (\\ (k {}) (both h k))))",
+        goal("b", first),
+        goal("b", second),
+        goal("a", first),
+        goal("a", second),
+        goal("a", first),
+        goal("a", second)
+    )
+    .map_err(|err| format!("{err}"))?;
     Script::parse(&text)
+}
+
+fn judged_keeping(
+    script: &Script,
+    limits: Limits,
+    kept: (usize, usize),
+) -> Made<Result<(), KernelError>> {
+    let setup = Setup {
+        limits,
+        ..Setup::PLAIN
+    };
+    let session = match enlisted(script, setup) {
+        Ok(session) => session,
+        Err(err) => return Ok(Err(err)),
+    };
+    let fail = |err: KernelError| format!("{err:?}");
+    let mut worker = session.checker.worker(&session.own.store).map_err(fail)?;
+    worker.keep(kept.0, kept.1);
+    let found = worker.verify(0..session.checker.len());
+    Ok(found.map(|_| ()).map_err(|(_, err)| err))
+}
+
+fn least_accepted<T: Copy>(
+    (mut low, mut high): (u32, u32),
+    accepts: impl Fn(u32) -> Made<Result<T, KernelError>>,
+) -> Made<u32> {
+    while low < high {
+        let middle = low.midpoint(high);
+        if accepts(middle)?.is_ok() {
+            high = middle;
+        } else {
+            low = middle.saturating_add(1);
+        }
+    }
+    Ok(low)
+}
+
+#[test]
+fn a_limit_met_on_kept_values_is_judged_with_the_warmth_an_earlier_reset_left() -> Made<()> {
+    let mut script = grafted(2, 5)?;
+    sharing(&mut script);
+    let work = move || {
+        let wide = Limits {
+            max_steps: 1 << 30,
+            max_depth: 1 << 15,
+            ..LIMITS
+        };
+        let steps = |kept: (usize, usize)| {
+            least_accepted((1, 1 << 20), |max_steps| {
+                let max_steps = u64::from(max_steps);
+                judged_keeping(&script, Limits { max_steps, ..wide }, kept)
+            })
+        };
+        let (cold, warm) = (steps((0, 0))?, steps((usize::MAX, usize::MAX))?);
+        assert!(warm < cold, "{warm} {cold}");
+        let tight = Limits {
+            max_steps: u64::from(cold.saturating_sub(1)),
+            ..wide
+        };
+        let most = least_accepted((1, 1 << 20), |max_nodes| {
+            let limits = Limits { max_nodes, ..tight };
+            judged_keeping(&script, limits, (usize::MAX, usize::MAX))
+        })?;
+        let mut saved = 0_usize;
+        for max_nodes in most.saturating_sub(4)..most {
+            let limits = Limits { max_nodes, ..tight };
+            for least in (0..index(most)).step_by(8) {
+                if judged_keeping(&script, limits, (least, least))?.is_ok() {
+                    let keeping = judged_keeping(&script, limits, (least, usize::MAX))?;
+                    assert_eq!(keeping, Ok(()), "{least} {limits:?}");
+                    saved += 1;
+                }
+            }
+        }
+        assert!(saved > 0, "{most} {warm} {cold}");
+        Ok(())
+    };
+    on_stack(1 << 28, work)?
+}
+
+#[test]
+fn a_worker_that_keeps_values_accepts_under_every_limit_a_forgetful_one_does() -> Made<()> {
+    let mut script = orchard(&[2, 3, 1])?;
+    sharing(&mut script);
+    let work = move || {
+        let wide = Limits {
+            max_steps: 1 << 30,
+            max_depth: 1 << 15,
+            ..LIMITS
+        };
+        let (mut accepted, mut refused) = (0_usize, 0_usize);
+        let mut compare = |limits: Limits| -> Made<()> {
+            for least in [0, 40, 80, 160, 320, 640] {
+                let forgetful = judged_keeping(&script, limits, (least, least))?;
+                let keeping = judged_keeping(&script, limits, (least, usize::MAX))?;
+                assert!(keeping.is_ok() || forgetful.is_err(), "{least} {limits:?}");
+                if forgetful.is_ok() {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+            Ok(())
+        };
+        for max_nodes in (8..4_096).step_by(8) {
+            compare(Limits { max_nodes, ..wide })?;
+        }
+        for max_steps in (8..4_096).step_by(8) {
+            compare(Limits { max_steps, ..wide })?;
+        }
+        for max_depth in 1..64 {
+            compare(Limits { max_depth, ..wide })?;
+        }
+        assert!(accepted > 100 && refused > 100, "{accepted} {refused}");
+        Ok(())
+    };
+    std::thread::Builder::new()
+        .stack_size(1 << 28)
+        .spawn(work)
+        .map_err(|err| format!("{err}"))?
+        .join()
+        .map_err(|_| String::from("worker panicked"))?
 }
 
 #[test]
