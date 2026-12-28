@@ -1346,6 +1346,22 @@ impl<'a> Heap<'a> {
         at
     }
 
+    pub(super) fn capture_chain(&self, scope: &Scope, range: u32) -> Option<u32> {
+        if scope.env != 0 || scope.context == UNKNOWN {
+            return self.far_chain(scope, range);
+        }
+        if !self.current(scope)
+            || range > scope.count
+            || scope.top > self.vars.len()
+            || index(scope.count) > scope.top
+            || self.contexts.get(index(scope.context))?.depth != scope.count
+        {
+            return None;
+        }
+        let chain = self.walk_chain(scope.context, NEAR);
+        (self.contexts.get(index(chain))?.depth >= range.checked_sub(NEAR)?).then_some(chain)
+    }
+
     pub(super) fn far_chain(&self, scope: &Scope, range: u32) -> Option<u32> {
         let skip = NEAR.checked_sub(scope.count)?;
         if scope.chain == 0
