@@ -108,13 +108,10 @@ fn deep_towers_rebuild_and_memoize_past_the_binder_window() -> Made<()> {
             let pairs = tower(c, count, false, false)?;
             let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
             c.limits.max_depth = depth;
-            let mut events = 0_usize;
-            let res = c.conv_observed(a, b, &mut |_, len, cap, budget| {
-                events = events.saturating_add(1);
-                assert!(len <= cap && cap <= budget, "{len} {cap} {budget}");
-            });
+            let (res, stats) = super::seen_probe::with(None, None, || c.conv(a, b));
             assert_eq!(res, Ok(true));
-            assert!(events >= count, "{events} < {count}");
+            assert!(!stats.budget_mismatch);
+            assert!(stats.events >= count, "{} < {count}", stats.events);
             assert_eq!((c.depth, c.elided_depth), (0, 0));
             for (left, right) in pairs {
                 assert_eq!(c.caches.conv.get(key(left, right)), Some(1));
@@ -623,30 +620,21 @@ fn tight_max_nodes_bounds_nested_seen_storage_and_restores_counters() -> Made<()
             let max_nodes = usize::try_from(c.limits.max_nodes).map_err(|_| Fail::Invalid)?;
             let held = max_nodes.saturating_sub(remaining);
             c.outer_eval_frames = held;
-            let mut events = 0_usize;
-            let mut saw_110 = false;
-            let mut peak_cap = 0_usize;
-            let res = c.conv_observed(a, b, &mut |outer, len, cap, budget| {
-                events = events.saturating_add(1);
-                assert!(
-                    len <= cap && cap <= budget && budget == max_nodes.saturating_sub(outer),
-                    "outer={outer} len={len} cap={cap} budget={budget} max_nodes={max_nodes}"
-                );
-                if outer == held.saturating_add(25) {
-                    saw_110 = true;
-                }
-                peak_cap = peak_cap.max(cap);
-            });
+            let (res, stats) =
+                super::seen_probe::with(Some(max_nodes), Some(held.saturating_add(25)), || {
+                    c.conv(a, b)
+                });
             let expected = if succeeds {
                 Ok(!bad)
             } else {
                 Err(Code::from(Fail::Nodes))
             };
             assert_eq!(res, expected, "{switches:?} rem={remaining} bad={bad}");
-            assert!(events > 0);
+            assert!(!stats.budget_mismatch);
+            assert!(stats.events > 0);
             if succeeds {
                 assert!(
-                    saw_110,
+                    stats.saw_target,
                     "{switches:?} rem={remaining} bad={bad} held={held}"
                 );
             }
@@ -658,7 +646,7 @@ fn tight_max_nodes_bounds_nested_seen_storage_and_restores_counters() -> Made<()
                 .count();
             if switches == Switches::ALL && succeeds {
                 assert_eq!(c.caches.conv.get(key(a, b)), Some(u64::from(!bad)));
-                assert!(peak_cap > 0);
+                assert!(stats.peak_cap > 0);
                 if remaining == 40 {
                     assert!(inner > 0 && inner <= 20, "{inner}");
                 } else {
@@ -666,7 +654,7 @@ fn tight_max_nodes_bounds_nested_seen_storage_and_restores_counters() -> Made<()
                 }
             } else {
                 assert_eq!(c.caches.conv.get(key(a, b)), None);
-                assert_eq!(peak_cap, 0);
+                assert_eq!(stats.peak_cap, 0);
                 assert_eq!(inner, 0);
             }
             c.outer_eval_frames = 0;

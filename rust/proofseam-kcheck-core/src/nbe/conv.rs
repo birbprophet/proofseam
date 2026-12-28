@@ -81,35 +81,133 @@ struct ProjUnwind {
     last_unit: (Val, bool),
 }
 
+#[cold]
+#[inline(never)]
 fn trim_seen(seen: &mut Vec<ConvMemo>, frames: &mut [EtaFrame], budget: usize) {
+    seen.truncate(budget);
+    seen.shrink_to_fit();
     if seen.capacity() > budget {
-        seen.truncate(budget);
-        seen.shrink_to_fit();
-        if seen.capacity() > budget {
-            *seen = Vec::new();
+        *seen = Vec::new();
+    }
+    let len = seen.len();
+    for frame in frames.iter_mut().rev() {
+        if frame.base <= len {
+            break;
         }
-        let len = seen.len();
-        for frame in frames.iter_mut().rev() {
-            if frame.base <= len {
-                break;
-            }
-            frame.base = len;
-        }
+        frame.base = len;
     }
 }
 
 #[cfg(test)]
-fn assert_seen_budget(seen: &Vec<ConvMemo>, max_nodes: u32, outer_eval_frames: usize) {
-    let budget = index(max_nodes).saturating_sub(outer_eval_frames);
-    assert!(
-        seen.len() <= seen.capacity() && seen.capacity() <= budget,
-        "seen len={} cap={} budget={} max_nodes={} outer_eval_frames={}",
-        seen.len(),
-        seen.capacity(),
-        budget,
-        max_nodes,
-        outer_eval_frames,
-    );
+mod seen_probe {
+    extern crate std;
+
+    use core::cell::Cell;
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    #[derive(Clone, Copy, Default)]
+    pub(super) struct SeenProbe {
+        active: bool,
+        pub(super) events: usize,
+        pub(super) peak_cap: usize,
+        target_outer: Option<usize>,
+        pub(super) saw_target: bool,
+        expected_max_nodes: Option<usize>,
+        pub(super) budget_mismatch: bool,
+    }
+
+    static OBSERVING: AtomicUsize = AtomicUsize::new(0);
+
+    std::thread_local! {
+        static PROBE: Cell<SeenProbe> = const {
+            Cell::new(SeenProbe {
+                active: false,
+                events: 0,
+                peak_cap: 0,
+                target_outer: None,
+                saw_target: false,
+                expected_max_nodes: None,
+                budget_mismatch: false,
+            })
+        };
+    }
+
+    struct Guard(SeenProbe);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            PROBE.with(|cell| cell.set(self.0));
+            OBSERVING.fetch_sub(1, Relaxed);
+        }
+    }
+
+    pub(super) fn with<T>(
+        expected_max_nodes: Option<usize>,
+        target_outer: Option<usize>,
+        f: impl FnOnce() -> T,
+    ) -> (T, SeenProbe) {
+        let previous = PROBE.with(|cell| {
+            cell.replace(SeenProbe {
+                active: true,
+                events: 0,
+                peak_cap: 0,
+                target_outer,
+                saw_target: false,
+                expected_max_nodes,
+                budget_mismatch: false,
+            })
+        });
+        OBSERVING.fetch_add(1, Relaxed);
+        let guard = Guard(previous);
+        let out = f();
+        let stats = PROBE.with(Cell::get);
+        drop(guard);
+        (out, stats)
+    }
+
+    pub(super) fn is_active() -> bool {
+        OBSERVING.load(Relaxed) != 0
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn violation(
+        len: usize,
+        cap: usize,
+        budget: usize,
+        max_nodes: u32,
+        outer_eval_frames: usize,
+    ) {
+        assert!(
+            len <= cap && cap <= budget,
+            "seen len={len} cap={cap} budget={budget} max_nodes={max_nodes} outer_eval_frames={outer_eval_frames}",
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record(outer_eval_frames: usize, len: usize, cap: usize, budget: usize) {
+        PROBE.with(|cell| {
+            let mut probe = cell.get();
+            if !probe.active {
+                return;
+            }
+            probe.events = probe.events.saturating_add(1);
+            probe.peak_cap = probe.peak_cap.max(cap);
+            if probe.target_outer == Some(outer_eval_frames) {
+                probe.saw_target = true;
+            }
+            if len > cap
+                || cap > budget
+                || probe
+                    .expected_max_nodes
+                    .is_some_and(|max| budget != max.saturating_sub(outer_eval_frames))
+            {
+                probe.budget_mismatch = true;
+            }
+            cell.set(probe);
+        });
+    }
 }
 
 impl ProjUnwind {
@@ -139,25 +237,6 @@ impl Core<'_> {
         result
     }
 
-    #[cfg(test)]
-    pub(super) fn conv_observed(
-        &mut self,
-        a: Val,
-        b: Val,
-        observe: &mut impl FnMut(usize, usize, usize, usize),
-    ) -> Res<bool> {
-        if let Some(known) = self.known_pair(a, b) {
-            return Ok(known);
-        }
-        let start = self.steps;
-        let result = self.nested(|core, _| {
-            let step = core.step(a, b)?;
-            core.resolve_inner(step, observe)
-        });
-        self.finish_pair(a, b, start, result);
-        result
-    }
-
     fn decide(&mut self, a: Val, b: Val) -> Res<Option<Step>> {
         if a == b {
             return Ok(Some(Step::Decided(true)));
@@ -178,21 +257,6 @@ impl Core<'_> {
     }
 
     fn resolve(&mut self, step: Step) -> Res<bool> {
-        #[cfg(test)]
-        {
-            self.resolve_inner(step, &mut |_, _, _, _| {})
-        }
-        #[cfg(not(test))]
-        {
-            self.resolve_inner(step)
-        }
-    }
-
-    fn resolve_inner(
-        &mut self,
-        step: Step,
-        #[cfg(test)] observe: &mut dyn FnMut(usize, usize, usize, usize),
-    ) -> Res<bool> {
         const MAX_MEMO: usize = 4096;
         let depth = (self.depth, self.elided_depth);
         let mut seen = Vec::new();
@@ -219,15 +283,28 @@ impl Core<'_> {
                         }
                         let budget =
                             index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
-                        trim_seen(&mut seen, &mut frames, budget);
+                        if seen.capacity() > budget {
+                            trim_seen(&mut seen, &mut frames, budget);
+                        }
                         #[cfg(test)]
                         {
-                            assert_seen_budget(
-                                &seen,
-                                self.limits.max_nodes,
-                                self.outer_eval_frames,
-                            );
-                            observe(self.outer_eval_frames, seen.len(), seen.capacity(), budget);
+                            if seen.len() > seen.capacity() || seen.capacity() > budget {
+                                seen_probe::violation(
+                                    seen.len(),
+                                    seen.capacity(),
+                                    budget,
+                                    self.limits.max_nodes,
+                                    self.outer_eval_frames,
+                                );
+                            }
+                            if seen_probe::is_active() {
+                                seen_probe::record(
+                                    self.outer_eval_frames,
+                                    seen.len(),
+                                    seen.capacity(),
+                                    budget,
+                                );
+                            }
                         }
                     }
                     let base = frames
@@ -236,14 +313,7 @@ impl Core<'_> {
                     let memo =
                         field || self.speculating || seen.len().saturating_sub(base) < MAX_MEMO;
                     outcome = self
-                        .tail_step(
-                            (a, b),
-                            field,
-                            memo,
-                            (&mut seen, &mut frames),
-                            #[cfg(test)]
-                            observe,
-                        )
+                        .tail_step(a, b, field, memo, &mut seen, &mut frames)
                         .and_then(|next| self.advance(next));
                     continue;
                 }
@@ -288,11 +358,12 @@ impl Core<'_> {
 
     fn tail_step(
         &mut self,
-        (a, b): (Val, Val),
+        a: Val,
+        b: Val,
         field: bool,
         memo: bool,
-        (seen, frames): (&mut Vec<ConvMemo>, &mut [EtaFrame]),
-        #[cfg(test)] observe: &mut dyn FnMut(usize, usize, usize, usize),
+        seen: &mut Vec<ConvMemo>,
+        frames: &mut [EtaFrame],
     ) -> Res<Step> {
         if let Some(known) = self.known_pair(a, b) {
             return Ok(Step::Decided(known));
@@ -303,11 +374,13 @@ impl Core<'_> {
             self.elided_depth = self.elided_depth.saturating_add(1);
         }
         let budget = index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
-        trim_seen(seen, frames, budget);
+        if seen.capacity() > budget {
+            trim_seen(seen, frames, budget);
+        }
         if self.caches.enabled(4) && memo && seen.len() < budget {
             if seen.len() == seen.capacity() {
                 let grow = seen.len().max(1).min(budget.saturating_sub(seen.len()));
-                if grow > 0 && seen.try_reserve_exact(grow).is_ok() {
+                if grow > 0 && seen.try_reserve_exact(grow).is_ok() && seen.capacity() > budget {
                     trim_seen(seen, frames, budget);
                 }
             }
@@ -317,8 +390,18 @@ impl Core<'_> {
         }
         #[cfg(test)]
         {
-            assert_seen_budget(seen, self.limits.max_nodes, self.outer_eval_frames);
-            observe(self.outer_eval_frames, seen.len(), seen.capacity(), budget);
+            if seen.len() > seen.capacity() || seen.capacity() > budget {
+                seen_probe::violation(
+                    seen.len(),
+                    seen.capacity(),
+                    budget,
+                    self.limits.max_nodes,
+                    self.outer_eval_frames,
+                );
+            }
+            if seen_probe::is_active() {
+                seen_probe::record(self.outer_eval_frames, seen.len(), seen.capacity(), budget);
+            }
         }
         self.step(a, b)
     }
