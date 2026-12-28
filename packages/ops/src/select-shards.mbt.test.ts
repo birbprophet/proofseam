@@ -63,7 +63,11 @@ const SPLIT_SUITES = {
   "packages/ops/src/dogfood-mint.mbt.test.ts": { suites: 2, breaks: 10 },
   "packages/ops/src/dogfood-statements.mbt.test.ts": { suites: 2, breaks: 32 },
   "packages/cli/src/empty-run.mbt.test.ts": { suites: 2, breaks: 5 },
-  "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 3, breaks: 7 },
+  "packages/cli/src/policy-check-integration.mbt.test.ts": {
+    suites: 2,
+    breaks: 2,
+  },
+  "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 4, breaks: 7 },
   "packages/core/src/realize/audit-allowlist.mbt.test.ts": {
     suites: 2,
     breaks: 43,
@@ -85,7 +89,7 @@ const SPLIT_SUITES = {
     breaks: 12,
   },
   "packages/core/src/verifier/axiom-closure.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 7,
   },
   "packages/core/src/verifier/axiom-types.mbt.test.ts": {
@@ -93,8 +97,12 @@ const SPLIT_SUITES = {
     breaks: 5,
   },
   "packages/core/src/verifier/choice-spec.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 7,
+  },
+  "packages/core/src/verifier/choice-target.mbt.test.ts": {
+    suites: 2,
+    breaks: 4,
   },
   "packages/core/src/verifier/closure-budget-show.mbt.test.ts": {
     suites: 2,
@@ -124,6 +132,10 @@ const SPLIT_SUITES = {
     suites: 8,
     breaks: 89,
   },
+  "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts": {
+    suites: 2,
+    breaks: 10,
+  },
   "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
     suites: 6,
     breaks: 17,
@@ -133,7 +145,7 @@ const SPLIT_SUITES = {
     breaks: 11,
   },
   "packages/core/src/verifier/meta-compare.mbt.test.ts": {
-    suites: 2,
+    suites: 5,
     breaks: 6,
   },
   "packages/core/src/verifier/meta-deps.mbt.test.ts": { suites: 5, breaks: 7 },
@@ -150,7 +162,7 @@ const SPLIT_SUITES = {
     breaks: 4,
   },
   "packages/core/src/verifier/olean-reuse.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 5,
   },
   "packages/core/src/verifier/premise-enumeration.mbt.test.ts": {
@@ -172,6 +184,26 @@ const SPLIT_SUITES = {
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     suites: 9,
     breaks: 316,
+  },
+  "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {
+    suites: 2,
+    breaks: 65,
+  },
+  "packages/core/src/verifier/meta-provenance.mbt.test.ts": {
+    suites: 2,
+    breaks: 2,
+  },
+  "packages/core/src/verifier/statement-closure.mbt.test.ts": {
+    suites: 2,
+    breaks: 4,
+  },
+  "packages/core/src/witness/zero-magic-constant.mbt.test.ts": {
+    suites: 2,
+    breaks: 157,
+  },
+  "packages/ops/src/specs-anchors.mbt.test.ts": {
+    suites: 2,
+    breaks: 43,
   },
 };
 const EXTRACTED_SUITES = {
@@ -777,15 +809,19 @@ it.effect(
       assert.include(coreStep, "CORE_FILES: ${{ matrix.shard.core_files }}");
       assert.include(
         coreStep,
-        'vp test run --project integration-witness --project integration-verifier --maxWorkers=3 --reporter=default --reporter=github-actions "${files[@]}"'
+        'vp test run --project integration-witness --project integration-verifier --maxWorkers=4 --reporter=default --reporter=github-actions "${files[@]}"'
       );
       assert.include(
         coreStep,
-        'vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=3 --reporter=default --reporter=github-actions'
+        'vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=4 --reporter=default --reporter=github-actions'
       );
       assert.include(
         step("Check formal models"),
         "if: matrix.shard.formal == true"
+      );
+      assert.include(
+        wf,
+        "fetch-depth: ${{ (matrix.shard.dogfood == true || (matrix.shard.formal == true && matrix.shard.formal_scoped == true && !matrix.shard.formal_targets)) && '0' || '1' }}"
       );
       assert.include(step("Check formal models"), 'CARGO_INCREMENTAL: "1"');
       const formalStep = step("Check formal models");

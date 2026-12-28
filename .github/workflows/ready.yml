@@ -64,7 +64,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          filter: blob:none
           fetch-tags: false
           persist-credentials: false
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
@@ -80,7 +79,7 @@ jobs:
           vp run semguard:check
           vp exec toolchain guard
   packages:
-    name: packages
+    name: packages (${{ matrix.shard }})
     needs: [select]
     if: needs.select.outputs.packages == 'true'
     runs-on: ubuntu-latest
@@ -88,12 +87,15 @@ jobs:
       contents: read
     timeout-minutes: 10
     defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
@@ -104,10 +106,12 @@ jobs:
             args: ["--frozen-lockfile"]
       - name: Check packages
         env:
-          PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages
+          PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages-${{ matrix.shard }}
+          PACKAGES_SHARD: ${{ matrix.shard }}/2
         run: |
           set -euo pipefail
-          VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions
+          [[ "$PACKAGES_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]]
+          VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --shard "$PACKAGES_SHARD" --maxWorkers=4 --reporter=default --reporter=github-actions
   rust-check:
     name: rust-check
     needs: [select]
@@ -121,8 +125,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
       - name: Start installing pinned Rust toolchain
@@ -218,8 +221,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
       - name: Start installing pinned Rust toolchain
@@ -249,10 +251,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: rust/target
-          key: cargo-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+          key: cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
-            cargo-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-
-            cargo-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
+            cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-
+            cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
       - name: Finish installing pinned Rust toolchain and tools
         run: |
           set -euo pipefail
@@ -285,6 +287,9 @@ jobs:
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           fi
       - name: Check Rust
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_OPT_LEVEL: "2"
         run: |
           set -euo pipefail
           cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core
@@ -293,7 +298,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: rust/target
-          key: cargo-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+          key: cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
   rust-cli:
     name: rust-cli
     needs: [select]
@@ -307,8 +312,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
       - name: Start installing pinned Rust toolchain
@@ -403,8 +407,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: ${{ (matrix.shard.dogfood == true || (matrix.shard.formal == true && matrix.shard.formal_scoped == true && !matrix.shard.formal_targets)) && '0' || '1' }}
           fetch-tags: false
           persist-credentials: false
       - name: Start installing pinned Lean and minimal Rust toolchains
@@ -635,9 +638,9 @@ jobs:
               files+=("$file")
             done
             [ "${#files[@]}" -gt 0 ]
-            vp test run --project integration-witness --project integration-verifier --maxWorkers=3 --reporter=default --reporter=github-actions "${files[@]}"
+            vp test run --project integration-witness --project integration-verifier --maxWorkers=4 --reporter=default --reporter=github-actions "${files[@]}"
           elif [[ "$CORE_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]]; then
-            vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=3 --reporter=default --reporter=github-actions
+            vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=4 --reporter=default --reporter=github-actions
           else
             echo "::error::missing CORE_FILES and invalid CORE_SHARD=$CORE_SHARD" >&2
             exit 1

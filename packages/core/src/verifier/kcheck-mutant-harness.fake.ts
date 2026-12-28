@@ -44,13 +44,14 @@ const decodeArtifact = Schema.decodeUnknownOption(
 type RustRun = { readonly passed: boolean; readonly output: string };
 
 const compile = (suite: string, optLevel: "0" | "1"): string => {
+  const targetDir = optLevel === "0" ? TARGET_DIR : join(TARGET_DIR, "opt1");
   const targetFlags =
     process.env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] ??
     process.env["CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] ??
     "";
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    CARGO_TARGET_DIR: TARGET_DIR,
+    CARGO_TARGET_DIR: targetDir,
     CARGO_PROFILE_DEV_OPT_LEVEL: optLevel,
     CARGO_PROFILE_DEV_DEBUG: "0",
     RUSTFLAGS:
@@ -66,7 +67,7 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
       "--manifest-path",
       MANIFEST,
       "--target-dir",
-      TARGET_DIR,
+      targetDir,
       "-p",
       "proofseam-kcheck",
       "--test",
