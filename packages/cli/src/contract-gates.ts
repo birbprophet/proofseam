@@ -798,3 +798,36 @@ export const evaluateRefinementPreconditionOnDisk = ({
     ),
   });
 };
+
+export const evaluateAdversarialRevertCostOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.AdversarialRevertCostVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseAdversarialRevertCost(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeAdversarialRevertCostInputJson(raw);
+  if (R.isFailure(decoded))
+    return C.refuseAdversarialRevertCost(decoded.failure);
+  return C.evaluateAdversarialRevertCostSeamWithSources({
+    input: decoded.success,
+    sources: Arr.map(
+      C.adversarialRevertCostSourcePaths(decoded.success),
+      (file): C.AdversarialRevertCostSource => ({
+        path: file,
+        content: R.getOrElse(
+          readConfinedFile({ cwd: rootCwd, file }),
+          () => null
+        ),
+      })
+    ),
+  });
+};

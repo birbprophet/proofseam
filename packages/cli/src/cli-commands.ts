@@ -19,6 +19,7 @@ import type { CacheReport } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
 import {
   type ContractLockSource,
+  evaluateAdversarialRevertCostOnDisk,
   evaluateRefinementPreconditionOnDisk,
   evaluateSeamManifestOnDisk,
   executeContractLockGate,
@@ -583,6 +584,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "planted-fault": new Set(),
   "zero-magic-constant": new Set(),
   "refinement-precondition": new Set(["cwd"]),
+  "adversarial-revert-cost": new Set(["cwd"]),
 };
 
 const findDisallowedGateOption = (
@@ -630,6 +632,11 @@ type GateMode =
   | { readonly gate: "zero-magic-constant"; readonly input: string | undefined }
   | {
       readonly gate: "refinement-precondition";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "adversarial-revert-cost";
       readonly input: string | undefined;
       readonly cwd: string | undefined;
     }
@@ -747,6 +754,14 @@ const parseGateMode = (
         cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
       };
     }
+    if (name === "adversarial-revert-cost") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
     return name === "stateful-drift"
       ? { gate: name, input, knownViolations: g(cfg.knownViolations) }
       : { gate: name, input };
@@ -801,6 +816,16 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
         mode.cwd === undefined
           ? C.evaluateRefinementPreconditionSeamJson(raw.success)
           : evaluateRefinementPreconditionOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "adversarial-revert-cost") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateAdversarialRevertCostSeamJson(raw.success)
+          : evaluateAdversarialRevertCostOnDisk({
               cwd: mode.cwd,
               raw: raw.success,
             });

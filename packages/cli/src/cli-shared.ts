@@ -104,6 +104,7 @@ proofseam gate decision-lock [INPUT] [--input PATH | --manifest PATH] [--base-ma
 proofseam gate planted-fault [INPUT] [--input PATH] [--json]
 proofseam gate zero-magic-constant [INPUT] [--input PATH] [--json]
 proofseam gate refinement-precondition [INPUT] [--input PATH] [--cwd DIR] [--json]
+proofseam gate adversarial-revert-cost [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
 code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
@@ -125,6 +126,8 @@ zero-magic-constant runs the fail-closed AST formula gate over declared money/ri
 refinement-precondition checks formal proof preconditions against concrete runtime entrypoint discharge witnesses,
 failing closed on missing, conditional, partial, unverified, deferred, or unmatched checks; --cwd DIR verifies
 declared source files on disk with strict UTF-8 and symlink-free path checks and lexical guard symbol presence outside comments and string literals (not full AST/control-flow proof).
+adversarial-revert-cost models worker admission, simulation, submission, and settlement (ok: true | false) under a 100% post-simulation revert adversary and mixed fault schedules,
+proving bounded cumulative daily cost per identity and bounded global daily budget drain with shortest replayable witness traces; --cwd DIR verifies optional source guard symbols on disk with strict UTF-8 and symlink-free path checks.
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
@@ -213,6 +216,7 @@ export const GateName = S.Literals([
   "planted-fault",
   "zero-magic-constant",
   "refinement-precondition",
+  "adversarial-revert-cost",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({

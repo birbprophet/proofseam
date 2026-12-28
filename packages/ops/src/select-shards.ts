@@ -34,7 +34,7 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 235;
+export const FORMAL_SHARD_TARGET_SECONDS = 236;
 export const CORE_SHARD_COUNT = 6;
 export const CORE_SHARD_TARGET_SECONDS = 120;
 export const DOGFOOD_SHARD_COUNT = 2;
@@ -102,6 +102,7 @@ const SUITE_START_SECONDS = 1;
 const DEFAULT_RUN_SECONDS = 0.7;
 const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["apps/web/src/deploy-preflight.mbt.test.ts", 0.23],
+  ["packages/cli/src/adversarial-revert-cost-gate.mbt.test.ts", 0.85],
   ["packages/cli/src/analyze-scope.mbt.test.ts", 1.04],
   ["packages/cli/src/base-statements.mbt.test.ts", 10.8],
   ["packages/cli/src/cache-hmac.mbt.test.ts", 2.19],
@@ -131,6 +132,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/src/watch-cache-hmac.mbt.test.ts", 1.69],
   ["packages/cli/src/zero-magic-constant-cli.mbt.test.ts", 1.21],
   ["packages/core/src/contract/abi-schema-digest.mbt.test.ts", 0.39],
+  ["packages/core/src/contract/adversarial-revert-cost-seam.mbt.test.ts", 0.35],
   ["packages/core/src/contract/adversarial-seam-harness.mbt.test.ts", 0.82],
   ["packages/core/src/contract/anti-theater.mbt.test.ts", 0.2],
   ["packages/core/src/contract/condition-expression.mbt.test.ts", 0.2],
