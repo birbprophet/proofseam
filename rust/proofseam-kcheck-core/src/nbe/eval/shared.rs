@@ -413,10 +413,9 @@ fn probe_chain(
     scope: &Scope,
     range: u32,
 ) -> Res<Probe> {
-    let Some(chain) = heap.capture_chain(scope, range).filter(|_| term.is_base()) else {
+    let Some(chain) = heap.eval_chain(term, scope, range)? else {
         return Ok(Probe::Miss(Memo::Skip));
     };
-    heap.reach(term, scope)?;
     let table = &mut recall.soft_chain;
     if table.tables_size() == 0 {
         return Ok(Probe::Miss(

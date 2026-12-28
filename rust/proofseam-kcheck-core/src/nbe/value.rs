@@ -1346,6 +1346,24 @@ impl<'a> Heap<'a> {
         at
     }
 
+    pub(super) fn eval_chain(
+        &self,
+        term: TermId,
+        scope: &Scope,
+        range: u32,
+    ) -> Result<Option<u32>, Code> {
+        if !term.is_base()
+            || scope.count != 0 && (scope.top > self.vars.len() || index(scope.count) > scope.top)
+        {
+            return Ok(None);
+        }
+        let chain = self.capture_chain(scope, range);
+        if chain.is_some() {
+            self.usable(term, scope)?;
+        }
+        Ok(chain)
+    }
+
     pub(super) fn capture_chain(&self, scope: &Scope, range: u32) -> Option<u32> {
         if scope.env != 0 || scope.context == UNKNOWN {
             return self.far_chain(scope, range);

@@ -3350,6 +3350,167 @@ fn repeated_chain(core: &mut Core<'_>, depth: u32, change: u32) -> Res<Scope> {
     Ok(scope)
 }
 
+fn shared_chain_projection(
+    tables: &mut Tables,
+    name: NameId,
+    prop: ExportId,
+    select: u32,
+) -> Made<ExportId> {
+    let far = push_node(tables, ExportNode::BVar(16_384))?;
+    let body = push_node(tables, ExportNode::BVar(select))?;
+    let mut seed = push_node(tables, ExportNode::Let(prop, far, body))?;
+    let identity = push_node(tables, ExportNode::BVar(0))?;
+    for _ in 0..3 {
+        seed = push_node(tables, ExportNode::Let(prop, seed, identity))?;
+    }
+    let projected = push_node(tables, ExportNode::Proj(name, 0, seed))?;
+    let _ = push_node(tables, ExportNode::App(projected, projected))?;
+    Ok(projected)
+}
+
+#[test]
+fn opened_chain_overrides_match_uncached_values_errors_and_costs() -> Made<()> {
+    use super::super::value::Shape;
+    let (mut tables, library, _, name, prop) = setup_base(LIMITS)?;
+    let mut terms = Vec::new();
+    for locals in 1..=31 {
+        let projected = shared_chain_projection(&mut tables, name, prop, locals)?;
+        terms.push((locals, term_of(&tables, projected)?));
+    }
+    let limits = Limits {
+        max_depth: 1,
+        ..LIMITS
+    };
+    let run = |switches| -> Res<_> {
+        let mut core = make_core(&tables, &library, limits, switches);
+        let val = core.sort(core.levels.zero())?;
+        let other = core.heap.local(0, val)?;
+        let mut full = Scope::empty();
+        let mut missing = Scope::empty();
+        for i in 0..16_385 {
+            full = core
+                .heap
+                .deepen(&full, if i == 32 { Val::NONE } else { val })?;
+        }
+        for i in 0..16_385 {
+            missing = core
+                .heap
+                .deepen(&missing, if i <= 31 { Val::NONE } else { val })?;
+        }
+        let base = core.heap.vars_len();
+        let mut trace = Vec::new();
+        for &(locals, term) in &terms {
+            let good = core.heap.close(Shape::Thunk, term, &full)?;
+            let bad = core.heap.close(Shape::Thunk, term, &missing)?;
+            let opened = core.heap.opened(good)?;
+            assert_eq!(
+                core.heap.bind(&opened, Val(u32::MAX)).err(),
+                Some(Fail::Invalid.into())
+            );
+            core.caches.recall.clear();
+            if switches == Switches::ALL {
+                assert!(super::shared::eligible(&core, term));
+                core.caches.recall.soft_chain.entries.reserve_exact(64);
+            }
+            for (closure, shadow) in [(good, val), (bad, val), (good, Val::NONE), (good, other)] {
+                let mut scope = core.heap.opened(closure)?;
+                core.heap.extend(&mut scope, shadow)?;
+                for _ in 1..locals {
+                    core.heap.extend(&mut scope, val)?;
+                }
+                assert!(core.heap.capture_chain(&scope, 16_385).is_some());
+                core.enter()?;
+                assert_eq!(core.eval(term, &scope), Err(Code::DEPTH));
+                assert_eq!(core.depth, 1);
+                core.leave();
+                let before = core.steps;
+                let result = core.eval(term, &scope).map(|id| core.heap.cell(id));
+                let expected = if closure == bad || shadow == Val::NONE {
+                    Err(Fail::Loose.into())
+                } else {
+                    Ok(Cell::Proj {
+                        name,
+                        idx: 0,
+                        value: shadow,
+                    })
+                };
+                assert_eq!(result, expected);
+                assert_eq!(
+                    (core.depth, core.outer_eval_frames, core.heap.vars_len()),
+                    (0, 0, base.saturating_add(super::index(locals)))
+                );
+                core.heap.truncate_vars(base);
+                assert_eq!(core.steps, before.saturating_add(5));
+                trace.push((result, core.steps, core.heap.size(), core.depth));
+            }
+        }
+        Ok(trace)
+    };
+    let none = run(Switches::NONE).map_err(|e| format!("{e:?}"))?;
+    let all = run(Switches::ALL).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(all, none);
+    Ok(())
+}
+
+#[test]
+fn opened_lambda_shared_projection_has_bounded_work_at_equal_steps() -> Made<()> {
+    extern crate std;
+    use super::super::value::Shape;
+    let (mut tables, library, _, name, prop) = setup_base(LIMITS)?;
+    let projected = shared_chain_projection(&mut tables, name, prop, 0)?;
+    let lambda = push_node(&mut tables, ExportNode::Lam(prop, projected))?;
+    let term = term_of(&tables, lambda)?;
+    let projection = term_of(&tables, projected)?;
+    let run = |switches| -> Res<_> {
+        let mut core = make_core(&tables, &library, LIMITS, switches);
+        let scope = repeated_chain(&mut core, 16_384, 16_383)?;
+        let arg = core.heap.peek(&scope, 0);
+        let expected = Cell::Proj {
+            name,
+            idx: 0,
+            value: core.heap.peek(&scope, 16_383),
+        };
+        let closure = core.heap.close(Shape::Lam, term, &scope)?;
+        assert_eq!(
+            super::shared::eligible(&core, projection),
+            switches == Switches::ALL
+        );
+        let nodes = core.heap.size();
+        let mut best = core::time::Duration::MAX;
+        for _ in 0..3 {
+            let before = core.steps;
+            let start = std::time::Instant::now();
+            for _ in 0..200 {
+                let result = core.body_with(closure, arg)?;
+                assert_eq!(core.heap.cell(result), expected);
+            }
+            best = best.min(start.elapsed());
+            assert_eq!(core.steps.saturating_sub(before), 1_000);
+            assert_eq!(core.heap.size(), nodes.saturating_add(1));
+            assert_eq!((core.depth, core.heap.vars_len()), (0, 16_384));
+            assert_eq!(core.caches.recall.soft_chain.tables_size(), 0);
+        }
+        let opened = core.heap.opened(closure)?;
+        let frame = core.heap.bind(&opened, Val::NONE)?;
+        if switches == Switches::ALL {
+            core.caches.recall.soft_chain.entries.reserve_exact(64);
+        }
+        let value = core.eval(projection, &frame)?;
+        assert_eq!(core.heap.cell(value), expected);
+        let before = core.steps;
+        assert_eq!(core.eval(projection, &frame), Ok(value));
+        let cost = if switches == Switches::ALL { 1 } else { 5 };
+        assert_eq!(core.steps.saturating_sub(before), cost);
+        core.heap.truncate_vars(16_384);
+        assert_eq!(core.eval(projection, &frame), Err(Fail::Invalid.into()));
+        Ok(best)
+    };
+    let none = run(Switches::NONE).map_err(|e| format!("{e:?}"))?;
+    let all = run(Switches::ALL).map_err(|e| format!("{e:?}"))?;
+    assert!(all <= none.saturating_mul(16), "ALL {all:?}, NONE {none:?}");
+    Ok(())
+}
+
 #[test]
 fn chain_hits_match_visible_capture_vectors_across_frames_and_epochs() -> Made<()> {
     use super::super::value::Shape;
