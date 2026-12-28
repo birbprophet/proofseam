@@ -50,14 +50,12 @@ const MOST_READERS: usize = 16;
 const UNSHARED_BLOCKS: usize = 2;
 const LITERAL_STEP_LIMIT: &str = "natural literal conversion step limit exceeded";
 
-#[cfg(test)]
 struct Lines<'a> {
     rest: &'a [u8],
     next: Decimal,
     names: usize,
 }
 
-#[cfg(test)]
 impl Lines<'_> {
     #[inline]
     fn pass(&mut self, len: usize, at: usize) -> Option<()> {
@@ -67,7 +65,6 @@ impl Lines<'_> {
     }
 }
 
-#[cfg(test)]
 impl Records for Lines<'_> {
     #[inline]
     fn application(&mut self, at: usize) -> Option<(u32, u32)> {
@@ -600,7 +597,6 @@ impl<S: Store> StreamState<S> {
         Some(())
     }
 
-    #[cfg(test)]
     fn read_run<'a>(
         &mut self,
         bytes: &'a [u8],
@@ -627,14 +623,18 @@ impl<S: Store> StreamState<S> {
         line_no: usize,
     ) -> Result<usize, CheckError> {
         let start = self.store.export_len();
-        let count = self.store.append_run(most, records).ok_or_else(|| {
-            let kept = self.store.export_len().saturating_sub(start);
-            CheckError::parse(line_no.saturating_add(kept), EXPR_LIMIT)
-        })?;
+        let appended = self.store.append_run(most, records);
+        let count = appended.unwrap_or_else(|| self.store.export_len().saturating_sub(start));
         self.free_ids = u32::try_from(count)
             .ok()
             .and_then(|count| self.free_ids.checked_sub(count))
             .ok_or_else(|| CheckError::parse(line_no, ID_LIMIT))?;
+        if appended.is_none() {
+            self.next_expr = Decimal::new(self.store.export_len());
+            let refused = line_no.saturating_add(count);
+            self.admit_id(refused)?;
+            return Err(CheckError::parse(refused, EXPR_LIMIT));
+        }
         Ok(count)
     }
 

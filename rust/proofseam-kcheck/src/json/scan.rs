@@ -340,16 +340,11 @@ impl Decimal {
 
 const WINDOW: usize = 72;
 
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Application {
     pub arg: u32,
     pub function: u32,
     pub len: usize,
-}
-
-const fn packed(text: [u8; 8]) -> u64 {
-    u64::from_le_bytes(text)
 }
 
 #[inline]
@@ -387,36 +382,20 @@ const fn low_half(value: u64) -> u32 {
 }
 
 #[inline]
-pub fn app_pair(bytes: &[u8], expected: &Decimal) -> (u64, usize) {
-    const FUNCTION: u64 = packed(*b"\0\0,\"fn\":");
-    let Some(window) = bytes.first_chunk::<WINDOW>() else {
-        return (0, 0);
-    };
-    let (Some(w0), Some(w6)) = (word_in(window, 0), word_in(window, 6)) else {
-        return (0, 0);
-    };
-    let head = (w0 ^ packed(*b"{\"app\":{")) | (w6 ^ packed(*b":{\"arg\":"));
-    if head != 0 {
-        return (0, 0);
+pub fn application(bytes: &[u8], expected: &Decimal) -> Option<Application> {
+    let window = bytes.first_chunk::<WINDOW>()?;
+    if !window.starts_with(b"{\"app\":{\"arg\":") {
+        return None;
     }
-    let Some((arg, width)) = number_in(window, 14) else {
-        return (0, 0);
-    };
+    let (arg, width) = number_in(window, 14)?;
     let at = width.wrapping_add(14);
-    let Some(fn_word) = word_in(window, at) else {
-        return (0, 0);
-    };
-    if fn_word.wrapping_shl(16) != FUNCTION {
-        return (0, 0);
+    if !window.get(at..)?.starts_with(b",\"fn\":") {
+        return None;
     }
     let at = at.wrapping_add(6);
-    let Some((function, width)) = number_in(window, at) else {
-        return (0, 0);
-    };
-    let Some(len) = expected.ends(window, at.wrapping_add(width)) else {
-        return (0, 0);
-    };
-    ((u64::from(function) << 32) | u64::from(arg), len)
+    let (function, width) = number_in(window, at)?;
+    let len = expected.ends(window, at.wrapping_add(width))?;
+    Some(Application { arg, function, len })
 }
 
 #[inline]
@@ -428,99 +407,26 @@ pub fn decode_apps_with(
     max_count: usize,
     mut emit: impl FnMut([u32; 2]),
 ) -> (usize, usize) {
-    const HEAD0: u64 = packed(*b"{\"app\":{");
-    const HEAD6: u64 = packed(*b":{\"arg\":");
-    const FUNCTION: u64 = packed(*b"\0\0,\"fn\":");
-    const BINDER: u32 = 1 << 31;
     let mut rest = bytes;
     let mut count = 0_usize;
-    let mut cur_id = *id;
-    let mut cur_limit = *limit;
-    let mut d_len = expected.len;
-    if !(10..=20).contains(&d_len) {
-        return (0, 0);
-    }
-    let mut d_last = expected.last;
-    let mut d_left = expected.left;
     while count < max_count {
-        let Some(window) = rest.first_chunk::<WINDOW>() else {
+        let Some(found) = application(rest, expected) else {
             break;
         };
-        let (Some(w0), Some(w6)) = (word_in(window, 0), word_in(window, 6)) else {
-            break;
-        };
-        if ((w0 ^ HEAD0) | (w6 ^ HEAD6)) != 0 {
+        if found.function.max(found.arg) >= *limit {
             break;
         }
-        let Some((arg, arg_w)) = number_in(window, 14) else {
+        let Some(next) = rest.get(found.len..) else {
             break;
         };
-        let at = arg_w.wrapping_add(14);
-        let Some(fn_word) = word_in(window, at) else {
-            break;
-        };
-        if fn_word.wrapping_shl(16) != FUNCTION {
-            break;
-        }
-        let at = at.wrapping_add(6);
-        let Some((function, fn_w)) = number_in(window, at) else {
-            break;
-        };
-        if function.max(arg) >= cur_limit {
-            break;
-        }
-        let ie_at = at.wrapping_add(fn_w);
-        let end = ie_at.wrapping_add(d_len);
-        let (Some(ef), Some(em), Some(el)) = (
-            word_in(window, ie_at),
-            word_in(window, ie_at.wrapping_add(MIDDLE)),
-            word_in(window, end.wrapping_sub(8)),
-        ) else {
-            break;
-        };
-        if ((ef ^ expected.first) | ((em ^ expected.middle) & expected.kept) | (el ^ d_last)) != 0 {
-            break;
-        }
-        emit([function, arg]);
+        emit([found.function, found.arg]);
+        rest = next;
         count = count.wrapping_add(1);
-        rest = rest.get(end..).unwrap_or_default();
-        cur_id = cur_id.wrapping_add(1);
-        cur_limit = cur_limit.saturating_add(1).min(BINDER);
-        if d_left != 0 {
-            d_left = d_left.wrapping_sub(1);
-            d_last = d_last.wrapping_add(1 << 40);
-        } else {
-            expected.last = d_last;
-            expected.left = 0;
-            expected.carry_fast(cur_id);
-            d_len = expected.len;
-            d_last = expected.last;
-            d_left = expected.left;
-            if !(10..=20).contains(&d_len) {
-                break;
-            }
-        }
+        *id = id.wrapping_add(1);
+        *limit = limit.saturating_add(1).min(1 << 31);
+        expected.advance(*id);
     }
-    expected.last = d_last;
-    expected.left = d_left;
-    *id = cur_id;
-    *limit = cur_limit;
     (bytes.len().wrapping_sub(rest.len()), count)
-}
-
-#[cfg(test)]
-#[inline]
-pub fn application(bytes: &[u8], expected: &Decimal) -> Option<Application> {
-    let (packed_pair, len) = app_pair(bytes, expected);
-    if len == 0 {
-        return None;
-    }
-    let [a0, a1, a2, a3, f0, f1, f2, f3] = packed_pair.to_le_bytes();
-    Some(Application {
-        arg: u32::from_le_bytes([a0, a1, a2, a3]),
-        function: u32::from_le_bytes([f0, f1, f2, f3]),
-        len,
-    })
 }
 
 #[cfg(test)]
