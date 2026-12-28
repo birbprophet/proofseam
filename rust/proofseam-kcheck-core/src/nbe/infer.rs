@@ -123,9 +123,8 @@ impl Core<'_> {
     }
 
     pub(super) fn is_prop(&mut self, ty: Val) -> Res<bool> {
-        let sort = self.infer(ty)?;
-        self.as_sort(sort)?
-            .map_or(Ok(false), |l| self.level_zero(l))
+        let level = self.sort_of(ty)?;
+        self.level_zero(level)
     }
 
     pub(super) fn projected_type(&mut self, n: NameId, i: u32, s: Val, ty: Val) -> Res<Val> {
@@ -260,5 +259,7 @@ mod const_telescope_test;
 mod infer_frame_test;
 #[cfg(test)]
 mod infer_pi_dag_test;
+#[cfg(test)]
+mod is_prop_sort_test;
 #[cfg(test)]
 mod projected_type_test;
