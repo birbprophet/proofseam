@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side};
 use super::table::{hash1, index};
-use super::term::{Node, TermId};
+use super::term::{Node, SCRATCH, TermId};
 use super::value::{Cell, Scope, Val};
 use super::words::Word;
 use crate::level::{LevelId, NameId};
@@ -288,10 +288,17 @@ impl Core<'_> {
         first_local: Val,
         mut cur: Val,
     ) -> Res<TermId> {
+        let max_binders = index(self.limits.max_nodes.min(SCRATCH.saturating_sub(1)));
+        if max_binders < 2 {
+            return Err(Fail::Nodes.into());
+        }
         let mut binders = vec![(first_lam, first_domain)];
         let mut locals = vec![first_local.0];
         let mut min_levels = vec![self.heap.level(first_local).max(1)];
         loop {
+            if binders.len() >= max_binders {
+                return Err(Fail::Nodes.into());
+            }
             self.tick()?;
             let is_lam = matches!(self.heap.cell(cur), Cell::Lam { .. });
             let domain = self.domain(cur)?;
