@@ -677,6 +677,13 @@ pub struct Spare {
     known_fresh_nats: Interner,
 }
 
+#[cfg(test)]
+impl Spare {
+    pub(super) const fn copies(&self) -> &Copies {
+        &self.copies
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Terms<'a> {
     source: &'a Source,

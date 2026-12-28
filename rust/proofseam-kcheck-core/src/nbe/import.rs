@@ -69,6 +69,8 @@ pub struct Checker {
 pub struct Inspector<'a> {
     core: Core<'a>,
     items: &'a [Item],
+    #[cfg(test)]
+    replays: u32,
 }
 
 pub struct Worker<'a> {
@@ -152,6 +154,11 @@ impl Worker<'_> {
     }
 
     #[cfg(test)]
+    pub(super) const fn replays(&self) -> u32 {
+        self.inspector.replays
+    }
+
+    #[cfg(test)]
     pub(super) fn attempt(&mut self, kept: Kept) -> (u64, Result<(), KernelError>) {
         let batch = 0..self.inspector.items.len();
         let found = self.inspector.attempt(batch, kept);
@@ -174,11 +181,26 @@ impl Worker<'_> {
 
 impl Inspector<'_> {
     pub fn inspect(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
-        if self.attempt(batch.clone(), Kept::Every).is_ok() {
-            return Ok(());
+        if !self.core.caches.enabled(10) {
+            return self.attempt(batch, Kept::Latest);
         }
-        self.core = self.core.afresh();
-        self.attempt(batch, Kept::Latest)
+        match self.attempt(batch.clone(), Kept::Every) {
+            Ok(()) => Ok(()),
+            Err((
+                _,
+                KernelError::StepLimitExceeded
+                | KernelError::DepthLimitExceeded
+                | KernelError::ArenaExhausted,
+            )) => {
+                #[cfg(test)]
+                {
+                    self.replays = self.replays.saturating_add(1);
+                }
+                self.core = self.core.afresh();
+                self.attempt(batch, Kept::Latest)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     fn attempt(&mut self, mut batch: Range<usize>, kept: Kept) -> Result<(), (usize, KernelError)> {
@@ -330,6 +352,8 @@ impl Checker {
         Ok(Inspector {
             core: Core::new(tables, library, limits, on, self.v320, spare),
             items: &self.items,
+            #[cfg(test)]
+            replays: 0,
         })
     }
 

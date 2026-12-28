@@ -470,3 +470,125 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
     assert_eq!(direct.far.get(reused_bvar.0), None);
     Ok(())
 }
+
+#[test]
+fn adversarial_hash_collisions_stay_bounded_and_sound() {
+    use super::super::table::OutlineTable;
+
+    const SIZE: usize = 256;
+    const MASK: usize = SIZE - 1;
+    const MAX_PROBE: usize = 32;
+    const TARGET: usize = 17;
+
+    let mut table = OutlineTable::default();
+    assert_eq!(table.probe(1, 0, 0), None);
+    assert_eq!(table.retained_bytes(), 0);
+
+    let mut colliding = Vec::with_capacity(MAX_PROBE.saturating_mul(3));
+    let mut candidate = 1_u64;
+    while colliding.len() < MAX_PROBE.saturating_mul(3) {
+        let head = candidate;
+        let tail = candidate.rotate_left(19) ^ 0xa5a5_5a5a_f0f0_0f0f;
+        if index(hash2(head, tail)) & MASK == TARGET {
+            colliding.push((head, tail));
+        }
+        candidate = candidate.wrapping_add(1);
+    }
+
+    table.reset(128, Kept::Every);
+    for (idx, &(head, tail)) in colliding.iter().enumerate() {
+        let id = u32::try_from(idx.saturating_add(1)).unwrap_or(1);
+        assert_eq!(table.probe(id, head, tail), None);
+        if idx < MAX_PROBE {
+            assert_eq!(table.probe(u32::MAX, head, tail), Some(id));
+        } else {
+            assert_eq!(table.probe(u32::MAX, head, tail), None);
+        }
+    }
+
+    for (idx, &(head, tail)) in colliding.iter().take(MAX_PROBE).enumerate() {
+        let id = u32::try_from(idx.saturating_add(1)).unwrap_or(1);
+        assert_eq!(table.probe(id, head, tail), None);
+        assert_eq!(table.probe(u32::MAX, head, tail), Some(id));
+    }
+
+    let mut grown_id = 10_000_u32;
+    let mut filler = 1_u64.wrapping_shl(40);
+    while grown_id < 10_200 {
+        let head = filler;
+        let tail = filler.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        if index(hash2(head, tail)) & MASK != TARGET {
+            assert_eq!(table.probe(grown_id, head, tail), None);
+            grown_id = grown_id.saturating_add(1);
+        }
+        filler = filler.wrapping_add(1);
+    }
+
+    for (idx, &(head, tail)) in colliding.iter().take(MAX_PROBE).enumerate() {
+        let id = u32::try_from(idx.saturating_add(1)).unwrap_or(1);
+        let found = table.probe(u32::MAX, head, tail);
+        assert!(found.is_none() || found == Some(id), "{id} -> {found:?}");
+    }
+}
+
+#[test]
+fn outline_table_retained_bytes_match_budget_after_clear() {
+    use super::super::source::Source;
+    use super::super::table::OutlineTable;
+    use super::super::term::{Spare, Terms};
+    use crate::expr::ExportNode;
+    use crate::level::LevelArena;
+
+    assert_eq!(core::mem::size_of::<OutlineTable>(), 88);
+
+    let mut table = OutlineTable::default();
+    table.clear();
+    assert_eq!(table.retained_bytes(), 0);
+
+    let mut proj_terms = Vec::with_capacity(1_025);
+    proj_terms.push(Term::for_test(Node::BVar(0), 1));
+    for idx in 0..1_024_u32 {
+        proj_terms.push(Term::for_test(
+            Node::Proj {
+                name: NameId(1),
+                idx,
+                value: TermId(0),
+            },
+            1,
+        ));
+    }
+    let mut copies = Copies::default();
+    copies.note(&proj_terms, 0..proj_terms.len(), Kept::Every);
+    copies.fit(proj_terms.len());
+    assert!(
+        copies.slots.retained_bytes() <= 41_472,
+        "1025 proj workload retained {} B",
+        copies.slots.retained_bytes()
+    );
+
+    table.reset(1_025, Kept::Every);
+    for id in 1..=1_025_u32 {
+        let _ = table.probe(id, u64::from(id), u64::from(id).wrapping_mul(3));
+    }
+    table.clear();
+    assert!(
+        table.retained_bytes() <= 41_472,
+        "1025 direct workload retained {} B",
+        table.retained_bytes()
+    );
+
+    for large in [65_536_usize, 1_048_576_usize] {
+        let mut oversized = OutlineTable::default();
+        oversized.reset(large, Kept::Every);
+        oversized.clear();
+        assert_eq!(oversized.retained_bytes(), 0, "len {large}");
+    }
+
+    let levels = LevelArena::new();
+    let mut source = Source::new(u32::MAX);
+    assert!(source.push_export(&levels, ExportNode::BVar(0)).is_some());
+    let terms = Terms::new(&source, 1 << 10, false, Spare::default());
+    let spare = terms.retire();
+    assert_eq!(spare.copies().slots.retained_bytes(), 0);
+    assert_eq!(spare.copies().near.capacity(), 0);
+}

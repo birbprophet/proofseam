@@ -593,8 +593,10 @@ const FAR_WINDOW: usize = 1 << 12;
 const FAR_MOST_KEPT: usize = 1 << 18;
 const SLOTS_MOST_KEPT: usize = 1 << 16;
 const ENTRIES_MOST_KEPT: usize = 1 << 15;
+const ENTRIES_CLEAR_KEPT: usize = 1 << 10;
 const OUTLINE_INDEX_MASK: u32 = (1 << 24) - 1;
 const OUTLINE_MAX_ENTRIES: usize = (1 << 24) - 1;
+const OUTLINE_MAX_PROBE: usize = 32;
 const NEARBY: u32 = 3;
 const HASH_MULT_32: u32 = 0x9e37_79b1;
 const PAGE_BITS: u32 = 8;
@@ -610,12 +612,18 @@ struct OutlineEntry {
 
 const _: () = assert!(core::mem::size_of::<OutlineEntry>() == 20);
 
-impl OutlineEntry {
-    const EMPTY: Self = Self {
-        head: 0,
-        tail: 0,
-        id: 0,
-    };
+fn try_vec<T: Copy>(len: usize, value: T) -> Option<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len).ok()?;
+    out.resize(len, value);
+    Some(out)
+}
+
+#[cold]
+#[inline(never)]
+fn reserve_entries(entries: &mut Vec<OutlineEntry>) -> bool {
+    let grow = entries.len().max(1);
+    entries.try_reserve_exact(grow).is_ok()
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -634,40 +642,72 @@ pub struct OutlineTable {
     kept: Kept,
 }
 
+const _: () = assert!(core::mem::size_of::<OutlineTable>() == 88);
+
 impl OutlineTable {
     pub fn clear(&mut self) {
-        self.reset(0, self.kept);
+        self.entries.clear();
+        if self.entries.capacity() > ENTRIES_CLEAR_KEPT {
+            self.entries = Vec::new();
+        }
+        if self.slots.len() > SLOTS_MOST_KEPT {
+            self.used = Vec::new();
+            self.slots = Vec::new();
+            self.mask = 0;
+            return;
+        }
+        self.used.fill(0);
     }
 
     pub fn reset(&mut self, len: usize, kept: Kept) {
         let size = len.saturating_mul(2).next_power_of_two();
         self.entries.clear();
-        if self.entries.capacity() > ENTRIES_MOST_KEPT.max(len.saturating_mul(4)) {
+        if self.entries.capacity() > ENTRIES_MOST_KEPT {
             self.entries = Vec::new();
         }
-        self.entries.push(OutlineEntry::EMPTY);
-        if self.slots.len() > SLOTS_MOST_KEPT && self.slots.len() >= size.saturating_mul(4) {
+        if self.slots.len() > SLOTS_MOST_KEPT
+            && (size <= SLOTS_MOST_KEPT || self.slots.len() >= size.saturating_mul(4))
+        {
+            self.used = Vec::new();
             self.slots = Vec::new();
+            self.mask = 0;
         }
-        self.resize(size);
         self.kept = kept;
+        if !self.try_resize(size) {
+            self.used = Vec::new();
+            self.slots = Vec::new();
+            self.mask = 0;
+        }
     }
 
-    fn resize(&mut self, size: usize) {
+    fn try_resize(&mut self, size: usize) -> bool {
         if self.slots.len() < size {
-            self.slots = vec![0; size];
+            let Some(slots) = try_vec(size, 0_u32) else {
+                return false;
+            };
+            self.slots = slots;
         }
-        self.used.clear();
-        self.used.resize(size.div_ceil(64), 0);
+        let words = size.div_ceil(64);
+        if self.used.len() < words {
+            let Some(used) = try_vec(words, 0_u64) else {
+                return false;
+            };
+            self.used = used;
+        } else if let Some(used) = self.used.get_mut(..words) {
+            used.fill(0);
+        }
         self.mask = size.wrapping_sub(1);
+        true
     }
 
     #[inline]
     pub fn probe(&mut self, id: u32, head: u64, tail: u64) -> Option<u32> {
+        let size = self.mask.wrapping_add(1);
+        let window = OUTLINE_MAX_PROBE.min(size);
         let hash = hash2(head, tail);
         let tag = hash & !OUTLINE_INDEX_MASK;
         let mut place = index(hash) & self.mask;
-        loop {
+        for _ in 0..window {
             let word = self.used.get_mut(place.wrapping_shr(6))?;
             let bit = 1_u64.rotate_left(u32::try_from(place & 63).unwrap_or(0));
             let slot = self.slots.get_mut(place)?;
@@ -676,10 +716,14 @@ impl OutlineTable {
                 if next > OUTLINE_MAX_ENTRIES {
                     return None;
                 }
+                if next == self.entries.capacity() && !reserve_entries(&mut self.entries) {
+                    return None;
+                }
+                let encoded = u32::try_from(next).ok()?;
                 *word |= bit;
-                *slot = tag | u32::try_from(next).ok()?;
+                *slot = tag | encoded;
                 self.entries.push(OutlineEntry { head, tail, id });
-                if self.kept == Kept::Every && next > map_room(self.mask, START) {
+                if self.kept == Kept::Every && self.entries.len() > map_room(size, START) {
                     self.grow();
                 }
                 return None;
@@ -700,26 +744,66 @@ impl OutlineTable {
             }
             place = place.wrapping_add(1) & self.mask;
         }
+        None
     }
 
     #[cold]
     fn grow(&mut self) {
-        self.resize(self.mask.wrapping_add(1).wrapping_mul(2));
-        for (at, entry) in (0_u32..).zip(&self.entries).skip(1) {
+        let Some(size) = self
+            .mask
+            .checked_add(1)
+            .and_then(|size| size.checked_mul(2))
+        else {
+            return;
+        };
+        let Some(slots) = try_vec(size, 0_u32) else {
+            return;
+        };
+        let Some(used) = try_vec(size.div_ceil(64), 0_u64) else {
+            return;
+        };
+        self.slots = slots;
+        self.used = used;
+        self.mask = size.wrapping_sub(1);
+        let window = OUTLINE_MAX_PROBE.min(size);
+        for (at, entry) in (0_u32..).zip(&self.entries) {
+            if entry.id == 0 {
+                continue;
+            }
             let hash = hash2(entry.head, entry.tail);
             let mut place = index(hash) & self.mask;
-            while let Some(word) = self.used.get_mut(place.wrapping_shr(6)) {
+            for _ in 0..window {
+                let Some(word) = self.used.get_mut(place.wrapping_shr(6)) else {
+                    break;
+                };
                 let bit = 1_u64.rotate_left(u32::try_from(place & 63).unwrap_or(0));
                 if *word & bit == 0 {
                     *word |= bit;
                     if let Some(slot) = self.slots.get_mut(place) {
-                        *slot = hash & !OUTLINE_INDEX_MASK | at;
+                        *slot = (hash & !OUTLINE_INDEX_MASK) | at;
                     }
                     break;
                 }
                 place = place.wrapping_add(1) & self.mask;
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) const fn retained_bytes(&self) -> usize {
+        self.used
+            .capacity()
+            .saturating_mul(core::mem::size_of::<u64>())
+            .saturating_add(
+                self.slots
+                    .capacity()
+                    .saturating_mul(core::mem::size_of::<u32>()),
+            )
+            .saturating_add(
+                self.entries
+                    .capacity()
+                    .saturating_mul(core::mem::size_of::<OutlineEntry>()),
+            )
     }
 }
 

@@ -200,3 +200,86 @@ fn replay_accepts_at_the_lower_cliff_of_both_rules() -> Made<()> {
     assert!(saved > 100 && raised > 0, "{saved} {raised}");
     Ok(())
 }
+
+fn verify_with(
+    script: &Script,
+    setup: Setup,
+) -> Made<(u32, Result<(), crate::check::KernelError>)> {
+    let mut session = Session::open(script, setup).map_err(|err| format!("{err:?}"))?;
+    session.enlist(script).map_err(|err| format!("{err:?}"))?;
+    let (checker, tables) = (&session.checker, &session.own.store);
+    let mut worker = checker.worker(tables).map_err(|err| format!("{err:?}"))?;
+    let found = worker
+        .verify(0..checker.len())
+        .map(|_| ())
+        .map_err(|(_, err)| err);
+    Ok((worker.replays(), found))
+}
+
+#[test]
+fn replay_gates_on_switch_and_resource_limits() -> Made<()> {
+    use super::super::state::Switches;
+    use crate::check::KernelError;
+
+    let step_script = workload(1)?;
+    let [first_cliff, ..] = CLIFFS;
+    let resource_cases = [
+        Limits {
+            max_steps: first_cliff.saturating_sub(1),
+            ..LIMITS
+        },
+        Limits {
+            max_depth: 1,
+            ..LIMITS
+        },
+        Limits {
+            max_nodes: 4,
+            ..LIMITS
+        },
+    ];
+    for limits in resource_cases {
+        for (switches, expected_replays) in [(Switches::NONE, 0_u32), (Switches::ALL, 1_u32)] {
+            let (replays, found) = verify_with(
+                &step_script,
+                Setup {
+                    switches,
+                    limits,
+                    ..Setup::PLAIN
+                },
+            )?;
+            assert_eq!(replays, expected_replays, "{limits:?} {switches:?}");
+            assert!(
+                matches!(
+                    found,
+                    Err(KernelError::StepLimitExceeded
+                        | KernelError::DepthLimitExceeded
+                        | KernelError::ArenaExhausted)
+                ),
+                "{limits:?} {switches:?} -> {found:?}"
+            );
+        }
+    }
+
+    let semantic_cases = [
+        "(axiom A () Type) (axiom B () Type) (axiom a () A) (thm bad () B a)\n",
+        "(axiom A () Type) (axiom a () A) (thm bad () a a)\n",
+        "(axiom A () Type) (axiom a () A) (thm bad () A (a a))\n",
+        "(thm bad () (Sort 0) (bvar 0))\n",
+    ];
+    for text in semantic_cases {
+        let script = Script::parse(text)?;
+        let (replays, found) = verify_with(&script, Setup::PLAIN)?;
+        assert_eq!(replays, 0, "{text}");
+        assert!(
+            found.is_err()
+                && !matches!(
+                    found,
+                    Err(KernelError::StepLimitExceeded
+                        | KernelError::DepthLimitExceeded
+                        | KernelError::ArenaExhausted)
+                ),
+            "{text} -> {found:?}"
+        );
+    }
+    Ok(())
+}
