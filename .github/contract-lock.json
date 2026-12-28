@@ -407,7 +407,7 @@
     {
       "id": "step:shards/Check formal models",
       "category": "workflow",
-      "oracleDigest": "sha256:53876f723a93f57604d826b5ac6e9fe11ee37427815d83f59bbc248067b52bf4",
+      "oracleDigest": "sha256:3733c1ba906d3fbcd25afe3a375bcfdd7a0ceff2e0f8d77325c8c25ad2e1d99b",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check formal models\" of job shards keeps its exact command, condition, and environment."
@@ -461,5 +461,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:fdad65240bd3bfa5ae1aa7b2131092b463de33bcd150ef932dfe6bc317277082"
+  "manifestDigest": "sha256:d96cc438e2213876cbe5abb7c65d775e615dcc3ccd969f2429dc58321e9b867d"
 }

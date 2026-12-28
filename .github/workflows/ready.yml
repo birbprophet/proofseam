@@ -558,7 +558,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: "1"
           CARGO_INCREMENTAL: "1"
-          FORMAL_JOBS: "4"
+          FORMAL_JOBS: "3"
           FORMAL_SCOPED: ${{ matrix.shard.formal_scoped }}
           FORMAL_SLOTS: ${{ matrix.shard.formal_slots }}
           FORMAL_TOTAL: ${{ matrix.shard.formal_total }}

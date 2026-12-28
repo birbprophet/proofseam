@@ -67,7 +67,7 @@ const SPLIT_SUITES = {
     suites: 2,
     breaks: 2,
   },
-  "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 3, breaks: 7 },
+  "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 4, breaks: 7 },
   "packages/core/src/realize/audit-allowlist.mbt.test.ts": {
     suites: 2,
     breaks: 43,
@@ -89,7 +89,7 @@ const SPLIT_SUITES = {
     breaks: 12,
   },
   "packages/core/src/verifier/axiom-closure.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 7,
   },
   "packages/core/src/verifier/axiom-types.mbt.test.ts": {
@@ -97,7 +97,7 @@ const SPLIT_SUITES = {
     breaks: 5,
   },
   "packages/core/src/verifier/choice-spec.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 7,
   },
   "packages/core/src/verifier/choice-target.mbt.test.ts": {
@@ -145,7 +145,7 @@ const SPLIT_SUITES = {
     breaks: 11,
   },
   "packages/core/src/verifier/meta-compare.mbt.test.ts": {
-    suites: 4,
+    suites: 5,
     breaks: 6,
   },
   "packages/core/src/verifier/meta-deps.mbt.test.ts": { suites: 5, breaks: 7 },
@@ -162,7 +162,7 @@ const SPLIT_SUITES = {
     breaks: 4,
   },
   "packages/core/src/verifier/olean-reuse.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 5,
   },
   "packages/core/src/verifier/premise-enumeration.mbt.test.ts": {
@@ -184,6 +184,26 @@ const SPLIT_SUITES = {
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     suites: 9,
     breaks: 316,
+  },
+  "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {
+    suites: 2,
+    breaks: 65,
+  },
+  "packages/core/src/verifier/meta-provenance.mbt.test.ts": {
+    suites: 2,
+    breaks: 2,
+  },
+  "packages/core/src/verifier/statement-closure.mbt.test.ts": {
+    suites: 2,
+    breaks: 4,
+  },
+  "packages/core/src/witness/zero-magic-constant.mbt.test.ts": {
+    suites: 2,
+    breaks: 157,
+  },
+  "packages/ops/src/specs-anchors.mbt.test.ts": {
+    suites: 2,
+    breaks: 43,
   },
 };
 const EXTRACTED_SUITES = {
@@ -806,7 +826,7 @@ it.effect(
       assert.include(step("Check formal models"), 'CARGO_INCREMENTAL: "1"');
       const formalStep = step("Check formal models");
       for (const line of [
-        'FORMAL_JOBS: "4"',
+        'FORMAL_JOBS: "3"',
         "FORMAL_SCOPED: ${{ matrix.shard.formal_scoped }}",
         "FORMAL_SLOTS: ${{ matrix.shard.formal_slots }}",
         "FORMAL_TOTAL: ${{ matrix.shard.formal_total }}",
@@ -845,7 +865,7 @@ it.effect(
               FAILING: input.failing,
               BASE: input.base,
               DIFF: "packages/core/src/verifier/sandbox.ts",
-              FORMAL_JOBS: "4",
+              FORMAL_JOBS: "3",
               FORMAL_SCOPED: input.scoped,
               FORMAL_SLOTS: input.slots,
               FORMAL_TOTAL: "9",

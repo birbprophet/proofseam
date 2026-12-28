@@ -3521,7 +3521,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/tape-replay.fake.ts",
-        "packages/core/src/verifier/axiom-closure-2.mbt.test.ts"
+        "packages/core/src/verifier/axiom-closure-2.mbt.test.ts",
+        "packages/core/src/verifier/axiom-closure-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3533,7 +3534,17 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .thmInfo v => return (c, [], [v.type, v.value])",
           "replace": "| .thmInfo v => return (c, [], [v.type])"
-        },
+        }
+      ]
+    },
+    "packages/core/src/verifier/axiom-closure-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/axiom-closure-2.mbt.test.ts",
+        "packages/core/src/verifier/axiom-closure.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .defnInfo v => return (c, [], [v.type, v.value])",
@@ -3550,7 +3561,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/tape-replay.fake.ts",
-        "packages/core/src/verifier/axiom-closure.mbt.test.ts"
+        "packages/core/src/verifier/axiom-closure.mbt.test.ts",
+        "packages/core/src/verifier/axiom-closure-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3896,7 +3908,8 @@
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/olean-reuse-2.mbt.test.ts",
-        "packages/core/src/verifier/olean-harness.fake.ts"
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/olean-reuse-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3910,7 +3923,19 @@
           "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
           "replace": "",
           "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/olean-reuse-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/olean-reuse-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/olean-reuse.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "sandbox=${sbTag}${reuseTag}`,",
@@ -3925,7 +3950,8 @@
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/olean-reuse.mbt.test.ts",
-        "packages/core/src/verifier/olean-harness.fake.ts"
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/olean-reuse-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -5715,7 +5741,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/driver-batch.fake.ts",
-        "packages/core/src/verifier/choice-spec-2.mbt.test.ts"
+        "packages/core/src/verifier/choice-spec-2.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-3.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -5728,7 +5755,18 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isTaggedSpec code d.name)\n  | _ => false",
           "replace": "true)\n  | _ => false"
-        },
+        }
+      ]
+    },
+    "packages/core/src/verifier/choice-spec-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/verifier/choice-spec-2.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "code.tagged.contains ((Name.str p s).str \"_unsafe_rec\")",
@@ -5991,7 +6029,8 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/choice-spec.mbt.test.ts",
-        "packages/core/src/verifier/driver-batch.fake.ts"
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/verifier/choice-spec-3.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -8379,7 +8418,8 @@
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/olean-stage.ts",
         "packages/core/src/verifier/statement-immutability.ts",
-        "packages/core/src/verifier/olean-harness.fake.ts"
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/statement-closure-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -8391,7 +8431,20 @@
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
           "replace": "      checkRootPins({ roots: policy.roots, oleans });"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/statement-closure-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/statement-closure.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
@@ -8536,7 +8589,8 @@
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
-        "packages/cli/src/verify-refusal-3.mbt.test.ts"
+        "packages/cli/src/verify-refusal-3.mbt.test.ts",
+        "packages/cli/src/verify-refusal-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -8562,14 +8616,30 @@
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
-        "packages/cli/src/verify-refusal.mbt.test.ts"
+        "packages/cli/src/verify-refusal.mbt.test.ts",
+        "packages/cli/src/verify-refusal-4.mbt.test.ts"
       ],
       "breaks": [
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "...(ok\n          ? {}\n          : {",
           "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/verify-refusal-4.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/verify-refusal-2.mbt.test.ts",
+        "packages/cli/src/verify-refusal.mbt.test.ts",
+        "packages/cli/src/verify-refusal-3.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/cli/src/cli-shared.ts",
           "find": "i.reports.length === 0\n    ? `${i.moduleName} has",
@@ -8586,7 +8656,8 @@
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal.mbt.test.ts",
-        "packages/cli/src/verify-refusal-3.mbt.test.ts"
+        "packages/cli/src/verify-refusal-3.mbt.test.ts",
+        "packages/cli/src/verify-refusal-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10036,7 +10107,8 @@
         "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare-4.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10050,7 +10122,25 @@
           "find": "if isMetaModule (parseName ms) then return []",
           "replace": "if false then return []",
           "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "if isMetaModule mn then continue",
@@ -10071,7 +10161,8 @@
         "packages/core/src/verifier/meta-compare.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare-4.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10094,7 +10185,8 @@
         "packages/core/src/verifier/meta-compare.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare-4.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10116,7 +10208,8 @@
         "packages/core/src/verifier/meta-compare.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare-3.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10165,7 +10258,8 @@
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/statement-immutability.ts",
-        "packages/core/src/verifier/olean-harness.fake.ts"
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-provenance-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10173,7 +10267,19 @@
           "find": "...(oleans.length === 0\n        ? {}\n        : {\n            reusedOleans: {",
           "replace": "...(oleans.length === 0 || theoremCount === 0\n        ? {}\n        : {\n            reusedOleans: {",
           "killedBy": "records a changed or relabelled library in receipts that claim no theorem"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-provenance-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-provenance.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
           "find": "denyImport(`Plain external module ${importer} imports ${imp}`);",
@@ -20386,7 +20492,8 @@
         "packages/core/src/witness/zero-magic-provenance.ts",
         "packages/core/src/witness/ast-walker.ts",
         "packages/core/src/contract/text.ts",
-        "packages/core/src/witness/zero-magic-harness.fake.ts"
+        "packages/core/src/witness/zero-magic-harness.fake.ts",
+        "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -20862,7 +20969,21 @@
           "find": "names.isExternalValue([...part, name])",
           "replace": "false",
           "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
-        },
+        }
+      ]
+    },
+    "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/zero-magic-constant.ts",
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/zero-magic-provenance.ts",
+        "packages/core/src/witness/ast-walker.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/witness/zero-magic-harness.fake.ts",
+        "packages/core/src/witness/zero-magic-constant.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
           "find": "return binding?.role ?? loaderNameRole(binding?.path?.at(-1) ?? name);",
@@ -21454,7 +21575,8 @@
       "covers": [
         "packages/ops/src/specs-anchors.ts",
         ".github/workflows/ready.yml",
-        "packages/ops/src/specs-anchors-harness.fake.ts"
+        "packages/ops/src/specs-anchors-harness.fake.ts",
+        "packages/ops/src/specs-anchors-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -21588,7 +21710,18 @@
           "find": "breaks: S.NonEmptyArray(S.Unknown)",
           "replace": "breaks: S.Array(S.Unknown)",
           "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/ops/src/specs-anchors-2.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/specs-anchors.ts",
+        ".github/workflows/ready.yml",
+        "packages/ops/src/specs-anchors-harness.fake.ts",
+        "packages/ops/src/specs-anchors.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/ops/src/specs-anchors.ts",
           "find": "S.decodeUnknownResult(MutationBreak, strict)",
@@ -22839,7 +22972,8 @@
     },
     "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {
       "covers": [
-        "packages/core/src/contract/reconciliation-convergence-seam.ts"
+        "packages/core/src/contract/reconciliation-convergence-seam.ts",
+        "packages/core/src/contract/reconciliation-convergence-seam-2.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -23040,7 +23174,16 @@
           "find": "Math.max(probeAgeMs, scenario.horizonMs - 1 - probeAgeMs)",
           "replace": "probeAgeMs",
           "killedBy": "reconciliation convergence seam refutes every scan shorter than the full week at every probed age"
-        },
+        }
+      ]
+    },
+    "packages/core/src/contract/reconciliation-convergence-seam-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/reconciliation-convergence-seam.ts",
+        "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "if (node.nowMs < scenario.nowMs)",

@@ -32,7 +32,7 @@ export interface Relock {
 }
 const APPROVED_RELOCK: Relock = {
   base: "sha256:49b8861f465b2a4145d42ff6f5b28defc37ccfb41b2d2e785a552256d6770b16",
-  head: "sha256:fdad65240bd3bfa5ae1aa7b2131092b463de33bcd150ef932dfe6bc317277082",
+  head: "sha256:d96cc438e2213876cbe5abb7c65d775e615dcc3ccd969f2429dc58321e9b867d",
 };
 
 const isApprovedRelock = (input: {
