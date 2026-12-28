@@ -331,6 +331,27 @@ it.effect(
                 shell: undefined,
               })
             );
+            assert.isFalse(
+              commandEnforced({
+                run: `${GATE}\n${GATE} || true`,
+                required: GATE,
+                shell: undefined,
+              })
+            );
+            assert.isFalse(
+              commandEnforced({
+                run: `${GATE} || true\n${GATE}`,
+                required: GATE,
+                shell: undefined,
+              })
+            );
+            assert.isFalse(
+              commandEnforced({
+                run: `{\n${GATE}\n} || true\n${GATE}`,
+                required: GATE,
+                shell: undefined,
+              })
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

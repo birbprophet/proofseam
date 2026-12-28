@@ -2695,7 +2695,8 @@
         "rust/proofseam-kcheck/tests/conformance/rules.rs",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
-        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2742,7 +2743,8 @@
         "rust/proofseam-kcheck/tests/conformance/rules.rs",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
-        "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2761,18 +2763,6 @@
           "file": "rust/proofseam-kcheck-core/src/inductive.rs",
           "find": "!self.mentions_family(term)?,",
           "replace": "true || !self.mentions_family(term)?,",
-          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/inductive.rs",
-          "find": "universes.get(usize::from(large)..) == Some(params.as_slice()),",
-          "replace": "true || universes.get(usize::from(large)..) == Some(params.as_slice()),",
-          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/nat.rs",
-          "find": "(top.is_power_of_two() && low.iter().all(|&limb| limb == 0))",
-          "replace": "(top.is_power_of_two() && low.iter().all(|_| true))",
           "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
         }
       ]
@@ -5742,7 +5732,9 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/driver-batch.fake.ts",
         "packages/core/src/verifier/choice-spec-2.mbt.test.ts",
-        "packages/core/src/verifier/choice-spec-3.mbt.test.ts"
+        "packages/core/src/verifier/choice-spec-3.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-4.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-5.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -5763,7 +5755,9 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/driver-batch.fake.ts",
         "packages/core/src/verifier/choice-spec-2.mbt.test.ts",
-        "packages/core/src/verifier/choice-spec.mbt.test.ts"
+        "packages/core/src/verifier/choice-spec.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-4.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-5.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -5782,7 +5776,8 @@
     "packages/core/src/verifier/olean-boundary.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
-        "packages/core/src/verifier/olean-harness.fake.ts"
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/olean-boundary-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -5794,16 +5789,6 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if kind matches .macroInline then compiled := compiled.insert name",
           "replace": "let _ := (name, kind)"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "for c in cs do unless isPlainName c do die s!\"olean-extension",
-          "replace": "for c in cs do unless true do die s!\"olean-extension"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "for (ms, data) in inspected do checkSimpEntries ms data vacEnv",
-          "replace": "let _ := inspected"
         }
       ],
       "timeoutSeconds": 120
@@ -6030,7 +6015,9 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/choice-spec.mbt.test.ts",
         "packages/core/src/verifier/driver-batch.fake.ts",
-        "packages/core/src/verifier/choice-spec-3.mbt.test.ts"
+        "packages/core/src/verifier/choice-spec-3.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-4.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-5.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -6038,16 +6025,6 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(targetType d.type).isSort ||",
           "replace": "false ||"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "        choosing := choosing.insert user\n        todo := user :: todo",
-          "replace": "        choosing := choosing.insert user"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if choosing.contains c then 1 else 0",
-          "replace": "0"
         }
       ]
     },
@@ -8464,18 +8441,14 @@
         "packages/cli/src/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/statement-inspect.ts",
-        "packages/core/src/verifier/statement-immutability.ts"
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/cli/src/base-statements-2.mbt.test.ts"
       ],
       "breaks": [
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "              ? { includeImports: true }\n",
           "replace": "              ? {}\n"
-        },
-        {
-          "file": "packages/cli/src/cli-commands.ts",
-          "find": "              includeImports: true,\n            },",
-          "replace": "            },"
         }
       ],
       "timeoutSeconds": 120
@@ -13219,7 +13192,8 @@
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -13481,7 +13455,8 @@
         "packages/core/src/witness/obligation-tautology.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -13737,7 +13712,8 @@
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -13979,240 +13955,6 @@
           "find": "if (v !== undef && !(values.isBoolean(v) && falsifiable)) check(v);",
           "replace": "if (values.isTracked(v)) check(v);",
           "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (!complete && grows) dropFields(cell, (k) => k === \"length\");",
-          "replace": "",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (X.isNode(body)) havoc(before, body, mine);",
-          "replace": "",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (values.truth(e.value) !== false)",
-          "replace": "if (false)",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "arg = out.value;",
-          "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/dx.ts",
-          "find": "record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);",
-          "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "strict && i === 1",
-          "replace": "false",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "return asCondition(b.value, true);",
-          "replace": "return asCondition(b.value, false);",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "return isArray || exact ? size : undefined;",
-          "replace": "return size;",
-          "killedBy": "follows JavaScript when an array, a record, or an unknown value has its length assigned"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "convert(st, v);\n        resize(",
-          "replace": "resize(",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-values.ts",
-          "find": "return a <= b ? a >= b : false;",
-          "replace": "return a <= b;",
-          "killedBy": "claims a loose comparison of primitives exactly when the assertion library always accepts it"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-values.ts",
-          "find": "strict ? x === y : looseEqual(x, y)",
-          "replace": "x === y",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "(kind === \"equal\" && values.isBoolean(a))",
-          "replace": "kind === \"equal\"",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "parts = v.isArray ? [...cell.fields.values()] : [];",
-          "replace": "parts = v.isArray ? A.flatMap([...cell.fields], ([k, x]) => (isIndex(k) ? [x] : [])) : [];",
-          "killedBy": "keeps an alias claim after an assertion only when running that assertion changes no state"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-values.ts",
-          "find": "if (v.tag === \"choice\") return v.options;\n    return v.tag",
-          "replace": "return v.tag",
-          "killedBy": "keeps an alias claim after an assertion only when running that assertion changes no state"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "dropFields(cell, () => true);\n      cell.memos.clear();\n      cell.complete",
-          "replace": "cell.fields.clear();\n      cell.memos.clear();\n      cell.complete",
-          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (!cell.escaped) dropFields(cell, () => true);",
-          "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (mayAct(v)) laden.add(base);",
-          "replace": "laden.add(base);",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "hides ||= mayAct(v) || mayAct(w);",
-          "replace": "",
-          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "write(st, into, null, fresh(undefined, cell.hides));\n      target.roams",
-          "replace": "target.fields.clear();\n      target.complete = false;\n      target.roams",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "const kept = !remade && cell.traps.size === 0;",
-          "replace": "const kept = !remade;",
-          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (values.isRoaming(base)) exposeEverything(st);\n    invalidate",
-          "replace": "invalidate",
-          "killedBy": "runs a getter or setter that any read or write might reach"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (matcher === \"deep\")",
-          "replace": "if (false)",
-          "killedBy": "runs a getter or setter that any read or write might reach"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "access(st, v, cell.traps);",
-          "replace": "",
-          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (isComputed(key)) forget(cell, key);",
-          "replace": "",
-          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "(rivals.length === 0 ? cell.fields : cell.memos).set(key, either)",
-          "replace": "cell.fields.set(key, either)",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (round === MAX_ROUNDS || covers(st, mine, next)) break;",
-          "replace": "break;",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "return base.tag === \"obj\" && inherits(key, base.isArray)",
-          "replace": "return false",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "...(cell.complete ? [] : cell.traps)",
-          "replace": "",
-          "killedBy": "runs a getter or setter that any read or write might reach"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "cell.memos.clear();\n    dropFields(cell, isComputed);",
-          "replace": "dropFields(cell, isComputed);",
-          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "for (let i = 0; i < text.length; i += 1)",
-          "replace": "for (let i = 0; i < 1; i += 1)",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "ownEntries(cell.fields),\n",
-          "replace": "[...cell.fields],\n",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "Number(key) <= MAX_INDEX;",
-          "replace": "true;",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "unsure: new Set(c.unsure)",
-          "replace": "unsure: c.unsure",
-          "killedBy": "copies a property that may be absent only where JavaScript always copies it"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "settle(cell, key);\n    if (!Str",
-          "replace": "if (!Str",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (cell.unsure.has(k)) made.unsure.add(k);",
-          "replace": "",
-          "killedBy": "copies a property that may be absent only where JavaScript always copies it"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (cell.unsure.delete(key)) cell.jumbled = true;",
-          "replace": "cell.unsure.delete(key);",
-          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (!cell.jumbled && cell.complete) return;",
-          "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "effects();\n    for (const [k] of entries)",
-          "replace": "for (const [k] of entries)",
-          "killedBy": "assumes no order of named keys that an overwrite, a deletion, or a branch may change"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (base.tag === \"obj\" && base.isArray && mayAct(v)) convert(st, v);",
-          "replace": "",
-          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
         }
       ],
       "timeoutSeconds": 120
@@ -14233,7 +13975,8 @@
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -14495,7 +14238,8 @@
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -14637,7 +14381,8 @@
         "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -14773,7 +14518,8 @@
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -15035,7 +14781,8 @@
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -15177,7 +14924,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-controls.fake.ts"
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -20493,7 +20241,8 @@
         "packages/core/src/witness/ast-walker.ts",
         "packages/core/src/contract/text.ts",
         "packages/core/src/witness/zero-magic-harness.fake.ts",
-        "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts"
+        "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts",
+        "packages/core/src/witness/zero-magic-constant-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -20735,240 +20484,6 @@
           "find": "isTrustedRoot({ name: rootName, policy }) &&\n        nameProvenance(rootName) === \"verified\"",
           "replace": "isTrustedRoot({ name: rootName, policy })",
           "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "return prov === \"verified\" && isLiveStateCall({ path, policy })",
-          "replace": "return prov === \"verified\"",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "return isLiveStateCall({ path: resolved, policy }) ? \"verified\" : \"input\";",
-          "replace": "return \"verified\";",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "isTrustedRustType(type) ? \"verified\" : \"input\"",
-          "replace": "\"verified\"",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "} else if (isUnverifiedRoot(name)) {",
-          "replace": "} else if (false) {",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "          isUnverifiedRoot(name) &&\n",
-          "replace": "          false &&\n",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "  rustPending ??= startRustParser(load).finally(() => {\n    rustPending = undefined;\n  });",
-          "replace": "  rustPending ??= startRustParser(load);",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT refuses Rust while unavailable and recovers on demand"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "let rustParser: Parser | undefined;",
-          "replace": "await loadWasm(\"tree-sitter-rust\", \"tree-sitter-rust.wasm\");\nlet rustParser: Parser | undefined;",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT imports without WASM and refuses Rust before either language"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (resolved === undefined) return false;",
-          "replace": "if (resolved === undefined) return true;",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "segments[i] === part",
-          "replace": "segments[i]?.startsWith(part) === true",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (target === undefined || scope.declared.has(head))\n        return NAMED_UNKNOWN;",
-          "replace": "if (target === undefined) return NAMED_UNKNOWN;",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "  ...policy.governedConfigModules,\n",
-          "replace": "",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
-        },
-        {
-          "file": "packages/core/src/contract/text.ts",
-          "find": "(!Str.startsWith(\".\")(s) && !/\\s/u.test(s)) ||",
-          "replace": "true ||",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "    isExternalRoot(name) ||\n",
-          "replace": "    false ||\n",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "const external = isModuleLoad(init);",
-          "replace": "const external = false;",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "isExternalRoot(name) && !isTrustedRoot({ name, policy })",
-          "replace": "false",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        names.isExternalConstArgument(segments)\n",
-          "replace": "        false\n",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "          isExternalRustPath(node)\n",
-          "replace": "          false\n",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "if (free && names.isExternalValue(path))",
-          "replace": "if (false)",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (scope.files.has(head)) return { kind: \"path\", path: [\"self\", ...path] };",
-          "replace": "if (scope.files.has(head)) return { kind: \"member\" };",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "      !isStandard(origin)\n",
-          "replace": "      true\n",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return isCandidate && isUngoverned(path);",
-          "replace": "return isCandidate && isScreaming(name) && isUngoverned(path);",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "        name !== \"Self\" &&\n",
-          "replace": "        isScreaming(name) &&\n",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return path.length === 1 || isUpper(head)",
-          "replace": "return true",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT keeps glob, generic, and call-only trust from vouching for external Rust values"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "        return walk(origin.scope, rest, undefined, seen);",
-          "replace": "        return { kind: \"member\" };",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "if (head === \"::\") return { kind: \"path\", path: rest };",
-          "replace": "",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "        return hasMember(origin.scope, origin.name, member, seen)\n          ? { kind: \"member\" }\n          : UNKNOWN;",
-          "replace": "        return { kind: \"member\" };",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return !constGenerics.has(origin.name);",
-          "replace": "return true;",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "    if (isExternalLoad(node) || loaderRole(node) !== undefined) {\n      emitExternalLoad(node, ctxName);",
-          "replace": "    if (false) {\n      emitExternalLoad(node, ctxName);",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses inline require and dynamic import values without a binding"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "if (settles) emitExternalLoad(callee, ctxName);",
-          "replace": "",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses inline require and dynamic import values without a binding"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        ? moduleProvenance(tsStaticString(args[0]))\n        : \"unverified\";",
-          "replace": "        ? moduleProvenance(tsStaticString(args[0]))\n        : \"input\";",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses inline require and dynamic import values without a binding"
-        },
-        {
-          "file": "packages/core/src/witness/dx.ts",
-          "find": "code: GATE_REFUSALS.has(finding.code)",
-          "replace": "code: false",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
-        },
-        {
-          "file": "packages/core/src/contract/text.ts",
-          "find": "isBaselinable(code) || \"an analyzer refusal has no baseline\"",
-          "replace": "true",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "extend(walk(scope, target, NO_ENV, seen), rest, seen)",
-          "replace": "({ kind: \"member\" } as Origin)",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT accepts versioned governed config, live chain state, and explicit trivial identities in TS/JS and Rust"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "(origin.globbed === undefined || origin.globbed === 1)",
-          "replace": "(origin.globbed === undefined || origin.globbed >= 1)",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "      return walk(origin.scope, path, undefined, seen);",
-          "replace": "      return { kind: \"member\" };",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "owner.scope === scope &&\n        owner.name === name &&",
-          "replace": "true &&",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-provenance.ts",
-          "find": "return traitHas(origin.traits, member, seen)",
-          "replace": "return true",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "valueOf(name)?.item ?? valueOf(name) === undefined;",
-          "replace": "valueOf(name) === undefined;",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "names.isExternalValue([...part, name])",
-          "replace": "false",
-          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
         }
       ]
     },
@@ -20981,7 +20496,8 @@
         "packages/core/src/witness/ast-walker.ts",
         "packages/core/src/contract/text.ts",
         "packages/core/src/witness/zero-magic-harness.fake.ts",
-        "packages/core/src/witness/zero-magic-constant.mbt.test.ts"
+        "packages/core/src/witness/zero-magic-constant.mbt.test.ts",
+        "packages/core/src/witness/zero-magic-constant-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -24396,6 +23912,613 @@
           "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseAdversarialRevertCost(outcome.message);",
           "replace": "    if (false)\n      return C.refuseAdversarialRevertCost(\"\");",
           "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
+        }
+      ]
+    },
+    "packages/cli/src/base-statements-2.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/index.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/cli/src/base-statements.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "              includeImports: true,\n            },",
+          "replace": "            },"
+        }
+      ]
+    },
+    "packages/core/src/verifier/olean-boundary-2.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/olean-boundary.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for c in cs do unless isPlainName c do die s!\"olean-extension",
+          "replace": "for c in cs do unless true do die s!\"olean-extension"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for (ms, data) in inspected do checkSimpEntries ms data vacEnv",
+          "replace": "let _ := inspected"
+        }
+      ]
+    },
+    "packages/core/src/witness/zero-magic-constant-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/zero-magic-constant.ts",
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/zero-magic-provenance.ts",
+        "packages/core/src/witness/ast-walker.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/witness/zero-magic-harness.fake.ts",
+        "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts",
+        "packages/core/src/witness/zero-magic-constant.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return prov === \"verified\" && isLiveStateCall({ path, policy })",
+          "replace": "return prov === \"verified\"",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return isLiveStateCall({ path: resolved, policy }) ? \"verified\" : \"input\";",
+          "replace": "return \"verified\";",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "isTrustedRustType(type) ? \"verified\" : \"input\"",
+          "replace": "\"verified\"",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "} else if (isUnverifiedRoot(name)) {",
+          "replace": "} else if (false) {",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          isUnverifiedRoot(name) &&\n",
+          "replace": "          false &&\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "  rustPending ??= startRustParser(load).finally(() => {\n    rustPending = undefined;\n  });",
+          "replace": "  rustPending ??= startRustParser(load);",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT refuses Rust while unavailable and recovers on demand"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "let rustParser: Parser | undefined;",
+          "replace": "await loadWasm(\"tree-sitter-rust\", \"tree-sitter-rust.wasm\");\nlet rustParser: Parser | undefined;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT imports without WASM and refuses Rust before either language"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (resolved === undefined) return false;",
+          "replace": "if (resolved === undefined) return true;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "segments[i] === part",
+          "replace": "segments[i]?.startsWith(part) === true",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (target === undefined || scope.declared.has(head))\n        return NAMED_UNKNOWN;",
+          "replace": "if (target === undefined) return NAMED_UNKNOWN;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "  ...policy.governedConfigModules,\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(!Str.startsWith(\".\")(s) && !/\\s/u.test(s)) ||",
+          "replace": "true ||",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    isExternalRoot(name) ||\n",
+          "replace": "    false ||\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "const external = isModuleLoad(init);",
+          "replace": "const external = false;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "isExternalRoot(name) && !isTrustedRoot({ name, policy })",
+          "replace": "false",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        names.isExternalConstArgument(segments)\n",
+          "replace": "        false\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          isExternalRustPath(node)\n",
+          "replace": "          false\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (free && names.isExternalValue(path))",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (scope.files.has(head)) return { kind: \"path\", path: [\"self\", ...path] };",
+          "replace": "if (scope.files.has(head)) return { kind: \"member\" };",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      !isStandard(origin)\n",
+          "replace": "      true\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return isCandidate && isUngoverned(path);",
+          "replace": "return isCandidate && isScreaming(name) && isUngoverned(path);",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses imported constants under any name without governed provenance"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        name !== \"Self\" &&\n",
+          "replace": "        isScreaming(name) &&\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return path.length === 1 || isUpper(head)",
+          "replace": "return true",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT keeps glob, generic, and call-only trust from vouching for external Rust values"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        return walk(origin.scope, rest, undefined, seen);",
+          "replace": "        return { kind: \"member\" };",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (head === \"::\") return { kind: \"path\", path: rest };",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        return hasMember(origin.scope, origin.name, member, seen)\n          ? { kind: \"member\" }\n          : UNKNOWN;",
+          "replace": "        return { kind: \"member\" };",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return !constGenerics.has(origin.name);",
+          "replace": "return true;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses renamed, re-exported, and name-colliding Rust imports in value and const generic positions"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    if (isExternalLoad(node) || loaderRole(node) !== undefined) {\n      emitExternalLoad(node, ctxName);",
+          "replace": "    if (false) {\n      emitExternalLoad(node, ctxName);",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses inline require and dynamic import values without a binding"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (settles) emitExternalLoad(callee, ctxName);",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses inline require and dynamic import values without a binding"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        ? moduleProvenance(tsStaticString(args[0]))\n        : \"unverified\";",
+          "replace": "        ? moduleProvenance(tsStaticString(args[0]))\n        : \"input\";",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses inline require and dynamic import values without a binding"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "code: GATE_REFUSALS.has(finding.code)",
+          "replace": "code: false",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "isBaselinable(code) || \"an analyzer refusal has no baseline\"",
+          "replace": "true",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "extend(walk(scope, target, NO_ENV, seen), rest, seen)",
+          "replace": "({ kind: \"member\" } as Origin)",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT accepts versioned governed config, live chain state, and explicit trivial identities in TS/JS and Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(origin.globbed === undefined || origin.globbed === 1)",
+          "replace": "(origin.globbed === undefined || origin.globbed >= 1)",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      return walk(origin.scope, path, undefined, seen);",
+          "replace": "      return { kind: \"member\" };",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "owner.scope === scope &&\n        owner.name === name &&",
+          "replace": "true &&",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return traitHas(origin.traits, member, seen)",
+          "replace": "return true",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "valueOf(name)?.item ?? valueOf(name) === undefined;",
+          "replace": "valueOf(name) === undefined;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "names.isExternalValue([...part, name])",
+          "replace": "false",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves Rust names through module scopes, re-exports, and associated items"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/inductive.rs",
+          "find": "universes.get(usize::from(large)..) == Some(params.as_slice()),",
+          "replace": "true || universes.get(usize::from(large)..) == Some(params.as_slice()),",
+          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "(top.is_power_of_two() && low.iter().all(|&limb| limb == 0))",
+          "replace": "(top.is_power_of_two() && low.iter().all(|_| true))",
+          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
+        }
+      ]
+    },
+    "packages/core/src/verifier/choice-spec-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/choice-spec.mbt.test.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/verifier/choice-spec-3.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-2.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-5.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "        choosing := choosing.insert user\n        todo := user :: todo",
+          "replace": "        choosing := choosing.insert user"
+        }
+      ]
+    },
+    "packages/core/src/verifier/choice-spec-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/choice-spec.mbt.test.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/verifier/choice-spec-3.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-2.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-4.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if choosing.contains c then 1 else 0",
+          "replace": "0"
+        }
+      ]
+    },
+    "packages/core/src/witness/obligation-tautology-10.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!complete && grows) dropFields(cell, (k) => k === \"length\");",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (X.isNode(body)) havoc(before, body, mine);",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (values.truth(e.value) !== false)",
+          "replace": "if (false)",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "arg = out.value;",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "strict && i === 1",
+          "replace": "false",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "return asCondition(b.value, true);",
+          "replace": "return asCondition(b.value, false);",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "return isArray || exact ? size : undefined;",
+          "replace": "return size;",
+          "killedBy": "follows JavaScript when an array, a record, or an unknown value has its length assigned"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "convert(st, v);\n        resize(",
+          "replace": "resize(",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return a <= b ? a >= b : false;",
+          "replace": "return a <= b;",
+          "killedBy": "claims a loose comparison of primitives exactly when the assertion library always accepts it"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "strict ? x === y : looseEqual(x, y)",
+          "replace": "x === y",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "(kind === \"equal\" && values.isBoolean(a))",
+          "replace": "kind === \"equal\"",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "parts = v.isArray ? [...cell.fields.values()] : [];",
+          "replace": "parts = v.isArray ? A.flatMap([...cell.fields], ([k, x]) => (isIndex(k) ? [x] : [])) : [];",
+          "killedBy": "keeps an alias claim after an assertion only when running that assertion changes no state"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (v.tag === \"choice\") return v.options;\n    return v.tag",
+          "replace": "return v.tag",
+          "killedBy": "keeps an alias claim after an assertion only when running that assertion changes no state"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "dropFields(cell, () => true);\n      cell.memos.clear();\n      cell.complete",
+          "replace": "cell.fields.clear();\n      cell.memos.clear();\n      cell.complete",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!cell.escaped) dropFields(cell, () => true);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (mayAct(v)) laden.add(base);",
+          "replace": "laden.add(base);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "hides ||= mayAct(v) || mayAct(w);",
+          "replace": "",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "write(st, into, null, fresh(undefined, cell.hides));\n      target.roams",
+          "replace": "target.fields.clear();\n      target.complete = false;\n      target.roams",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const kept = !remade && cell.traps.size === 0;",
+          "replace": "const kept = !remade;",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (values.isRoaming(base)) exposeEverything(st);\n    invalidate",
+          "replace": "invalidate",
+          "killedBy": "runs a getter or setter that any read or write might reach"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (matcher === \"deep\")",
+          "replace": "if (false)",
+          "killedBy": "runs a getter or setter that any read or write might reach"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "access(st, v, cell.traps);",
+          "replace": "",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (isComputed(key)) forget(cell, key);",
+          "replace": "",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "(rivals.length === 0 ? cell.fields : cell.memos).set(key, either)",
+          "replace": "cell.fields.set(key, either)",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (round === MAX_ROUNDS || covers(st, mine, next)) break;",
+          "replace": "break;",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "return base.tag === \"obj\" && inherits(key, base.isArray)",
+          "replace": "return false",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "...(cell.complete ? [] : cell.traps)",
+          "replace": "",
+          "killedBy": "runs a getter or setter that any read or write might reach"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "cell.memos.clear();\n    dropFields(cell, isComputed);",
+          "replace": "dropFields(cell, isComputed);",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "for (let i = 0; i < text.length; i += 1)",
+          "replace": "for (let i = 0; i < 1; i += 1)",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "ownEntries(cell.fields),\n",
+          "replace": "[...cell.fields],\n",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "Number(key) <= MAX_INDEX;",
+          "replace": "true;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "unsure: new Set(c.unsure)",
+          "replace": "unsure: c.unsure",
+          "killedBy": "copies a property that may be absent only where JavaScript always copies it"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "settle(cell, key);\n    if (!Str",
+          "replace": "if (!Str",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (cell.unsure.has(k)) made.unsure.add(k);",
+          "replace": "",
+          "killedBy": "copies a property that may be absent only where JavaScript always copies it"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (cell.unsure.delete(key)) cell.jumbled = true;",
+          "replace": "cell.unsure.delete(key);",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!cell.jumbled && cell.complete) return;",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "effects();\n    for (const [k] of entries)",
+          "replace": "for (const [k] of entries)",
+          "killedBy": "assumes no order of named keys that an overwrite, a deletion, or a branch may change"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (base.tag === \"obj\" && base.isArray && mayAct(v)) convert(st, v);",
+          "replace": "",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
         }
       ]
     }

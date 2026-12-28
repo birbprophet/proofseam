@@ -448,6 +448,49 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:eefd2e768cef6b037e1a99c933c267067ccaa4b79feecdae55bcdf283d2d35f5",
   },
+  {
+    suite: "mbt packages/cli/src/base-statements.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:5d06f8433fbc125c8d947fecc650c2247942f7f1b50f0a277ef7741f84177d16",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/olean-boundary.mbt.test.ts",
+    from: 2,
+    to: 4,
+    digest:
+      "sha256:740582d4e66844c1a11724b5a0951a536d8e80f7b1a3693c46632c534f9cb7e6",
+  },
+  {
+    suite: "mbt packages/core/src/witness/zero-magic-constant.mbt.test.ts",
+    from: 40,
+    to: 79,
+    digest:
+      "sha256:f010625d1a1febd0ac078518996f63a90754fe732a6c197203927c23f721a6c3",
+  },
+  {
+    suite:
+      "mbt packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+    from: 3,
+    to: 5,
+    digest:
+      "sha256:871caa866d72eb45265686126c6658fa8e38bfb16ece86534180c7f91e667c93",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/choice-spec-2.mbt.test.ts",
+    from: 1,
+    to: 3,
+    digest:
+      "sha256:451747199c20540ee9e3622ff2fe1c585bf759f3a2a82f1fe133f4ff526b9583",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-2.mbt.test.ts",
+    from: 40,
+    to: 79,
+    digest:
+      "sha256:684623209feba567fc34f58e9ad1c2344b6bfce5eff53c898edd2ebc00a5a0c8",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>

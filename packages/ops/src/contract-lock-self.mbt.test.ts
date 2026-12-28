@@ -354,9 +354,32 @@ const EDITS = {
     breaks: ["job:packages"],
   },
   weakRust: {
-    find: "          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core\n",
+    find: '          [[ "$RUST_PART" =~ ^[12]$ ]]\n',
+    replace: '          exit 0\n          [[ "$RUST_PART" =~ ^[12]$ ]]\n',
+    breaks: ["step:rust/Check Rust", "neutralized-gate-command"],
+  },
+  weakRustNoRun: {
+    find: "          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib --no-run\n",
     replace:
-      "          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core || true\n",
+      "          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib --no-run || true\n",
+    breaks: ["step:rust/Check Rust", "neutralized-gate-command"],
+  },
+  weakRustList: {
+    find: '          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --list --format=terse > "$list_file"\n',
+    replace:
+      '          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --list --format=terse > "$list_file" || true\n',
+    breaks: ["step:rust/Check Rust", "neutralized-gate-command"],
+  },
+  weakRustExact: {
+    find: '          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --exact "${mine[@]}" | tee "$out"\n',
+    replace:
+      '          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --exact "${mine[@]}" | tee "$out" || true\n',
+    breaks: ["step:rust/Check Rust", "neutralized-gate-command"],
+  },
+  weakRustDoc: {
+    find: "            cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --doc\n",
+    replace:
+      "            cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --doc || true\n",
     breaks: ["step:rust/Check Rust", "neutralized-gate-command"],
   },
   weakFormal: {
