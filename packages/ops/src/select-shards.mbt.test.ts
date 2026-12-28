@@ -2009,7 +2009,18 @@ it.effect(
         mixedCoreTsPlan.formalTargets ?? [],
         "packages/core/src/contract/solana-tx-envelope.ts"
       );
-      const expectedCoreTsSuites = Arr.sort(
+      const reverseOnlyCoreTsSuite =
+        "packages/core/src/verifier/lean-ts-conformance.mbt.test.ts";
+      const directOnlyCoreTsSelected = selectFormalTargets(specsRepo, {
+        changed: [
+          deploySuite,
+          "packages/core/src/contract/solana-tx-envelope.ts",
+        ],
+      });
+      assert.isFalse(directOnlyCoreTsSelected.all);
+      assert.isFalse(directOnlyCoreTsSelected.fallbackToAll);
+      assert.notInclude(directOnlyCoreTsSelected.mbt, reverseOnlyCoreTsSuite);
+      const expectedDirectCoreTsSuites = Arr.sort(
         Arr.map(
           Arr.filter(
             SUITES,
@@ -2021,12 +2032,88 @@ it.effect(
         ),
         Order.String
       );
-      assert.isAbove(expectedCoreTsSuites.length, 1);
+      assert.deepStrictEqual(
+        Arr.sort([...directOnlyCoreTsSelected.mbt], Order.String),
+        expectedDirectCoreTsSuites
+      );
+      assert.isAbove(expectedDirectCoreTsSuites.length, 1);
+      const coreTsReached = new Set<string>([
+        "packages/core/src/contract/solana-tx-envelope.ts",
+      ]);
+      for (const current of coreTsReached) {
+        const nextDeps = dependents.get(current);
+        if (nextDeps === undefined) continue;
+        for (const dep of nextDeps) coreTsReached.add(dep);
+      }
+      const expectedCoreTsTargets = Arr.sort(
+        Arr.dedupe([
+          deploySuite,
+          "packages/core/src/contract/solana-tx-envelope.ts",
+          ...Arr.filter(
+            [...coreTsReached],
+            (dep) =>
+              dep !== "packages/core/src/contract/index.ts" &&
+              dep !== "packages/core/src/index.ts" &&
+              dep !== "packages/core/src/mem.ts" &&
+              triggers.has(dep)
+          ),
+        ]),
+        Order.String
+      );
+      const expectedCoreTsSelected = selectFormalTargets(specsRepo, {
+        changed: expectedCoreTsTargets,
+      });
+      assert.isFalse(expectedCoreTsSelected.all);
+      assert.isFalse(expectedCoreTsSelected.fallbackToAll);
+      const expectedCoreTsSuites = Arr.sort(
+        [...expectedCoreTsSelected.mbt],
+        Order.String
+      );
+      assert.include(expectedCoreTsSuites, reverseOnlyCoreTsSuite);
+      assert.isAbove(
+        expectedCoreTsSuites.length,
+        expectedDirectCoreTsSuites.length
+      );
       assertFormalMatrixCovers(
         mixedCoreTsPlan,
         mixedCoreTsFiles,
         expectedCoreTsSuites,
         "mixed specs.json + core contract ts"
+      );
+      const mixedCoreTsOut = buildSelectOutput({
+        ...mixedCoreTsPlan,
+        suites: SUITES,
+        changed: mixedCoreTsFiles,
+        coreCandidates,
+        leanModules,
+      });
+      const mixedCoreTsFormalEntries = Arr.filter(
+        mixedCoreTsOut.matrix,
+        (entry) => entry.formal
+      );
+      assert.isAbove(mixedCoreTsFormalEntries.length, 0);
+      const mixedCoreTsTargetArg =
+        mixedCoreTsFormalEntries[0]?.formal_targets ?? "";
+      assert.isTrue(Str.isNonEmpty(mixedCoreTsTargetArg));
+      const mixedCoreTsSelected = selectFormalTargets(specsRepo, {
+        changed: Str.split(" ")(mixedCoreTsTargetArg),
+      });
+      assert.isFalse(mixedCoreTsSelected.all);
+      assert.isFalse(mixedCoreTsSelected.fallbackToAll);
+      assert.include(mixedCoreTsSelected.mbt, reverseOnlyCoreTsSuite);
+      assert.deepStrictEqual(
+        Arr.sort([...mixedCoreTsSelected.mbt], Order.String),
+        expectedCoreTsSuites
+      );
+      assert.strictEqual(
+        mixedCoreTsFormalEntries[0]?.formal_total,
+        expectedCoreTsSuites.length
+      );
+      assert.strictEqual(
+        Arr.flatMap(mixedCoreTsFormalEntries, (entry) =>
+          Str.split(" ")(entry.formal_slots ?? "")
+        ).length,
+        expectedCoreTsSuites.length
       );
 
       const mixedClosureSuites = [
