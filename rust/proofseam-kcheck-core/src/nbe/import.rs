@@ -11,7 +11,7 @@ use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
 use super::state::{Core, Spare, Switches};
-use super::table::index;
+use super::table::{Kept, index};
 use super::tables::Tables;
 use super::term::TermId;
 use super::words::WORDS;
@@ -69,6 +69,8 @@ pub struct Checker {
 pub struct Inspector<'a> {
     core: Core<'a>,
     items: &'a [Item],
+    #[cfg(test)]
+    replays: u32,
 }
 
 pub struct Worker<'a> {
@@ -152,6 +154,18 @@ impl Worker<'_> {
     }
 
     #[cfg(test)]
+    pub(super) const fn replays(&self) -> u32 {
+        self.inspector.replays
+    }
+
+    #[cfg(test)]
+    pub(super) fn attempt(&mut self, kept: Kept) -> (u64, Result<(), KernelError>) {
+        let batch = 0..self.inspector.items.len();
+        let found = self.inspector.attempt(batch, kept);
+        (self.inspector.core.steps, found.map_err(|(_, err)| err))
+    }
+
+    #[cfg(test)]
     pub(super) fn spent(
         &mut self,
         items: impl Iterator<Item = usize>,
@@ -166,12 +180,36 @@ impl Worker<'_> {
 }
 
 impl Inspector<'_> {
-    pub fn inspect(&mut self, mut batch: Range<usize>) -> Result<(), (usize, KernelError)> {
+    pub fn inspect(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
+        if !self.core.caches.enabled(10) {
+            return self.attempt(batch, Kept::Latest);
+        }
+        match self.attempt(batch.clone(), Kept::Every) {
+            Ok(()) => Ok(()),
+            Err((
+                _,
+                KernelError::StepLimitExceeded
+                | KernelError::DepthLimitExceeded
+                | KernelError::ArenaExhausted,
+            )) => {
+                #[cfg(test)]
+                {
+                    self.replays = self.replays.saturating_add(1);
+                }
+                self.core = self.core.afresh();
+                self.attempt(batch, Kept::Latest)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn attempt(&mut self, mut batch: Range<usize>, kept: Kept) -> Result<(), (usize, KernelError)> {
         let before = |at: usize| {
             let item = at.checked_sub(1).and_then(|at| self.items.get(at));
             item.map_or(0, |item| index(item.terms))
         };
-        self.core.renew(before(batch.start)..before(batch.end));
+        self.core
+            .renew(before(batch.start)..before(batch.end), kept);
         batch.try_for_each(|at| self.check(at).map_err(|err| (at, err)))
     }
 
@@ -314,6 +352,8 @@ impl Checker {
         Ok(Inspector {
             core: Core::new(tables, library, limits, on, self.v320, spare),
             items: &self.items,
+            #[cfg(test)]
+            replays: 0,
         })
     }
 
@@ -571,7 +611,7 @@ impl Checker {
     ) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
             let core = &mut own.inspector(tables)?.core;
-            core.renew(0..tables.terms.base_len());
+            core.renew(0..tables.terms.base_len(), Kept::Every);
             core.look_back(own.library.constants.len());
             work(core);
             Ok(())

@@ -13,7 +13,7 @@ use super::fail::{Code, Fail, Res};
 use super::infer::infer_pi_memo::InferPiCache;
 use super::library::{Certified, Draft, Library, Meter, Own};
 use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
-use super::table::{Memo, Paged, index, stacked};
+use super::table::{Kept, Memo, Paged, index, stacked};
 use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{self, Cell, EPOCH, Heap, Val};
@@ -424,6 +424,11 @@ impl<'a> Core<'a> {
         core
     }
 
+    pub(super) fn afresh(&self) -> Self {
+        let on = self.caches.switches;
+        Self::new(self.tables, self.library, self.limits, on, self.v320, None)
+    }
+
     pub(super) fn retire(self) -> Option<Box<Spare>> {
         let (a, b) = (self.heap.tables_size(), self.caches.tables_size());
         let (c, d) = (self.quote_map.size(), self.import_cache.size());
@@ -446,7 +451,7 @@ impl<'a> Core<'a> {
         }))
     }
 
-    pub(super) fn renew(&mut self, terms: Range<usize>) {
+    pub(super) fn renew(&mut self, terms: Range<usize>, kept: Kept) {
         if self.wear != Wear::Fresh {
             self.reset();
             self.visible = 0;
@@ -455,7 +460,7 @@ impl<'a> Core<'a> {
             self.wear = Wear::Fresh;
         }
         if self.caches.enabled(10) {
-            self.heap.terms.note_copies(terms);
+            self.heap.terms.note_copies(terms, kept);
         }
     }
 
