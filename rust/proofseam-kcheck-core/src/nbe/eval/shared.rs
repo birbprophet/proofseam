@@ -378,9 +378,48 @@ struct Frame {
 struct Work {
     frames: Vec<Frame>,
     limit: usize,
+    meter_children: bool,
 }
 
 impl Work {
+    const fn needs_depth(&self, entry: Entry) -> bool {
+        self.meter_children || !matches!(entry, Entry::Child)
+    }
+
+    fn enter(&mut self, core: &mut Core<'_>, entry: Entry) -> Res<()> {
+        if self.needs_depth(entry) {
+            core.enter()?;
+        }
+        let remaining = self.limit.saturating_sub(self.frames.len());
+        let grow = self.frames.len().max(1).min(remaining);
+        if remaining == 0
+            || (self.frames.len() == self.frames.capacity()
+                && self.frames.try_reserve_exact(grow).is_err())
+        {
+            self.leave(core, entry);
+            return Err(Fail::Nodes.into());
+        }
+        Ok(())
+    }
+
+    const fn leave(&self, core: &mut Core<'_>, entry: Entry) {
+        if self.needs_depth(entry) {
+            core.leave();
+        }
+    }
+
+    fn eval_application(&mut self, core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Val> {
+        let outer = core.outer_eval_frames;
+        let live = self.frames.len();
+        if self.frames.capacity() > live.saturating_mul(2) {
+            self.frames.shrink_to_fit();
+        }
+        core.outer_eval_frames = outer.checked_add(live).ok_or(Fail::Nodes)?;
+        let result = core.eval(term, scope);
+        core.outer_eval_frames = outer;
+        result
+    }
+
     fn descend(
         &mut self,
         core: &mut Core<'_>,
@@ -392,6 +431,7 @@ impl Work {
             let (action, child) = match core.node(term) {
                 Node::Let(_, value, body) => (Action::Bind(body, core.heap.vars_len()), value),
                 Node::Proj { name, idx, value } => (Action::Project(name, idx), value),
+                Node::App(..) => return self.eval_application(core, term, scope),
                 _ => return core.eval(term, scope),
             };
             let memo = if entry != Entry::Charged && core.heap.terms.get(term).closed() {
@@ -421,12 +461,7 @@ impl Work {
                     Probe::Miss(memo) => memo,
                 }
             };
-            if self.frames.len() >= self.limit || self.frames.try_reserve(1).is_err() {
-                return memo.finish(core, scope, Err(Fail::Nodes.into()));
-            }
-            if entry != Entry::Child
-                && let Err(err) = core.enter()
-            {
+            if let Err(err) = self.enter(core, entry) {
                 return memo.finish(core, scope, Err(err));
             }
             self.frames.push(Frame {
@@ -443,11 +478,8 @@ impl Work {
 pub(super) fn spine(core: &mut Core<'_>, term: TermId, scope: &Scope, entry: Entry) -> Res<Val> {
     let mut work = Work {
         frames: Vec::new(),
-        limit: core
-            .tables
-            .terms
-            .base_len()
-            .saturating_add(core.heap.terms.scratch_len()),
+        limit: index(core.limits.max_nodes).saturating_sub(core.outer_eval_frames),
+        meter_children: core.speculating || core.caches.pending.is_some(),
     };
     let mut scope = *scope;
     let mut result = work.descend(core, &scope, term, entry);
@@ -491,9 +523,7 @@ pub(super) fn spine(core: &mut Core<'_>, term: TermId, scope: &Scope, entry: Ent
                 result = result.and_then(|value| core.heap.make(Cell::Proj { name, idx, value }));
             }
         }
-        if entry != Entry::Child {
-            core.leave();
-        }
+        work.leave(core, entry);
         result = memo.finish(core, &scope, result);
     }
     result
