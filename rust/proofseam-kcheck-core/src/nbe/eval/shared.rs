@@ -115,28 +115,130 @@ struct FarFrame {
 #[derive(Clone, Copy)]
 struct SpillStamp {
     live_words: u32,
+    other_live_words: u32,
     evictions: u64,
 }
 
+const RUN_ENCODED: u32 = 1 << 31;
+const SPILL_HEADER: usize = 5;
+const ENTRY_HEADER: usize = 4;
+const SPILL_WORDS: usize = 64 * (ENTRY_HEADER + 2);
+
+fn capture_runs(captures: impl Iterator<Item = u32>) -> impl Iterator<Item = u32> {
+    let mut captures = captures.peekable();
+    core::iter::from_fn(move || {
+        let first = captures.next()?;
+        let mut last = first;
+        while let Some(next) = captures.next_if(|v| v.checked_add(1) == Some(last)) {
+            last = next;
+        }
+        Some([first, last])
+    })
+    .flatten()
+}
+
+fn active_live_words(sf: &SoftFar) -> (Option<u32>, usize) {
+    let parent = sf
+        .buf
+        .first()
+        .copied()
+        .filter(|word| word & ACTIVE_FRAME != 0 && index(word & LIVE_WORDS) <= sf.buf_cap());
+    let live = parent.map_or(sf.buf.len(), |word| index(word & LIVE_WORDS));
+    (parent, live)
+}
+
 impl SpillStamp {
+    fn new(live: usize, other: &SoftFar, evictions: u64) -> Option<Self> {
+        let (_, other_live) = active_live_words(other);
+        Some(Self {
+            live_words: u32::try_from(live).ok()?,
+            other_live_words: u32::try_from(other_live).ok()?,
+            evictions,
+        })
+    }
+
     fn find(self, scratch: &[u32], key: &FarKey, heap: &Heap<'_>, scope: &Scope) -> Val {
-        if let [_, live, high, low, value, first, root, saved @ ..] = scratch
-            && self.live_words == *live
-            && self.evictions == pair(*high, *low)
-            && key.first.0 == *first
-            && key.root == *root
-            && key.captures(heap, scope).eq(saved.iter().copied())
-        {
-            return Val(*value);
+        let [_, live, high, low, entries @ ..] = scratch else {
+            return Val::NONE;
+        };
+        if self.live_words != live & !RUN_ENCODED || self.evictions != pair(*high, *low) {
+            return Val::NONE;
+        }
+        if live & RUN_ENCODED == 0 {
+            if let [value, first, root, saved @ ..] = entries
+                && key.first.0 == *first
+                && key.root == *root
+                && key.captures(heap, scope).eq(saved.iter().copied())
+            {
+                return Val(*value);
+            }
+            return Val::NONE;
+        }
+        let Some((other_live, mut entries)) = entries.split_first() else {
+            return Val::NONE;
+        };
+        while let [len, value, first, root, tail @ ..] = entries {
+            let Some((saved, rest)) = tail.split_at_checked(index(*len)) else {
+                break;
+            };
+            if (rest.is_empty() || self.other_live_words >= *other_live)
+                && key.first.0 == *first
+                && key.root == *root
+                && capture_runs(key.captures(heap, scope)).eq(saved.iter().copied())
+            {
+                return Val(*value);
+            }
+            entries = rest;
         }
         Val::NONE
     }
 
     fn save(self, buf: &mut Vec<u32>, value: Val, key: &FarKey, heap: &Heap<'_>, scope: &Scope) {
         let (high, low) = split(self.evictions);
-        buf.reserve_exact(key.needed.saturating_add(4));
-        buf.extend_from_slice(&[self.live_words, high, low, value.0, key.first.0, key.root]);
-        buf.extend(key.captures(heap, scope));
+        let runs = || capture_runs(key.captures(heap, scope));
+        let single_slot = key.needed.saturating_add(5);
+        let limit = single_slot.saturating_sub(SPILL_HEADER).min(SPILL_WORDS);
+        let len = runs().take(limit).count();
+        let needed = len.saturating_add(ENTRY_HEADER);
+        if needed > limit {
+            buf.truncate(1);
+            buf.reserve_exact(key.needed.saturating_add(4));
+            buf.extend_from_slice(&[self.live_words, high, low, value.0, key.first.0, key.root]);
+            buf.extend(key.captures(heap, scope));
+            return;
+        }
+        let stamp = [
+            self.live_words | RUN_ENCODED,
+            high,
+            low,
+            self.other_live_words,
+        ];
+        let retain_older = self.other_live_words == 0 && buf.get(1..SPILL_HEADER) == Some(&stamp);
+        if !retain_older {
+            buf.truncate(1);
+            buf.reserve_exact(needed.saturating_add(stamp.len()));
+            buf.extend_from_slice(&stamp);
+        }
+        let mut start = SPILL_HEADER;
+        while buf.len().saturating_sub(start).saturating_add(needed) > limit {
+            let Some(&old) = buf.get(start) else {
+                return;
+            };
+            start = start
+                .saturating_add(ENTRY_HEADER)
+                .saturating_add(index(old));
+        }
+        if start > SPILL_HEADER {
+            buf.drain(SPILL_HEADER..start);
+        }
+        buf.reserve_exact(needed);
+        buf.extend_from_slice(&[
+            u32::try_from(len).unwrap_or(u32::MAX),
+            value.0,
+            key.first.0,
+            key.root,
+        ]);
+        buf.extend(runs());
     }
 }
 
@@ -152,25 +254,25 @@ fn invalidate_spill(sf: &mut SoftFar) {
 impl FarFrame {
     fn probe(
         sf: &mut SoftFar,
+        other: &SoftFar,
         key: &FarKey,
         heap: &Heap<'_>,
         scope: &Scope,
         evictions: u64,
     ) -> FarProbe {
-        let parent =
-            sf.buf.first().copied().filter(|word| {
-                word & ACTIVE_FRAME != 0 && index(word & LIVE_WORDS) <= sf.buf_cap()
-            });
-        let live_words = parent.map_or(sf.buf.len(), |word| index(word & LIVE_WORDS));
+        let (parent, live_words) = active_live_words(sf);
         let next = live_words.saturating_add(key.needed);
-        let spill = next > sf.buf_cap();
-        let Ok(depth) = u32::try_from(if spill { live_words } else { next }) else {
+        let (depth, spill) = if next > sf.buf_cap() {
+            let Some(stamp) = SpillStamp::new(live_words, other, evictions) else {
+                return FarProbe::Skip;
+            };
+            (live_words, Some(stamp))
+        } else {
+            (next, None)
+        };
+        let Ok(depth) = u32::try_from(depth) else {
             return FarProbe::Skip;
         };
-        let spill = spill.then_some(SpillStamp {
-            live_words: depth,
-            evictions,
-        });
         let known = if let Some(stamp) = spill {
             stamp.find(&sf.buf, key, heap, scope)
         } else {
@@ -195,8 +297,11 @@ impl FarFrame {
         } else {
             Vec::new()
         };
-        sf.buf.clear();
-        sf.buf.push(ACTIVE_FRAME | depth);
+        if let Some(header) = sf.buf.first_mut() {
+            *header = ACTIVE_FRAME | depth;
+        } else {
+            sf.buf.push(ACTIVE_FRAME | depth);
+        }
         FarProbe::Miss(Self {
             parent,
             prefix,
@@ -206,6 +311,14 @@ impl FarFrame {
 
     fn restore(self, sf: &mut SoftFar) -> bool {
         let clean = sf.buf.first().is_some_and(|word| word & INVALIDATED == 0);
+        if let Some(parent) = self.parent
+            && self.spill.is_some()
+            && clean
+            && let Some(header) = sf.buf.first_mut()
+        {
+            *header = parent;
+            return true;
+        }
         sf.buf.clear();
         if let Some(parent) = self.parent {
             sf.buf
@@ -217,11 +330,11 @@ impl FarFrame {
     }
 }
 
-const fn far_table(recall: &mut Recall, deep: bool) -> &mut SoftFar {
+const fn far_tables(recall: &mut Recall, deep: bool) -> (&mut SoftFar, &SoftFar) {
     if deep {
-        &mut recall.soft_deep
+        (&mut recall.soft_deep, &recall.soft_far)
     } else {
-        &mut recall.soft_far
+        (&mut recall.soft_far, &recall.soft_deep)
     }
 }
 
@@ -253,7 +366,7 @@ fn probe_far(heap: &mut Heap<'_>, recall: &mut Recall, term: TermId, scope: &Sco
     };
     let deep = range > FAR_MAX_RANGE || needed > FAR_MAX_KEY;
     let evictions = recall.evictions;
-    let sf = far_table(recall, deep);
+    let (sf, other) = far_tables(recall, deep);
     let base = sf.buf.len();
     if needed > DEEP_MAX_KEY || base.saturating_add(needed) > sf.buf_cap() {
         return Ok(Probe::Miss(Memo::Skip));
@@ -265,11 +378,13 @@ fn probe_far(heap: &mut Heap<'_>, recall: &mut Recall, term: TermId, scope: &Sco
         far_end: if info.uses_far() { range } else { 0 },
         needed,
     };
-    Ok(match FarFrame::probe(sf, &key, heap, scope, evictions) {
-        FarProbe::Hit(value) => Probe::Hit(value),
-        FarProbe::Skip => Probe::Miss(Memo::Skip),
-        FarProbe::Miss(frame) => Probe::Miss(Memo::Far { deep, frame, key }),
-    })
+    Ok(
+        match FarFrame::probe(sf, other, &key, heap, scope, evictions) {
+            FarProbe::Hit(value) => Probe::Hit(value),
+            FarProbe::Skip => Probe::Miss(Memo::Skip),
+            FarProbe::Miss(frame) => Probe::Miss(Memo::Far { deep, frame, key }),
+        },
+    )
 }
 
 fn finish_far(
@@ -283,17 +398,23 @@ fn finish_far(
     let (on, pending) = (core.caches.enabled(7), core.caches.pending.is_some());
     let (heap, recall) = (&core.heap, &mut core.caches.recall);
     let evictions = recall.evictions;
-    let sf = far_table(recall, deep);
+    let (sf, _) = far_tables(recall, deep);
     let spill = frame.spill;
     let clean = frame.restore(sf);
+    if let Some(stamp) = spill {
+        if clean
+            && stamp.evictions == evictions
+            && on
+            && let Ok(value) = result
+        {
+            stamp.save(&mut sf.buf, value, key, heap, scope);
+        } else {
+            sf.buf.truncate(1);
+        }
+        return result;
+    }
     let value = result?;
     if !on {
-        return Ok(value);
-    }
-    if let Some(stamp) = spill {
-        if clean && stamp.evictions == evictions {
-            stamp.save(&mut sf.buf, value, key, heap, scope);
-        }
         return Ok(value);
     }
     let base = sf.buf.len();
