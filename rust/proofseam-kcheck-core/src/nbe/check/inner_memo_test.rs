@@ -993,3 +993,263 @@ fn nested_outer_fit_keys_survive_inner_evict_extra() -> Res<()> {
     })?;
     Ok(())
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Far>() == 160);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<Far>() == 88);
+
+#[test]
+fn local_cache_packs_bounds_grows_and_falls_back_on_oom() -> Res<()> {
+    assert_eq!(super::LocalCache::pack(TermId(0)), Some(1));
+    assert_eq!(
+        super::LocalCache::pack(TermId(super::TAG.wrapping_sub(2))),
+        Some(super::TAG.wrapping_sub(1))
+    );
+    assert_eq!(
+        super::LocalCache::pack(TermId(super::TAG.wrapping_sub(1))),
+        None
+    );
+    assert_eq!(super::LocalCache::pack(TermId(u32::MAX)), None);
+
+    assert!(super::LocalCache::try_new_with(|_, _| None).is_none());
+    assert!(super::LocalCache::try_new_with(|_, _| Some(())).is_none());
+
+    let mut far = Far::new();
+    assert_eq!(far.size(), 0);
+    assert!(far.local.is_none());
+    assert_eq!(far.fast, 0);
+    assert_eq!(far.work, 0);
+
+    far.local_insert(TermId(0), false);
+    assert!(far.local.is_none());
+    assert_eq!(far.size(), 0);
+    assert_eq!(far.local_get(TermId(0)), Some(false));
+    assert_eq!(far.local_get(TermId(1)), None);
+
+    far.local_insert(TermId(1), true);
+    assert!(far.local.is_some());
+    assert_eq!(far.local_get(TermId(0)), Some(false));
+    assert_eq!(far.local_get(TermId(1)), Some(true));
+    let expected_init = super::INITIAL_LOCAL_SLOTS
+        .saturating_mul(size_of::<u32>())
+        .saturating_add(size_of::<super::LocalCache>());
+    assert_eq!(far.size(), expected_init);
+
+    far.local_insert(TermId(super::TAG.wrapping_sub(1)), false);
+    assert_eq!(far.local_get(TermId(super::TAG.wrapping_sub(1))), None);
+
+    let [cache] = far.local.as_deref_mut().ok_or(Fail::Invalid)?;
+    for id in 2..32_u32 {
+        assert!(cache.insert_packed_with(id.saturating_add(1), |words, n| {
+            words.try_reserve_exact(n).ok()
+        }));
+    }
+    assert_eq!(cache.slots.len(), super::INITIAL_LOCAL_SLOTS);
+    assert!(!cache.insert_packed_with(0x21_u32 | super::TAG, |_, _| None));
+    assert_eq!(cache.slots.len(), super::INITIAL_LOCAL_SLOTS);
+    assert_eq!(cache.get_packed(1), Some(false));
+    assert_eq!(cache.get_packed(2), Some(true));
+    assert_eq!(cache.get_packed(33), None);
+
+    for id in 32..17_000_u32 {
+        let entry = id.saturating_add(1);
+        if entry >= super::TAG {
+            return Err(Fail::Invalid.into());
+        }
+        let packed = if id & 1 == 0 {
+            entry
+        } else {
+            entry | super::TAG
+        };
+        let _ = cache.insert_packed(packed);
+    }
+    assert_eq!(cache.slots.len(), super::MAX_LOCAL_SLOTS);
+    assert!(cache.len <= super::MAX_LOCAL_SLOTS);
+    assert!(cache.slots.len().saturating_mul(size_of::<u32>()) <= 65_536);
+    let max_size = super::MAX_LOCAL_SLOTS
+        .saturating_mul(size_of::<u32>())
+        .saturating_add(size_of::<super::LocalCache>());
+    assert_eq!(far.size(), max_size);
+
+    far.work = 1234;
+    far.clear();
+    assert_eq!(far.fast, 0);
+    assert_eq!(far.work, 0);
+    assert_eq!(far.local_get(TermId(0)), None);
+    assert_eq!(far.local_get(TermId(1)), None);
+    assert_eq!(far.size(), max_size);
+    let [cache] = far.local.as_deref().ok_or(Fail::Invalid)?;
+    assert_eq!(cache.len, 0);
+    Ok(())
+}
+
+fn shared_far_suffix_terms(
+    tables: &mut Tables,
+    count: usize,
+    suffix_depth: usize,
+) -> Res<(Vec<TermId>, TermId)> {
+    let zero = tables.push_level(Level::Zero).ok_or(Fail::Nodes)?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or(Fail::Nodes)?;
+    let prop = push_node(tables, ExportNode::Sort(zero))?;
+    let ty0 = push_node(tables, ExportNode::Sort(one))?;
+    let outer = 35_u32;
+    let depth_u32 = u32::try_from(suffix_depth).map_err(|_| Fail::Invalid)?;
+    let mut suffixes = Vec::with_capacity(count);
+    for i in 0..count {
+        let shift = u32::try_from(i & 7).map_err(|_| Fail::Invalid)?;
+        let bv = push_node(
+            tables,
+            ExportNode::BVar(
+                outer
+                    .saturating_sub(1)
+                    .saturating_add(depth_u32)
+                    .saturating_sub(shift),
+            ),
+        )?;
+        let mut cur = push_node(tables, ExportNode::Forall(bv, prop))?;
+        for _ in 0..suffix_depth {
+            let dom = if i & 1 == 0 { prop } else { ty0 };
+            cur = push_node(tables, ExportNode::Forall(dom, cur))?;
+        }
+        let _ = push_node(tables, ExportNode::Lam(prop, cur))?;
+        let _ = push_node(tables, ExportNode::Lam(ty0, cur))?;
+        suffixes.push(TermId(tables.resolve_export(cur).ok_or(Fail::Invalid)?.0));
+    }
+    let leaf_bv = push_node(tables, ExportNode::BVar(outer.saturating_add(1)))?;
+    let mut used_term = push_node(tables, ExportNode::Forall(leaf_bv, prop))?;
+    for k in 0..34_u32 {
+        let dom = if k == 0 {
+            push_node(tables, ExportNode::BVar(33))?
+        } else {
+            prop
+        };
+        used_term = push_node(tables, ExportNode::Forall(dom, used_term))?;
+    }
+    let _ = push_node(tables, ExportNode::Lam(prop, used_term))?;
+    let _ = push_node(tables, ExportNode::Lam(ty0, used_term))?;
+    let used_id = TermId(tables.resolve_export(used_term).ok_or(Fail::Invalid)?.0);
+    Ok((suffixes, used_id))
+}
+
+#[test]
+fn stitch_d29e00d5_shared_far_suffixes_cache_and_cap_local_work() -> Res<()> {
+    let limits = Limits {
+        max_steps: 2_000_000,
+        max_depth: 16_384,
+        max_nodes: 1 << 21,
+    };
+    let lib = Library::new(Vec::new());
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let (suffixes, used_term) = shared_far_suffix_terms(&mut tables, 8, 600)?;
+
+    let mut core_all = Core::new(&tables, &lib, limits, Switches::ALL, true, None);
+    let mut core_none = Core::new(&tables, &lib, limits, Switches::NONE, true, None);
+    for &term in &suffixes {
+        assert!(!super::bound(&mut core_all, term, true, true));
+        assert!(super::bound(&mut core_none, term, true, true));
+    }
+    let work_first = core_all.caches.far[0][1].work;
+    assert!(work_first > 0);
+    assert!(work_first <= super::MAX_LOCAL_WORK);
+    assert!(core_all.caches.far[0][1].local.is_some());
+    assert!(core_none.caches.far[0][1].local.is_none());
+    assert_eq!(core_none.caches.far[0][1].work, 0);
+    assert_eq!(core_none.caches.far[0][1].size(), 0);
+
+    for _ in 0..50 {
+        for &term in &suffixes {
+            assert!(!super::bound(&mut core_all, term, true, true));
+        }
+    }
+    assert_eq!(core_all.caches.far[0][1].work, work_first);
+
+    assert!(super::bound(&mut core_all, used_term, true, true));
+    let work_after_used = core_all.caches.far[0][1].work;
+    for _ in 0..20 {
+        assert!(super::bound(&mut core_all, used_term, true, true));
+    }
+    assert_eq!(core_all.caches.far[0][1].work, work_after_used);
+
+    let first_suffix = *suffixes.first().ok_or(Fail::Invalid)?;
+    core_all.caches.far[0][1].work = super::MAX_LOCAL_WORK.saturating_sub(2);
+    assert!(!super::bound(&mut core_all, first_suffix, true, true));
+    assert!(super::bound(&mut core_all, used_term, true, true));
+
+    let mut fresh_tables = Tables::new(limits, limits.max_nodes);
+    let (fresh_suffixes, _) = shared_far_suffix_terms(&mut fresh_tables, 2, 600)?;
+    let uncached = *fresh_suffixes.first().ok_or(Fail::Invalid)?;
+    let mut fresh_core = Core::new(&fresh_tables, &lib, limits, Switches::ALL, true, None);
+    fresh_core.caches.far[0][1].work = super::MAX_LOCAL_WORK.saturating_sub(2);
+    assert!(super::bound(&mut fresh_core, uncached, true, true));
+    assert_eq!(fresh_core.caches.far[0][1].work, super::MAX_LOCAL_WORK);
+    assert_eq!(fresh_core.caches.far[0][1].local_get(uncached), None);
+    assert!(super::bound(&mut fresh_core, uncached, true, true));
+    assert_eq!(fresh_core.caches.far[0][1].work, super::MAX_LOCAL_WORK);
+
+    fresh_core.reset();
+    assert_eq!(fresh_core.caches.far[0][1].work, 0);
+    assert_eq!(fresh_core.caches.far[0][1].fast, 0);
+    assert_eq!(fresh_core.caches.far[0][1].local_get(uncached), None);
+    assert!(!super::bound(&mut fresh_core, uncached, true, true));
+    Ok(())
+}
+
+#[test]
+fn stitch_d29e00d5_all_vs_none_equivalence_and_tamper_rejection() -> Res<()> {
+    let limits = Limits {
+        max_steps: 2_000_000,
+        max_depth: 16_384,
+        max_nodes: 1 << 21,
+    };
+    let lib = Library::new(Vec::new());
+    for tamper in [false, true] {
+        let mut tables = Tables::new(limits, limits.max_nodes);
+        let zero = tables.push_level(Level::Zero).ok_or(Fail::Nodes)?;
+        let one = tables.push_level(Level::Succ(zero)).ok_or(Fail::Nodes)?;
+        let prop = push_node(&mut tables, ExportNode::Sort(zero))?;
+        let ty0 = push_node(&mut tables, ExportNode::Sort(one))?;
+        let outer = 35_u32;
+        let depth = 80_usize;
+        let depth_u32 = u32::try_from(depth).map_err(|_| Fail::Invalid)?;
+        let leaf_bv = push_node(
+            &mut tables,
+            ExportNode::BVar(outer.saturating_sub(1).saturating_add(depth_u32)),
+        )?;
+        let mut cur = push_node(&mut tables, ExportNode::Forall(leaf_bv, prop))?;
+        for _ in 0..depth {
+            cur = push_node(&mut tables, ExportNode::Forall(prop, cur))?;
+        }
+        let _ = push_node(&mut tables, ExportNode::Lam(ty0, cur))?;
+        let _ = push_node(&mut tables, ExportNode::Lam(prop, cur))?;
+        let mut val = cur;
+        let mut goal = if tamper { prop } else { ty0 };
+        for _ in 0..outer {
+            val = push_node(&mut tables, ExportNode::Lam(ty0, val))?;
+            goal = push_node(&mut tables, ExportNode::Forall(ty0, goal))?;
+        }
+        let val_id = TermId(tables.resolve_export(val).ok_or(Fail::Invalid)?.0);
+        let goal_id = TermId(tables.resolve_export(goal).ok_or(Fail::Invalid)?.0);
+
+        let run = |switches: Switches| -> (Res<Val>, u64, usize) {
+            let mut core = Core::new(&tables, &lib, limits, switches, true, None);
+            let expected = match core.eval(goal_id, &Scope::empty()) {
+                Ok(v) => v,
+                Err(e) => return (Err(e), core.steps, 0),
+            };
+            let res = core.check_goal(val_id, &Scope::empty(), expected, false);
+            let far_size = core.caches.far.iter().flatten().map(Far::size).sum();
+            (res, core.steps, far_size)
+        };
+        let (res_all, steps_all, _size_all) = run(Switches::ALL);
+        let (res_none, steps_none, size_none) = run(Switches::NONE);
+        assert_eq!(res_all.is_ok(), !tamper);
+        assert_eq!(res_none.is_ok(), !tamper);
+        assert_eq!(size_none, 0);
+        assert!(steps_all <= steps_none);
+        if tamper {
+            assert_eq!(res_all.err(), res_none.err());
+        }
+    }
+    Ok(())
+}
