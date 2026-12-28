@@ -164,6 +164,95 @@ impl<'a> BinderView<'a> {
     }
 }
 
+const SESSION_ENTRIES: usize = 1;
+const PACKED_TAG: u32 = 1 << 31;
+const PACKED_DEPTH_MAX: u32 = (1 << 15) - 1;
+
+pub(super) struct TelescopeMemo {
+    bound: Option<u16>,
+    started: bool,
+    overflowed: bool,
+    entries: usize,
+}
+
+impl TelescopeMemo {
+    pub(super) const fn new() -> Self {
+        Self {
+            bound: None,
+            started: false,
+            overflowed: false,
+            entries: 0,
+        }
+    }
+
+    pub(super) fn binder(&mut self, core: &mut Core<'_>, count: usize, root: TermId) {
+        let previous = self.bound;
+        self.bound = u16::try_from(count).ok().filter(|_| core.caches.enabled(7));
+        if !self.started
+            || self.bound.is_none()
+            || self.overflowed
+            || (previous.is_some() && self.bound <= previous)
+            || (self.entries >= SESSION_ENTRIES && self.find(core, root, 1).is_none())
+        {
+            core.quote_map.begin();
+            self.started = true;
+            self.overflowed = false;
+            self.entries = 0;
+        }
+    }
+
+    fn keys(&self, next: u32) -> Option<(u32, Option<u32>)> {
+        if next >= PACKED_TAG {
+            return None;
+        }
+        let Some(bound) = self.bound.filter(|_| next != 0 && next <= PACKED_DEPTH_MAX) else {
+            return Some((next, None));
+        };
+        let exact = PACKED_TAG | (u32::from(bound) << 15) | next;
+        let shifted = u16::try_from(next)
+            .ok()?
+            .checked_add(bound)
+            .map(|sum| PACKED_TAG | (u32::from(sum) << 15));
+        Some((exact, shifted))
+    }
+
+    pub(super) fn find(&self, core: &Core<'_>, term: TermId, next: u32) -> Option<TermId> {
+        let (exact, shifted) = self.keys(next)?;
+        shifted
+            .and_then(|key| core.quote_map.find(term, key))
+            .or_else(|| core.quote_map.find(term, exact))
+    }
+
+    pub(super) fn note(
+        &mut self,
+        core: &mut Core<'_>,
+        term: TermId,
+        next: u32,
+        result: TermId,
+        shiftable: bool,
+    ) {
+        let Some((exact, shifted)) = self.keys(next) else {
+            return;
+        };
+        let key = if shiftable {
+            shifted.unwrap_or(exact)
+        } else {
+            exact
+        };
+        core.quote_map.note(term, key, result);
+        if self.bound.is_some() {
+            self.overflowed |= next > PACKED_DEPTH_MAX;
+            self.entries = self.entries.saturating_add(1);
+        }
+    }
+
+    fn note_abstraction(&mut self, core: &mut Core<'_>, term: TermId, next: u32, result: TermId) {
+        let fully_abstracted =
+            self.bound.is_some() && result != term && core.heap.terms.level(result) == 0;
+        self.note(core, term, next, result, fully_abstracted);
+    }
+}
+
 enum AbstractStage {
     AppRight,
     AppDone { f2: TermId },
@@ -437,16 +526,26 @@ impl Core<'_> {
     }
 
     fn abstract_at(&mut self, root: TermId, view: BinderView<'_>, start_depth: u32) -> Res<TermId> {
+        self.abstract_in(root, view, start_depth, &mut TelescopeMemo::new())
+    }
+
+    pub(super) fn abstract_in(
+        &mut self,
+        root: TermId,
+        view: BinderView<'_>,
+        start_depth: u32,
+        memo: &mut TelescopeMemo,
+    ) -> Res<TermId> {
         if self.heap.terms.level(root) < view.min_level {
             return Ok(root);
         }
         let next = start_depth.checked_add(1).ok_or(Fail::Nodes)?;
-        if let Some(known) = self.quote_map.find(root, next) {
+        if let Some(known) = memo.find(self, root, next) {
             return Ok(known);
         }
         self.tick()?;
         self.enter()?;
-        let result = self.abstract_loop(root, view, start_depth, next);
+        let result = self.abstract_loop(root, view, start_depth, next, memo);
         self.leave();
         result
     }
@@ -465,7 +564,6 @@ impl Core<'_> {
                     Some(at) => self.make(Node::BVar(depth.checked_add(at).ok_or(Fail::Nodes)?))?,
                     None => term,
                 };
-                self.quote_map.note(term, next, res);
                 Ok(AbstractStep::Done(res))
             }
             Node::App(f, _) => {
@@ -500,10 +598,7 @@ impl Core<'_> {
                 });
                 Ok(AbstractStep::Down(ty, depth))
             }
-            _ => {
-                self.quote_map.note(term, next, term);
-                Ok(AbstractStep::Done(term))
-            }
+            _ => Ok(AbstractStep::Done(term)),
         }
     }
 
@@ -513,11 +608,15 @@ impl Core<'_> {
         view: BinderView<'_>,
         start_depth: u32,
         root_next: u32,
+        memo: &mut TelescopeMemo,
     ) -> Res<TermId> {
         let mut frames = Vec::new();
         let mut cur = match self.abstract_step(root, view, start_depth, root_next, &mut frames)? {
             AbstractStep::Down(child, depth) => (child, depth),
-            AbstractStep::Done(res) => return Ok(res),
+            AbstractStep::Done(res) => {
+                memo.note_abstraction(self, root, root_next, res);
+                return Ok(res);
+            }
         };
         loop {
             let (term, depth) = cur;
@@ -525,7 +624,7 @@ impl Core<'_> {
                 term
             } else {
                 let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
-                if let Some(known) = self.quote_map.find(term, next) {
+                if let Some(known) = memo.find(self, term, next) {
                     known
                 } else {
                     self.tick()?;
@@ -534,7 +633,10 @@ impl Core<'_> {
                             cur = (child, child_depth);
                             continue;
                         }
-                        AbstractStep::Done(res) => res,
+                        AbstractStep::Done(res) => {
+                            memo.note_abstraction(self, term, next, res);
+                            res
+                        }
                     }
                 }
             };
@@ -542,13 +644,17 @@ impl Core<'_> {
                 let Some(frame) = frames.pop() else {
                     return Ok(result);
                 };
-                let depth = frame.next.wrapping_sub(1);
+                let (term, next) = (frame.term, frame.next);
+                let depth = next.wrapping_sub(1);
                 match self.abstract_finish(frame, depth, result, &mut frames)? {
                     AbstractStep::Down(child, child_depth) => {
                         cur = (child, child_depth);
                         break;
                     }
-                    AbstractStep::Done(res) => result = res,
+                    AbstractStep::Done(res) => {
+                        memo.note_abstraction(self, term, next, res);
+                        result = res;
+                    }
                 }
             }
         }
@@ -576,7 +682,6 @@ impl Core<'_> {
                 } else {
                     self.heap.terms.app(f2, result)?
                 };
-                self.quote_map.note(frame.term, frame.next, res);
                 Ok(AbstractStep::Done(res))
             }
             (AbstractStage::ProjDone, Node::Proj { name, idx, value }) => {
@@ -589,7 +694,6 @@ impl Core<'_> {
                         value: result,
                     })?
                 };
-                self.quote_map.note(frame.term, frame.next, res);
                 Ok(AbstractStep::Done(res))
             }
             (AbstractStage::BindBody, Node::Lam(_, body) | Node::Pi(_, body)) => {
@@ -606,7 +710,6 @@ impl Core<'_> {
                 } else {
                     self.make(Node::Lam(ty2, result))?
                 };
-                self.quote_map.note(frame.term, frame.next, res);
                 Ok(AbstractStep::Done(res))
             }
             (AbstractStage::BindDone { ty2 }, Node::Pi(ty, body)) => {
@@ -615,7 +718,6 @@ impl Core<'_> {
                 } else {
                     self.make(Node::Pi(ty2, result))?
                 };
-                self.quote_map.note(frame.term, frame.next, res);
                 Ok(AbstractStep::Done(res))
             }
             (AbstractStage::LetVal, Node::Let(_, value, _)) => {
@@ -640,7 +742,6 @@ impl Core<'_> {
                 } else {
                     self.make(Node::Let(ty2, val2, result))?
                 };
-                self.quote_map.note(frame.term, frame.next, res);
                 Ok(AbstractStep::Done(res))
             }
             _ => Err(Fail::Invalid.into()),
