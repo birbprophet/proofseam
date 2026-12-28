@@ -3,7 +3,7 @@ mod inner_memo;
 use alloc::vec::Vec;
 
 use super::constant::{
-    FIT_SIZE, TelCache, TelCheckCtx, TelHost, TelOp, check_app_tail_entry, check_const_app_entry,
+    FIT_SIZE, TelCache, TelCheckCtx, TelHost, check_app_tail_entry, check_const_app_entry,
     expect_val_entry,
 };
 use super::fail::{Fail, Res};
@@ -24,6 +24,7 @@ pub(super) struct Typed {
 }
 
 impl Core<'_> {
+    #[inline(never)]
     pub(super) fn check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
         let info = self.heap.terms.get(term);
         match info.node {
@@ -71,6 +72,7 @@ impl Core<'_> {
         Ok(found)
     }
 
+    #[inline(never)]
     fn check_step(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
         self.tick()?;
         hit(Event::CheckStep);
@@ -135,6 +137,7 @@ impl Core<'_> {
         Ok((level, found.value))
     }
 
+    #[inline(never)]
     fn check_app(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
         let base = self.spine.len();
         let result = (|| {
@@ -209,6 +212,7 @@ impl Core<'_> {
         expect_val_entry(self, actual, wanted, scope, FIT_SIZE)
     }
 
+    #[inline(never)]
     pub(super) fn check_goal(
         &mut self,
         term: TermId,
@@ -295,22 +299,44 @@ impl<'a> TelHost<'a> for Core<'a> {
         self.heap
             .peel_app_steps_chunk(cur, &mut self.args, |v| self.caches.get(Side::Type, v))
     }
-    fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)> {
-        match op {
-            TelOp::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
-            TelOp::ListAt(ls, r) => self.list_at(ls, r).map(|l| (Val(l), Val::NONE)),
-            TelOp::ConstRoot(n, l) => self.const_root(n, l).map(|r| (Val(r), Val::NONE)),
-            TelOp::Check(t, s, u) => self.check(t, s, u).map(|f| (f.value, f.ty)),
-            TelOp::CheckGoal(t, s, e, u) => self.check_goal(t, s, e, u).map(|v| (v, Val::NONE)),
-            TelOp::Conv(a, b) => self.conv(a, b).map(|r| (Val(u32::from(r)), Val::NONE)),
-            TelOp::Wrap(h, b) => self.wrap(h, b).map(|v| (v, Val::NONE)),
-            TelOp::ApplyType(t, b) => self.apply_type(t, b).map(|v| (v, Val::NONE)),
-            TelOp::AsPi(t) => self.as_pi(t).map(|v| (v.unwrap_or(Val::NONE), Val::NONE)),
-            TelOp::Domain(t) => self.domain(t).map(|v| (v, Val::NONE)),
-            TelOp::Codomain(t, a) => self.codomain(t, a).map(|v| (v, Val::NONE)),
-            TelOp::Walk(n) => self.walk(n).map(|()| (Val::NONE, Val::NONE)),
-            TelOp::Infer(v) => self.infer(v).map(|t| (t, Val::NONE)),
-        }
+    fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
+        self.eval(term, scope)
+    }
+    fn tel_list_at(&mut self, list: u32, root: u32) -> Res<u32> {
+        self.list_at(list, root)
+    }
+    fn tel_const_root(&mut self, name: NameId, list: u32) -> Res<u32> {
+        self.const_root(name, list)
+    }
+    fn tel_check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<(Val, Val)> {
+        self.check(term, scope, want).map(|f| (f.value, f.ty))
+    }
+    fn tel_check_goal(&mut self, term: TermId, scope: &Scope, goal: Val, want: bool) -> Res<Val> {
+        self.check_goal(term, scope, goal, want)
+    }
+    fn tel_conv(&mut self, a: Val, b: Val) -> Res<bool> {
+        self.conv(a, b)
+    }
+    fn tel_wrap(&mut self, head: Val, base: usize) -> Res<Val> {
+        self.wrap(head, base)
+    }
+    fn tel_apply_type(&mut self, ty: Val, base: usize) -> Res<Val> {
+        self.apply_type(ty, base)
+    }
+    fn tel_as_pi(&mut self, ty: Val) -> Res<Option<Val>> {
+        self.as_pi(ty)
+    }
+    fn tel_domain(&mut self, ty: Val) -> Res<Val> {
+        self.domain(ty)
+    }
+    fn tel_codomain(&mut self, ty: Val, arg: Val) -> Res<Val> {
+        self.codomain(ty, arg)
+    }
+    fn tel_walk(&mut self, count: usize) -> Res<()> {
+        self.walk(count)
+    }
+    fn tel_infer(&mut self, at: Val) -> Res<Val> {
+        self.infer(at)
     }
 }
 
@@ -335,6 +361,7 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
     fn node(&self, term: TermId) -> Node {
         Self::node(self, term)
     }
+    #[inline]
     fn op(&mut self, op: inner_memo::Op<'_>) -> Res<(Val, Val)> {
         use inner_memo::Op;
         match op {

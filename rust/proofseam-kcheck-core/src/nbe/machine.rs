@@ -31,6 +31,7 @@ impl Next {
 }
 
 impl Core<'_> {
+    #[inline(never)]
     pub(super) fn whnf(&mut self, at: Val, mode: Mode) -> Res<Val> {
         if self.is_value(at, mode) {
             return Ok(at);
@@ -86,6 +87,7 @@ impl Core<'_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn run(
         &mut self,
         start: Val,
@@ -249,6 +251,7 @@ impl Core<'_> {
         Ok(None)
     }
 
+    #[inline(never)]
     fn descend(
         &mut self,
         term: TermId,
@@ -289,6 +292,7 @@ impl Core<'_> {
         }
     }
 
+    #[inline(never)]
     fn step_const(
         &mut self,
         name: NameId,

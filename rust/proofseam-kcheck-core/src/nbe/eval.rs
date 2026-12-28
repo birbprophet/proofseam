@@ -11,7 +11,7 @@ use super::value::{Cell, Heap, Scope, Shape, Val};
 use crate::level::{LevelId, NameId};
 
 impl Core<'_> {
-    #[inline]
+    #[inline(never)]
     pub(super) fn eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         let info = self.heap.terms.get(term);
         if let Node::BVar(idx) = info.node {
@@ -38,6 +38,7 @@ impl Core<'_> {
         }
     }
 
+    #[inline(never)]
     fn eval_closed(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         if scope.root() == 0 || self.heap.terms.get(term).params() == 0 {
             let value = self.eval_node(term, scope)?;
@@ -68,7 +69,16 @@ impl Core<'_> {
             _ => Event::EvalLeaf,
         });
         let value = match info.node {
-            Node::App(f, x) => return self.go(term, scope, shared::Op::App(f, x), false),
+            Node::App(f, x) => {
+                if !shared::eligible(
+                    self.caches.enabled(7),
+                    info,
+                    self.heap.terms.shared(term, info),
+                ) {
+                    return self.eval_app(f, x, scope);
+                }
+                return self.go(term, scope, shared::Op::App(f, x), false);
+            }
             Node::Lam(..) => self.heap.close(Shape::Lam, term, scope)?,
             Node::Pi(..) => self.heap.close(Shape::Pi, term, scope)?,
             Node::Const { name, levels } => {
@@ -116,6 +126,7 @@ impl Core<'_> {
         Val::NONE
     }
 
+    #[inline(never)]
     fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
         self.enter()?;
         let base = self.args.len();
@@ -179,6 +190,7 @@ impl Core<'_> {
         Ok(head)
     }
 
+    #[inline(never)]
     pub(super) fn wrap(&mut self, head: Val, base: usize) -> Res<Val> {
         if self.args.len() > base && matches!(self.heap.cell(head), Cell::App { .. }) {
             self.pay(self.arity(head))?;

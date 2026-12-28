@@ -24,8 +24,8 @@ const UNOPENED: u64 = 0;
 const KNOWN_MOST_KEPT: usize = 1 << 22;
 const CTX_MOST_KEPT: usize = 1 << 16;
 const ROOT_MOST_KEPT: usize = 1 << 14;
-const APP1_L1_CAP: usize = 1 << 13;
-const CELL_L1_CAP: usize = 1 << 12;
+const APP1_L1_CAP: usize = 1 << 9;
+const CELL_L1_CAP: usize = 1 << 10;
 
 const KIND_CONST: u32 = 1;
 const KIND_SORT: u32 = 2;
@@ -310,6 +310,16 @@ impl<'a> Heap<'a> {
             .saturating_add(self.terms.tables_size())
     }
 
+    pub(super) fn prepare(&mut self, terms: usize) {
+        let expected = terms.min(self.max_nodes).min(1 << 15);
+        if expected >= 128 {
+            self.slots.reserve(expected);
+            self.args.reserve(expected.saturating_mul(2));
+            self.pool.reserve(expected);
+            self.known.prepare(expected);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.epoch = EPOCHS.fetch_add(1, Relaxed);
         self.terms.clear_scratch();
@@ -572,7 +582,7 @@ impl<'a> Heap<'a> {
         actual == known
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn apply(&mut self, function: Val, args: &[Val]) -> Result<Val, Code> {
         let Some((&first, rest)) = args.split_first() else {
             return Ok(function);
@@ -1433,6 +1443,7 @@ impl<'a> Heap<'a> {
         (used, state)
     }
 
+    #[inline(never)]
     pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
         let info = self.usable(term, scope)?;
         let first = self.terms.first_copy(term, &info);
@@ -1582,7 +1593,7 @@ impl<'a> Heap<'a> {
         Ok(Val(id))
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
         let info = self.usable(term, scope)?;
         let first = self.terms.first_copy(term, &info);

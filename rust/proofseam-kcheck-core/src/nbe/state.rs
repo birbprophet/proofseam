@@ -442,6 +442,7 @@ impl<'a> Core<'a> {
             self.heap.terms.forget();
             self.wear = Wear::Fresh;
         }
+        self.heap.prepare(terms.len());
         if self.caches.enabled(10) {
             self.heap.terms.note_copies(terms);
         }

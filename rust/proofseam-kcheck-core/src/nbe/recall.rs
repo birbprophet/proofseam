@@ -346,10 +346,11 @@ fn place_or_evict(slots: &mut [QuoteSlot], stamp: u32, key: u64, value: u32) -> 
 
 #[derive(Clone, Debug)]
 struct TinyTable {
-    entries: Vec<TinyEntry>,
+    entries: Vec<u16>,
+    records: Vec<TinyEntry>,
     size: usize,
     stored: usize,
-    noted: Vec<u32>,
+    noted: Vec<u16>,
     epoch: u32,
 }
 
@@ -357,6 +358,7 @@ impl TinyTable {
     const fn new() -> Self {
         Self {
             entries: Vec::new(),
+            records: Vec::new(),
             size: 0,
             stored: 0,
             noted: Vec::new(),
@@ -365,15 +367,18 @@ impl TinyTable {
     }
 
     #[inline]
+    fn entry(&self, hash: u32) -> Option<&TinyEntry> {
+        let slot = index(hash) & self.size.wrapping_sub(1);
+        let &id = self.entries.get(slot)?;
+        self.records
+            .get(usize::from(id.wrapping_sub(1)))
+            .filter(|entry| entry.epoch == self.epoch)
+    }
+
+    #[inline]
     fn find(&self, key: &Key) -> Found {
-        if self.size == 0 {
-            return NOTHING;
-        }
-        let slot = index(key.hash) & self.size.wrapping_sub(1);
-        match (self.entries.get(slot), key.words.first_chunk::<TINY>()) {
-            (Some(entry), Some(words))
-                if entry.epoch == self.epoch && entry.hash == key.hash && entry.key == *words =>
-            {
+        match (self.entry(key.hash), key.words.first_chunk::<TINY>()) {
+            (Some(entry), Some(words)) if entry.hash == key.hash && entry.key == *words => {
                 entry.found
             }
             _ => NOTHING,
@@ -382,11 +387,8 @@ impl TinyTable {
 
     #[inline]
     fn collides(&self, key: &Key) -> bool {
-        let slot = index(key.hash) & self.size.wrapping_sub(1);
-        match (self.entries.get(slot), key.words.first_chunk::<TINY>()) {
-            (Some(entry), Some(words)) => {
-                entry.epoch == self.epoch && (entry.hash != key.hash || entry.key != *words)
-            }
+        match (self.entry(key.hash), key.words.first_chunk::<TINY>()) {
+            (Some(entry), Some(words)) => entry.hash != key.hash || entry.key != *words,
             _ => false,
         }
     }
@@ -397,12 +399,22 @@ impl TinyTable {
             self.grow_for(key);
         }
         let slot = index(key.hash) & self.size.wrapping_sub(1);
-        let (Some(entry), Some(words)) =
+        let (Some(id), Some(&words)) =
             (self.entries.get_mut(slot), key.words.first_chunk::<TINY>())
         else {
             return;
         };
-        if entry.epoch == self.epoch && entry.hash == key.hash && entry.key == *words {
+        if *id == 0 {
+            let Ok(next) = u16::try_from(self.records.len().saturating_add(1)) else {
+                return;
+            };
+            self.records.push(TinyEntry::EMPTY);
+            *id = next;
+        }
+        let Some(entry) = self.records.get_mut(usize::from(id.wrapping_sub(1))) else {
+            return;
+        };
+        if entry.epoch == self.epoch && entry.hash == key.hash && entry.key == words {
             if found.value != Val::NONE {
                 entry.found.value = found.value;
             }
@@ -414,12 +426,12 @@ impl TinyTable {
                 epoch: self.epoch,
                 hash: key.hash,
                 found,
-                key: *words,
+                key: words,
             };
             self.stored = self.stored.saturating_add(1);
         }
-        if pending && let Ok(slot) = u32::try_from(slot) {
-            self.noted.push(slot);
+        if pending {
+            self.noted.push(*id);
         }
     }
 
@@ -432,59 +444,32 @@ impl TinyTable {
 
     #[cold]
     fn grow(&mut self) {
-        let old = self.size;
-        let next = if old == 0 {
-            TINY_START
-        } else if old >= TINY_PROMOTE {
-            TINY_CAP
-        } else {
-            old.wrapping_mul(4).min(TINY_CAP)
+        self.size = match self.size {
+            0 => TINY_START,
+            old if old >= TINY_PROMOTE => TINY_CAP,
+            old => old.wrapping_mul(4).min(TINY_CAP),
         };
-        self.size = next;
-        if self.entries.len() < self.size {
-            self.entries.resize(self.size, TinyEntry::EMPTY);
-        }
+        self.entries.clear();
+        self.entries.resize(self.size, 0);
         let mask = self.size.wrapping_sub(1);
-        let epoch = self.epoch;
-        let entries = self.entries.as_slice();
-        self.noted.retain_mut(|slot| {
-            let Some(entry) = entries.get(index(*slot)) else {
-                return false;
-            };
-            if entry.epoch != epoch {
-                return false;
-            }
-            let Ok(mapped) = u32::try_from(index(entry.hash) & mask) else {
-                return false;
-            };
-            *slot = mapped;
-            true
-        });
-        for at in 0..old {
-            let Some((found_epoch, hash)) = self.entries.get(at).map(|own| (own.epoch, own.hash))
-            else {
-                continue;
-            };
-            if found_epoch == epoch {
-                let slot = index(hash) & mask;
-                if slot != at {
-                    self.entries.swap(at, slot);
-                }
+        for (id, entry) in (1_u16..).zip(&self.records) {
+            if let Some(slot) = self.entries.get_mut(index(entry.hash) & mask) {
+                *slot = id;
             }
         }
     }
 
     #[cfg(test)]
     fn held(&self) -> usize {
-        self.entries
+        self.records
             .iter()
             .filter(|own| own.epoch == self.epoch)
             .count()
     }
 
     fn forget_noted(&mut self) {
-        for slot in self.noted.drain(..) {
-            if let Some(entry) = self.entries.get_mut(index(slot)) {
+        for id in self.noted.drain(..) {
+            if let Some(entry) = self.records.get_mut(usize::from(id.wrapping_sub(1))) {
                 entry.epoch = 0;
             }
         }
@@ -492,17 +477,11 @@ impl TinyTable {
 
     fn clear(&mut self) {
         self.noted.clear();
-        if self.stored == 0 {
-            return;
-        }
+        self.records.clear();
+        self.entries.clear();
         self.stored = 0;
         self.size = 0;
-        if let Some(next) = self.epoch.checked_add(1) {
-            self.epoch = next;
-        } else {
-            self.entries.fill(TinyEntry::EMPTY);
-            self.epoch = 1;
-        }
+        self.epoch = self.epoch.checked_add(1).unwrap_or(1);
     }
 }
 

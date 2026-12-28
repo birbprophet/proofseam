@@ -170,6 +170,16 @@ impl CompactInterner {
         self.entries.len()
     }
 
+    pub(super) fn prepare(&mut self, expected: usize) {
+        let Some(size) = expected.saturating_mul(2).checked_next_power_of_two() else {
+            return;
+        };
+        if self.len == 0 && size > self.entries.len() && size >= START {
+            self.entries.resize(size, TagId::EMPTY);
+            self.gens.resize(size, 0);
+        }
+    }
+
     #[inline]
     pub fn seek(&self, hash: u32, same: impl Fn(u32) -> bool) -> Result<u32, usize> {
         let gens = self.gens.as_slice();
@@ -585,7 +595,7 @@ const OUTLINE_TAG_SHIFT: u32 = 24;
 const OUTLINE_INDEX_MASK: u32 = (1 << OUTLINE_TAG_SHIFT) - 1;
 const OUTLINE_MAX_ENTRIES: usize = (1 << OUTLINE_TAG_SHIFT) - 1;
 const HASH_MULT_32: u32 = 0x9e37_79b1;
-const PAGE_BITS: u32 = 8;
+const PAGE_BITS: u32 = 6;
 const PAGE: usize = 1 << PAGE_BITS;
 
 #[derive(Clone, Copy, Debug)]
@@ -901,6 +911,7 @@ impl Paged {
         }
     }
 
+    #[inline(never)]
     pub fn set_growing(&mut self, at: usize, value: u32) {
         if self.pages.is_empty() {
             widen(&mut self.pages, PAGE);

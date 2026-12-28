@@ -16,6 +16,7 @@ use super::words::Word;
 use crate::level::{LevelArena, LevelId, NameId};
 
 impl Core<'_> {
+    #[inline(never)]
     pub(super) fn infer(&mut self, at: Val) -> Res<Val> {
         if let Cell::Local { ty, .. } = self.heap.cell(at) {
             return Ok(ty);
@@ -28,6 +29,7 @@ impl Core<'_> {
         Ok(ty)
     }
 
+    #[inline(never)]
     fn infer_step(&mut self, at: Val, base: usize) -> Res<Val> {
         hit(Event::Infer);
         self.tick()?;

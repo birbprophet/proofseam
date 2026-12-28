@@ -109,6 +109,10 @@ impl Base {
         self.terms.len()
     }
 
+    pub(super) fn reserve(&mut self, count: usize) {
+        self.terms.reserve(count);
+    }
+
     #[must_use]
     pub fn all(&self) -> &[Term] {
         &self.terms

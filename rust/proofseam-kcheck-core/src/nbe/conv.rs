@@ -43,6 +43,7 @@ enum Step {
 }
 
 impl Core<'_> {
+    #[inline(never)]
     pub(super) fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
         if a == b {
             return Ok(true);
@@ -66,6 +67,7 @@ impl Core<'_> {
         Ok(equal)
     }
 
+    #[inline(never)]
     fn decide(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
         if a == b {
             return Ok(Some(true));
@@ -102,6 +104,7 @@ impl Core<'_> {
         binder_cache::run(self, a, b, left, right)
     }
 
+    #[inline(never)]
     pub(super) fn look(&self, at: Val) -> Res<Look> {
         let mut look = Look {
             name: NAMELESS,
@@ -128,6 +131,7 @@ impl Core<'_> {
         Ok(look)
     }
 
+    #[inline(never)]
     fn irrelevant(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
         let left = self.look(a)?.proof;
         if left == Proof::Never || self.look(b)?.proof == Proof::Never {
@@ -165,6 +169,7 @@ impl Core<'_> {
             && matches!(self.heap.cell(at), Cell::Const { name, levels: 0 } if self.is(name, Word::True))
     }
 
+    #[inline(never)]
     fn aligned(&mut self, a: Val, b: Val) -> Res<bool> {
         if self.caches.conv.get(failed_key(a, b)).is_some() {
             return Ok(false);
@@ -201,6 +206,7 @@ impl Core<'_> {
         Ok(result.unwrap_or(false))
     }
 
+    #[inline(never)]
     fn compare(&mut self, a: Val, b: Val) -> Res<bool> {
         self.tick()?;
         hit(Event::ConvCompare);
@@ -272,6 +278,7 @@ impl Core<'_> {
         }
     }
 
+    #[inline(never)]
     fn unfold(&mut self, at: Val, look: &Look) -> Res<(Val, Look)> {
         let (Kind::Definition { value, .. } | Kind::Theorem { value }) = look.kind else {
             return Err(Fail::Invalid.into());

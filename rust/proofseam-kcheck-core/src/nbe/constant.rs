@@ -178,24 +178,6 @@ impl TelParam {
 pub(super) const TEL_BODY_ZERO_PARAMS: u8 = 1;
 pub(super) const TEL_BODY_BVAR: u8 = 2;
 
-const EMPTY_TEL_NAME: NameId = NameId(u32::MAX);
-
-pub(super) enum TelOp<'a> {
-    Eval(TermId, &'a Scope),
-    ListAt(u32, u32),
-    ConstRoot(NameId, u32),
-    Check(TermId, &'a Scope, bool),
-    CheckGoal(TermId, &'a Scope, Val, bool),
-    Conv(Val, Val),
-    Wrap(Val, usize),
-    ApplyType(Val, usize),
-    AsPi(Val),
-    Domain(Val),
-    Codomain(Val, Val),
-    Walk(usize),
-    Infer(Val),
-}
-
 pub(super) struct TelCheckCtx<'a> {
     pub(super) head: TermId,
     pub(super) name: NameId,
@@ -230,7 +212,19 @@ pub(super) trait TelHost<'a> {
     fn tel_type_get(&self, val: Val) -> Val;
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)>;
     fn tel_peel_steps(&mut self, cur: Val) -> (Val, Val, usize);
-    fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)>;
+    fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val>;
+    fn tel_list_at(&mut self, list: u32, root: u32) -> Res<u32>;
+    fn tel_const_root(&mut self, name: NameId, list: u32) -> Res<u32>;
+    fn tel_check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<(Val, Val)>;
+    fn tel_check_goal(&mut self, term: TermId, scope: &Scope, goal: Val, want: bool) -> Res<Val>;
+    fn tel_conv(&mut self, a: Val, b: Val) -> Res<bool>;
+    fn tel_wrap(&mut self, head: Val, base: usize) -> Res<Val>;
+    fn tel_apply_type(&mut self, ty: Val, base: usize) -> Res<Val>;
+    fn tel_as_pi(&mut self, ty: Val) -> Res<Option<Val>>;
+    fn tel_domain(&mut self, ty: Val) -> Res<Val>;
+    fn tel_codomain(&mut self, ty: Val, arg: Val) -> Res<Val>;
+    fn tel_walk(&mut self, count: usize) -> Res<()>;
+    fn tel_infer(&mut self, at: Val) -> Res<Val>;
 }
 
 #[inline]
@@ -275,7 +269,7 @@ fn eval_tel_result<'a, H: TelHost<'a>>(
                 return Ok(known);
             }
         }
-        return host.tel_op(TelOp::Eval(span.body, scope)).map(|(v, _)| v);
+        return host.tel_eval(span.body, scope);
     }
     if let Some(param) = host.tel_cache().param(span, consumed) {
         if param.has(TelParam::PI_ZERO_PARAMS) {
@@ -284,9 +278,9 @@ fn eval_tel_result<'a, H: TelHost<'a>>(
                 return Ok(known);
             }
         }
-        return host.tel_op(TelOp::Eval(param.pi, scope)).map(|(v, _)| v);
+        return host.tel_eval(param.pi, scope);
     }
-    host.tel_op(TelOp::Eval(span.body, scope)).map(|(v, _)| v)
+    host.tel_eval(span.body, scope)
 }
 
 fn eval_tel_domain<'a, H: TelHost<'a>>(host: &mut H, param: TelParam, scope: &Scope) -> Res<Val> {
@@ -301,8 +295,7 @@ fn eval_tel_domain<'a, H: TelHost<'a>>(host: &mut H, param: TelParam, scope: &Sc
             return Ok(known);
         }
     }
-    host.tel_op(TelOp::Eval(param.domain, scope))
-        .map(|(v, _)| v)
+    host.tel_eval(param.domain, scope)
 }
 
 #[inline(never)]
@@ -311,7 +304,7 @@ pub(super) fn reconcile_val_entry<'a, H: TelHost<'a>>(
     actual: Val,
     wanted: Val,
 ) -> Res<()> {
-    if host.tel_op(TelOp::Conv(actual, wanted))?.0 != Val::NONE {
+    if host.tel_conv(actual, wanted)? {
         return Ok(());
     }
     Err(Fail::Mismatch(actual.0).into())
@@ -331,7 +324,7 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
             return Ok(());
         }
     } else if info.closed() {
-        let expected = host.tel_op(TelOp::Eval(wanted, scope))?.0;
+        let expected = host.tel_eval(wanted, scope)?;
         if expected == actual {
             return Ok(());
         }
@@ -339,7 +332,7 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
     } else if info.size() <= fit_size && fits_entry(host, wanted, scope, actual)? {
         return Ok(());
     }
-    let expected = host.tel_op(TelOp::Eval(wanted, scope))?.0;
+    let expected = host.tel_eval(wanted, scope)?;
     reconcile_val_entry(host, actual, expected)
 }
 
@@ -358,19 +351,19 @@ fn expect_tel<'a, H: TelHost<'a>>(
         if expected != Val::NONE {
             return reconcile_val_entry(host, actual, expected);
         }
-        let wanted = host.tel_op(TelOp::Eval(param.domain, scope))?.0;
+        let wanted = host.tel_eval(param.domain, scope)?;
         return reconcile_val_entry(host, actual, wanted);
     }
     if param.has(TelParam::CLOSED) {
         let expected = if param.has(TelParam::ZERO_PARAMS) {
             let known = host.tel_fixed_get(param.domain);
             if known == Val::NONE {
-                host.tel_op(TelOp::Eval(param.domain, scope))?.0
+                host.tel_eval(param.domain, scope)?
             } else {
                 known
             }
         } else {
-            host.tel_op(TelOp::Eval(param.domain, scope))?.0
+            host.tel_eval(param.domain, scope)?
         };
         if expected == actual {
             return Ok(());
@@ -380,7 +373,7 @@ fn expect_tel<'a, H: TelHost<'a>>(
     if param.has(TelParam::SMALL_FIT) && fits_entry(host, param.domain, scope, actual)? {
         return Ok(());
     }
-    let expected = host.tel_op(TelOp::Eval(param.domain, scope))?.0;
+    let expected = host.tel_eval(param.domain, scope)?;
     reconcile_val_entry(host, actual, expected)
 }
 
@@ -410,7 +403,7 @@ fn is_prefix_entry<'a, H: TelHost<'a>>(
     if heap.head(known) != heap.head(actual) || heap.app_arity(known) != rest {
         return Ok(false);
     }
-    let _ = host.tel_op(TelOp::Walk(rest))?;
+    host.tel_walk(rest)?;
     let heap = host.tel_heap();
     Ok(heap.app_suffix_eq(actual, past, known))
 }
@@ -469,7 +462,7 @@ fn fits_entry<'a, H: TelHost<'a>>(
             | (Node::Nat(_), Cell::Nat(_))
             | (Node::Str(_), Cell::Str(_))
             | (Node::Bytes(_), Cell::Bytes(_)) => {
-                return Ok(host.tel_op(TelOp::Eval(term, scope))?.0 == actual);
+                return Ok(host.tel_eval(term, scope)? == actual);
             }
             (
                 Node::Proj { name, idx, value },
@@ -497,17 +490,13 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
     args: usize,
 ) -> Res<(Val, Val)> {
     while host.tel_parts().2.len() > base {
-        ty = host
-            .tel_op(TelOp::AsPi(ty))?
-            .0
-            .some()
-            .ok_or(Fail::NotFunction(ty.0))?;
+        ty = host.tel_as_pi(ty)?.ok_or(Fail::NotFunction(ty.0))?;
         let vars = host.tel_heap().vars_len();
         let Cell::Pi { term, .. } = host.tel_heap().cell(ty) else {
             let arg = host.tel_parts().2.pop().ok_or(Fail::Invalid)?;
-            let expected = host.tel_op(TelOp::Domain(ty))?.0;
-            let arg = host.tel_op(TelOp::CheckGoal(arg, scope, expected, true))?.0;
-            ty = host.tel_op(TelOp::Codomain(ty, arg))?.0;
+            let expected = host.tel_domain(ty)?;
+            let arg = host.tel_check_goal(arg, scope, expected, true)?;
+            ty = host.tel_codomain(ty, arg)?;
             if want {
                 host.tel_parts().1.push(arg);
             }
@@ -522,13 +511,13 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
             let used = want || host.tel_heap().terms.get(inner).uses_bound();
             let node = host.tel_heap().terms.node(arg);
             let found = if matches!(node, Node::Lam(..)) {
-                let expected = host.tel_op(TelOp::Eval(domain, frame.scope()))?.0;
-                host.tel_op(TelOp::CheckGoal(arg, scope, expected, used))?.0
+                let expected = host.tel_eval(domain, frame.scope())?;
+                host.tel_check_goal(arg, scope, expected, used)?
             } else if let Some((val, aty)) = host.tel_ready(node, arg, scope) {
                 expect_val_entry(host, aty, domain, frame.scope(), FIT_SIZE)?;
                 val
             } else {
-                let (val, aty) = host.tel_op(TelOp::Check(arg, scope, used))?;
+                let (val, aty) = host.tel_check(arg, scope, used)?;
                 expect_val_entry(host, aty, domain, frame.scope(), FIT_SIZE)?;
                 val
             };
@@ -542,14 +531,14 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
             if let Some(own) = host.tel_parts().1.get_mut(args..) {
                 own.reverse();
             }
-            value = host.tel_op(TelOp::Wrap(value, args))?.0;
+            value = host.tel_wrap(value, args)?;
             host.tel_type_get(value)
         } else {
             Val::NONE
         };
         ty = match known.some() {
             Some(known) => known,
-            None => host.tel_op(TelOp::Eval(body, frame.scope()))?.0,
+            None => host.tel_eval(body, frame.scope())?,
         };
         host.tel_parts().0.truncate_vars(vars);
     }
@@ -557,7 +546,7 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
         if let Some(own) = host.tel_parts().1.get_mut(args..) {
             own.reverse();
         }
-        value = host.tel_op(TelOp::Wrap(value, args))?.0;
+        value = host.tel_wrap(value, args)?;
     }
     Ok((ty, if want { value } else { Val::NONE }))
 }
@@ -586,6 +575,7 @@ fn const_head_val<'a, H: TelHost<'a>>(
     Ok(value)
 }
 
+#[inline(never)]
 pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
     host: &mut H,
     ctx: &TelCheckCtx<'_>,
@@ -597,11 +587,8 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
     let (list, root) = if ctx.levels == 0 && arity == 0 {
         (0, 0)
     } else {
-        let list = host
-            .tel_op(TelOp::ListAt(ctx.levels, ctx.scope.root()))?
-            .0
-            .0;
-        let root = host.tel_op(TelOp::ConstRoot(ctx.name, list))?.0.0;
+        let list = host.tel_list_at(ctx.levels, ctx.scope.root())?;
+        let root = host.tel_const_root(ctx.name, list)?;
         (list, root)
     };
     let vars = host.tel_heap().vars_len();
@@ -618,13 +605,12 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
             let anode = host.tel_heap().terms.node(arg);
             let found = if matches!(anode, Node::Lam(..)) {
                 let expected = eval_tel_domain(host, param, frame.scope())?;
-                host.tel_op(TelOp::CheckGoal(arg, ctx.scope, expected, used))?
-                    .0
+                host.tel_check_goal(arg, ctx.scope, expected, used)?
             } else if let Some((value, ty)) = host.tel_ready(anode, arg, ctx.scope) {
                 expect_tel(host, ty, param, frame.scope())?;
                 value
             } else {
-                let (val, ty) = host.tel_op(TelOp::Check(arg, ctx.scope, used))?;
+                let (val, ty) = host.tel_check(arg, ctx.scope, used)?;
                 expect_tel(host, ty, param, frame.scope())?;
                 val
             };
@@ -646,7 +632,7 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
                 if let Some(own) = host.tel_parts().1.get_mut(ctx.args..) {
                     own.reverse();
                 }
-                let wrapped = host.tel_op(TelOp::Wrap(head_val, ctx.args))?.0;
+                let wrapped = host.tel_wrap(head_val, ctx.args)?;
                 (wrapped, host.tel_type_get(wrapped))
             } else {
                 (Val::NONE, Val::NONE)
@@ -684,25 +670,25 @@ pub(super) fn infer_app_entry<'a, H: TelHost<'a>>(host: &mut H, at: Val, base: u
     while known == Val::NONE && matches!(host.tel_heap().cell(cur), Cell::AppStep { .. }) {
         let (next, ty, n) = host.tel_peel_steps(cur);
         if n == 8 {
-            let _ = host.tel_op(TelOp::Walk(8))?;
+            host.tel_walk(8)?;
         }
         (cur, known) = (next, ty);
     }
     if known != Val::NONE {
-        return host.tel_op(TelOp::ApplyType(known, base)).map(|(v, _)| v);
+        return host.tel_apply_type(known, base);
     }
     let (heap, args, _, _) = host.tel_parts();
     let (count, root) = (heap.app_arity(cur), heap.head(cur));
     heap.extend_args(cur, args);
-    let _ = host.tel_op(TelOp::Walk(count))?;
+    host.tel_walk(count)?;
     if let Cell::Const { name, levels } = host.tel_heap().cell(root)
         && host.tel_enabled(0)
         && let Some(ty) = apply_const_type_entry(host, name, levels, base)?
     {
         return Ok(ty);
     }
-    let ty = host.tel_op(TelOp::Infer(root))?.0;
-    host.tel_op(TelOp::ApplyType(ty, base)).map(|(v, _)| v)
+    let ty = host.tel_infer(root)?;
+    host.tel_apply_type(ty, base)
 }
 
 pub(super) fn apply_const_type_entry<'a, H: TelHost<'a>>(
@@ -718,7 +704,7 @@ pub(super) fn apply_const_type_entry<'a, H: TelHost<'a>>(
     let root = if levels == 0 && arity == 0 {
         0
     } else {
-        host.tel_op(TelOp::ConstRoot(name, levels))?.0.0
+        host.tel_const_root(name, levels)?
     };
     let vars = host.tel_heap().vars_len();
     let mut bound = false;
@@ -745,9 +731,7 @@ pub(super) fn apply_const_type_entry<'a, H: TelHost<'a>>(
     }
     let ty = result?;
     if host.tel_parts().1.len() > base {
-        return host
-            .tel_op(TelOp::ApplyType(ty, base))
-            .map(|(v, _)| Some(v));
+        return host.tel_apply_type(ty, base).map(Some);
     }
     Ok(Some(ty))
 }
@@ -767,25 +751,11 @@ pub(super) struct TelSpan {
 
 const _: () = assert!(core::mem::size_of::<TelSpan>() == 32);
 
-impl TelSpan {
-    const EMPTY: Self = Self {
-        name: EMPTY_TEL_NAME,
-        ty: TermId(0),
-        body: TermId(0),
-        start: 0,
-        len: 0,
-        body_bvar: 0,
-        arity: 0,
-        body_flags: 0,
-        done: false,
-    };
-}
-
 #[derive(Clone, Debug, Default)]
 pub(super) struct TelCache {
-    slots: Vec<TelSpan>,
+    slots: Vec<u16>,
+    spans: Vec<TelSpan>,
     pool: Vec<TelParam>,
-    held: usize,
 }
 
 impl TelCache {
@@ -793,7 +763,7 @@ impl TelCache {
         Self {
             slots: Vec::new(),
             pool: Vec::new(),
-            held: 0,
+            spans: Vec::new(),
         }
     }
 
@@ -804,14 +774,14 @@ impl TelCache {
 
     #[inline]
     pub(super) fn get_by_name(&self, name: NameId) -> Option<TelSpan> {
-        let &entry = self.slots.get(Self::slot(name))?;
+        let &at = self.slots.get(Self::slot(name))?;
+        let &entry = self.spans.get(usize::from(at.wrapping_sub(1)))?;
         (entry.name == name).then_some(entry)
     }
 
     #[inline]
     pub(super) fn get(&self, name: NameId, ty: TermId) -> Option<TelSpan> {
-        let &entry = self.slots.get(Self::slot(name))?;
-        (entry.name == name && entry.ty == ty).then_some(entry)
+        self.get_by_name(name).filter(|entry| entry.ty == ty)
     }
 
     #[inline]
@@ -897,13 +867,14 @@ impl TelCache {
         };
         let span = Self::finish_tel_span(terms, name, ty, body, start, len, arity);
         if self.slots.is_empty() {
-            self.slots.resize(TEL_CACHE_SLOTS, TelSpan::EMPTY);
+            self.slots.resize(TEL_CACHE_SLOTS, 0);
         }
-        if let Some(slot) = self.slots.get_mut(Self::slot(name)) {
-            if slot.name == EMPTY_TEL_NAME {
-                self.held = self.held.saturating_add(1);
-            }
-            *slot = span;
+        let slot = self.slots.get_mut(Self::slot(name))?;
+        if *slot == 0 {
+            self.spans.push(span);
+            *slot = u16::try_from(self.spans.len()).ok()?;
+        } else {
+            *self.spans.get_mut(usize::from(slot.wrapping_sub(1)))? = span;
         }
         Some(span)
     }
@@ -978,12 +949,12 @@ impl TelCache {
     pub(super) fn clear(&mut self) {
         self.slots.clear();
         self.pool.clear();
-        self.held = 0;
+        self.spans.clear();
     }
 
     #[cfg(test)]
     pub(super) const fn held(&self) -> usize {
-        self.held
+        self.spans.len()
     }
 
     pub(super) const fn size(&self) -> usize {

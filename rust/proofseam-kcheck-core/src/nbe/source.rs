@@ -224,6 +224,7 @@ impl Source {
             return self.append_mapped(most, records);
         }
         let mut base = core::mem::take(&mut self.base);
+        base.reserve(most.min(1024));
         let mut count = 0_usize;
         let mut whole = Some(());
         while count < most {
