@@ -3724,8 +3724,12 @@ fn metered_chain_dags_preserve_rollback_steps_and_heap_at_each_depth() -> Made<(
 }
 
 #[test]
-fn chain_dags_match_uncached_let_and_proj_at_exact_limits() -> Made<()> {
-    check_wrapped_cliffs(16_385, 0, false)?;
+fn chain_dags_match_uncached_let_16385_0_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(16_385, 0, false)
+}
+
+#[test]
+fn chain_dags_match_uncached_proj_20000_80_at_exact_limits() -> Made<()> {
     check_wrapped_cliffs(20_000, 80, true)
 }
 
