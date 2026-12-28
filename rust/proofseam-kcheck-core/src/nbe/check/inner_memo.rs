@@ -26,6 +26,8 @@ const MAX_WORDS: usize = 1 << 18;
 const MAX_BUFFER: usize = 1 << 16;
 pub(super) const MAX_KEY: usize = 1024;
 const WINDOW: usize = 8;
+const INITIAL_LOCAL_SLOTS: usize = 64;
+const MAX_LOCAL_SLOTS: usize = 16_384;
 
 pub(super) type Tables<'s, 'a> = (&'s Heap<'a>, &'s mut Memo, &'s mut Far);
 
@@ -33,7 +35,171 @@ pub(super) type Tables<'s, 'a> = (&'s Heap<'a>, &'s mut Memo, &'s mut Far);
 pub(in crate::nbe) struct Far {
     regular: Arena,
     deep: Arena,
-    unused: [Option<TermId>; 2],
+    fast: [u32; 2],
+    local: Option<Box<[LocalCache; 1]>>,
+    #[cfg(target_pointer_width = "32")]
+    _pad: u32,
+}
+
+#[derive(Clone, Debug)]
+struct LocalCache {
+    slots: Box<[u32]>,
+    len: usize,
+}
+
+impl LocalCache {
+    fn try_new_with(
+        mut reserve: impl FnMut(&mut Vec<u32>, usize) -> Option<()>,
+    ) -> Option<Box<[Self; 1]>> {
+        let mut slots = Vec::new();
+        reserve(&mut slots, INITIAL_LOCAL_SLOTS)?;
+        if slots.capacity() < INITIAL_LOCAL_SLOTS {
+            return None;
+        }
+        slots.resize(INITIAL_LOCAL_SLOTS, 0);
+        let mut boxed = Vec::new();
+        boxed.try_reserve_exact(1).ok()?;
+        boxed.push(Self {
+            slots: slots.into_boxed_slice(),
+            len: 0,
+        });
+        boxed.into_boxed_slice().try_into().ok()
+    }
+
+    fn clear(&mut self) {
+        if self.len != 0 {
+            self.slots.fill(0);
+            self.len = 0;
+        }
+    }
+
+    const fn size(&self) -> usize {
+        self.slots
+            .len()
+            .saturating_mul(size_of::<u32>())
+            .saturating_add(size_of::<Self>())
+    }
+
+    const fn pack(term: TermId) -> Option<u32> {
+        match term.0.checked_add(1) {
+            Some(key) if key < TAG => Some(key),
+            _ => None,
+        }
+    }
+
+    fn get_packed(&self, key: u32) -> Option<bool> {
+        let mask = self.slots.len().checked_sub(1)?;
+        let base = index(hash1(u64::from(key)));
+        for offset in 0..WINDOW {
+            let at = base.wrapping_add(offset) & mask;
+            let entry = *self.slots.get(at)?;
+            if entry == 0 {
+                return None;
+            }
+            if entry & !TAG == key {
+                return Some(entry & TAG != 0);
+            }
+        }
+        None
+    }
+
+    fn probe_slot(&self, key: u32) -> Slot {
+        let Some(mask) = self.slots.len().checked_sub(1) else {
+            return Slot::Full;
+        };
+        let base = index(hash1(u64::from(key)));
+        for offset in 0..WINDOW {
+            let at = base.wrapping_add(offset) & mask;
+            let Some(&entry) = self.slots.get(at) else {
+                return Slot::Full;
+            };
+            if entry == 0 {
+                return Slot::Vacant(at);
+            }
+            if entry & !TAG == key {
+                return Slot::Hit;
+            }
+        }
+        Slot::Full
+    }
+
+    fn grow_with(&mut self, mut reserve: impl FnMut(&mut Vec<u32>, usize) -> Option<()>) -> bool {
+        let Some(next) = self.slots.len().checked_mul(2) else {
+            return false;
+        };
+        if next > MAX_LOCAL_SLOTS {
+            return false;
+        }
+        let mut grown = Vec::new();
+        if reserve(&mut grown, next).is_none() || grown.capacity() < next {
+            return false;
+        }
+        grown.resize(next, 0);
+        let mask = next.wrapping_sub(1);
+        for &entry in &*self.slots {
+            if entry == 0 {
+                continue;
+            }
+            let key = entry & !TAG;
+            let base = index(hash1(u64::from(key)));
+            let mut placed = false;
+            for offset in 0..WINDOW {
+                let at = base.wrapping_add(offset) & mask;
+                if let Some(slot) = grown.get_mut(at)
+                    && *slot == 0
+                {
+                    *slot = entry;
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                return false;
+            }
+        }
+        self.slots = grown.into_boxed_slice();
+        true
+    }
+
+    fn insert_packed(&mut self, entry: u32) -> bool {
+        self.insert_packed_with(entry, |words, n| words.try_reserve_exact(n).ok())
+    }
+
+    fn insert_packed_with(
+        &mut self,
+        entry: u32,
+        reserve: impl FnMut(&mut Vec<u32>, usize) -> Option<()>,
+    ) -> bool {
+        let key = entry & !TAG;
+        if key == 0 {
+            return false;
+        }
+        let initial = self.probe_slot(key);
+        if matches!(initial, Slot::Hit) {
+            return true;
+        }
+        let need_grow =
+            self.len >= self.slots.len().wrapping_shr(1) || matches!(initial, Slot::Full);
+        if need_grow && self.slots.len() < MAX_LOCAL_SLOTS {
+            if self.grow_with(reserve)
+                && let Slot::Vacant(at) = self.probe_slot(key)
+                && let Some(slot) = self.slots.get_mut(at)
+            {
+                *slot = entry;
+                self.len = self.len.saturating_add(1);
+                return true;
+            }
+            return false;
+        }
+        if let Slot::Vacant(at) = initial
+            && let Some(slot) = self.slots.get_mut(at)
+        {
+            *slot = entry;
+            self.len = self.len.saturating_add(1);
+            return true;
+        }
+        false
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -71,18 +237,81 @@ impl Far {
         Self {
             regular: Arena::new(),
             deep: Arena::new(),
-            unused: [None; 2],
+            fast: [0; 2],
+            local: None,
+            #[cfg(target_pointer_width = "32")]
+            _pad: 0,
         }
     }
 
     pub(in crate::nbe) fn clear(&mut self) {
         self.regular.clear();
         self.deep.clear();
-        self.unused = [None; 2];
+        self.fast = [0; 2];
+        if let Some([cache]) = self.local.as_deref_mut() {
+            cache.clear();
+        }
     }
 
     pub(in crate::nbe) const fn size(&self) -> usize {
-        self.regular.size().saturating_add(self.deep.size())
+        self.regular
+            .size()
+            .saturating_add(self.deep.size())
+            .saturating_add(match &self.local {
+                Some(caches) => {
+                    let [cache] = &**caches;
+                    cache.size()
+                }
+                None => 0,
+            })
+    }
+
+    fn local_get(&self, term: TermId) -> Option<bool> {
+        let key = LocalCache::pack(term)?;
+        for &entry in &self.fast {
+            if entry != 0 && entry & !TAG == key {
+                return Some(entry & TAG != 0);
+            }
+        }
+        self.local
+            .as_deref()
+            .and_then(|[cache]| cache.get_packed(key))
+    }
+
+    fn local_insert(&mut self, term: TermId, used: bool) {
+        let Some(key) = LocalCache::pack(term) else {
+            return;
+        };
+        let entry = if used { key | TAG } else { key };
+        let [first, second] = self.fast;
+        if (first != 0 && first & !TAG == key) || (second != 0 && second & !TAG == key) {
+            return;
+        }
+        if first == 0 {
+            self.fast = [entry, second];
+            return;
+        }
+        if second == 0 {
+            self.fast = [first, entry];
+            return;
+        }
+        if self.local.is_none() {
+            let Some(mut created) =
+                LocalCache::try_new_with(|words, n| words.try_reserve_exact(n).ok())
+            else {
+                return;
+            };
+            let [cache] = &mut *created;
+            if !cache.insert_packed(first) || !cache.insert_packed(second) {
+                return;
+            }
+            self.local = Some(created);
+        }
+        if let Some([cache]) = self.local.as_deref_mut()
+            && cache.insert_packed(entry)
+        {
+            self.fast = [second, entry];
+        }
     }
 
     #[cfg(test)]
@@ -892,18 +1121,30 @@ impl Visited {
     }
 }
 
+#[cfg(test)]
 pub(super) fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
     uses_local_with(heap, term, |words, n| words.try_reserve_exact(n).ok())
 }
 
+#[cfg(test)]
 #[inline(never)]
 pub(super) fn uses_local_with(
     heap: &Heap<'_>,
     term: TermId,
-    mut reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+    reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
 ) -> bool {
+    uses_local_cached(heap, term, None, reserve).0
+}
+
+#[inline(never)]
+fn uses_local_cached(
+    heap: &Heap<'_>,
+    term: TermId,
+    far: Option<&Far>,
+    mut reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+) -> (bool, bool) {
     if !heap.terms.get(term).uses_bound() {
-        return false;
+        return (false, true);
     }
     let mut visited = Visited::new();
     let mut inline = [(term, 0_u32); 128];
@@ -914,20 +1155,30 @@ pub(super) fn uses_local_with(
             item
         } else {
             let Some(at) = len.checked_sub(1) else {
-                return false;
+                return (false, true);
             };
             let Some(&item) = inline.get(at) else {
-                return true;
+                return (true, false);
             };
             len = at;
             item
         };
         let info = heap.terms.get(id);
+        if depth == 0
+            && id != term
+            && info.shared()
+            && let Some(used) = far.and_then(|cache| cache.local_get(id))
+        {
+            if used {
+                return (true, true);
+            }
+            continue;
+        }
         if info.shared() {
             match visited.insert(pair(id.0.wrapping_add(1), depth), &mut reserve) {
                 Some(false) => continue,
                 Some(true) => {}
-                None => return true,
+                None => return (true, false),
             }
         }
         let mut failed = false;
@@ -963,16 +1214,16 @@ pub(super) fn uses_local_with(
                 push(f, depth);
             }
             Node::Proj { value, .. } => push(value, depth),
-            _ => return true,
+            _ => return (true, true),
         }
         if failed {
-            return true;
+            return (true, false);
         }
     }
-    true
+    (true, false)
 }
 
-pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, goal: bool) -> bool {
+pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, _goal: bool) -> bool {
     let info = host.parts().0.terms.get(term);
     if !info.uses_bound() || info.mask & 2 == 0 || info.size() < 31 || !term.is_base() {
         return info.uses_bound();
@@ -983,17 +1234,18 @@ pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, goal
     if !heap.terms.shared(term, heap.terms.get(term)) {
         return true;
     }
-    let Some(last) = far.unused.get_mut(usize::from(goal)) else {
-        return true;
-    };
-    if *last == Some(term) {
-        return false;
+    if let Some(used) = far.local_get(term) {
+        return used;
     }
-    if uses_local(heap, term) {
-        return true;
+    let (used, complete) = uses_local_cached(heap, term, Some(far), |words, n| {
+        words.try_reserve_exact(n).ok()
+    });
+    if complete {
+        far.local_insert(term, used);
+        used
+    } else {
+        true
     }
-    *last = Some(term);
-    false
 }
 
 fn enter_binder<'a>(
