@@ -1245,10 +1245,34 @@ pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, _goa
     }
 }
 
+#[inline]
+pub(super) fn pair_reach(
+    heap: &Heap<'_>,
+    (term, scope, own): (TermId, &Scope, Val),
+    (goal, frame, other): (TermId, &Scope, Val),
+) -> Res<u32> {
+    Ok(reach_from(heap, term, scope, own)?.max(reach_from(heap, goal, frame, other)?))
+}
+
+#[inline]
+pub(super) fn reach_from(heap: &Heap<'_>, term: TermId, scope: &Scope, newest: Val) -> Res<u32> {
+    if newest != Val::NONE && near(heap, term) {
+        Ok(heap.level(newest))
+    } else {
+        heap.reach(term, scope)
+    }
+}
+
+#[inline]
+fn near(heap: &Heap<'_>, term: TermId) -> bool {
+    term.is_base() && !heap.terms.get(term).uses_far()
+}
+
 fn enter_binder<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
     scope: &Scope,
+    newest: &mut Val,
     ty: TermId,
     body: TermId,
 ) -> Res<(LevelId, Scope)> {
@@ -1257,11 +1281,12 @@ fn enter_binder<'a>(
     let (level, domain) = host.op(Op::CheckSort(ty, scope, used))?;
     let (heap, _) = host.parts();
     let local = if used {
-        let depth = heap.reach(term, scope)?.max(heap.level(domain));
+        let depth = reach_from(heap, term, scope, *newest)?.max(heap.level(domain));
         heap.local(depth, domain)?
     } else {
         Val::NONE
     };
+    *newest = local;
     Ok((LevelId(level.0), heap.deepen(scope, local)?))
 }
 
@@ -1287,6 +1312,7 @@ fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Ke
     Ok(Inner::Miss)
 }
 
+#[inline(never)]
 pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope) -> Res<Val> {
     memoized(host, true, |host, missed| {
         check_body_inner(host, term, scope, missed)
@@ -1338,6 +1364,7 @@ fn check_body_inner<'a>(
 ) -> Res<Val> {
     let (mut term, mut scope) = (term, *scope);
     let mut binders = 0_usize;
+    let mut newest = Val::NONE;
     let mut hit_tail = false;
     while let Node::Lam(ty, body) = host.node(term) {
         if binders > 0 && probe_body(host, term, &scope, missed)? {
@@ -1345,7 +1372,7 @@ fn check_body_inner<'a>(
             break;
         }
         let _ = host.op(Op::Tick)?;
-        (_, scope) = enter_binder(host, term, &scope, ty, body)?;
+        (_, scope) = enter_binder(host, term, &scope, &mut newest, ty, body)?;
         term = body;
         binders = binders.saturating_add(1);
     }
@@ -1357,6 +1384,7 @@ fn check_body_inner<'a>(
     Ok(if binders == 1 { fixed } else { Val::NONE })
 }
 
+#[inline(never)]
 pub(super) fn check_pi<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
@@ -1365,6 +1393,7 @@ pub(super) fn check_pi<'a>(
     let (mut term, mut scope) = (term, *scope);
     let mut domains = Vec::new();
     let mut missed = Vec::new();
+    let mut newest = Val::NONE;
     let mut tail_level = None;
     while let Node::Pi(ty, body) = host.node(term) {
         if !domains.is_empty() {
@@ -1381,7 +1410,7 @@ pub(super) fn check_pi<'a>(
         }
         let _ = host.op(Op::Tick)?;
         let level;
-        (level, scope) = enter_binder(host, term, &scope, ty, body)?;
+        (level, scope) = enter_binder(host, term, &scope, &mut newest, ty, body)?;
         domains.push(level);
         term = body;
     }
@@ -1415,6 +1444,7 @@ pub(super) fn store_pi<'a>(host: &mut impl Host<'a>, ready: Vec<(LevelId, Key)>)
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn check_let<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
@@ -1602,13 +1632,13 @@ fn memoized<'a, H: Host<'a>, T>(
 
 pub(super) fn check_against<'a>(
     host: &mut impl Host<'a>,
-    term: TermId,
+    (term, closed): (TermId, Val),
     scope: &Scope,
     expected: Val,
 ) -> Res<()> {
     let start = host.parts().0.vars_len();
     let result = memoized(host, false, |host, missed| {
-        check_against_inner(host, term, scope, expected, missed)
+        check_against_inner(host, (term, closed), scope, expected, missed)
     });
     host.parts().0.truncate_vars(start);
     result
@@ -1616,7 +1646,7 @@ pub(super) fn check_against<'a>(
 
 fn check_against_inner<'a>(
     host: &mut impl Host<'a>,
-    term: TermId,
+    (term, mut closed): (TermId, Val),
     scope: &Scope,
     expected: Val,
     missed: &mut Vec<FitKey>,
@@ -1631,6 +1661,7 @@ fn check_against_inner<'a>(
                 return Err(Fail::Invalid.into());
             };
             let _ = host.op(Op::Tick)?;
+            closed = Val::NONE;
             let (_, own) = host.op(Op::CheckSort(ty, &scope, true))?;
             let domain = host.op(Op::Domain(expected))?.0;
             if host.op(Op::Conv(own, domain))?.0 == Val::NONE {
@@ -1647,6 +1678,8 @@ fn check_against_inner<'a>(
         };
         let mut goal = goal;
         let mut frame = host.parts().0.opened(expected)?;
+        let (mut own_top, mut goal_top) = (closed, expected);
+        closed = Val::NONE;
         while let Node::Lam(ty, body) = host.node(term)
             && let Node::Pi(domain, codomain) = host.node(goal)
         {
@@ -1666,14 +1699,12 @@ fn check_against_inner<'a>(
             let _ = host.op(Op::Expect(own, domain, &frame))?;
             let (heap, _) = host.parts();
             let local = if used {
-                let level = heap
-                    .reach(term, &scope)?
-                    .max(heap.reach(goal, &frame)?)
-                    .max(heap.level(own));
-                heap.local(level, own)?
+                let level = pair_reach(heap, (term, &scope, own_top), (goal, &frame, goal_top))?;
+                heap.local(level.max(heap.level(own)), own)?
             } else {
                 Val::NONE
             };
+            (own_top, goal_top) = (local, local);
             scope = heap.deepen_pair(&scope, &mut frame, local)?;
             term = body;
             goal = codomain;
