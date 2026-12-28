@@ -1346,6 +1346,30 @@ impl<'a> Heap<'a> {
         at
     }
 
+    pub(super) fn far_chain(&self, scope: &Scope, range: u32) -> Option<u32> {
+        let skip = NEAR.checked_sub(scope.count)?;
+        if scope.chain == 0
+            || !self.current(scope)
+            || range > scope.count.saturating_add(scope.extent)
+        {
+            return None;
+        }
+        let chain = self.walk_chain(scope.chain, skip);
+        let depth = self.contexts.get(index(chain))?.depth;
+        (depth >= range.checked_sub(NEAR)?).then_some(chain)
+    }
+
+    pub(super) fn chain_values(&self, mut chain: u32) -> impl Iterator<Item = Val> + '_ {
+        core::iter::from_fn(move || {
+            if chain == 0 {
+                return None;
+            }
+            let context = self.contexts.get(index(chain))?;
+            chain = context.parent;
+            Some(context.value)
+        })
+    }
+
     fn peek_chain(&self, chain: u32, idx: u32) -> Val {
         let at = self.walk_chain(chain, idx);
         if at == 0 {

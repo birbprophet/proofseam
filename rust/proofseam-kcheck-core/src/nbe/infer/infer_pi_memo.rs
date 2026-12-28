@@ -38,15 +38,14 @@ const FAR_MAX_RANGE: u32 = 4096;
 const FAR_HEADER: usize = 3;
 const CHUNK: usize = WIDE - 2;
 const FAR_SLOTS: usize = 512;
-const FAR_VAL_SLOTS: usize = 1024;
-const EMPTY_VAL_SLOT: u16 = u16::MAX;
+const EMPTY_HINT: u16 = u16::MAX;
 const FAR_PROBE: usize = 8;
 const FAR_SCRATCH_WORDS: usize = 1 << 18;
 
 #[derive(Clone, Debug)]
 struct FarKey {
-    hash: u32,
     target: Val,
+    chain: u32,
     words: Box<[u32]>,
 }
 
@@ -57,23 +56,38 @@ struct FarEntry {
     pending: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Hints {
+    by_val: u16,
+    by_chain: u16,
+}
+
+impl Hints {
+    const EMPTY: Self = Self {
+        by_val: EMPTY_HINT,
+        by_chain: EMPTY_HINT,
+    };
+}
+
 #[derive(Clone, Debug)]
 struct FarTable {
     slots: Vec<Option<FarEntry>>,
-    val_slots: Vec<u16>,
+    hints: Vec<Hints>,
     words: usize,
     staged: Vec<u32>,
     staged_target: Val,
+    staged_chain: u32,
 }
 
 impl FarTable {
     const fn new() -> Self {
         Self {
             slots: Vec::new(),
-            val_slots: Vec::new(),
+            hints: Vec::new(),
             words: 0,
             staged: Vec::new(),
             staged_target: Val::NONE,
+            staged_chain: 0,
         }
     }
 
@@ -84,7 +98,7 @@ impl FarTable {
 
     #[inline]
     fn val_index(target: Val) -> usize {
-        index(hash1(u64::from(target.0))) & FAR_VAL_SLOTS.wrapping_sub(1)
+        index(hash1(u64::from(target.0))) & FAR_SLOTS.wrapping_sub(1)
     }
 
     #[inline]
@@ -92,8 +106,8 @@ impl FarTable {
         if target == Val::NONE {
             return None;
         }
-        let raw = *self.val_slots.get(Self::val_index(target))?;
-        if raw == EMPTY_VAL_SLOT {
+        let raw = self.hints.get(Self::val_index(target))?.by_val;
+        if raw == EMPTY_HINT {
             return None;
         }
         let entry = self.slots.get(usize::from(raw))?.as_ref()?;
@@ -104,45 +118,69 @@ impl FarTable {
         .then_some(entry.level)
     }
 
+    fn find_chain(&self, chain: u32, prefix: &[u32], len: usize) -> Option<LevelId> {
+        let hash = hash1(pair(chain, *prefix.first()?));
+        Self::window(hash).find_map(|at| {
+            let raw = self.hints.get(at)?.by_chain;
+            let entry = self.slots.get(usize::from(raw))?.as_ref()?;
+            (entry.key.chain == chain
+                && entry.key.words.len() == len
+                && entry.key.words.starts_with(prefix))
+            .then_some(entry.level)
+        })
+    }
+
     fn find_slice(&self, hash: u32, words: &[u32]) -> Option<LevelId> {
         if self.slots.is_empty() {
             return None;
         }
         Self::window(hash).find_map(|at| {
             let entry = self.slots.get(at)?.as_ref()?;
-            (entry.key.hash == hash && entry.key.words.as_ref() == words).then_some(entry.level)
+            (entry.key.words.as_ref() == words).then_some(entry.level)
         })
     }
 
-    fn note_val(&mut self, target: Val, at: usize, pending: bool) {
-        if target == Val::NONE {
-            return;
-        }
+    fn note_hints(&mut self, target: Val, chain: u32, at: usize, pending: bool) {
         let Ok(raw) = u16::try_from(at) else {
             return;
         };
-        if raw == EMPTY_VAL_SLOT {
-            return;
-        }
-        if self.val_slots.is_empty() {
-            self.val_slots.resize(FAR_VAL_SLOTS, EMPTY_VAL_SLOT);
-        }
-        let vslot = Self::val_index(target);
-        let Some(dst) = self.val_slots.get(vslot).copied() else {
-            return;
-        };
-        if pending && dst != EMPTY_VAL_SLOT {
-            let keeps_committed = self
-                .slots
-                .get(usize::from(dst))
-                .and_then(Option::as_ref)
-                .is_some_and(|entry| !entry.pending);
-            if keeps_committed {
+        if self.hints.is_empty() {
+            if target == Val::NONE {
                 return;
             }
+            self.hints.resize(FAR_SLOTS, Hints::EMPTY);
         }
-        if let Some(slot) = self.val_slots.get_mut(vslot) {
-            *slot = raw;
+        let resident = |id: u16| self.slots.get(usize::from(id)).and_then(Option::as_ref);
+        if target != Val::NONE
+            && let Some(hint) = self.hints.get_mut(Self::val_index(target))
+            && (!pending || resident(hint.by_val).is_none_or(|entry| entry.pending))
+        {
+            hint.by_val = raw;
+        }
+        if chain == 0 {
+            return;
+        }
+        let Some(&term) = self.staged.first() else {
+            return;
+        };
+        let mut victim = None;
+        for pos in Self::window(hash1(pair(chain, term))) {
+            let Some(hint) = self.hints.get_mut(pos) else {
+                return;
+            };
+            let Some(entry) = resident(hint.by_chain) else {
+                hint.by_chain = raw;
+                return;
+            };
+            if hint.by_chain == raw {
+                return;
+            }
+            if !pending || entry.pending {
+                victim.get_or_insert(pos);
+            }
+        }
+        if let Some(hint) = victim.and_then(|pos| self.hints.get_mut(pos)) {
+            hint.by_chain = raw;
         }
     }
 
@@ -152,6 +190,7 @@ impl FarTable {
         if start == 0 {
             self.staged.clear();
             self.staged_target = chunk.cell;
+            self.staged_chain = if len > CHUNK { chunk.hash } else { 0 };
         } else if chunk.cell != self.staged_target {
             return;
         }
@@ -168,13 +207,13 @@ impl FarTable {
         self.staged.extend_from_slice(words);
         if self.staged.len() == len {
             let target = self.staged_target;
-            self.publish(chunk.hash, target, level, pending);
+            self.publish(chunk.hash, target, self.staged_chain, level, pending);
             self.staged.clear();
             self.staged_target = Val::NONE;
         }
     }
 
-    fn publish(&mut self, hash: u32, target: Val, level: LevelId, pending: bool) {
+    fn publish(&mut self, hash: u32, target: Val, chain: u32, level: LevelId, pending: bool) {
         if self.find_slice(hash, &self.staged).is_some() {
             return;
         }
@@ -197,8 +236,8 @@ impl FarTable {
         };
         if let Some(slot) = self.slots.get_mut(at) {
             let key = FarKey {
-                hash,
                 target,
+                chain,
                 words: self.staged.as_slice().into(),
             };
             self.words = self.words.saturating_add(key.words.len());
@@ -209,7 +248,7 @@ impl FarTable {
             }) {
                 self.words = self.words.saturating_sub(old.key.words.len());
             }
-            self.note_val(target, at, pending);
+            self.note_hints(target, chain, at, pending);
         }
     }
 
@@ -223,12 +262,21 @@ impl FarTable {
         }
     }
 
+    const fn tables_size(&self) -> usize {
+        self.slots
+            .capacity()
+            .saturating_add(self.hints.capacity().saturating_mul(2))
+            .saturating_add(self.staged.capacity())
+            .saturating_add(self.words)
+    }
+
     fn clear(&mut self) {
         self.staged.clear();
         self.staged_target = Val::NONE;
+        self.staged_chain = 0;
         if self.words != 0 {
             self.slots.fill(None);
-            self.val_slots.fill(EMPTY_VAL_SLOT);
+            self.hints.fill(Hints::EMPTY);
             self.words = 0;
         }
     }
@@ -277,11 +325,8 @@ impl InferPiCache {
 
     pub(in crate::nbe) const fn size(&self) -> usize {
         self.entries
-            .len()
-            .saturating_add(self.far.slots.len())
-            .saturating_add(self.far.val_slots.len())
-            .saturating_add(self.far.staged.capacity())
-            .saturating_add(self.far.words)
+            .capacity()
+            .saturating_add(self.far.tables_size())
     }
 
     #[cfg(test)]
@@ -424,7 +469,7 @@ enum Target {
 
 enum PiKey {
     Inline(Key),
-    Far(FarKey, u64),
+    Far(FarKey, u32, u64),
 }
 
 enum Probe {
@@ -466,7 +511,7 @@ pub(super) trait Host<'a> {
     fn memo_on(&self) -> bool;
 }
 
-fn captures(info: &Term, range: u32) -> impl Iterator<Item = u32> + Clone {
+fn captures(info: &Term) -> impl Iterator<Item = u32> {
     let mut mask = info.mask & !FAR_BIT;
     core::iter::from_fn(move || {
         if mask == 0 {
@@ -476,7 +521,6 @@ fn captures(info: &Term, range: u32) -> impl Iterator<Item = u32> + Clone {
         mask &= mask.wrapping_sub(1);
         Some(bit)
     })
-    .chain(NEAR_VARS..range)
 }
 
 #[inline]
@@ -488,30 +532,85 @@ fn inline(info: &Term) -> bool {
     !info.uses_far() && index(info.mask.count_ones()) <= WIDE.saturating_sub(2)
 }
 
-fn fill_far(
-    (heap, scope): (&Heap<'_>, &Scope),
+fn probe_far(
+    (heap, pi_cache): (&Heap<'_>, &InferPiCache),
+    target: Val,
+    term: TermId,
     info: &Term,
-    (term, root, max_level, range): (TermId, u32, u32, u32),
-    mut state: u64,
-    buf: &mut Vec<u32>,
-) -> u32 {
+    scope: &Scope,
+    max_level: u32,
+    missed: &mut Missed,
+) -> Probe {
+    let root = scope.root();
+    let mut state = pair(term.0, root);
+    let near = index((info.mask & !FAR_BIT).count_ones());
+    let range = heap.terms.range(term, info);
+    let len = near
+        .saturating_add(index(range.saturating_sub(NEAR_VARS)))
+        .saturating_add(FAR_HEADER);
+    if range > FAR_MAX_RANGE || missed.words.saturating_add(len) > FAR_SCRATCH_WORDS {
+        return Probe::Skip;
+    }
+    if let Some(level) = pi_cache.far.find_by_val(target, term, root, max_level) {
+        return Probe::Hit(level);
+    }
+    let mut prefix = [0; FAR_HEADER + 31];
+    let [id, env, level, rest @ ..] = &mut prefix;
+    (*id, *env, *level) = (term.0, root, max_level);
+    for (word, idx) in rest.iter_mut().zip(captures(info)) {
+        *word = heap.peek(scope, idx).0;
+        state = mix(state, *word);
+    }
+    let Some(prefix) = prefix.get(..FAR_HEADER.saturating_add(near)) else {
+        return Probe::Skip;
+    };
+    let chain = if range > DEEP {
+        heap.far_chain(scope, range)
+    } else {
+        None
+    };
+    if let Some(id) = chain
+        && let Some(level) = pi_cache.far.find_chain(id, prefix, len)
+    {
+        return Probe::Hit(level);
+    }
+    let buf = &mut missed.buf;
     buf.clear();
-    buf.push(term.0);
-    buf.push(root);
-    buf.push(max_level);
-    let mut mask = info.mask & !FAR_BIT;
-    while mask != 0 {
-        let value = heap.peek(scope, mask.trailing_zeros()).0;
-        buf.push(value);
-        state = mix(state, value);
-        mask &= mask.wrapping_sub(1);
+    buf.reserve(len);
+    buf.extend_from_slice(prefix);
+    let count = len.saturating_sub(prefix.len());
+    let mut push = |value: Val| {
+        buf.push(value.0);
+        state = mix(state, value.0);
+    };
+    if let Some(id) = chain {
+        heap.chain_values(id).take(count).for_each(push);
+    } else {
+        for idx in NEAR_VARS..range {
+            push(heap.peek(scope, idx));
+        }
     }
-    for idx in NEAR_VARS..range {
-        let value = heap.peek(scope, idx).0;
-        buf.push(value);
-        state = mix(state, value);
+    if buf.len() != len {
+        return Probe::Skip;
     }
-    hash1(state)
+    let hash = hash1(state);
+    if let Some(level) = pi_cache.far.find_slice(hash, buf) {
+        return Probe::Hit(level);
+    }
+    let touches = pi_cache.inline_touches.count();
+    if touches == u64::MAX {
+        return Probe::Skip;
+    }
+    missed.words = missed.words.saturating_add(len);
+    Probe::Miss(PiKey::Far(
+        FarKey {
+            target,
+            chain: chain.unwrap_or(0),
+            words: buf.as_slice().into(),
+        },
+        hash,
+        touches,
+    ))
 }
 
 fn probe(
@@ -523,58 +622,26 @@ fn probe(
     max_level: u32,
     missed: &mut Missed,
 ) -> Probe {
-    let root = if inline(info) && info.params() == 0 {
-        0
-    } else {
-        scope.root()
-    };
-    let mut state = pair(term.0, root);
-    let near = index((info.mask & !FAR_BIT).count_ones());
     if !inline(info) {
-        let range = heap.terms.range(term, info);
-        let len = near
-            .saturating_add(index(range.saturating_sub(NEAR_VARS)))
-            .saturating_add(FAR_HEADER);
-        if range > FAR_MAX_RANGE || missed.words.saturating_add(len) > FAR_SCRATCH_WORDS {
-            return Probe::Skip;
-        }
-        if let Some(level) = pi_cache.far.find_by_val(target, term, root, max_level) {
-            return Probe::Hit(level);
-        }
-        missed.buf.clear();
-        if missed.buf.capacity() < len {
-            missed.buf.reserve(len);
-        }
-        let hash = fill_far(
-            (heap, scope),
+        return probe_far(
+            (heap, pi_cache),
+            target,
+            term,
             info,
-            (term, root, max_level, range),
-            state,
-            &mut missed.buf,
+            scope,
+            max_level,
+            missed,
         );
-        if let Some(level) = pi_cache.far.find_slice(hash, &missed.buf) {
-            return Probe::Hit(level);
-        }
-        let touches = pi_cache.inline_touches.count();
-        if touches == u64::MAX {
-            return Probe::Skip;
-        }
-        missed.words = missed.words.saturating_add(len);
-        return Probe::Miss(PiKey::Far(
-            FarKey {
-                hash,
-                target,
-                words: missed.buf.as_slice().into(),
-            },
-            touches,
-        ));
     }
+    let root = if info.params() == 0 { 0 } else { scope.root() };
+    let mut state = pair(term.0, root);
+    let near = index(info.mask.count_ones());
     pi_cache.inline_touches.note();
     let mut key = Key::EMPTY;
     let [first, env, rest @ ..] = &mut key.words;
     *first = term.0.wrapping_add(1);
     *env = root;
-    for (word, idx) in rest.iter_mut().zip(captures(info, 0)) {
+    for (word, idx) in rest.iter_mut().zip(captures(info)) {
         *word = heap.peek(scope, idx).0;
         state = mix(state, *word);
     }
@@ -590,12 +657,11 @@ fn probe(
     Probe::Miss(PiKey::Inline(key))
 }
 
-fn cache_far<'a>(host: &mut impl Host<'a>, key: &FarKey, level: LevelId) {
+fn cache_far<'a>(host: &mut impl Host<'a>, key: &FarKey, hash: u32, level: LevelId) {
     let Ok(len) = u32::try_from(key.words.len()) else {
         return;
     };
     let mut chunk = Key {
-        hash: key.hash,
         cell: key.target,
         ..Key::EMPTY
     };
@@ -606,6 +672,11 @@ fn cache_far<'a>(host: &mut impl Host<'a>, key: &FarKey, level: LevelId) {
             data.get_mut(..words.len()),
         ) else {
             return;
+        };
+        chunk.hash = if at == 0 && key.words.len() > CHUNK {
+            key.chain
+        } else {
+            hash
         };
         *total = len;
         *start = offset;
@@ -676,9 +747,9 @@ pub(super) fn run<'a>(host: &mut impl Host<'a>, at: Val) -> Res<Val> {
         for (tail_level, key) in folded.ready {
             match key {
                 PiKey::Inline(key) => host.cache_pi_level(&key, tail_level),
-                PiKey::Far(key, before) => {
+                PiKey::Far(key, hash, before) => {
                     if host.parts().2.inline_touches.count() == before {
-                        cache_far(host, &key, tail_level);
+                        cache_far(host, &key, hash, tail_level);
                     }
                 }
             }
@@ -811,4 +882,224 @@ pub(super) fn fold(
         }
     }
     Ok(Folded { level, ready })
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::boxed::Box;
+    use alloc::collections::BTreeMap;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    use super::{
+        Fail, FarEntry, FarKey, Hints, InferPiCache, LevelId, Missed, NEAR_VARS, Node, Probe, Res,
+        Val, cache_far, index, probe_far,
+    };
+    use crate::nbe::library::Library;
+    use crate::nbe::model::script::LIMITS;
+    use crate::nbe::state::Core;
+    use crate::nbe::value::Shape;
+    use crate::nbe::{Switches, Tables};
+
+    fn baseline_staging(words: &[u32]) -> usize {
+        let mut staged = Vec::new();
+        for chunk in words.chunks(14) {
+            staged.extend_from_slice(chunk);
+        }
+        staged.capacity()
+    }
+
+    #[test]
+    fn far_storage_fits_the_original_chunk_envelope() {
+        assert!(size_of::<Option<FarEntry>>() <= size_of::<(Box<[u32]>, [u32; 3], bool)>());
+        assert_eq!(size_of::<Hints>(), size_of::<[u16; 2]>());
+        let tables = Tables::new(LIMITS, LIMITS.max_nodes);
+        let library = Library::new(Vec::new());
+        let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
+        for range in 32_usize..=4096 {
+            let len = range.saturating_sub(27);
+            let key = FarKey {
+                target: Val(1),
+                chain: u32::from(range > 128),
+                words: vec![1; len].into_boxed_slice(),
+            };
+            let baseline = 1536_usize
+                .saturating_add(baseline_staging(&key.words))
+                .saturating_add(len);
+            core.caches.infer_pi = InferPiCache::new();
+            cache_far(&mut core, &key, 0, LevelId(1));
+            let cache = &core.caches.infer_pi;
+            assert_eq!(cache.held(), 1);
+            assert!(cache.size() <= baseline, "range {range}");
+            if range == 135 {
+                assert!(cache.size() <= 1756);
+            }
+            if range == 4096 {
+                assert!(cache.size() <= 12773);
+            }
+        }
+    }
+
+    #[test]
+    fn colliding_hints_keep_exact_keys_and_fixed_storage() -> Res<()> {
+        let tables = Tables::new(LIMITS, LIMITS.max_nodes);
+        let library = Library::new(Vec::new());
+        let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
+        for len in [108, 4069] {
+            core.caches.infer_pi = InferPiCache::new();
+            let mut key = FarKey {
+                target: Val::NONE,
+                chain: 1,
+                words: vec![1; len].into_boxed_slice(),
+            };
+            let base = 512_usize.saturating_add(baseline_staging(&key.words));
+            cache_far(&mut core, &key, 0, LevelId(0));
+            assert_eq!(core.caches.infer_pi.size(), base.saturating_add(len));
+            core.caches.infer_pi.clear();
+            let fixed = base.saturating_add(1024);
+            core.caches.begin_pending();
+            key.target = Val(1);
+            cache_far(&mut core, &key, 0, LevelId(1));
+            assert_eq!(core.caches.infer_pi.size(), fixed.saturating_add(len));
+            assert_eq!(
+                core.caches.infer_pi.far.find_chain(1, &[1, 1, 1], len),
+                Some(LevelId(1))
+            );
+            core.caches.end_pending();
+            assert_eq!(core.caches.infer_pi.size(), fixed);
+            assert_eq!(
+                core.caches.infer_pi.far.find_chain(1, &[1, 1, 1], len),
+                None
+            );
+            for pass in 0..=2_u32 {
+                if pass == 1 {
+                    core.caches.begin_pending();
+                }
+                for hash in 0..512_u32 {
+                    let id = pass.wrapping_mul(512).wrapping_add(hash).wrapping_add(2);
+                    key.target = Val(id);
+                    *key.words.get_mut(2).ok_or(Fail::Invalid)? = id;
+                    cache_far(&mut core, &key, hash, LevelId(id));
+                    let cache = &core.caches.infer_pi;
+                    let expected = if pass == 0 {
+                        index(hash).saturating_add(1)
+                    } else {
+                        512
+                    };
+                    assert_eq!(cache.held(), expected);
+                    assert_eq!(
+                        cache.size(),
+                        fixed.saturating_add(expected.saturating_mul(len))
+                    );
+                }
+                if pass == 1 {
+                    core.caches.end_pending();
+                }
+                let cache = &core.caches.infer_pi;
+                let mut hits = 0_usize;
+                for hash in 0..512_u32 {
+                    let id = if pass == 2 { 1026 } else { 2_u32 }.wrapping_add(hash);
+                    *key.words.get_mut(2).ok_or(Fail::Invalid)? = id;
+                    let prefix = key.words.get(..4).ok_or(Fail::Invalid)?;
+                    let hint = cache.far.find_chain(1, prefix, len);
+                    hits = hits.saturating_add(usize::from(hint.is_some()));
+                    assert_eq!(
+                        hint.or_else(|| cache.far.find_slice(hash, &key.words)),
+                        Some(LevelId(id))
+                    );
+                }
+                assert!((1..=8).contains(&hits));
+            }
+            core.reset();
+            assert_eq!(core.caches.infer_pi.held(), 0);
+            assert_eq!(core.caches.infer_pi.size(), fixed);
+            assert_eq!(
+                core.caches.infer_pi.far.find_chain(1, &[1, 1, 1], len),
+                None
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn chain_probes_match_exact_capture_sequences() -> Res<()> {
+        let tables = Tables::new(LIMITS, LIMITS.max_nodes);
+        let library = Library::new(Vec::new());
+        for range in [129_u32, 4096] {
+            let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
+            let zero = core.levels.zero();
+            let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+            let low = core.sort(zero)?;
+            let high = core.sort(one)?;
+            let domain = core.make(Node::BVar(0))?;
+            let body = core.make(Node::BVar(range))?;
+            let term = core.make(Node::Pi(domain, body))?;
+            let _ = core.make(Node::Pi(term, term))?;
+            let info = *core.heap.terms.get(term);
+            let mut model = BTreeMap::new();
+            for extra in [false, true] {
+                for changed in [range, 1, 29, 30, 0, 31, 64, range.saturating_sub(1), 1] {
+                    let mut scope = core.heap.scope(0)?;
+                    if extra {
+                        scope = core.heap.deepen(&scope, high)?;
+                    }
+                    for idx in (0..range).rev() {
+                        scope = core
+                            .heap
+                            .deepen(&scope, if idx == changed { high } else { low })?;
+                    }
+                    let target = core.heap.close(Shape::Pi, term, &scope)?;
+                    let frame = core.heap.opened(target)?;
+                    let values: Vec<_> = [0, 30]
+                        .into_iter()
+                        .chain(NEAR_VARS..range)
+                        .map(|idx| core.heap.peek(&frame, idx))
+                        .collect();
+                    let mut missed = Missed::new();
+                    let result = probe_far(
+                        (&core.heap, &core.caches.infer_pi),
+                        target,
+                        term,
+                        &info,
+                        &frame,
+                        core.heap.level(target),
+                        &mut missed,
+                    );
+                    match model.get(&values) {
+                        Some(&level) => assert!(
+                            matches!(result, Probe::Hit(got) if got == level),
+                            "{range} {extra} {changed} {info:?}"
+                        ),
+                        None => assert!(matches!(result, Probe::Miss(_))),
+                    }
+                    if !extra && matches!(changed, 1 | 29) {
+                        assert_eq!(missed.buf.capacity(), 0);
+                    }
+                    let sort = core.infer_pi(target)?;
+                    let level = core.heap.cell_sort(sort).ok_or(Fail::Invalid)?;
+                    assert_eq!(*model.entry(values).or_insert(level), level);
+                    assert_eq!(core.caches.infer_pi.held(), model.len());
+                    if changed == range {
+                        let mut shadow = frame;
+                        for count in 0..=32 {
+                            let chain = core.heap.far_chain(&shadow, range);
+                            assert_eq!(chain.is_some(), count <= NEAR_VARS);
+                            if let Some(chain) = chain {
+                                let expected =
+                                    (NEAR_VARS..range).map(|idx| core.heap.peek(&shadow, idx));
+                                assert!(
+                                    core.heap
+                                        .chain_values(chain)
+                                        .take(expected.len())
+                                        .eq(expected)
+                                );
+                            }
+                            core.heap.extend(&mut shadow, high)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
