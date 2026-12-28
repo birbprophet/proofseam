@@ -1,7 +1,9 @@
 use alloc::vec::Vec;
 
 use super::{Capture, Entry, Fail, Far, FitProbe, Heap, Host, Res, Scope, TermId, Val, memoized};
-use crate::expr::ExportNode;
+use crate::expr::{ExportId, ExportNode};
+use crate::level::Level;
+use crate::limits::Limits;
 use crate::nbe::library::Library;
 use crate::nbe::model::script::LIMITS;
 use crate::nbe::state::{Core, Switches};
@@ -147,20 +149,46 @@ fn dense_captures_survive_pressure_and_discard_speculation() -> Res<()> {
         for &term in &terms {
             assert!(!probe(&mut core, term, &scope, None, true)?);
         }
-        let (_, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+        let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
         assert_eq!(far.regular.held(), 1);
         assert_eq!(far.deep.held(), terms.len().saturating_add(1));
         assert_eq!(far.deep.words.len(), far.deep.held().saturating_mul(4));
+        let (at, extra) = far
+            .deep
+            .slots()
+            .iter()
+            .enumerate()
+            .find(|(_, entry)| entry.end & super::TAG != 0)
+            .ok_or(Fail::Invalid)?;
+        let key = extra.key(&far.deep.words).ok_or(Fail::Invalid)?;
+        let hash = u32::try_from(at).map_err(|_| Fail::Invalid)?;
+        assert!(matches!(
+            far.deep.locate(heap, key, hash, true),
+            super::Slot::Hit
+        ));
+        assert!(
+            matches!(far.deep.locate(heap, key, hash, false), super::Slot::Vacant(pos) if pos == at)
+        );
         let first = far
             .deep
-            .slots
+            .slots()
             .iter()
             .position(|slot| slot.end != 0)
             .ok_or(Fail::Invalid)?;
         let hint = u16::try_from(first.saturating_add(1)).map_err(|_| Fail::Nodes)?;
-        for slot in &mut far.deep.slots {
+        for slot in far.deep.slots.as_deref_mut().ok_or(Fail::Invalid)? {
             slot.hint = hint;
         }
+        let last = *terms.last().ok_or(Fail::Invalid)?;
+        let stored = far.deep.words.len();
+        assert_eq!(
+            probe(&mut core, last, &other, None, false),
+            Err(Fail::Invalid.into())
+        );
+        assert_eq!(
+            core.memo(true).ok_or(Fail::Invalid)?.2.deep.words.len(),
+            stored
+        );
         for &term in &terms {
             assert!(probe(&mut core, term, &scope, None, true)?);
             assert!(!probe(&mut core, term, &other, None, true)?);
@@ -185,4 +213,109 @@ fn dense_captures_survive_pressure_and_discard_speculation() -> Res<()> {
         );
     }
     Ok(())
+}
+
+fn deep_pair(
+    tables: &mut Tables,
+    prop: ExportId,
+    ty: ExportId,
+    width: u32,
+) -> Res<(TermId, TermId)> {
+    let mut push = |node| tables.push_export(node).ok_or(Fail::Nodes);
+    let capture = push(ExportNode::BVar(width.saturating_add(26)))?;
+    let (mut lam, mut pi) = (prop, ty);
+    for i in (0..26).rev() {
+        lam = push(ExportNode::Lam(if i == 25 { capture } else { prop }, lam))?;
+        pi = push(ExportNode::Forall(prop, pi))?;
+    }
+    let _ = push(ExportNode::Lam(ty, lam))?;
+    let wrapper = push(ExportNode::Lam(prop, lam))?;
+    let goal = push(ExportNode::Forall(prop, pi))?;
+    Ok((
+        TermId(tables.resolve_export(wrapper).ok_or(Fail::Invalid)?.0),
+        TermId(tables.resolve_export(goal).ok_or(Fail::Invalid)?.0),
+    ))
+}
+
+fn pressure(widths: &[u32], linked: &[usize], depth: u32, max_steps: u64) -> Res<()> {
+    let limits = Limits {
+        max_steps,
+        ..LIMITS
+    };
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or(Fail::Nodes)?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or(Fail::Nodes)?;
+    let prop = tables
+        .push_export(ExportNode::Sort(zero))
+        .ok_or(Fail::Nodes)?;
+    let ty = tables
+        .push_export(ExportNode::Sort(one))
+        .ok_or(Fail::Nodes)?;
+    let pairs = widths
+        .iter()
+        .map(|&width| deep_pair(&mut tables, prop, ty, width))
+        .collect::<Res<Vec<_>>>()?;
+    let prop = TermId(tables.resolve_export(prop).ok_or(Fail::Invalid)?.0);
+    let lib = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &lib, limits, Switches::ALL, true, None);
+    let value = core.eval(prop, &Scope::empty())?;
+    let chain = direct(&mut core, depth, value, None)?;
+    let mut literal = Scope::empty();
+    for _ in 0..depth {
+        core.heap.extend(&mut literal, value)?;
+    }
+    let mut model = Vec::<u32>::new();
+    let mut scratch = Vec::<u32>::new();
+    let mut held = 0_usize;
+    for (i, (&width, &(lam, pi))) in widths.iter().zip(&pairs).enumerate() {
+        let scope = if linked.contains(&i) {
+            &chain
+        } else {
+            &literal
+        };
+        let goal = core.eval(pi, scope)?;
+        core.check_goal(lam, scope, goal, false)?;
+        scratch.clear();
+        for word in 0..width {
+            scratch.push(word);
+        }
+        if model.len().saturating_add(scratch.len()) <= super::MAX_WORDS {
+            model.extend_from_slice(&scratch);
+            held = held.saturating_add(1);
+        }
+        let bytes = 32_768_usize.saturating_add(
+            model
+                .capacity()
+                .saturating_add(scratch.capacity())
+                .saturating_mul(4),
+        );
+        let (_, _, far) = core.memo(false).ok_or(Fail::Invalid)?;
+        let arena = far.arena(scratch.len() > super::MAX_KEY);
+        assert_eq!(arena.charged, model.len());
+        assert!(arena.held() >= held);
+        assert!(arena.words.len() <= model.len());
+        assert!(arena.words.capacity() <= model.capacity());
+        assert!(far.size() <= bytes);
+        if i.saturating_add(1) == widths.len() {
+            if scratch.len() <= super::MAX_KEY {
+                assert_eq!(far.regular.words.len(), 1100);
+                assert_eq!(far.regular.words.capacity(), 1200);
+                assert_eq!(far.size(), 39_616);
+            }
+            let before = core.steps;
+            core.check_goal(lam, scope, goal, false)?;
+            assert_eq!(core.steps.saturating_sub(before), 1);
+        }
+    }
+    assert!(core.steps <= max_steps);
+    Ok(())
+}
+
+#[test]
+fn mixed_chain_admission_matches_literal_capacity_model() -> Res<()> {
+    let widths = [60_000, 60_001, 60_002, 60_003, 60_004, 22_138];
+    for linked in [[4].as_slice(), &[0, 4], &[0, 1, 2, 3, 4]] {
+        pressure(&widths, linked, 60_010, 172)?;
+    }
+    pressure(&[40, 184, 376, 392, 108], &[1], 410, LIMITS.max_steps)
 }

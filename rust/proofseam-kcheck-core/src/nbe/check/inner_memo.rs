@@ -1,3 +1,5 @@
+use alloc::boxed::Box;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
@@ -37,7 +39,9 @@ pub(in crate::nbe) struct Far {
 
 #[derive(Clone, Debug)]
 struct Arena {
-    slots: Vec<Entry>,
+    slots: Option<Box<[Entry; SLOTS]>>,
+    charged: usize,
+    live: usize,
     words: Vec<u32>,
     buf: Vec<u32>,
 }
@@ -51,7 +55,7 @@ struct Entry {
 
 impl Entry {
     fn key(self, words: &[u32]) -> Option<&[u32]> {
-        let end = index(self.end);
+        let end = index(self.end & !TAG);
         let start = end.checked_sub(usize::from(self.span).saturating_add(1))?;
         words.get(start..end)
     }
@@ -112,12 +116,12 @@ impl Far {
             .saturating_add(goal.as_ref().map_or(0, Capture::len));
         let arena = self.arena(len > MAX_KEY);
         let start = arena.buf.len();
-        if start.saturating_add(len) > MAX_BUFFER {
+        if arena.live.saturating_add(len) > MAX_BUFFER {
             return FitProbe::Skip;
         }
-        term.append(heap, &mut arena.buf);
+        term.append(heap, &mut arena.buf, len > MAX_KEY);
         if let Some(goal) = goal {
-            goal.append(heap, &mut arena.buf);
+            goal.append(heap, &mut arena.buf, len > MAX_KEY);
         }
         arena.probe(heap, start, len)
     }
@@ -157,8 +161,8 @@ impl<'s> Capture<'s> {
         }
     }
 
-    fn append(self, heap: &Heap<'_>, buf: &mut Vec<u32>) {
-        let chain = self.chain(heap);
+    fn append(self, heap: &Heap<'_>, buf: &mut Vec<u32>, deep: bool) {
+        let chain = if deep { self.chain(heap) } else { None };
         buf.push(if chain.is_some() {
             self.term.0 | TAG
         } else {
@@ -219,41 +223,53 @@ fn digest(words: impl Iterator<Item = u32>) -> u32 {
 impl Arena {
     const fn new() -> Self {
         Self {
-            slots: Vec::new(),
+            slots: None,
+            charged: 0,
+            live: 0,
             words: Vec::new(),
             buf: Vec::new(),
         }
     }
 
     fn clear(&mut self) {
-        self.slots.clear();
+        if self.charged != 0
+            && let Some(slots) = &mut self.slots
+        {
+            slots.fill(Entry::default());
+        }
+        self.charged = 0;
+        self.live = 0;
         self.words.clear();
         self.buf.clear();
     }
 
     const fn size(&self) -> usize {
-        self.slots
-            .capacity()
+        let slots = if self.slots.is_some() { SLOTS } else { 0 };
+        slots
             .saturating_mul(size_of::<Entry>())
             .saturating_add(self.words.capacity().saturating_mul(size_of::<u32>()))
             .saturating_add(self.buf.capacity().saturating_mul(size_of::<u32>()))
     }
 
+    fn slots(&self) -> &[Entry] {
+        self.slots.as_deref().map_or(&[], |slots| slots.as_slice())
+    }
+
     #[cfg(test)]
     fn held(&self) -> usize {
-        self.slots.iter().filter(|entry| entry.end != 0).count()
+        self.slots().iter().filter(|entry| entry.end != 0).count()
     }
 
     fn hinted(&self, key: &[u32]) -> bool {
         let at = index(digest(key.iter().copied())) & SLOTS.wrapping_sub(1);
         let Some(hint) = self
-            .slots
+            .slots()
             .get(at)
             .and_then(|entry| entry.hint.checked_sub(1))
         else {
             return false;
         };
-        self.slots
+        self.slots()
             .get(usize::from(hint))
             .and_then(|entry| entry.key(&self.words))
             == Some(key)
@@ -274,16 +290,33 @@ impl Arena {
         } else {
             digest(key.iter().copied())
         };
-        let result = match self.locate(heap, key, hash) {
+        let overflow = self.charged.saturating_add(len) > MAX_WORDS;
+        let result = match self.locate(heap, key, hash, overflow) {
             Slot::Hit => FitProbe::Hit,
-            Slot::Vacant(_) if self.words.len().saturating_add(key.len()) <= MAX_WORDS => {
+            Slot::Vacant(_) if !overflow => {
+                let Ok(span) = u16::try_from(len.wrapping_sub(1)) else {
+                    self.buf.truncate(start);
+                    return FitProbe::Skip;
+                };
+                self.live = self.live.saturating_add(len);
                 return FitProbe::Miss(FitKey::Far {
                     start,
                     end,
                     hash,
-                    deep: len > MAX_KEY,
-                    compact,
+                    span,
                 });
+            }
+            Slot::Vacant(_)
+                if compact && self.words.len().saturating_add(key.len()) <= self.charged =>
+            {
+                let start = self.words.len();
+                self.words.reserve_exact(key.len());
+                self.words.extend_from_slice(key);
+                FitProbe::Miss(FitKey::Extra {
+                    start,
+                    end: self.words.len(),
+                    hash,
+                })
             }
             Slot::Vacant(_) | Slot::Full => FitProbe::Skip,
         };
@@ -291,10 +324,15 @@ impl Arena {
         result
     }
 
-    fn locate(&self, heap: &Heap<'_>, key: &[u32], hash: u32) -> Slot {
+    fn locate(&self, heap: &Heap<'_>, key: &[u32], hash: u32, overflow: bool) -> Slot {
         for offset in 0..WINDOW {
             let at = index(hash).wrapping_add(offset) & SLOTS.wrapping_sub(1);
-            let Some(found) = self.slots.get(at).and_then(|entry| entry.key(&self.words)) else {
+            let Some(found) = self
+                .slots()
+                .get(at)
+                .filter(|entry| overflow || entry.end & TAG == 0)
+                .and_then(|entry| entry.key(&self.words))
+            else {
                 return Slot::Vacant(at);
             };
             if found == key || expanded(heap, found).eq(expanded(heap, key)) {
@@ -304,34 +342,59 @@ impl Arena {
         Slot::Full
     }
 
-    fn insert(&mut self, heap: &Heap<'_>, start: usize, end: usize, hash: u32, compact: bool) {
+    fn insert(&mut self, heap: &Heap<'_>, start: usize, end: usize, hash: u32, len: usize) {
         let Some(key) = self.buf.get(start..end) else {
             return;
         };
-        let total = self.words.len().saturating_add(key.len());
+        let total = self.charged.saturating_add(len);
         if total > MAX_WORDS {
             return;
         }
-        let Slot::Vacant(at) = self.locate(heap, key, hash) else {
+        let Slot::Vacant(at) = self.locate(heap, key, hash, false) else {
             return;
         };
-        let (Ok(end), Ok(span)) = (
-            u32::try_from(total),
-            u16::try_from(key.len().wrapping_sub(1)),
-        ) else {
-            return;
-        };
-        if self.slots.is_empty() {
-            self.slots.resize(SLOTS, Entry::default());
+        if self.slots.is_none() {
+            self.slots = vec![Entry::default(); SLOTS]
+                .into_boxed_slice()
+                .try_into()
+                .ok();
         }
-        if let Some(slot) = self.slots.get_mut(at) {
-            self.words.extend_from_slice(key);
-            slot.end = end;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        if len > MAX_KEY {
+            self.words.reserve_exact(key.len());
+        }
+        self.words.extend_from_slice(key);
+        self.charged = total;
+        Entry::publish(slots, at, self.words.len(), key, key.len() < len, false);
+    }
+
+    fn insert_extra(&mut self, heap: &Heap<'_>, start: usize, end: usize, hash: u32) {
+        let Some(key) = self.words.get(start..end) else {
+            return;
+        };
+        if let Slot::Vacant(at) = self.locate(heap, key, hash, true)
+            && let Some(slots) = self.slots.as_deref_mut()
+        {
+            Entry::publish(slots, at, end, key, true, true);
+        }
+    }
+}
+
+impl Entry {
+    fn publish(slots: &mut [Self], at: usize, end: usize, key: &[u32], compact: bool, extra: bool) {
+        let (Ok(end), Ok(span)) = (u32::try_from(end), u16::try_from(key.len().wrapping_sub(1)))
+        else {
+            return;
+        };
+        if let Some(slot) = slots.get_mut(at) {
+            slot.end = if extra { end | TAG } else { end };
             slot.span = span;
         }
         if compact {
             let pos = index(digest(key.iter().copied())) & SLOTS.wrapping_sub(1);
-            if let Some(entry) = self.slots.get_mut(pos) {
+            if let Some(entry) = slots.get_mut(pos) {
                 entry.hint = u16::try_from(at.saturating_add(1)).unwrap_or_default();
             }
         }
@@ -344,8 +407,12 @@ enum FitKey {
         start: usize,
         end: usize,
         hash: u32,
-        deep: bool,
-        compact: bool,
+        span: u16,
+    },
+    Extra {
+        start: usize,
+        end: usize,
+        hash: u32,
     },
 }
 
@@ -769,8 +836,8 @@ fn memoized<'a, H: Host<'a>, T>(
     bodies: bool,
     run: impl FnOnce(&mut H, &mut Vec<FitKey>) -> Res<T>,
 ) -> Res<T> {
-    let (regular, deep) = host.memo(bodies).map_or((0, 0), |(_, _, far)| {
-        (far.regular.buf.len(), far.deep.buf.len())
+    let (regular, deep, live) = host.memo(bodies).map_or((0, 0, 0), |(_, _, far)| {
+        (far.regular.buf.len(), far.deep.buf.len(), far.deep.live)
     });
     let mut missed = Vec::new();
     let result = run(host, &mut missed);
@@ -782,16 +849,29 @@ fn memoized<'a, H: Host<'a>, T>(
                         start,
                         end,
                         hash,
-                        deep,
-                        compact,
+                        span,
                     } => {
-                        far.arena(deep).insert(heap, start, end, hash, compact);
+                        let len = usize::from(span).saturating_add(1);
+                        far.arena(len > MAX_KEY).insert(heap, start, end, hash, len);
+                    }
+                    FitKey::Extra { start, end, hash } => {
+                        far.deep.insert_extra(heap, start, end, hash);
                     }
                     FitKey::Near(key, val) if memo.size() < FITS_INNER_LIMIT => memo.set(key, val),
                     FitKey::Near(..) => {}
                 }
             }
+        } else {
+            for entry in missed.into_iter().rev() {
+                if let FitKey::Extra { start, end, .. } = entry
+                    && end == far.deep.words.len()
+                {
+                    far.deep.words.truncate(start);
+                }
+            }
         }
+        far.regular.live = regular;
+        far.deep.live = live;
         far.regular.buf.truncate(regular);
         far.deep.buf.truncate(deep);
     }
