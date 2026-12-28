@@ -74,8 +74,8 @@ impl FarKey {
             mask &= mask.wrapping_sub(1);
             Some(idx)
         })
-        .chain(NEAR_VARS..self.far_end)
         .map(move |idx| heap.peek(scope, idx).0)
+        .chain(heap.peek_range(scope, NEAR_VARS, self.far_end).map(|v| v.0))
     }
 
     fn fill(&self, heap: &Heap<'_>, scope: &Scope, buf: &mut Vec<u32>) -> u32 {

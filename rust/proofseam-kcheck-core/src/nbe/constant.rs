@@ -984,7 +984,6 @@ impl TelCache {
 }
 
 const SHARED_APP_SIZE: u32 = 8;
-const ANCHOR_REBASE_GAP: usize = 64;
 
 pub(super) struct ProjIndMeta {
     pub(super) params: usize,
@@ -1072,53 +1071,6 @@ fn eval_closed<'a, H: ProjHost<'a>>(host: &mut H, term: TermId, root: u32) -> Re
     host.val_op(ValOp::Eval(term, &scope))
 }
 
-fn maybe_anchor(
-    heap: &Heap<'_>,
-    node: Node,
-    expected_range: u32,
-    val: Val,
-    len: usize,
-) -> Option<ProjAnchor> {
-    let ((Node::Pi(..), Cell::Pi { term, .. }) | (Node::Lam(..), Cell::Lam { term, .. })) =
-        (node, heap.cell(val))
-    else {
-        return None;
-    };
-    let info = heap.terms.get(term);
-    let extent = heap.terms.range(term, info);
-    if extent <= DEEP || extent != expected_range {
-        return None;
-    }
-    let opened = heap.opened(val).ok()?;
-    Some(ProjAnchor {
-        val,
-        len,
-        extent,
-        root: opened.root(),
-    })
-}
-
-fn update_anchor(
-    anchor: &mut Option<ProjAnchor>,
-    next: ProjAnchor,
-    vars_len: usize,
-    wanted_root: u32,
-) {
-    *anchor = anchor.map_or(Some(next), |old| {
-        let old_base = old.len.saturating_sub(index(old.extent));
-        let new_base = next.len.saturating_sub(index(next.extent));
-        let old_missing = vars_len.saturating_sub(old.len);
-        let root_better = next.root == wanted_root && old.root != wanted_root;
-        let root_worse = next.root != wanted_root && old.root == wanted_root;
-        if root_better || (!root_worse && (new_base <= old_base || old_missing > ANCHOR_REBASE_GAP))
-        {
-            Some(next)
-        } else {
-            Some(old)
-        }
-    });
-}
-
 fn eval_in_vars<'a, H: ProjHost<'a>>(
     host: &mut H,
     term: TermId,
@@ -1126,20 +1078,14 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
     vars: &[Val],
     anchor: &mut Option<ProjAnchor>,
 ) -> Res<Val> {
-    let (node, closed, shared_app, range, params) = {
+    let (node, closed, shared_app, range) = {
         let terms = &host.heap_ref().terms;
         let info = terms.get(term);
         let shared = matches!(info.node, Node::App(..))
             && info.size() > SHARED_APP_SIZE
             && !info.closed()
             && terms.shared(term, info);
-        (
-            info.node,
-            info.closed(),
-            shared,
-            terms.range(term, info),
-            info.params(),
-        )
+        (info.node, info.closed(), shared, terms.range(term, info))
     };
     if let Node::BVar(idx) = node {
         let at = vars
@@ -1184,41 +1130,49 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
         _ => {
             let saved = host.heap_ref().vars_len();
             let res = (|| {
-                let use_anchor = anchor.filter(|a| {
-                    a.len <= vars.len()
-                        && (a.root == root || params == 0)
-                        && u64::from(range)
-                            <= u64::from(a.extent).saturating_add(
-                                u64::try_from(vars.len().wrapping_sub(a.len)).unwrap_or(u64::MAX),
-                            )
-                });
-                let scope = if let Some(a) = use_anchor {
-                    let mut scope = host.heap_ref().opened(a.val)?;
-                    for &v in vars.get(a.len..).unwrap_or_default() {
-                        host.heap_and_args().0.extend(&mut scope, v)?;
-                    }
-                    scope
-                } else {
-                    let slice = if range > DEEP {
-                        vars
-                    } else {
-                        let start = vars.len().saturating_sub(index(range));
-                        vars.get(start..).unwrap_or(vars)
+                let scope = if range > DEEP {
+                    let (base, from) = match *anchor {
+                        Some(a) if a.len <= vars.len() => (a.chain, a.len),
+                        _ => (0, 0),
                     };
+                    if let Some(a) = *anchor
+                        && a.len >= vars.len()
+                        && let Ok(rewind) = u32::try_from(a.len.wrapping_sub(vars.len()))
+                    {
+                        host.heap_ref().chain_scope(root, a.chain, rewind)?
+                    } else if let Some(tail) = vars.get(from..)
+                        && let Some(chain) = host.heap_and_args().0.extend_chain(base, tail)?
+                    {
+                        *anchor = Some(ProjAnchor {
+                            chain,
+                            len: vars.len(),
+                        });
+                        host.heap_ref().chain_scope(root, chain, 0)?
+                    } else if let Some(a) = *anchor
+                        && a.len <= vars.len()
+                    {
+                        let mut scope = host.heap_ref().chain_scope(root, a.chain, 0)?;
+                        for &v in vars.get(a.len..).unwrap_or_default() {
+                            host.heap_and_args().0.extend(&mut scope, v)?;
+                        }
+                        scope
+                    } else {
+                        let mut frame = host.heap_ref().root_frame(root)?;
+                        for &v in vars {
+                            host.heap_and_args().0.grow(&mut frame, v)?;
+                        }
+                        *frame.scope()
+                    }
+                } else {
+                    let start = vars.len().saturating_sub(index(range));
+                    let slice = vars.get(start..).unwrap_or(vars);
                     let mut frame = host.heap_ref().root_frame(root)?;
                     for &v in slice {
                         host.heap_and_args().0.grow(&mut frame, v)?;
                     }
                     *frame.scope()
                 };
-                let value = host.val_op(ValOp::Eval(term, &scope))?;
-                if range > DEEP
-                    && let Some(next_anchor) =
-                        maybe_anchor(host.heap_ref(), node, range, value, vars.len())
-                {
-                    update_anchor(anchor, next_anchor, vars.len(), root);
-                }
-                Ok(value)
+                host.val_op(ValOp::Eval(term, &scope))
             })();
             host.heap_and_args().0.truncate_vars(saved);
             res
