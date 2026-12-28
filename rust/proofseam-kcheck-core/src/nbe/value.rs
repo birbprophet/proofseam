@@ -2203,6 +2203,57 @@ mod tests {
     }
 
     #[test]
+    fn direct_arguments_match_the_collected_spine_at_every_width() -> Result<(), Code> {
+        let source = Source::new(NODES);
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let mut args = Vec::new();
+        for level in 0..130 {
+            args.push(heap.local(level, Val::NONE)?);
+        }
+        let root = heap.local(500, Val::NONE)?;
+        for width in 0..=args.len() {
+            let at = heap.apply(root, args.get(..width).unwrap_or_default())?;
+            let mut spine = Vec::new();
+            heap.extend_args(at, &mut spine);
+            assert_eq!(spine.len(), width);
+            for past in 0..width.saturating_add(3) {
+                let wanted = spine.get(past).copied();
+                assert_eq!(heap.app_arg(at, past), wanted, "{width} {past}");
+            }
+            assert_eq!(heap.app_arg(at, usize::MAX), None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn keys_stay_inline_exactly_up_to_fourteen_captures() -> Result<(), Code> {
+        let levels = LevelArena::new();
+        let source = Source::new(NODES);
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let mut scope = Scope::empty();
+        for level in 0..31 {
+            let value = heap.local(level, Val::NONE)?;
+            scope = heap.bind(&scope, value)?;
+        }
+        for count in 1..=31_u32 {
+            for start in 0..=31_u32.saturating_sub(count) {
+                let uses: Vec<u32> = (start..start.saturating_add(count)).collect();
+                let term = applied(&mut heap, &levels, &uses)?;
+                let mut key = Key::EMPTY;
+                heap.key(term, &scope, &mut key)?;
+                let size = usize::try_from(count).unwrap_or(0).saturating_add(2);
+                assert_eq!(
+                    key.used,
+                    if count <= 14 { size } else { 0 },
+                    "{start} {count}"
+                );
+                assert_eq!(key.cell == Val::NONE, count <= 14, "{start} {count}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn closures_read_only_what_they_captured() -> Result<(), Code> {
         let levels = LevelArena::new();
         let mut state = 1_u64;

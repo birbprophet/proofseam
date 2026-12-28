@@ -1,6 +1,5 @@
 use alloc::vec::Vec;
 
-use super::super::constant::MET;
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::{Key, WIDE};
 use super::super::table::{Memo, hash1, index, pair};
@@ -188,7 +187,6 @@ pub(super) enum Op<'s> {
     Eval(TermId, &'s Scope),
     Expect(Val, TermId, &'s Scope),
     Check(TermId, &'s Scope, bool),
-    CheckFit(TermId, &'s Scope, (TermId, &'s Scope)),
     CheckSort(TermId, &'s Scope, bool),
     CheckVal(TermId, &'s Scope, Val, bool),
     Recalled(&'s Key),
@@ -667,10 +665,8 @@ fn check_against_inner<'a>(
             binders = binders.saturating_add(1);
         }
         if !matches!(host.node(term), Node::Lam(..) | Node::Let(..)) {
-            let found_ty = host.op(Op::CheckFit(term, &scope, (goal, &frame)))?.0;
-            if found_ty != MET {
-                let _ = host.op(Op::Expect(found_ty, goal, &frame))?;
-            }
+            let found_ty = host.op(Op::Check(term, &scope, false))?.0;
+            let _ = host.op(Op::Expect(found_ty, goal, &frame))?;
             return Ok(());
         }
         expected = host.op(Op::Eval(goal, &frame))?.0;

@@ -145,3 +145,5 @@ impl Copies {
 
 #[cfg(test)]
 mod copies_test;
+#[cfg(test)]
+mod step_cliff_test;

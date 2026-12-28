@@ -4,7 +4,7 @@ mod shared;
 use super::fail::{Fail, Res};
 use super::recall::Recall;
 use super::state::{Core, Side};
-use super::table::{Memo, pair, split};
+use super::table::{pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
 use super::value::{Cell, Heap, Scope, Shape, Val};
@@ -291,26 +291,6 @@ impl Core<'_> {
         self.list_buffer = levels;
         self.caches.lists.set(key, pair(0, value));
         Ok(value)
-    }
-
-    pub(super) fn known_leaf(&self, node: Node, root: u32) -> Option<Cell> {
-        let seen = |memo: &Memo, id: u32| {
-            if root == 0 || id == 0 {
-                return Some(id);
-            }
-            memo.get(pair(id, root)).map(|known| split(known).1)
-        };
-        match node {
-            Node::Const { name, levels } => {
-                let levels = seen(&self.caches.lists, levels)?;
-                Some(Cell::Const { name, levels })
-            }
-            Node::Sort(level) => seen(&self.caches.levels, level.0).map(|l| Cell::Sort(LevelId(l))),
-            Node::Nat(id) => Some(Cell::Nat(id)),
-            Node::Str(id) => Some(Cell::Str(id)),
-            Node::Bytes(id) => Some(Cell::Bytes(id)),
-            _ => None,
-        }
     }
 
     pub(super) fn const_root(&mut self, name: NameId, list: u32) -> Res<u32> {

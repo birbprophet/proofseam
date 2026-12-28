@@ -150,8 +150,6 @@ pub(super) struct Constant {
 }
 
 pub(super) const FIT_SIZE: u32 = 9;
-const PAIR_SIZE: u32 = 32;
-pub(super) const MET: Val = Val(u32::MAX);
 pub(super) const TEL_MAX_PARAMS: usize = 4096;
 const TEL_CACHE_SLOTS: usize = 1024;
 const TEL_CACHE_PARAMS: usize = 1 << 16;
@@ -204,7 +202,6 @@ pub(super) struct TelCheckCtx<'a> {
     pub(super) want: bool,
     pub(super) base: usize,
     pub(super) args: usize,
-    pub(super) goal: Option<(TermId, &'a Scope)>,
 }
 
 pub(super) struct TelCheckOut {
@@ -231,15 +228,8 @@ pub(super) trait TelHost<'a> {
     fn tel_type_get(&self, val: Val) -> Val;
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)>;
     fn tel_peel_steps(&mut self, cur: Val) -> (Val, Val, usize);
-    fn tel_known(&self, node: Node, root: u32) -> Option<Cell>;
     fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val>;
-    fn tel_check(
-        &mut self,
-        term: TermId,
-        scope: &Scope,
-        want: bool,
-        goal: Option<(TermId, &Scope)>,
-    ) -> Res<(Val, Val)>;
+    fn tel_check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<(Val, Val)>;
     fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)>;
 }
 
@@ -537,7 +527,7 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
                 expect_val_entry(host, aty, domain, frame.scope(), FIT_SIZE)?;
                 val
             } else {
-                let (val, aty) = host.tel_check(arg, scope, used, None)?;
+                let (val, aty) = host.tel_check(arg, scope, used)?;
                 expect_val_entry(host, aty, domain, frame.scope(), FIT_SIZE)?;
                 val
             };
@@ -595,94 +585,6 @@ fn const_head_val<'a, H: TelHost<'a>>(
     Ok(value)
 }
 
-fn meets_goal<'a, H: TelHost<'a>>(
-    host: &H,
-    ctx: &TelCheckCtx<'_>,
-    span: TelSpan,
-    consumed: usize,
-    scope: &Scope,
-) -> bool {
-    let Some((goal, frame)) = ctx.goal.filter(|_| !ctx.want && span.done) else {
-        return false;
-    };
-    let terms = &host.tel_heap().terms;
-    let small = [goal, span.body].map(|side| terms.get(side).size() <= PAIR_SIZE);
-    if small != [true; 2] || consumed != index(span.len) || span.body_flags != 0 {
-        return false;
-    }
-    same_entry(host, (span.body, scope), (goal, frame))
-}
-
-fn same_entry<'a, H: TelHost<'a>>(
-    host: &H,
-    (mut left, scope): (TermId, &Scope),
-    (mut right, frame): (TermId, &Scope),
-) -> bool {
-    loop {
-        let known = tel_leaf(host, left, scope);
-        if known != Val::NONE {
-            return known_entry(host, right, frame, known);
-        }
-        let known = tel_leaf(host, right, frame);
-        if known != Val::NONE {
-            return known_entry(host, left, scope, known);
-        }
-        let terms = &host.tel_heap().terms;
-        match (terms.node(left), terms.node(right)) {
-            (Node::App(f, x), Node::App(g, y)) => {
-                if !same_entry(host, (x, scope), (y, frame)) {
-                    return false;
-                }
-                (left, right) = (f, g);
-            }
-            (node, other) => {
-                let own = host.tel_known(node, scope.root());
-                return own.is_some() && own == host.tel_known(other, frame.root());
-            }
-        }
-    }
-}
-
-pub(super) fn known_entry<'a, H: TelHost<'a>>(
-    host: &H,
-    mut term: TermId,
-    scope: &Scope,
-    actual: Val,
-) -> bool {
-    let heap = host.tel_heap();
-    if matches!(heap.cell(actual), Cell::AppStep { .. }) {
-        return false;
-    }
-    let (mut spine, callee) = (heap.args(actual), heap.head(actual));
-    loop {
-        let known = tel_leaf(host, term, scope);
-        if known != Val::NONE {
-            return if spine.is_empty() {
-                known == callee
-            } else {
-                heap.head(known) == callee && heap.args(known) == spine
-            };
-        }
-        let node = heap.terms.node(term);
-        let Some((&arg, more)) = spine.split_first() else {
-            return host.tel_known(node, scope.root()) == Some(heap.cell(callee));
-        };
-        let Node::App(f, x) = node else {
-            return false;
-        };
-        let own = tel_leaf(host, x, scope);
-        let same = if own == Val::NONE {
-            known_entry(host, x, scope, arg)
-        } else {
-            own == arg
-        };
-        if !same {
-            return false;
-        }
-        (term, spine) = (f, more);
-    }
-}
-
 pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
     host: &mut H,
     ctx: &TelCheckCtx<'_>,
@@ -721,11 +623,8 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
                 expect_tel(host, ty, param, frame.scope())?;
                 value
             } else {
-                let goal = (param.domain, frame.scope());
-                let (val, ty) = host.tel_check(arg, ctx.scope, used, Some(goal))?;
-                if ty != MET {
-                    expect_tel(host, ty, param, frame.scope())?;
-                }
+                let (val, ty) = host.tel_check(arg, ctx.scope, used)?;
+                expect_tel(host, ty, param, frame.scope())?;
                 val
             };
             if ctx.want {
@@ -753,7 +652,6 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
             };
             let ty = match known.some() {
                 Some(known) => known,
-                None if meets_goal(host, ctx, span, consumed, frame.scope()) => MET,
                 None => eval_tel_result(host, span, consumed, frame.scope())?,
             };
             Ok(TelCheckOut {
