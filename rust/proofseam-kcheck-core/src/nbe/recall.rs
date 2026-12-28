@@ -1003,6 +1003,29 @@ pub(super) struct WarmBinders {
 }
 
 #[derive(Clone, Debug)]
+pub(super) struct ChainEntry {
+    pub(super) tagged: u32,
+    pub(super) root: u32,
+    pub(super) near: [u32; 31],
+    pub(super) chain: u32,
+    pub(super) value: Val,
+    pub(super) pending: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ChainTable {
+    pub(super) entries: Vec<ChainEntry>,
+}
+
+impl ChainTable {
+    pub(super) const fn tables_size(&self) -> usize {
+        self.entries
+            .capacity()
+            .saturating_mul(size_of::<ChainEntry>())
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Recall {
     pub(super) evictions: u64,
     tiny: TinyTable,
@@ -1013,6 +1036,7 @@ pub struct Recall {
     soft_wide: Table<WIDE>,
     pub(super) soft_far: SoftFar,
     pub(super) soft_deep: SoftFar,
+    pub(super) soft_chain: ChainTable,
     cells: Memo,
     noted: Vec<u64>,
 }
@@ -1036,6 +1060,9 @@ impl Recall {
             soft_wide: Table::new(),
             soft_far: SoftFar::new(FAR_WORDS_CAP, FAR_BUF_CAP, FAR_WORDS_CAP, FAR_BUF_CAP),
             soft_deep: SoftFar::new(DEEP_WORDS_CAP, DEEP_BUF_CAP, 0, 0),
+            soft_chain: ChainTable {
+                entries: Vec::new(),
+            },
             cells: Memo::new(MOST, true),
             noted: Vec::new(),
         }
@@ -1139,7 +1166,8 @@ impl Recall {
             .saturating_add(self.wide.held())
             .saturating_add(self.soft_wide.held())
             .saturating_add(self.soft_far.held())
-            .saturating_add(self.soft_deep.held());
+            .saturating_add(self.soft_deep.held())
+            .saturating_add(self.soft_chain.entries.len());
         tables.saturating_add(self.cells.held())
     }
 
@@ -1163,6 +1191,7 @@ impl Recall {
         self.soft_wide.forget_noted();
         self.soft_far.forget_noted();
         self.soft_deep.forget_noted();
+        self.soft_chain.entries.retain(|entry| !entry.pending);
         for at in self.noted.drain(..) {
             self.cells.set(at, 0);
         }
@@ -1178,6 +1207,7 @@ impl Recall {
         self.soft_wide.clear();
         self.soft_far.clear();
         self.soft_deep.clear();
+        self.soft_chain.entries = Vec::new();
         self.cells.clear();
         self.noted.clear();
     }

@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
-use super::super::recall::{Key, Recall, SoftFar, WIDE};
+use super::super::recall::{ChainEntry, ChainTable, Key, Recall, SoftFar, WIDE};
 use super::super::state::Core;
 use super::super::table::{hash1, index, pair, split};
 use super::super::tally::{Event, hit};
@@ -342,6 +342,8 @@ enum Memo {
     Skip,
     Closed(TermId, Option<u64>),
     Soft(Key),
+    ChainRoot,
+    Chain(TermId, u32),
     Far {
         deep: bool,
         frame: FarFrame,
@@ -354,11 +356,96 @@ enum Probe {
     Miss(Memo),
 }
 
+const CHAIN_SLOTS: usize = 64;
+const CHAIN_TAG: u32 = 1 << 31;
+
+impl ChainEntry {
+    fn new(heap: &Heap<'_>, term: TermId, scope: &Scope, chain: u32) -> Self {
+        let info = heap.terms.get(term);
+        let mut near = [0; 31];
+        let mut mask = info.mask & !FAR_BIT;
+        for word in &mut near {
+            if mask == 0 {
+                break;
+            }
+            *word = heap.peek(scope, mask.trailing_zeros()).0;
+            mask &= mask.wrapping_sub(1);
+        }
+        Self {
+            tagged: term.0 | CHAIN_TAG,
+            root: if info.params() == 0 { 0 } else { scope.root() },
+            near,
+            chain,
+            value: Val::NONE,
+            pending: false,
+        }
+    }
+
+    fn matches(&self, key: &Self, heap: &Heap<'_>, range: u32) -> bool {
+        let far = index(range.saturating_sub(NEAR_VARS));
+        self.tagged == key.tagged
+            && self.root == key.root
+            && self.near == key.near
+            && (self.chain == key.chain
+                || heap
+                    .chain_values(self.chain)
+                    .take(far)
+                    .eq(heap.chain_values(key.chain).take(far)))
+    }
+}
+
+impl ChainTable {
+    fn store(&mut self, entry: ChainEntry) {
+        if self.entries.len() < self.entries.capacity().min(CHAIN_SLOTS) {
+            self.entries.push(entry);
+            return;
+        }
+        let at = index(hash1(pair(entry.tagged, entry.chain))) & CHAIN_SLOTS.wrapping_sub(1);
+        if let Some(slot) = self.entries.get_mut(at)
+            && (!entry.pending || slot.pending)
+        {
+            *slot = entry;
+        }
+    }
+}
+
+fn probe_chain(
+    heap: &Heap<'_>,
+    recall: &mut Recall,
+    term: TermId,
+    scope: &Scope,
+    range: u32,
+) -> Res<Probe> {
+    let Some(chain) = heap.capture_chain(scope, range).filter(|_| term.is_base()) else {
+        return Ok(Probe::Miss(Memo::Skip));
+    };
+    heap.reach(term, scope)?;
+    let table = &mut recall.soft_chain;
+    if table.tables_size() == 0 {
+        return Ok(Probe::Miss(
+            if table.entries.try_reserve_exact(CHAIN_SLOTS).is_ok() {
+                Memo::ChainRoot
+            } else {
+                Memo::Skip
+            },
+        ));
+    }
+    let key = ChainEntry::new(heap, term, scope, chain);
+    Ok(table
+        .entries
+        .iter()
+        .rev()
+        .find(|e| e.matches(&key, heap, range))
+        .map_or(Probe::Miss(Memo::Chain(term, chain)), |entry| {
+            Probe::Hit(entry.value)
+        }))
+}
+
 fn probe_far(heap: &mut Heap<'_>, recall: &mut Recall, term: TermId, scope: &Scope) -> Res<Probe> {
     let info = *heap.terms.get(term);
     let range = heap.terms.range(term, &info);
     if range > DEEP_MAX_RANGE {
-        return Ok(Probe::Miss(Memo::Skip));
+        return probe_chain(heap, recall, term, scope, range);
     }
     heap.reach(term, scope)?;
     let Some(needed) = needed_far_key(&info, range) else {
@@ -464,6 +551,14 @@ impl Memo {
         match self {
             Self::Far { deep, frame, key } => {
                 return finish_far(core, scope, result, deep, frame, &key);
+            }
+            Self::ChainRoot => core.caches.recall.soft_chain.entries = Vec::new(),
+            Self::Chain(term, chain) if core.caches.enabled(7) => {
+                let value = result?;
+                let mut entry = ChainEntry::new(&core.heap, term, scope, chain);
+                entry.value = value;
+                entry.pending = core.caches.pending.is_some();
+                core.caches.recall.soft_chain.store(entry);
             }
             Self::Closed(term, key) => core.store_closed(term, key, result?),
             Self::Soft(key) if core.caches.enabled(7) => {

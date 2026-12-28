@@ -1265,7 +1265,11 @@ fn eval_with_env(
     let mut scope = core.heap.scope(root)?;
     for &lvl in levels {
         let local = core.heap.local(lvl, ty)?;
-        scope = core.heap.bind(&scope, local)?;
+        scope = if levels.len() > 16_384 {
+            core.heap.deepen(&scope, local)?
+        } else {
+            core.heap.bind(&scope, local)?
+        };
     }
     core.eval(target, &scope)
 }
@@ -1273,7 +1277,12 @@ fn eval_with_env(
 #[test]
 fn distinct_far_and_wide_contexts_and_roots_never_alias_in_let_or_proj() -> Made<()> {
     for is_proj in [false, true] {
-        for (free_count, far_var, flip_idx) in [(1, Some(31), 0), (1, Some(64), 0), (16, None, 0)] {
+        for (free_count, far_var, flip_idx) in [
+            (1, Some(31), 0),
+            (1, Some(64), 0),
+            (16, None, 0),
+            (1, Some(16_384), 0),
+        ] {
             let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
             let comb = tables.intern_name("comb").ok_or("comb")?;
             let struct_name = tables.intern_name("Pair").ok_or("Pair")?;
@@ -1290,6 +1299,9 @@ fn distinct_far_and_wide_contexts_and_roots_never_alias_in_let_or_proj() -> Made
                 free_count,
                 is_proj,
             )?;
+            if far_var == Some(16_384) {
+                let _ = push_node(&mut tables, ExportNode::App(dag, dag))?;
+            }
             let target = term_of(&tables, dag)?;
             let s0_id = term_of(&tables, sort_0)?;
             let mut library = Library::new(Vec::new());
@@ -1320,6 +1332,9 @@ fn distinct_far_and_wide_contexts_and_roots_never_alias_in_let_or_proj() -> Made
             ];
             let bind_count =
                 usize::try_from(far_var.map_or(free_count, |f| f.saturating_add(1))).unwrap_or(0);
+            if bind_count > 16_384 {
+                core.caches.recall.soft_chain.entries.reserve_exact(64);
+            }
             let mut seen = Vec::new();
             let base: Vec<u32> = (0..u32::try_from(bind_count).unwrap_or(0)).collect();
             let mut flip_near = base.clone();
@@ -1923,6 +1938,16 @@ fn ranges_past_the_far_cap_fall_back_without_touching_soft_far() -> Made<()> {
                 let (v1, v2, steps) =
                     eval_twice(&mut core, term, &scope).map_err(|e| format!("{e:?}"))?;
                 assert_eq!(v1, v2);
+                assert_eq!(core.caches.recall.soft_chain.tables_size(), 0);
+                if (in_far || in_deep) && switches == Switches::ALL {
+                    assert_eq!(steps, 35_u64.saturating_add(u64::from(is_proj)));
+                    let sf = target_far(&core.caches.recall, in_deep);
+                    let words = usize::try_from(far.saturating_sub(28)).map_err(|_| "range")?;
+                    let slots = if is_proj { 8 } else { 16 };
+                    assert_eq!(sf.words.capacity(), words.saturating_mul(slots));
+                    assert_eq!(sf.buf.capacity(), words.saturating_add(1));
+                    assert_eq!(sf.slots.capacity(), 256);
+                }
                 let held_far = core.caches.recall.soft_far.held();
                 let held_deep = core.caches.recall.soft_deep.held();
                 assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
@@ -3216,6 +3241,16 @@ fn wrapped_scope(core: &mut Core<'_>, ty: TermId, range: u32) -> Made<Scope> {
         .map_err(|e| format!("{e:?}"))
 }
 
+fn chain_locals(core: &mut Core<'_>, ty: TermId, range: u32) -> Res<Scope> {
+    let ty = core.eval(ty, &Scope::empty())?;
+    let mut scope = Scope::empty();
+    for i in 0..range {
+        let local = core.heap.local(i, ty)?;
+        scope = core.heap.deepen(&scope, local)?;
+    }
+    Ok(scope)
+}
+
 fn check_wrapped_cliffs(range: u32, wrappers: u32, is_proj: bool) -> Made<()> {
     let (tables, library, term, ty) = wrapped_dag(range, wrappers, is_proj)?;
     let deep = range > 512;
@@ -3237,13 +3272,22 @@ fn check_wrapped_cliffs(range: u32, wrappers: u32, is_proj: bool) -> Made<()> {
     };
     let run = |switches, limits| {
         let mut core = make_core(&tables, &library, limits, switches);
-        let scope = wrapped_scope(&mut core, ty, range)?;
+        let scope = if range > 16_384 {
+            chain_locals(&mut core, ty, range).map_err(|e| format!("{e:?}"))?
+        } else {
+            wrapped_scope(&mut core, ty, range)?
+        };
         let base = core.heap.vars_len();
         let result = core.eval(term, &scope);
         assert_eq!(
             (core.depth, core.args.len(), core.heap.vars_len()),
             (0, 0, base)
         );
+        assert_eq!(core.caches.recall.soft_chain.tables_size(), 0);
+        if range > 16_384 {
+            assert_eq!(core.caches.recall.soft_deep.slots.capacity(), 0);
+            assert_eq!(core.caches.recall.soft_far.slots.capacity(), 0);
+        }
         assert_eq!(target_far(&core.caches.recall, deep).buf.len(), 0);
         assert_eq!(target_far(&core.caches.recall, !deep).held(), 0);
         Ok::<_, String>((core, result))
@@ -3291,6 +3335,176 @@ fn check_wrapped_cliffs(range: u32, wrappers: u32, is_proj: bool) -> Made<()> {
         }
     }
     Ok(())
+}
+
+fn repeated_chain(core: &mut Core<'_>, depth: u32, change: u32) -> Res<Scope> {
+    let mut scope = Scope::empty();
+    let val = core.sort(core.levels.zero())?;
+    let other = core.heap.local(0, val)?;
+    for i in (0..depth).rev() {
+        scope = core
+            .heap
+            .deepen(&scope, if i == change { other } else { val })?;
+    }
+    Ok(scope)
+}
+
+#[test]
+fn chain_hits_match_visible_capture_vectors_across_frames_and_epochs() -> Made<()> {
+    use super::super::value::Shape;
+    let (mut tables, library, comb, _, prop) = setup_base(LIMITS)?;
+    let range = 16_385_u32;
+    let dag = build_wide_let_dag(
+        &mut tables,
+        &WideSpec {
+            comb,
+            ty: prop,
+            free_count: 32,
+            far_var: Some(range.saturating_sub(1)),
+            depth: 1,
+            use_proj: None,
+            share_inner_app: false,
+        },
+    )?;
+    let _ = push_node(&mut tables, ExportNode::App(dag, dag))?;
+    let term = term_of(&tables, dag)?;
+    let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
+    let mut run = || -> Res<()> {
+        let depth = range.saturating_add(1);
+        let original = repeated_chain(&mut core, depth, depth)?;
+        let closure = core.heap.close(Shape::Thunk, term, &original)?;
+        let opened = core.heap.opened(closure)?;
+        assert!(core.heap.capture_chain(&opened, depth).is_none());
+        let mut scopes = vec![opened];
+        for change in [0, 30, 31, range.saturating_sub(1), range] {
+            let scope = repeated_chain(&mut core, depth, change)?;
+            assert_eq!(
+                core.heap.capture_chain(&original, range) == core.heap.capture_chain(&scope, range),
+                change < 31
+            );
+            scopes.push(scope);
+        }
+        let val = core.heap.peek(&original, 0);
+        let other = core.heap.local(1, val)?;
+        for locals in [1, 30, 31, 32, 33] {
+            for change in [30, 31, 33] {
+                let mut frame = opened;
+                for i in (0..locals).rev() {
+                    core.heap
+                        .extend(&mut frame, if i == change { other } else { val })?;
+                }
+                assert_eq!(
+                    core.heap.capture_chain(&frame, range).is_some(),
+                    locals <= 31
+                );
+                scopes.push(frame);
+            }
+        }
+        for scope in scopes {
+            let same =
+                (0..range).all(|i| core.heap.peek(&original, i) == core.heap.peek(&scope, i));
+            for (a, b) in [(original, scope), (scope, original)] {
+                core.caches.recall.clear();
+                core.caches.recall.soft_chain.entries.reserve_exact(64);
+                let first = core.eval(term, &a)?;
+                let before = core.steps;
+                let second = core.eval(term, &b)?;
+                let linked = [a, b]
+                    .iter()
+                    .all(|s| core.heap.capture_chain(s, range).is_some());
+                assert_eq!(core.steps == before.saturating_add(1), same && linked);
+                assert_eq!(first == second, same);
+            }
+        }
+        core.reset();
+        assert_eq!(core.caches.recall.soft_chain.tables_size(), 0);
+        assert!(core.heap.capture_chain(&original, range).is_none());
+        assert_eq!(core.eval(term, &original), Err(Fail::Invalid.into()));
+        Ok(())
+    };
+    run().map_err(|e| format!("{e:?}"))
+}
+
+#[test]
+fn chain_pressure_preserves_literal_arenas_and_discards_only_pending_entries() -> Made<()> {
+    let (mut tables, library, _, name, prop) = setup_base(LIMITS)?;
+    let last = push_node(&mut tables, ExportNode::BVar(16_384))?;
+    let body = push_node(&mut tables, ExportNode::BVar(0))?;
+    let mut terms = Vec::new();
+    for i in 0..80 {
+        let mut term = push_node(&mut tables, ExportNode::Proj(name, i, last))?;
+        for _ in 0..4 {
+            term = push_node(&mut tables, ExportNode::Let(prop, term, body))?;
+        }
+        let _ = push_node(&mut tables, ExportNode::App(term, term))?;
+        terms.push(term_of(&tables, term)?);
+    }
+    let mut core = make_core(&tables, &library, LIMITS, Switches::ALL);
+    let scope = repeated_chain(&mut core, 16_385, 0).map_err(|e| format!("{e:?}"))?;
+    let val = core.heap.peek(&scope, 16_384);
+    for deep in [true, false] {
+        let sf = target_far_mut(&mut core.caches.recall, deep);
+        fill_primary_to(sf, sf.words_cap(), val)?;
+    }
+    fill_active_tables(&mut core)?;
+    let snapshot = |core: &Core<'_>| {
+        let recall = &core.caches.recall;
+        (
+            recall.evictions,
+            [false, true].map(|deep| {
+                let sf = target_far(recall, deep);
+                (
+                    sf.len,
+                    sf.slots.clone(),
+                    sf.words.clone(),
+                    sf.buf.clone(),
+                    sf.noted.clone(),
+                    [
+                        sf.slots.capacity(),
+                        sf.words.capacity(),
+                        sf.buf.capacity(),
+                        sf.noted.capacity(),
+                    ],
+                )
+            }),
+        )
+    };
+    let baseline = snapshot(&core);
+    let Some((&first, rest)) = terms.split_first() else {
+        return Err(String::from("terms"));
+    };
+    core.caches.recall.soft_chain.entries.reserve_exact(64);
+    let expected = core.eval(first, &scope).map_err(|e| format!("{e:?}"))?;
+    for pending in [true, false] {
+        if pending {
+            core.caches.begin_pending();
+        }
+        for &term in rest {
+            let got = core.eval(term, &scope).map_err(|e| format!("{e:?}"))?;
+            assert!(matches!(core.heap.cell(got), Cell::Proj { value, .. } if value == val));
+        }
+        let table = &core.caches.recall.soft_chain;
+        assert_eq!(table.entries.len(), 64);
+        assert_eq!(table.tables_size(), 9_216);
+        assert!(table.entries.iter().all(|e| e.tagged & (1 << 31) != 0));
+        if pending {
+            core.caches.end_pending();
+            assert_eq!(core.caches.recall.soft_chain.entries.len(), 1);
+            let before = core.steps;
+            assert_eq!(core.eval(first, &scope), Ok(expected));
+            assert_eq!(core.steps, before.saturating_add(1));
+        }
+        assert_eq!(snapshot(&core), baseline);
+    }
+    core.caches.recall.clear();
+    assert_eq!(core.caches.recall.soft_chain.tables_size(), 0);
+    Ok(())
+}
+
+#[test]
+fn chain_dags_match_uncached_let_and_proj_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(16_385, 0, false)?;
+    check_wrapped_cliffs(20_000, 80, true)
 }
 
 #[test]
@@ -3679,7 +3893,7 @@ fn far_overflow_preserves_hot_entries_and_primary_admission_limits() -> Made<()>
                     .saturating_add(sf.buf.capacity())
                     .saturating_mul(size_of::<u32>()),
             );
-        assert!(bytes <= 999_324);
+        assert!(bytes <= 999_312);
         let tighter = Limits {
             max_steps: steps.saturating_sub(1),
             ..limits
