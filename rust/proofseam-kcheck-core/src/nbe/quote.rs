@@ -186,6 +186,18 @@ enum AbstractStep {
     Done(TermId),
 }
 
+struct QuoteProjFrame {
+    at: Val,
+    name: NameId,
+    idx: u32,
+}
+
+struct ImportProjFrame {
+    term: TermId,
+    name: NameId,
+    idx: u32,
+}
+
 impl Core<'_> {
     pub(super) fn local_term(&mut self, at: Val) -> Res<TermId> {
         let level = self.heap.level(at);
@@ -217,11 +229,7 @@ impl Core<'_> {
             Cell::Nat(id) => Node::Nat(id),
             Cell::Str(id) => Node::Str(id),
             Cell::Bytes(id) => Node::Bytes(id),
-            Cell::Proj { name, idx, value } => Node::Proj {
-                name,
-                idx,
-                value: self.quote(value)?,
-            },
+            Cell::Proj { name, idx, value } => return self.quote_proj(name, idx, value),
             cell @ (Cell::Lam { .. } | Cell::Pi { .. } | Cell::PiOf(_)) => {
                 let is_lam = matches!(cell, Cell::Lam { .. });
                 let domain = self.domain(at)?;
@@ -248,6 +256,60 @@ impl Core<'_> {
             Cell::Thunk { .. } | Cell::Void => return Err(Fail::Invalid.into()),
         };
         self.make(node)
+    }
+
+    fn quote_proj(&mut self, name: NameId, idx: u32, mut cur: Val) -> Res<TermId> {
+        let metered = self.meter_frames();
+        let mut frames = Vec::new();
+        let result = (|| {
+            self.push_child_frame(
+                &mut frames,
+                QuoteProjFrame {
+                    at: Val::NONE,
+                    name,
+                    idx,
+                },
+                metered,
+            )?;
+            let mut term = loop {
+                let known = self.caches.get(Side::Quote, cur);
+                if known != Val::NONE {
+                    break TermId(known.0);
+                }
+                let Cell::Proj {
+                    name: proj_name,
+                    idx: proj_idx,
+                    value: inner,
+                } = self.heap.cell(cur)
+                else {
+                    break self.quote(cur)?;
+                };
+                self.tick()?;
+                self.push_child_frame(
+                    &mut frames,
+                    QuoteProjFrame {
+                        at: cur,
+                        name: proj_name,
+                        idx: proj_idx,
+                    },
+                    metered,
+                )?;
+                cur = inner;
+            };
+            while let Some(frame) = self.pop_child_frame(&mut frames, metered) {
+                term = self.make(Node::Proj {
+                    name: frame.name,
+                    idx: frame.idx,
+                    value: term,
+                })?;
+                if frame.at != Val::NONE {
+                    self.caches.set(Side::Quote, frame.at, Val(term.0));
+                }
+            }
+            Ok(term)
+        })();
+        self.drop_child_frames(&mut frames, metered);
+        result
     }
 
     fn quote_spine(&mut self, at: Val) -> Res<TermId> {
@@ -653,10 +715,7 @@ impl Core<'_> {
                 let c = self.import_at(c, persist)?;
                 self.make(Node::Let(a, b, c))?
             }
-            Node::Proj { name, idx, value } => {
-                let value = self.import_at(value, persist)?;
-                self.make(Node::Proj { name, idx, value })?
-            }
+            Node::Proj { name, idx, value } => self.import_proj(name, idx, value, persist)?,
             node => self.make(node)?,
         };
         self.leave();
@@ -666,6 +725,77 @@ impl Core<'_> {
             self.quote_map.note(term, 1, result);
         }
         Ok(result)
+    }
+
+    fn import_proj(
+        &mut self,
+        name: NameId,
+        idx: u32,
+        mut cur: TermId,
+        persist: bool,
+    ) -> Res<TermId> {
+        let metered = self.meter_frames();
+        let mut frames = Vec::new();
+        let result = (|| {
+            self.push_child_frame(
+                &mut frames,
+                ImportProjFrame {
+                    term: cur,
+                    name,
+                    idx,
+                },
+                metered,
+            )?;
+            let mut value = loop {
+                if !cur.is_base() {
+                    break cur;
+                }
+                let found = if persist {
+                    self.import_cache.find(cur, 1)
+                } else {
+                    self.quote_map.find(cur, 1)
+                };
+                if let Some(known) = found {
+                    break known;
+                }
+                let Node::Proj {
+                    name: proj_name,
+                    idx: proj_idx,
+                    value: inner,
+                } = self.node(cur)
+                else {
+                    break self.import_at(cur, persist)?;
+                };
+                self.tick()?;
+                self.push_child_frame(
+                    &mut frames,
+                    ImportProjFrame {
+                        term: cur,
+                        name: proj_name,
+                        idx: proj_idx,
+                    },
+                    metered,
+                )?;
+                cur = inner;
+            };
+            while let Some(frame) = self.pop_child_frame(&mut frames, metered) {
+                value = self.make(Node::Proj {
+                    name: frame.name,
+                    idx: frame.idx,
+                    value,
+                })?;
+                if !frames.is_empty() {
+                    if persist {
+                        self.import_cache.note(frame.term, 1, value);
+                    } else {
+                        self.quote_map.note(frame.term, 1, value);
+                    }
+                }
+            }
+            Ok(value)
+        })();
+        self.drop_child_frames(&mut frames, metered);
+        result
     }
 
     pub(super) fn sort_term(&mut self, term: TermId) -> Res<LevelId> {

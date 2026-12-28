@@ -118,6 +118,26 @@ pub(super) struct Pick {
     idx: u32,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ProjProbe {
+    Hit(Option<Val>),
+    Miss {
+        side: Option<Side>,
+        child_pick: Option<Pick>,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ProjFrame {
+    at: Val,
+    value: Val,
+    cur_head: Val,
+    pick: Pick,
+    mode: Mode,
+    side: Option<Side>,
+    charged: bool,
+}
+
 pub(super) enum Next {
     Head(Val),
     Field(Val),
@@ -234,7 +254,8 @@ impl Core<'_> {
                     } else {
                         Mode::Full
                     };
-                    let Some(field) = self.project(head, Pick { name, idx }, value, inner)? else {
+                    let Some(field) = self.project_chain(head, Pick { name, idx }, value, inner)?
+                    else {
                         break;
                     };
                     head = field;
@@ -294,28 +315,198 @@ impl Core<'_> {
         }
     }
 
-    fn project(&mut self, at: Val, pick: Pick, value: Val, mode: Mode) -> Res<Option<Val>> {
-        if mode != Mode::Full
+    fn finish_proj_frame(&mut self, frame: ProjFrame, outcome: Next) -> Res<Option<Val>> {
+        if let Some(side) = frame.side {
+            let subject = outcome.value();
+            self.caches.set(side, frame.value, subject);
+            self.field(frame.pick.name, subject, frame.pick.idx)
+        } else {
+            match outcome {
+                Next::Field(field) => {
+                    self.caches.set(Side::Unfold, frame.at, field);
+                    Ok(Some(field))
+                }
+                Next::Head(subject) => {
+                    self.caches.set(Side::Full, frame.value, subject);
+                    self.field(frame.pick.name, subject, frame.pick.idx)
+                }
+            }
+        }
+    }
+
+    fn run_proj_child(
+        &mut self,
+        value: Val,
+        base: usize,
+        mode: Mode,
+        pick: Option<Pick>,
+        note_passed: bool,
+    ) -> Res<Next> {
+        let child_vars = self.heap.vars_len();
+        let child_trail = self.trail.len();
+        if note_passed {
+            self.trail.push(value);
+        }
+        let res = self.run(value, base, mode, pick);
+        match res {
+            Ok(Next::Head(found)) => self.arrived(child_trail, found),
+            _ => self.trail.truncate(child_trail),
+        }
+        self.args.truncate(base);
+        self.heap.truncate_vars(child_vars);
+        res
+    }
+
+    fn pop_proj_frame(&mut self, frames: &mut Vec<ProjFrame>) -> Option<ProjFrame> {
+        let frame = frames.pop()?;
+        self.outer_eval_frames = self.outer_eval_frames.saturating_sub(1);
+        if frame.charged {
+            self.leave();
+        }
+        Some(frame)
+    }
+
+    fn drop_proj_frames(&mut self, frames: &mut Vec<ProjFrame>) {
+        while self.pop_proj_frame(frames).is_some() {}
+    }
+
+    fn probe_proj(&mut self, at: Val, pick: Pick, value: Val, mode: Mode) -> Res<ProjProbe> {
+        let cheap_or_cached = mode != Mode::Full
             || self.is_value(value, mode)
-            || self.caches.get(Side::Full, value) != Val::NONE
-        {
-            let subject = self.whnf(value, mode)?;
-            return self.field(pick.name, subject, pick.idx);
+            || self.caches.get(Side::Full, value) != Val::NONE;
+        if cheap_or_cached {
+            let side = match mode {
+                Mode::Full => Side::Full,
+                Mode::Core => Side::Core,
+                Mode::Cheap => Side::Cheap,
+            };
+            if self.is_value(value, mode) {
+                return Ok(ProjProbe::Hit(self.field(pick.name, value, pick.idx)?));
+            }
+            let mut known = self.caches.get(side, value);
+            if known == Val::NONE && mode == Mode::Cheap {
+                known = self.caches.get(Side::Core, value);
+            }
+            if known == Val::NONE {
+                hit(Event::WhnfMiss);
+                return Ok(ProjProbe::Miss {
+                    side: Some(side),
+                    child_pick: None,
+                });
+            }
+            return Ok(ProjProbe::Hit(self.field(pick.name, known, pick.idx)?));
         }
         let known = self.caches.get(Side::Unfold, at);
-        if known != Val::NONE {
-            return Ok(Some(known));
+        if known == Val::NONE {
+            Ok(ProjProbe::Miss {
+                side: None,
+                child_pick: Some(pick),
+            })
+        } else {
+            Ok(ProjProbe::Hit(Some(known)))
         }
-        match self.nested(|core, base| core.run(value, base, mode, Some(pick)))? {
-            Next::Field(field) => {
-                self.caches.set(Side::Unfold, at, field);
-                Ok(Some(field))
+    }
+
+    fn project_chain(
+        &mut self,
+        mut at: Val,
+        mut pick: Pick,
+        mut value: Val,
+        mut mode: Mode,
+    ) -> Res<Option<Val>> {
+        let base = self.args.len();
+        let metered = self.meter_frames();
+        let mut frames = Vec::new();
+        let result = (|| 'outer: loop {
+            let mut maybe_field = match self.probe_proj(at, pick, value, mode)? {
+                ProjProbe::Hit(field) => field,
+                ProjProbe::Miss { side, child_pick } => {
+                    let charged = metered || !matches!(self.heap.cell(value), Cell::Proj { .. });
+                    self.push_frame(
+                        &mut frames,
+                        ProjFrame {
+                            at,
+                            value,
+                            cur_head: value,
+                            pick,
+                            mode,
+                            side,
+                            charged,
+                        },
+                        charged,
+                    )?;
+                    if let Cell::Proj {
+                        name: n,
+                        idx: i,
+                        value: v,
+                    } = self.heap.cell(value)
+                    {
+                        self.tick()?;
+                        at = value;
+                        pick = Pick { name: n, idx: i };
+                        value = v;
+                        continue 'outer;
+                    }
+                    let out = self.run_proj_child(value, base, mode, child_pick, false)?;
+                    let frame = self.pop_proj_frame(&mut frames).ok_or(Fail::Invalid)?;
+                    self.finish_proj_frame(frame, out)?
+                }
+            };
+            loop {
+                let Some(parent) = frames.last_mut() else {
+                    return Ok(maybe_field);
+                };
+                let outcome = if let Some(field) = maybe_field {
+                    parent.cur_head = field;
+                    let parent_mode = parent.mode;
+                    let parent_pick = if parent.side.is_some() {
+                        None
+                    } else {
+                        Some(parent.pick)
+                    };
+                    if let Cell::Proj {
+                        name: n,
+                        idx: i,
+                        value: v,
+                    } = self.heap.cell(field)
+                    {
+                        self.tick()?;
+                        at = field;
+                        pick = Pick { name: n, idx: i };
+                        value = v;
+                        mode = parent_mode;
+                        continue 'outer;
+                    }
+                    let app_head = parent_mode == Mode::Full
+                        && matches!(
+                            self.heap.cell(field),
+                            Cell::App { .. } | Cell::AppStep { .. }
+                        );
+                    let known = if app_head {
+                        hit(Event::Passed);
+                        let found = self.caches.get(Side::Full, field).some();
+                        if found.is_some() {
+                            hit(Event::PassedKnown);
+                        }
+                        found
+                    } else {
+                        None
+                    };
+                    match known {
+                        Some(found) => Next::Head(found),
+                        None => {
+                            self.run_proj_child(field, base, parent_mode, parent_pick, app_head)?
+                        }
+                    }
+                } else {
+                    Next::Head(parent.cur_head)
+                };
+                let frame = self.pop_proj_frame(&mut frames).ok_or(Fail::Invalid)?;
+                maybe_field = self.finish_proj_frame(frame, outcome)?;
             }
-            Next::Head(subject) => {
-                self.caches.set(Side::Full, value, subject);
-                self.field(pick.name, subject, pick.idx)
-            }
-        }
+        })();
+        self.drop_proj_frames(&mut frames);
+        result
     }
 
     fn picked(&mut self, term: TermId, pick: Pick) -> Res<Option<TermId>> {

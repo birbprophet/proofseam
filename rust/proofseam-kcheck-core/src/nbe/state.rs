@@ -639,6 +639,72 @@ impl<'a> Core<'a> {
     }
 
     #[inline]
+    pub(super) const fn meter_frames(&self) -> bool {
+        self.speculating || self.caches.pending.is_some()
+    }
+
+    pub(super) fn push_frame<T>(
+        &mut self,
+        frames: &mut Vec<T>,
+        frame: T,
+        metered: bool,
+    ) -> Res<()> {
+        if metered {
+            self.enter()?;
+        }
+        let limit = index(self.limits.max_nodes);
+        let remaining = limit.saturating_sub(self.outer_eval_frames);
+        let grow = frames.len().max(1).min(remaining);
+        if remaining == 0
+            || (frames.len() == frames.capacity() && frames.try_reserve_exact(grow).is_err())
+        {
+            if metered {
+                self.leave();
+            }
+            return Err(Fail::Nodes.into());
+        }
+        let Some(next) = self.outer_eval_frames.checked_add(1) else {
+            if metered {
+                self.leave();
+            }
+            return Err(Fail::Nodes.into());
+        };
+        frames.push(frame);
+        self.outer_eval_frames = next;
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) fn pop_frame<T>(&mut self, frames: &mut Vec<T>, metered: bool) -> Option<T> {
+        let frame = frames.pop()?;
+        self.outer_eval_frames = self.outer_eval_frames.saturating_sub(1);
+        if metered {
+            self.leave();
+        }
+        Some(frame)
+    }
+
+    #[inline]
+    pub(super) fn push_child_frame<T>(
+        &mut self,
+        frames: &mut Vec<T>,
+        frame: T,
+        metered: bool,
+    ) -> Res<()> {
+        self.push_frame(frames, frame, metered && !frames.is_empty())
+    }
+
+    #[inline]
+    pub(super) fn pop_child_frame<T>(&mut self, frames: &mut Vec<T>, metered: bool) -> Option<T> {
+        self.pop_frame(frames, metered && frames.len() > 1)
+    }
+
+    #[inline]
+    pub(super) fn drop_child_frames<T>(&mut self, frames: &mut Vec<T>, metered: bool) {
+        while self.pop_child_frame(frames, metered).is_some() {}
+    }
+
+    #[inline]
     pub(super) fn node(&self, id: TermId) -> Node {
         self.heap.terms.node(id)
     }

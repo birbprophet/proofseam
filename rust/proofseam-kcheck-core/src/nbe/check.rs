@@ -9,7 +9,7 @@ use super::constant::{
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
-use super::table::pair;
+use super::table::{index, pair};
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
 use super::value::{Cell, Heap, Scope, Shape, Val};
@@ -21,6 +21,12 @@ use crate::level::{LevelArena, LevelId, NameId};
 pub(super) struct Typed {
     pub(super) ty: Val,
     pub(super) value: Val,
+}
+
+struct CheckProjFrame {
+    name: NameId,
+    idx: u32,
+    key_idx: Option<usize>,
 }
 
 impl Core<'_> {
@@ -94,12 +100,7 @@ impl Core<'_> {
             }
             Node::Let(..) => inner_memo::check_let(self, term, scope, want)
                 .map(|(ty, value)| Typed { ty, value }),
-            Node::Proj { name, idx, value } => {
-                let subject = self.check(value, scope, true)?;
-                let value = self.projection(name, idx, subject.value)?;
-                let ty = self.projected_type(name, idx, subject.value, subject.ty)?;
-                Ok(Typed { ty, value })
-            }
+            Node::Proj { name, idx, value } => self.check_proj(name, idx, value, scope),
             Node::Str(_) => self.check_literal(term, scope, Word::Str),
             Node::Bytes(id) => {
                 if !self.heap.terms.text(id).is_some_and(is_byte_hex) {
@@ -109,6 +110,96 @@ impl Core<'_> {
             }
             _ => Err(Fail::Invalid.into()),
         }
+    }
+
+    fn check_proj(&mut self, name: NameId, idx: u32, mut cur: TermId, scope: &Scope) -> Res<Typed> {
+        let metered = self.meter_frames();
+        let limit = index(self.limits.max_nodes);
+        let mut frames = Vec::new();
+        let mut keys = Vec::new();
+        let result = (|| {
+            self.push_child_frame(
+                &mut frames,
+                CheckProjFrame {
+                    name,
+                    idx,
+                    key_idx: None,
+                },
+                metered,
+            )?;
+            let mut subject = loop {
+                let info = self.heap.terms.get(cur);
+                let Node::Proj {
+                    name: proj_name,
+                    idx: proj_idx,
+                    value: inner,
+                } = info.node
+                else {
+                    break self.check(cur, scope, true)?;
+                };
+                let shared = self.heap.terms.shared(cur, info);
+                let mut key_idx = None;
+                if shared {
+                    let mut key = Key::EMPTY;
+                    self.heap.key(cur, scope, &mut key)?;
+                    let known = self.caches.recalled(&key);
+                    if known.ty != Val::NONE {
+                        hit(Event::CheckKnown);
+                        let (ty, mut value) = (known.ty, known.value);
+                        if value == Val::NONE {
+                            let (depth, vars, args) =
+                                (self.depth, self.heap.vars_len(), self.args.len());
+                            let res = self.eval(cur, scope);
+                            self.depth = depth;
+                            self.heap.truncate_vars(vars);
+                            self.args.truncate(args);
+                            value = res?;
+                            self.caches.recall(&key, value, Val::NONE);
+                        }
+                        break Typed { ty, value };
+                    }
+                    let remaining = limit.saturating_sub(keys.len());
+                    let grow = keys.len().max(1).min(remaining);
+                    if remaining == 0
+                        || (keys.len() == keys.capacity() && keys.try_reserve_exact(grow).is_err())
+                    {
+                        return Err(Fail::Nodes.into());
+                    }
+                    key_idx = Some(keys.len());
+                    keys.push(key);
+                }
+                self.push_child_frame(
+                    &mut frames,
+                    CheckProjFrame {
+                        name: proj_name,
+                        idx: proj_idx,
+                        key_idx,
+                    },
+                    metered,
+                )?;
+                self.tick()?;
+                hit(Event::CheckStep);
+                cur = inner;
+            };
+            while let Some(frame) = self.pop_child_frame(&mut frames, metered) {
+                let value = self.projection(frame.name, frame.idx, subject.value)?;
+                let ty = self.projected_type(frame.name, frame.idx, subject.value, subject.ty)?;
+                subject = Typed { ty, value };
+                if !frames.is_empty() {
+                    if let Some(key_idx) = frame.key_idx
+                        && let Some(key) = keys.get(key_idx)
+                    {
+                        self.caches.recall(key, subject.value, subject.ty);
+                    }
+                    if subject.value != Val::NONE {
+                        self.caches.set(Side::Type, subject.value, subject.ty);
+                    }
+                }
+            }
+            Ok(subject)
+        })();
+        self.drop_child_frames(&mut frames, metered);
+        result
     }
 
     fn check_literal(&mut self, term: TermId, scope: &Scope, word: Word) -> Res<Typed> {
@@ -325,6 +416,8 @@ impl<'a> TelHost<'a> for Core<'a> {
 mod check_against_dag_test;
 #[cfg(test)]
 mod check_dag_test;
+#[cfg(test)]
+mod proj_depth_test;
 
 impl<'a> inner_memo::Host<'a> for Core<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena) {
