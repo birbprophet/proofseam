@@ -324,14 +324,14 @@ impl Meta<'static> {
 
 impl<'a> Meta<'a> {
     #[must_use]
-    pub fn over(below: &'a Meta<'static>, caches: bool) -> Self {
+    pub const fn over(below: &'a Meta<'static>, caches: bool) -> Self {
         Self {
             lists: Layer::over(&below.lists),
             source: Some(below),
             prefixes: BTreeMap::new(),
             prefix_payload: 0,
             list_params: Vec::new(),
-            level_cache: LevelCache::over(&below.level_cache),
+            level_cache: LevelCache::over(&below.level_cache, caches),
             sets: Layer::over(&below.sets),
             unions: Memo::new(1 << 16, caches),
             payload: 0,
