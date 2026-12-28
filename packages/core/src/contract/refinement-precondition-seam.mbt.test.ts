@@ -267,7 +267,8 @@ const makePairwiseThreeAccountInput = (
   disjointPairs?: readonly [
     C.DisjointAccountPair,
     ...Array<C.DisjointAccountPair>,
-  ]
+  ],
+  verifiedAccounts: ReadonlyArray<string> = ["a", "b", "c"]
 ): C.RefinementPreconditionInput => ({
   schemaVersion: C.REFINEMENT_PRECONDITION_SCHEMA_VERSION,
   seamId: "pairwise-three-accounts",
@@ -300,7 +301,7 @@ const makePairwiseThreeAccountInput = (
           unconditional: true,
           checkedAtEntrypoint: true,
           dischargedChecks: ["pairwise_distinct"],
-          verifiedAccounts: ["a", "b", "c"],
+          verifiedAccounts,
           ...(verifiedDisjointPairs === undefined
             ? {}
             : { verifiedDisjointPairs }),
@@ -903,6 +904,19 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
             true,
             [],
           ],
+          undeclaredVerifiedAccountRejected: [
+            makePairwiseThreeAccountInput(
+              [
+                ["a", "b"],
+                ["a", "c"],
+                ["b", "c"],
+              ],
+              undefined,
+              ["a", "b", "c", "ghost"]
+            ),
+            false,
+            ["malformed-discharge"],
+          ],
         } satisfies Readonly<
           Record<
             string,
@@ -923,6 +937,7 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
           "unknownPairInObligationRejected",
           "duplicateUnorderedPairInObligationRejected",
           "explicitSelectedTwoPairsAccepted",
+          "undeclaredVerifiedAccountRejected",
         ] as const satisfies ReadonlyArray<keyof typeof pairwiseCases>;
 
         const pairwiseVerdict = yield* exhaustive({
@@ -943,12 +958,119 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
                   [["b", "c"]]
                 );
               }
+              if (name === "undeclaredVerifiedAccountRejected") {
+                assert.strictEqual(judged.totals.dischargedPairs, 0);
+              }
             }),
         });
         assert.strictEqual(
           pairwiseVerdict._tag,
           "Passed",
           JSON.stringify(pairwiseVerdict)
+        );
+
+        const largeAccounts = Arr.makeBy(
+          400,
+          (i) => `acc_${Str.padStart(3, "0")(String(i))}`
+        );
+        const [firstLarge, ...restLarge] = largeAccounts;
+        assert.isDefined(firstLarge);
+        const largeNonEmpty: readonly [string, ...Array<string>] = [
+          firstLarge,
+          ...restLarge,
+        ];
+        const reversedLarge = Arr.reverse(largeAccounts);
+        const [firstRev, ...restRev] = reversedLarge;
+        assert.isDefined(firstRev);
+        const largeReversedNonEmpty: readonly [string, ...Array<string>] = [
+          firstRev,
+          ...restRev,
+        ];
+        const makeLargeAliasingInput = (
+          accounts: readonly [string, ...Array<string>],
+          includeDischarge: boolean
+        ): C.RefinementPreconditionInput => ({
+          schemaVersion: C.REFINEMENT_PRECONDITION_SCHEMA_VERSION,
+          seamId: "large-aliasing-400",
+          transitions: [
+            {
+              transition: "batch_settle",
+              theorem: "Protocol.Next.step_batch_settle",
+              preconditions: [
+                {
+                  id: "pairwise_400",
+                  kind: "account-aliasing-disjointness",
+                  predicate: "pairwise distinct(acc_000..acc_399)",
+                  requiredChecks: ["pairwise_distinct"],
+                  accounts,
+                },
+              ],
+            },
+          ],
+          entrypoints: [
+            {
+              entrypoint: "src/batch_settle.rs#handle_batch_settle",
+              transition: "batch_settle",
+              target: "solana",
+              discharges: includeDischarge
+                ? [
+                    {
+                      obligationId: "pairwise_400",
+                      kind: "account-aliasing-disjointness",
+                      status: "discharged",
+                      unconditional: true,
+                      checkedAtEntrypoint: true,
+                      dischargedChecks: ["pairwise_distinct"],
+                      verifiedAccounts: [...accounts],
+                      verifiedDisjointPairs: [],
+                    },
+                  ]
+                : [],
+            },
+          ],
+        });
+        const largeVerdict = C.evaluateRefinementPreconditionSeam(
+          makeLargeAliasingInput(largeNonEmpty, true)
+        );
+        const largeReversedVerdict = C.evaluateRefinementPreconditionSeam(
+          makeLargeAliasingInput(largeReversedNonEmpty, true)
+        );
+        assert.isFalse(largeVerdict.accepted);
+        assert.isTrue(S.is(C.RefinementPreconditionVerdict)(largeVerdict));
+        assert.strictEqual(largeVerdict.totals.dischargedPairs, 0);
+        assert.strictEqual(
+          largeVerdict.violations[0]?.code,
+          "precondition-partially-discharged"
+        );
+        assert.strictEqual(
+          largeVerdict.violations[0]?.missingDisjointPairs?.length,
+          C.MAX_MISSING_DISJOINT_PAIRS
+        );
+        assert.deepStrictEqual(
+          largeVerdict.violations[0]?.missingDisjointPairs?.[0],
+          ["acc_000", "acc_001"]
+        );
+        assert.deepStrictEqual(
+          largeVerdict.violations[0]?.missingDisjointPairs?.[
+            C.MAX_MISSING_DISJOINT_PAIRS - 1
+          ],
+          [
+            "acc_000",
+            `acc_${Str.padStart(3, "0")(String(C.MAX_MISSING_DISJOINT_PAIRS))}`,
+          ]
+        );
+        assert.deepStrictEqual(largeVerdict, largeReversedVerdict);
+        const largeMissingVerdict = C.evaluateRefinementPreconditionSeam(
+          makeLargeAliasingInput(largeNonEmpty, false)
+        );
+        assert.isFalse(largeMissingVerdict.accepted);
+        assert.strictEqual(
+          largeMissingVerdict.violations[0]?.code,
+          "precondition-missing"
+        );
+        assert.strictEqual(
+          largeMissingVerdict.violations[0]?.missingDisjointPairs?.length,
+          C.MAX_MISSING_DISJOINT_PAIRS
         );
 
         const base = makeValidInput();
@@ -1526,6 +1648,38 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
         ]);
         assert.notStrictEqual(surrogateDigest, replacementDigest);
 
+        const emojiSurrogateA = C.computeRefinementPreconditionSourcesDigest([
+          { path: "a.ts", content: "😀\ud800" },
+        ]);
+        const emojiSurrogateB = C.computeRefinementPreconditionSourcesDigest([
+          { path: "a.ts", content: "😀\ud801" },
+        ]);
+        assert.notStrictEqual(emojiSurrogateA, emojiSurrogateB);
+
+        const surrogatePairVerdict = yield* exhaustive({
+          axes: {
+            prefix: ["😀", "😀😀", "a😀b"] as const,
+            left: ["\ud800", "\ud801", "\udfff"] as const,
+            right: ["\ud800", "\ud801", "\udfff"] as const,
+          },
+          prop: ({ prefix, left, right }) =>
+            Effect.sync(() => {
+              const dl = C.computeRefinementPreconditionSourcesDigest([
+                { path: "a.ts", content: `${prefix}${left}` },
+              ]);
+              const dr = C.computeRefinementPreconditionSourcesDigest([
+                { path: "a.ts", content: `${prefix}${right}` },
+              ]);
+              if (left === right) assert.strictEqual(dl, dr);
+              else assert.notStrictEqual(dl, dr);
+            }),
+        });
+        assert.strictEqual(
+          surrogatePairVerdict._tag,
+          "Passed",
+          JSON.stringify(surrogatePairVerdict)
+        );
+
         const tsBase: C.RefinementPreconditionInput = {
           schemaVersion: C.REFINEMENT_PRECONDITION_SCHEMA_VERSION,
           seamId: "ts-source-seam",
@@ -1703,6 +1857,116 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
             ],
             ["unwired-guard-symbol"],
           ],
+          tsLongZeroPaddedBracedEscapedIdentifierPrefix: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { \\u{000000000000000000000000000000000000000061}require_authority_signer(); assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsRegexLiteralGuardOnly: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { const re = /require_authority_signer/; assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsRegexQuoteBeforeStringGuard: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  'export function handleSettle() { const re = /"/; const s = "require_authority_signer"; assert_settlement_epoch(); }\n',
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsRegexQuoteBeforeCommentGuard: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  'export function handleSettle() { const re = /"/; // " require_authority_signer\n assert_settlement_epoch(); }\n',
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsRegexCharClassSlashAndQuote: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  'export function handleSettle() { const re = /[/"]/; const s = "require_authority_signer"; assert_settlement_epoch(); }\n',
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsRegexCharClassFollowedByGuardAccepted: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { const re = /[a-z/]/g; require_authority_signer(); assert_settlement_epoch(); }\n",
+              },
+            ],
+            [],
+          ],
+          tsDivisionAfterValuePreservesGuardAccepted: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { const x = a / b; const y = (a + b) / require_authority_signer(); assert_settlement_epoch(); }\n",
+              },
+            ],
+            [],
+          ],
+          tsDivisionBeforeLineCommentGuardRejected: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { const x = a / b; // require_authority_signer\n assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsDoubleQuotedEscapedCrlfStringOnly: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  'export function handleSettle() { const s = "a\\\r\nrequire_authority_signer"; assert_settlement_epoch(); }\n',
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
+          tsSingleQuotedEscapedCrlfStringOnly: [
+            tsBase,
+            [
+              {
+                path: "src/settle.ts",
+                content:
+                  "export function handleSettle() { const s = 'a\\\r\nrequire_authority_signer'; assert_settlement_epoch(); }\n",
+              },
+            ],
+            ["unwired-guard-symbol"],
+          ],
           unpairedUtf16SurrogateSource: [
             base,
             replaceGuards("pub fn assert_canonical_vault_pda() {}\ud800"),
@@ -1807,6 +2071,16 @@ describe("@proofseam/core/contract refinement-precondition seam gate", () => {
           "tsEscapedIdentifierSuffix",
           "tsEscapedIdentifierPrefix",
           "tsBracedEscapedIdentifierPrefix",
+          "tsLongZeroPaddedBracedEscapedIdentifierPrefix",
+          "tsRegexLiteralGuardOnly",
+          "tsRegexQuoteBeforeStringGuard",
+          "tsRegexQuoteBeforeCommentGuard",
+          "tsRegexCharClassSlashAndQuote",
+          "tsRegexCharClassFollowedByGuardAccepted",
+          "tsDivisionAfterValuePreservesGuardAccepted",
+          "tsDivisionBeforeLineCommentGuardRejected",
+          "tsDoubleQuotedEscapedCrlfStringOnly",
+          "tsSingleQuotedEscapedCrlfStringOnly",
           "unpairedUtf16SurrogateSource",
           "dischargeGuardMissingInheritedSource",
           "entrypointSymbolWithoutSourcePath",

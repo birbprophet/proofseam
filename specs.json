@@ -23340,9 +23340,21 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "ob.accounts === undefined ? [] : allUnorderedPairs(ob.accounts)",
-          "replace": "[]",
+          "find": "if (verifiedPairKeys.size === req.totalPairs) return [];",
+          "replace": "if (true) return [];",
           "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "return collectMissingImplicitPairs(\n    req.uniqueAccounts,\n    verifiedPairKeys,\n    MAX_MISSING_DISJOINT_PAIRS\n  );",
+          "replace": "return collectMissingImplicitPairs(\n    req.uniqueAccounts,\n    verifiedPairKeys,\n    req.totalPairs\n  );",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "for (let idx = 0; idx < content.length; idx += 1) {\n    units.push(Option.getOrElse(Str.charCodeAt(idx)(content), () => -1));\n  }",
+          "replace": "for (const item of Array.from(content, (_, idx) =>\n    Option.getOrElse(Str.charCodeAt(idx)(content), () => -1)\n  )) {\n    units.push(item);\n  }",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
@@ -23460,6 +23472,12 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (Arr.some(d.verifiedAccounts, (a) => !declaredAccounts.has(a)))",
+          "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "if (Arr.some(d.verifiedDisjointPairs, ([a, b]) => a === b))",
           "replace": "if (false)",
           "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
@@ -23556,6 +23574,12 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (isTs && ch === \"/\" && regexAllowed)",
+          "replace": "if (false)",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "!isIdentChar(codePointAt(stripped, end))",
           "replace": "true",
           "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
@@ -23568,7 +23592,7 @@
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
-          "find": "!TRAILING_UNICODE_ESCAPE_RE.test(\n          Str.slice(Math.max(0, pos - 32), pos)(stripped)\n        )",
+          "find": "!hasTrailingUnicodeEscape(stripped, pos)",
           "replace": "true",
           "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
         },

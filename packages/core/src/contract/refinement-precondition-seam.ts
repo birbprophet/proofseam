@@ -29,6 +29,8 @@ export const REFINEMENT_PRECONDITION_SCHEMA_VERSION =
 
 export const MAX_REFINEMENT_SYMBOL_LENGTH = 512;
 
+export const MAX_MISSING_DISJOINT_PAIRS = 64;
+
 const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 
 const StrictNat = Nat.check(
@@ -249,39 +251,131 @@ const canonicalPairs = (
 ): ReadonlyArray<DisjointAccountPair> =>
   kit.sortBy(Arr.map(pairs, normalizePair), (p) => canonicalJson(p));
 
-const allUnorderedPairs = (
-  accounts: ReadonlyArray<string>
+const EMPTY_PAIR_KEYS: ReadonlySet<string> = new Set();
+
+type DisjointPairRequirement =
+  | { readonly _tag: "none" }
+  | {
+      readonly _tag: "explicit";
+      readonly pairs: ReadonlyArray<DisjointAccountPair>;
+    }
+  | {
+      readonly _tag: "implicit-all";
+      readonly uniqueAccounts: ReadonlyArray<string>;
+      readonly accountSet: ReadonlySet<string>;
+      readonly totalPairs: number;
+    };
+
+const disjointPairRequirementOf = (
+  ob: ProofPreconditionObligation
+): DisjointPairRequirement => {
+  if (ob.kind !== "account-aliasing-disjointness") return { _tag: "none" };
+  if (ob.disjointPairs !== undefined) {
+    const valid = Arr.filter(ob.disjointPairs, ([a, b]) => a !== b);
+    return {
+      _tag: "explicit",
+      pairs: kit.sortBy(
+        Arr.dedupeWith(
+          Arr.map(valid, normalizePair),
+          (x, y) => x[0] === y[0] && x[1] === y[1]
+        ),
+        (p) => canonicalJson(p)
+      ),
+    };
+  }
+  if (ob.accounts === undefined) return { _tag: "none" };
+  const uniqueAccounts = sortStrings(Arr.dedupe(ob.accounts));
+  if (uniqueAccounts.length < 2) return { _tag: "none" };
+  return {
+    _tag: "implicit-all",
+    uniqueAccounts,
+    accountSet: new Set(uniqueAccounts),
+    totalPairs: (uniqueAccounts.length * (uniqueAccounts.length - 1)) / 2,
+  };
+};
+
+const collectMissingImplicitPairs = (
+  uniqueAccounts: ReadonlyArray<string>,
+  verifiedPairKeys: ReadonlySet<string>,
+  limit: number
 ): ReadonlyArray<DisjointAccountPair> => {
-  const unique = sortStrings(Arr.dedupe(accounts));
   const out: Array<DisjointAccountPair> = [];
-  for (let i = 0; i < unique.length; i += 1) {
-    const a = unique[i];
+  for (let i = 0; i < uniqueAccounts.length && out.length < limit; i += 1) {
+    const a = uniqueAccounts[i];
     if (a === undefined) continue;
-    for (let j = i + 1; j < unique.length; j += 1) {
-      const b = unique[j];
+    for (
+      let j = i + 1;
+      j < uniqueAccounts.length && out.length < limit;
+      j += 1
+    ) {
+      const b = uniqueAccounts[j];
       if (b === undefined) continue;
-      out.push([a, b]);
+      const pair: DisjointAccountPair = [a, b];
+      if (!verifiedPairKeys.has(pairKey(pair))) {
+        out.push(pair);
+      }
     }
   }
   return out;
 };
 
-const requiredDisjointPairsOf = (
-  ob: ProofPreconditionObligation
+const missingDisjointPairsFor = (
+  req: DisjointPairRequirement,
+  verifiedDisjointPairs: ReadonlyArray<DisjointAccountPair> | undefined,
+  verifiedSet: ReadonlySet<string> | undefined
 ): ReadonlyArray<DisjointAccountPair> => {
-  if (ob.kind !== "account-aliasing-disjointness") return [];
-  if (ob.disjointPairs !== undefined) {
-    const valid = Arr.filter(ob.disjointPairs, ([a, b]) => a !== b);
-    return kit.sortBy(
-      Arr.dedupeWith(
-        Arr.map(valid, normalizePair),
-        (x, y) => x[0] === y[0] && x[1] === y[1]
-      ),
-      (p) => canonicalJson(p)
-    );
+  if (req._tag === "none") return [];
+  if (req._tag === "explicit") {
+    const verifiedPairKeys =
+      verifiedDisjointPairs === undefined || verifiedSet === undefined
+        ? EMPTY_PAIR_KEYS
+        : new Set(
+            Arr.map(
+              Arr.filter(
+                verifiedDisjointPairs,
+                ([a, b]) => a !== b && verifiedSet.has(a) && verifiedSet.has(b)
+              ),
+              pairKey
+            )
+          );
+    const out: Array<DisjointAccountPair> = [];
+    for (const pair of req.pairs) {
+      if (!verifiedPairKeys.has(pairKey(pair))) {
+        out.push(pair);
+        if (out.length >= MAX_MISSING_DISJOINT_PAIRS) break;
+      }
+    }
+    return out;
   }
-  return ob.accounts === undefined ? [] : allUnorderedPairs(ob.accounts);
+  const verifiedPairKeys =
+    verifiedDisjointPairs === undefined || verifiedSet === undefined
+      ? EMPTY_PAIR_KEYS
+      : new Set(
+          Arr.map(
+            Arr.filter(
+              verifiedDisjointPairs,
+              ([a, b]) =>
+                a !== b &&
+                req.accountSet.has(a) &&
+                req.accountSet.has(b) &&
+                verifiedSet.has(a) &&
+                verifiedSet.has(b)
+            ),
+            pairKey
+          )
+        );
+  if (verifiedPairKeys.size === req.totalPairs) return [];
+  return collectMissingImplicitPairs(
+    req.uniqueAccounts,
+    verifiedPairKeys,
+    MAX_MISSING_DISJOINT_PAIRS
+  );
 };
+
+const missingDisjointPairsField = (
+  pairs: ReadonlyArray<DisjointAccountPair>
+): { readonly missingDisjointPairs?: ReadonlyArray<DisjointAccountPair> } =>
+  pairs.length === 0 ? {} : { missingDisjointPairs: pairs };
 
 const canonicalObligation = (ob: ProofPreconditionObligation) => ({
   id: ob.id,
@@ -377,15 +471,14 @@ export const computeRefinementPreconditionInputDigest = (
     }),
   ]);
 
-const digestSourceContent = (content: string): H =>
-  content.isWellFormed()
-    ? sha256Digest(content)
-    : digestOf(
-        "refinement-precondition-malformed-utf16/1",
-        Array.from(content, (_, idx) =>
-          Option.getOrElse(Str.charCodeAt(idx)(content), () => -1)
-        )
-      );
+const digestSourceContent = (content: string): H => {
+  if (content.isWellFormed()) return sha256Digest(content);
+  const units: Array<number> = [];
+  for (let idx = 0; idx < content.length; idx += 1) {
+    units.push(Option.getOrElse(Str.charCodeAt(idx)(content), () => -1));
+  }
+  return digestOf("refinement-precondition-malformed-utf16/1", units);
+};
 
 export const computeRefinementPreconditionSourcesDigest = (
   sources: ReadonlyArray<RefinementPreconditionSource>
@@ -523,10 +616,81 @@ export const refuseRefinementPrecondition = (
 ): RefinementPreconditionVerdict => refuseWithSeamId(message, "<input>");
 
 const IDENT_CHAR_RE = /^[\p{ID_Continue}$_]$/u;
-const TRAILING_UNICODE_ESCAPE_RE = /\\u(?:[0-9A-Fa-f]{4}|\{[0-9A-Fa-f]+\})$/u;
+
+const TS_REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([
+  "return",
+  "throw",
+  "case",
+  "delete",
+  "void",
+  "typeof",
+  "yield",
+  "await",
+  "in",
+  "instanceof",
+  "of",
+  "new",
+  "else",
+  "do",
+  "default",
+]);
+
+const TS_CONTROL_HEADER_KEYWORDS: ReadonlySet<string> = new Set([
+  "if",
+  "while",
+  "for",
+  "with",
+]);
 
 const isIdentChar = (ch: string | undefined): boolean =>
   ch !== undefined && IDENT_CHAR_RE.test(ch);
+
+const isAsciiHex = (ch: string | undefined): boolean =>
+  ch !== undefined &&
+  ((ch >= "0" && ch <= "9") ||
+    (ch >= "a" && ch <= "f") ||
+    (ch >= "A" && ch <= "F"));
+
+const isLexWhitespace = (ch: string | undefined): boolean =>
+  ch === " " ||
+  ch === "\t" ||
+  ch === "\r" ||
+  ch === "\n" ||
+  ch === "\v" ||
+  ch === "\f" ||
+  ch === "\u00a0" ||
+  ch === "\ufeff";
+
+const hasTrailingUnicodeEscape = (s: string, pos: number): boolean => {
+  if (pos >= 6 && s[pos - 6] === "\\" && s[pos - 5] === "u") {
+    if (
+      isAsciiHex(s[pos - 4]) &&
+      isAsciiHex(s[pos - 3]) &&
+      isAsciiHex(s[pos - 2]) &&
+      isAsciiHex(s[pos - 1])
+    ) {
+      return true;
+    }
+  }
+  if (pos >= 4 && s[pos - 1] === "}") {
+    let j = pos - 2;
+    let hexCount = 0;
+    while (j >= 0 && isAsciiHex(s[j])) {
+      hexCount += 1;
+      j -= 1;
+    }
+    if (
+      hexCount > 0 &&
+      j >= 2 &&
+      s[j] === "{" &&
+      s[j - 1] === "u" &&
+      s[j - 2] === "\\"
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
 
 const isHighSurrogate = (code: number | undefined): boolean =>
   code !== undefined && Num.between({ minimum: 0xd800, maximum: 0xdbff })(code);
@@ -596,7 +760,11 @@ const stripCommentsAndStrings = (
   const isTs = target === "ts";
   const isWasm = target === "wasm";
   const templateBraceDepths: Array<number> = [];
+  const parenStack: Array<boolean> = [];
   let inTemplate = false;
+  let regexAllowed = true;
+  let prevWasDot = false;
+  let lastKeyword = "";
   let i = 0;
 
   const pushBlank = (ch: string | undefined): void => {
@@ -608,14 +776,23 @@ const stripCommentsAndStrings = (
       const ch = content[i];
       if (ch === "\\" && i + 1 < n) {
         pushBlank(ch);
-        pushBlank(content[i + 1]);
-        i += 2;
+        if (content[i + 1] === "\r" && content[i + 2] === "\n") {
+          pushBlank("\r");
+          pushBlank("\n");
+          i += 3;
+        } else {
+          pushBlank(content[i + 1]);
+          i += 2;
+        }
         continue;
       }
       if (ch === "`") {
         pushBlank(ch);
         i += 1;
         inTemplate = false;
+        regexAllowed = false;
+        prevWasDot = false;
+        lastKeyword = "";
         continue;
       }
       if (ch === "$" && content[i + 1] === "{") {
@@ -624,6 +801,9 @@ const stripCommentsAndStrings = (
         i += 2;
         templateBraceDepths.push(0);
         inTemplate = false;
+        regexAllowed = true;
+        prevWasDot = false;
+        lastKeyword = "";
         continue;
       }
       pushBlank(ch);
@@ -641,6 +821,9 @@ const stripCommentsAndStrings = (
         if (depth !== undefined) templateBraceDepths[lastIdx] = depth + 1;
         out.push("{");
         i += 1;
+        regexAllowed = true;
+        prevWasDot = false;
+        lastKeyword = "";
         continue;
       }
       if (ch === "}") {
@@ -650,6 +833,9 @@ const stripCommentsAndStrings = (
           templateBraceDepths[lastIdx] = depth - 1;
           out.push("}");
           i += 1;
+          regexAllowed = true;
+          prevWasDot = false;
+          lastKeyword = "";
           continue;
         }
         templateBraceDepths.pop();
@@ -667,7 +853,7 @@ const stripCommentsAndStrings = (
       pushBlank(ch);
       pushBlank(next);
       i += 2;
-      while (i < n && content[i] !== "\n") {
+      while (i < n && content[i] !== "\n" && content[i] !== "\r") {
         pushBlank(content[i]);
         i += 1;
       }
@@ -695,6 +881,64 @@ const stripCommentsAndStrings = (
           i += 1;
         }
       }
+      continue;
+    }
+
+    if (isTs && ch === "/" && regexAllowed) {
+      pushBlank(ch);
+      i += 1;
+      let inCharClass = false;
+      while (i < n) {
+        const c = content[i];
+        if (c === "\\" && i + 1 < n) {
+          const esc = content[i + 1];
+          if (
+            esc === "\n" ||
+            esc === "\r" ||
+            esc === "\u2028" ||
+            esc === "\u2029"
+          ) {
+            break;
+          }
+          pushBlank(c);
+          pushBlank(esc);
+          i += 2;
+          continue;
+        }
+        if (c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029") {
+          pushBlank(c);
+          i += 1;
+          break;
+        }
+        if (inCharClass) {
+          if (c === "]") inCharClass = false;
+          pushBlank(c);
+          i += 1;
+          continue;
+        }
+        if (c === "[") {
+          inCharClass = true;
+          pushBlank(c);
+          i += 1;
+          continue;
+        }
+        if (c === "/") {
+          pushBlank(c);
+          i += 1;
+          while (i < n && isIdentChar(codePointAt(content, i))) {
+            const cp = codePointNum(content, i);
+            const cpLen = cp !== undefined && cp > 0xffff ? 2 : 1;
+            for (let k = 0; k < cpLen; k += 1) pushBlank(content[i + k]);
+            i += cpLen;
+          }
+          break;
+        }
+        pushBlank(c);
+        i += 1;
+      }
+      regexAllowed = false;
+      prevWasDot = false;
+      lastKeyword = "";
       continue;
     }
 
@@ -763,8 +1007,14 @@ const stripCommentsAndStrings = (
         const c = content[i];
         if (c === "\\" && i + 1 < n) {
           pushBlank(c);
-          pushBlank(content[i + 1]);
-          i += 2;
+          if (content[i + 1] === "\r" && content[i + 2] === "\n") {
+            pushBlank("\r");
+            pushBlank("\n");
+            i += 3;
+          } else {
+            pushBlank(content[i + 1]);
+            i += 2;
+          }
           continue;
         }
         if (c === '"') {
@@ -772,7 +1022,7 @@ const stripCommentsAndStrings = (
           i += 1;
           break;
         }
-        if (!isRustLike && c === "\n") {
+        if (!isRustLike && (c === "\n" || c === "\r")) {
           pushBlank(c);
           i += 1;
           break;
@@ -780,6 +1030,9 @@ const stripCommentsAndStrings = (
         pushBlank(c);
         i += 1;
       }
+      regexAllowed = false;
+      prevWasDot = false;
+      lastKeyword = "";
       continue;
     }
 
@@ -832,11 +1085,17 @@ const stripCommentsAndStrings = (
           const c = content[i];
           if (c === "\\" && i + 1 < n) {
             pushBlank(c);
-            pushBlank(content[i + 1]);
-            i += 2;
+            if (content[i + 1] === "\r" && content[i + 2] === "\n") {
+              pushBlank("\r");
+              pushBlank("\n");
+              i += 3;
+            } else {
+              pushBlank(content[i + 1]);
+              i += 2;
+            }
             continue;
           }
-          if (c === "'" || c === "\n") {
+          if (c === "'" || c === "\n" || c === "\r") {
             pushBlank(c);
             i += 1;
             break;
@@ -844,8 +1103,107 @@ const stripCommentsAndStrings = (
           pushBlank(c);
           i += 1;
         }
+        regexAllowed = false;
+        prevWasDot = false;
+        lastKeyword = "";
         continue;
       }
+    }
+
+    if (isTs) {
+      if (isLexWhitespace(ch)) {
+        if (ch !== undefined) out.push(ch);
+        i += 1;
+        continue;
+      }
+      if (isIdentChar(codePointAt(content, i))) {
+        const start = i;
+        while (i < n && isIdentChar(codePointAt(content, i))) {
+          const cp = codePointNum(content, i);
+          const cpLen = cp !== undefined && cp > 0xffff ? 2 : 1;
+          for (let k = 0; k < cpLen; k += 1) {
+            const unit = content[i + k];
+            if (unit !== undefined) out.push(unit);
+          }
+          i += cpLen;
+        }
+        const word = Str.slice(start, i)(content);
+        regexAllowed = !prevWasDot && TS_REGEX_PRECEDING_KEYWORDS.has(word);
+        if (prevWasDot) lastKeyword = "";
+        else if (lastKeyword === "for" && word === "await") lastKeyword = "for";
+        else lastKeyword = word;
+        prevWasDot = false;
+        continue;
+      }
+      if (ch === "(") {
+        parenStack.push(TS_CONTROL_HEADER_KEYWORDS.has(lastKeyword));
+        regexAllowed = true;
+        prevWasDot = false;
+        lastKeyword = "";
+        out.push(ch);
+        i += 1;
+        continue;
+      }
+      if (ch === ")") {
+        regexAllowed = parenStack.pop() ?? false;
+        prevWasDot = false;
+        lastKeyword = "";
+        out.push(ch);
+        i += 1;
+        continue;
+      }
+      if (ch === "]") {
+        regexAllowed = false;
+        prevWasDot = false;
+        lastKeyword = "";
+        out.push(ch);
+        i += 1;
+        continue;
+      }
+      if (ch === ".") {
+        if (content[i + 1] === "." && content[i + 2] === ".") {
+          out.push(".", ".", ".");
+          i += 3;
+          regexAllowed = true;
+          prevWasDot = false;
+          lastKeyword = "";
+          continue;
+        }
+        out.push(".");
+        i += 1;
+        regexAllowed = false;
+        prevWasDot = next === undefined || next < "0" || next > "9";
+        lastKeyword = "";
+        continue;
+      }
+      if ((ch === "+" || ch === "-") && next === ch) {
+        out.push(ch, next);
+        i += 2;
+        prevWasDot = false;
+        lastKeyword = "";
+        continue;
+      }
+      if (ch === "!" && next !== "=") {
+        out.push(ch);
+        i += 1;
+        prevWasDot = false;
+        lastKeyword = "";
+        continue;
+      }
+      if (ch === "\\") {
+        out.push(ch);
+        i += 1;
+        regexAllowed = false;
+        prevWasDot = false;
+        lastKeyword = "";
+        continue;
+      }
+      if (ch !== undefined) out.push(ch);
+      i += 1;
+      regexAllowed = true;
+      prevWasDot = false;
+      lastKeyword = "";
+      continue;
     }
 
     if (ch !== undefined) out.push(ch);
@@ -872,9 +1230,7 @@ const containsSymbol = (
     const leftOk =
       !startsIdent ||
       (!isIdentChar(codePointBefore(stripped, pos)) &&
-        !TRAILING_UNICODE_ESCAPE_RE.test(
-          Str.slice(Math.max(0, pos - 32), pos)(stripped)
-        ));
+        !hasTrailingUnicodeEscape(stripped, pos));
     const rightOk =
       !endsIdent ||
       (!isIdentChar(codePointAt(stripped, end)) &&
@@ -1305,7 +1661,7 @@ const evaluateDecoded = (
     for (const ob of formal.obligations.values()) {
       checkedPairs += 1;
       if (duplicateDischargeIds.has(ob.id)) continue;
-      const requiredPairs = requiredDisjointPairsOf(ob);
+      const pairRequirement = disjointPairRequirementOf(ob);
       const d = dischargeMap.get(ob.id);
       if (d === undefined) {
         violations.push({
@@ -1318,9 +1674,9 @@ const evaluateDecoded = (
           ...(ob.accounts === undefined
             ? {}
             : { missingAccounts: sortStrings(ob.accounts) }),
-          ...(requiredPairs.length === 0
-            ? {}
-            : { missingDisjointPairs: requiredPairs }),
+          ...missingDisjointPairsField(
+            missingDisjointPairsFor(pairRequirement, undefined, undefined)
+          ),
           message: `Missing runtime discharge for precondition ${ob.id} (${ob.kind}) at ${ep.entrypoint}`,
         });
         continue;
@@ -1353,6 +1709,25 @@ const evaluateDecoded = (
           kind: ob.kind,
           message: `Runtime discharge for ${ob.id} declares duplicate verifiedAccounts at ${ep.entrypoint}`,
         });
+      }
+
+      if (
+        ob.kind === "account-aliasing-disjointness" &&
+        ob.accounts !== undefined &&
+        d.verifiedAccounts !== undefined
+      ) {
+        const declaredAccounts = new Set(ob.accounts);
+        if (Arr.some(d.verifiedAccounts, (a) => !declaredAccounts.has(a))) {
+          pairOk = false;
+          violations.push({
+            code: "malformed-discharge",
+            transition: ep.transition,
+            entrypoint: ep.entrypoint,
+            obligationId: ob.id,
+            kind: ob.kind,
+            message: `Runtime discharge for ${ob.id} references an undeclared account in verifiedAccounts at ${ep.entrypoint}`,
+          });
+        }
       }
 
       if (d.verifiedDisjointPairs !== undefined) {
@@ -1438,9 +1813,9 @@ const evaluateDecoded = (
           ...(ob.accounts === undefined
             ? {}
             : { missingAccounts: sortStrings(ob.accounts) }),
-          ...(requiredPairs.length === 0
-            ? {}
-            : { missingDisjointPairs: requiredPairs }),
+          ...missingDisjointPairsField(
+            missingDisjointPairsFor(pairRequirement, undefined, undefined)
+          ),
           message: `Runtime discharge marks precondition ${ob.id} as missing at ${ep.entrypoint}`,
         });
       }
@@ -1491,18 +1866,10 @@ const evaluateDecoded = (
           ob.accounts === undefined
             ? []
             : sortStrings(Arr.filter(ob.accounts, (a) => !verifiedSet.has(a)));
-        const verifiedPairKeys = new Set(
-          Arr.map(
-            Arr.filter(
-              d.verifiedDisjointPairs ?? [],
-              ([a, b]) => a !== b && verifiedSet.has(a) && verifiedSet.has(b)
-            ),
-            pairKey
-          )
-        );
-        const missingDisjointPairs = Arr.filter(
-          requiredPairs,
-          (p) => !verifiedPairKeys.has(pairKey(p))
+        const missingDisjointPairs = missingDisjointPairsFor(
+          pairRequirement,
+          d.verifiedDisjointPairs,
+          verifiedSet
         );
         const pdaSeedsMismatch =
           ob.kind === "canonical-pda-derivation" &&

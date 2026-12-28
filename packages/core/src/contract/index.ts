@@ -603,6 +603,7 @@ export {
   evaluateRefinementPreconditionSeamJson,
   evaluateRefinementPreconditionSeamWithSources,
   FormalRefinementTransition,
+  MAX_MISSING_DISJOINT_PAIRS,
   MAX_REFINEMENT_SYMBOL_LENGTH,
   ProofPreconditionObligation,
   REFINEMENT_PRECONDITION_SCHEMA_VERSION,
