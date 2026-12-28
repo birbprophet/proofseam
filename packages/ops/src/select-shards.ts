@@ -34,7 +34,7 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 234;
+export const FORMAL_SHARD_TARGET_SECONDS = 235;
 export const CORE_SHARD_COUNT = 6;
 export const CORE_SHARD_TARGET_SECONDS = 120;
 export const DOGFOOD_SHARD_COUNT = 2;
@@ -119,6 +119,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/src/policy-check-integration.mbt.test.ts", 21.42],
   ["packages/cli/src/policy-diff-integration.mbt.test.ts", 16.58],
   ["packages/cli/src/policy-mint-integration.mbt.test.ts", 10.13],
+  ["packages/cli/src/refinement-precondition-gate.mbt.test.ts", 0.81],
   ["packages/cli/src/seam-manifest-gate.mbt.test.ts", 1.09],
   ["packages/cli/src/verify-assay-check-integration.mbt.test.ts", 9.24],
   ["packages/cli/src/verify-assay-integration.mbt.test.ts", 9.75],
@@ -150,6 +151,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
     "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts",
     1.63,
   ],
+  ["packages/core/src/contract/refinement-precondition-seam.mbt.test.ts", 0.2],
   ["packages/core/src/contract/revert-persistence-seam.mbt.test.ts", 0.33],
   ["packages/core/src/contract/seam-manifest-ratchet.mbt.test.ts", 0.41],
   ["packages/core/src/contract/seek-equivalence.mbt.test.ts", 0.27],

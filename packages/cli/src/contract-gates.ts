@@ -766,3 +766,35 @@ export const evaluateSeamManifestOnDisk = ({
     ),
   });
 };
+
+export const evaluateRefinementPreconditionOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.RefinementPreconditionVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseRefinementPrecondition(verifiedCwd.failure);
+  const decoded = C.decodeRefinementPreconditionInputJson(raw);
+  if (R.isFailure(decoded))
+    return C.refuseRefinementPrecondition(decoded.failure);
+  return C.evaluateRefinementPreconditionSeamWithSources({
+    input: decoded.success,
+    sources: Arr.map(
+      C.refinementPreconditionSourcePaths(decoded.success),
+      (file): C.RefinementPreconditionSource => ({
+        path: file,
+        content: R.getOrElse(
+          readConfinedFile({ cwd: verifiedCwd.success, file }),
+          () => null
+        ),
+      })
+    ),
+  });
+};

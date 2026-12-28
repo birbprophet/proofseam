@@ -19,6 +19,7 @@ import type { CacheReport } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
 import {
   type ContractLockSource,
+  evaluateRefinementPreconditionOnDisk,
   evaluateSeamManifestOnDisk,
   executeContractLockGate,
   executeImmutabilityGate,
@@ -581,6 +582,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "decision-lock": new Set(["manifest", "baseManifest", "cwd"]),
   "planted-fault": new Set(),
   "zero-magic-constant": new Set(),
+  "refinement-precondition": new Set(["cwd"]),
 };
 
 const findDisallowedGateOption = (
@@ -626,6 +628,11 @@ type GateMode =
       readonly cwd: string;
     }
   | { readonly gate: "zero-magic-constant"; readonly input: string | undefined }
+  | {
+      readonly gate: "refinement-precondition";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
   | { readonly gate: "immutability"; readonly source: ImmutabilitySource }
   | {
       readonly gate: "contract-lock";
@@ -732,6 +739,14 @@ const parseGateMode = (
         baseManifestPath: g(cfg.baseManifest),
         cwd: path.resolve(g(cfg.cwd) ?? "."),
       };
+    if (name === "refinement-precondition") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
     return name === "stateful-drift"
       ? { gate: name, input, knownViolations: g(cfg.knownViolations) }
       : { gate: name, input };
@@ -780,6 +795,16 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
         W.runZeroMagicConstantGateJson(raw.success)
       );
       return yield* finishGate(gateRep(name, formula.accepted, formula));
+    }
+    if (mode.gate === "refinement-precondition") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateRefinementPreconditionSeamJson(raw.success)
+          : evaluateRefinementPreconditionOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
     const json = Sh.decJson(raw.success);
     if (R.isFailure(json))

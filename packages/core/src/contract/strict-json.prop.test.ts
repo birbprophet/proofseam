@@ -506,6 +506,7 @@ const BOUNDARIES = {
     failureOf(C.lockPackageScript({ name: "probe", packageJson: raw })),
   nonInterference: C.evaluateNonInterferenceSeamJson,
   realEntrypointAudit: C.evaluateRealEntrypointAuditJson,
+  refinementPrecondition: C.evaluateRefinementPreconditionSeamJson,
   revertPersistence: C.evaluateRevertPersistenceSeamJson,
   seamManifest: (raw) => failureOf(C.decodeSeamManifestJson(raw)),
   seamRatchetRequest: (raw) => failureOf(C.decodeSeamRatchetRequestJson(raw)),
