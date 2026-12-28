@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side};
 use super::table::{hash1, index};
-use super::term::{Node, TermId};
+use super::term::{Node, SCRATCH, TermId};
 use super::value::{Cell, Scope, Val};
 use super::words::Word;
 use crate::level::{LevelId, NameId};
@@ -164,6 +164,28 @@ impl<'a> BinderView<'a> {
     }
 }
 
+enum AbstractStage {
+    AppRight,
+    AppDone { f2: TermId },
+    ProjDone,
+    BindBody,
+    BindDone { ty2: TermId },
+    LetVal,
+    LetBody { ty2: TermId },
+    LetDone { ty2: TermId, val2: TermId },
+}
+
+struct AbstractFrame {
+    term: TermId,
+    next: u32,
+    stage: AbstractStage,
+}
+
+enum AbstractStep {
+    Down(TermId, u32),
+    Done(TermId),
+}
+
 impl Core<'_> {
     pub(super) fn local_term(&mut self, at: Val) -> Res<TermId> {
         let level = self.heap.level(at);
@@ -266,12 +288,18 @@ impl Core<'_> {
         first_local: Val,
         mut cur: Val,
     ) -> Res<TermId> {
+        let max_binders = index(self.limits.max_nodes.min(SCRATCH.saturating_sub(1)));
+        if max_binders < 2 {
+            return Err(Fail::Nodes.into());
+        }
         let mut binders = vec![(first_lam, first_domain)];
         let mut locals = vec![first_local.0];
         let mut min_levels = vec![self.heap.level(first_local).max(1)];
         loop {
+            if binders.len() >= max_binders {
+                return Err(Fail::Nodes.into());
+            }
             self.tick()?;
-            self.enter()?;
             let is_lam = matches!(self.heap.cell(cur), Cell::Lam { .. });
             let domain = self.domain(cur)?;
             let local = self.open_with(&[cur], domain)?;
@@ -308,9 +336,6 @@ impl Core<'_> {
             }
             min_levels.pop();
             let ty = self.quote(domain)?;
-            if !binders.is_empty() {
-                self.leave();
-            }
             let ty = match min_levels.last().copied() {
                 Some(min_level) => self
                     .abstracted_with(ty, BinderView::local(&locals, min_level, lookup.as_ref()))?,
@@ -349,72 +374,215 @@ impl Core<'_> {
         self.abstract_at(term, view, 0)
     }
 
-    fn abstract_at(&mut self, term: TermId, view: BinderView<'_>, depth: u32) -> Res<TermId> {
-        let info = *self.heap.terms.get(term);
-        if self.heap.terms.level(term) < view.min_level {
-            return Ok(term);
+    fn abstract_at(&mut self, root: TermId, view: BinderView<'_>, start_depth: u32) -> Res<TermId> {
+        if self.heap.terms.level(root) < view.min_level {
+            return Ok(root);
         }
-        let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
-        if let Some(known) = self.quote_map.find(term, next) {
+        let next = start_depth.checked_add(1).ok_or(Fail::Nodes)?;
+        if let Some(known) = self.quote_map.find(root, next) {
             return Ok(known);
         }
         self.tick()?;
         self.enter()?;
-        let result = match info.node {
-            Node::FVar { id, .. } => match view.position(id)? {
-                Some(at) => self.make(Node::BVar(depth.checked_add(at).ok_or(Fail::Nodes)?))?,
-                None => term,
-            },
-            Node::App(f, x) => {
-                let f2 = self.abstract_at(f, view, depth)?;
-                let x2 = self.abstract_at(x, view, depth)?;
-                if f2 == f && x2 == x {
-                    term
+        let result = self.abstract_loop(root, view, start_depth, next);
+        self.leave();
+        result
+    }
+
+    fn abstract_step(
+        &mut self,
+        term: TermId,
+        view: BinderView<'_>,
+        depth: u32,
+        next: u32,
+        frames: &mut Vec<AbstractFrame>,
+    ) -> Res<AbstractStep> {
+        match self.node(term) {
+            Node::FVar { id, .. } => {
+                let res = match view.position(id)? {
+                    Some(at) => self.make(Node::BVar(depth.checked_add(at).ok_or(Fail::Nodes)?))?,
+                    None => term,
+                };
+                self.quote_map.note(term, next, res);
+                Ok(AbstractStep::Done(res))
+            }
+            Node::App(f, _) => {
+                frames.push(AbstractFrame {
+                    term,
+                    next,
+                    stage: AbstractStage::AppRight,
+                });
+                Ok(AbstractStep::Down(f, depth))
+            }
+            Node::Proj { value, .. } => {
+                frames.push(AbstractFrame {
+                    term,
+                    next,
+                    stage: AbstractStage::ProjDone,
+                });
+                Ok(AbstractStep::Down(value, depth))
+            }
+            Node::Lam(ty, _) | Node::Pi(ty, _) => {
+                frames.push(AbstractFrame {
+                    term,
+                    next,
+                    stage: AbstractStage::BindBody,
+                });
+                Ok(AbstractStep::Down(ty, depth))
+            }
+            Node::Let(ty, _, _) => {
+                frames.push(AbstractFrame {
+                    term,
+                    next,
+                    stage: AbstractStage::LetVal,
+                });
+                Ok(AbstractStep::Down(ty, depth))
+            }
+            _ => {
+                self.quote_map.note(term, next, term);
+                Ok(AbstractStep::Done(term))
+            }
+        }
+    }
+
+    fn abstract_loop(
+        &mut self,
+        root: TermId,
+        view: BinderView<'_>,
+        start_depth: u32,
+        root_next: u32,
+    ) -> Res<TermId> {
+        let mut frames = Vec::new();
+        let mut cur = match self.abstract_step(root, view, start_depth, root_next, &mut frames)? {
+            AbstractStep::Down(child, depth) => (child, depth),
+            AbstractStep::Done(res) => return Ok(res),
+        };
+        loop {
+            let (term, depth) = cur;
+            let mut result = if self.heap.terms.level(term) < view.min_level {
+                term
+            } else {
+                let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
+                if let Some(known) = self.quote_map.find(term, next) {
+                    known
                 } else {
-                    self.heap.terms.app(f2, x2)?
+                    self.tick()?;
+                    match self.abstract_step(term, view, depth, next, &mut frames)? {
+                        AbstractStep::Down(child, child_depth) => {
+                            cur = (child, child_depth);
+                            continue;
+                        }
+                        AbstractStep::Done(res) => res,
+                    }
+                }
+            };
+            loop {
+                let Some(frame) = frames.pop() else {
+                    return Ok(result);
+                };
+                let depth = frame.next.wrapping_sub(1);
+                match self.abstract_finish(frame, depth, result, &mut frames)? {
+                    AbstractStep::Down(child, child_depth) => {
+                        cur = (child, child_depth);
+                        break;
+                    }
+                    AbstractStep::Done(res) => result = res,
                 }
             }
-            Node::Proj { name, idx, value } => {
-                let next_val = self.abstract_at(value, view, depth)?;
-                if next_val == value {
-                    term
+        }
+    }
+
+    fn abstract_finish(
+        &mut self,
+        frame: AbstractFrame,
+        depth: u32,
+        result: TermId,
+        frames: &mut Vec<AbstractFrame>,
+    ) -> Res<AbstractStep> {
+        match (frame.stage, self.node(frame.term)) {
+            (AbstractStage::AppRight, Node::App(_, x)) => {
+                frames.push(AbstractFrame {
+                    term: frame.term,
+                    next: frame.next,
+                    stage: AbstractStage::AppDone { f2: result },
+                });
+                Ok(AbstractStep::Down(x, depth))
+            }
+            (AbstractStage::AppDone { f2 }, Node::App(f, x)) => {
+                let res = if f2 == f && result == x {
+                    frame.term
+                } else {
+                    self.heap.terms.app(f2, result)?
+                };
+                self.quote_map.note(frame.term, frame.next, res);
+                Ok(AbstractStep::Done(res))
+            }
+            (AbstractStage::ProjDone, Node::Proj { name, idx, value }) => {
+                let res = if result == value {
+                    frame.term
                 } else {
                     self.make(Node::Proj {
                         name,
                         idx,
-                        value: next_val,
+                        value: result,
                     })?
-                }
-            }
-            Node::Lam(ty, body) | Node::Pi(ty, body) => {
-                let ty2 = self.abstract_at(ty, view, depth)?;
-                let body2 = self.abstract_at(body, view, next)?;
-                let node = if matches!(info.node, Node::Lam(..)) {
-                    Node::Lam(ty2, body2)
-                } else {
-                    Node::Pi(ty2, body2)
                 };
-                if ty2 == ty && body2 == body {
-                    term
-                } else {
-                    self.make(node)?
-                }
+                self.quote_map.note(frame.term, frame.next, res);
+                Ok(AbstractStep::Done(res))
             }
-            Node::Let(ty, value, body) => {
-                let ty2 = self.abstract_at(ty, view, depth)?;
-                let val2 = self.abstract_at(value, view, depth)?;
-                let body2 = self.abstract_at(body, view, next)?;
-                if ty2 == ty && val2 == value && body2 == body {
-                    term
-                } else {
-                    self.make(Node::Let(ty2, val2, body2))?
-                }
+            (AbstractStage::BindBody, Node::Lam(_, body) | Node::Pi(_, body)) => {
+                frames.push(AbstractFrame {
+                    term: frame.term,
+                    next: frame.next,
+                    stage: AbstractStage::BindDone { ty2: result },
+                });
+                Ok(AbstractStep::Down(body, frame.next))
             }
-            _ => term,
-        };
-        self.leave();
-        self.quote_map.note(term, next, result);
-        Ok(result)
+            (AbstractStage::BindDone { ty2 }, Node::Lam(ty, body)) => {
+                let res = if ty2 == ty && result == body {
+                    frame.term
+                } else {
+                    self.make(Node::Lam(ty2, result))?
+                };
+                self.quote_map.note(frame.term, frame.next, res);
+                Ok(AbstractStep::Done(res))
+            }
+            (AbstractStage::BindDone { ty2 }, Node::Pi(ty, body)) => {
+                let res = if ty2 == ty && result == body {
+                    frame.term
+                } else {
+                    self.make(Node::Pi(ty2, result))?
+                };
+                self.quote_map.note(frame.term, frame.next, res);
+                Ok(AbstractStep::Done(res))
+            }
+            (AbstractStage::LetVal, Node::Let(_, value, _)) => {
+                frames.push(AbstractFrame {
+                    term: frame.term,
+                    next: frame.next,
+                    stage: AbstractStage::LetBody { ty2: result },
+                });
+                Ok(AbstractStep::Down(value, depth))
+            }
+            (AbstractStage::LetBody { ty2 }, Node::Let(_, _, body)) => {
+                frames.push(AbstractFrame {
+                    term: frame.term,
+                    next: frame.next,
+                    stage: AbstractStage::LetDone { ty2, val2: result },
+                });
+                Ok(AbstractStep::Down(body, frame.next))
+            }
+            (AbstractStage::LetDone { ty2, val2 }, Node::Let(ty, value, body)) => {
+                let res = if ty2 == ty && val2 == value && result == body {
+                    frame.term
+                } else {
+                    self.make(Node::Let(ty2, val2, result))?
+                };
+                self.quote_map.note(frame.term, frame.next, res);
+                Ok(AbstractStep::Done(res))
+            }
+            _ => Err(Fail::Invalid.into()),
+        }
     }
 
     pub(super) fn open_term(&mut self, term: TermId) -> Res<Val> {
@@ -605,6 +773,9 @@ impl Core<'_> {
         (term, args)
     }
 }
+
+#[cfg(test)]
+mod quote_binders_test;
 
 #[cfg(test)]
 mod tests {
