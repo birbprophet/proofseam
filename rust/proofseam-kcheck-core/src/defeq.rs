@@ -4,7 +4,7 @@ use core::cmp::Ordering;
 use crate::env::{Declaration, ReducibilityHint};
 use crate::error::KernelError;
 use crate::expr::{BinderInfo, ConstArgsId, Expr, ExprId, Literal};
-use crate::infer::TypeChecker;
+use crate::infer::{Mode, TypeChecker};
 use crate::level::NameId;
 use crate::subst::{instantiate_rev, instantiate1};
 use crate::table::pair_key;
@@ -95,12 +95,8 @@ impl TypeChecker<'_> {
     }
 
     pub fn is_prop(&mut self, ty: ExprId) -> Result<bool, KernelError> {
-        let sort = self.infer_only(ty)?;
-        let sort = self.whnf(sort)?;
-        match self.exprs.get(sort).ok_or(KernelError::InvalidExpr)? {
-            Expr::Sort(level) => Ok(self.levels.is_zero_equiv(level)),
-            _ => Ok(false),
-        }
+        let level = self.sort_of(ty, Mode::Infer)?;
+        Ok(self.levels.is_zero_equiv(level))
     }
 
     fn is_def_eq_core(&mut self, t: ExprId, s: ExprId) -> Result<bool, KernelError> {
@@ -891,3 +887,6 @@ const fn hint_rank(hint: ReducibilityHint) -> (u8, u32) {
 fn compare_hints(lhs: ReducibilityHint, rhs: ReducibilityHint) -> Ordering {
     hint_rank(lhs).cmp(&hint_rank(rhs))
 }
+
+#[cfg(test)]
+mod is_prop_sort_test;
