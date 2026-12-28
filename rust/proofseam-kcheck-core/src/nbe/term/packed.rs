@@ -315,9 +315,13 @@ impl Base {
     }
 
     #[inline]
-    pub(super) fn shape_of(&self, at: u32, word: PackedTerm) -> Option<u32> {
-        let params = self.sets.get(at, word.local())?;
-        Some(params.wrapping_shl(SIZE_BITS) | word.right & FLAGS | self.size(at)?)
+    pub(super) fn params(&self, at: u32, word: PackedTerm) -> Option<u32> {
+        self.sets.get(at, word.local())
+    }
+
+    #[inline]
+    pub(super) const fn shape(word: PackedTerm, params: u32, size: u32) -> u32 {
+        params.wrapping_shl(SIZE_BITS) | word.right & FLAGS | size
     }
 
     #[inline]
@@ -325,7 +329,7 @@ impl Base {
         Some(Term {
             node: self.node_of(word)?,
             mask: word.mask,
-            shape: self.shape_of(at, word)?,
+            shape: Self::shape(word, self.params(at, word)?, self.size(at)?),
         })
     }
 

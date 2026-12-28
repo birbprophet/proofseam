@@ -27,7 +27,6 @@ const SHARED: u32 = 1 << 31;
 const SEEN: u32 = 1 << 30;
 const FLAGS: u32 = SHARED | SEEN;
 const PARAMS_MAX: u32 = (1 << 22) - 1;
-const LOST: u32 = !FLAGS;
 const FEW: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -866,10 +865,13 @@ impl<'a> Terms<'a> {
         let Some(&word) = self.base.get(index(id.0)) else {
             return View(self.made(id));
         };
+        let base = self.source.base();
+        let params = base.params(id.0, word).unwrap_or(PARAMS_MAX);
+        let size = base.size(id.0).unwrap_or(SIZE_MAX);
         View(Term {
             node: self.node(id),
             mask: word.facts().mask,
-            shape: self.source.base().shape_of(id.0, word).unwrap_or(LOST),
+            shape: Base::shape(word, params, size),
         })
     }
 
@@ -907,10 +909,12 @@ impl<'a> Terms<'a> {
     #[cold]
     #[inline(never)]
     fn apart(&self, id: TermId) -> packed::Parts {
-        let Some(&word) = self.base.get(index(id.0)) else {
-            return packed::parts(self.made(id).node);
-        };
-        let found = self.source.base().beside(word);
+        let made = id.scratch_index().and_then(|at| self.scratch.terms.get(at));
+        if let Some(term) = made {
+            return packed::parts(term.node);
+        }
+        let word = self.base.get(index(id.0));
+        let found = word.and_then(|&word| self.source.base().beside(word));
         found.unwrap_or_else(|| packed::parts(INVALID.node))
     }
 
