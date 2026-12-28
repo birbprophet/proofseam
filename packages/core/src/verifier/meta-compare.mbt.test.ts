@@ -5,9 +5,13 @@ import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { batchDriverSource } from "./driver-batch.fake.ts";
+import { runDriverProbe } from "./driver-probe.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
+import { withMetaRoots } from "./olean-deps.ts";
 import {
   accepted,
   audit,
@@ -18,6 +22,7 @@ import {
   TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
+import { buildStatementInspectorSource } from "./statement-inspect.ts";
 
 const pinIn = (message: string) =>
   C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
@@ -34,7 +39,7 @@ it.live(
           const pinOf = (dep: Dep) =>
             Effect.map(
               audit({
-                dir: fixture("probe", "theorem Main.ok : 1 = 1 := rfl"),
+                dir: fixture(`probe-${dep}`, "theorem Main.ok : 1 = 1 := rfl"),
                 cache,
                 config: {
                   leanPaths: [path.join(root, "deps", dep)],
@@ -80,14 +85,37 @@ it.live(
                 },
               }).pipe(Effect.provide(LeanServices.layer), Effect.result)
             );
+          const statement = "theorem Main.ok (n : Nat) : Dep.twice n = 2 * n";
+          const opaque =
+            "theorem Main.same (n : Nat) : Dep.spin n = Dep.spin n := rfl";
+          const byName = fixture(
+            "byName",
+            `${statement} := Dep.twice_eq n\n${opaque}`
+          );
+          const bySimp = fixture(
+            "bySimp",
+            `${statement} := by simp\n${opaque}`
+          );
+          const shared = fixture("shared", `${statement} := Dep.twice_eq n`);
           const side = (dir: string, config: V.LeanPolicyConfig) =>
             Effect.gen(function* () {
-              const [audited, shown] = yield* Effect.all(
-                [audit({ dir, cache, config }), inspect(dir, config)],
+              const [receipt, statements] = yield* Effect.all(
+                [
+                  Effect.flatMap(audit({ dir, cache, config }), (result) =>
+                    accepted({ result, label: dir })
+                  ),
+                  inspect(dir, config).pipe(
+                    Effect.flatMap(Effect.fromResult),
+                    Effect.tap((shown) =>
+                      Effect.sync(() => {
+                        if (config === tactics)
+                          assert.isUndefined(shown.importedTheorems);
+                      })
+                    )
+                  ),
+                ],
                 { concurrency: 2 }
               );
-              const receipt = yield* accepted({ result: audited, label: dir });
-              const statements = yield* Effect.fromResult(shown);
               assert.strictEqual(statements.specHash, receipt.specHash, dir);
               return { receipt, statements };
             });
@@ -101,30 +129,27 @@ it.live(
               baseStatements: base.statements,
               headStatements: head.statements,
             });
-          const statement = "theorem Main.ok (n : Nat) : Dep.twice n = 2 * n";
-          const opaque =
-            "theorem Main.same (n : Nat) : Dep.spin n = Dep.spin n := rfl";
-          const byName = fixture(
-            "byName",
-            `${statement} := Dep.twice_eq n\n${opaque}`
-          );
-          const bySimp = fixture(
-            "bySimp",
-            `${statement} := by simp\n${opaque}`
-          );
-          const shared = fixture("shared", `${statement} := Dep.twice_eq n`);
-          const [named, simplified, forbidden, plain, meta] = yield* Effect.all(
-            [
-              side(byName, tactics),
-              side(bySimp, tactics),
-              audit({
-                dir: byName,
-                cache,
-                config: { ...tactics, forbiddenDecls: ["Dep.twice_eq"] },
-              }),
-              side(shared, configOf("honest", honest, false)),
-              side(shared, configOf("honest", honest, true)),
-            ],
+          const { named, simplified, plain, meta } = yield* Effect.all(
+            {
+              named: side(byName, tactics),
+              simplified: side(bySimp, tactics),
+              forbidden: Effect.map(
+                audit({
+                  dir: byName,
+                  cache,
+                  config: { ...tactics, forbiddenDecls: ["Dep.twice_eq"] },
+                }),
+                (result) =>
+                  refused({
+                    result,
+                    code: "forbidden-dependency",
+                    message: /Dep\.twice_eq/,
+                    label: "forbidden",
+                  })
+              ),
+              plain: side(shared, configOf("honest", honest, false)),
+              meta: side(shared, configOf("honest", honest, true)),
+            },
             {
               concurrency:
                 process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 3 : 4,
@@ -134,16 +159,9 @@ it.live(
             named.receipt.specHash,
             simplified.receipt.specHash
           );
-          assert.isUndefined(named.statements.importedTheorems);
           const reproved = compare(named, simplified);
           assert.isTrue(reproved.accepted, JSON.stringify(reproved));
 
-          refused({
-            result: forbidden,
-            code: "forbidden-dependency",
-            message: /Dep\.twice_eq/,
-            label: "forbidden",
-          });
           const own = (receipt: C.VerificationReceipt) =>
             Arr.flatMap(receipt.claims, (c) =>
               c.name === "Main.ok" ? [[c.status, c.premises]] : []
@@ -173,6 +191,78 @@ it.live(
           });
           assert.strictEqual(crossed._tag, "Passed", JSON.stringify(crossed));
         }),
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "keeps meta theorems out of forbidden seam and imported statement reports",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { mode: ["forbid", "inspect"] as const },
+        prop: ({ mode }) =>
+          Effect.gen(function* () {
+            const sample =
+              "opaque Sample.hidden : Nat\ntheorem Sample.fact : Sample.hidden = Sample.hidden := rfl\n";
+            const main =
+              "import Sample\ntheorem Main.ok : Sample.hidden = Sample.hidden := Sample.fact\n";
+            const forbid = mode === "forbid";
+            const source = withMetaRoots({
+              metaRoots: new Set(["Sample"]),
+              source: forbid
+                ? batchDriverSource([
+                    { text: main, audit: false, forbid: ["Sample.fact"] },
+                  ])
+                : buildStatementInspectorSource([]),
+            });
+            const out = yield* runDriverProbe({
+              source,
+              sample,
+              main,
+              args: forbid
+                ? ["forbid", "n", "1", "Sample.fact", "Sample", "Main"]
+                : ["n", "Main", "2", "Sample", "Main", "--imports"],
+            });
+            const rows = Arr.filter(
+              Str.split("\n")(out),
+              Str.startsWith(forbid ? "n:SEAM:" : "n:THM:")
+            );
+            assert.lengthOf(rows, 1, out);
+            assert.include(
+              Arr.getUnsafe(rows, 0),
+              forbid ? "n:SEAM:Main.ok:Sample.fact" : '"name":"Main.ok"'
+            );
+            assert.include(out, "n:END");
+            if (!forbid) {
+              const report = yield* Effect.fromResult(
+                V.parseStatementInspectorOutput({
+                  output: out,
+                  nonce: "n",
+                  expectedVersion: V.KERNEL_PIN.version,
+                  toolchain: V.KERNEL_PIN.toolchain,
+                  moduleName: "Main",
+                  specHash: C.sha256Digest("spec"),
+                  closureModules: ["Sample", "Main"],
+                  stdAllowedPrefixes: [],
+                  metaRoots: new Set(["Sample"]),
+                  includeImports: true,
+                  sandbox: "none",
+                  memGuard: "none",
+                })
+              );
+              assert.isUndefined(report.importedTheorems);
+              assert.isTrue(
+                Arr.some(
+                  report.closure,
+                  (entry) =>
+                    entry.name === "Sample.hidden" && entry.kind === "opaque"
+                )
+              );
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
 );

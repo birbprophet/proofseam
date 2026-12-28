@@ -1,18 +1,19 @@
-import { assert, beforeAll, describe, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { assert, describe, it } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
-import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.fake.ts";
 import {
   parseJsSync,
   parseSourceSync,
   resolveJsxFallback,
 } from "./js-parse.ts";
+import * as W from "./zero-magic-constant.ts";
 import {
   assertValidVerdict,
   checkImport,
@@ -73,6 +74,8 @@ const expecting =
   (file: Expectation["file"], code: Expectation["code"]) =>
   (source: string): Expectation => ({ file, code, source });
 
+const prepareRust = Effect.promise(() => W.prepareRustAnalyzer());
+
 const checkExpectations = (
   cases: ReadonlyArray<Expectation>,
   extra: Partial<C.ZeroMagicConstantPolicy> = {
@@ -80,6 +83,7 @@ const checkExpectations = (
   }
 ) =>
   Effect.gen(function* () {
+    if (Arr.some(cases, ({ file }) => file === RS_FILE)) yield* prepareRust;
     const verdict = yield* exhaustive({
       axes: { item: cases, pad: [0, 2] as const },
       prop: ({ item, pad }) =>
@@ -146,14 +150,11 @@ describe("@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT", () =
 });
 
 describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
-  beforeAll(async () => {
-    await W.prepareRustAnalyzer();
-  });
-
   it.effect(
     "enforces strict contract decoding, fail-closed invalid JSON, and order-independent verdict digests",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const badPayloads = [
           "",
           "{not json",
@@ -274,6 +275,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "accepts versioned governed config, live chain state, and explicit trivial identities in TS/JS and Rust",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const tsAllowed = [
           "export const fee = (amount: bigint, config: { feeBps: bigint; bpsScale: bigint }) => (amount * config.feeBps) / config.bpsScale;",
           'import { getMint } from "@solana/spl-token";\nconst mint = await getMint(connection, key);\nexport const scale = (amount: bigint) => amount * (10n ** BigInt(mint.decimals));',
@@ -631,6 +633,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "catches every adversarial Rust AST magic constant and bypass with exact witnesses",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const rsPad = (pad: number) =>
           pad === 0
             ? ""
@@ -861,6 +864,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const unparseable: ReadonlyArray<readonly [string, string]> = [
           ["src/math/broken.ts", "export const fee = (a: bigint => a * ;"],
           ["src/math/broken.js", "export function f( { return 1; }"],
@@ -1009,7 +1013,10 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         assert.isFalse(vNarrow.accepted);
         assert.strictEqual(vNarrow.violations.length, 2);
 
-        const diagsWithMath = W.collectDiagnostics({
+        const { collectDiagnostics } = yield* Effect.promise(
+          () => import("./dx.ts")
+        );
+        const diagsWithMath = collectDiagnostics({
           filename: "src/math/fee.ts",
           source: "export const fee = (a: bigint) => (a * 30n) / 10_000n;\n",
           mathPaths: ["src/math/**"],
@@ -1028,7 +1035,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
           prop: ({ entry }) =>
             Effect.sync(() => {
               const [filename, source] = entry;
-              const found = W.collectDiagnostics({
+              const found = collectDiagnostics({
                 filename,
                 source,
                 mathPaths: ["src/math/**"],
@@ -1047,7 +1054,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         });
         assert.strictEqual(vRefusal._tag, "Passed", JSON.stringify(vRefusal));
 
-        const diagsWithoutMath = W.collectDiagnostics({
+        const diagsWithoutMath = collectDiagnostics({
           filename: "src/math/fee.ts",
           source: "export const fee = (a: bigint) => (a * 30n) / 10_000n;\n",
         });
@@ -1589,6 +1596,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "refuses a governed value once its alias chain reaches the hop limit",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const verdict = yield* exhaustive({
           axes: { links: [1, 2, 29, 30, 31, 32, 64] as const },
           prop: ({ links }) =>
@@ -1707,6 +1715,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "terminates on mutually recursive globs and still refuses the value",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const verdict = yield* exhaustive({
           axes: { size: [2, 6, 12] as const, hidden: [false, true] as const },
           prop: ({ size, hidden }) =>
@@ -2029,6 +2038,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "searches glob-reachable modules completely, linearly, and up to the hop limit",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         yield* checkExpectations([
           ...Arr.map(
             [
@@ -2120,6 +2130,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "charges every request and supplier pairing and adds up hops across globs",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const unrelated = "mod u { use spl_token; }";
         const alias = (hostile: boolean) =>
           hostile ? "pub use crate::evil as spl_token;" : "";
@@ -2133,7 +2144,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         };
         const fan = yield* exhaustive({
           axes: {
-            count: [1, 20, 70, 90, 600] as const,
+            count: [90, 1, 20, 70, 600] as const,
             shared: [false, true] as const,
             late: [false, true] as const,
             hostile: [false, true] as const,
@@ -2206,6 +2217,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "changes verdicts when governedConfigModules or liveStateCalls change",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const governed =
           'import { mint } from "../config/tokens.ts";\nexport const f = (a: bigint) => a * (10n ** BigInt(mint.decimals));';
         const live =
@@ -2252,6 +2264,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "fuzzes randomized TS and Rust arithmetic formulas against a sound reference oracle",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const trivialSet = new Set(["0", "1", "2", "-1"]);
         const nums = [
           "0",
@@ -2390,6 +2403,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "bounds resolver work per lookup across globs and members",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
         const stepsPer = { glob: 3, member: 1 } as const;
         const sourceOf = (kind: "glob" | "member", count: number) =>
           kind === "glob"
@@ -2398,7 +2412,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         const perLookup = yield* exhaustive({
           axes: {
             kind: ["glob", "member"] as const,
-            count: [1, 50, 6_000, 7_000, 11_000, 21_000] as const,
+            count: [7_000, 21_000, 1, 50, 6_000, 11_000] as const,
           },
           prop: ({ kind, count }) =>
             Effect.sync(() => {
@@ -2421,11 +2435,12 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "refuses names read after the resolver has spent its work for the file",
     () =>
       Effect.gen(function* () {
+        yield* prepareRust;
+        const uses = lines(50_000, (k) => `use crate::m${k}::*;`);
         const afterwards = yield* exhaustive({
-          axes: { names: [1, 200] as const, macro: [false, true] as const },
+          axes: { names: [200, 1] as const, macro: [false, true] as const },
           prop: ({ names, macro }) =>
             Effect.sync(() => {
-              const uses = lines(50_000, (k) => `use crate::m${k}::*;`);
               const reads = lines(names, (k) => `g(FEE${k});`);
               const read = macro ? "id!(b * ONE)" : "b * ONE";
               const head = `${uses}\nconst ONE: u64 = 1;\nfn f(b: u64) -> u64 { g(${read});\n`;
@@ -2456,6 +2471,8 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
     "shares parsed ASTs lazily with exact parity and fails closed on origin mismatch",
     () =>
       Effect.gen(function* () {
+        const { collectDiagnostics, collectFormulaDiagnostics } =
+          yield* Effect.promise(() => import("./dx.ts"));
         const moduleCases = [
           {
             name: "empty",
@@ -2574,8 +2591,8 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                 parsed
               );
               assert.deepStrictEqual(
-                W.collectDiagnostics({ filename, source, parsed, ...scoped }),
-                W.collectDiagnostics({ filename, source, ...scoped })
+                collectDiagnostics({ filename, source, parsed, ...scoped }),
+                collectDiagnostics({ filename, source, ...scoped })
               );
               if (math) {
                 const resolved = resolveJsxFallback({
@@ -2584,13 +2601,13 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                   parsed,
                 });
                 assert.deepStrictEqual(
-                  W.collectFormulaDiagnostics({
+                  collectFormulaDiagnostics({
                     filename,
                     source,
                     parsed: resolved,
                     mathPaths,
                   }),
-                  W.collectFormulaDiagnostics({ filename, source, mathPaths })
+                  collectFormulaDiagnostics({ filename, source, mathPaths })
                 );
                 assert.deepStrictEqual(
                   W.analyzeZeroMagicConstantSource({
@@ -2641,7 +2658,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
             Effect.sync(() => {
               if (kind === "source" || kind === "clone") {
                 const supplied = kind === "source" ? cleanParsed : cloned;
-                const diags = W.collectDiagnostics({
+                const diags = collectDiagnostics({
                   filename,
                   source: brokenSource,
                   parsed: supplied,
@@ -2649,7 +2666,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                 });
                 assert.deepStrictEqual(
                   diags,
-                  W.collectDiagnostics({
+                  collectDiagnostics({
                     filename,
                     source: brokenSource,
                     mathPaths,
@@ -2710,7 +2727,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                 const parsedRace = parseJsSync(racing);
                 assert.strictEqual(reads, 1);
                 assert.strictEqual(parsedRace.errors.length, 0);
-                const diags = W.collectDiagnostics({
+                const diags = collectDiagnostics({
                   filename,
                   source: brokenSource,
                   parsed: parsedRace,
@@ -2718,7 +2735,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                 });
                 assert.deepStrictEqual(
                   diags,
-                  W.collectDiagnostics({
+                  collectDiagnostics({
                     filename,
                     source: brokenSource,
                     mathPaths,

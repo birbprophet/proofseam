@@ -50,7 +50,7 @@ const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
 });
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = loadFormalSuites(path.join(REPO_ROOT, "specs.json"));
-const LONGEST_SLOT_SECONDS = 150;
+const LONGEST_SLOT_SECONDS = 100;
 const BALANCE_SECONDS = 20;
 const BREAKS = Arr.makeBy(40, () => ({
   file: "docs/a.md",
@@ -175,6 +175,11 @@ const SPLIT_SUITES = {
   },
 };
 const EXTRACTED_SUITES = {
+  "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
+    helper: "packages/core/src/witness/obligation-controls.fake.ts",
+    suites: [],
+    breaks: 316,
+  },
   "packages/cli/src/verify-assay-integration.mbt.test.ts": {
     helper: "packages/cli/src/verify-assay-harness.fake.ts",
     suites: ["packages/cli/src/verify-assay-check-integration.mbt.test.ts"],

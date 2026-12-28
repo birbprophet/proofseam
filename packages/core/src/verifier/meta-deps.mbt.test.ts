@@ -10,7 +10,9 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
 import { casesOf, it } from "../split-suite.fake.ts";
-import { COMPANIONS } from "./olean-deps.ts";
+import { driverSection } from "./driver-batch.fake.ts";
+import { runDriverProbe } from "./driver-probe.fake.ts";
+import { COMPANIONS, withMetaRoots } from "./olean-deps.ts";
 import {
   accepted,
   audit,
@@ -279,6 +281,56 @@ it.live(
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "strips executable entries only from modules under a declared meta root",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { root: ["Sample", "Other"] },
+        prop: ({ root }) =>
+          Effect.gen(function* () {
+            const source = withMetaRoots({
+              metaRoots: new Set([root]),
+              source: Arr.join(
+                [
+                  driverSection([
+                    "import Lean.Elab.Frontend",
+                    "def derivedClasses",
+                  ]),
+                  "open Lean Elab",
+                  driverSection(["def metaRoots", "def finalizeAudit"]),
+                  `def entries (s : ImportState) : IO (Array Name) := do
+  let some m := ((import_state% Lean.ImportState.moduleNameMap) s)[\`Sample]?
+    | throw (IO.userError "missing Sample")
+  return ((import_state% Lean.ImportedModule.parts) m).flatMap fun (d, _) => d.entries.map Prod.fst
+def main : IO Unit := do
+  initSearchPath (← findSysroot)
+  let (_, loaded) ← withImporting <| (importModulesCore #[{module := \`Sample, importAll := true}]).run
+  let before ← entries loaded
+  let after ← entries (withoutLibraryCode loaded)
+  IO.println (before.any fun n => (\`Lean.IR).isPrefixOf n)
+  IO.println (after.any fun n => (\`Lean.IR).isPrefixOf n)
+  IO.println (before == after)`,
+                ],
+                "\n"
+              ),
+            });
+            const out = yield* runDriverProbe({
+              source,
+              sample: "def double (n : Nat) : Nat := n + n\n",
+            });
+            assert.deepStrictEqual(
+              Str.split("\n")(Str.trim(out)),
+              ["true", String(root !== "Sample"), String(root !== "Sample")],
+              root
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
 );

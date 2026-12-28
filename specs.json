@@ -3124,33 +3124,39 @@
         "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
-        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts"
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
-          "replace": "if needed.any (·.containsFVar x.fvarId!) then"
+          "replace": "if needed.any (·.containsFVar x.fvarId!) then",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "#[conclusion, fields]",
-          "replace": "#[fields]"
+          "replace": "#[fields]",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let scope := if strict then lctx else",
-          "replace": "let scope := if false then lctx else"
+          "replace": "let scope := if false then lctx else",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "  if isOpen then\n    if let",
-          "replace": "  if isClaim then\n    if let"
+          "replace": "  if isClaim then\n    if let",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isKnownInhabited env cSet q (strict := true)",
-          "replace": "isKnownInhabited env cSet q"
+          "replace": "isKnownInhabited env cSet q",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },
@@ -3162,28 +3168,33 @@
         "packages/core/src/verifier/vacuity-premise.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
-        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts"
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(← premiseSets all claims) ++ fieldSets do",
-          "replace": "(← premiseSets all claims) do"
+          "replace": "(← premiseSets all claims) do",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "  if n == \\`Iff then return none\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
-          "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then"
+          "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else",
-          "replace": "if isIdle then pure false else"
+          "replace": "if isIdle then pure false else",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },
@@ -3195,28 +3206,33 @@
         "packages/core/src/verifier/vacuity-premise.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
-        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts"
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(! ·) <$> isKnownInhabited env cSet q (strict := true) else",
-          "replace": "pure true else"
+          "replace": "pure true else",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return !(e.isAppOfArity \\`Not 1 || e.isAppOfArity \\`Ne 3)",
-          "replace": "return true"
+          "replace": "return true",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "then refutedPremises [t.getArg! 0] xs #[] k else",
-          "replace": "then k xs #[] else"
+          "replace": "then k xs #[] else",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let isFalse ← literalFalse q",
-          "replace": "let isFalse := false"
+          "replace": "let isFalse := false",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },
@@ -3228,33 +3244,39 @@
         "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
-        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts"
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
-          "replace": "if i ≥ ambientCount then"
+          "replace": "if i ≥ ambientCount then",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "ctor.numFields == 0 || args.size",
-          "replace": "args.size"
+          "replace": "args.size",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": " || args.size != ind.numParams then",
-          "replace": " then"
+          "replace": " then",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(if absurd then mkConst \\`False else q)",
-          "replace": "q"
+          "replace": "q",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(← premiseSets all claims) ++ fieldSets do",
-          "replace": "(← premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do"
+          "replace": "(← premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },
@@ -3266,28 +3288,33 @@
         "packages/core/src/verifier/vacuity-premise-2.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
-        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts"
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "while let some next ← Meta.delta? cur do",
-          "replace": "while let some next := (none : Option Expr) do"
+          "replace": "while let some next := (none : Option Expr) do",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest)",
-          "replace": "refutedPremises (w.getArg! 1 :: rest)"
+          "replace": "refutedPremises (w.getArg! 1 :: rest)",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "premiseTelescope (b.instantiate1 x) k (xs.push x)",
-          "replace": "premiseTelescope (b.instantiate1 x) k xs"
+          "replace": "premiseTelescope (b.instantiate1 x) k xs",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let vac ← goals.anyM (isVacuous env cSet)",
-          "replace": "let vac := false"
+          "replace": "let vac := false",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },
@@ -3299,28 +3326,33 @@
         "packages/core/src/verifier/vacuity-premise-2.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
         "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
-        "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts"
+        "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "else claims.toList.mapM (withoutClaim xs)",
-          "replace": "else (claims.toList.drop (claims.size - 1)).mapM (withoutClaim xs)"
+          "replace": "else (claims.toList.drop (claims.size - 1)).mapM (withoutClaim xs)",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "else claims.toList.mapM (withoutClaim xs)",
-          "replace": "else (claims.toList.take 1).mapM (withoutClaim xs)"
+          "replace": "else (claims.toList.take 1).mapM (withoutClaim xs)",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "    if x.fvarId! == claim then continue\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let wt ← more.foldlM (fun acc w => Meta.mkAppM \\`And #[acc, w]) wt",
-          "replace": "let wt := wt; let _ := more"
+          "replace": "let wt := wt; let _ := more",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },
@@ -4224,32 +4256,38 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if !(← isPropDef di.type) then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
-          "replace": "if false then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c"
+          "replace": "if false then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if a == .genuine && b == .genuine then .genuine",
-          "replace": "if a == .genuine || b == .genuine then .genuine"
+          "replace": "if a == .genuine || b == .genuine then .genuine",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .neutral => return !mentionsProject env cSet derivedSet e",
-          "replace": "| .neutral => return true"
+          "replace": "| .neutral => return true",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial",
-          "replace": "if ← isTrivialConclusion opaqueVal e1 then return .trivial"
+          "replace": "if ← isTrivialConclusion opaqueVal e1 then return .trivial",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if applied && (← args.anyM (survives univ)) then return true",
-          "replace": "if applied then return true"
+          "replace": "if applied then return true",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let r := e.getArg! 2\n    if ← defEqOpaque opaqueVal l r then return true",
-          "replace": "let r := e.getArg! 2\n    if l == r then return true"
+          "replace": "let r := e.getArg! 2\n    if l == r then return true",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         }
       ]
     },
@@ -4271,32 +4309,38 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed ← reduceOpaque opaqueVal e1",
-          "replace": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed := e1"
+          "replace": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed := e1",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "withHeartbeatCap 400000 (Meta.isDefEq a b)",
-          "replace": "tryCatchRuntimeEx (withHeartbeatCap 400000 (Meta.isDefEq a b)) (fun _ => pure false)"
+          "replace": "tryCatchRuntimeEx (withHeartbeatCap 400000 (Meta.isDefEq a b)) (fun _ => pure false)",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial",
-          "replace": "if false then return .trivial"
+          "replace": "if false then return .trivial",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let e ← withHeartbeatCap 400000 (Meta.whnf e)",
-          "replace": "let some e ← tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)\n    | return false"
+          "replace": "let some e ← tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)\n    | return false",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \\`Not) e1)) then return .bad",
-          "replace": "if false then return .bad"
+          "replace": "if false then return .bad",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if ← defEqOpaque opaqueVal a b then return true",
-          "replace": "if a == b then return true"
+          "replace": "if a == b then return true",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
         }
       ]
     },
@@ -8203,33 +8247,39 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/driver-batch.fake.ts",
         "packages/core/src/tape-replay.fake.ts",
-        "packages/core/src/verifier/premise-enumeration-2.mbt.test.ts"
+        "packages/core/src/verifier/premise-enumeration-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if t.isAppOfArity \\`And 2 then\n      return (← conclusionTypes",
-          "replace": "if false then\n      return (← conclusionTypes"
+          "replace": "if false then\n      return (← conclusionTypes",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "++ (← conclusionTypes (t.getArg! 1) s!\"{branch}R\" xs places)",
-          "replace": ""
+          "replace": "",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
-          "replace": "let some i"
+          "replace": "let some i",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
-          "replace": "if !(← Meta.isProp xt) then continue\n          let some i"
+          "replace": "if !(← Meta.isProp xt) then continue\n          let some i",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "Meta.mkForallFVars (all.extract 0 i) xt",
-          "replace": "Meta.mkForallFVars (all.extract 0 i) xt (usedOnly := true)"
+          "replace": "Meta.mkForallFVars (all.extract 0 i) xt (usedOnly := true)",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         }
       ],
       "timeoutSeconds": 120
@@ -8239,28 +8289,33 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/driver-batch.fake.ts",
         "packages/core/src/tape-replay.fake.ts",
-        "packages/core/src/verifier/premise-enumeration.mbt.test.ts"
+        "packages/core/src/verifier/premise-enumeration.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "s!\"{places.getD i s!\"{branch}{i}\"}:{normExpr .anonymous closed}\"",
-          "replace": "normExpr .anonymous closed"
+          "replace": "normExpr .anonymous closed",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "s!\"{places.getD i s!\"{branch}{i}\"}:{normExpr .anonymous closed}\"",
-          "replace": "normExpr .anonymous xt"
+          "replace": "normExpr .anonymous xt",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      for xs in ← premiseSets all claims do\n        for x in xs do",
-          "replace": "      for xs in [all] do\n        for x in xs do"
+          "replace": "      for xs in [all] do\n        for x in xs do",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      if seen.contains raw then continue\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         }
       ],
       "timeoutSeconds": 120
@@ -9760,14 +9815,15 @@
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
         "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
-        "packages/core/src/verifier/meta-deps-5.mbt.test.ts"
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(if isMetaModule name then inert else parts)",
           "replace": "parts",
-          "killedBy": "refuses a meta library whose olean or companion changes after it was pinned"
+          "killedBy": "strips executable entries only from modules under a declared meta root"
         }
       ],
       "timeoutSeconds": 120
@@ -9783,7 +9839,8 @@
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
         "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
-        "packages/core/src/verifier/meta-deps.mbt.test.ts"
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
@@ -9805,7 +9862,8 @@
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-deps.mbt.test.ts",
         "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
-        "packages/core/src/verifier/meta-deps-5.mbt.test.ts"
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
@@ -9827,7 +9885,8 @@
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-deps.mbt.test.ts",
         "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
-        "packages/core/src/verifier/meta-deps-5.mbt.test.ts"
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
@@ -9849,7 +9908,8 @@
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
         "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
-        "packages/core/src/verifier/meta-deps-5.mbt.test.ts"
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
@@ -9898,20 +9958,21 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
-        "packages/core/src/verifier/meta-source-2.mbt.test.ts"
+        "packages/core/src/verifier/meta-source-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "unreachable! by_elab scoped",
           "replace": "unreachable! scoped",
-          "killedBy": "keeps every source, axiom, and vacuity rule on project modules that use a meta library"
+          "killedBy": "allows toolchain imports for meta roots without relaxing project syntax"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "!metaRoots.isEmpty && isToolchainModule m",
           "replace": "false && isToolchainModule m",
-          "killedBy": "counts an axiom that a meta library brings to a witness"
+          "killedBy": "allows toolchain imports for meta roots without relaxing project syntax"
         }
       ],
       "timeoutSeconds": 120
@@ -9921,7 +9982,8 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
-        "packages/core/src/verifier/meta-source.mbt.test.ts"
+        "packages/core/src/verifier/meta-source.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
@@ -9940,23 +10002,27 @@
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
-        "packages/core/src/verifier/meta-compare-2.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(mods.filter fun ms => !isMetaModule ms.toName)",
-          "replace": "mods"
+          "replace": "mods",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "if isMetaModule (parseName ms) then return []",
-          "replace": "if false then return []"
+          "replace": "if false then return []",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "if isMetaModule mn then continue",
-          "replace": "if false then continue"
+          "replace": "if false then continue",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
         }
       ],
       "timeoutSeconds": 120
@@ -9969,13 +10035,15 @@
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
-        "packages/core/src/verifier/meta-compare.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "input.metaRoots?.has(Str.split(\".\")(def.module)[0]) !== true",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
         },
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
@@ -12975,26 +13043,27 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "if (a === b) return lit(true);",
           "replace": "if (a === b) return fresh();",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-syntax.ts",
           "find": "if (site.pos >= startOf(fnNode)) return true;",
           "replace": "if (site.pos >= startOf(fnNode)) return false;",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "if (Arr.some(args, (v) => truth(v) === decisive)) return decisive;",
           "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
@@ -13012,7 +13081,7 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (known === (op === \"||\")) return undefined;",
           "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
@@ -13024,19 +13093,19 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "return values.credit(evaluate(st, env, node[\"right\"]), left);",
           "replace": "return evaluate(st, env, node[\"right\"]);",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "Str.startsWith(\"Reflect.\")(path) ? values.success() : first",
           "replace": "first",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "return a.value !== b.value && !isSame(a, b);",
           "replace": "return a.value !== b.value;",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
@@ -13048,25 +13117,25 @@
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "return typeof v.value === \"bigint\" ? v : lit(Number(v.value));",
           "replace": "return v;",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "!X.comparesValues(n) && !values.isCompared(seen)",
           "replace": "!X.comparesValues(n)",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-values.ts",
           "find": "? comparison(!known, v.compared)",
           "replace": "? lit(!known)",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "inherited ?? (remade ? fresh() : undefined)",
           "replace": "inherited",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -13078,7 +13147,7 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "erased === undefined || cell.former.has(key)",
           "replace": "true || cell.former.has(key)",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -13090,43 +13159,43 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "convert(st, part);",
           "replace": "",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "[fresh(), ...A.map(parts, (e) => evaluate(st, env, e))]",
           "replace": "[fresh()]",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (cannotMutate(st, fn)) return fresh(undefined, true);",
           "replace": "if (true) return fresh(undefined, true);",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (lost) recall(cell);\n    else if (cell.fields.size > 0) cell.former = NO_FIELDS;",
           "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "checkConjuncts(argument, true, true, false, true);",
           "replace": "live += 0;",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "for (const e of exits) escape(e.state, e.value);",
           "replace": "",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "const place = placeOf(st, env, left);\n      const v = evaluate(st, env, right);\n      place(st, v);",
           "replace": "const v = evaluate(st, env, right);\n      placeOf(st, env, left)(st, v);",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -13138,37 +13207,37 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "supplied ? arrayOf(st, args) : fresh()",
           "replace": "fresh()",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (!X.isOptional(n)) return run();",
           "replace": "return run();",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-syntax.ts",
           "find": "return known.length === 0 || A.some(known, (x) => !x.detached);",
           "replace": "return false;",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "for (const spec of specs) runTape(st, spec.value, call);",
           "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "for (const o of v.options) runPredicate(st, o, args, predicate, call);",
           "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "for (const o of spec.options) runTape(st, o, call);",
           "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -13180,19 +13249,19 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "unknownCall(st, [target, ...(base === undefined ? [] : [base]), ...vals]);",
           "replace": "unknownCall(st, base === undefined ? vals : [base, ...vals]);",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "item?.open === true ? explicitIn(st, path, variant) : [item]",
           "replace": "item?.open === true ? [] : [item]",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (isIndex(k) && Number(k) >= size) cell.fields.delete(k);",
           "replace": "",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
@@ -13204,19 +13273,19 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (A.some(variant, (item) => item.open)) record(\"unresolved\", call);",
           "replace": "",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "const into = kind === \"unresolved\" ? unresolved : findings;",
           "replace": "const into = findings;",
-          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+          "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];",
           "replace": "const item = variant[0];",
-          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+          "killedBy": "checks representative falsifiable obligations at their replay seeds"
         }
       ],
       "timeoutSeconds": 120
@@ -13236,7 +13305,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -13491,7 +13561,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -13986,7 +14057,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14247,7 +14319,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14388,7 +14461,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14523,7 +14597,8 @@
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14784,7 +14859,8 @@
         "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -14925,7 +15001,8 @@
         "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
-        "packages/core/src/witness/obligation-tautology-8.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts"
       ],
       "breaks": [
         {
@@ -19647,25 +19724,25 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "nowMs >= r.issuedAtMs &&",
           "replace": "true &&",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 2"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "nowMs < r.issuedAtMs + ttlMs",
           "replace": "nowMs <= r.issuedAtMs + ttlMs",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 2"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "return request.epoch > state.governance.epoch;",
           "replace": "return false;",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for clockOrdered scenario 3"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "spent.value.spent + request.amount <= cap.value.cap &&",
           "replace": "false &&",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for globalExternalId scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -19677,73 +19754,73 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "request.nonce > newest - scenario.nonceWindow &&",
           "replace": "request.nonce > newest &&",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for narrowNonceWindow scenario 2"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "(s) => s.subject !== request.subject || s.version < request.version",
           "replace": "() => true",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 7"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "!inWindow(request, attempt.nowMs, scenario.ttlMs)",
           "replace": "false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 2"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "request.epoch <= attempt.epochFloor)",
           "replace": "request.epoch < attempt.epochFloor)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for equalEpoch scenario 3"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "unique(now.grants, identity, \"double-spend\");",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for ignoreIdentity scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "unique(now.events, slot, \"event-replayed\");\n  unique(now.events, (e) => e.eventId, \"event-replayed\");",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for ignoreNonce scenario 0"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "BigInt(spent.value.spent) !== granted)",
           "replace": "false)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for noLock scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (granted > BigInt(cap))",
           "replace": "if (false)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for staleCheck scenario 8"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (granted > BigInt(cap))",
           "replace": "if (granted >= BigInt(cap))",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (r._tag === \"spend\" && !Arr.some(now.grants, (g) => sameGrant(g, r)))",
           "replace": "if (false)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for secondCrash scenario 5"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "add(\"lost-write\", identity(g), \"settled grant kept\", \"gone\");",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for undoesOnRetry scenario 5"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (epoch < floor)",
           "replace": "if (false)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 3"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -19755,25 +19832,25 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "onSuccess: freeze,",
           "replace": "onSuccess: (value) => value,",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for mutatesLater scenario 0"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "const scenario = freeze(structuredClone(decoded.success));",
           "replace": "const scenario = structuredClone(decoded.success);",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for mutatesRequest scenario 0"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "return encodeSeamValue(first.success) === encodeSeamValue(second.success)",
           "replace": "return true",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for hiddenState scenario 0"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "return observationKey(after.success) === observationKey(seen.success)",
           "replace": "return true",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for replaysOnRecover scenario 0"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -19815,7 +19892,7 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "exercised[\"stale-epoch\"] += 1;",
           "replace": "exercised[\"stale-epoch\"] += 0;",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -19833,43 +19910,43 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "crashes: node.crashes + 1,",
           "replace": "crashes: scenario.maxCrashes,",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for secondCrash scenario 5"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "r.mode === \"active\" && r.epoch > current.epoch",
           "replace": "r.epoch > current.epoch",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for flickersNewer scenario 11"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "r.mode === \"active\" && r.epoch > current.epoch",
           "replace": "r.mode === \"active\"",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsStaleResume scenario 16"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "request.nonce <= attempt.nonceFloor - scenario.nonceWindow",
           "replace": "false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 4"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "request.nonce <= attempt.nonceFloor - scenario.nonceWindow",
           "replace": "request.nonce < attempt.nonceFloor - scenario.nonceWindow",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 4"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "deliver(10_000, 1, \"invoice\", 1),",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 4"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "else if (changedKeys(node.durable, step.durable) > 1) {",
           "replace": "else if (false) {",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for silentTransaction scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -19887,7 +19964,7 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (step?._tag === \"wait\") return false;",
           "replace": "if (step?._tag === \"wait\") return true;",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for strandedLock scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -19923,7 +20000,7 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "deliver(10_000, 2, \"invoice\", 1),",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for narrowNonceWindow scenario 2"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -19935,67 +20012,67 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "return attempt.mustAccept\n",
           "replace": "return false\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for globalExternalId scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "request.version <= attempt.versionFloor",
           "replace": "false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "request.version <= attempt.versionFloor",
           "replace": "request.version < attempt.versionFloor - 1",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "Math.max(n, e.version)\n        : n",
           "replace": "n\n        : n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (sources.length === 0) unexplained();",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (replies > 1)",
           "replace": "if (false)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "acceptedOnce(from, identity(g));",
           "replace": "acceptedOnce(() => false, identity(g));",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "acceptedOnce(from, slot(e));",
           "replace": "acceptedOnce(() => false, slot(e));",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 2"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "(b) => a.epoch === b.epoch",
           "replace": "() => false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for staleCheck scenario 12"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "? ineligible(scenario, a, request, `requests[${String(i)}]`)",
           "replace": "? []",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 2"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "lost: a.wrote\n",
           "replace": "lost: true\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for inventsOnRecover scenario 5"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -20007,145 +20084,145 @@
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (bulk[0] !== undefined) return Result.fail(bulk[0]);",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for bulkRecover scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (rerun.length > 0) return rerun;",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "x.transaction !== true &&",
           "replace": "false &&",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "followed !== follow.length ||",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "|| (follow.length === 0 && findings.size === 0)",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (allowed(via)) followed = node.depth + 1;",
           "replace": "followed = follow?.length ?? 0;",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "want !== got",
           "replace": "want === undefined && want !== got",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for overwriteSubject scenario 7"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "    if (call.attempt.outcome === \"accepted\") out.push(...halted(call));",
           "replace": "    if (call.attempt.outcome === null) out.push(...halted(call));",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "[[...lost, ...halted(call)]]",
           "replace": "[[...lost]]",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "    attempt.outcome === \"accepted\" ||\n    (attempt.lost !== null &&",
           "replace": "    (attempt.lost !== null &&",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "(isCurrent(r) ||",
           "replace": "(",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "r.epoch < now.governance.epoch",
           "replace": "false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 15"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "r.epoch < now.governance.epoch",
           "replace": "r.epoch > now.governance.epoch",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "lifts.includes(i) && tookEffect(c)",
           "replace": "lifts.includes(i)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "lifts.includes(i) && tookEffect(c)",
           "replace": "tookEffect(c)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "          lost: null,\n          lifts: null,\n",
           "replace": "          lost: null,\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "          lost: null,\n          lifts: null,\n",
           "replace": "          lifts: null,\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "          lifts: a.lifts,\n",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "        lifts: attempt.lifts,\n",
           "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for withdrawsResume scenario 6"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "? [...a.lifts, index]",
           "replace": "? a.lifts",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "                ? resuming\n",
           "replace": "                ? []\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "request._tag === \"spend\" && current.mode !== \"active\"",
           "replace": "false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "mustAccept: false,\n              lifts",
           "replace": "mustAccept: a.mustAccept,\n              lifts",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "(breaches) => breaches.length === 0",
           "replace": "() => true",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness"
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         }
       ],
       "timeoutSeconds": 120
@@ -22771,13 +22848,13 @@
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "write._tag === \"create\"",
           "replace": "false",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "decodeStrict(ReconciliationWrite)",
           "replace": "S.decodeUnknownResult(ReconciliationWrite)",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for excessWrite"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
@@ -22789,37 +22866,37 @@
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "        if (isDown) return Effect.interrupt;\n",
           "replace": "",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for leaksPort"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "  isDown = true;\n  if (refused",
           "replace": "  if (refused",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for leaksPort"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "if (ops > scenario.maxOpsPerTick)",
           "replace": "if (false)",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for overspends"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "if (kind !== \"lost-request\") apply",
           "replace": "apply",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for assumesDone"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "if (kind !== \"lost-request\") apply",
           "replace": "if (kind !== \"lost-ack\") apply",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "isDown = kind === \"crash\";",
           "replace": "isDown = false;",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
@@ -22831,25 +22908,25 @@
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "return exitOk\n    ? Result.succeed(",
           "replace": "return true\n    ? Result.succeed(",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for fails"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "calm !== null && statesAt(calm, key) === expected",
           "replace": "calm !== null",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for hidden"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "calm !== null && statesAt(calm, key) === expected",
           "replace": "false",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "const unfaulted = returned.includes(key)",
           "replace": "const unfaulted = false",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
@@ -22885,43 +22962,43 @@
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "if (node.nowMs < scenario.nowMs)",
           "replace": "if (false)",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for settledLatch"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "          String(nowMs),\n",
           "replace": "",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for settledLatch"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "canonicalJson([n.nowMs, n.flips,",
           "replace": "canonicalJson([n.flips,",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for settledLatch"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "at.witness.length < known.witness.length",
           "replace": "at.witness.length > known.witness.length",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "? sameRan(first.success, again.success)",
           "replace": "? true",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for hidden"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": ": Result.isSuccess(first) === Result.isSuccess(again)",
           "replace": ": true",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for leaksPort"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "...(cacheKey === emptyKey",
           "replace": "...(true",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
@@ -22933,25 +23010,25 @@
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "        if (expected !== actual)\n          report(",
           "replace": "        if (false)\n          report(",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "calm: fault === null ? null : ran.world,",
           "replace": "calm: null,",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "else report(broken.failure, { _tag: \"tick\", cache, fault });",
           "replace": "",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for malformedRetry"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "Arr.cartesian(ages, scenario.states)",
           "replace": "Arr.cartesian(ages, scenario.states.slice(0, 1))",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for neverRemoves"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",

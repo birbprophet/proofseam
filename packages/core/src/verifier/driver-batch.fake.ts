@@ -13,28 +13,31 @@ import { DRV_SRC } from "./lean-driver.ts";
 import { reusingCompile } from "./lean-services.fake.ts";
 import { KERNEL_PIN } from "./types.ts";
 
-const sliceBetween = (source: string, start: string, end?: string): string => {
-  const from = Str.indexOf(start)(source);
+export const driverSection = ([start, end]: readonly [
+  string,
+  string?,
+]): string => {
+  const from = Str.indexOf(start)(DRV_SRC);
   if (Option.isNone(from)) throw new Error(`Driver anchor missing: ${start}`);
-  const tail = Str.slice(from.value)(source);
+  const tail = Str.slice(from.value)(DRV_SRC);
   if (end === undefined) return tail;
   const to = Str.indexOf(end)(tail);
   if (Option.isNone(to)) throw new Error(`Driver anchor missing: ${end}`);
   return Str.slice(0, to.value)(tail);
 };
 
-const batchDriverSource = (cases: ReadonlyArray<DriverCase>): string => {
+export const batchDriverSource = (cases: ReadonlyArray<DriverCase>): string => {
   const needsAudit = Arr.some(cases, (c) => c.audit);
   if (needsAudit) return DRV_SRC;
   const needsForbid = Arr.some(cases, (c) => c.forbid !== undefined);
   const head = [
     "import Lean.Elab.Frontend",
     "open Lean Elab",
-    sliceBetween(DRV_SRC, "def K :=", "open Lean Elab"),
-    sliceBetween(DRV_SRC, "def metaRoots", 'elab "import_state% "'),
-    sliceBetween(DRV_SRC, "def isPlainName", "def isVacuityExempt"),
+    driverSection(["def K :=", "open Lean Elab"]),
+    driverSection(["def metaRoots", 'elab "import_state% "']),
+    driverSection(["def isPlainName", "def isVacuityExempt"]),
   ];
-  const buildBranch = sliceBetween(DRV_SRC, '  | "build" :: n :: rest =>');
+  const buildBranch = driverSection(['  | "build" :: n :: rest =>']);
   if (!needsForbid) {
     return Arr.join(
       [
@@ -50,8 +53,8 @@ const batchDriverSource = (cases: ReadonlyArray<DriverCase>): string => {
   return Arr.join(
     [
       ...head,
-      sliceBetween(DRV_SRC, "def axiomNode", "partial def axiomsOf"),
-      sliceBetween(DRV_SRC, "def moduleConsts", '  | "audit" :: n :: mods =>'),
+      driverSection(["def axiomNode", "partial def axiomsOf"]),
+      driverSection(["def moduleConsts", '  | "audit" :: n :: mods =>']),
       buildBranch,
     ],
     "\n"
@@ -60,7 +63,7 @@ const batchDriverSource = (cases: ReadonlyArray<DriverCase>): string => {
 
 const exec = promisify(execFile);
 const elan = process.env.ELAN_HOME;
-const LEAN = path.join(
+export const LEAN = path.join(
   elan !== undefined && elan !== "" ? elan : path.join(os.homedir(), ".elan"),
   KERNEL_PIN.elanBinDir,
   "lean"

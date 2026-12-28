@@ -10,12 +10,15 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.fake.ts";
 import {
   drawTapeRuns,
   replayTapeRuns,
   type Tape,
 } from "../tape-replay.fake.ts";
+import { probeTheorems } from "./driver-probe.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
 
 interface Shape {
@@ -658,4 +661,38 @@ it.live(
       })
     ),
   60_000
+);
+
+it.live(
+  "classifies every premise shape directly with the vacuity predicate",
+  () =>
+    Effect.gen(function* () {
+      const text = Arr.join(
+        Arr.map(KEYS, (key, i) => SHAPES[key].render(`t${String(i)}`, 5)),
+        "\n\n"
+      );
+      const output = yield* probeTheorems("vacuity")(text);
+      const rows = new Map<string, string>();
+      for (const line of Str.split("\n")(output)) {
+        const [, name, result] = /^n:VAC:([^:]+):(.+)$/u.exec(line) ?? [];
+        if (name === undefined || result === undefined) continue;
+        assert.isFalse(rows.has(name), name);
+        rows.set(name, result);
+      }
+      const verdict = yield* exhaustive({
+        axes: { index: Arr.range(0, KEYS.length - 1) },
+        prop: ({ index }) =>
+          Effect.sync(() => {
+            const key = Arr.getUnsafe(KEYS, index);
+            const shape = SHAPES[key];
+            assert.strictEqual(
+              rows.get(`t${String(index)}`),
+              `${String(shape.hypotheses)}:${shape.expected}`,
+              key
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  120_000
 );

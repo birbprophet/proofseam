@@ -5,7 +5,12 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import { exhaustive } from "../exhaustive.fake.ts";
-import { casesOf, it, selectSplit } from "../split-suite.fake.ts";
+import {
+  casesOf,
+  it,
+  partitionControls,
+  selectSplit,
+} from "../split-suite.fake.ts";
 
 const SIZE = 5;
 const AT = [0, 1, 2, 3, 4] as const;
@@ -70,6 +75,16 @@ const REQUESTS = {
       casesOf(["alpha", "beta"]);
     },
     outcome: "one two",
+  },
+  partitioned: {
+    tests: ["delegated", "retained"],
+    cases: undefined,
+    load: () => {
+      const controls = partitionControls(["delegated"]);
+      controls.effect("retained", () => Effect.void);
+      controls.effect("delegated", () => Effect.void);
+    },
+    outcome: "delegated retained",
   },
   "loading fails": {
     tests: ["one"],
@@ -156,6 +171,7 @@ const REQUESTS = {
 } as const;
 const REQUEST_KEYS = [
   "complete",
+  "partitioned",
   "loading fails",
   "absent test",
   "absent case",
