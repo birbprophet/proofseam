@@ -129,14 +129,26 @@ struct ProjUnwind {
     last_unit: (Val, bool),
 }
 
-#[cold]
-#[inline(never)]
-fn trim_seen(seen: &mut Vec<ConvMemo>, frames: &mut [EtaFrame], budget: usize) {
-    seen.truncate(budget);
-    seen.shrink_to_fit();
-    if seen.capacity() > budget {
-        *seen = Vec::new();
-    }
+fn trim_seen_with(
+    seen: &mut Vec<ConvMemo>,
+    frames: &mut [EtaFrame],
+    budget: usize,
+    reserve: impl FnOnce(&mut Vec<ConvMemo>, usize) -> bool,
+) {
+    let keep = seen.len().min(budget);
+    *seen = if keep > 0
+        && let Some(kept) = seen.get(..keep)
+    {
+        let mut fresh = Vec::new();
+        if reserve(&mut fresh, keep) && fresh.capacity() >= keep && fresh.capacity() <= budget {
+            fresh.extend_from_slice(kept);
+            fresh
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
     let len = seen.len();
     let len_u32 = u32::try_from(len).unwrap_or(u32::MAX);
     for frame in frames.iter_mut().rev() {
@@ -145,6 +157,14 @@ fn trim_seen(seen: &mut Vec<ConvMemo>, frames: &mut [EtaFrame], budget: usize) {
         }
         frame.base = len_u32;
     }
+}
+
+#[cold]
+#[inline(never)]
+fn trim_seen(seen: &mut Vec<ConvMemo>, frames: &mut [EtaFrame], budget: usize) {
+    trim_seen_with(seen, frames, budget, |buf, keep| {
+        buf.try_reserve_exact(keep).is_ok()
+    });
 }
 
 #[cfg(test)]
@@ -313,35 +333,47 @@ impl Core<'_> {
         base: usize,
     ) -> Res<()> {
         let base = u32::try_from(base).map_err(|_| Fail::Nodes)?;
-        let metered = self.speculating || self.meter_frames();
         if retry.past() > 0 {
-            if metered && self.depth >= self.limits.max_depth {
-                return Err(Code::DEPTH);
-            }
-            let logical = self.depth.saturating_add(self.elided_depth);
-            if logical < self.limits.max_depth {
+            let metered = self.meter_frames();
+            let remaining = if metered {
+                if self.depth >= self.limits.max_depth {
+                    return Err(Code::DEPTH);
+                }
+                index(self.limits.max_depth).saturating_sub(index(self.depth))
+            } else {
+                let logical = self.depth.saturating_add(self.elided_depth);
+                if logical >= self.limits.max_depth {
+                    return self.push_frame(
+                        frames,
+                        EtaFrame {
+                            retry: retry.with_depth_charged(false),
+                            depth,
+                            base,
+                        },
+                        FrameDepth::Root,
+                    );
+                }
                 let depth_rem = index(self.limits.max_depth).saturating_sub(index(logical));
                 let node_rem = index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
-                let remaining = depth_rem.saturating_add(node_rem);
-                let grow = frames.len().max(1).min(remaining);
-                if grow == 0
-                    || (frames.len() == frames.capacity()
-                        && frames.try_reserve_exact(grow).is_err())
-                {
-                    return Err(Fail::Nodes.into());
-                }
-                if metered {
-                    self.depth = self.depth.wrapping_add(1);
-                } else {
-                    self.elided_depth = self.elided_depth.checked_add(1).ok_or(Fail::Nodes)?;
-                }
-                frames.push(EtaFrame {
-                    retry: retry.with_depth_charged(true),
-                    depth,
-                    base,
-                });
-                return Ok(());
+                depth_rem.saturating_add(node_rem)
+            };
+            let grow = frames.len().max(1).min(remaining);
+            if grow == 0
+                || (frames.len() == frames.capacity() && frames.try_reserve_exact(grow).is_err())
+            {
+                return Err(Fail::Nodes.into());
             }
+            if metered {
+                self.depth = self.depth.wrapping_add(1);
+            } else {
+                self.elided_depth = self.elided_depth.checked_add(1).ok_or(Fail::Nodes)?;
+            }
+            frames.push(EtaFrame {
+                retry: retry.with_depth_charged(true),
+                depth,
+                base,
+            });
+            return Ok(());
         }
         self.push_frame(
             frames,
