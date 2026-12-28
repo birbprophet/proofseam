@@ -377,7 +377,6 @@ impl ChainEntry {
             near,
             chain,
             value: Val::NONE,
-            pending: false,
         }
     }
 
@@ -401,9 +400,7 @@ impl ChainTable {
             return;
         }
         let at = index(hash1(pair(entry.tagged, entry.chain))) & CHAIN_SLOTS.wrapping_sub(1);
-        if let Some(slot) = self.entries.get_mut(at)
-            && (!entry.pending || slot.pending)
-        {
+        if let Some(slot) = self.entries.get_mut(at) {
             *slot = entry;
         }
     }
@@ -441,12 +438,16 @@ fn probe_chain(
         }))
 }
 
-fn probe_far(heap: &mut Heap<'_>, recall: &mut Recall, term: TermId, scope: &Scope) -> Res<Probe> {
-    let info = *heap.terms.get(term);
-    let range = heap.terms.range(term, &info);
+fn probe_far(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
+    let info = *core.heap.terms.get(term);
+    let range = core.heap.terms.range(term, &info);
     if range > DEEP_MAX_RANGE {
-        return probe_chain(heap, recall, term, scope, range);
+        if core.meter_frames() {
+            return Ok(Probe::Miss(Memo::Skip));
+        }
+        return probe_chain(&core.heap, &mut core.caches.recall, term, scope, range);
     }
+    let (heap, recall) = (&mut core.heap, &mut core.caches.recall);
     heap.reach(term, scope)?;
     let Some(needed) = needed_far_key(&info, range) else {
         return Ok(Probe::Miss(Memo::Skip));
@@ -528,10 +529,10 @@ fn probe(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
         return Ok(Probe::Miss(Memo::Skip));
     }
     hit(Event::EvalShared);
-    let (heap, recall) = (&mut core.heap, &mut core.caches.recall);
-    if !fits_inline(heap.terms.get(term)) {
-        return probe_far(heap, recall, term, scope);
+    if !fits_inline(core.heap.terms.get(term)) {
+        return probe_far(core, term, scope);
     }
+    let (heap, recall) = (&mut core.heap, &mut core.caches.recall);
     let mut key = Key::EMPTY;
     match heap.key(term, scope, &mut key) {
         Ok(()) => {}
@@ -553,11 +554,10 @@ impl Memo {
                 return finish_far(core, scope, result, deep, frame, &key);
             }
             Self::ChainRoot => core.caches.recall.soft_chain.entries = Vec::new(),
-            Self::Chain(term, chain) if core.caches.enabled(7) => {
+            Self::Chain(term, chain) if core.caches.enabled(7) && !core.meter_frames() => {
                 let value = result?;
                 let mut entry = ChainEntry::new(&core.heap, term, scope, chain);
                 entry.value = value;
-                entry.pending = core.caches.pending.is_some();
                 core.caches.recall.soft_chain.store(entry);
             }
             Self::Closed(term, key) => core.store_closed(term, key, result?),
@@ -695,7 +695,7 @@ pub(super) fn spine(core: &mut Core<'_>, term: TermId, scope: &Scope, entry: Ent
     let mut work = Work {
         frames: Vec::new(),
         limit: index(core.limits.max_nodes).saturating_sub(core.outer_eval_frames),
-        meter_children: core.speculating || core.caches.pending.is_some(),
+        meter_children: core.meter_frames(),
     };
     let mut scope = *scope;
     let mut result = work.descend(core, &scope, term, entry);

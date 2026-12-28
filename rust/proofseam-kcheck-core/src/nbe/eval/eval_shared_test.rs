@@ -1930,6 +1930,7 @@ fn ranges_past_the_far_cap_fall_back_without_touching_soft_far() -> Made<()> {
             let mut runs = Vec::new();
             for switches in [Switches::ALL, Switches::NONE] {
                 let mut core = make_core(&tables, &library, LIMITS, switches);
+                assert_eq!(core.caches.recall.soft_chain.tables_size(), 0);
                 let ty = core
                     .eval(prop_term, &Scope::empty())
                     .map_err(|e| format!("{e:?}"))?;
@@ -3426,7 +3427,7 @@ fn chain_hits_match_visible_capture_vectors_across_frames_and_epochs() -> Made<(
 }
 
 #[test]
-fn chain_pressure_preserves_literal_arenas_and_discards_only_pending_entries() -> Made<()> {
+fn chain_pressure_preserves_literal_arenas_and_bypasses_pending_entries() -> Made<()> {
     let (mut tables, library, _, name, prop) = setup_base(LIMITS)?;
     let last = push_node(&mut tables, ExportNode::BVar(16_384))?;
     let body = push_node(&mut tables, ExportNode::BVar(0))?;
@@ -3478,14 +3479,17 @@ fn chain_pressure_preserves_literal_arenas_and_discards_only_pending_entries() -
     for pending in [true, false] {
         if pending {
             core.caches.begin_pending();
+            let before = core.steps;
+            assert_eq!(core.eval(first, &scope), Ok(expected));
+            assert_eq!(core.steps, before.saturating_add(5));
         }
         for &term in rest {
             let got = core.eval(term, &scope).map_err(|e| format!("{e:?}"))?;
             assert!(matches!(core.heap.cell(got), Cell::Proj { value, .. } if value == val));
         }
         let table = &core.caches.recall.soft_chain;
-        assert_eq!(table.entries.len(), 64);
-        assert_eq!(table.tables_size(), 9_216);
+        assert_eq!(table.entries.len(), if pending { 1 } else { 64 });
+        assert_eq!(table.tables_size(), 8_960);
         assert!(table.entries.iter().all(|e| e.tagged & (1 << 31) != 0));
         if pending {
             core.caches.end_pending();
@@ -3498,6 +3502,63 @@ fn chain_pressure_preserves_literal_arenas_and_discards_only_pending_entries() -
     }
     core.caches.recall.clear();
     assert_eq!(core.caches.recall.soft_chain.tables_size(), 0);
+    Ok(())
+}
+
+#[test]
+fn metered_chain_dags_preserve_rollback_steps_and_heap_at_each_depth() -> Made<()> {
+    let (mut tables, library, _, name, prop) = setup_base(LIMITS)?;
+    let far = push_node(&mut tables, ExportNode::BVar(16_384))?;
+    let body = push_node(&mut tables, ExportNode::BVar(0))?;
+    let mut seed = far;
+    for _ in 0..4 {
+        seed = push_node(&mut tables, ExportNode::Let(prop, seed, body))?;
+    }
+    let mut project = |mut value, count| -> Made<_> {
+        for _ in 0..count {
+            value = push_node(&mut tables, ExportNode::Proj(name, 0, value))?;
+        }
+        Ok(value)
+    };
+    let shared = project(seed, 10)?;
+    let deeper = project(shared, 5)?;
+    let last = project(far, 20)?;
+    let head = push_node(&mut tables, ExportNode::App(last, deeper))?;
+    let app = push_node(&mut tables, ExportNode::App(head, shared))?;
+    let root = push_node(&mut tables, ExportNode::Proj(name, 0, app))?;
+    let _ = push_node(&mut tables, ExportNode::App(root, root))?;
+    let term = term_of(&tables, root)?;
+    for max_depth in 16..=20 {
+        let limits = Limits {
+            max_depth,
+            ..LIMITS
+        };
+        for pending in [true, false] {
+            for switches in [Switches::NONE, Switches::ALL] {
+                let mut core = make_core(&tables, &library, limits, switches);
+                let scope = repeated_chain(&mut core, 16_385, 0).map_err(|e| format!("{e:?}"))?;
+                if pending {
+                    core.caches.begin_pending();
+                }
+                let (steps, nodes) = (core.steps, core.heap.size());
+                let result = core.attempt(100, |c| c.eval(term, &scope));
+                let used = (
+                    core.steps.saturating_sub(steps),
+                    core.heap.size().saturating_sub(nodes),
+                );
+                assert_eq!(result, Ok(None));
+                assert_eq!(used, (u64::from(max_depth).saturating_add(15), 10));
+                if pending {
+                    core.caches.end_pending();
+                }
+                assert_eq!(
+                    (core.depth, core.outer_eval_frames, core.args.len()),
+                    (0, 0, 0)
+                );
+                assert_eq!(core.caches.recall.soft_chain.tables_size(), 0);
+            }
+        }
+    }
     Ok(())
 }
 
