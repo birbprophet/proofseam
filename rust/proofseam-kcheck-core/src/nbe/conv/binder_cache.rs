@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
@@ -838,9 +839,26 @@ fn probe(
     None
 }
 
+fn try_box_far_run_with(
+    run: FarRun,
+    reserve: impl FnOnce(&mut Vec<FarRun>) -> Option<()>,
+) -> Option<Box<[FarRun; 1]>> {
+    let mut buf = Vec::new();
+    reserve(&mut buf)?;
+    if buf.capacity() == 0 {
+        return None;
+    }
+    buf.push(run);
+    buf.into_boxed_slice().try_into().ok()
+}
+
+fn try_box_far_run(run: FarRun) -> Option<Box<[FarRun; 1]>> {
+    try_box_far_run_with(run, |buf| buf.try_reserve_exact(1).ok())
+}
+
 struct Recorder {
     staged: Vec<Staged>,
-    far_run: Option<FarRun>,
+    far_run: Option<Box<[FarRun; 1]>>,
     far_aborted: bool,
 }
 
@@ -853,16 +871,16 @@ impl Recorder {
         }
     }
 
-    #[inline(never)]
-    fn stage(
+    fn stage_with(
         &mut self,
         terms: &Terms<'_>,
         left: TermId,
-        scope: Scope,
-        frame: Scope,
-        level: u32,
-        step: usize,
+        scopes: (&Scope, &Scope),
+        pos: (u32, usize),
+        alloc_far: impl FnOnce(FarRun) -> Option<Box<[FarRun; 1]>>,
     ) {
+        let (scope, frame) = scopes;
+        let (level, step) = pos;
         let info = terms.get(left);
         let rooted = info.params() == 0 || scope.root() == frame.root();
         let open = !info.closed() && info.size() > LARGE;
@@ -874,26 +892,43 @@ impl Recorder {
             return;
         }
         if far && !self.far_aborted && self.far_run.is_none() {
-            self.far_run = Some(FarRun {
+            let Some(run) = alloc_far(FarRun {
                 start_step: step,
-                base_scope: scope,
-                base_frame: frame,
+                base_scope: *scope,
+                base_frame: *frame,
                 doms: Vec::new(),
                 locals: Vec::new(),
-            });
+            }) else {
+                self.far_aborted = true;
+                return;
+            };
+            self.far_run = Some(run);
         }
         self.staged.push(Staged {
             term: left,
-            scope,
-            frame,
+            scope: *scope,
+            frame: *frame,
             level,
             step,
             far,
         });
     }
 
+    #[inline(never)]
+    fn stage(
+        &mut self,
+        terms: &Terms<'_>,
+        left: TermId,
+        scope: &Scope,
+        frame: &Scope,
+        level: u32,
+        step: usize,
+    ) {
+        self.stage_with(terms, left, (scope, frame), (level, step), try_box_far_run);
+    }
+
     fn track_step(&mut self, dom: TermId, local: Val) {
-        if let Some(fr) = &mut self.far_run {
+        if let Some([fr]) = self.far_run.as_deref_mut() {
             if fr.doms.len() < MAX_FAR_RUN {
                 fr.doms.push(dom);
                 fr.locals.push(local);
@@ -902,6 +937,74 @@ impl Recorder {
                 self.far_aborted = true;
             }
         }
+    }
+}
+
+#[inline(never)]
+fn probe_step<'a>(
+    host: &mut impl Host<'a>,
+    terms: (TermId, TermId),
+    scopes: &(Scope, Scope),
+    pos: (u32, usize),
+    recorder: &mut Recorder,
+    generation: &mut u64,
+    matched: &mut Option<u32>,
+) -> Option<bool> {
+    let (level, step) = pos;
+    let (heap, fixed, (rooted, conv), (_, can_record, evictions)) = host.parts();
+    if recorder.staged.is_empty() {
+        *generation = evictions;
+    }
+    let ctx = Ctx {
+        heap,
+        fixed,
+        rooted,
+        conv,
+        level,
+        evictions,
+    };
+    let hit_val = probe(&ctx, (terms.0, &scopes.0), (terms.1, &scopes.1), matched);
+    if hit_val.is_none() && can_record && terms.0 == terms.1 {
+        recorder.stage(&heap.terms, terms.0, &scopes.0, &scopes.1, level, step);
+    }
+    hit_val
+}
+
+#[inline(never)]
+fn open_pair(heap: &Heap<'_>, a: Val, b: Val, out: &mut (Scope, Scope)) -> Res<()> {
+    out.0 = heap.opened(a)?;
+    out.1 = heap.opened(b)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn finish(
+    heap: &mut Heap<'_>,
+    recorder: &Recorder,
+    exit_term: TermId,
+    matched: Option<u32>,
+    mut generation: u64,
+    current: u64,
+) {
+    if !recorder.staged.is_empty() {
+        if matched.is_some() && generation == current {
+            generation = heap.warm_binders.evictions;
+        }
+        heap.settle(
+            &recorder.staged,
+            recorder.far_run.as_deref().map(|[fr]| fr),
+            exit_term,
+            matched,
+            generation,
+        );
+    } else if let Some(start) = matched
+        && heap
+            .warm_binders
+            .split_wide()
+            .1
+            .is_none_or(|&[_, _, _, wide, _]| start != wide)
+    {
+        heap.warm_binders.last_outer = Some(start);
     }
 }
 
@@ -916,7 +1019,8 @@ pub(super) fn run<'a>(
     let start = heap.vars_len();
     let mut recorder = Recorder::new();
     let mut matched = None;
-    let (mut scope, mut frame) = (heap.opened(a)?, heap.opened(b)?);
+    let mut scopes = (Scope::empty(), Scope::empty());
+    open_pair(heap, a, b, &mut scopes)?;
     let mut level = heap.level(a).max(heap.level(b));
     let result = (|| -> Res<Outcome> {
         let mut step = 0_usize;
@@ -932,32 +1036,23 @@ pub(super) fn run<'a>(
                 }
                 _ => break,
             };
-            if step != 0 && cache_conv {
-                let hit_val = {
-                    let (heap, fixed, (rooted, conv), (_, _, evictions)) = host.parts();
-                    if recorder.staged.is_empty() {
-                        generation = evictions;
-                    }
-                    let ctx = Ctx {
-                        heap,
-                        fixed,
-                        rooted,
-                        conv,
-                        level,
-                        evictions,
-                    };
-                    probe(&ctx, (left, &scope), (right, &frame), &mut matched)
-                };
-                if let Some(eq) = hit_val {
-                    return Ok(Outcome::Decided(eq));
-                }
-                if can_record && left == right {
-                    recorder.stage(&host.parts().0.terms, left, scope, frame, level, step);
-                }
+            if step != 0
+                && cache_conv
+                && let Some(eq) = probe_step(
+                    host,
+                    (left, right),
+                    &scopes,
+                    (level, step),
+                    &mut recorder,
+                    &mut generation,
+                    &mut matched,
+                )
+            {
+                return Ok(Outcome::Decided(eq));
             }
             step = step.saturating_add(1);
             host.tick()?;
-            let (dom, exp) = (host.eval(ty, &scope)?, host.eval(own, &frame)?);
+            let (dom, exp) = (host.eval(ty, &scopes.0)?, host.eval(own, &scopes.1)?);
             if !host.conv(dom, exp)? {
                 return Ok(Outcome::Decided(false));
             }
@@ -971,39 +1066,20 @@ pub(super) fn run<'a>(
             } else {
                 Val::NONE
             };
-            heap.bind_pair(&mut scope, &mut frame, local)?;
+            heap.bind_pair(&mut scopes.0, &mut scopes.1, local)?;
             recorder.track_step(ty, local);
             (left, right) = (body, inner);
         }
         Ok(Outcome::Tail(
-            host.eval(left, &scope)?,
-            host.eval(right, &frame)?,
+            host.eval(left, &scopes.0)?,
+            host.eval(right, &scopes.1)?,
         ))
     })();
     let completed = matches!(result, Ok(Outcome::Decided(true)))
         || matches!(result, Ok(Outcome::Tail(first, second)) if first == second);
     let (heap, _, _, (_, _, current)) = host.parts();
     if completed && can_record {
-        if !recorder.staged.is_empty() {
-            if matched.is_some() && generation == current {
-                generation = heap.warm_binders.evictions;
-            }
-            heap.settle(
-                &recorder.staged,
-                recorder.far_run.as_ref(),
-                left,
-                matched,
-                generation,
-            );
-        } else if let Some(start) = matched
-            && heap
-                .warm_binders
-                .split_wide()
-                .1
-                .is_none_or(|&[_, _, _, wide, _]| start != wide)
-        {
-            heap.warm_binders.last_outer = Some(start);
-        }
+        finish(heap, &recorder, left, matched, generation, current);
     }
     heap.truncate_vars(start);
     result
