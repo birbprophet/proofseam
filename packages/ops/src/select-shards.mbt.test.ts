@@ -843,7 +843,7 @@ it.effect(
       assert.include(step("Check formal models"), 'CARGO_INCREMENTAL: "1"');
       const formalStep = step("Check formal models");
       for (const line of [
-        'FORMAL_JOBS: "4"',
+        'FORMAL_JOBS: "3"',
         "FORMAL_SCOPED: ${{ matrix.shard.formal_scoped }}",
         "FORMAL_SLOTS: ${{ matrix.shard.formal_slots }}",
         "FORMAL_TOTAL: ${{ matrix.shard.formal_total }}",
@@ -882,7 +882,7 @@ it.effect(
               FAILING: input.failing,
               BASE: input.base,
               DIFF: "packages/core/src/verifier/sandbox.ts",
-              FORMAL_JOBS: "4",
+              FORMAL_JOBS: "3",
               FORMAL_SCOPED: input.scoped,
               FORMAL_SLOTS: input.slots,
               FORMAL_TOTAL: "9",
