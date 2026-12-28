@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -113,8 +114,9 @@ const executeAsync = async (input: {
   readonly binary: string;
   readonly filter: string;
   readonly seeds?: string;
-}): Promise<RustRun> => {
-  const { binary, filter, seeds } = input;
+  readonly signal?: AbortSignal;
+}): Promise<RustRun | undefined> => {
+  const { binary, filter, seeds, signal: abortSignal } = input;
   let stdout = "";
   let stderr = "";
   let status: number | null = 0;
@@ -130,10 +132,12 @@ const executeAsync = async (input: {
           : { ...process.env, [SEEDS_VARIABLE]: seeds },
       timeout: PROCESS_TIMEOUT_MS,
       maxBuffer: 1 << 24,
+      ...(abortSignal === undefined ? {} : { signal: abortSignal }),
     });
     stdout = res.stdout;
     stderr = res.stderr;
   } catch (caught) {
+    if (abortSignal?.aborted === true) return undefined;
     if (
       typeof caught === "object" &&
       caught !== null &&
@@ -193,15 +197,35 @@ export const describeRustSuite = (input: {
       behavior,
       () =>
         Effect.gen(function* () {
+          const failFast = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
+          const collected = yield* Effect.forEach(
+            tests,
+            (filter) =>
+              Effect.promise((signal) =>
+                executeAsync({
+                  binary,
+                  filter,
+                  ...(failFast ? { signal } : {}),
+                })
+              ).pipe(
+                Effect.flatMap((run) =>
+                  failFast && run !== undefined && !run.passed
+                    ? Effect.fail({ filter, run })
+                    : Effect.succeed(
+                        run === undefined ? undefined : ([filter, run] as const)
+                      )
+                )
+              ),
+            { concurrency: 4 }
+          ).pipe(Effect.result);
+          if (Result.isFailure(collected)) {
+            const { filter, run } = collected.failure;
+            expect(run.passed, `${filter}\n${run.output}`).toBe(true);
+            return;
+          }
           const runs = new Map(
-            yield* Effect.forEach(
-              tests,
-              (filter) =>
-                Effect.map(
-                  Effect.promise(() => executeAsync({ binary, filter })),
-                  (run) => [filter, run] as const
-                ),
-              { concurrency: 4 }
+            Arr.filterMap(collected.success, (entry) =>
+              entry === undefined ? Result.failVoid : Result.succeed(entry)
             )
           );
           const verdict = yield* exhaustive({

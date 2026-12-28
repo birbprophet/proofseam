@@ -143,8 +143,7 @@ it.live(
                   }),
                 },
                 {
-                  concurrency:
-                    process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 2,
+                  concurrency: 2,
                 }
               ),
             ],
