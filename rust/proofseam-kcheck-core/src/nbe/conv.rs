@@ -41,11 +41,28 @@ const SUM_UNFOLDS: u32 = 4;
 
 const NAMELESS: NameId = NameId(u32::MAX);
 
+#[derive(Clone, Copy)]
 enum Step {
     Binders(Val, Val),
     Decided(bool),
     Stuck(Val, Val),
 }
+
+#[derive(Clone, Copy)]
+struct EtaRetry {
+    left: Val,
+    right: Val,
+    reverse: bool,
+}
+
+struct EtaFrame {
+    retry: EtaRetry,
+    depth: (u32, u32),
+    base: usize,
+}
+
+type ConvMemo = (Val, Val, u64);
+type Next = (Outcome, Option<EtaRetry>);
 
 #[derive(Clone, Copy)]
 struct ConvProjFrame {
@@ -109,41 +126,93 @@ impl Core<'_> {
         Ok(Some(Step::Decided(equal)))
     }
 
-    fn resolve(&mut self, mut step: Step) -> Res<bool> {
+    fn resolve(&mut self, step: Step) -> Res<bool> {
         const MAX_MEMO: usize = 4096;
         let depth = (self.depth, self.elided_depth);
         let mut seen = Vec::new();
-        let result = (|| loop {
-            let outcome = match step {
-                Step::Decided(result) => return Ok(result),
-                Step::Binders(a, b) => self.binders(a, b)?,
-                Step::Stuck(a, b) => self.late(a, b)?,
+        let mut frames = Vec::new();
+        let mut outcome = self.advance(step);
+        loop {
+            let result = match outcome {
+                Ok((Outcome::Decided(result), _)) => Ok(result),
+                Err(error) => Err(error),
+                Ok((Outcome::Tail(a, b), retry)) => {
+                    let field = retry.is_some();
+                    if let Some(retry) = retry {
+                        frames.push(EtaFrame {
+                            retry,
+                            depth: (self.depth, self.elided_depth),
+                            base: seen.len(),
+                        });
+                    }
+                    let base = frames
+                        .last()
+                        .map_or(0, |frame| frame.base.saturating_add(1));
+                    let memo =
+                        field || self.speculating || seen.len().saturating_sub(base) < MAX_MEMO;
+                    outcome = self
+                        .tail_step(a, b, field, memo, &mut seen)
+                        .and_then(|next| self.advance(next));
+                    continue;
+                }
             };
-            let (a, b) = match outcome {
-                Outcome::Decided(result) => return Ok(result),
-                Outcome::Tail(a, b) => (a, b),
+            let Some(frame) = frames.pop() else {
+                (self.depth, self.elided_depth) = depth;
+                self.finish_chain(&mut seen, 0, MAX_MEMO, result);
+                return result;
             };
-            if let Some(known) = self.known_pair(a, b) {
-                return Ok(known);
-            }
-            if self.speculating {
-                self.enter()?;
-            } else {
-                self.elided_depth = self.elided_depth.saturating_add(1);
-            }
-            if self.caches.enabled(4) && (self.speculating || seen.len() < MAX_MEMO) {
-                seen.push((a, b, self.steps));
-            }
-            step = self.step(a, b)?;
-        })();
-        (self.depth, self.elided_depth) = depth;
-        if result.is_ok() {
-            seen.truncate(MAX_MEMO);
+            (self.depth, self.elided_depth) = frame.depth;
+            self.finish_chain(&mut seen, frame.base, MAX_MEMO + 1, result);
+            outcome = match result {
+                Ok(false) => self.retry_eta(frame.retry),
+                other => other.map(|equal| (Outcome::Decided(equal), None)),
+            };
         }
-        for (a, b, start) in seen.into_iter().rev() {
+    }
+
+    fn finish_chain(
+        &mut self,
+        seen: &mut Vec<ConvMemo>,
+        base: usize,
+        limit: usize,
+        result: Res<bool>,
+    ) {
+        if result.is_ok() {
+            seen.truncate(base.saturating_add(limit));
+        }
+        for (a, b, start) in seen.drain(base..).rev() {
             self.finish_pair(a, b, start, result);
         }
-        result
+    }
+
+    fn advance(&mut self, step: Step) -> Res<Next> {
+        match step {
+            Step::Decided(result) => Ok((Outcome::Decided(result), None)),
+            Step::Binders(a, b) => self.binders(a, b).map(|next| (next, None)),
+            Step::Stuck(a, b) => self.late(a, b),
+        }
+    }
+
+    fn tail_step(
+        &mut self,
+        a: Val,
+        b: Val,
+        field: bool,
+        memo: bool,
+        seen: &mut Vec<ConvMemo>,
+    ) -> Res<Step> {
+        if let Some(known) = self.known_pair(a, b) {
+            return Ok(Step::Decided(known));
+        }
+        if self.speculating || (field && self.meter_frames()) {
+            self.enter()?;
+        } else {
+            self.elided_depth = self.elided_depth.saturating_add(1);
+        }
+        if self.caches.enabled(4) && memo {
+            seen.push((a, b, self.steps));
+        }
+        self.step(a, b)
     }
 
     fn binders(&mut self, a: Val, b: Val) -> Res<Outcome> {
@@ -272,26 +341,50 @@ impl Core<'_> {
         Ok(result)
     }
 
-    fn late(&mut self, left: Val, right: Val) -> Res<Outcome> {
+    fn late(&mut self, left: Val, right: Val) -> Res<Next> {
         if self.congruent(left, right)? {
             hit(Event::ConvCongruent);
-            return Ok(Outcome::Decided(true));
+            return Ok((Outcome::Decided(true), None));
         }
         hit(Event::ConvLate);
         let next = self.whnf(left, Mode::Core)?;
         let other = self.whnf(right, Mode::Core)?;
         if next != left || other != right {
-            return Ok(Outcome::Tail(next, other));
+            return Ok((Outcome::Tail(next, other), None));
         }
-        Ok(Outcome::Decided(
-            self.eta(left, right)?
-                || self.eta(right, left)?
-                || self.struct_eta(left, right)?
-                || self.struct_eta(right, left)?
-                || self.partial_eta(left, right)?
-                || self.partial_eta(right, left)?
-                || self.unit_eta(left, right)?,
-        ))
+        if self.eta(left, right)? || self.eta(right, left)? {
+            return Ok((Outcome::Decided(true), None));
+        }
+        let next = EtaRetry {
+            left,
+            right,
+            reverse: true,
+        };
+        if let Some(outcome) = self.struct_eta(left, right)? {
+            return Ok((outcome, Some(next)));
+        }
+        self.retry_eta(next)
+    }
+
+    fn retry_eta(&mut self, next: EtaRetry) -> Res<Next> {
+        let EtaRetry {
+            left,
+            right,
+            reverse,
+        } = next;
+        if reverse && let Some(outcome) = self.struct_eta(right, left)? {
+            return Ok((
+                outcome,
+                Some(EtaRetry {
+                    reverse: false,
+                    ..next
+                }),
+            ));
+        }
+        let equal = self.partial_eta(left, right)?
+            || self.partial_eta(right, left)?
+            || self.unit_eta(left, right)?;
+        Ok((Outcome::Decided(equal), None))
     }
 
     fn unfold(&mut self, at: Val, look: &Look) -> Res<(Val, Look)> {
@@ -762,34 +855,37 @@ impl Core<'_> {
         run_eta(self, a, b)
     }
 
-    fn struct_eta(&mut self, a: Val, b: Val) -> Res<bool> {
+    fn struct_eta(&mut self, a: Val, b: Val) -> Res<Option<Outcome>> {
         let Some(ctor) = self.as_ctor(a) else {
-            return Ok(false);
+            return Ok(None);
         };
         if !self
             .inductive(ctor.induct)
             .is_some_and(|i| i.traits.has(Traits::ETA))
         {
-            return Ok(false);
+            return Ok(None);
         }
-        let base = self.args.len();
-        self.spread(a)?;
-        let args: Vec<Val> = self.args.drain(base..).collect();
-        if args.len() != ctor.params.saturating_add(ctor.fields) {
-            return Ok(false);
+        let total = self.arity(a);
+        self.walk(total)?;
+        if total != ctor.params.saturating_add(ctor.fields) {
+            return Ok(None);
         }
         let ty = self.infer(a)?;
         let other = self.infer(b)?;
         if !self.conv(ty, other)? {
-            return Ok(false);
+            return Ok(None);
         }
-        for (idx, &arg) in (0_u32..).zip(args.iter().rev().skip(ctor.params)) {
+        for (idx, past) in (0_u32..).zip((0..ctor.fields).rev()) {
+            let arg = self.heap.app_field(a, total, past).ok_or(Fail::Invalid)?;
             let field = self.projection(ctor.induct, idx, b)?;
+            if past == 0 {
+                return Ok(Some(Outcome::Tail(arg, field)));
+            }
             if !self.conv(arg, field)? {
-                return Ok(false);
+                return Ok(None);
             }
         }
-        Ok(true)
+        Ok(Some(Outcome::Decided(true)))
     }
 
     fn partial_eta(&mut self, a: Val, b: Val) -> Res<bool> {
@@ -973,5 +1069,7 @@ mod conv_lazy_delta_test;
 mod conv_nat_offset_test;
 #[cfg(test)]
 mod conv_piof_test;
+#[cfg(test)]
+mod struct_eta_test;
 #[cfg(test)]
 mod unit_eta_test;
