@@ -3522,9 +3522,15 @@ fn spill_fifo_matches_exact_captures_across_eviction_errors_and_reset() -> Made<
             .bind(&repeated, core.heap.peek(&scope, 0))
             .map_err(|e| format!("{e:?}"))?;
     }
-    for (s, cost) in [(&repeated, 5), (&repeated, 1), (&scope, 5), (&scope, 1)] {
-        check(&mut core, 0, s, cost)?;
+    check(&mut core, 0, &repeated, 5)?;
+    check(&mut core, 0, &repeated, 1)?;
+    for (word, cost) in [(123, 5), (ACTIVE_FRAME | 1, 1), (ACTIVE_FRAME | 2, 5)] {
+        core.caches.recall.soft_deep.buf = vec![word];
+        check(&mut core, 0, &repeated, cost)?;
     }
+    core.caches.recall.soft_deep.buf.clear();
+    check(&mut core, 0, &scope, 5)?;
+    check(&mut core, 0, &scope, 1)?;
     core.reset();
     assert_eq!(core.caches.recall.soft_far.buf.len(), 0);
     let scope = wrapped_scope(&mut core, ty, 512)?;
@@ -3758,6 +3764,89 @@ fn fill_primary_to(sf: &mut super::super::recall::SoftFar, target: usize, value:
         assert!(!store_into(sf, &key, id.wrapping_mul(3), value, false));
     }
     Err(String::from("primary fill"))
+}
+
+fn cross_table_dag(deep: bool) -> Made<(Tables, Library, [TermId; 4])> {
+    let (mut tables, library, comb, _, prop) = setup_base(LIMITS)?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f = push_node(&mut tables, ExportNode::Const(comb, empty))?;
+    let var = push_node(&mut tables, ExportNode::BVar(0))?;
+    let outer = push_node(&mut tables, ExportNode::BVar(if deep { 1024 } else { 511 }))?;
+    let mut inner = push_node(&mut tables, ExportNode::BVar(if deep { 511 } else { 512 }))?;
+    for _ in 0..20 {
+        inner = push_node(&mut tables, ExportNode::App(f, inner))?;
+    }
+    let descendant = push_node(&mut tables, ExportNode::Let(prop, inner, var))?;
+    let nested = push_node(&mut tables, ExportNode::App(f, descendant))?;
+    let first = if deep {
+        push_node(&mut tables, ExportNode::Let(prop, nested, outer))?
+    } else {
+        push_node(&mut tables, ExportNode::Let(prop, var, nested))?
+    };
+    let mut second = outer;
+    for _ in 0..4 {
+        second = push_node(&mut tables, ExportNode::Let(prop, second, var))?;
+    }
+    for term in [first, second] {
+        let _ = push_node(&mut tables, ExportNode::App(term, term))?;
+    }
+    let mut wrapped = descendant;
+    for _ in 0..22 {
+        wrapped = push_node(&mut tables, ExportNode::App(var, wrapped))?;
+    }
+    let terms = [prop, first, second, wrapped].map(|id| term_of(&tables, id));
+    let [ty, a, b, last] = terms;
+    Ok((tables, library, [ty?, a?, b?, last?]))
+}
+
+#[test]
+fn cross_table_spills_admit_descendants_when_companion_headroom_returns() -> Made<()> {
+    use super::shared::ACTIVE_FRAME;
+    for deep in [true, false] {
+        let (tables, library, [ty, a, b, last]) = cross_table_dag(deep)?;
+        for max_depth in [32, 42, 23, 22] {
+            let mut core = make_core(
+                &tables,
+                &library,
+                Limits {
+                    max_depth,
+                    ..LIMITS
+                },
+                Switches::ALL,
+            );
+            let scope = wrapped_scope(&mut core, ty, 1025)?;
+            for table in [deep, !deep] {
+                let sf = target_far_mut(&mut core.caches.recall, table);
+                let live = u32::try_from(sf.buf_cap()).map_err(|_| "live")?;
+                sf.buf.push(ACTIVE_FRAME | live);
+            }
+            let first = core.eval(a, &scope);
+            if max_depth == 22 {
+                assert_eq!(first, Err(Code::DEPTH));
+                continue;
+            }
+            let value = first.map_err(|e| format!("first {deep} {max_depth} {e:?}"))?;
+            core.eval(b, &scope).map_err(|e| format!("second {e:?}"))?;
+            let companion = target_far_mut(&mut core.caches.recall, !deep);
+            assert_eq!(companion.held(), 0);
+            assert!(companion.buf.len() > 1);
+            companion.buf.clear();
+            assert_eq!(core.eval(a, &scope), Ok(value));
+            let inner = if deep {
+                scope
+            } else {
+                core.heap
+                    .bind(&scope, core.heap.peek(&scope, 0))
+                    .map_err(|e| format!("{e:?}"))?
+            };
+            let before = core.steps;
+            core.eval(last, &inner)
+                .map_err(|e| format!("wrapped {deep} {max_depth} {e:?}"))?;
+            assert_eq!(core.steps.saturating_sub(before), 23);
+            assert_eq!(target_far(&core.caches.recall, !deep).held(), 1);
+        }
+    }
+    Ok(())
 }
 
 #[test]
