@@ -224,26 +224,98 @@ enum Step {
     Join(LevelId),
 }
 
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum WalkVal {
+    Ref(ParamRef),
+    Spill(u32),
+}
+
+#[derive(Default)]
+struct Walk {
+    local: BTreeMap<LevelId, WalkVal>,
+    spill: Inter,
+}
+
+impl Walk {
+    const fn spilled(&self) -> bool {
+        !self.spill.ends.is_empty()
+    }
+
+    fn finish(
+        &self,
+        last: WalkVal,
+        sets: &Layer<'_, NameId>,
+        cache: &LevelCache<'_>,
+    ) -> Result<Resolved, Code> {
+        if let WalkVal::Ref(reference) = last
+            && !self.spilled()
+        {
+            return finalize(reference, cache.below_inter, &cache.inter);
+        }
+        let mut one = [NameId(0)];
+        let names = slice_of(last, &mut one, sets, cache, &self.spill).ok_or(Fail::Invalid)?;
+        Ok(match names {
+            [] => Resolved::Set(0),
+            [name] => Resolved::One(*name),
+            _ => Resolved::Owned(names.to_vec()),
+        })
+    }
+
+    fn lookup(&self, level: LevelId, cache: &LevelCache<'_>) -> Option<WalkVal> {
+        self.local
+            .get(&level)
+            .copied()
+            .or_else(|| cache.get(level).map(WalkVal::Ref))
+    }
+
+    fn store(
+        &mut self,
+        level: LevelId,
+        value: WalkVal,
+        cache: &mut LevelCache<'_>,
+        max_nodes: usize,
+        arena_len: usize,
+    ) {
+        if !self.spilled()
+            && let WalkVal::Ref(reference) = value
+            && cache.set(level, reference, max_nodes, arena_len)
+        {
+            return;
+        }
+        self.local.insert(level, value);
+    }
+
+    fn intern(&mut self, names: &[NameId], cache: &mut LevelCache<'_>) -> Option<WalkVal> {
+        if !self.spilled()
+            && let Some(id) = cache.inter.push(names)
+        {
+            return Some(WalkVal::Ref(ParamRef::InterOwn(id)));
+        }
+        self.spill.push(names).map(WalkVal::Spill)
+    }
+}
+
 enum Merge {
-    Reuse(ParamRef),
+    Reuse(WalkVal),
     New(Vec<NameId>),
 }
 
 fn slice_of<'s>(
-    value: ParamRef,
+    value: WalkVal,
     one: &'s mut [NameId; 1],
     sets: &'s Layer<'_, NameId>,
-    below_inter: Option<&'s Inter>,
-    own_inter: &'s Inter,
+    cache: &'s LevelCache<'_>,
+    spill: &'s Inter,
 ) -> Option<&'s [NameId]> {
     match value {
-        ParamRef::Set(id) => sets.get(id),
-        ParamRef::One(name) => {
+        WalkVal::Ref(ParamRef::Set(id)) => sets.get(id),
+        WalkVal::Ref(ParamRef::One(name)) => {
             *one = [name];
             Some(one.as_slice())
         }
-        ParamRef::InterBelow(id) => below_inter?.get(id),
-        ParamRef::InterOwn(id) => own_inter.get(id),
+        WalkVal::Ref(ParamRef::InterBelow(id)) => cache.below_inter?.get(id),
+        WalkVal::Ref(ParamRef::InterOwn(id)) => cache.inter.get(id),
+        WalkVal::Spill(id) => spill.get(id),
     }
 }
 
@@ -302,55 +374,41 @@ fn merge_sorted(a: &[NameId], b: &[NameId]) -> Vec<NameId> {
 }
 
 fn merge_two(
-    a: ParamRef,
-    b: ParamRef,
+    a: WalkVal,
+    b: WalkVal,
     sets: &Layer<'_, NameId>,
-    below_inter: Option<&Inter>,
-    own_inter: &Inter,
+    cache: &LevelCache<'_>,
+    spill: &Inter,
 ) -> Result<Merge, Code> {
-    if a == b || b == ParamRef::Set(0) {
+    if a == b || b == WalkVal::Ref(ParamRef::Set(0)) {
         return Ok(Merge::Reuse(a));
     }
-    if a == ParamRef::Set(0) {
+    if a == WalkVal::Ref(ParamRef::Set(0)) {
         return Ok(Merge::Reuse(b));
     }
     let mut one_a = [NameId(0)];
     let mut one_b = [NameId(0)];
-    let sa = slice_of(a, &mut one_a, sets, below_inter, own_inter).ok_or(Fail::Invalid)?;
-    let sb = slice_of(b, &mut one_b, sets, below_inter, own_inter).ok_or(Fail::Invalid)?;
+    let sa = slice_of(a, &mut one_a, sets, cache, spill).ok_or(Fail::Invalid)?;
+    let sb = slice_of(b, &mut one_b, sets, cache, spill).ok_or(Fail::Invalid)?;
     if sa.is_empty() {
         return Ok(Merge::Reuse(b));
     }
-    if sb.is_empty() || is_subset(sa, sb) {
+    if sb.is_empty() {
+        return Ok(Merge::Reuse(a));
+    }
+    if sa.last() < sb.first() {
+        return Ok(Merge::New([sa, sb].concat()));
+    }
+    if sb.last() < sa.first() {
+        return Ok(Merge::New([sb, sa].concat()));
+    }
+    if is_subset(sa, sb) {
         return Ok(Merge::Reuse(b));
     }
     if is_subset(sb, sa) {
         return Ok(Merge::Reuse(a));
     }
     Ok(Merge::New(merge_sorted(sa, sb)))
-}
-
-fn lookup(
-    level: LevelId,
-    cache: &LevelCache<'_>,
-    local: Option<&BTreeMap<LevelId, ParamRef>>,
-) -> Option<ParamRef> {
-    local
-        .and_then(|map| map.get(&level).copied())
-        .or_else(|| cache.get(level))
-}
-
-fn store_node(
-    level: LevelId,
-    value: ParamRef,
-    cache: &mut LevelCache<'_>,
-    local: &mut Option<BTreeMap<LevelId, ParamRef>>,
-    max_nodes: usize,
-    arena_len: usize,
-) {
-    if !cache.set(level, value, max_nodes, arena_len) {
-        local.get_or_insert_with(BTreeMap::new).insert(level, value);
-    }
 }
 
 fn finalize(
@@ -378,7 +436,7 @@ fn collect_uncached(
     arena: &LevelArena,
     sets: &Layer<'_, NameId>,
     cache: &LevelCache<'_>,
-    local: Option<&BTreeMap<LevelId, ParamRef>>,
+    walk: &Walk,
     root: LevelId,
 ) -> Result<Resolved, Code> {
     let mut todo = vec![root];
@@ -390,10 +448,10 @@ fn collect_uncached(
         if !seen.insert(at) {
             continue;
         }
-        if let Some(hit) = lookup(at, cache, local) {
+        if let Some(hit) = walk.lookup(at, cache) {
             if seen_refs.insert(hit) {
-                let slice = slice_of(hit, &mut one, sets, cache.below_inter, &cache.inter)
-                    .ok_or(Fail::Invalid)?;
+                let slice =
+                    slice_of(hit, &mut one, sets, cache, &walk.spill).ok_or(Fail::Invalid)?;
                 collected.extend(slice.iter().copied());
             }
             continue;
@@ -479,85 +537,88 @@ fn walk_dag(
 ) -> Result<Resolved, Code> {
     let arena_len = arena.len();
     let mut work = vec![Step::Visit(root)];
-    let mut values: Vec<ParamRef> = Vec::new();
-    let mut local: Option<BTreeMap<LevelId, ParamRef>> = None;
+    let mut values = Vec::new();
+    let mut walk = Walk::default();
     while let Some(step) = work.pop() {
-        match step {
+        if walk.spilled() && walk.local.len() >= max_nodes.min(INTER_MAX_SETS) {
+            return collect_uncached(arena, sets, cache, &walk, root);
+        }
+        let (cur, value) = match step {
             Step::Visit(cur) => {
-                if let Some(found) = lookup(cur, cache, local.as_ref()) {
+                if let Some(found) = walk.lookup(cur, cache) {
                     values.push(found);
                     continue;
                 }
-                match arena.get(cur).ok_or(Fail::Invalid)? {
-                    Level::Zero => {
-                        store_node(
-                            cur,
-                            ParamRef::Set(0),
-                            cache,
-                            &mut local,
-                            max_nodes,
-                            arena_len,
-                        );
-                        values.push(ParamRef::Set(0));
-                    }
+                let value = match arena.get(cur).ok_or(Fail::Invalid)? {
+                    Level::Zero => WalkVal::Ref(ParamRef::Set(0)),
+                    Level::Param(name) if name.0 < ONE_TAG => WalkVal::Ref(ParamRef::One(name)),
                     Level::Param(name) => {
-                        let value = if name.0 < ONE_TAG {
-                            ParamRef::One(name)
-                        } else if let Some(id) = cache.inter.push(&[name]) {
-                            ParamRef::InterOwn(id)
-                        } else {
-                            return collect_uncached(arena, sets, cache, local.as_ref(), root);
+                        let Some(value) = walk.intern(&[name], cache) else {
+                            return collect_uncached(arena, sets, cache, &walk, root);
                         };
-                        store_node(cur, value, cache, &mut local, max_nodes, arena_len);
-                        values.push(value);
+                        value
                     }
                     Level::Succ(inner) => {
-                        if let Some(found) = lookup(inner, cache, local.as_ref()) {
-                            store_node(cur, found, cache, &mut local, max_nodes, arena_len);
-                            values.push(found);
-                        } else {
+                        let Some(found) = walk.lookup(inner, cache) else {
                             work.push(Step::Succ(cur));
                             work.push(Step::Visit(inner));
-                        }
+                            continue;
+                        };
+                        found
                     }
                     Level::Max(a, b) | Level::IMax(a, b) => {
                         work.push(Step::Join(cur));
                         work.push(Step::Visit(a));
                         work.push(Step::Visit(b));
+                        continue;
                     }
-                }
+                };
+                (cur, value)
             }
-            Step::Succ(cur) => {
-                let value = values.last().copied().ok_or(Fail::Invalid)?;
-                store_node(cur, value, cache, &mut local, max_nodes, arena_len);
-            }
+            Step::Succ(cur) => (cur, values.pop().ok_or(Fail::Invalid)?),
             Step::Join(cur) => {
                 let a = values.pop().ok_or(Fail::Invalid)?;
                 let b = values.pop().ok_or(Fail::Invalid)?;
-                let merged = merge_two(a, b, sets, cache.below_inter, &cache.inter)?;
+                let merged = merge_two(a, b, sets, cache, &walk.spill)?;
                 if work.is_empty() {
-                    return Ok(match merged {
-                        Merge::Reuse(value) => finalize(value, cache.below_inter, &cache.inter)?,
-                        Merge::New(names) => Resolved::Owned(names),
-                    });
+                    return match merged {
+                        Merge::Reuse(existing) => walk.finish(existing, sets, cache),
+                        Merge::New(names) => Ok(Resolved::Owned(names)),
+                    };
                 }
                 let value = match merged {
                     Merge::Reuse(existing) => existing,
                     Merge::New(names) => {
-                        if let Some(existing) = sets.find(&names) {
-                            ParamRef::Set(existing)
-                        } else if let Some(id) = cache.inter.push(&names) {
-                            ParamRef::InterOwn(id)
+                        if !walk.spilled()
+                            && let Some(existing) = sets.find(&names)
+                        {
+                            WalkVal::Ref(ParamRef::Set(existing))
+                        } else if let Some(value) = walk.intern(&names, cache) {
+                            value
                         } else {
-                            return collect_uncached(arena, sets, cache, local.as_ref(), root);
+                            return collect_uncached(arena, sets, cache, &walk, root);
                         }
                     }
                 };
-                store_node(cur, value, cache, &mut local, max_nodes, arena_len);
-                values.push(value);
+                (cur, value)
             }
-        }
+        };
+        walk.store(cur, value, cache, max_nodes, arena_len);
+        values.push(value);
     }
     let last = values.pop().ok_or(Fail::Invalid)?;
-    finalize(last, cache.below_inter, &cache.inter)
+    walk.finish(last, sets, cache)
+}
+
+#[cfg(test)]
+pub(super) fn walk_pair(
+    arena: &LevelArena,
+    sets: &Layer<'_, NameId>,
+    cache: &mut LevelCache<'_>,
+    max_nodes: usize,
+    root: LevelId,
+) -> Result<(Resolved, Resolved), Code> {
+    let expected = collect_uncached(arena, sets, &LevelCache::new(), &Walk::default(), root)?;
+    let actual = walk_dag(arena, sets, cache, max_nodes, root)?;
+    Ok((actual, expected))
 }

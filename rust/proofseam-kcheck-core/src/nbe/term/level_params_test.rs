@@ -1045,3 +1045,89 @@ fn distinct_overlapping_roots_keep_only_the_wide_union() -> Result<(), Code> {
     }
     Ok(())
 }
+
+fn compare_walk(meta: &mut Meta<'_>, arena: &LevelArena, root: LevelId) -> Result<(), Code> {
+    let (actual, expected) = super::level_params::walk_pair(
+        arena,
+        &meta.sets,
+        &mut meta.level_cache,
+        meta.max_nodes,
+        root,
+    )?;
+    let names = |value| match value {
+        super::Resolved::Set(id) => meta.sets.get(id).map(<[_]>::to_vec).ok_or(Fail::Invalid),
+        super::Resolved::One(name) => Ok(vec![name]),
+        super::Resolved::Owned(set) => Ok(set),
+    };
+    let reference = names(expected)?;
+    assert_eq!(names(actual)?, reference);
+    assert_eq!(reference, ref_collect(arena, root)?);
+    Ok(())
+}
+
+#[test]
+fn shared_prefixes_match_uncached_across_name_and_spill_limits() -> Result<(), Code> {
+    for count in (360_u32..=365).chain([400, 511, 512, 513]) {
+        let mut arena = LevelArena::with_limits(Limits {
+            max_depth: crate::limits::MAX_LEVEL_HEIGHT,
+            ..Limits::DEFAULT
+        });
+        let first = arena.param(NameId(1)).ok_or(Fail::Nodes)?;
+        let mut chain = first;
+        for i in 2..=count {
+            let next = arena.param(NameId(i)).ok_or(Fail::Nodes)?;
+            chain = arena.max(chain, next).ok_or(Fail::Nodes)?;
+        }
+        let succ = arena.succ(chain).ok_or(Fail::Nodes)?;
+        let shared = arena.imax(succ, chain).ok_or(Fail::Nodes)?;
+        let duplicate = arena.max(first, shared).ok_or(Fail::Nodes)?;
+        let high = arena.param(NameId(u32::MAX)).ok_or(Fail::Nodes)?;
+        let root = arena.max(high, duplicate).ok_or(Fail::Nodes)?;
+        let zero = arena.zero();
+        let empty = arena.succ(zero).ok_or(Fail::Nodes)?;
+        let base = Meta::new(arena.len(), 1 << 20);
+        for switches in [Switches::NONE, Switches::ALL] {
+            let mut meta = Meta::over(&base, switches.has(5));
+            for limit in [arena.len(), 2] {
+                meta.max_nodes = limit;
+                compare_walk(&mut meta, &arena, root)?;
+                if count >= 362 {
+                    assert_eq!(meta.level_cache.inter_stats(), (360, 65_340));
+                    assert!(meta.level_cache.own_len() <= index(succ.0).min(limit));
+                }
+                for level in [
+                    root, duplicate, shared, succ, chain, first, high, empty, zero,
+                ] {
+                    compare_walk(&mut meta, &arena, level)?;
+                }
+                meta.forget();
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn wide_shared_dags_match_uncached_across_set_limits() -> Result<(), Code> {
+    let mut arena = LevelArena::new();
+    let mut leaves = Vec::new();
+    for i in 0..4097_u32 {
+        let name = NameId(u32::MAX.saturating_sub(i));
+        leaves.push(arena.param(name).ok_or(Fail::Nodes)?);
+    }
+    for count in [2047, 2048, 2049, 4095, 4096, 4097] {
+        let wide = balanced_max(&mut arena, leaves.get(..count).ok_or(Fail::Invalid)?)?;
+        let next = arena.succ(wide).ok_or(Fail::Nodes)?;
+        let root = arena.imax(next, wide).ok_or(Fail::Nodes)?;
+        let mut meta = Meta::new(arena.len(), 1 << 20);
+        compare_walk(&mut meta, &arena, root)?;
+        let (sets, names) = meta.level_cache.inter_stats();
+        assert_eq!(sets, count.saturating_mul(2).saturating_sub(1).min(4096));
+        assert!(names <= 65_536);
+        let before = meta.level_cache.own_len();
+        compare_walk(&mut meta, &arena, root)?;
+        assert_eq!(meta.level_cache.own_len(), before);
+        assert_eq!(meta.level_cache.inter_stats(), (sets, names));
+    }
+    Ok(())
+}
