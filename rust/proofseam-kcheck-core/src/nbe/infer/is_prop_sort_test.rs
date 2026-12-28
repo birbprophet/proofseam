@@ -1,7 +1,7 @@
 use alloc::format;
 
 use super::super::fail::{Fail, Res};
-use super::super::model::script::{Made, Script, Session, Setup};
+use super::super::model::script::{Made, Script, Session, Setup, Verdict, current};
 use super::super::state::{Core, Mode, Switches};
 use super::super::value::{Cell, Val};
 use crate::error::KernelError;
@@ -100,6 +100,9 @@ fn with_core<T>(
 #[test]
 fn is_prop_rejects_stuck_sorts_and_preserves_valid_projections() -> Made<()> {
     let base = Script::parse(BASE_SCRIPT)?;
+    for v320 in [false, true] {
+        assert_eq!(current(&base, v320), Some(Verdict::Accept));
+    }
     for switches in [Switches::ALL, Switches::NONE] {
         with_core(&base, switches, |core| {
             let (owner_name, _) = lookup_const(core, "Owner")?;
@@ -155,6 +158,9 @@ fn is_prop_rejects_stuck_sorts_and_preserves_valid_projections() -> Made<()> {
         "{BASE_SCRIPT}(def observe () (-> stuckOwner Bool) (\\ (proof stuckOwner) (. Owner 0 proof)))\n"
     );
     let observe_script = Script::parse(&observe_text)?;
+    for v320 in [false, true] {
+        assert_eq!(current(&observe_script, v320), Some(Verdict::Reject));
+    }
     for switches in [Switches::ALL, Switches::NONE] {
         let setup = Setup {
             switches,
@@ -172,6 +178,9 @@ fn is_prop_rejects_stuck_sorts_and_preserves_valid_projections() -> Made<()> {
          (def projProp () (-> GoodPropBox P) (\\ (x GoodPropBox) (. GoodPropBox 0 x)))\n"
     );
     let good_script = Script::parse(&good_text)?;
+    for v320 in [false, true] {
+        assert_eq!(current(&good_script, v320), Some(Verdict::Accept));
+    }
     for switches in [Switches::ALL, Switches::NONE] {
         let setup = Setup {
             switches,
