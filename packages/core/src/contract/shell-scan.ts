@@ -33,7 +33,7 @@ interface Element {
   readonly setup: boolean;
   readonly external: boolean;
   enforced: boolean;
-  neutralized: boolean;
+  live: boolean;
 }
 
 const INERT = new Set([
@@ -567,8 +567,10 @@ const collect = (text: string, shell: string | undefined) => {
       if (frame.total && !frame.falls) leave("succeed", 1);
       closed = frames.pop();
     };
-    if (statement.closes && top().kind === "case")
+    if (statement.closes && top().kind === "case") {
       for (const element of previous) element.enforced = false;
+      for (const element of previous) element.live = false;
+    }
     const listed = elements.length;
     if (statement.closes) {
       if (top().kind === "(") close();
@@ -643,7 +645,6 @@ const collect = (text: string, shell: string | undefined) => {
         swallows({ ...flow, operators: ends });
       for (const member of closed.members) {
         if (lost || top().condition) member.enforced = false;
-        if (lost) member.neutralized = true;
         top().members.push(member);
       }
     }
@@ -680,7 +681,7 @@ const collect = (text: string, shell: string | undefined) => {
           !BUILTINS.has(nameOf(name)),
         writes: runs && />(?!&|\s*\/dev\/null)/u.test(command),
         enforced: runs && !(at === 0 && negated) && executable,
-        neutralized: executable && (lost || (at === 0 && negated)),
+        live: reachable() && !skipped && !succeeds && executable,
       };
       elements.push(element);
       if (at > 0 && Str.startsWith("function ")(command)) {
@@ -761,7 +762,7 @@ export const commandEnforced = (input: {
       startsCommand({ run, required, from, element }) &&
       touched.length > 0
     ) {
-      if (Arr.some(touched, (e) => e.neutralized)) return false;
+      if (Arr.some(touched, (e) => e.live && !e.enforced)) return false;
       if (Arr.every(touched, (e) => e.enforced)) matched = true;
     }
   }
