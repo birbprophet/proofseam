@@ -17,6 +17,12 @@
         "rust": {
           "contents": "read"
         },
+        "rust-check": {
+          "contents": "read"
+        },
+        "rust-cli": {
+          "contents": "read"
+        },
         "select": {
           "contents": "read"
         },
@@ -39,6 +45,8 @@
         "packages",
         "ready",
         "rust",
+        "rust-check",
+        "rust-cli",
         "select",
         "shards",
         "static"
@@ -57,7 +65,17 @@
         {
           "job": "rust",
           "stepName": "Check Rust",
-          "runIncludes": "vp run rust:test"
+          "runIncludes": "cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core"
+        },
+        {
+          "job": "rust-check",
+          "stepName": "Check Rust lint",
+          "runIncludes": "vp run rust:check"
+        },
+        {
+          "job": "rust-cli",
+          "stepName": "Check Rust CLI",
+          "runIncludes": "cargo test --manifest-path rust/Cargo.toml --workspace --exclude proofseam-kcheck-core"
         },
         {
           "job": "select",
@@ -189,10 +207,26 @@
     {
       "id": "job:rust",
       "category": "workflow",
-      "oracleDigest": "sha256:098307157f9d4cda191f747caf0fc7de821a1ede291627440a3f5c370d28f3d9",
+      "oracleDigest": "sha256:fe345e4e7f7a07f2d0372ff6d67a6df1ea7a8a4b2f2e611b55b8e54579e090cb",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job rust keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "job:rust-check",
+      "category": "workflow",
+      "oracleDigest": "sha256:3afdb0c48c1d124c7a5396f5392c0cc9d3ddc482f0794fb7e793d5cfa7f36595",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job rust-check keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "job:rust-cli",
+      "category": "workflow",
+      "oracleDigest": "sha256:83c33a6d15a67ed656b9de8fa4b97762b43d6459bd424b4f430c2d85d7846833",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job rust-cli keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
     },
     {
       "id": "job:select",
@@ -317,15 +351,31 @@
     {
       "id": "step:ready/Confirm all required checks passed",
       "category": "workflow",
-      "oracleDigest": "sha256:c172468bb77b89e43489157dad9e50da7a2017133cae658f4493aeff137eb85f",
+      "oracleDigest": "sha256:eac91374d2c8be84b9897922778237e198825f8c71b982a18ef4244afb5c597a",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Confirm all required checks passed\" of job ready keeps its exact command, condition, and environment."
     },
     {
+      "id": "step:rust-check/Check Rust lint",
+      "category": "workflow",
+      "oracleDigest": "sha256:6d3d9509165f381030938d01717529213cbed68977acfc8df953fcd2996c75d6",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check Rust lint\" of job rust-check keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:rust-cli/Check Rust CLI",
+      "category": "workflow",
+      "oracleDigest": "sha256:4939a88b419abd3039a4c1b42d58d28655b876a15353c82d6c096579507e8002",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check Rust CLI\" of job rust-cli keeps its exact command, condition, and environment."
+    },
+    {
       "id": "step:rust/Check Rust",
       "category": "workflow",
-      "oracleDigest": "sha256:6f310841a43e67e377e3909cda079c602db9c181f254e44052fa24f3652b5afb",
+      "oracleDigest": "sha256:b5ab037d5875d5b657ae6ea1927ed8b67ccd75ae6cf79edbe4295d7e833c9c43",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check Rust\" of job rust keeps its exact command, condition, and environment."
@@ -411,5 +461,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:fe8bff026d0e332c6880dc40a9aa206628338f924f251a4bd51a16f3185e5e62"
+  "manifestDigest": "sha256:49b8861f465b2a4145d42ff6f5b28defc37ccfb41b2d2e785a552256d6770b16"
 }

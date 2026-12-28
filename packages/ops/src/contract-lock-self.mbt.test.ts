@@ -49,6 +49,8 @@ const INVARIANTS = [
   "job:packages",
   "job:ready",
   "job:rust",
+  "job:rust-check",
+  "job:rust-cli",
   "job:select",
   "job:shards",
   "job:static",
@@ -65,6 +67,8 @@ const INVARIANTS = [
   "script:web:test",
   "step:packages/Check packages",
   "step:ready/Confirm all required checks passed",
+  "step:rust-check/Check Rust lint",
+  "step:rust-cli/Check Rust CLI",
   "step:rust/Check Rust",
   "step:select/Select affected shards",
   "step:shards/Check Lean",
@@ -138,7 +142,7 @@ const EDITS = {
   otherAction: {
     find: "uses: actions/cache@",
     replace: "uses: other/cache@",
-    breaks: ["job:rust"],
+    breaks: ["job:rust-check"],
   },
   addedTask: {
     file: "tasks",
@@ -178,7 +182,7 @@ const EDITS = {
   localAction: {
     find: "uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
     replace: "uses: ./restore",
-    breaks: ["unpinned-action-sha", "job:shards"],
+    breaks: ["unpinned-action-sha", "job:rust"],
   },
   workflowWrite: {
     find: "permissions:\n  contents: read\n",
@@ -212,8 +216,8 @@ const EDITS = {
     breaks: ["missing-required-job", "job:static", "ready-failure-propagation"],
   },
   droppedNeed: {
-    find: "needs: [select, static, packages, rust, shards]",
-    replace: "needs: [select, static, packages, rust]",
+    find: "needs: [select, static, packages, rust-check, rust, rust-cli, shards]",
+    replace: "needs: [select, static, packages, rust-check, rust, rust-cli]",
     breaks: ["ready-failure-propagation"],
   },
   conditionalReady: {
@@ -349,8 +353,9 @@ const EDITS = {
     breaks: ["job:packages"],
   },
   weakRust: {
-    find: "          vp run rust:test\n",
-    replace: "          vp run rust:test || true\n",
+    find: "          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core\n",
+    replace:
+      "          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core || true\n",
     breaks: ["step:rust/Check Rust", "neutralized-gate-command"],
   },
   weakFormal: {
@@ -687,7 +692,8 @@ it.effect(
                 : `      - name: Confirm extra\n        env:\n${READS[reads]}`;
             const confirm =
               "      - name: Confirm all required checks passed\n";
-            const needs = "needs: [select, static, packages, rust, shards]";
+            const needs =
+              "needs: [select, static, packages, rust-check, rust, rust-cli, shards]";
             const workflow = edit(
               confirm,
               `${step}${confirm}`
@@ -695,7 +701,7 @@ it.effect(
               edit(
                 needs,
                 needed
-                  ? "needs: [select, static, packages, rust, shards, extra]"
+                  ? "needs: [select, static, packages, rust-check, rust, rust-cli, shards, extra]"
                   : needs
               )(edit("  ready:\n", `${JOB}  ready:\n`)(REAL.workflow))
             );
@@ -727,7 +733,7 @@ const STEP_START = "\n      - ";
 const jobSteps = (id: string) => {
   const [before, rest] = Str.split(`\n  ${id}:\n`)(REAL.workflow);
   assert.isDefined(rest);
-  const end = /\n {2}[a-z]+:\n/u.exec(rest)?.index ?? rest.length;
+  const end = /\n {2}[a-z-]+:\n/u.exec(rest)?.index ?? rest.length;
   const [head, ...steps] = Str.split(STEP_START)(
     Str.trimEnd(Str.slice(0, end)(rest))
   );

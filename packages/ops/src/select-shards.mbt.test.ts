@@ -745,7 +745,7 @@ it.effect(
       assert.notInclude(wf, "statuses: write");
       assert.strictEqual(
         Str.split("mold-${{ env.MOLD_VERSION }}")(wf).length - 1,
-        6
+        17
       );
       const steps = Str.split("\n      - ")(wf);
       const step = (name: string): string => {
