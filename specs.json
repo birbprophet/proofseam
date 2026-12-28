@@ -2994,7 +2994,8 @@
         "rust/proofseam-kcheck-core/src/table.rs",
         "rust/proofseam-kcheck-core/src/defeq.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
-        "rust/proofseam-kcheck/tests/support/snapshot.rs"
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3043,54 +3044,6 @@
           "file": "rust/proofseam-kcheck-core/src/table.rs",
           "find": "&& keep(entry.0) && self.store(entry) {",
           "replace": "&& (true || keep(entry.0)) && self.store(entry) {",
-          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/table.rs",
-          "find": "&& self.store(entry) {\n                self.len = self.len.saturating_add(1);",
-          "replace": "&& self.store(entry) {\n                self.len = self.len.saturating_add(0);",
-          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/table.rs",
-          "find": "&& keep(entry.0) && self.store(entry) {",
-          "replace": "&& keep(entry.0) && self.slot(entry.0).is_some() {",
-          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/table.rs",
-          "find": "self.slots.fill((EMPTY_KEY, 0));",
-          "replace": "self.slots.truncate(self.slots.len());",
-          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
-          "find": "pair_key(t.0.max(s.0), t.0.min(s.0))",
-          "replace": "pair_key(t.0.min(s.0), t.0.max(s.0))",
-          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
-          "find": "pair_key(t.0.min(s.0), t.0.max(s.0))",
-          "replace": "pair_key(t.0.max(s.0), t.0.min(s.0))",
-          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
-          "find": "pair_key(t.0.min(s.0), t.0.max(s.0))",
-          "replace": "pair_key(t.0, s.0)",
-          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
-          "find": "} else {\n            self.unequal.insert(key, 0);",
-          "replace": "} else {\n            self.equal.insert(key, 0);",
-          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
-          "find": "if self.unequal.get(key).is_some() {\n            return Ok(false);\n        }\n        self.enter_depth()?;",
-          "replace": "if self.unequal.get(key).is_some() {\n            return Ok(true);\n        }\n        self.enter_depth()?;",
           "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
         }
       ]
@@ -3498,7 +3451,8 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/tape-replay.fake.ts",
         "packages/core/src/verifier/axiom-closure-2.mbt.test.ts",
-        "packages/core/src/verifier/axiom-closure-3.mbt.test.ts"
+        "packages/core/src/verifier/axiom-closure-3.mbt.test.ts",
+        "packages/core/src/verifier/axiom-closure-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3518,7 +3472,8 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/tape-replay.fake.ts",
         "packages/core/src/verifier/axiom-closure-2.mbt.test.ts",
-        "packages/core/src/verifier/axiom-closure.mbt.test.ts"
+        "packages/core/src/verifier/axiom-closure.mbt.test.ts",
+        "packages/core/src/verifier/axiom-closure-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3538,7 +3493,8 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/tape-replay.fake.ts",
         "packages/core/src/verifier/axiom-closure.mbt.test.ts",
-        "packages/core/src/verifier/axiom-closure-3.mbt.test.ts"
+        "packages/core/src/verifier/axiom-closure-3.mbt.test.ts",
+        "packages/core/src/verifier/axiom-closure-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -3550,11 +3506,6 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(root :: members).foldl (fun d n => d.insert n axs) m.done",
           "replace": "(root :: members).foldl (fun d n => d.insert n #[]) m.done"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "| .opaqueInfo v => return (c, [], [v.type, v.value])",
-          "replace": "| .opaqueInfo v => return (c, [], [v.type])"
         }
       ]
     },
@@ -8382,7 +8333,8 @@
         "packages/core/src/verifier/olean-stage.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
-        "packages/core/src/verifier/statement-closure-2.mbt.test.ts"
+        "packages/core/src/verifier/statement-closure-2.mbt.test.ts",
+        "packages/core/src/verifier/statement-closure-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -8405,18 +8357,14 @@
         "packages/core/src/verifier/olean-stage.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
-        "packages/core/src/verifier/statement-closure.mbt.test.ts"
+        "packages/core/src/verifier/statement-closure.mbt.test.ts",
+        "packages/core/src/verifier/statement-closure-3.mbt.test.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
           "replace": ""
-        },
-        {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": "(mods.filter (· != targetStr)).mapM",
-          "replace": "(mods.take 0).mapM"
         }
       ],
       "timeoutSeconds": 120
@@ -10245,7 +10193,10 @@
       "timeoutSeconds": 120
     },
     "packages/core/src/contract/shell-scan.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/shell-scan.ts"],
+      "covers": [
+        "packages/core/src/contract/shell-scan.ts",
+        "packages/core/src/contract/shell-scan-2.mbt.test.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/shell-scan.ts",
@@ -10503,258 +10454,6 @@
           "file": "packages/core/src/contract/shell-scan.ts",
           "find": "negated: at === 0 && negated,",
           "replace": "negated: false,",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "at > 0 ? insideCompound(command) : command",
-          "replace": "command",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (frame.total && !frame.falls) leave(\"succeed\", 1);",
-          "replace": "",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "leave(succeeds ? \"succeed\" : \"fail\");",
-          "replace": "top().dead = true;",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (frame.kind === \"(\" || frame.defines) return;",
-          "replace": "if (frame.kind === \"(\" || frame.lost) return;",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (!balanced || frames.length > 0)",
-          "replace": "if (false)",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "open(\"(\", negated || operators.length > 0)",
-          "replace": "open(\"(\", negated)",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "open(\"(\", negated || operators.length > 0)",
-          "replace": "open(\"(\", operators.length > 0)",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "frameOf(kind, lost || inFunction, inFunction)",
-          "replace": "frameOf(kind, lost)",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
-          "replace": "if (on && ended)",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "root.dead ||= /exit(?:_|$)/u.test(command);",
-          "replace": "",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "startsCommand({ run, required, from, element }) &&",
-          "replace": "",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "while (COMPOUND.test(rest) || /^!(?:\\s|$)/u.test(rest)) {",
-          "replace": "while (COMPOUND.test(rest)) {",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "endsWord({ run, required, from, data }) &&",
-          "replace": "",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "return data[end] !== true && ",
-          "replace": "return ",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "while (run[end] === \"\\\\\" && run[end + 1] === \"\\n\") end += 2;",
-          "replace": "",
-          "killedBy": "required text counts only as whole words that bash hands to the command"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (/\\\\\\s?$/u.test(required)) return false;",
-          "replace": "",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "return data[end - 1] === false;",
-          "replace": "return false;",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "element.external &&",
-          "replace": "true &&",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
-          "replace": "true &&",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
-          "replace": "/\\s$/u.test(words) &&",
-          "killedBy": "required text counts only as whole words that bash hands to the command"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
-          "replace": "true",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
-          "replace": "!/[<>]$/u.test(Str.trimEnd(words))",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (redirect === undefined) {",
-          "replace": "if (true) {",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (kept !== \"\" && !operand) words.push(kept);",
-          "replace": "",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "operand = /[<>][|&]?$/u.test(redirect);",
-          "replace": "",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "!SETUP.has(nameOf(name)) &&",
-          "replace": "",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "!TESTS.has(nameOf(name)) &&",
-          "replace": "",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "!BUILTINS.has(nameOf(name)),",
-          "replace": "true,",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "(e.enforced && !e.setup)",
-          "replace": "e.enforced",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "for (const element of previous) element.enforced = false;",
-          "replace": "for (const element of previous) void element;",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (ch === \"(\" && (!starts || next === \"(\")) {",
-          "replace": "if (false) {",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "ansi = ch === \"'\" && Str.endsWith(\"$\")(source);",
-          "replace": "ansi = false;",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (quote !== \"'\" && ch === \"{\" && before === \"$\") {",
-          "replace": "if (false) {",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "hide(backtickEnd(text, at));",
-          "replace": "hide(Math.max(at + 1, indexFrom(text, \"`\", at + 1) + 1));",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "tabs: heredoc[1] === \"-\",",
-          "replace": "tabs: true,",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (arg === \"--\" || arg === \"-\") ended = true;",
-          "replace": "",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
-          "replace": "if (on && (frames.length > 0 || operators.length > 0))",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "!LOOKUP.test(command) &&",
-          "replace": "",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "!VARIABLE.test(name) &&",
-          "replace": "",
-          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "else source += /[A-Za-z0-9]/u.test(next) ? next : \"_\";",
-          "replace": "else source += \"_\";",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "hide(afterHeredoc(text, at, delimiter));",
-          "replace": "",
-          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
-        },
-        {
-          "file": "packages/core/src/contract/shell-scan.ts",
-          "find": "Arr.some(elements, (e) => (e.enforced && !e.setup) || e.writes)",
-          "replace": "true",
           "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
         }
       ]
@@ -19637,7 +19336,10 @@
       "timeoutSeconds": 120
     },
     "packages/core/src/contract/adversarial-seam-harness.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/adversarial-seam-harness.ts"],
+      "covers": [
+        "packages/core/src/contract/adversarial-seam-harness.ts",
+        "packages/core/src/contract/adversarial-seam-harness-2.mbt.test.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
@@ -19890,258 +19592,6 @@
           "find": "if (states < queue.length)\n",
           "replace": "if (false)\n",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "if (exercised[fault] === 0)",
-          "replace": "if (false)",
-          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "if (!acceptedKinds.has(request._tag))",
-          "replace": "if (false)",
-          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "r._tag !== \"spend\" || Arr.some(s.pools, (p) => p.pool === r.pool)",
-          "replace": "true",
-          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "kit.uniqueBy(s.faults, (f) => f) &&",
-          "replace": "",
-          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "deliver(10_000, 2, \"invoice\", 1),",
-          "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for narrowNonceWindow scenario 2"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "accepted: input.violations.length === 0,",
-          "replace": "accepted: true,",
-          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "return attempt.mustAccept\n",
-          "replace": "return false\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for globalExternalId scenario 1"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "request.version <= attempt.versionFloor",
-          "replace": "false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "request.version <= attempt.versionFloor",
-          "replace": "request.version < attempt.versionFloor - 1",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "Math.max(n, e.version)\n        : n",
-          "replace": "n\n        : n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "if (sources.length === 0) unexplained();",
-          "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "if (replies > 1)",
-          "replace": "if (false)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "acceptedOnce(from, identity(g));",
-          "replace": "acceptedOnce(() => false, identity(g));",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "acceptedOnce(from, slot(e));",
-          "replace": "acceptedOnce(() => false, slot(e));",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 2"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "(b) => a.epoch === b.epoch",
-          "replace": "() => false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for staleCheck scenario 12"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "? ineligible(scenario, a, request, `requests[${String(i)}]`)",
-          "replace": "? []",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 2"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "lost: a.wrote\n",
-          "replace": "lost: true\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for inventsOnRecover scenario 5"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "else if (epoch === before.governance.epoch) {",
-          "replace": "else if (false) {",
-          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "if (bulk[0] !== undefined) return Result.fail(bulk[0]);",
-          "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for bulkRecover scenario 1"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "if (rerun.length > 0) return rerun;",
-          "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "x.transaction !== true &&",
-          "replace": "false &&",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "followed !== follow.length ||",
-          "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "|| (follow.length === 0 && findings.size === 0)",
-          "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "if (allowed(via)) followed = node.depth + 1;",
-          "replace": "followed = follow?.length ?? 0;",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "want !== got",
-          "replace": "want === undefined && want !== got",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for overwriteSubject scenario 7"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "    if (call.attempt.outcome === \"accepted\") out.push(...halted(call));",
-          "replace": "    if (call.attempt.outcome === null) out.push(...halted(call));",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "[[...lost, ...halted(call)]]",
-          "replace": "[[...lost]]",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "    attempt.outcome === \"accepted\" ||\n    (attempt.lost !== null &&",
-          "replace": "    (attempt.lost !== null &&",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "(isCurrent(r) ||",
-          "replace": "(",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "r.epoch < now.governance.epoch",
-          "replace": "false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 15"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "r.epoch < now.governance.epoch",
-          "replace": "r.epoch > now.governance.epoch",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "lifts.includes(i) && tookEffect(c)",
-          "replace": "lifts.includes(i)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "lifts.includes(i) && tookEffect(c)",
-          "replace": "tookEffect(c)",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "          lost: null,\n          lifts: null,\n",
-          "replace": "          lost: null,\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "          lost: null,\n          lifts: null,\n",
-          "replace": "          lifts: null,\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "          lifts: a.lifts,\n",
-          "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "        lifts: attempt.lifts,\n",
-          "replace": "",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for withdrawsResume scenario 6"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "? [...a.lifts, index]",
-          "replace": "? a.lifts",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "                ? resuming\n",
-          "replace": "                ? []\n",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "request._tag === \"spend\" && current.mode !== \"active\"",
-          "replace": "false",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "mustAccept: false,\n              lifts",
-          "replace": "mustAccept: a.mustAccept,\n              lifts",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "(breaches) => breaches.length === 0",
-          "replace": "() => true",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         }
       ],
       "timeoutSeconds": 120
@@ -24582,6 +24032,623 @@
           "find": "wrapErr({ mod, lbl, ms, closure: local.closure })",
           "replace": "wrapErr({ mod, lbl, ms })",
           "killedBy": "wide derived equality and bounded options verify, and refusals name the module and cause"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
+        "rust/proofseam-kcheck-core/src/table.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/table.rs",
+          "find": "&& self.store(entry) {\n                self.len = self.len.saturating_add(1);",
+          "replace": "&& self.store(entry) {\n                self.len = self.len.saturating_add(0);",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/table.rs",
+          "find": "&& keep(entry.0) && self.store(entry) {",
+          "replace": "&& keep(entry.0) && self.slot(entry.0).is_some() {",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/table.rs",
+          "find": "self.slots.fill((EMPTY_KEY, 0));",
+          "replace": "self.slots.truncate(self.slots.len());",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "pair_key(t.0.max(s.0), t.0.min(s.0))",
+          "replace": "pair_key(t.0.min(s.0), t.0.max(s.0))",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "pair_key(t.0.min(s.0), t.0.max(s.0))",
+          "replace": "pair_key(t.0.max(s.0), t.0.min(s.0))",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "pair_key(t.0.min(s.0), t.0.max(s.0))",
+          "replace": "pair_key(t.0, s.0)",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "} else {\n            self.unequal.insert(key, 0);",
+          "replace": "} else {\n            self.equal.insert(key, 0);",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "if self.unequal.get(key).is_some() {\n            return Ok(false);\n        }\n        self.enter_depth()?;",
+          "replace": "if self.unequal.get(key).is_some() {\n            return Ok(true);\n        }\n        self.enter_depth()?;",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        }
+      ]
+    },
+    "packages/core/src/contract/shell-scan-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/shell-scan.ts",
+        "packages/core/src/contract/shell-scan.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "at > 0 ? insideCompound(command) : command",
+          "replace": "command",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (frame.total && !frame.falls) leave(\"succeed\", 1);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "leave(succeeds ? \"succeed\" : \"fail\");",
+          "replace": "top().dead = true;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (frame.kind === \"(\" || frame.defines) return;",
+          "replace": "if (frame.kind === \"(\" || frame.lost) return;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (!balanced || frames.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", negated)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", operators.length > 0)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "frameOf(kind, lost || inFunction, inFunction)",
+          "replace": "frameOf(kind, lost)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
+          "replace": "if (on && ended)",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "root.dead ||= /exit(?:_|$)/u.test(command);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "startsCommand({ run, required, from, element }) &&",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (COMPOUND.test(rest) || /^!(?:\\s|$)/u.test(rest)) {",
+          "replace": "while (COMPOUND.test(rest)) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "endsWord({ run, required, from, data }) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end] !== true && ",
+          "replace": "return ",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (run[end] === \"\\\\\" && run[end + 1] === \"\\n\") end += 2;",
+          "replace": "",
+          "killedBy": "required text counts only as whole words that bash hands to the command"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (/\\\\\\s?$/u.test(required)) return false;",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end - 1] === false;",
+          "replace": "return false;",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "element.external &&",
+          "replace": "true &&",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "true &&",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "/\\s$/u.test(words) &&",
+          "killedBy": "required text counts only as whole words that bash hands to the command"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "true",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "!/[<>]$/u.test(Str.trimEnd(words))",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (redirect === undefined) {",
+          "replace": "if (true) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (kept !== \"\" && !operand) words.push(kept);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "operand = /[<>][|&]?$/u.test(redirect);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!SETUP.has(nameOf(name)) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!TESTS.has(nameOf(name)) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!BUILTINS.has(nameOf(name)),",
+          "replace": "true,",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(e.enforced && !e.setup)",
+          "replace": "e.enforced",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "for (const element of previous) element.enforced = false;",
+          "replace": "for (const element of previous) void element;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (ch === \"(\" && (!starts || next === \"(\")) {",
+          "replace": "if (false) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "ansi = ch === \"'\" && Str.endsWith(\"$\")(source);",
+          "replace": "ansi = false;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (quote !== \"'\" && ch === \"{\" && before === \"$\") {",
+          "replace": "if (false) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "hide(backtickEnd(text, at));",
+          "replace": "hide(Math.max(at + 1, indexFrom(text, \"`\", at + 1) + 1));",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "tabs: heredoc[1] === \"-\",",
+          "replace": "tabs: true,",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (arg === \"--\" || arg === \"-\") ended = true;",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
+          "replace": "if (on && (frames.length > 0 || operators.length > 0))",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!LOOKUP.test(command) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!VARIABLE.test(name) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "else source += /[A-Za-z0-9]/u.test(next) ? next : \"_\";",
+          "replace": "else source += \"_\";",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "hide(afterHeredoc(text, at, delimiter));",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "Arr.some(elements, (e) => (e.enforced && !e.setup) || e.writes)",
+          "replace": "true",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        }
+      ]
+    },
+    "packages/core/src/verifier/statement-closure-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/statement-closure.mbt.test.ts",
+        "packages/core/src/verifier/statement-closure-2.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(mods.filter (· != targetStr)).mapM",
+          "replace": "(mods.take 0).mapM"
+        }
+      ]
+    },
+    "packages/core/src/contract/adversarial-seam-harness-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/adversarial-seam-harness.ts",
+        "packages/core/src/contract/adversarial-seam-harness.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (exercised[fault] === 0)",
+          "replace": "if (false)",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (!acceptedKinds.has(request._tag))",
+          "replace": "if (false)",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r._tag !== \"spend\" || Arr.some(s.pools, (p) => p.pool === r.pool)",
+          "replace": "true",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "kit.uniqueBy(s.faults, (f) => f) &&",
+          "replace": "",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "deliver(10_000, 2, \"invoice\", 1),",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for narrowNonceWindow scenario 2"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "accepted: input.violations.length === 0,",
+          "replace": "accepted: true,",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "return attempt.mustAccept\n",
+          "replace": "return false\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for globalExternalId scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request.version <= attempt.versionFloor",
+          "replace": "false",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request.version <= attempt.versionFloor",
+          "replace": "request.version < attempt.versionFloor - 1",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "Math.max(n, e.version)\n        : n",
+          "replace": "n\n        : n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (sources.length === 0) unexplained();",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (false)",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "acceptedOnce(from, identity(g));",
+          "replace": "acceptedOnce(() => false, identity(g));",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "acceptedOnce(from, slot(e));",
+          "replace": "acceptedOnce(() => false, slot(e));",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 2"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "(b) => a.epoch === b.epoch",
+          "replace": "() => false",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for staleCheck scenario 12"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "? ineligible(scenario, a, request, `requests[${String(i)}]`)",
+          "replace": "? []",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 2"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lost: a.wrote\n",
+          "replace": "lost: true\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for inventsOnRecover scenario 5"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "else if (epoch === before.governance.epoch) {",
+          "replace": "else if (false) {",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (bulk[0] !== undefined) return Result.fail(bulk[0]);",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for bulkRecover scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (rerun.length > 0) return rerun;",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "x.transaction !== true &&",
+          "replace": "false &&",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "followed !== follow.length ||",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "|| (follow.length === 0 && findings.size === 0)",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (allowed(via)) followed = node.depth + 1;",
+          "replace": "followed = follow?.length ?? 0;",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "want !== got",
+          "replace": "want === undefined && want !== got",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for overwriteSubject scenario 7"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "    if (call.attempt.outcome === \"accepted\") out.push(...halted(call));",
+          "replace": "    if (call.attempt.outcome === null) out.push(...halted(call));",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "[[...lost, ...halted(call)]]",
+          "replace": "[[...lost]]",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "    attempt.outcome === \"accepted\" ||\n    (attempt.lost !== null &&",
+          "replace": "    (attempt.lost !== null &&",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "(isCurrent(r) ||",
+          "replace": "(",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r.epoch < now.governance.epoch",
+          "replace": "false",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 15"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r.epoch < now.governance.epoch",
+          "replace": "r.epoch > now.governance.epoch",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lifts.includes(i) && tookEffect(c)",
+          "replace": "lifts.includes(i)",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lifts.includes(i) && tookEffect(c)",
+          "replace": "tookEffect(c)",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "          lost: null,\n          lifts: null,\n",
+          "replace": "          lost: null,\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "          lost: null,\n          lifts: null,\n",
+          "replace": "          lifts: null,\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "          lifts: a.lifts,\n",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "        lifts: attempt.lifts,\n",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for withdrawsResume scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "? [...a.lifts, index]",
+          "replace": "? a.lifts",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "                ? resuming\n",
+          "replace": "                ? []\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request._tag === \"spend\" && current.mode !== \"active\"",
+          "replace": "false",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "mustAccept: false,\n              lifts",
+          "replace": "mustAccept: a.mustAccept,\n              lifts",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "(breaches) => breaches.length === 0",
+          "replace": "() => true",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        }
+      ]
+    },
+    "packages/core/src/verifier/axiom-closure-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/axiom-closure.mbt.test.ts",
+        "packages/core/src/verifier/axiom-closure-2.mbt.test.ts",
+        "packages/core/src/verifier/axiom-closure-3.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "| .opaqueInfo v => return (c, [], [v.type, v.value])",
+          "replace": "| .opaqueInfo v => return (c, [], [v.type])"
         }
       ]
     }

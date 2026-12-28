@@ -69,6 +69,14 @@ const SPLIT_SUITES = {
     breaks: 2,
   },
   "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 4, breaks: 7 },
+  "packages/core/src/contract/adversarial-seam-harness.mbt.test.ts": {
+    suites: 2,
+    breaks: 84,
+  },
+  "packages/core/src/contract/shell-scan.mbt.test.ts": {
+    suites: 2,
+    breaks: 85,
+  },
   "packages/core/src/realize/audit-allowlist.mbt.test.ts": {
     suites: 2,
     breaks: 43,
@@ -90,7 +98,7 @@ const SPLIT_SUITES = {
     breaks: 12,
   },
   "packages/core/src/verifier/axiom-closure.mbt.test.ts": {
-    suites: 3,
+    suites: 4,
     breaks: 7,
   },
   "packages/core/src/verifier/axiom-types.mbt.test.ts": {
@@ -140,6 +148,10 @@ const SPLIT_SUITES = {
   "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
     suites: 6,
     breaks: 17,
+  },
+  "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts": {
+    suites: 2,
+    breaks: 16,
   },
   "packages/core/src/verifier/lean-options.mbt.test.ts": {
     suites: 4,
@@ -199,7 +211,7 @@ const SPLIT_SUITES = {
     breaks: 2,
   },
   "packages/core/src/verifier/statement-closure.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 4,
   },
   "packages/core/src/witness/zero-magic-constant.mbt.test.ts": {
