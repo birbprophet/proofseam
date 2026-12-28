@@ -1,18 +1,116 @@
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use super::constant::{Ctor, Kind, Proof};
 use super::fail::{Fail, Res};
 use super::state::{Core, Mode, STRIDE_BITS, Side};
-use super::table::index;
+use super::table::{hash1, index};
 use super::tally::{Event, hit};
-use super::term::{Node, TermId};
+use super::term::{Node, TermId, Terms};
 use super::value::{Cell, FLAT_APP_LIMIT, Frame, Val};
 use super::words::Word;
 use crate::env::QuotKind;
 use crate::level::NameId;
 
 const MOST_PASSED: usize = 4;
-const SPINES: usize = 8;
+const SPINES: usize = 128;
+const SPINE_ARGS: usize = 1 << 19;
+
+#[derive(Debug)]
+struct Spine {
+    term: TermId,
+    head: TermId,
+    args: Vec<TermId>,
+    recent: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Spines {
+    buckets: Vec<Vec<Spine>>,
+    clock: VecDeque<TermId>,
+    held: usize,
+}
+
+impl Spines {
+    fn bucket(term: TermId) -> usize {
+        index(hash1(u64::from(term.0))) & (SPINES - 1)
+    }
+
+    fn find(bucket: &mut [Spine], term: TermId) -> Option<(usize, &mut Spine)> {
+        bucket.iter_mut().enumerate().find(|(_, e)| e.term == term)
+    }
+
+    fn lookup(&mut self, term: TermId) -> Option<(TermId, usize, usize)> {
+        let bucket = self.buckets.get_mut(Self::bucket(term))?;
+        let (slot, entry) = Self::find(bucket, term)?;
+        entry.recent = true;
+        Some((entry.head, entry.args.len(), slot))
+    }
+
+    fn field(&self, term: TermId, slot: usize, at: usize) -> Option<TermId> {
+        let entry = self.buckets.get(Self::bucket(term))?.get(slot)?;
+        if entry.term != term {
+            return None;
+        }
+        entry.args.get(at).copied()
+    }
+
+    fn make_room(&mut self, count: usize) -> Res<()> {
+        while self.clock.len() >= SPINES || self.held.saturating_add(count) > SPINE_ARGS {
+            let term = self.clock.pop_front().ok_or(Fail::Invalid)?;
+            let bucket = self
+                .buckets
+                .get_mut(Self::bucket(term))
+                .ok_or(Fail::Invalid)?;
+            let (slot, entry) = Self::find(bucket, term).ok_or(Fail::Invalid)?;
+            if entry.recent {
+                entry.recent = false;
+                self.clock.push_back(term);
+            } else {
+                self.held = self.held.saturating_sub(entry.args.len());
+                bucket.swap_remove(slot);
+            }
+        }
+        Ok(())
+    }
+
+    fn insert(
+        &mut self,
+        terms: &Terms<'_>,
+        term: TermId,
+        head: TermId,
+        count: usize,
+    ) -> Res<usize> {
+        self.make_room(count)?;
+        let (mut args, mut cur) = (Vec::with_capacity(count), term);
+        while let Node::App(f, x) = terms.node(cur) {
+            args.push(x);
+            cur = f;
+        }
+        if self.buckets.is_empty() {
+            self.buckets.resize_with(SPINES, Vec::new);
+        }
+        let bucket = self
+            .buckets
+            .get_mut(Self::bucket(term))
+            .ok_or(Fail::Invalid)?;
+        let slot = bucket.len();
+        self.held = self.held.saturating_add(args.len());
+        self.clock.push_back(term);
+        bucket.push(Spine {
+            term,
+            head,
+            args,
+            recent: false,
+        });
+        Ok(slot)
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.clock.is_empty()
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pick {
@@ -237,8 +335,7 @@ impl Core<'_> {
         }
         let mut at = ctor.fields.saturating_sub(at).saturating_sub(1);
         if let Some(slot) = slot {
-            let spine = self.heap.spines.get(slot).map(|(_, _, args)| args);
-            return Ok(spine.and_then(|args| args.get(at)).copied());
+            return Ok(self.heap.spines.field(term, slot, at));
         }
         let mut term = term;
         while let Node::App(f, x) = self.node(term) {
@@ -253,11 +350,7 @@ impl Core<'_> {
 
     fn spine(&mut self, term: TermId) -> Res<(TermId, usize, Option<usize>)> {
         let on = self.caches.enabled(3);
-        let found = self.heap.spines.iter().position(|e| on && e.0 == term);
-        if let Some(slot) = found
-            && let Some((_, head, args)) = self.heap.spines.get(slot)
-        {
-            let (head, count) = (*head, args.len());
+        if on && let Some((head, count, slot)) = self.heap.spines.lookup(term) {
             self.strides(count)?;
             return Ok((head, count, Some(slot)));
         }
@@ -267,19 +360,14 @@ impl Core<'_> {
             self.stride(count)?;
             head = f;
         }
-        if !on || count <= FLAT_APP_LIMIT {
+        if !on || count <= FLAT_APP_LIMIT || count > SPINE_ARGS {
             return Ok((head, count, None));
         }
-        let (mut args, mut cur) = (Vec::with_capacity(count), term);
-        while let Node::App(f, x) = self.node(cur) {
-            args.push(x);
-            cur = f;
-        }
-        if self.heap.spines.len() >= SPINES {
-            self.heap.spines.remove(0);
-        }
-        self.heap.spines.push((term, head, args));
-        Ok((head, count, self.heap.spines.len().checked_sub(1)))
+        let slot = self
+            .heap
+            .spines
+            .insert(&self.heap.terms, term, head, count)?;
+        Ok((head, count, Some(slot)))
     }
 
     fn strides(&mut self, count: usize) -> Res<()> {
