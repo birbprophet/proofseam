@@ -4,7 +4,7 @@ mod shared;
 use super::fail::{Fail, Res};
 use super::recall::{Found, Key};
 use super::state::{Core, Side};
-use super::table::{pair, split};
+use super::table::{index, pair, split};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
 use super::value::{Cell, Scope, Shape, Val};
@@ -89,6 +89,12 @@ impl Core<'_> {
                 let level = self.level_at(level, scope.root())?;
                 self.sort(level)?
             }
+            Node::Proj { name, idx, value }
+                if !shared::eligible(self, term)
+                    && !matches!(self.node(value), Node::Let(..) | Node::Proj { .. }) =>
+            {
+                return self.eval_projection(name, idx, value, scope);
+            }
             Node::Let(..) | Node::Proj { .. } => {
                 return shared::spine(self, term, scope, shared::Entry::Charged);
             }
@@ -102,6 +108,27 @@ impl Core<'_> {
             Node::BVar(idx) => self.heap.lookup(scope, idx)?,
         };
         Ok(value)
+    }
+
+    fn eval_projection(
+        &mut self,
+        name: NameId,
+        idx: u32,
+        value: TermId,
+        scope: &Scope,
+    ) -> Res<Val> {
+        self.enter()?;
+        let outer = self.outer_eval_frames;
+        let result = if outer < index(self.limits.max_nodes) {
+            self.outer_eval_frames = outer.saturating_add(1);
+            self.eval(value, scope)
+        } else {
+            Err(Fail::Nodes.into())
+        };
+        self.outer_eval_frames = outer;
+        let result = result.and_then(|value| self.heap.make(Cell::Proj { name, idx, value }));
+        self.leave();
+        result
     }
 
     #[inline]
