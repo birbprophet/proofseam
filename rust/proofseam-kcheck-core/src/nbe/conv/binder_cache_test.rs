@@ -7,7 +7,7 @@ use super::super::super::state::{Core, Switches};
 use super::super::super::tables::Tables;
 use super::super::super::term::{Node, TermId};
 use super::super::super::value::{Scope, Val};
-use super::{SPARSE_CAP, WARM_WORDS};
+use super::{FvWork, MAX_CAPTURE_RANGE, SPARSE_CAP, TAG_SPARSE, WARM_WORDS};
 use crate::expr::ExportNode;
 use crate::level::Level;
 use crate::limits::Limits;
@@ -564,48 +564,447 @@ fn deep_open_tail_budget_cliffs_are_monotone_against_none_reference() {
     }
 }
 
+fn build_dense_capture_tail(
+    core: &mut Core<'_>,
+    captures: u32,
+    offset: u32,
+) -> Res<(TermId, TermId)> {
+    let zero = core.levels.zero();
+    let prop = core.make(Node::Sort(zero))?;
+    let mut tail = prop;
+    for i in (0..captures).rev() {
+        let idx = i.saturating_mul(2).saturating_add(offset);
+        let v = core.make(Node::BVar(idx))?;
+        tail = core.make(Node::Pi(v, tail))?;
+    }
+    Ok((prop, tail))
+}
+
+fn check_dense_fallback_tamper(
+    warm: &mut Core<'_>,
+    prop_w: TermId,
+    tail_w: TermId,
+    captures: u32,
+    offset: u32,
+    depth: u32,
+) -> Res<()> {
+    assert_ne!(warm.heap.warm_binders.words.first(), Some(&TAG_SPARSE));
+    let zero_w = warm.levels.zero();
+    let one_w = warm.levels.succ(zero_w).ok_or(Fail::Nodes)?;
+    let dom_w = warm.sort(zero_w)?;
+    let other_w = warm.sort(one_w)?;
+    let left_term = warm.make(Node::Pi(prop_w, tail_w))?;
+    let right_dom = distinct_outer_dom(warm, prop_w, 5)?;
+    let right_term = warm.make(Node::Pi(right_dom, tail_w))?;
+    let mut lscope = Scope::empty();
+    let mut rscope = Scope::empty();
+    let target = captures.saturating_sub(1).saturating_add(offset);
+    let total = depth.saturating_add(2);
+    for pos in 0..total {
+        let bvar_in_tail = total.saturating_sub(pos);
+        let rv = if bvar_in_tail == target {
+            other_w
+        } else {
+            dom_w
+        };
+        warm.heap.extend(&mut lscope, dom_w)?;
+        warm.heap.extend(&mut rscope, rv)?;
+    }
+    let la = warm.eval(left_term, &lscope)?;
+    let rb = warm.eval(right_term, &rscope)?;
+    assert!(!warm.conv(la, rb)?);
+    let mut mscope = Scope::empty();
+    for pos in 0..total {
+        let bvar_in_tail = total.saturating_sub(pos);
+        let mv = if bvar_in_tail == target {
+            Val::NONE
+        } else {
+            dom_w
+        };
+        warm.heap.extend(&mut mscope, mv)?;
+    }
+    let ma = warm.eval(left_term, &mscope)?;
+    let mb = warm.eval(right_term, &mscope)?;
+    assert_eq!(warm.conv(ma, mb), Err(Fail::Loose.into()));
+    Ok(())
+}
+
+#[test]
+fn dense_fallback_preserves_legacy_range_256_budgets_and_soundness() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    let depth = 300_u32;
+    let cases = [
+        (128_u32, 1_u32, 152_u64),
+        (129, 1, 153),
+        (144, 1, 168),
+        (255, 1, 279),
+        (256, 0, 280),
+    ];
+    for (captures, offset, main_steps) in cases {
+        let mut warm = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+        let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
+        let (prop_w, tail_w) = build_dense_capture_tail(&mut warm, captures, offset)?;
+        let (prop_n, tail_n) = build_dense_capture_tail(&mut none, captures, offset)?;
+        let zero_w = warm.levels.zero();
+        let zero_n = none.levels.zero();
+        let dom_w = warm.sort(zero_w)?;
+        let dom_n = none.sort(zero_n)?;
+        let mut warm_total = 0_u64;
+        let mut none_total = 0_u64;
+        for round in 0..4_u32 {
+            let (a_w, b_w) = wrap_pair(
+                &mut warm,
+                PairSpec {
+                    root: 0,
+                    tail: tail_w,
+                    prop: prop_w,
+                    tag: round,
+                    step0: dom_w,
+                    filler: dom_w,
+                    left_cap: dom_w,
+                    right_cap: dom_w,
+                    depth,
+                    lam: false,
+                },
+            )?;
+            let (a_n, b_n) = wrap_pair(
+                &mut none,
+                PairSpec {
+                    root: 0,
+                    tail: tail_n,
+                    prop: prop_n,
+                    tag: round,
+                    step0: dom_n,
+                    filler: dom_n,
+                    left_cap: dom_n,
+                    right_cap: dom_n,
+                    depth,
+                    lam: false,
+                },
+            )?;
+            let (eq_w, steps_w, nodes_w) = measure_conv(&mut warm, a_w, b_w)?;
+            let (eq_n, steps_n, _nodes_n) = measure_conv(&mut none, a_n, b_n)?;
+            assert!(eq_w && eq_n);
+            assert!(steps_w <= steps_n);
+            if round > 0 {
+                assert_eq!((steps_w, nodes_w), (4, 0));
+            }
+            warm_total = warm_total.saturating_add(steps_w);
+            none_total = none_total.saturating_add(steps_n);
+        }
+        assert!(warm_total <= main_steps);
+        assert!(warm_total < none_total);
+        assert!(warm.heap.warm_binders.words.len() <= WARM_WORDS);
+        if usize::try_from(captures).unwrap_or(usize::MAX) > SPARSE_CAP {
+            check_dense_fallback_tamper(&mut warm, prop_w, tail_w, captures, offset, depth)?;
+        }
+    }
+    Ok(())
+}
+
+fn build_three_slot_scope(
+    core: &mut Core<'_>,
+    outer_len: u32,
+    slots: [(u32, Val); 3],
+    step0: Val,
+) -> Res<Scope> {
+    let mut scope = Scope::empty();
+    for pos in 0..outer_len {
+        let idx_in_tail = outer_len.saturating_sub(pos);
+        let val = slots
+            .iter()
+            .find_map(|&(slot_idx, slot_val)| (idx_in_tail == slot_idx).then_some(slot_val))
+            .unwrap_or_else(|| {
+                if pos.saturating_add(1) == outer_len {
+                    step0
+                } else {
+                    Val::NONE
+                }
+            });
+        core.heap.extend(&mut scope, val)?;
+    }
+    Ok(scope)
+}
+
+fn check_far_to_near_exit_seeding(
+    core: &mut Core<'_>,
+    prop: TermId,
+    pi2: TermId,
+    b70: TermId,
+    sort0: Val,
+    sort1: Val,
+) -> Res<()> {
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let ty = core.make(Node::Sort(one))?;
+    let b0_var = core.make(Node::BVar(0))?;
+    let leaf_let = core.make(Node::Let(ty, pi2, b0_var))?;
+    let mut exit_tail = leaf_let;
+    for _ in 0..10_u32 {
+        exit_tail = core.make(Node::Pi(prop, exit_tail))?;
+    }
+    let exit_far = core.make(Node::Pi(b70, exit_tail))?;
+    let lhs_term = core.make(Node::Pi(prop, exit_far))?;
+    let rdom = distinct_outer_dom(core, prop, 4)?;
+    let rhs_term = core.make(Node::Pi(rdom, exit_far))?;
+    core.heap.warm_binders.words.clear();
+    core.heap.warm_binders.slots.clear();
+    core.heap.warm_binders.last_outer = None;
+    let scope =
+        build_three_slot_scope(core, 72, [(18, Val::NONE), (19, sort0), (70, sort1)], sort0)?;
+    let a0 = core.eval(lhs_term, &scope)?;
+    let b0 = core.eval(rhs_term, &scope)?;
+    assert!(core.conv(a0, b0)?);
+    assert_eq!(
+        core.heap.warm_binders.words.get(..6),
+        Some([TAG_SPARSE, 2, 19, sort0.0, 70, sort1.0].as_slice())
+    );
+    let rdom2 = distinct_outer_dom(core, prop, 5)?;
+    let rhs_term2 = core.make(Node::Pi(rdom2, exit_far))?;
+    let a1 = core.eval(lhs_term, &scope)?;
+    let b1 = core.eval(rhs_term2, &scope)?;
+    let (eq, steps, nodes) = measure_conv(core, a1, b1)?;
+    assert!(eq && (steps, nodes) == (4, 0));
+    Ok(())
+}
+
+#[test]
+fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+    let zero = core.levels.zero();
+    let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let two = core.levels.succ(one).ok_or(Fail::Nodes)?;
+    let prop = core.make(Node::Sort(zero))?;
+    let sort0 = core.sort(zero)?;
+    let sort1 = core.sort(one)?;
+    let sort2 = core.sort(two)?;
+
+    let b32 = core.make(Node::BVar(32))?;
+    let pi1 = core.make(Node::Pi(prop, b32))?;
+    let pi2 = core.make(Node::Pi(prop, pi1))?;
+    let pi2_info = core.heap.terms.get(pi2);
+    assert!(!pi2_info.uses_far());
+    assert_ne!(pi2_info.mask & 1_u32.wrapping_shl(29), 0);
+    let b70 = core.make(Node::BVar(70))?;
+    let app = core.make(Node::App(pi2, b70))?;
+
+    let mut work = FvWork::new();
+    assert!(work.collect(&core.heap.terms, app, 0));
+    assert_eq!(work.active, alloc::vec![30, 70]);
+
+    let pi3 = core.make(Node::Pi(prop, pi2))?;
+    let app3 = core.make(Node::App(pi3, b70))?;
+    let mut work3 = FvWork::new();
+    assert!(work3.collect(&core.heap.terms, app3, 0));
+    assert_eq!(work3.active, alloc::vec![29, 70]);
+
+    let b34 = core.make(Node::BVar(34))?;
+    let mut pi5 = b34;
+    for _ in 0..5_u32 {
+        pi5 = core.make(Node::Pi(prop, pi5))?;
+    }
+    let app5 = core.make(Node::App(pi5, b70))?;
+    let mut work5 = FvWork::new();
+    assert!(work5.collect(&core.heap.terms, app5, 0));
+    assert_eq!(work5.active, alloc::vec![29, 70]);
+
+    let mut pi33 = b32;
+    for _ in 0..33_u32 {
+        pi33 = core.make(Node::Pi(prop, pi33))?;
+    }
+    let app33 = core.make(Node::App(pi33, b70))?;
+    let mut work33 = FvWork::new();
+    assert!(work33.collect(&core.heap.terms, app33, 0));
+    assert_eq!(work33.active, alloc::vec![70]);
+
+    let mut inner = prop;
+    for _ in 0..10_u32 {
+        inner = core.make(Node::Pi(prop, inner))?;
+    }
+    let b71 = core.make(Node::BVar(71))?;
+    let body = core.make(Node::Pi(b71, inner))?;
+    let tail = core.make(Node::Pi(pi2, body))?;
+    let left_term = core.make(Node::Pi(prop, tail))?;
+
+    let s0 = build_three_slot_scope(
+        &mut core,
+        72,
+        [(29, Val::NONE), (30, sort0), (70, sort1)],
+        sort0,
+    )?;
+    let rdom0 = distinct_outer_dom(&mut core, prop, 0)?;
+    let rterm0 = core.make(Node::Pi(rdom0, tail))?;
+    let a0 = core.eval(left_term, &s0)?;
+    let b0 = core.eval(rterm0, &s0)?;
+    assert!(core.conv(a0, b0)?);
+    assert_eq!(
+        core.heap.warm_binders.words.get(..6),
+        Some([TAG_SPARSE, 2, 30, sort0.0, 70, sort1.0].as_slice())
+    );
+
+    for (tag, v29) in [(1_u32, Val::NONE), (2, sort2)] {
+        let scope =
+            build_three_slot_scope(&mut core, 72, [(29, v29), (30, sort0), (70, sort1)], sort0)?;
+        let rdom = distinct_outer_dom(&mut core, prop, tag)?;
+        let rterm = core.make(Node::Pi(rdom, tail))?;
+        let a = core.eval(left_term, &scope)?;
+        let b = core.eval(rterm, &scope)?;
+        let (eq, steps, nodes) = measure_conv(&mut core, a, b)?;
+        assert!(eq && (steps, nodes) == (4, 0));
+    }
+
+    for (tag, r30, r70) in [(3_u32, sort1, sort1), (4, sort0, sort0)] {
+        let s_r = build_three_slot_scope(
+            &mut core,
+            72,
+            [(29, Val::NONE), (30, r30), (70, r70)],
+            sort0,
+        )?;
+        let rdom = distinct_outer_dom(&mut core, prop, tag)?;
+        let rterm = core.make(Node::Pi(rdom, tail))?;
+        let a = core.eval(left_term, &s0)?;
+        let b = core.eval(rterm, &s_r)?;
+        assert!(!core.conv(a, b)?);
+    }
+
+    check_far_to_near_exit_seeding(&mut core, prop, pi2, b70, sort0, sort1)
+}
+
 #[test]
 fn over_sparse_cap_far_run_skips_safely_without_rollover_or_corruption() -> Res<()> {
     let tables = Tables::new(BIG, BIG.max_nodes);
     let library = Library::new(Vec::new());
-    let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
-    let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
-    let count = u32::try_from(SPARSE_CAP.saturating_add(16)).unwrap_or(200);
-    let build = |c: &mut Core<'_>| -> Res<(Val, Val)> {
-        let zero = c.levels.zero();
-        let prop = c.make(Node::Sort(zero))?;
-        let mut leaf = prop;
-        for idx in 0..count {
-            let v = c.make(Node::BVar(idx.saturating_add(40)))?;
-            leaf = c.make(Node::App(leaf, v))?;
-        }
-        let mut tail = leaf;
-        for _ in 0..16_u32 {
-            tail = c.make(Node::Pi(prop, tail))?;
-        }
-        let mut scope = Scope::empty();
-        for _ in 0..count.saturating_add(64) {
-            let dom = c.sort(zero)?;
-            c.heap.extend(&mut scope, dom)?;
-        }
-        let left = c.make(Node::Pi(prop, tail))?;
-        let b0 = c.make(Node::BVar(0))?;
-        let right = c.make(Node::Pi(b0, tail))?;
-        Ok((c.eval(left, &scope)?, c.eval(right, &scope)?))
-    };
-    let (a_w, b_w) = build(&mut core)?;
-    let (a_n, b_n) = build(&mut none)?;
-    core.heap.warm_binders.evictions = core.caches.recall.evictions;
-    core.heap
-        .warm_binders
-        .words
-        .resize(WARM_WORDS.saturating_sub(1), 0);
-    assert_eq!(core.conv(a_w, b_w)?, none.conv(a_n, b_n)?);
-    assert_eq!(
-        core.heap.warm_binders.words.len(),
-        WARM_WORDS.saturating_sub(1)
-    );
+    let sparse_plus = u32::try_from(SPARSE_CAP.saturating_add(16)).unwrap_or(200);
+    let dense_plus = MAX_CAPTURE_RANGE.saturating_add(16);
+    for (count, base_offset) in [(sparse_plus, 200_u32), (dense_plus, 16_u32)] {
+        let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+        let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
+        let build = |c: &mut Core<'_>| -> Res<(Val, Val)> {
+            let zero = c.levels.zero();
+            let prop = c.make(Node::Sort(zero))?;
+            let mut leaf = prop;
+            for idx in 0..count {
+                let v = c.make(Node::BVar(idx.saturating_add(base_offset)))?;
+                leaf = c.make(Node::App(leaf, v))?;
+            }
+            let mut tail = leaf;
+            for _ in 0..16_u32 {
+                tail = c.make(Node::Pi(prop, tail))?;
+            }
+            let mut scope = Scope::empty();
+            let env_len = count.saturating_add(base_offset).saturating_add(64);
+            for _ in 0..env_len {
+                let dom = c.sort(zero)?;
+                c.heap.extend(&mut scope, dom)?;
+            }
+            let left = c.make(Node::Pi(prop, tail))?;
+            let b0 = c.make(Node::BVar(0))?;
+            let right = c.make(Node::Pi(b0, tail))?;
+            Ok((c.eval(left, &scope)?, c.eval(right, &scope)?))
+        };
+        let (a_w, b_w) = build(&mut core)?;
+        let (a_n, b_n) = build(&mut none)?;
+        core.heap.warm_binders.evictions = core.caches.recall.evictions;
+        core.heap
+            .warm_binders
+            .words
+            .resize(WARM_WORDS.saturating_sub(1), 0);
+        assert_eq!(core.conv(a_w, b_w)?, none.conv(a_n, b_n)?);
+        assert_eq!(
+            core.heap.warm_binders.words.len(),
+            WARM_WORDS.saturating_sub(1)
+        );
+    }
     Ok(())
+}
+
+fn build_random_open_dag_triples(c: &mut Core<'_>, seed: u64) -> Res<[(Val, Val); 3]> {
+    let mut r = Rng(seed);
+    let zero = c.levels.zero();
+    let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let prop = c.make(Node::Sort(zero))?;
+    let depth = 64_u32.saturating_add(r.below(192));
+    let lam = r.below(2) == 0;
+    let binder = if lam { Node::Lam } else { Node::Pi };
+    let mut pool = Vec::new();
+    pool.push(prop);
+    for _ in 0..8 {
+        let idx = r.below(depth.saturating_add(16));
+        pool.push(c.make(Node::BVar(idx))?);
+    }
+    let mut tail = pool
+        .get(usize::try_from(r.below(u32::try_from(pool.len()).unwrap_or(1))).unwrap_or(0))
+        .copied()
+        .unwrap_or(prop);
+    for _ in 0..24 {
+        let pick = r.below(4);
+        let dom = match pick {
+            0 => prop,
+            1 => {
+                let idx = r.below(depth.saturating_add(4));
+                c.make(Node::BVar(idx))?
+            }
+            2 => {
+                let ty = c.make(Node::Sort(one))?;
+                let body = c.make(Node::BVar(0))?;
+                c.make(Node::Let(ty, prop, body))?
+            }
+            _ => {
+                let idx = depth.saturating_add(1);
+                c.make(Node::BVar(idx))?
+            }
+        };
+        tail = c.make(binder(dom, tail))?;
+    }
+    let dom_val = c.sort(zero)?;
+    let sort_one = c.sort(one)?;
+    let env_len = depth.saturating_add(40);
+    let mut vals = Vec::new();
+    for i in 0..env_len {
+        let v = if r.below(3) == 0 && i < depth {
+            Val::NONE
+        } else if r.below(2) == 0 {
+            dom_val
+        } else {
+            sort_one
+        };
+        vals.push(v);
+    }
+    let mut base_scope = Scope::empty();
+    for &v in &vals {
+        c.heap.extend(&mut base_scope, v)?;
+    }
+    c.heap.extend(&mut base_scope, dom_val)?;
+    let left = c.make(binder(prop, tail))?;
+    let b0 = c.make(Node::BVar(0))?;
+    let right_cold = c.make(binder(b0, tail))?;
+    let a0 = c.eval(left, &base_scope)?;
+    let b0_val = c.eval(right_cold, &base_scope)?;
+
+    let rdom_hit = distinct_outer_dom(c, prop, 1)?;
+    let right_hit = c.make(binder(rdom_hit, tail))?;
+    let a1 = c.eval(left, &base_scope)?;
+    let b1 = c.eval(right_hit, &base_scope)?;
+
+    let flip_pos = usize::try_from(r.below(env_len)).unwrap_or(0);
+    let mut diff_scope = Scope::empty();
+    for (pos, &v) in vals.iter().enumerate() {
+        let chosen = if pos == flip_pos {
+            if v == dom_val { sort_one } else { dom_val }
+        } else {
+            v
+        };
+        c.heap.extend(&mut diff_scope, chosen)?;
+    }
+    c.heap.extend(&mut diff_scope, dom_val)?;
+    let rdom_diff = distinct_outer_dom(c, prop, 2)?;
+    let right_diff = c.make(binder(rdom_diff, tail))?;
+    let a2 = c.eval(left, &base_scope)?;
+    let b2 = c.eval(right_diff, &diff_scope)?;
+    Ok([(a0, b0_val), (a1, b1), (a2, b2)])
 }
 
 #[test]
@@ -616,81 +1015,29 @@ fn randomized_deep_open_dags_match_uncached_reference() -> Res<()> {
     for case in 0..24_u32 {
         let mut warm = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
         let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
-        let build = |c: &mut Core<'_>, seed: u64| -> Res<(Val, Val)> {
-            let mut r = Rng(seed);
-            let zero = c.levels.zero();
-            let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
-            let prop = c.make(Node::Sort(zero))?;
-            let depth = 64_u32.saturating_add(r.below(192));
-            let lam = r.below(2) == 0;
-            let binder = if lam { Node::Lam } else { Node::Pi };
-            let mut pool = Vec::new();
-            pool.push(prop);
-            for _ in 0..8 {
-                let idx = r.below(depth.saturating_add(16));
-                pool.push(c.make(Node::BVar(idx))?);
-            }
-            let mut tail = pool
-                .get(usize::try_from(r.below(u32::try_from(pool.len()).unwrap_or(1))).unwrap_or(0))
-                .copied()
-                .unwrap_or(prop);
-            for _ in 0..24 {
-                let pick = r.below(4);
-                let dom = match pick {
-                    0 => prop,
-                    1 => {
-                        let idx = r.below(depth.saturating_add(4));
-                        c.make(Node::BVar(idx))?
-                    }
-                    2 => {
-                        let ty = c.make(Node::Sort(one))?;
-                        let body = c.make(Node::BVar(0))?;
-                        c.make(Node::Let(ty, prop, body))?
-                    }
-                    _ => {
-                        let idx = depth.saturating_add(1);
-                        c.make(Node::BVar(idx))?
-                    }
-                };
-                tail = c.make(binder(dom, tail))?;
-            }
-            let dom_val = c.sort(zero)?;
-            let mut scope = Scope::empty();
-            for i in 0..depth.saturating_add(40) {
-                let v = if r.below(3) == 0 && i < depth {
-                    Val::NONE
-                } else if r.below(2) == 0 {
-                    c.sort(zero)?
-                } else {
-                    c.sort(one)?
-                };
-                c.heap.extend(&mut scope, v)?;
-            }
-            let left = c.make(binder(prop, tail))?;
-            let right_dom = if r.below(2) == 0 {
-                let slot = c.make(Node::BVar(0))?;
-                c.heap.extend(&mut scope, dom_val)?;
-                slot
-            } else {
-                let sort_one = c.sort(one)?;
-                c.heap.extend(&mut scope, sort_one)?;
-                c.make(Node::BVar(0))?
-            };
-            let right = c.make(binder(right_dom, tail))?;
-            let a = c.eval(left, &scope)?;
-            let b = c.eval(right, &scope)?;
-            Ok((a, b))
-        };
         let seed = rng.next();
-        let (a_w, b_w) = build(&mut warm, seed)?;
-        let (a_n, b_n) = build(&mut none, seed)?;
-        let rw = warm.conv(a_w, b_w);
-        let rn = none.conv(a_n, b_n);
-        assert_eq!(rw.is_ok(), rn.is_ok(), "case {case}");
-        if let (Ok(ew), Ok(en)) = (rw, rn) {
-            assert_eq!(ew, en, "case {case}");
-        } else {
-            assert_eq!(rw, Err(Code::from(Fail::Loose)).or(rn), "case {case}");
+        let pairs_w = build_random_open_dag_triples(&mut warm, seed)?;
+        let pairs_n = build_random_open_dag_triples(&mut none, seed)?;
+        for (round, (&(a_w, b_w), &(a_n, b_n))) in pairs_w.iter().zip(pairs_n.iter()).enumerate() {
+            let warm_before = warm.steps;
+            let none_before = none.steps;
+            let rw = warm.conv(a_w, b_w);
+            let rn = none.conv(a_n, b_n);
+            let steps_w = warm.steps.saturating_sub(warm_before);
+            let steps_n = none.steps.saturating_sub(none_before);
+            assert_eq!(rw.is_ok(), rn.is_ok(), "case {case} round {round}");
+            if let (Ok(ew), Ok(en)) = (rw, rn) {
+                assert_eq!(ew, en, "case {case} round {round}");
+                if round == 1 && ew {
+                    assert!(steps_w <= steps_n, "case {case} round {round}");
+                }
+            } else {
+                assert_eq!(
+                    rw,
+                    Err(Code::from(Fail::Loose)).or(rn),
+                    "case {case} round {round}"
+                );
+            }
         }
         assert!(warm.heap.warm_binders.words.len() <= WARM_WORDS);
     }

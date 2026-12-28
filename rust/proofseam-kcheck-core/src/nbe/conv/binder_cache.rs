@@ -9,6 +9,8 @@ use super::super::term::{Node, Term, TermId, Terms};
 use super::super::value::{Heap, Scope, Val, pair_key as key};
 
 const LARGE: u32 = 8;
+const MAX_CAPTURE_RANGE: u32 = 256;
+const DENSE_CAP: usize = 256;
 const NEAR_VARS: u32 = 31;
 const NEAR_MASK: u32 = u32::MAX.wrapping_shr(1);
 const TAG_SPARSE: u32 = u32::MAX;
@@ -106,18 +108,12 @@ impl FvWork {
         if info.closed() {
             return true;
         }
-        if !info.uses_far() {
-            return self.insert_near(info.mask & NEAR_MASK, 0, base_shift);
-        }
-        if matches!(terms.node(root), Node::BVar(_)) {
+        if let Node::BVar(idx) = terms.node(root) {
             if self.visits >= FV_VISIT_CAP {
                 return false;
             }
             self.visits = self.visits.saturating_add(1);
-            return match terms.node(root) {
-                Node::BVar(idx) => self.insert_shifted(idx, base_shift),
-                _ => true,
-            };
+            return self.insert_shifted(idx, base_shift);
         }
         self.clear_seen();
         self.stack.clear();
@@ -128,32 +124,10 @@ impl FvWork {
             }
             self.visits = self.visits.saturating_add(1);
             let info = terms.get(cur);
-            if info.closed() {
-                continue;
-            }
-            if !info.uses_far() {
-                if !self.insert_near(info.mask & NEAR_MASK, depth, base_shift) {
-                    return false;
-                }
-                continue;
-            }
-            if terms.range(cur, info) <= depth || !self.mark_seen((cur, depth)) {
+            if info.closed() || terms.range(cur, info) <= depth || !self.mark_seen((cur, depth)) {
                 continue;
             }
             if !self.push_children(terms.node(cur), depth, base_shift) {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn insert_near(&mut self, mut mask: u32, depth: u32, base_shift: u32) -> bool {
-        while mask != 0 {
-            let idx = mask.trailing_zeros();
-            mask &= mask.wrapping_sub(1);
-            if let Some(shifted) = idx.checked_sub(depth)
-                && !self.insert_shifted(shifted, base_shift)
-            {
                 return false;
             }
         }
@@ -260,11 +234,6 @@ fn grow(slots: &mut Vec<Slot>) {
     }
 }
 
-fn near_indices(mask: u32) -> impl Iterator<Item = u32> + Clone {
-    let near = mask & NEAR_MASK;
-    (0..NEAR_VARS).filter(move |&idx| near & 1_u32.wrapping_shl(idx) != 0)
-}
-
 struct CommitState {
     budget: usize,
     outer: bool,
@@ -299,35 +268,64 @@ fn cached_outer(
 }
 
 impl Heap<'_> {
-    fn same(&self, scope: &Scope, frame: &Scope, idx: u32) -> Option<u32> {
-        let value = self.peek(scope, idx);
-        (value != Val::NONE && value == self.peek(frame, idx)).then_some(value.0)
+    fn captured_dense(
+        &self,
+        term: TermId,
+        info: &Term,
+    ) -> Option<impl Iterator<Item = u32> + Clone + use<>> {
+        let near = info.mask & NEAR_MASK;
+        let far = if info.uses_far() {
+            let range = self.terms.range(term, info);
+            if range > MAX_CAPTURE_RANGE {
+                return None;
+            }
+            NEAR_VARS..range
+        } else {
+            0..0
+        };
+        let near = (0..NEAR_VARS).filter(move |&idx| near & 1_u32.wrapping_shl(idx) != 0);
+        Some(near.chain(far))
     }
 
-    fn matches_stored(&self, info: &Term, stored: &[u32], scope: &Scope, frame: &Scope) -> bool {
-        if !info.uses_far() {
-            return stored
+    fn same(&self, scope: &Scope, frame: &Scope, idx: u32) -> Option<u32> {
+        let value = self.peek(scope, idx);
+        (value != Val::NONE && value.0 != TAG_SPARSE && value == self.peek(frame, idx))
+            .then_some(value.0)
+    }
+
+    fn matches_stored(
+        &self,
+        term: TermId,
+        info: &Term,
+        stored: &[u32],
+        scope: &Scope,
+        frame: &Scope,
+    ) -> bool {
+        if info.uses_far()
+            && let Some((&TAG_SPARSE, rest)) = stored.split_first()
+        {
+            let Some((&count, pairs)) = rest.split_first() else {
+                return false;
+            };
+            let count = index(count);
+            if pairs.len() != count.saturating_mul(2) {
+                return false;
+            }
+            let (chunks, rem) = pairs.as_chunks::<2>();
+            if !rem.is_empty() {
+                return false;
+            }
+            return chunks
                 .iter()
-                .map(|&word| Some(word))
-                .eq(near_indices(info.mask).map(|idx| self.same(scope, frame, idx)));
+                .all(|&[idx, word]| word != 0 && self.same(scope, frame, idx) == Some(word));
         }
-        let Some((&TAG_SPARSE, rest)) = stored.split_first() else {
+        let Some(refs) = self.captured_dense(term, info) else {
             return false;
         };
-        let Some((&count, pairs)) = rest.split_first() else {
-            return false;
-        };
-        let count = index(count);
-        if pairs.len() != count.saturating_mul(2) {
-            return false;
-        }
-        let (chunks, rem) = pairs.as_chunks::<2>();
-        if !rem.is_empty() {
-            return false;
-        }
-        chunks
+        stored
             .iter()
-            .all(|&[idx, word]| word != 0 && self.same(scope, frame, idx) == Some(word))
+            .map(|&word| Some(word))
+            .eq(refs.map(|idx| self.same(scope, frame, idx)))
     }
 
     fn warmed(
@@ -355,20 +353,21 @@ impl Heap<'_> {
                 let start = index(start);
                 warm.words
                     .get(start..start.saturating_add(index(len)))
-                    .is_some_and(|stored| self.matches_stored(info, stored, scope, frame))
+                    .is_some_and(|stored| self.matches_stored(term, info, stored, scope, frame))
             })
             .map(|&[_, _, _, start, _]| start)
     }
 
-    fn capture_near<'b>(
+    fn capture_dense<'b>(
         &self,
-        mask: u32,
+        term: TermId,
         scope: &Scope,
         frame: &Scope,
-        buf: &'b mut [u32; 32],
+        buf: &'b mut [u32; DENSE_CAP],
     ) -> Option<&'b [u32]> {
+        let refs = self.captured_dense(term, self.terms.get(term))?;
         let mut count = 0;
-        for idx in near_indices(mask) {
+        for idx in refs {
             *buf.get_mut(count)? = self.same(scope, frame, idx)?;
             count = count.saturating_add(1);
         }
@@ -380,31 +379,29 @@ impl Heap<'_> {
         if info.closed() {
             return true;
         }
-        if !info.uses_far() {
-            return work.insert_near(info.mask & NEAR_MASK, 0, 0);
-        }
         if let Some(start) = matched {
             let start = index(start);
-            let Some(rest) = self.warm_binders.words.get(start..) else {
-                return false;
-            };
-            let Some((&TAG_SPARSE, tail)) = rest.split_first() else {
-                return false;
-            };
-            let Some((&count, pairs)) = tail.split_first() else {
-                return false;
-            };
-            let needed = index(count).saturating_mul(2);
-            let Some(slice) = pairs.get(..needed) else {
-                return false;
-            };
-            let (chunks, _) = slice.as_chunks::<2>();
-            for &[idx, _] in chunks {
-                if !work.insert_shifted(idx, 0) {
+            if let Some((&TAG_SPARSE, tail)) = self
+                .warm_binders
+                .words
+                .get(start..)
+                .and_then(<[u32]>::split_first)
+            {
+                let Some((&count, pairs)) = tail.split_first() else {
                     return false;
+                };
+                let needed = index(count).saturating_mul(2);
+                let Some(slice) = pairs.get(..needed) else {
+                    return false;
+                };
+                let (chunks, _) = slice.as_chunks::<2>();
+                for &[idx, _] in chunks {
+                    if !work.insert_shifted(idx, 0) {
+                        return false;
+                    }
                 }
+                return true;
             }
-            return true;
         }
         work.collect(&self.terms, exit_term, 0)
     }
@@ -436,7 +433,7 @@ impl Heap<'_> {
                     words.truncate(start);
                     return None;
                 };
-                if val == Val::NONE {
+                if val == Val::NONE || val.0 == TAG_SPARSE {
                     words.truncate(start);
                     return None;
                 }
@@ -574,16 +571,15 @@ impl Heap<'_> {
             budget: WARM_RUN,
             outer: true,
         };
-        let mut near_buf = [0_u32; 32];
+        let mut dense_buf = [0_u32; DENSE_CAP];
         for (pos, item) in staged.iter().enumerate() {
-            let ok = if item.far {
-                let Some(fresh) = far_pool.as_ref().and_then(|pool| pool.get(pos)) else {
-                    continue;
-                };
+            let ok = if item.far
+                && let Some(fresh) = far_pool.as_ref().and_then(|pool| pool.get(pos))
+            {
                 self.commit_one(&mut state, item, fresh, evictions)
             } else {
-                let mask = self.terms.get(item.term).mask;
-                let Some(fresh) = self.capture_near(mask, &item.scope, &item.frame, &mut near_buf)
+                let Some(fresh) =
+                    self.capture_dense(item.term, &item.scope, &item.frame, &mut dense_buf)
                 else {
                     continue;
                 };
@@ -685,23 +681,24 @@ impl Recorder {
 
     fn stage(
         &mut self,
-        info: &Term,
+        terms: &Terms<'_>,
         left: TermId,
         scope: Scope,
         frame: Scope,
         level: u32,
         step: usize,
     ) {
+        let info = terms.get(left);
         let rooted = info.params() == 0 || scope.root() == frame.root();
         let open = !info.closed() && info.size() > LARGE;
         if !rooted || !open || self.staged.len() >= WARM_RUN {
             return;
         }
         let far = info.uses_far();
-        if far && self.far_aborted {
+        if far && self.far_aborted && terms.range(left, info) > MAX_CAPTURE_RANGE {
             return;
         }
-        if far && self.far_run.is_none() {
+        if far && !self.far_aborted && self.far_run.is_none() {
             self.far_run = Some(FarRun {
                 start_step: step,
                 base_scope: scope,
@@ -780,8 +777,7 @@ pub(super) fn run<'a>(
                     return Ok(Outcome::Decided(eq));
                 }
                 if can_record && left == right {
-                    let info = host.parts().0.terms.get(left);
-                    recorder.stage(info, left, scope, frame, level, step);
+                    recorder.stage(&host.parts().0.terms, left, scope, frame, level, step);
                 }
             }
             step = step.saturating_add(1);
