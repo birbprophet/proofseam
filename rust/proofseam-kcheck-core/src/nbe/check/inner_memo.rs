@@ -262,34 +262,57 @@ pub(super) trait Host<'a> {
     fn op(&mut self, op: Op<'_>) -> Res<(Val, Val)>;
 }
 
-fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
+const USES_LOCAL_LIMIT: usize = 1 << 16;
+const VISITED_SLOTS: usize = 128;
+
+#[inline(never)]
+pub(super) fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
+    if !heap.terms.get(term).uses_bound() {
+        return false;
+    }
+    let mut visited = [u64::MAX; VISITED_SLOTS];
     let mut todo = Vec::new();
     todo.push((term, 0_u32));
-    for _ in 0..4096 {
+    for _ in 0..USES_LOCAL_LIMIT {
         let Some((id, depth)) = todo.pop() else {
             return false;
         };
         let info = heap.terms.get(id);
-        if info.mask & 1_u32.wrapping_shl(depth.min(31)) == 0 {
-            continue;
+        if info.shared() {
+            let key = pair(id.0, depth);
+            let at = index(hash1(key)) & VISITED_SLOTS.wrapping_sub(1);
+            if let Some(slot) = visited.get_mut(at) {
+                if *slot == key {
+                    continue;
+                }
+                *slot = key;
+            }
         }
+        let mut push = |child, depth: u32| {
+            let info = heap.terms.get(child);
+            if info.mask & 1_u32.wrapping_shl(depth.min(31)) != 0
+                && (depth < 31 || depth < heap.terms.range(child, info))
+            {
+                todo.push((child, depth));
+            }
+        };
         let inner = depth.saturating_add(1);
         match info.node {
             Node::BVar(idx) if idx != depth => {}
             Node::Lam(t, b) | Node::Pi(t, b) => {
-                todo.push((b, inner));
-                todo.push((t, depth));
+                push(b, inner);
+                push(t, depth);
             }
             Node::Let(t, v, b) => {
-                todo.push((b, inner));
-                todo.push((v, depth));
-                todo.push((t, depth));
+                push(b, inner);
+                push(v, depth);
+                push(t, depth);
             }
             Node::App(f, x) => {
-                todo.push((x, depth));
-                todo.push((f, depth));
+                push(x, depth);
+                push(f, depth);
             }
-            Node::Proj { value, .. } => todo.push((value, depth)),
+            Node::Proj { value, .. } => push(value, depth),
             _ => return true,
         }
     }

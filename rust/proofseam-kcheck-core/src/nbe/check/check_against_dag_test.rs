@@ -8,11 +8,11 @@ use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made, Random};
 use super::super::state::{Core, Switches};
 use super::super::tables::Tables;
-use super::super::term::TermId;
+use super::super::term::{Node, TermId};
 use super::super::value::{Scope, Val};
 use super::inner_memo::{self, FITS_INNER_LIMIT, Far, MAX_KEY};
 use crate::expr::{ExportId, ExportNode};
-use crate::level::Level;
+use crate::level::{Level, NameId};
 use crate::limits::Limits;
 
 const TOP: Scope = Scope::empty();
@@ -1274,7 +1274,7 @@ fn key_boundaries(lib: &Library) -> Made<()> {
 }
 
 fn binder_boundaries(lib: &Library) -> Made<()> {
-    for (n, outer, used) in [(2047_u32, 1, false), (2048, 1, true), (2048, 0, true)] {
+    for (n, outer, used) in [(2047_u32, 1, false), (2048, 1, false), (2048, 0, true)] {
         let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
         let mut tail = push_node(&mut tables, ExportNode::BVar(n.saturating_add(outer)))?;
         for _ in 0..n {
@@ -1601,5 +1601,180 @@ fn mixed_far_budget_cliffs() -> Made<()> {
         (113_665, 517, 2),
         (20_997, 261, 2),
     );
+    Ok(())
+}
+
+fn exact_local(core: &Core<'_>, term: TermId, depth: u32) -> bool {
+    let here = |child| exact_local(core, child, depth);
+    let under = |body| exact_local(core, body, depth.saturating_add(1));
+    match core.node(term) {
+        Node::BVar(idx) => idx == depth,
+        Node::Lam(t, b) | Node::Pi(t, b) => here(t) || under(b),
+        Node::Let(t, v, b) => here(t) || here(v) || under(b),
+        Node::App(f, x) => here(f) || here(x),
+        Node::Proj { value, .. } => here(value),
+        _ => false,
+    }
+}
+
+#[test]
+fn local_dependencies_match_exhaustive_dag_walks() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for seed in 0..64 {
+        let mut rng = Random::new(seed);
+        let (mut tables, prop, _, _) = base_tables(BIG_LIMITS)?;
+        let depth = rng.pick(&[0_u32, 1, 30, 31, 32, 63, 127])?;
+        let mut terms = vec![prop];
+        for idx in [0, 1, 30, 31, 32, 64, 129, depth, depth.saturating_add(1)] {
+            terms.push(push_node(&mut tables, ExportNode::BVar(idx))?);
+        }
+        let shared = *terms.last().ok_or("shared")?;
+        let nested = push_node(&mut tables, ExportNode::Lam(prop, shared))?;
+        terms.push(push_node(&mut tables, ExportNode::App(shared, nested))?);
+        for _ in 0..48 {
+            let a = rng.pick(&terms)?;
+            let b = rng.pick(&terms)?;
+            let node = match rng.below(6) {
+                0 => ExportNode::Lam(a, b),
+                1 => ExportNode::Forall(a, b),
+                2 => ExportNode::Let(a, rng.pick(&terms)?, b),
+                3 => ExportNode::Proj(NameId(0), 0, a),
+                4 => ExportNode::App(a, a),
+                _ => ExportNode::App(a, b),
+            };
+            terms.push(push_node(&mut tables, node)?);
+        }
+        let mut roots = Vec::new();
+        for mut term in terms {
+            for _ in 0..depth {
+                term = push_node(&mut tables, ExportNode::Lam(prop, term))?;
+            }
+            roots.push(term_of(&tables, term)?);
+        }
+        let core = Core::new(&tables, &lib, BIG_LIMITS, Switches::ALL, true, None);
+        for term in roots {
+            assert_eq!(
+                inner_memo::uses_local(&core.heap, term),
+                exact_local(&core, term, 0),
+                "seed={seed} depth={depth} term={term:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_diamonds_and_exhausted_walks_preserve_local_dependencies() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    let (mut tables, prop, _, _) = base_tables(BIG_LIMITS)?;
+    let mut roots = Vec::new();
+    for idx in [32, 33] {
+        let mut diamond = push_node(&mut tables, ExportNode::BVar(idx))?;
+        for _ in 0..24 {
+            diamond = push_node(&mut tables, ExportNode::App(diamond, diamond))?;
+        }
+        let mut deep = push_node(&mut tables, ExportNode::BVar(idx))?;
+        for _ in 0..65_536 {
+            deep = push_node(&mut tables, ExportNode::Proj(NameId(0), 0, deep))?;
+        }
+        for _ in 0..32 {
+            diamond = push_node(&mut tables, ExportNode::Lam(prop, diamond))?;
+            deep = push_node(&mut tables, ExportNode::Lam(prop, deep))?;
+        }
+        roots.push((
+            term_of(&tables, diamond)?,
+            term_of(&tables, deep)?,
+            idx == 32,
+        ));
+    }
+    let core = Core::new(&tables, &lib, BIG_LIMITS, Switches::ALL, true, None);
+    for (diamond, deep, used) in roots {
+        assert_eq!(inner_memo::uses_local(&core.heap, diamond), used);
+        assert!(inner_memo::uses_local(&core.heap, deep));
+    }
+    Ok(())
+}
+
+fn local_tail(
+    tables: &mut Tables,
+    prop: ExportId,
+    ty: ExportId,
+    n: u32,
+    diamonds: u32,
+) -> Made<Vec<(TermId, TermId)>> {
+    let mut tail = push_node(tables, ExportNode::BVar(n.saturating_add(64)))?;
+    let mut pi = ty;
+    let inner = push_node(tables, ExportNode::Lam(ty, prop))?;
+    let combine = push_node(tables, ExportNode::Lam(ty, inner))?;
+    for _ in 0..diamonds {
+        let left = push_node(tables, ExportNode::App(combine, tail))?;
+        tail = push_node(tables, ExportNode::App(left, tail))?;
+    }
+    for _ in 0..n {
+        tail = push_node(tables, ExportNode::Lam(prop, tail))?;
+        pi = push_node(tables, ExportNode::Forall(prop, pi))?;
+    }
+    let mut wrappers = Vec::new();
+    for _ in 0..4 {
+        let dom = push_node(tables, ExportNode::Forall(prop, prop))?;
+        let wrapper = push_node(tables, ExportNode::Lam(dom, tail))?;
+        let goal = push_node(tables, ExportNode::Forall(dom, pi))?;
+        wrappers.push((term_of(tables, wrapper)?, term_of(tables, goal)?));
+    }
+    Ok(wrappers)
+}
+
+#[test]
+fn local_tail_cliffs() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for (n, diamonds, all, none, main) in [
+        (
+            2047,
+            0,
+            (2070, 4161, 3),
+            (32_797, 16_450, 3),
+            (2070, 4161, 3),
+        ),
+        (
+            2048,
+            0,
+            (2071, 4163, 3),
+            (32_813, 16_458, 3),
+            (8215, 16_458, 3),
+        ),
+        (64, 9, (102, 197, 11), (35_817, 594, 12), (102, 197, 11)),
+        (64, 10, (103, 197, 12), (70_633, 594, 13), (325, 588, 12)),
+    ] {
+        let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
+        let wrappers = local_tail(&mut tables, prop, ty, n, diamonds)?;
+        let prop = term_of(&tables, prop)?;
+        let run = |core: &mut Core<'_>| -> Res<()> {
+            let value = core.eval(prop, &TOP)?;
+            let mut scope = TOP;
+            for _ in 0..64 {
+                scope = core.heap.deepen(&scope, value)?;
+            }
+            for &(wrapper, goal) in &wrappers {
+                let expected = core.eval(goal, &scope)?;
+                let before = snap(core);
+                let result = core.check_goal(wrapper, &scope, expected, false);
+                assert_clean(core, before, "local tail");
+                result?;
+            }
+            Ok(())
+        };
+        exact_cliffs(&tables, &lib, run, all, none, main);
+        let mut core = Core::new(&tables, &lib, BIG_LIMITS, Switches::ALL, true, None);
+        for _ in 0..2 {
+            let before = core.steps;
+            run(&mut core).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(core.steps.saturating_sub(before), all.0);
+            let far = core.caches.far.iter().flatten();
+            assert_eq!(far.clone().map(Far::held).sum::<usize>(), 1);
+            assert!(far.map(Far::size).sum::<usize>() <= 33_556);
+            core.reset();
+            assert!(core.caches.far.iter().flatten().all(|m| m.held() == 0));
+        }
+    }
     Ok(())
 }
