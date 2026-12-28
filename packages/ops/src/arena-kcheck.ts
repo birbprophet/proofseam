@@ -21,6 +21,7 @@ import { basename, delimiter, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Num from "effect/Number";
@@ -568,6 +569,9 @@ interface TrainerResult {
   readonly errorMessage: string;
 }
 
+const elapsedMs = (startNanos: bigint, endNanos: bigint): number =>
+  Math.round(Number(endNanos - startNanos) / 1e6);
+
 const runTrainer = (options: {
   readonly label: "init" | "std";
   readonly trainer: string;
@@ -577,58 +581,67 @@ const runTrainer = (options: {
   readonly prefix: string;
 }): Promise<TrainerResult> =>
   Effect.runPromise(
-    Effect.callback<TrainerResult>((resume) => {
-      const started = performance.now();
-      const stdoutChunks: Array<Buffer> = [];
-      const stderrChunks: Array<Buffer> = [];
-      const child = spawn(
-        options.trainer,
-        ["--jobs", "1", ...options.trainArgs, options.inputPath],
-        {
-          env: {
-            ...process.env,
-            LLVM_PROFILE_FILE: join(
-              options.rawDir,
-              `${options.prefix}%p-%m.profraw`
-            ),
-          },
-          stdio: ["ignore", "pipe", "pipe"],
-        }
-      );
-      child.stdout.on("data", (chunk: Buffer) => {
-        stdoutChunks.push(chunk);
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderrChunks.push(chunk);
-      });
-      child.on("error", (err) => {
-        resume(
-          Effect.succeed({
-            label: options.label,
-            status: 1,
-            stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-            stderr: Buffer.concat(stderrChunks).toString("utf8"),
-            durationMs: Math.round(performance.now() - started),
-            errorMessage: err.message,
-          })
+    Effect.gen(function* () {
+      const started = yield* Clock.monotonicTimeNanos;
+      const result = yield* Effect.callback<{
+        readonly status: number;
+        readonly stdout: string;
+        readonly stderr: string;
+        readonly errorMessage: string;
+      }>((resume) => {
+        const stdoutChunks: Array<Buffer> = [];
+        const stderrChunks: Array<Buffer> = [];
+        const child = spawn(
+          options.trainer,
+          ["--jobs", "1", ...options.trainArgs, options.inputPath],
+          {
+            env: {
+              ...process.env,
+              LLVM_PROFILE_FILE: join(
+                options.rawDir,
+                `${options.prefix}%p-%m.profraw`
+              ),
+            },
+            stdio: ["ignore", "pipe", "pipe"],
+          }
         );
+        child.stdout.on("data", (chunk: Buffer) => {
+          stdoutChunks.push(chunk);
+        });
+        child.stderr.on("data", (chunk: Buffer) => {
+          stderrChunks.push(chunk);
+        });
+        child.on("error", (err) => {
+          resume(
+            Effect.succeed({
+              status: 1,
+              stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+              stderr: Buffer.concat(stderrChunks).toString("utf8"),
+              errorMessage: err.message,
+            })
+          );
+        });
+        child.on("close", (code, signal) => {
+          resume(
+            Effect.succeed({
+              status: code ?? 1,
+              stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+              stderr: Buffer.concat(stderrChunks).toString("utf8"),
+              errorMessage:
+                signal === null ? "" : `terminated by signal ${signal}`,
+            })
+          );
+        });
+        return Effect.sync(() => {
+          child.kill("SIGKILL");
+        });
       });
-      child.on("close", (code, signal) => {
-        resume(
-          Effect.succeed({
-            label: options.label,
-            status: code ?? 1,
-            stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-            stderr: Buffer.concat(stderrChunks).toString("utf8"),
-            durationMs: Math.round(performance.now() - started),
-            errorMessage:
-              signal === null ? "" : `terminated by signal ${signal}`,
-          })
-        );
-      });
-      return Effect.sync(() => {
-        child.kill("SIGKILL");
-      });
+      const finished = yield* Clock.monotonicTimeNanos;
+      return {
+        label: options.label,
+        ...result,
+        durationMs: elapsedMs(started, finished),
+      };
     })
   );
 
@@ -789,7 +802,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     if (!isExecutable(trainer))
       return fail(`instrumented trainer binary missing: ${trainer}`);
 
-    const trainStarted = performance.now();
+    const trainStarted = await Effect.runPromise(Clock.monotonicTimeNanos);
     let trainInit: TrainerResult;
     let trainStd: TrainerResult;
     if (parallelTrain) {
@@ -829,7 +842,8 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
         prefix: "std-",
       });
     }
-    const trainTotalMs = Math.round(performance.now() - trainStarted);
+    const trainFinished = await Effect.runPromise(Clock.monotonicTimeNanos);
+    const trainTotalMs = elapsedMs(trainStarted, trainFinished);
 
     emitTrainerOutput(trainInit);
     emitTrainerOutput(trainStd);
@@ -1683,76 +1697,91 @@ const runOneParityCase = (options: {
   readonly expected: ParityExpected;
   readonly flags: ReadonlyArray<string>;
   readonly timeoutMs: number;
-}): Promise<ParityCaseResult> => {
-  const started = performance.now();
-  const runChild = Effect.callback<ParityCaseResult>((resume) => {
-    const stdoutHash = createHash("sha256");
-    const stderrChunks: Array<Buffer> = [];
-    let settled = false;
+}): Promise<ParityCaseResult> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Clock.monotonicTimeNanos;
+      const runChild = Effect.callback<Omit<ParityCaseResult, "durationMs">>(
+        (resume) => {
+          const stdoutHash = createHash("sha256");
+          const stderrChunks: Array<Buffer> = [];
+          let settled = false;
 
-    const child = spawn(options.bin, [...options.flags, options.fullPath], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+          const child = spawn(
+            options.bin,
+            [...options.flags, options.fullPath],
+            {
+              stdio: ["ignore", "pipe", "pipe"],
+            }
+          );
 
-    const finish = (exitCode: number | null, errText: string): void => {
-      if (settled) return;
-      settled = true;
-      const stderrAll =
-        errText !== "" ? errText : Buffer.concat(stderrChunks).toString("utf8");
-      const stderrLines = Arr.takeRight(
-        Str.split("\n")(Str.trim(stderrAll)),
-        3
+          const finish = (exitCode: number | null, errText: string): void => {
+            if (settled) return;
+            settled = true;
+            const stderrAll =
+              errText !== ""
+                ? errText
+                : Buffer.concat(stderrChunks).toString("utf8");
+            const stderrLines = Arr.takeRight(
+              Str.split("\n")(Str.trim(stderrAll)),
+              3
+            );
+            resume(
+              Effect.succeed({
+                path: options.casePath,
+                expected: options.expected,
+                outcome: classifyParityExit({ exitCode, timedOut: false }),
+                exitCode,
+                stdoutSha256: stdoutHash.digest("hex"),
+                stderrTail: Arr.join(stderrLines, " | "),
+              })
+            );
+          };
+
+          child.stdout.on("data", (chunk: Buffer) => {
+            stdoutHash.update(chunk);
+          });
+          child.stderr.on("data", (chunk: Buffer) => {
+            stderrChunks.push(chunk);
+          });
+          child.on("error", (err) => {
+            finish(null, err.message);
+          });
+          child.on("close", (code) => {
+            finish(code, "");
+          });
+
+          return Effect.sync(() => {
+            if (!settled) {
+              settled = true;
+              child.kill("SIGKILL");
+            }
+          });
+        }
       );
-      resume(
-        Effect.succeed({
+
+      const maybeResult = yield* runChild.pipe(
+        Effect.timeoutOption(options.timeoutMs)
+      );
+      const finished = yield* Clock.monotonicTimeNanos;
+      const durationMs = elapsedMs(started, finished);
+      return Option.match(maybeResult, {
+        onNone: () => ({
           path: options.casePath,
           expected: options.expected,
-          outcome: classifyParityExit({ exitCode, timedOut: false }),
-          exitCode,
-          stdoutSha256: stdoutHash.digest("hex"),
-          stderrTail: Arr.join(stderrLines, " | "),
-          durationMs: Math.round(performance.now() - started),
-        })
-      );
-    };
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdoutHash.update(chunk);
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderrChunks.push(chunk);
-    });
-    child.on("error", (err) => {
-      finish(null, err.message);
-    });
-    child.on("close", (code) => {
-      finish(code, "");
-    });
-
-    return Effect.sync(() => {
-      if (!settled) {
-        settled = true;
-        child.kill("SIGKILL");
-      }
-    });
-  });
-
-  const timedResult = runChild.pipe(
-    Effect.timeoutOption(options.timeoutMs),
-    Effect.map((maybeResult) =>
-      Option.getOrElse(maybeResult, () => ({
-        path: options.casePath,
-        expected: options.expected,
-        outcome: classifyParityExit({ exitCode: null, timedOut: true }),
-        exitCode: null,
-        stdoutSha256: sha256Text(""),
-        stderrTail: `timed out after ${String(options.timeoutMs)}ms`,
-        durationMs: Math.round(performance.now() - started),
-      }))
-    )
+          outcome: classifyParityExit({ exitCode: null, timedOut: true }),
+          exitCode: null,
+          stdoutSha256: sha256Text(""),
+          stderrTail: `timed out after ${String(options.timeoutMs)}ms`,
+          durationMs,
+        }),
+        onSome: (result) => ({
+          ...result,
+          durationMs,
+        }),
+      });
+    })
   );
-  return Effect.runPromise(timedResult);
-};
 
 const mapWithConcurrency = async <T, R>(
   items: ReadonlyArray<T>,
