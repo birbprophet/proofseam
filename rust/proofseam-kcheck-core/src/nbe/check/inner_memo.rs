@@ -29,10 +29,16 @@ pub(super) type Tables<'s, 'a> = (&'s Heap<'a>, &'s mut Memo, &'s mut Far);
 
 #[derive(Clone, Debug)]
 pub(in crate::nbe) struct Far {
+    regular: Arena,
+    deep: Arena,
+    unused: [Option<TermId>; 2],
+}
+
+#[derive(Clone, Debug)]
+struct Arena {
     slots: Vec<(u32, u32)>,
     words: Vec<u32>,
     buf: Vec<u32>,
-    unused: [Option<TermId>; 2],
 }
 
 enum Slot {
@@ -44,57 +50,33 @@ enum Slot {
 impl Far {
     pub(in crate::nbe) const fn new() -> Self {
         Self {
-            slots: Vec::new(),
-            words: Vec::new(),
-            buf: Vec::new(),
+            regular: Arena::new(),
+            deep: Arena::new(),
             unused: [None; 2],
         }
     }
 
     pub(in crate::nbe) fn clear(&mut self) {
-        self.slots.clear();
-        self.words.clear();
-        self.buf.clear();
+        self.regular.clear();
+        self.deep.clear();
         self.unused = [None; 2];
     }
 
     pub(in crate::nbe) const fn size(&self) -> usize {
-        self.slots
-            .capacity()
-            .saturating_mul(size_of::<(u32, u32)>())
-            .saturating_add(self.words.capacity().saturating_mul(size_of::<u32>()))
-            .saturating_add(self.buf.capacity().saturating_mul(size_of::<u32>()))
+        self.regular.size().saturating_add(self.deep.size())
     }
 
     #[cfg(test)]
     pub(in crate::nbe) fn held(&self) -> usize {
-        self.slots.iter().filter(|(_, len)| *len != 0).count()
+        self.regular.held().saturating_add(self.deep.held())
     }
 
-    fn capture(&mut self, heap: &Heap<'_>, term: TermId, scope: &Scope, base: usize) -> Option<()> {
-        let info = heap.terms.get(term);
-        let range = heap.terms.range(term, info);
-        let mut mask = info.mask & !TAG;
-        let end = self
-            .buf
-            .len()
-            .checked_add(2)?
-            .checked_add(index(mask.count_ones()))?
-            .checked_add(index(range.saturating_sub(31)))?;
-        if end > MAX_BUFFER || end.saturating_sub(base) > MAX_KEY {
-            return None;
+    const fn arena(&mut self, len: usize) -> &mut Arena {
+        if len > MAX_KEY {
+            &mut self.deep
+        } else {
+            &mut self.regular
         }
-        self.buf.push(term.0);
-        self.buf
-            .push(if info.params() == 0 { 0 } else { scope.root() });
-        while mask != 0 {
-            self.buf.push(heap.peek(scope, mask.trailing_zeros()).0);
-            mask &= mask.wrapping_sub(1);
-        }
-        for idx in 31..range {
-            self.buf.push(heap.peek(scope, idx).0);
-        }
-        Some(())
     }
 
     fn probe(
@@ -104,13 +86,93 @@ impl Far {
         scope: &Scope,
         goal: Option<(TermId, &Scope)>,
     ) -> FitProbe {
-        let start = self.buf.len();
-        if self.capture(heap, term, scope, start).is_none()
-            || goal.is_some_and(|(t, s)| self.capture(heap, t, s, start).is_none())
-        {
-            self.buf.truncate(start);
+        let term = Capture::new(heap, term, scope);
+        let goal = goal.map(|(id, frame)| Capture::new(heap, id, frame));
+        let len = term
+            .len()
+            .saturating_add(goal.as_ref().map_or(0, Capture::len));
+        let arena = self.arena(len);
+        let start = arena.buf.len();
+        if start.saturating_add(len) > MAX_BUFFER {
             return FitProbe::Skip;
         }
+        term.append(heap, &mut arena.buf);
+        if let Some(goal) = goal {
+            goal.append(heap, &mut arena.buf);
+        }
+        arena.probe(start)
+    }
+}
+
+struct Capture<'s> {
+    term: TermId,
+    scope: &'s Scope,
+    root: u32,
+    mask: u32,
+    range: u32,
+}
+
+impl<'s> Capture<'s> {
+    fn new(heap: &Heap<'_>, term: TermId, scope: &'s Scope) -> Self {
+        let info = heap.terms.get(term);
+        Self {
+            term,
+            scope,
+            root: if info.params() == 0 { 0 } else { scope.root() },
+            mask: info.mask & !TAG,
+            range: heap.terms.range(term, info),
+        }
+    }
+
+    fn len(&self) -> usize {
+        2_usize
+            .saturating_add(index(self.mask.count_ones()))
+            .saturating_add(index(self.range.saturating_sub(31)))
+    }
+
+    fn append(self, heap: &Heap<'_>, buf: &mut Vec<u32>) {
+        buf.push(self.term.0);
+        buf.push(self.root);
+        let mut mask = self.mask;
+        while mask != 0 {
+            buf.push(heap.peek(self.scope, mask.trailing_zeros()).0);
+            mask &= mask.wrapping_sub(1);
+        }
+        for idx in 31..self.range {
+            buf.push(heap.peek(self.scope, idx).0);
+        }
+    }
+}
+
+impl Arena {
+    const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            words: Vec::new(),
+            buf: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.words.clear();
+        self.buf.clear();
+    }
+
+    const fn size(&self) -> usize {
+        self.slots
+            .capacity()
+            .saturating_mul(size_of::<(u32, u32)>())
+            .saturating_add(self.words.capacity().saturating_mul(size_of::<u32>()))
+            .saturating_add(self.buf.capacity().saturating_mul(size_of::<u32>()))
+    }
+
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.slots.iter().filter(|(_, len)| *len != 0).count()
+    }
+
+    fn probe(&mut self, start: usize) -> FitProbe {
         let end = self.buf.len();
         let Some(key) = self.buf.get(start..) else {
             return FitProbe::Skip;
@@ -567,20 +629,26 @@ fn memoized<'a, H: Host<'a>, T>(
     bodies: bool,
     run: impl FnOnce(&mut H, &mut Vec<FitKey>) -> Res<T>,
 ) -> Res<T> {
-    let base = host.memo(bodies).map_or(0, |(_, _, far)| far.buf.len());
+    let (regular, deep) = host.memo(bodies).map_or((0, 0), |(_, _, far)| {
+        (far.regular.buf.len(), far.deep.buf.len())
+    });
     let mut missed = Vec::new();
     let result = run(host, &mut missed);
     if let Some((_, memo, far)) = host.memo(bodies) {
         if result.is_ok() {
             for entry in missed {
                 match entry {
-                    FitKey::Far { start, end, hash } => far.insert(start, end, hash),
+                    FitKey::Far { start, end, hash } => {
+                        far.arena(end.saturating_sub(start))
+                            .insert(start, end, hash);
+                    }
                     FitKey::Near(key, val) if memo.size() < FITS_INNER_LIMIT => memo.set(key, val),
                     FitKey::Near(..) => {}
                 }
             }
         }
-        far.buf.truncate(base);
+        far.regular.buf.truncate(regular);
+        far.deep.buf.truncate(deep);
     }
     result
 }
