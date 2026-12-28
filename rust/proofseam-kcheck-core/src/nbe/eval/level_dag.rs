@@ -7,6 +7,7 @@ use super::super::table::{Memo, pair, split};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
 const LEVEL_LOCAL_THRESHOLD: usize = 1 << 16;
+const PARAM_MAP_THRESHOLD: usize = 16;
 
 #[derive(Clone, Copy)]
 enum LevelStep {
@@ -28,6 +29,14 @@ fn subst_param_name(
         .zip(args)
         .find_map(|(&param, &arg)| (param == name).then_some(arg))
         .unwrap_or(fallback)
+}
+
+fn param_map(names: &[NameId], args: &[LevelId]) -> BTreeMap<NameId, LevelId> {
+    let mut bindings = BTreeMap::new();
+    for (&param, &arg) in names.iter().zip(args) {
+        bindings.entry(param).or_insert(arg);
+    }
+    bindings
 }
 
 #[inline]
@@ -126,6 +135,7 @@ fn subst_level_dag(
     let mut work = vec![LevelStep::Visit(level)];
     let mut values: Vec<LevelId> = Vec::new();
     let mut local: Option<BTreeMap<LevelId, LevelId>> = None;
+    let mut bindings = None;
     let mut visited = 0_usize;
     while let Some(step) = work.pop() {
         match step {
@@ -153,7 +163,15 @@ fn subst_level_dag(
                         values.push(cur);
                     }
                     Level::Param(name) => {
-                        let value = subst_param_name(name, names, args, cur);
+                        let value = if names.len() <= PARAM_MAP_THRESHOLD {
+                            subst_param_name(name, names, args, cur)
+                        } else {
+                            bindings
+                                .get_or_insert_with(|| param_map(names, args))
+                                .get(&name)
+                                .copied()
+                                .unwrap_or(cur)
+                        };
                         cache_level(cache, local.as_mut(), cur, root, value);
                         values.push(value);
                     }
@@ -209,3 +227,7 @@ fn subst_level_dag(
     }
     values.pop().ok_or_else(|| Fail::Invalid.into())
 }
+
+#[cfg(test)]
+#[path = "level_dag_test.rs"]
+mod level_dag_test;
