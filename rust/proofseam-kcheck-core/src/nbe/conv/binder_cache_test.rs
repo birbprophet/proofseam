@@ -921,50 +921,408 @@ fn over_sparse_cap_far_run_skips_safely_without_rollover_or_corruption() -> Res<
     Ok(())
 }
 
-fn build_random_open_dag_triples(c: &mut Core<'_>, seed: u64) -> Res<[(Val, Val); 3]> {
-    let mut r = Rng(seed);
+fn build_dense_capture_pair(
+    core: &mut Core<'_>,
+    captures: u32,
+    offset: u32,
+    replace_at: u32,
+) -> Res<(TermId, TermId, TermId)> {
+    let zero = core.levels.zero();
+    let prop = core.make(Node::Sort(zero))?;
+    let mut suffix = prop;
+    for i in (replace_at.saturating_add(1)..captures).rev() {
+        let idx = i.saturating_mul(2).saturating_add(offset);
+        let v = core.make(Node::BVar(idx))?;
+        suffix = core.make(Node::Pi(v, suffix))?;
+    }
+    let orig_dom = core.make(Node::BVar(
+        replace_at.saturating_mul(2).saturating_add(offset),
+    ))?;
+    let mut orig = core.make(Node::Pi(orig_dom, suffix))?;
+    let mut changed = core.make(Node::Pi(prop, suffix))?;
+    for i in (0..replace_at).rev() {
+        let idx = i.saturating_mul(2).saturating_add(offset);
+        let v = core.make(Node::BVar(idx))?;
+        orig = core.make(Node::Pi(v, orig))?;
+        changed = core.make(Node::Pi(v, changed))?;
+    }
+    Ok((prop, orig, changed))
+}
+
+fn check_sparse_chosen_when_strictly_shorter(tables: &Tables, library: &Library) -> Res<()> {
+    let mut small_count = Core::new(tables, library, BIG, Switches::ALL, true, None);
+    let zero = small_count.levels.zero();
+    let prop = small_count.make(Node::Sort(zero))?;
+    let dom = small_count.sort(zero)?;
+    let mut tail = prop;
+    for _ in 0..15_u32 {
+        tail = small_count.make(Node::Pi(prop, tail))?;
+    }
+    let far = small_count.make(Node::BVar(200))?;
+    let tail = small_count.make(Node::Pi(far, tail))?;
+    let (a0, b0) = wrap_pair(
+        &mut small_count,
+        PairSpec {
+            root: 0,
+            tail,
+            prop,
+            tag: 0,
+            step0: dom,
+            filler: dom,
+            left_cap: dom,
+            right_cap: dom,
+            depth: 220,
+            lam: false,
+        },
+    )?;
+    assert!(small_count.conv(a0, b0)?);
+    assert_eq!(
+        small_count.heap.warm_binders.words.first(),
+        Some(&TAG_SPARSE)
+    );
+    let (a1, b1) = wrap_pair(
+        &mut small_count,
+        PairSpec {
+            root: 0,
+            tail,
+            prop,
+            tag: 1,
+            step0: dom,
+            filler: dom,
+            left_cap: dom,
+            right_cap: dom,
+            depth: 220,
+            lam: false,
+        },
+    )?;
+    let (eq1, steps1, nodes1) = measure_conv(&mut small_count, a1, b1)?;
+    assert!(eq1 && (steps1, nodes1) == (4, 0));
+
+    let mut none_in_range = Core::new(tables, library, BIG, Switches::ALL, true, None);
+    let zero_n = none_in_range.levels.zero();
+    let prop_n = none_in_range.make(Node::Sort(zero_n))?;
+    let dom_n = none_in_range.sort(zero_n)?;
+    let mut gap_tail = prop_n;
+    for _ in 0..6_u32 {
+        gap_tail = none_in_range.make(Node::Pi(prop_n, gap_tail))?;
+    }
+    for i in (0..10_u32).rev() {
+        let v = none_in_range.make(Node::BVar(32_u32.saturating_add(i.saturating_mul(2))))?;
+        gap_tail = none_in_range.make(Node::Pi(v, gap_tail))?;
+    }
+    let mut scope = Scope::empty();
+    for pos in 0..43_u32 {
+        let idx_in_tail = 43_u32.saturating_sub(pos);
+        let val = if idx_in_tail == 31 { Val::NONE } else { dom_n };
+        none_in_range.heap.extend(&mut scope, val)?;
+    }
+    let left_t = none_in_range.make(Node::Pi(prop_n, gap_tail))?;
+    let rdom0 = distinct_outer_dom(&mut none_in_range, prop_n, 0)?;
+    let right_t0 = none_in_range.make(Node::Pi(rdom0, gap_tail))?;
+    let ga0 = none_in_range.eval(left_t, &scope)?;
+    let gb0 = none_in_range.eval(right_t0, &scope)?;
+    assert!(none_in_range.conv(ga0, gb0)?);
+    assert_eq!(
+        none_in_range.heap.warm_binders.words.first(),
+        Some(&TAG_SPARSE)
+    );
+    let rdom1 = distinct_outer_dom(&mut none_in_range, prop_n, 1)?;
+    let right_t1 = none_in_range.make(Node::Pi(rdom1, gap_tail))?;
+    let ga1 = none_in_range.eval(left_t, &scope)?;
+    let gb1 = none_in_range.eval(right_t1, &scope)?;
+    let (geq1, gsteps1, gnodes1) = measure_conv(&mut none_in_range, ga1, gb1)?;
+    assert!(geq1 && (gsteps1, gnodes1) == (4, 0));
+    Ok(())
+}
+
+#[test]
+fn changed_prefix_shared_suffix_prefers_shorter_dense_and_preserves_budget() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    let depth = 300_u32;
+    let cases = [
+        (128_u32, 1_u32, 19_u32, 172_u64),
+        (129, 1, 19, 173),
+        (144, 1, 24, 193),
+    ];
+    for (captures, offset, replace_at, main_steps) in cases {
+        let mut warm = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+        let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
+        let (prop_w, orig_w, changed_w) =
+            build_dense_capture_pair(&mut warm, captures, offset, replace_at)?;
+        let (prop_n, orig_n, changed_n) =
+            build_dense_capture_pair(&mut none, captures, offset, replace_at)?;
+        let zero_w = warm.levels.zero();
+        let zero_n = none.levels.zero();
+        let dom_w = warm.sort(zero_w)?;
+        let dom_n = none.sort(zero_n)?;
+        let (a0_w, b0_w) = wrap_pair(
+            &mut warm,
+            PairSpec {
+                root: 0,
+                tail: orig_w,
+                prop: prop_w,
+                tag: 0,
+                step0: dom_w,
+                filler: dom_w,
+                left_cap: dom_w,
+                right_cap: dom_w,
+                depth,
+                lam: false,
+            },
+        )?;
+        let (a0_n, b0_n) = wrap_pair(
+            &mut none,
+            PairSpec {
+                root: 0,
+                tail: orig_n,
+                prop: prop_n,
+                tag: 0,
+                step0: dom_n,
+                filler: dom_n,
+                left_cap: dom_n,
+                right_cap: dom_n,
+                depth,
+                lam: false,
+            },
+        )?;
+        let (eq0_w, steps0_w, _) = measure_conv(&mut warm, a0_w, b0_w)?;
+        let (eq0_n, steps0_n, _) = measure_conv(&mut none, a0_n, b0_n)?;
+        assert!(eq0_w && eq0_n);
+        assert_ne!(warm.heap.warm_binders.words.first(), Some(&TAG_SPARSE));
+
+        let (a1_w, b1_w) = wrap_pair(
+            &mut warm,
+            PairSpec {
+                root: 0,
+                tail: changed_w,
+                prop: prop_w,
+                tag: 1,
+                step0: dom_w,
+                filler: dom_w,
+                left_cap: dom_w,
+                right_cap: dom_w,
+                depth,
+                lam: false,
+            },
+        )?;
+        let (a1_n, b1_n) = wrap_pair(
+            &mut none,
+            PairSpec {
+                root: 0,
+                tail: changed_n,
+                prop: prop_n,
+                tag: 1,
+                step0: dom_n,
+                filler: dom_n,
+                left_cap: dom_n,
+                right_cap: dom_n,
+                depth,
+                lam: false,
+            },
+        )?;
+        let (eq1_w, steps1_w, _) = measure_conv(&mut warm, a1_w, b1_w)?;
+        let (eq1_n, steps1_n, _) = measure_conv(&mut none, a1_n, b1_n)?;
+        assert!(eq1_w && eq1_n);
+        assert!(steps1_w < steps0_w);
+        let warm_total = steps0_w.saturating_add(steps1_w);
+        let none_total = steps0_n.saturating_add(steps1_n);
+        assert!(warm_total <= main_steps);
+        assert!(warm_total <= none_total);
+        assert!(warm.heap.warm_binders.words.len() <= WARM_WORDS);
+    }
+    check_sparse_chosen_when_strictly_shorter(&tables, &library)
+}
+
+fn build_shared_dag_domain_tail(
+    core: &mut Core<'_>,
+    binders: u32,
+    dag_levels: u32,
+    outer_capture: u32,
+) -> Res<(TermId, TermId)> {
+    let zero = core.levels.zero();
+    let prop = core.make(Node::Sort(zero))?;
+    let mut dag = core.make(Node::BVar(0))?;
+    for _ in 0..dag_levels {
+        dag = core.make(Node::App(dag, dag))?;
+    }
+    let dom = core.make(Node::Let(dag, prop, prop))?;
+    let mut tail = core.make(Node::BVar(outer_capture.saturating_add(binders)))?;
+    for _ in 0..binders {
+        tail = core.make(Node::Pi(dom, tail))?;
+    }
+    Ok((prop, tail))
+}
+
+#[test]
+fn shared_deep_dag_domains_memoize_exact_fv_across_thousand_binders() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    let binders = 1_000_u32;
+    let dag_levels = 140_u32;
+    let outer_capture = 300_u32;
+    let depth = outer_capture.saturating_sub(2);
+    let mut warm = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+    let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
+    let (prop_w, tail_w) =
+        build_shared_dag_domain_tail(&mut warm, binders, dag_levels, outer_capture)?;
+    let (prop_n, tail_n) =
+        build_shared_dag_domain_tail(&mut none, binders, dag_levels, outer_capture)?;
+    let zero_w = warm.levels.zero();
+    let zero_n = none.levels.zero();
+    let one_w = warm.levels.succ(zero_w).ok_or(Fail::Nodes)?;
+    let one_n = none.levels.succ(zero_n).ok_or(Fail::Nodes)?;
+    let dom_w = warm.sort(zero_w)?;
+    let dom_n = none.sort(zero_n)?;
+    let cap_w = warm.sort(one_w)?;
+    let cap_n = none.sort(one_n)?;
+    let mut warm_total = 0_u64;
+    let mut none_total = 0_u64;
+    for round in 0..4_u32 {
+        let (a_w, b_w) = wrap_pair(
+            &mut warm,
+            PairSpec {
+                root: 0,
+                tail: tail_w,
+                prop: prop_w,
+                tag: round,
+                step0: dom_w,
+                filler: Val::NONE,
+                left_cap: cap_w,
+                right_cap: cap_w,
+                depth,
+                lam: false,
+            },
+        )?;
+        let (a_n, b_n) = wrap_pair(
+            &mut none,
+            PairSpec {
+                root: 0,
+                tail: tail_n,
+                prop: prop_n,
+                tag: round,
+                step0: dom_n,
+                filler: Val::NONE,
+                left_cap: cap_n,
+                right_cap: cap_n,
+                depth,
+                lam: false,
+            },
+        )?;
+        let (eq_w, steps_w, nodes_w) = measure_conv(&mut warm, a_w, b_w)?;
+        let (eq_n, steps_n, _nodes_n) = measure_conv(&mut none, a_n, b_n)?;
+        assert!(eq_w && eq_n);
+        assert!(steps_w <= steps_n);
+        if round > 0 {
+            assert_eq!((steps_w, nodes_w), (4, 0));
+        }
+        warm_total = warm_total.saturating_add(steps_w);
+        none_total = none_total.saturating_add(steps_n);
+    }
+    assert!(warm_total <= 3_020);
+    assert!(warm_total < none_total);
+    let (ta, tb) = wrap_pair(
+        &mut warm,
+        PairSpec {
+            root: 0,
+            tail: tail_w,
+            prop: prop_w,
+            tag: 4,
+            step0: dom_w,
+            filler: Val::NONE,
+            left_cap: cap_w,
+            right_cap: dom_w,
+            depth,
+            lam: false,
+        },
+    )?;
+    assert!(!warm.conv(ta, tb)?);
+    Ok(())
+}
+
+struct RandomDagCase {
+    triples: [(Val, Val); 3],
+    missing: (Val, Val),
+}
+
+fn build_random_tail(
+    c: &mut Core<'_>,
+    r: &mut Rng,
+    prop: TermId,
+    lam: bool,
+    env_len: u32,
+) -> Res<(TermId, Vec<bool>, usize)> {
     let zero = c.levels.zero();
     let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
-    let prop = c.make(Node::Sort(zero))?;
-    let depth = 64_u32.saturating_add(r.below(192));
-    let lam = r.below(2) == 0;
     let binder = if lam { Node::Lam } else { Node::Pi };
-    let mut pool = Vec::new();
-    pool.push(prop);
-    for _ in 0..8 {
-        let idx = r.below(depth.saturating_add(16));
-        pool.push(c.make(Node::BVar(idx))?);
-    }
-    let mut tail = pool
-        .get(usize::try_from(r.below(u32::try_from(pool.len()).unwrap_or(1))).unwrap_or(0))
-        .copied()
-        .unwrap_or(prop);
-    for _ in 0..24 {
-        let pick = r.below(4);
-        let dom = match pick {
-            0 => prop,
-            1 => {
-                let idx = r.below(depth.saturating_add(4));
-                c.make(Node::BVar(idx))?
-            }
-            2 => {
-                let ty = c.make(Node::Sort(one))?;
-                let body = c.make(Node::BVar(0))?;
-                c.make(Node::Let(ty, prop, body))?
-            }
-            _ => {
-                let idx = depth.saturating_add(1);
-                c.make(Node::BVar(idx))?
+    let env_len_usize = usize::try_from(env_len).unwrap_or(0);
+    let mut captured = alloc::vec![false; env_len_usize];
+    let known_pos_u32 = r.below(32.min(env_len));
+    let known_pos = usize::try_from(known_pos_u32).unwrap_or(0);
+    let known_j = r.below(24);
+    let bvar_of = |pos: u32, j: u32| -> u32 {
+        env_len
+            .saturating_sub(pos)
+            .saturating_add(1)
+            .saturating_add(j)
+    };
+    let mut mark_captured = |pos_u32: u32| {
+        if let Some(slot) = usize::try_from(pos_u32)
+            .ok()
+            .and_then(|idx| captured.get_mut(idx))
+        {
+            *slot = true;
+        }
+    };
+    let mut tail = match r.below(3) {
+        0 => prop,
+        1 => {
+            let pos = r.below(env_len);
+            mark_captured(pos);
+            c.make(Node::BVar(bvar_of(pos, 24)))?
+        }
+        _ => c.make(Node::BVar(r.below(24)))?,
+    };
+    for j in (0..24_u32).rev() {
+        let dom = if j == known_j {
+            mark_captured(known_pos_u32);
+            c.make(Node::BVar(bvar_of(known_pos_u32, j)))?
+        } else {
+            match r.below(4) {
+                0 => prop,
+                1 => {
+                    let pos = r.below(env_len);
+                    mark_captured(pos);
+                    c.make(Node::BVar(bvar_of(pos, j)))?
+                }
+                2 => {
+                    let ty = c.make(Node::Sort(one))?;
+                    let body = c.make(Node::BVar(0))?;
+                    c.make(Node::Let(ty, prop, body))?
+                }
+                _ => c.make(Node::BVar(r.below(j.saturating_add(1))))?,
             }
         };
         tail = c.make(binder(dom, tail))?;
     }
+    Ok((tail, captured, known_pos))
+}
+
+fn build_random_open_dag_case(c: &mut Core<'_>, seed: u64) -> Res<RandomDagCase> {
+    let mut r = Rng(seed);
+    let zero = c.levels.zero();
+    let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
+    let prop = c.make(Node::Sort(zero))?;
+    let depth = 64_u32.saturating_add(r.below(320));
+    let lam = r.below(2) == 0;
+    let binder = if lam { Node::Lam } else { Node::Pi };
+    let env_len = depth.saturating_add(40);
+    let (tail, captured, known_pos) = build_random_tail(c, &mut r, prop, lam, env_len)?;
     let dom_val = c.sort(zero)?;
     let sort_one = c.sort(one)?;
-    let env_len = depth.saturating_add(40);
-    let mut vals = Vec::new();
-    for i in 0..env_len {
-        let v = if r.below(3) == 0 && i < depth {
+    let mut vals = Vec::with_capacity(captured.len());
+    for &is_cap in &captured {
+        let v = if !is_cap && r.below(3) == 0 {
             Val::NONE
         } else if r.below(2) == 0 {
             dom_val
@@ -974,10 +1332,22 @@ fn build_random_open_dag_triples(c: &mut Core<'_>, seed: u64) -> Res<[(Val, Val)
         vals.push(v);
     }
     let mut base_scope = Scope::empty();
-    for &v in &vals {
+    let mut diff_scope = Scope::empty();
+    let mut missing_scope = Scope::empty();
+    for (pos, &v) in vals.iter().enumerate() {
+        let flipped = if pos == known_pos {
+            if v == dom_val { sort_one } else { dom_val }
+        } else {
+            v
+        };
+        let missing = if pos == known_pos { Val::NONE } else { v };
         c.heap.extend(&mut base_scope, v)?;
+        c.heap.extend(&mut diff_scope, flipped)?;
+        c.heap.extend(&mut missing_scope, missing)?;
     }
     c.heap.extend(&mut base_scope, dom_val)?;
+    c.heap.extend(&mut diff_scope, dom_val)?;
+    c.heap.extend(&mut missing_scope, dom_val)?;
     let left = c.make(binder(prop, tail))?;
     let b0 = c.make(Node::BVar(0))?;
     let right_cold = c.make(binder(b0, tail))?;
@@ -989,22 +1359,19 @@ fn build_random_open_dag_triples(c: &mut Core<'_>, seed: u64) -> Res<[(Val, Val)
     let a1 = c.eval(left, &base_scope)?;
     let b1 = c.eval(right_hit, &base_scope)?;
 
-    let flip_pos = usize::try_from(r.below(env_len)).unwrap_or(0);
-    let mut diff_scope = Scope::empty();
-    for (pos, &v) in vals.iter().enumerate() {
-        let chosen = if pos == flip_pos {
-            if v == dom_val { sort_one } else { dom_val }
-        } else {
-            v
-        };
-        c.heap.extend(&mut diff_scope, chosen)?;
-    }
-    c.heap.extend(&mut diff_scope, dom_val)?;
     let rdom_diff = distinct_outer_dom(c, prop, 2)?;
     let right_diff = c.make(binder(rdom_diff, tail))?;
     let a2 = c.eval(left, &base_scope)?;
     let b2 = c.eval(right_diff, &diff_scope)?;
-    Ok([(a0, b0_val), (a1, b1), (a2, b2)])
+
+    let rdom_miss = distinct_outer_dom(c, prop, 3)?;
+    let right_miss = c.make(binder(rdom_miss, tail))?;
+    let miss_lhs = c.eval(left, &missing_scope)?;
+    let miss_rhs = c.eval(right_miss, &missing_scope)?;
+    Ok(RandomDagCase {
+        triples: [(a0, b0_val), (a1, b1), (a2, b2)],
+        missing: (miss_lhs, miss_rhs),
+    })
 }
 
 #[test]
@@ -1012,34 +1379,65 @@ fn randomized_deep_open_dags_match_uncached_reference() -> Res<()> {
     let tables = Tables::new(BIG, BIG.max_nodes);
     let library = Library::new(Vec::new());
     let mut rng = Rng(0x0051_C7C0_DE55_EE01);
+    let mut warmed_cases = 0_u32;
+    let mut warm_hits = 0_u32;
+    let mut mismatch_rejections = 0_u32;
+    let mut seeds = Vec::with_capacity(24);
     for case in 0..24_u32 {
         let mut warm = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
         let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
         let seed = rng.next();
-        let pairs_w = build_random_open_dag_triples(&mut warm, seed)?;
-        let pairs_n = build_random_open_dag_triples(&mut none, seed)?;
-        for (round, (&(a_w, b_w), &(a_n, b_n))) in pairs_w.iter().zip(pairs_n.iter()).enumerate() {
-            let warm_before = warm.steps;
-            let none_before = none.steps;
-            let rw = warm.conv(a_w, b_w);
-            let rn = none.conv(a_n, b_n);
-            let steps_w = warm.steps.saturating_sub(warm_before);
-            let steps_n = none.steps.saturating_sub(none_before);
-            assert_eq!(rw.is_ok(), rn.is_ok(), "case {case} round {round}");
-            if let (Ok(ew), Ok(en)) = (rw, rn) {
-                assert_eq!(ew, en, "case {case} round {round}");
-                if round == 1 && ew {
-                    assert!(steps_w <= steps_n, "case {case} round {round}");
+        seeds.push(seed);
+        let case_w = build_random_open_dag_case(&mut warm, seed)?;
+        let case_n = build_random_open_dag_case(&mut none, seed)?;
+        let mut steps_cold = 0_u64;
+        for (round, (&(a_w, b_w), &(a_n, b_n))) in
+            case_w.triples.iter().zip(case_n.triples.iter()).enumerate()
+        {
+            let (ew, steps_w, _) = measure_conv(&mut warm, a_w, b_w)?;
+            let (en, steps_n, _) = measure_conv(&mut none, a_n, b_n)?;
+            assert_eq!(ew, en, "case {case} round {round}");
+            match round {
+                0 => {
+                    assert!(ew, "case {case} cold");
+                    steps_cold = steps_w;
+                    warmed_cases = warmed_cases.saturating_add(1);
                 }
-            } else {
-                assert_eq!(
-                    rw,
-                    Err(Code::from(Fail::Loose)).or(rn),
-                    "case {case} round {round}"
-                );
+                1 => {
+                    assert!(ew, "case {case} warm");
+                    assert!(steps_w < steps_cold, "case {case} warm vs cold");
+                    assert!(steps_w < steps_n, "case {case} warm vs none");
+                    warm_hits = warm_hits.saturating_add(1);
+                }
+                _ => {
+                    assert!(!ew, "case {case} mismatch");
+                    mismatch_rejections = mismatch_rejections.saturating_add(1);
+                }
             }
         }
         assert!(warm.heap.warm_binders.words.len() <= WARM_WORDS);
+    }
+    assert_eq!(warmed_cases, 24);
+    assert_eq!(warm_hits, 24);
+    assert_eq!(mismatch_rejections, 24);
+
+    for (case, &seed) in seeds.iter().enumerate() {
+        let mut warm = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+        let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
+        let case_w = build_random_open_dag_case(&mut warm, seed)?;
+        let case_n = build_random_open_dag_case(&mut none, seed)?;
+        let [(a0_w, b0_w), ..] = case_w.triples;
+        assert!(warm.conv(a0_w, b0_w)?, "missing-loop warm case {case}");
+        assert_eq!(
+            warm.conv(case_w.missing.0, case_w.missing.1),
+            Err(Code::from(Fail::Loose)),
+            "missing-loop all case {case}"
+        );
+        assert_eq!(
+            none.conv(case_n.missing.0, case_n.missing.1),
+            Err(Code::from(Fail::Loose)),
+            "missing-loop none case {case}"
+        );
     }
     Ok(())
 }

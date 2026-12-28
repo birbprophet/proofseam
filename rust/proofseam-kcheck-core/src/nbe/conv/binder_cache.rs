@@ -1,4 +1,4 @@
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use super::super::fail::{Fail, Res};
@@ -17,6 +17,8 @@ const TAG_SPARSE: u32 = u32::MAX;
 const SPARSE_CAP: usize = 128;
 const SEEN_SMALL_CAP: usize = 16;
 const FV_VISIT_CAP: usize = 1 << 18;
+const DOM_CACHE_ENTRIES: usize = 1 << 12;
+const DOM_CACHE_WORDS: usize = 1 << 15;
 const MAX_FAR_RUN: usize = 1 << 14;
 const WARM_START: usize = 1 << 10;
 const WARM_SLOTS: usize = 1 << 15;
@@ -63,11 +65,39 @@ struct FarRun {
     locals: Vec<Val>,
 }
 
+fn insert_coord(target: &mut Vec<u32>, coord: u32) -> bool {
+    match target.binary_search(&coord) {
+        Ok(_) => true,
+        Err(at) => {
+            if target.len() >= SPARSE_CAP {
+                return false;
+            }
+            target.insert(at, coord);
+            true
+        }
+    }
+}
+
+fn insert_all_shifted(target: &mut Vec<u32>, indices: &[u32], base_shift: u32) -> bool {
+    for &idx in indices {
+        let Some(coord) = base_shift.checked_add(idx) else {
+            return false;
+        };
+        if !insert_coord(target, coord) {
+            return false;
+        }
+    }
+    true
+}
+
 struct FvWork {
     active: Vec<u32>,
     seen_small: Vec<(TermId, u32)>,
     seen_large: BTreeSet<(TermId, u32)>,
     stack: Vec<(TermId, u32)>,
+    dom_scratch: Vec<u32>,
+    dom_words: Vec<u32>,
+    dom_spans: BTreeMap<TermId, (usize, usize)>,
     visits: usize,
 }
 
@@ -78,6 +108,9 @@ impl FvWork {
             seen_small: Vec::new(),
             seen_large: BTreeSet::new(),
             stack: Vec::new(),
+            dom_scratch: Vec::new(),
+            dom_words: Vec::new(),
+            dom_spans: BTreeMap::new(),
             visits: 0,
         }
     }
@@ -115,8 +148,15 @@ impl FvWork {
             self.visits = self.visits.saturating_add(1);
             return self.insert_shifted(idx, base_shift);
         }
+        if let Some(&(start, len)) = self.dom_spans.get(&root) {
+            let Some(cached) = self.dom_words.get(start..start.saturating_add(len)) else {
+                return false;
+            };
+            return insert_all_shifted(&mut self.active, cached, base_shift);
+        }
         self.clear_seen();
         self.stack.clear();
+        self.dom_scratch.clear();
         self.stack.push((root, 0));
         while let Some((cur, depth)) = self.stack.pop() {
             if self.visits >= FV_VISIT_CAP {
@@ -127,27 +167,26 @@ impl FvWork {
             if info.closed() || terms.range(cur, info) <= depth || !self.mark_seen((cur, depth)) {
                 continue;
             }
-            if !self.push_children(terms.node(cur), depth, base_shift) {
+            if !self.push_children(terms.node(cur), depth) {
                 return false;
             }
         }
-        true
+        if self.dom_spans.len() < DOM_CACHE_ENTRIES
+            && self.dom_words.len().saturating_add(self.dom_scratch.len()) <= DOM_CACHE_WORDS
+        {
+            let start = self.dom_words.len();
+            let len = self.dom_scratch.len();
+            self.dom_words.extend_from_slice(&self.dom_scratch);
+            self.dom_spans.insert(root, (start, len));
+        }
+        insert_all_shifted(&mut self.active, &self.dom_scratch, base_shift)
     }
 
     fn insert_shifted(&mut self, shifted: u32, base_shift: u32) -> bool {
         let Some(coord) = base_shift.checked_add(shifted) else {
             return false;
         };
-        match self.active.binary_search(&coord) {
-            Ok(_) => true,
-            Err(at) => {
-                if self.active.len() >= SPARSE_CAP {
-                    return false;
-                }
-                self.active.insert(at, coord);
-                true
-            }
-        }
+        insert_coord(&mut self.active, coord)
     }
 
     fn remove_bound(&mut self, removed: u32) {
@@ -156,11 +195,11 @@ impl FvWork {
         }
     }
 
-    fn push_children(&mut self, node: Node, depth: u32, base_shift: u32) -> bool {
+    fn push_children(&mut self, node: Node, depth: u32) -> bool {
         match node {
             Node::BVar(idx) => {
                 if let Some(shifted) = idx.checked_sub(depth) {
-                    return self.insert_shifted(shifted, base_shift);
+                    return insert_coord(&mut self.dom_scratch, shifted);
                 }
                 true
             }
@@ -557,6 +596,15 @@ impl Heap<'_> {
         true
     }
 
+    fn prefer_dense(&self, term: TermId, sparse_len: usize) -> bool {
+        let info = self.terms.get(term);
+        let range = self.terms.range(term, info);
+        range <= MAX_CAPTURE_RANGE
+            && index((info.mask & NEAR_MASK).count_ones())
+                .saturating_add(index(range.saturating_sub(NEAR_VARS)))
+                <= sparse_len
+    }
+
     #[inline(never)]
     fn settle(
         &mut self,
@@ -573,19 +621,22 @@ impl Heap<'_> {
         };
         let mut dense_buf = [0_u32; DENSE_CAP];
         for (pos, item) in staged.iter().enumerate() {
-            let ok = if item.far
-                && let Some(fresh) = far_pool.as_ref().and_then(|pool| pool.get(pos))
-            {
-                self.commit_one(&mut state, item, fresh, evictions)
+            let sparse = item
+                .far
+                .then(|| far_pool.as_ref().and_then(|pool| pool.get(pos)))
+                .flatten();
+            let dense = if sparse.is_none_or(|words| self.prefer_dense(item.term, words.len())) {
+                self.capture_dense(item.term, &item.scope, &item.frame, &mut dense_buf)
             } else {
-                let Some(fresh) =
-                    self.capture_dense(item.term, &item.scope, &item.frame, &mut dense_buf)
-                else {
-                    continue;
-                };
-                self.commit_one(&mut state, item, fresh, evictions)
+                None
             };
-            if !ok {
+            let fresh = match (dense, sparse) {
+                (Some(d), Some(s)) if d.len() <= s.len() => d,
+                (_, Some(s)) => s,
+                (Some(d), None) => d,
+                (None, None) => continue,
+            };
+            if !self.commit_one(&mut state, item, fresh, evictions) {
                 break;
             }
         }
