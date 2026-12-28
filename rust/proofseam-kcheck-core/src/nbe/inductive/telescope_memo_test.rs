@@ -194,6 +194,76 @@ fn prefix_keeps_future_locals_and_full_width_indices_distinct() -> Res<()> {
     Ok(())
 }
 
+fn deep_walk(switches: Switches, instantiate: bool) -> Res<(usize, usize)> {
+    const DEPTH: u32 = 210_000;
+    let limits = Limits {
+        max_depth: DEPTH + 1,
+        ..Limits::DEFAULT
+    };
+    let tables = Tables::new(limits, 1);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, limits, switches, true, None);
+    let sort = core.make(Node::Sort(core.levels.zero()))?;
+    let ty = core.sort(core.levels.zero())?;
+    let first = core.var_val(sort, ty)?;
+    let mut term = if instantiate {
+        core.make(Node::BVar(DEPTH))?
+    } else {
+        first
+    };
+    for _ in 0..DEPTH {
+        term = core.make(Node::Pi(sort, term))?;
+    }
+    let mut result = if instantiate {
+        super::instantiate_in_frame(&mut core, term, &[first], 0, None)?
+    } else {
+        let second = core.var_val(term, ty)?;
+        let prefix = BoundPrefix::build(&mut core, &[first, second])?;
+        assert_eq!(prefix.domains().first(), Some(&sort));
+        *prefix.domains().get(1).ok_or(Fail::Invalid)?
+    };
+    for _ in 0..DEPTH {
+        let Node::Pi(domain, body) = core.node(result) else {
+            return Err(Fail::Invalid.into());
+        };
+        assert_eq!(domain, sort);
+        result = body;
+    }
+    if instantiate {
+        assert_eq!(result, first);
+    } else {
+        assert_eq!(core.node(result), Node::BVar(DEPTH));
+    }
+    balanced(&core);
+    assert_eq!(core.steps, u64::from(DEPTH) + 1);
+    let sizes = (core.heap.size(), core.heap.terms.scratch_len());
+    if switches.has(7) {
+        assert_eq!(core.quote_map.size(), 0);
+    }
+    core.reset();
+    assert_eq!(core.quote_map.size(), 0);
+    Ok(sizes)
+}
+
+#[test]
+fn deep_prefix_and_instantiation_match_without_retaining_overflow() -> Res<()> {
+    extern crate std;
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(|| {
+            for instantiate in [false, true] {
+                assert_eq!(
+                    deep_walk(Switches::ALL, instantiate)?,
+                    deep_walk(Switches::NONE, instantiate)?
+                );
+            }
+            Ok(())
+        })
+        .map_err(|_| Fail::Nodes)?
+        .join()
+        .map_err(|_| Fail::Invalid)?
+}
+
 #[test]
 fn interrupted_telescope_and_projection_walks_restore_frames() -> Res<()> {
     let mut tables = Tables::new(Limits::DEFAULT, 64);

@@ -171,7 +171,7 @@ const QUOTE_LIMIT: usize = 1 << 22;
 pub(super) struct TelescopeMemo {
     map: QuoteMap,
     bound: Option<u16>,
-    overflow: bool,
+    overflow: QuoteMap,
     entries: usize,
 }
 
@@ -180,7 +180,7 @@ impl TelescopeMemo {
         Self {
             map: QuoteMap::new(QUOTE_LIMIT),
             bound: None,
-            overflow: false,
+            overflow: QuoteMap::new(QUOTE_LIMIT),
             entries: 0,
         }
     }
@@ -188,7 +188,7 @@ impl TelescopeMemo {
     pub(super) fn binder(&mut self, core: &mut Core<'_>, count: usize, root: TermId) {
         let previous = self.bound;
         self.bound = u16::try_from(count).ok().filter(|_| core.caches.enabled(7));
-        self.overflow = false;
+        self.overflow.begin();
         if previous.is_some() && self.bound <= previous
             || (self.entries >= SESSION_ENTRIES && self.lookup(root, 1).is_none())
         {
@@ -218,15 +218,14 @@ impl TelescopeMemo {
             .or_else(|| self.map.find(term, exact))
     }
 
-    pub(super) fn find(&mut self, core: &mut Core<'_>, term: TermId, next: u32) -> Option<TermId> {
-        if self.bound.is_some() && u16::try_from(next).is_ok() {
-            return self.lookup(term, next);
+    pub(super) fn find(&self, core: &Core<'_>, term: TermId, next: u32) -> Option<TermId> {
+        if self.bound.is_none() {
+            return core.quote_map.find(term, next);
         }
-        if self.bound.is_some() && !self.overflow {
-            core.quote_map.begin();
-            self.overflow = true;
+        if u16::try_from(next).is_err() {
+            return self.overflow.find(term, next);
         }
-        core.quote_map.find(term, next)
+        self.lookup(term, next)
     }
 
     pub(super) fn note(
@@ -238,7 +237,11 @@ impl TelescopeMemo {
         shiftable: bool,
     ) {
         let Some((exact, shifted)) = self.keys(next) else {
-            core.quote_map.note(term, next, result);
+            if self.bound.is_some() {
+                self.overflow.note(term, next, result);
+            } else {
+                core.quote_map.note(term, next, result);
+            }
             return;
         };
         let key = if shiftable {
