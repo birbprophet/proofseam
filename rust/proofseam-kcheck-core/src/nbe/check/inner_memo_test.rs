@@ -794,3 +794,202 @@ fn lookup_only_bounds_extreme_capture_ranges_and_aligns_overflow_filter() -> Res
     assert_eq!(far.deep.live, 0);
     Ok(())
 }
+
+#[test]
+fn mixed_saturation_evicts_extra_to_enforce_max_words_ceiling() -> Res<()> {
+    let limits = Limits {
+        max_steps: 2_000_000,
+        max_depth: 65_536,
+        max_nodes: 1 << 20,
+    };
+    let lib = Library::new(Vec::new());
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let seed_lit = capture_term(&mut tables, 40_029)?;
+    let extra_compact = capture_term(&mut tables, 40_500)?;
+    let extra_literal = capture_term(&mut tables, 25_028)?;
+    let sat_widths = [55_532_u32, 55_535, 55_537, 55_539];
+    let sat_terms = sat_widths
+        .iter()
+        .map(|&w| capture_term(&mut tables, w.saturating_add(28)))
+        .collect::<Res<Vec<_>>>()?;
+
+    let mut core = Core::new(&tables, &lib, limits, Switches::ALL, true, None);
+    let value = core.sort(core.levels.zero())?;
+    let chain_scope = direct(&mut core, 40_600, value, None)?;
+    let mut literal_scope = Scope::empty();
+    for _ in 0..55_600 {
+        core.heap.extend(&mut literal_scope, value)?;
+    }
+
+    assert!(!probe(&mut core, seed_lit, &literal_scope, None, true)?);
+    let (_, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+    assert_eq!(far.deep.charged, 40_001);
+    assert_eq!(far.deep.words.len(), 40_001);
+    assert!(far.deep.words.capacity() <= super::MAX_WORDS);
+
+    memoized(&mut core, true, |core, missed| {
+        let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+        far.deep.live = super::MAX_BUFFER;
+        match far.probe(
+            heap,
+            extra_compact,
+            &chain_scope,
+            Some((extra_literal, &literal_scope)),
+        ) {
+            FitProbe::Miss(key @ super::FitKey::Extra { .. }) => missed.push(key),
+            _ => return Err(Fail::Invalid.into()),
+        }
+        Ok(())
+    })?;
+    let (_, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+    assert_eq!(far.deep.charged, 40_001);
+    assert_eq!(far.deep.words.len(), 65_005);
+    assert!(far.deep.words.capacity() <= super::MAX_WORDS);
+    assert!(
+        far.deep
+            .slots()
+            .iter()
+            .any(|entry| entry.end & super::TAG != 0)
+    );
+
+    for &term in &sat_terms {
+        assert!(!probe(&mut core, term, &literal_scope, None, true)?);
+        let (_, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+        assert!(far.deep.words.len() <= super::MAX_WORDS);
+        assert!(far.deep.words.capacity() <= super::MAX_WORDS);
+    }
+
+    let (_, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+    assert_eq!(far.deep.charged, super::MAX_WORDS);
+    assert_eq!(far.deep.words.len(), super::MAX_WORDS);
+    assert!(far.deep.words.capacity() <= super::MAX_WORDS);
+    assert!(
+        far.deep
+            .slots()
+            .iter()
+            .all(|entry| entry.end & super::TAG == 0)
+    );
+
+    assert!(probe(&mut core, seed_lit, &literal_scope, None, true)?);
+    for &term in &sat_terms {
+        assert!(probe(&mut core, term, &literal_scope, None, true)?);
+    }
+
+    memoized(&mut core, true, |core, _| {
+        let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+        far.deep.live = super::MAX_BUFFER;
+        assert!(matches!(
+            far.probe(
+                heap,
+                extra_compact,
+                &chain_scope,
+                Some((extra_literal, &literal_scope)),
+            ),
+            FitProbe::Skip
+        ));
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn nested_outer_fit_keys_survive_inner_evict_extra() -> Res<()> {
+    let limits = Limits {
+        max_steps: 2_000_000,
+        max_depth: 65_536,
+        max_nodes: 1 << 20,
+    };
+    let lib = Library::new(Vec::new());
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let seed_lit = capture_term(&mut tables, 40_029)?;
+    let kept_compact = capture_term(&mut tables, 1_053)?;
+    let outer_far = capture_term(&mut tables, 1_054)?;
+    let outer_extra = capture_term(&mut tables, 1_055)?;
+    let extra_compact = capture_term(&mut tables, 40_500)?;
+    let extra_literal = capture_term(&mut tables, 25_028)?;
+    let lit_a = capture_term(&mut tables, 55_532_u32.saturating_add(28))?;
+    let lit_b = capture_term(&mut tables, 55_535_u32.saturating_add(28))?;
+    let lit_c = capture_term(&mut tables, 55_537_u32.saturating_add(28))?;
+    let lit_d = capture_term(&mut tables, 53_488_u32.saturating_add(28))?;
+
+    let mut core = Core::new(&tables, &lib, limits, Switches::ALL, true, None);
+    let value = core.sort(core.levels.zero())?;
+    let chain_scope = direct(&mut core, 40_600, value, None)?;
+    let mut literal_scope = Scope::empty();
+    for _ in 0..55_600 {
+        core.heap.extend(&mut literal_scope, value)?;
+    }
+
+    assert!(!probe(&mut core, seed_lit, &literal_scope, None, true)?);
+    assert!(!probe(&mut core, kept_compact, &chain_scope, None, true)?);
+
+    memoized(&mut core, true, |core, missed| {
+        let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+        match far.probe(heap, outer_far, &chain_scope, None) {
+            FitProbe::Miss(key @ super::FitKey::Far { .. }) => missed.push(key),
+            _ => return Err(Fail::Invalid.into()),
+        }
+        let saved_live = far.deep.live;
+        far.deep.live = super::MAX_BUFFER;
+        match far.probe(heap, outer_extra, &chain_scope, None) {
+            FitProbe::Miss(key @ super::FitKey::Extra { .. }) => missed.push(key),
+            _ => return Err(Fail::Invalid.into()),
+        }
+        far.deep.live = saved_live;
+
+        memoized(core, true, |core, inner_missed| {
+            let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+            far.deep.live = super::MAX_BUFFER;
+            match far.probe(
+                heap,
+                extra_compact,
+                &chain_scope,
+                Some((extra_literal, &literal_scope)),
+            ) {
+                FitProbe::Miss(key @ super::FitKey::Extra { .. }) => inner_missed.push(key),
+                _ => return Err(Fail::Invalid.into()),
+            }
+            Ok(())
+        })?;
+        for term in [lit_a, lit_b, lit_c, lit_d] {
+            assert!(!probe(core, term, &literal_scope, None, true)?);
+        }
+        let (_, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+        assert!(far.deep.words.len() <= super::MAX_WORDS);
+        assert!(far.deep.words.capacity() <= super::MAX_WORDS);
+        assert!(
+            far.deep
+                .slots()
+                .iter()
+                .all(|entry| entry.end & super::TAG == 0)
+        );
+        Ok(())
+    })?;
+
+    let (_, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+    assert_eq!(far.deep.charged, super::MAX_WORDS);
+    assert!(far.deep.words.len() <= super::MAX_WORDS);
+    assert!(far.deep.words.capacity() <= super::MAX_WORDS);
+
+    for term in [seed_lit, lit_a, lit_b, lit_c, lit_d] {
+        assert!(probe(&mut core, term, &literal_scope, None, true)?);
+    }
+    for term in [kept_compact, outer_far, outer_extra] {
+        assert!(probe(&mut core, term, &chain_scope, None, true)?);
+    }
+    memoized(&mut core, true, |core, _| {
+        let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+        far.deep.live = super::MAX_BUFFER;
+        assert!(matches!(
+            far.probe(
+                heap,
+                extra_compact,
+                &chain_scope,
+                Some((extra_literal, &literal_scope)),
+            ),
+            FitProbe::Skip
+        ));
+        Ok(())
+    })?;
+    Ok(())
+}

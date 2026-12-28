@@ -538,17 +538,16 @@ impl Arena {
                         .len()
                         .checked_add(key.len())
                         .is_some_and(|total| {
-                            total <= self.charged || (!logical_fits && total <= MAX_BUFFER)
-                        })
-                    && self.words.try_reserve_exact(key.len()).is_ok() =>
+                            total <= MAX_WORDS
+                                && (total <= self.charged || (!logical_fits && total <= MAX_BUFFER))
+                        }) =>
             {
-                let start = self.words.len();
-                self.words.extend_from_slice(key);
-                FitProbe::Miss(FitKey::Extra {
+                return FitProbe::Miss(FitKey::Extra {
                     start,
-                    end: self.words.len(),
+                    end,
                     hash,
-                })
+                    logical_overflow: !logical_fits,
+                });
             }
             Slot::Vacant(_) | Slot::Full => FitProbe::Skip,
         };
@@ -574,6 +573,67 @@ impl Arena {
         Slot::Full
     }
 
+    fn evict_extra(&mut self) {
+        let Some(slots) = self.slots.as_deref_mut() else {
+            self.words.clear();
+            return;
+        };
+        for slot in &mut *slots {
+            if slot.end & TAG != 0 {
+                slot.end = 0;
+                slot.span = 0;
+            }
+        }
+        for i in 0..slots.len() {
+            let Some(hint) = slots.get(i).and_then(|slot| slot.hint.checked_sub(1)) else {
+                continue;
+            };
+            if slots
+                .get(usize::from(hint))
+                .is_none_or(|slot| slot.end == 0)
+                && let Some(slot) = slots.get_mut(i)
+            {
+                slot.hint = 0;
+            }
+        }
+        let mut cursor = 0_usize;
+        let mut dst = 0_usize;
+        loop {
+            let mut next: Option<(usize, usize, usize)> = None;
+            for (idx, slot) in slots.iter().enumerate() {
+                if slot.end == 0 {
+                    continue;
+                }
+                let end = index(slot.end);
+                if end > self.words.len() {
+                    continue;
+                }
+                let Some(start) = end.checked_sub(usize::from(slot.span).saturating_add(1)) else {
+                    continue;
+                };
+                if start >= cursor && next.is_none_or(|(_, best, _)| start < best) {
+                    next = Some((idx, start, end));
+                }
+            }
+            let Some((idx, start, end)) = next else {
+                break;
+            };
+            let next_dst = dst.saturating_add(end.saturating_sub(start));
+            let Ok(new_end) = u32::try_from(next_dst) else {
+                break;
+            };
+            if start != dst {
+                self.words.copy_within(start..end, dst);
+            }
+            if let Some(slot) = slots.get_mut(idx) {
+                slot.end = new_end;
+            }
+            cursor = end;
+            dst = next_dst;
+        }
+        self.words.truncate(dst);
+    }
+
     fn insert(&mut self, heap: &Heap<'_>, start: usize, end: usize, hash: u32, len: usize) {
         let Some(key) = self.buf.get(start..end) else {
             return;
@@ -582,13 +642,44 @@ impl Arena {
         if total > MAX_WORDS {
             return;
         }
-        let Slot::Vacant(at) = self.locate(heap, key, hash, false) else {
+        let Slot::Vacant(initial) = self.locate(heap, key, hash, false) else {
+            return;
+        };
+        let at = if self
+            .words
+            .len()
+            .checked_add(key.len())
+            .is_none_or(|words| words > MAX_WORDS)
+        {
+            self.evict_extra();
+            let Some(key) = self.buf.get(start..end) else {
+                return;
+            };
+            if self
+                .words
+                .len()
+                .checked_add(key.len())
+                .is_none_or(|words| words > MAX_WORDS)
+            {
+                return;
+            }
+            let Slot::Vacant(at) = self.locate(heap, key, hash, false) else {
+                return;
+            };
+            at
+        } else {
+            initial
+        };
+        let Some(key) = self.buf.get(start..end) else {
             return;
         };
         let Some(slots) = ensure_slots(&mut self.slots) else {
             return;
         };
-        let reserved = if len > MAX_KEY {
+        let need = self.words.len().saturating_add(key.len());
+        let reserved = if self.words.capacity() >= need {
+            Ok(())
+        } else if len > MAX_KEY || self.words.capacity().saturating_mul(2) > MAX_WORDS {
             self.words.try_reserve_exact(key.len())
         } else {
             self.words.try_reserve(key.len())
@@ -601,15 +692,36 @@ impl Arena {
         Entry::publish(slots, at, self.words.len(), key, key.len() < len, false);
     }
 
-    fn insert_extra(&mut self, heap: &Heap<'_>, start: usize, end: usize, hash: u32) {
-        let Some(key) = self.words.get(start..end) else {
+    fn insert_extra(
+        &mut self,
+        heap: &Heap<'_>,
+        start: usize,
+        end: usize,
+        hash: u32,
+        logical_overflow: bool,
+    ) {
+        let Some(key) = self.buf.get(start..end) else {
             return;
         };
-        if let Slot::Vacant(at) = self.locate(heap, key, hash, true)
-            && let Some(slots) = ensure_slots(&mut self.slots)
+        let Some(total) = self.words.len().checked_add(key.len()) else {
+            return;
+        };
+        if total > MAX_WORDS
+            || !(total <= self.charged || (logical_overflow && total <= MAX_BUFFER))
         {
-            Entry::publish(slots, at, end, key, true, true);
+            return;
         }
+        let Slot::Vacant(at) = self.locate(heap, key, hash, true) else {
+            return;
+        };
+        let Some(slots) = ensure_slots(&mut self.slots) else {
+            return;
+        };
+        if self.words.capacity() < total && self.words.try_reserve_exact(key.len()).is_err() {
+            return;
+        }
+        self.words.extend_from_slice(key);
+        Entry::publish(slots, at, self.words.len(), key, true, true);
     }
 }
 
@@ -644,6 +756,7 @@ enum FitKey {
         start: usize,
         end: usize,
         hash: u32,
+        logical_overflow: bool,
     },
 }
 
@@ -1216,19 +1329,17 @@ fn memoized<'a, H: Host<'a>, T>(
                         let len = usize::from(span).saturating_add(1);
                         far.arena(len > MAX_KEY).insert(heap, start, end, hash, len);
                     }
-                    FitKey::Extra { start, end, hash } => {
-                        far.deep.insert_extra(heap, start, end, hash);
+                    FitKey::Extra {
+                        start,
+                        end,
+                        hash,
+                        logical_overflow,
+                    } => {
+                        far.deep
+                            .insert_extra(heap, start, end, hash, logical_overflow);
                     }
                     FitKey::Near(key, val) if memo.size() < FITS_INNER_LIMIT => memo.set(key, val),
                     FitKey::Near(..) => {}
-                }
-            }
-        } else {
-            for entry in missed.into_iter().rev() {
-                if let FitKey::Extra { start, end, .. } = entry
-                    && end == far.deep.words.len()
-                {
-                    far.deep.words.truncate(start);
                 }
             }
         }
