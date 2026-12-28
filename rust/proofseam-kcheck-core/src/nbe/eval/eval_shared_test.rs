@@ -5405,3 +5405,481 @@ fn expect_val_entry_keeps_zero_step_fit_for_proj_spines() -> Made<()> {
     }
     Ok(())
 }
+
+fn build_proj_chain(
+    core: &mut Core<'_>,
+    base: Val,
+    struct_name: NameId,
+    other_name: NameId,
+    depth: usize,
+    bad_name_at: Option<usize>,
+    bad_idx_at: Option<usize>,
+) -> Res<Val> {
+    let mut cur = base;
+    for step in 0..depth {
+        let name = if bad_name_at == Some(step) {
+            other_name
+        } else {
+            struct_name
+        };
+        let idx = u32::from(bad_idx_at == Some(step));
+        cur = core.heap.make(Cell::Proj {
+            name,
+            idx,
+            value: cur,
+        })?;
+    }
+    Ok(cur)
+}
+
+#[test]
+fn expect_val_entry_keeps_zero_step_fit_for_astra_mixed_repro() -> Made<()> {
+    use super::super::constant::{FIT_SIZE, expect_val_entry};
+
+    let (mut tables, library, _comb, struct_name, prop) = setup_base(LIMITS)?;
+    let other_name = tables.intern_name("Other").ok_or("Other")?;
+    let v0 = push_node(&mut tables, ExportNode::BVar(0))?;
+    let v1 = push_node(&mut tables, ExportNode::BVar(1))?;
+    let prop_term = term_of(&tables, prop)?;
+    let p7_v0 = pure_proj_spine(&mut tables, struct_name, v0, 7)?;
+    let p7_v0_id = *p7_v0.last().ok_or("p7_v0")?;
+    let astra_exp = push_node(&mut tables, ExportNode::App(v1, p7_v0_id))?;
+    let astra_term = term_of(&tables, astra_exp)?;
+
+    for switches in [Switches::ALL, Switches::NONE] {
+        let mut core = make_core(&tables, &library, LIMITS, switches);
+        let scope = wrapped_scope(&mut core, prop_term, 2)?;
+        let local0 = core.heap.peek(&scope, 0);
+        let local1 = core.heap.peek(&scope, 1);
+        assert_eq!(core.heap.terms.get(astra_term).size(), 10);
+
+        let arg_ok = build_proj_chain(&mut core, local0, struct_name, other_name, 7, None, None)
+            .map_err(|e| format!("{e:?}"))?;
+        let val_ok = core
+            .heap
+            .apply(local1, &[arg_ok])
+            .map_err(|e| format!("{e:?}"))?;
+        let before = core.steps;
+        expect_val_entry(&mut core, val_ok, astra_term, &scope, FIT_SIZE)
+            .map_err(|e| format!("astra {switches:?}: {e:?}"))?;
+        assert_eq!(
+            core.steps.saturating_sub(before),
+            0,
+            "expected 0 steps for App(BVar(1), Proj^7(BVar(0))) under {switches:?}"
+        );
+
+        let bad_head = core
+            .heap
+            .apply(local0, &[arg_ok])
+            .map_err(|e| format!("{e:?}"))?;
+        let arg_inner = build_proj_chain(&mut core, local1, struct_name, other_name, 7, None, None)
+            .map_err(|e| format!("{e:?}"))?;
+        let bad_inner = core
+            .heap
+            .apply(local1, &[arg_inner])
+            .map_err(|e| format!("{e:?}"))?;
+        let arg_idx =
+            build_proj_chain(&mut core, local0, struct_name, other_name, 7, None, Some(3))
+                .map_err(|e| format!("{e:?}"))?;
+        let bad_idx = core
+            .heap
+            .apply(local1, &[arg_idx])
+            .map_err(|e| format!("{e:?}"))?;
+        let arg_name =
+            build_proj_chain(&mut core, local0, struct_name, other_name, 7, Some(0), None)
+                .map_err(|e| format!("{e:?}"))?;
+        let bad_name = core
+            .heap
+            .apply(local1, &[arg_name])
+            .map_err(|e| format!("{e:?}"))?;
+        let bad_arity = core
+            .heap
+            .apply(local1, &[local0, arg_ok])
+            .map_err(|e| format!("{e:?}"))?;
+        for (label, bad) in [
+            ("head", bad_head),
+            ("inner", bad_inner),
+            ("idx", bad_idx),
+            ("name", bad_name),
+            ("arity", bad_arity),
+            ("non_app", local0),
+        ] {
+            assert!(
+                expect_val_entry(&mut core, bad, astra_term, &scope, FIT_SIZE).is_err(),
+                "false match on {label} for astra reproducer under {switches:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn push_mixed_big_term(
+    tables: &mut Tables,
+    v0: ExportId,
+    v1: ExportId,
+    proj_v0: ExportId,
+) -> Made<(ExportId, TermId)> {
+    let mut big_spine = v0;
+    for step in 0..5 {
+        big_spine = push_node(
+            tables,
+            ExportNode::App(big_spine, if step % 2 == 0 { v1 } else { v0 }),
+        )?;
+    }
+    let big_exp = push_node(tables, ExportNode::App(big_spine, proj_v0))?;
+    Ok((big_exp, term_of(tables, big_exp)?))
+}
+
+fn check_lam_and_oversized_fit(
+    tables: &Tables,
+    library: &Library,
+    prop_term: TermId,
+    lam_term: TermId,
+    big_term: TermId,
+    switches: Switches,
+) -> Made<()> {
+    use super::super::constant::{FIT_SIZE, expect_val_entry};
+
+    let mut core = make_core(tables, library, LIMITS, switches);
+    let scope = wrapped_scope(&mut core, prop_term, 2)?;
+    let local0 = core.heap.peek(&scope, 0);
+    assert_eq!(core.heap.terms.get(lam_term).size(), 12);
+    let lam_ok = core
+        .eval(lam_term, &scope)
+        .map_err(|e| format!("lam eval {switches:?}: {e:?}"))?;
+    let before = core.steps;
+    expect_val_entry(&mut core, lam_ok, lam_term, &scope, FIT_SIZE)
+        .map_err(|e| format!("lam fit {switches:?}: {e:?}"))?;
+    assert_eq!(core.steps.saturating_sub(before), 0);
+    assert!(expect_val_entry(&mut core, local0, lam_term, &scope, FIT_SIZE).is_err());
+
+    let big_val = core
+        .eval(big_term, &scope)
+        .map_err(|e| format!("big eval {switches:?}: {e:?}"))?;
+    let before = core.steps;
+    expect_val_entry(&mut core, big_val, big_term, &scope, FIT_SIZE)
+        .map_err(|e| format!("big fit {switches:?}: {e:?}"))?;
+    assert!(core.steps > before);
+    Ok(())
+}
+
+#[test]
+fn expect_val_entry_keeps_zero_step_fit_for_deep_mixed_and_lam() -> Made<()> {
+    use super::super::constant::{FIT_SIZE, expect_val_entry};
+
+    let (mut tables, library, _comb, struct_name, prop) = setup_base(LIMITS)?;
+    let other_name = tables.intern_name("Other").ok_or("Other")?;
+    let v0 = push_node(&mut tables, ExportNode::BVar(0))?;
+    let v1 = push_node(&mut tables, ExportNode::BVar(1))?;
+    let prop_term = term_of(&tables, prop)?;
+    let p6_v0 = *pure_proj_spine(&mut tables, struct_name, v0, 6)?
+        .last()
+        .ok_or("p6_v0")?;
+    let inner_app = push_node(&mut tables, ExportNode::App(v1, p6_v0))?;
+    let p5_inner = *pure_proj_spine(&mut tables, struct_name, inner_app, 5)?
+        .last()
+        .ok_or("p5_inner")?;
+    let p8_v0 = *pure_proj_spine(&mut tables, struct_name, v0, 8)?
+        .last()
+        .ok_or("p8_v0")?;
+    let deep_exp = push_node(&mut tables, ExportNode::App(p5_inner, p8_v0))?;
+    let deep_term = term_of(&tables, deep_exp)?;
+    let p9_v0 = *pure_proj_spine(&mut tables, struct_name, v0, 9)?
+        .last()
+        .ok_or("p9_v0")?;
+    let lam_exp = push_node(&mut tables, ExportNode::Lam(v0, p9_v0))?;
+    let lam_term = term_of(&tables, lam_exp)?;
+    let p7_v0 = *pure_proj_spine(&mut tables, struct_name, v0, 7)?
+        .last()
+        .ok_or("p7_v0")?;
+    let (_, big_term) = push_mixed_big_term(&mut tables, v0, v1, p7_v0)?;
+
+    for switches in [Switches::ALL, Switches::NONE] {
+        let mut core = make_core(&tables, &library, LIMITS, switches);
+        let scope = wrapped_scope(&mut core, prop_term, 2)?;
+        let local0 = core.heap.peek(&scope, 0);
+        let local1 = core.heap.peek(&scope, 1);
+        assert_eq!(core.heap.terms.get(deep_term).size(), 24);
+        let inner_arg = build_proj_chain(&mut core, local0, struct_name, other_name, 6, None, None)
+            .map_err(|e| format!("{e:?}"))?;
+        let inner_val = core
+            .heap
+            .apply(local1, &[inner_arg])
+            .map_err(|e| format!("{e:?}"))?;
+        let head_ok =
+            build_proj_chain(&mut core, inner_val, struct_name, other_name, 5, None, None)
+                .map_err(|e| format!("{e:?}"))?;
+        let arg_ok = build_proj_chain(&mut core, local0, struct_name, other_name, 8, None, None)
+            .map_err(|e| format!("{e:?}"))?;
+        let deep_ok = core
+            .heap
+            .apply(head_ok, &[arg_ok])
+            .map_err(|e| format!("{e:?}"))?;
+        let before = core.steps;
+        expect_val_entry(&mut core, deep_ok, deep_term, &scope, FIT_SIZE)
+            .map_err(|e| format!("deep {switches:?}: {e:?}"))?;
+        assert_eq!(core.steps.saturating_sub(before), 0);
+        let bad_outer =
+            build_proj_chain(&mut core, local0, struct_name, other_name, 8, None, Some(7))
+                .map_err(|e| format!("{e:?}"))?;
+        let bad_mid = build_proj_chain(
+            &mut core,
+            inner_val,
+            struct_name,
+            other_name,
+            5,
+            Some(2),
+            None,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let bad_leaf =
+            build_proj_chain(&mut core, local0, struct_name, other_name, 6, None, Some(1))
+                .map_err(|e| format!("{e:?}"))?;
+        let bad_inner_val = core
+            .heap
+            .apply(local1, &[bad_leaf])
+            .map_err(|e| format!("{e:?}"))?;
+        let bad_inner_head = build_proj_chain(
+            &mut core,
+            bad_inner_val,
+            struct_name,
+            other_name,
+            5,
+            None,
+            None,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        for (label, h, a) in [
+            ("outer_idx", head_ok, bad_outer),
+            ("mid_name", bad_mid, arg_ok),
+            ("inner_idx", bad_inner_head, arg_ok),
+        ] {
+            let bad = core.heap.apply(h, &[a]).map_err(|e| format!("{e:?}"))?;
+            assert!(
+                expect_val_entry(&mut core, bad, deep_term, &scope, FIT_SIZE).is_err(),
+                "false match on {label} under {switches:?}"
+            );
+        }
+        check_lam_and_oversized_fit(&tables, &library, prop_term, lam_term, big_term, switches)?;
+    }
+    Ok(())
+}
+
+fn push_test_axiom(library: &mut Library, name: NameId, ty: TermId, arity: usize) {
+    use super::super::constant::{Constant, Kind, Proof};
+    use super::super::table::index;
+
+    let place = library.constants.len();
+    library.constants.push(Constant {
+        params: 0,
+        arity,
+        ty,
+        kind: Kind::Axiom,
+        proof: Proof::Never,
+        skip: 0,
+    });
+    let slot = index(name.0);
+    if library.by_name.len() <= slot {
+        library.by_name.resize(slot.saturating_add(1), 0);
+    }
+    if let Some(entry) = library.by_name.get_mut(slot) {
+        *entry = u32::try_from(place.saturating_add(1)).unwrap_or(0);
+    }
+}
+
+fn make_mixed_tel_core<'a>(
+    tables: &'a Tables,
+    library: &'a Library,
+    prop_term: TermId,
+    struct_name: NameId,
+    other_name: NameId,
+    switches: Switches,
+) -> Made<(Core<'a>, Scope)> {
+    let mut c = make_core(tables, library, LIMITS, switches);
+    c.visible = library.constants.len();
+    let prop_val = c
+        .eval(prop_term, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+    let a0 = c.heap.local(0, prop_val).map_err(|e| format!("{e:?}"))?;
+    let a1 = c.heap.local(1, prop_val).map_err(|e| format!("{e:?}"))?;
+    let arg_spine = build_proj_chain(&mut c, a1, struct_name, other_name, 7, None, None)
+        .map_err(|e| format!("{e:?}"))?;
+    let bad_spine = build_proj_chain(&mut c, a1, struct_name, other_name, 7, None, Some(2))
+        .map_err(|e| format!("{e:?}"))?;
+    let ty_a2_mixed = c
+        .heap
+        .apply(a0, &[arg_spine])
+        .map_err(|e| format!("{e:?}"))?;
+    let ty_a2_small = c.heap.apply(a0, &[a1]).map_err(|e| format!("{e:?}"))?;
+    let ty_a2_bad = c
+        .heap
+        .apply(a0, &[bad_spine])
+        .map_err(|e| format!("{e:?}"))?;
+    let a2_mixed = c.heap.local(2, ty_a2_mixed).map_err(|e| format!("{e:?}"))?;
+    let a2_small = c.heap.local(3, ty_a2_small).map_err(|e| format!("{e:?}"))?;
+    let a2_bad = c.heap.local(4, ty_a2_bad).map_err(|e| format!("{e:?}"))?;
+    let mut tscope = Scope::empty();
+    for local in [a0, a1, a2_mixed, a2_small, a2_bad] {
+        tscope = c.heap.bind(&tscope, local).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok((c, tscope))
+}
+
+fn ensure_param_small_fit(core: &mut Core<'_>, name: NameId, ty: TermId) -> Made<bool> {
+    use super::super::constant::TelParam;
+
+    let span = core
+        .caches
+        .telescopes
+        .ensure(&core.heap.terms, name, ty, 3)
+        .ok_or("span")?;
+    Ok(core
+        .caches
+        .telescopes
+        .param(span, 2)
+        .ok_or("param2")?
+        .has(TelParam::SMALL_FIT))
+}
+
+fn check_tel_app_steps(
+    core: &mut Core<'_>,
+    name: NameId,
+    ty: TermId,
+    call: TermId,
+    head: TermId,
+    args: &[TermId],
+    scope: &Scope,
+) -> Made<u64> {
+    use super::super::constant::{TelCheckCtx, check_const_app_entry};
+
+    assert!(ensure_param_small_fit(core, name, ty)?);
+    let base = core.spine.len();
+    for &arg in args.iter().rev() {
+        core.spine.push(arg);
+    }
+    let before = core.steps;
+    let out = check_const_app_entry(
+        core,
+        &TelCheckCtx {
+            head,
+            name,
+            levels: 0,
+            scope,
+            want: true,
+            base,
+            args: core.args.len(),
+        },
+    )
+    .map_err(|e| format!("tel {e:?}"))?
+    .ok_or("missing tel")?;
+    assert!(out.done);
+    let tel_steps = core.steps.saturating_sub(before);
+    core.spine.truncate(base);
+    let _ = core
+        .check(call, scope, true)
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(tel_steps)
+}
+
+#[test]
+fn expect_tel_keeps_zero_step_fit_for_mixed_app_proj_trees() -> Made<()> {
+    let (mut tables, mut library, _comb, struct_name, prop) = setup_base(LIMITS)?;
+    let _ = library.note_params(&[]).map_err(|e| format!("{e:?}"))?;
+    let other_name = tables.intern_name("Other").ok_or("Other")?;
+    let c_mixed_name = tables.intern_name("c_mixed").ok_or("c_mixed")?;
+    let c_small_name = tables.intern_name("c_small").ok_or("c_small")?;
+    let c_big_name = tables.intern_name("c_big").ok_or("c_big")?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let v0 = push_node(&mut tables, ExportNode::BVar(0))?;
+    let v1 = push_node(&mut tables, ExportNode::BVar(1))?;
+    let v2 = push_node(&mut tables, ExportNode::BVar(2))?;
+    let v3 = push_node(&mut tables, ExportNode::BVar(3))?;
+    let v4 = push_node(&mut tables, ExportNode::BVar(4))?;
+    let prop_term = term_of(&tables, prop)?;
+    let proj_v0 = *pure_proj_spine(&mut tables, struct_name, v0, 7)?
+        .last()
+        .ok_or("proj_v0")?;
+    let astra_exp = push_node(&mut tables, ExportNode::App(v1, proj_v0))?;
+    let small_exp = push_node(&mut tables, ExportNode::App(v1, v0))?;
+    let (big_exp, _) = push_mixed_big_term(&mut tables, v0, v1, proj_v0)?;
+    let pi_of = |tables: &mut Tables, dom: ExportId| -> Made<TermId> {
+        let p2 = push_node(tables, ExportNode::Forall(dom, prop))?;
+        let p1 = push_node(tables, ExportNode::Forall(prop, p2))?;
+        let p0 = push_node(tables, ExportNode::Forall(prop, p1))?;
+        term_of(tables, p0)
+    };
+    let (ty_mixed, ty_small, ty_big) = (
+        pi_of(&mut tables, astra_exp)?,
+        pi_of(&mut tables, small_exp)?,
+        pi_of(&mut tables, big_exp)?,
+    );
+    let c_mixed_head = push_node(&mut tables, ExportNode::Const(c_mixed_name, empty))?;
+    let c_small_head = push_node(&mut tables, ExportNode::Const(c_small_name, empty))?;
+    let app_of = |tables: &mut Tables, head: ExportId, last: ExportId| -> Made<TermId> {
+        let a = push_node(tables, ExportNode::App(head, v4))?;
+        let b = push_node(tables, ExportNode::App(a, v3))?;
+        let c = push_node(tables, ExportNode::App(b, last))?;
+        term_of(tables, c)
+    };
+    let (t_v1, t_v2, t_v3, t_v4) = (
+        term_of(&tables, v1)?,
+        term_of(&tables, v2)?,
+        term_of(&tables, v3)?,
+        term_of(&tables, v4)?,
+    );
+    let (h_mixed, h_small) = (
+        term_of(&tables, c_mixed_head)?,
+        term_of(&tables, c_small_head)?,
+    );
+    let call_mixed = app_of(&mut tables, c_mixed_head, v2)?;
+    let call_small = app_of(&mut tables, c_small_head, v1)?;
+    let call_bad = app_of(&mut tables, c_mixed_head, v0)?;
+    for (name, ty) in [
+        (c_mixed_name, ty_mixed),
+        (c_small_name, ty_small),
+        (c_big_name, ty_big),
+    ] {
+        push_test_axiom(&mut library, name, ty, 0);
+    }
+
+    for switches in [Switches::ALL, Switches::NONE] {
+        let (mut c_mixed, scope_mixed) = make_mixed_tel_core(
+            &tables,
+            &library,
+            prop_term,
+            struct_name,
+            other_name,
+            switches,
+        )?;
+        assert!(!ensure_param_small_fit(&mut c_mixed, c_big_name, ty_big)?);
+        let steps_mixed = check_tel_app_steps(
+            &mut c_mixed,
+            c_mixed_name,
+            ty_mixed,
+            call_mixed,
+            h_mixed,
+            &[t_v4, t_v3, t_v2],
+            &scope_mixed,
+        )?;
+        let (mut c_small, scope_small) = make_mixed_tel_core(
+            &tables,
+            &library,
+            prop_term,
+            struct_name,
+            other_name,
+            switches,
+        )?;
+        let steps_small = check_tel_app_steps(
+            &mut c_small,
+            c_small_name,
+            ty_small,
+            call_small,
+            h_small,
+            &[t_v4, t_v3, t_v1],
+            &scope_small,
+        )?;
+        assert_eq!(steps_mixed, steps_small);
+        assert!(c_mixed.check(call_bad, &scope_mixed, true).is_err());
+    }
+    Ok(())
+}
