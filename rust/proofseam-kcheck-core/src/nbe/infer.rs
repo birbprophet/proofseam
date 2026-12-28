@@ -15,6 +15,7 @@ use super::value::{Cell, Heap, Scope, Val};
 use super::words::Word;
 use crate::level::{LevelArena, LevelId, NameId};
 
+#[derive(Clone, Copy)]
 struct InferProjFrame {
     at: Val,
     name: NameId,
@@ -108,8 +109,9 @@ impl Core<'_> {
                 self.tick()?;
                 cur = inner;
             };
-            while let Some(frame) = self.pop_child_frame(&mut frames, metered) {
+            while let Some(frame) = frames.last().copied() {
                 ty = self.projected_type(frame.name, frame.idx, frame.subject, ty)?;
+                let _ = self.pop_child_frame(&mut frames, metered);
                 if frame.at != Val::NONE {
                     self.caches.set(Side::Type, frame.at, ty);
                 }

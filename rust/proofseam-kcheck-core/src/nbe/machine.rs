@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::constant::{Ctor, Kind, Proof};
 use super::fail::{Fail, Res};
-use super::state::{Core, Mode, STRIDE_BITS, Side};
+use super::state::{Core, FrameDepth, Mode, STRIDE_BITS, Side};
 use super::table::{hash1, index};
 use super::tally::{Event, hit};
 use super::term::{Node, TermId, Terms};
@@ -135,7 +135,7 @@ struct ProjFrame {
     pick: Pick,
     mode: Mode,
     side: Option<Side>,
-    charged: bool,
+    depth: FrameDepth,
 }
 
 pub(super) enum Next {
@@ -360,9 +360,7 @@ impl Core<'_> {
     fn pop_proj_frame(&mut self, frames: &mut Vec<ProjFrame>) -> Option<ProjFrame> {
         let frame = frames.pop()?;
         self.outer_eval_frames = self.outer_eval_frames.saturating_sub(1);
-        if frame.charged {
-            self.leave();
-        }
+        self.release_depth(frame.depth);
         Some(frame)
     }
 
@@ -407,6 +405,43 @@ impl Core<'_> {
         }
     }
 
+    fn run_proj_unwind(
+        &mut self,
+        frames: &mut [ProjFrame],
+        field: Val,
+        base: usize,
+        parent_mode: Mode,
+        parent_pick: Option<Pick>,
+        parent_depth: FrameDepth,
+    ) -> Res<Next> {
+        let app_head = parent_mode == Mode::Full
+            && matches!(
+                self.heap.cell(field),
+                Cell::App { .. } | Cell::AppStep { .. }
+            );
+        let known = if app_head {
+            hit(Event::Passed);
+            let found = self.caches.get(Side::Full, field).some();
+            if found.is_some() {
+                hit(Event::PassedKnown);
+            }
+            found
+        } else {
+            None
+        };
+        if let Some(found) = known {
+            return Ok(Next::Head(found));
+        }
+        if parent_depth == FrameDepth::Elided {
+            self.enter()?;
+            self.release_depth(FrameDepth::Elided);
+            if let Some(parent) = frames.last_mut() {
+                parent.depth = FrameDepth::Metered;
+            }
+        }
+        self.run_proj_child(field, base, parent_mode, parent_pick, app_head)
+    }
+
     fn project_chain(
         &mut self,
         mut at: Val,
@@ -421,7 +456,11 @@ impl Core<'_> {
             let mut maybe_field = match self.probe_proj(at, pick, value, mode)? {
                 ProjProbe::Hit(field) => field,
                 ProjProbe::Miss { side, child_pick } => {
-                    let charged = metered || !matches!(self.heap.cell(value), Cell::Proj { .. });
+                    let depth = if metered || !matches!(self.heap.cell(value), Cell::Proj { .. }) {
+                        FrameDepth::Metered
+                    } else {
+                        FrameDepth::Elided
+                    };
                     self.push_frame(
                         &mut frames,
                         ProjFrame {
@@ -431,9 +470,9 @@ impl Core<'_> {
                             pick,
                             mode,
                             side,
-                            charged,
+                            depth,
                         },
-                        charged,
+                        depth,
                     )?;
                     if let Cell::Proj {
                         name: n,
@@ -459,6 +498,7 @@ impl Core<'_> {
                 let outcome = if let Some(field) = maybe_field {
                     parent.cur_head = field;
                     let parent_mode = parent.mode;
+                    let parent_depth = parent.depth;
                     let parent_pick = if parent.side.is_some() {
                         None
                     } else {
@@ -477,27 +517,14 @@ impl Core<'_> {
                         mode = parent_mode;
                         continue 'outer;
                     }
-                    let app_head = parent_mode == Mode::Full
-                        && matches!(
-                            self.heap.cell(field),
-                            Cell::App { .. } | Cell::AppStep { .. }
-                        );
-                    let known = if app_head {
-                        hit(Event::Passed);
-                        let found = self.caches.get(Side::Full, field).some();
-                        if found.is_some() {
-                            hit(Event::PassedKnown);
-                        }
-                        found
-                    } else {
-                        None
-                    };
-                    match known {
-                        Some(found) => Next::Head(found),
-                        None => {
-                            self.run_proj_child(field, base, parent_mode, parent_pick, app_head)?
-                        }
-                    }
+                    self.run_proj_unwind(
+                        &mut frames,
+                        field,
+                        base,
+                        parent_mode,
+                        parent_pick,
+                        parent_depth,
+                    )?
                 } else {
                     Next::Head(parent.cur_head)
                 };

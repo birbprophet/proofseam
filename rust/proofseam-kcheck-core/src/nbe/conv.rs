@@ -47,6 +47,7 @@ enum Step {
     Stuck(Val, Val),
 }
 
+#[derive(Clone, Copy)]
 struct ConvProjFrame {
     a: Val,
     b: Val,
@@ -719,16 +720,17 @@ impl Core<'_> {
                 cur_b = next_b;
             };
             let mut state = ProjUnwind::new();
-            while let Some(frame) = self.pop_child_frame(&mut frames, false) {
+            while let Some(frame) = frames.last().copied() {
                 if ok {
                     ok = self.spines(frame.a, frame.b, NAMELESS)?;
                 }
-                if !frames.is_empty() {
+                if frames.len() > 1 {
                     if !ok {
                         ok = self.retry_proj_frame(&mut state, frame.a, frame.b)?;
                     }
                     self.finish_pair(frame.a, frame.b, frame.start, Ok(ok));
                 }
+                let _ = self.pop_child_frame(&mut frames, false);
             }
             Ok(ok)
         })();

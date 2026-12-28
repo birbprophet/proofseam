@@ -693,11 +693,11 @@ impl Core<'_> {
         }
         self.tick()?;
         self.enter()?;
-        let result = match self.node(term) {
+        let result = (|| match self.node(term) {
             Node::App(a, b) => {
                 let a = self.import_at(a, persist)?;
                 let b = self.import_at(b, persist)?;
-                self.heap.terms.app(a, b)?
+                self.heap.terms.app(a, b)
             }
             Node::Lam(a, b) | Node::Pi(a, b) => {
                 let a = self.import_at(a, persist)?;
@@ -707,18 +707,19 @@ impl Core<'_> {
                 } else {
                     Node::Pi(a, b)
                 };
-                self.make(node)?
+                self.make(node)
             }
             Node::Let(a, b, c) => {
                 let a = self.import_at(a, persist)?;
                 let b = self.import_at(b, persist)?;
                 let c = self.import_at(c, persist)?;
-                self.make(Node::Let(a, b, c))?
+                self.make(Node::Let(a, b, c))
             }
-            Node::Proj { name, idx, value } => self.import_proj(name, idx, value, persist)?,
-            node => self.make(node)?,
-        };
+            Node::Proj { name, idx, value } => self.import_proj(name, idx, value, persist),
+            node => self.make(node),
+        })();
         self.leave();
+        let result = result?;
         if persist {
             self.import_cache.note(term, 1, result);
         } else {

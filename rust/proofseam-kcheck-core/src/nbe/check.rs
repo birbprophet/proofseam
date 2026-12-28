@@ -23,6 +23,7 @@ pub(super) struct Typed {
     pub(super) value: Val,
 }
 
+#[derive(Clone, Copy)]
 struct CheckProjFrame {
     name: NameId,
     idx: u32,
@@ -181,9 +182,10 @@ impl Core<'_> {
                 hit(Event::CheckStep);
                 cur = inner;
             };
-            while let Some(frame) = self.pop_child_frame(&mut frames, metered) {
+            while let Some(frame) = frames.last().copied() {
                 let value = self.projection(frame.name, frame.idx, subject.value)?;
                 let ty = self.projected_type(frame.name, frame.idx, subject.value, subject.ty)?;
+                let _ = self.pop_child_frame(&mut frames, metered);
                 subject = Typed { ty, value };
                 if !frames.is_empty() {
                     if let Some(key_idx) = frame.key_idx

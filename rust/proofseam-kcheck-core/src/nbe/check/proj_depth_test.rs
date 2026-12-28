@@ -563,3 +563,222 @@ fn nested_eval_and_proj_share_aggregate_live_frame_budget() -> Made<()> {
     }
     Ok(())
 }
+
+#[test]
+fn ordinary_proj_walk_preserves_nested_attempt_logical_depth() -> Made<()> {
+    let text = format!(
+        "{REC_SCRIPT}\
+         (def g () (-> S S) (\\ (x S) a))\n"
+    );
+    let script = Script::parse(&text)?;
+    let limits = Limits {
+        max_depth: 16,
+        max_steps: 1 << 16,
+        max_nodes: 1 << 16,
+    };
+    let mut got_all = (0_u64, 0_usize);
+    let mut got_none = (0_u64, 0_usize);
+    for switches in [Switches::ALL, Switches::NONE] {
+        with_core(&script, limits, switches, |core| {
+            let s_name = named(core, "S")?;
+            let g_val = const_val(core, "g")?;
+            let f_val = const_val(core, "f")?;
+            let mut left = const_val(core, "a")?;
+            let mut right = const_val(core, "b")?;
+            for _ in 0..7 {
+                left = core.heap.app(f_val, left)?;
+                right = core.heap.app(f_val, right)?;
+            }
+            let gl = core.heap.app(g_val, left)?;
+            let gr = core.heap.app(g_val, right)?;
+            let lhs = proj_val_chain(core, s_name, gl, 6)?;
+            let rhs = proj_val_chain(core, s_name, gr, 6)?;
+            let before_steps = core.steps;
+            let before_nodes = core.heap.size();
+            assert!(core.conv(lhs, rhs)?);
+            let used = (
+                core.steps.saturating_sub(before_steps),
+                core.heap.size().saturating_sub(before_nodes),
+            );
+            if switches == Switches::ALL {
+                got_all = used;
+            } else {
+                got_none = used;
+            }
+            Ok(())
+        })?;
+    }
+    assert!(
+        got_all.0 <= got_none.0 && got_all.1 <= got_none.1,
+        "ALL={got_all:?} NONE={got_none:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn elided_proj_depth_constrains_nested_attempt_end_to_end() -> Made<()> {
+    let script = Script::parse(REC_SCRIPT)?;
+    let limits = Limits {
+        max_depth: 64,
+        max_steps: 1 << 16,
+        max_nodes: 1 << 16,
+    };
+    for switches in [Switches::ALL, Switches::NONE] {
+        let mut inner_steps = 0_u64;
+        let mut deep_steps = 0_u64;
+        with_core(&script, limits, switches, |core| {
+            let s_name = named(core, "S")?;
+            let f_val = const_val(core, "f")?;
+            let mut left = const_val(core, "a")?;
+            let mut right = const_val(core, "b")?;
+            for _ in 0..7 {
+                left = core.heap.app(f_val, left)?;
+                right = core.heap.app(f_val, right)?;
+            }
+            let lhs = proj_val_chain(core, s_name, left, 8)?;
+            let rhs = proj_val_chain(core, s_name, right, 8)?;
+            core.limits.max_depth = 10;
+            let before = core.steps;
+            assert!(!core.conv(lhs, rhs)?);
+            deep_steps = core.steps.saturating_sub(before);
+            Ok(())
+        })?;
+        with_core(&script, limits, switches, |core| {
+            let s_name = named(core, "S")?;
+            let f_val = const_val(core, "f")?;
+            let mut left = const_val(core, "a")?;
+            let mut right = const_val(core, "b")?;
+            for _ in 0..7 {
+                left = core.heap.app(f_val, left)?;
+                right = core.heap.app(f_val, right)?;
+            }
+            let lhs = proj_val_chain(core, s_name, left, 8)?;
+            let rhs = proj_val_chain(core, s_name, right, 8)?;
+            core.limits.max_depth = 64;
+            let before = core.steps;
+            assert!(!core.conv(lhs, rhs)?);
+            inner_steps = core.steps.saturating_sub(before);
+            Ok(())
+        })?;
+        assert!(deep_steps > 0 && inner_steps > 0);
+        with_core(&script, limits, switches, |core| {
+            core.nested(|c, _| {
+                c.elided_depth = 5;
+                c.limits.max_depth = 7;
+                assert_eq!(c.attempt(64, Core::enter)?, Some(()));
+                c.limits.max_depth = 6;
+                assert_eq!(c.attempt(64, Core::enter)?, None);
+                c.elided_depth = 0;
+                Ok(())
+            })
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn speculative_and_pending_proj_hold_depth_through_projected_type() -> Made<()> {
+    let text = format!(
+        "{REC_SCRIPT}\
+         (def SAlias () Type S)\n"
+    );
+    let script = Script::parse(&text)?;
+    let limits = Limits {
+        max_depth: 2,
+        max_steps: 1 << 16,
+        max_nodes: 1 << 16,
+    };
+    for switches in [Switches::ALL, Switches::NONE] {
+        with_core(&script, limits, switches, |core| {
+            let s_name = named(core, "S")?;
+            let alias = const_val(core, "SAlias")?;
+            let local = core.heap.local(0, alias)?;
+            let local_term = core.local_term(local)?;
+            let t_chain = proj_term_chain(core, s_name, local_term, 2)?;
+            let v_chain = proj_val_chain(core, s_name, local, 2)?;
+            assert_eq!(
+                core.attempt(64, |c| c
+                    .check(t_chain, &Scope::empty(), true)
+                    .map(|t| t.ty)),
+                Ok(None)
+            );
+            assert_eq!(core.attempt(64, |c| c.infer(v_chain)), Ok(None));
+            core.caches.begin_pending();
+            assert_eq!(core.infer(v_chain), Err(Code::DEPTH));
+            core.caches.end_pending();
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn machine_proj_unwind_charges_depth_for_non_proj_applications() -> Made<()> {
+    let text = format!(
+        "{REC_SCRIPT}\
+         (def idS () (-> S S) (\\ (x S) x))\n"
+    );
+    let script = Script::parse(&text)?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        for max_depth in [2_u32, 4, 8] {
+            let limits = Limits {
+                max_depth: 64,
+                max_steps: 1 << 16,
+                max_nodes: 1 << 16,
+            };
+            with_core(&script, limits, switches, |core| {
+                let s_name = named(core, "S")?;
+                let mk = const_val(core, "S.mk")?;
+                let id_s = const_val(core, "idS")?;
+                let mut cur = const_val(core, "a")?;
+                for _ in 0..10 {
+                    let applied = core.heap.app(id_s, cur)?;
+                    let wrapped = core.heap.app(mk, applied)?;
+                    cur = proj_val_chain(core, s_name, wrapped, 2)?;
+                }
+                core.limits.max_depth = max_depth;
+                assert_eq!(core.whnf(cur, Mode::Full), Err(Code::DEPTH));
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn import_proj_nodes_failure_never_leaks_depth_or_frames() -> Made<()> {
+    use super::super::super::expr::ExportNode;
+    use super::super::tables::Tables;
+    let limits = Limits {
+        max_depth: 16,
+        max_steps: 1 << 16,
+        max_nodes: 1 << 16,
+    };
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let s_name = tables.intern_name("S").ok_or("intern S")?;
+    let a_name = tables.intern_name("a").ok_or("intern a")?;
+    let empty = tables.intern_levels(&[]).ok_or("empty levels")?;
+    let mut cur = tables
+        .push_export(ExportNode::Const(a_name, empty))
+        .ok_or("push a")?;
+    for _ in 0..24 {
+        cur = tables
+            .push_export(ExportNode::Proj(s_name, 0, cur))
+            .ok_or("push proj")?;
+    }
+    let root = tables
+        .resolve_export(cur)
+        .map(|id| TermId(id.0))
+        .ok_or("resolve root")?;
+    let library = super::super::library::Library::new(alloc::vec::Vec::new());
+    for persist in [false, true] {
+        let mut core = Core::new(&tables, &library, limits, Switches::ALL, true, None);
+        core.limits.max_nodes = 8;
+        assert_eq!(core.import_at(root, persist), Err(Fail::Nodes.into()));
+        assert_eq!(
+            (core.depth, core.elided_depth, core.outer_eval_frames),
+            (0, 0, 0)
+        );
+    }
+    Ok(())
+}
