@@ -22,7 +22,11 @@ const DEEP_MAX_KEY: usize = (1 << 14) + 2;
 
 #[inline]
 pub(super) fn eligible(core: &Core<'_>, term: TermId) -> bool {
-    let info = core.heap.terms.facts(term);
+    eligible_with(core, term, core.heap.terms.facts(term))
+}
+
+#[inline]
+pub(super) fn eligible_with(core: &Core<'_>, term: TermId, info: Facts) -> bool {
     !info.closed()
         && core.heap.terms.shared(term, info)
         && core.heap.terms.size(term) > LARGE

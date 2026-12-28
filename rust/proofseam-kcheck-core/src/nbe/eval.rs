@@ -133,11 +133,12 @@ impl Core<'_> {
 
     #[inline]
     fn eval_shared_app(&mut self, term: TermId, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
-        if !shared::eligible(self, term) {
+        let info = self.heap.terms.facts(term);
+        if !shared::eligible_with(self, term, info) {
             return self.eval_app(f, x, scope);
         }
         hit(Event::EvalShared);
-        if !shared::fits_inline(self.heap.terms.facts(term)) {
+        if !shared::fits_inline(info) {
             return shared::eval_far_app(self, term, f, x, scope);
         }
         let mut key = Key::EMPTY;

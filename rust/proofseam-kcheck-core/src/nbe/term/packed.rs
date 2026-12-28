@@ -30,6 +30,53 @@ const PROJ: u32 = 11;
 const WIDE: u32 = 15;
 
 type Aside = [u32; 3];
+pub(super) type Parts = [u32; 4];
+
+#[inline]
+pub(super) const fn node([kind, first, second, third]: Parts) -> Option<Node> {
+    Some(match kind {
+        APP => Node::App(TermId(first), TermId(second)),
+        LAM => Node::Lam(TermId(first), TermId(second)),
+        PI => Node::Pi(TermId(first), TermId(second)),
+        BVAR => Node::BVar(first),
+        FVAR => Node::FVar {
+            id: first,
+            level: second,
+        },
+        SORT => Node::Sort(LevelId(first)),
+        CONST => Node::Const {
+            name: NameId(first),
+            levels: second,
+        },
+        NAT => Node::Nat(first),
+        STR => Node::Str(first),
+        BYTES => Node::Bytes(first),
+        LET => Node::Let(TermId(first), TermId(second), TermId(third)),
+        PROJ => Node::Proj {
+            name: NameId(first),
+            idx: second,
+            value: TermId(third),
+        },
+        _ => return None,
+    })
+}
+
+pub(super) const fn parts(node: Node) -> Parts {
+    match node {
+        Node::App(f, x) => [APP, f.0, x.0, 0],
+        Node::Lam(ty, body) => [LAM, ty.0, body.0, 0],
+        Node::Pi(ty, body) => [PI, ty.0, body.0, 0],
+        Node::BVar(idx) => [BVAR, idx, 0, 0],
+        Node::FVar { id, level } => [FVAR, id, level, 0],
+        Node::Sort(level) => [SORT, level.0, 0, 0],
+        Node::Const { name, levels } => [CONST, name.0, levels, 0],
+        Node::Nat(id) => [NAT, id, 0, 0],
+        Node::Str(id) => [STR, id, 0, 0],
+        Node::Bytes(id) => [BYTES, id, 0, 0],
+        Node::Let(ty, value, body) => [LET, ty.0, value.0, body.0],
+        Node::Proj { name, idx, value } => [PROJ, name.0, idx, value.0],
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(C)]
@@ -54,6 +101,15 @@ impl PackedTerm {
     #[inline]
     const fn kind(self) -> u32 {
         self.left.wrapping_shr(KIND_AT)
+    }
+
+    #[inline]
+    pub(super) const fn parts(self) -> Option<Parts> {
+        if self.kind() < LET {
+            Some([self.kind(), self.left & FIRST, self.right & SECOND, 0])
+        } else {
+            None
+        }
     }
 
     #[inline]
@@ -98,30 +154,19 @@ const fn link(at: u32, kind: u32, left: u32, right: u32) -> Option<(PackedTerm, 
 }
 
 fn pack(at: u32, node: Node) -> Option<(PackedTerm, Option<Aside>)> {
-    Some(match node {
-        Node::BVar(idx) => couple(BVAR, idx, 0),
-        Node::FVar { id, level } => couple(FVAR, id, level),
-        Node::Sort(level) => couple(SORT, level.0, 0),
-        Node::Const { name, levels } => couple(CONST, name.0, levels),
-        Node::App(f, x) => link(at, APP, f.0, x.0)?,
-        Node::Lam(ty, body) => link(at, LAM, ty.0, body.0)?,
-        Node::Pi(ty, body) => link(at, PI, ty.0, body.0)?,
-        Node::Nat(id) => couple(NAT, id, 0),
-        Node::Str(id) => couple(STR, id, 0),
-        Node::Bytes(id) => couple(BYTES, id, 0),
-        Node::Let(ty, value, body) => {
-            let aside = [ty.0, value.0, body.0];
-            if aside.iter().any(|&child| child >= at) {
-                return None;
-            }
-            beside(LET, aside)
-        }
-        Node::Proj { name, idx, value } => {
-            if value.0 >= at {
-                return None;
-            }
-            beside(PROJ, [name.0, idx, value.0])
-        }
+    let [kind, first, second, third] = parts(node);
+    let above = match kind {
+        APP | LAM | PI => first.max(second),
+        LET => first.max(second).max(third),
+        PROJ => third,
+        _ => return Some(couple(kind, first, second)),
+    };
+    if above >= at {
+        return None;
+    }
+    Some(match kind {
+        LET | PROJ => beside(kind, [first, second, third]),
+        _ => couple(kind, first, second),
     })
 }
 
@@ -158,6 +203,41 @@ impl Sets {
     fn outside(&self, at: u32) -> Option<u32> {
         let found = self.late.binary_search_by_key(&at, |&(owner, _)| owner);
         self.late.get(found.ok()?).map(|&(_, params)| params)
+    }
+
+    #[inline]
+    fn blend(
+        &mut self,
+        meta: &mut Meta<'_>,
+        at: u32,
+        (left, first): (u32, u32),
+        (right, second): (u32, u32),
+    ) -> Option<u32> {
+        if first == 0 && second == 0 {
+            return Some(0);
+        }
+        let near = |id: u32, local| (id ^ at) >> BLOCK_BITS == 0 && local != LATE;
+        if first == second && near(left, first) && near(right, second) {
+            return Some(first);
+        }
+        let (one, two) = (self.get(left, first)?, self.get(right, second)?);
+        if two == 0 || one == two {
+            if one == 0 || near(left, first) {
+                return Some(first);
+            }
+            if one == two && near(right, second) {
+                return Some(second);
+            }
+            return self.enter(at, one);
+        }
+        if one == 0 {
+            if near(right, second) {
+                return Some(second);
+            }
+            return self.enter(at, two);
+        }
+        let params = meta.union(one, two).ok()?;
+        self.enter(at, params)
     }
 
     #[inline]
@@ -211,63 +291,22 @@ impl Base {
 
     #[inline]
     pub(super) fn node_of(&self, word: PackedTerm) -> Option<Node> {
-        let (first, second) = (word.left & FIRST, word.right & SECOND);
-        Some(match word.kind() {
-            BVAR => Node::BVar(first),
-            FVAR => Node::FVar {
-                id: first,
-                level: second,
-            },
-            SORT => Node::Sort(LevelId(first)),
-            CONST => Node::Const {
-                name: NameId(first),
-                levels: second,
-            },
-            APP => Node::App(TermId(first), TermId(second)),
-            LAM => Node::Lam(TermId(first), TermId(second)),
-            PI => Node::Pi(TermId(first), TermId(second)),
-            NAT => Node::Nat(first),
-            STR => Node::Str(first),
-            BYTES => Node::Bytes(first),
-            WIDE => {
-                return self.beside(
-                    first & 15,
-                    first.wrapping_shr(4).wrapping_shl(LOCAL_AT) | second,
-                );
-            }
-            _ => return None,
-        })
+        if let Some(parts) = word.parts() {
+            return node(parts);
+        }
+        node(self.beside(word)?)
     }
 
     #[cold]
     #[inline(never)]
-    fn beside(&self, kind: u32, row: u32) -> Option<Node> {
-        let &[first, second, third] = self.asides.get(index(row))?;
-        Some(match kind {
-            BVAR => Node::BVar(first),
-            FVAR => Node::FVar {
-                id: first,
-                level: second,
-            },
-            SORT => Node::Sort(LevelId(first)),
-            CONST => Node::Const {
-                name: NameId(first),
-                levels: second,
-            },
-            APP => Node::App(TermId(first), TermId(second)),
-            LAM => Node::Lam(TermId(first), TermId(second)),
-            PI => Node::Pi(TermId(first), TermId(second)),
-            NAT => Node::Nat(first),
-            STR => Node::Str(first),
-            BYTES => Node::Bytes(first),
-            LET => Node::Let(TermId(first), TermId(second), TermId(third)),
-            PROJ => Node::Proj {
-                name: NameId(first),
-                idx: second,
-                value: TermId(third),
-            },
-            _ => return None,
-        })
+    pub(super) fn beside(&self, word: PackedTerm) -> Option<Parts> {
+        if word.kind() != WIDE {
+            return None;
+        }
+        let first = word.left & FIRST;
+        let row = first.wrapping_shr(4).wrapping_shl(LOCAL_AT) | word.right & SECOND;
+        let &[one, two, three] = self.asides.get(index(row))?;
+        Some([first & 15, one, two, three])
     }
 
     #[inline]
@@ -416,21 +455,8 @@ impl Base {
         };
         let mut mask = first.mask | inner;
         self.sets.open(at)?;
-        let near = |id: u32| (id ^ at).wrapping_shr(BLOCK_BITS) == 0;
-        let (one, two) = (first.local(), second.local());
-        let local = if one != LATE && near(left) && (two == 0 || one == two && near(right)) {
-            one
-        } else if two != LATE && one == 0 && near(right) {
-            two
-        } else {
-            let (one, two) = (self.sets.get(left, one)?, self.sets.get(right, two)?);
-            let params = if one == two || two == 0 {
-                one
-            } else {
-                meta.union(one, two).ok()?
-            };
-            self.sets.enter(at, params)?
-        };
+        let (one, two) = ((left, first.local()), (right, second.local()));
+        let local = self.sets.blend(meta, at, one, two)?;
         let size = self.size(left)?.wrapping_add(self.size(right)?);
         let size = size.wrapping_add(1).min(SIZE_MAX);
         let row = link(at, kind, left, right)?;

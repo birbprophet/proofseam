@@ -866,11 +866,10 @@ impl<'a> Terms<'a> {
         let Some(&word) = self.base.get(index(id.0)) else {
             return View(self.made(id));
         };
-        let base = self.source.base();
         View(Term {
-            node: base.node_of(word).unwrap_or(INVALID.node),
+            node: self.node(id),
             mask: word.facts().mask,
-            shape: base.shape_of(id.0, word).unwrap_or(LOST),
+            shape: self.source.base().shape_of(id.0, word).unwrap_or(LOST),
         })
     }
 
@@ -896,13 +895,23 @@ impl<'a> Terms<'a> {
 
     #[inline]
     pub(super) fn node(&self, id: TermId) -> Node {
-        self.base.get(index(id.0)).map_or_else(
-            || self.made(id).node,
-            |&word| {
-                let base = self.source.base();
-                base.node_of(word).unwrap_or(INVALID.node)
-            },
-        )
+        let near = self.base.get(index(id.0)).and_then(|word| word.parts());
+        let parts = if let Some(parts) = near {
+            parts
+        } else {
+            self.apart(id)
+        };
+        packed::node(parts).unwrap_or(INVALID.node)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn apart(&self, id: TermId) -> packed::Parts {
+        let Some(&word) = self.base.get(index(id.0)) else {
+            return packed::parts(self.made(id).node);
+        };
+        let found = self.source.base().beside(word);
+        found.unwrap_or_else(|| packed::parts(INVALID.node))
     }
 
     #[inline]

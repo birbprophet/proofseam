@@ -605,11 +605,12 @@ impl Core<'_> {
     ) -> Res<Next> {
         let (mut term, mut frame, mut passed) = (term, frame, 0_usize);
         loop {
-            if !matches!(self.node(term), Node::Lam(..)) {
+            let node = self.node(term);
+            if !matches!(node, Node::Lam(..)) {
                 passed = passed.wrapping_add(1);
                 self.stride(passed)?;
             }
-            match self.node(term) {
+            match node {
                 Node::App(f, x) => {
                     if let Some(pick) = pick
                         && self.args.len() == base
