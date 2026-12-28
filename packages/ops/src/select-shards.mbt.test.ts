@@ -98,7 +98,7 @@ const SPLIT_SUITES = {
     breaks: 5,
   },
   "packages/core/src/verifier/choice-spec.mbt.test.ts": {
-    suites: 3,
+    suites: 5,
     breaks: 7,
   },
   "packages/core/src/verifier/choice-target.mbt.test.ts": {
@@ -187,7 +187,7 @@ const SPLIT_SUITES = {
     breaks: 144,
   },
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
-    suites: 9,
+    suites: 10,
     breaks: 316,
   },
   "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {

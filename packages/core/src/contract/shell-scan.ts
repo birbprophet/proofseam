@@ -33,6 +33,7 @@ interface Element {
   readonly setup: boolean;
   readonly external: boolean;
   enforced: boolean;
+  neutralized: boolean;
 }
 
 const INERT = new Set([
@@ -642,6 +643,7 @@ const collect = (text: string, shell: string | undefined) => {
         swallows({ ...flow, operators: ends });
       for (const member of closed.members) {
         if (lost || top().condition) member.enforced = false;
+        if (lost) member.neutralized = true;
         top().members.push(member);
       }
     }
@@ -662,6 +664,12 @@ const collect = (text: string, shell: string | undefined) => {
         (builtin === "eval" && CONTROL.test(unquoted(inner)));
       const succeeds = leaves && !FAILS.test(Arr.join([builtin, ...args], " "));
       const runs = reachable() && !skipped && !lost && !succeeds;
+      const executable =
+        name !== "" &&
+        !Str.startsWith("!")(name) &&
+        !VARIABLE.test(name) &&
+        !LOOKUP.test(command) &&
+        !INERT.has(nameOf(name));
       const element: Element = {
         start: part.start,
         end: part.end,
@@ -671,14 +679,8 @@ const collect = (text: string, shell: string | undefined) => {
           !TESTS.has(nameOf(name)) &&
           !BUILTINS.has(nameOf(name)),
         writes: runs && />(?!&|\s*\/dev\/null)/u.test(command),
-        enforced:
-          runs &&
-          name !== "" &&
-          !(at === 0 && negated) &&
-          !Str.startsWith("!")(name) &&
-          !VARIABLE.test(name) &&
-          !LOOKUP.test(command) &&
-          !INERT.has(nameOf(name)),
+        enforced: runs && !(at === 0 && negated) && executable,
+        neutralized: executable && (lost || (at === 0 && negated)),
       };
       elements.push(element);
       if (at > 0 && Str.startsWith("function ")(command)) {
@@ -743,6 +745,7 @@ export const commandEnforced = (input: {
   const { data, elements } = collect(run, shell);
   if (required === undefined)
     return Arr.some(elements, (e) => (e.enforced && !e.setup) || e.writes);
+  let matched = false;
   for (
     let from = indexFrom(run, required, 0);
     from >= 0;
@@ -756,9 +759,11 @@ export const commandEnforced = (input: {
       data[from] === false &&
       endsWord({ run, required, from, data }) &&
       startsCommand({ run, required, from, element }) &&
-      Arr.every(touched, (e) => e.enforced)
-    )
-      return true;
+      touched.length > 0
+    ) {
+      if (Arr.some(touched, (e) => e.neutralized)) return false;
+      if (Arr.every(touched, (e) => e.enforced)) matched = true;
+    }
   }
-  return false;
+  return matched;
 };

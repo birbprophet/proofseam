@@ -299,15 +299,40 @@ jobs:
           set -euo pipefail
           [[ "$RUST_PART" =~ ^[12]$ ]]
           cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib --no-run
-          list_out="$(cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --list --format=terse)"
-          mapfile -t all_tests < <(printf '%s\n' "$list_out" | sed -n 's/: test$//p' | LC_ALL=C sort)
-          [ "${#all_tests[@]}" -gt 0 ]
-          [ "$(printf '%s\n' "${all_tests[@]}" | wc -l)" -eq "$(printf '%s\n' "${all_tests[@]}" | LC_ALL=C sort -u | wc -l)" ]
-          mapfile -t mine < <(printf '%s\n' "${all_tests[@]}" | awk -v p="$RUST_PART" '((NR - 1) % 2) == (p - 1)')
+          list_file="$(mktemp)"
+          out="$(mktemp)"
+          trap 'rm -f "$list_file" "$out"' EXIT
+          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --list --format=terse > "$list_file"
+          list_out="$(cat "$list_file")"
+          expected_total="$(printf '%s\n' "$list_out" | LC_ALL=C awk '/: test$/ { n++ } END { print n + 0 }')"
+          [ "$expected_total" -gt 0 ]
+          sorted="$(printf '%s\n' "$list_out" | sed -n 's/: test$//p' | LC_ALL=C sort)"
+          all_tests=()
+          while IFS= read -r test_name || [ -n "$test_name" ]; do
+            if [ -n "$test_name" ]; then
+              all_tests+=("$test_name")
+            fi
+          done <<< "$sorted"
+          [ "${#all_tests[@]}" -eq "$expected_total" ]
+          unique_count="$(printf '%s\n' "${all_tests[@]}" | LC_ALL=C sort -u | wc -l | tr -d '[:space:]')"
+          [ "$unique_count" -eq "$expected_total" ]
+          mine=()
+          for ((i = 0; i < ${#all_tests[@]}; i++)); do
+            if (( i % 2 == RUST_PART - 1 )); then
+              mine+=("${all_tests[i]}")
+            fi
+          done
+          expected_part1=$(( (expected_total + 1) / 2 ))
+          expected_part2=$(( expected_total / 2 ))
+          [ $(( expected_part1 + expected_part2 )) -eq "$expected_total" ]
+          if [ "$RUST_PART" = "1" ]; then
+            expected_mine="$expected_part1"
+          else
+            expected_mine="$expected_part2"
+          fi
+          [ "${#mine[@]}" -eq "$expected_mine" ]
           [ "${#mine[@]}" -gt 0 ]
           echo "proofseam-kcheck-core part $RUST_PART/2: running ${#mine[@]} of ${#all_tests[@]} lib tests"
-          out="$(mktemp)"
-          trap 'rm -f "$out"' EXIT
           cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --exact "${mine[@]}" | tee "$out"
           passed="$(sed -nE 's/^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored; 0 measured;.*$/\1/p' "$out" | tail -n 1)"
           if [ "$passed" != "${#mine[@]}" ]; then
@@ -316,6 +341,27 @@ jobs:
           fi
           if [ "$RUST_PART" = "1" ]; then
             cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --doc
+          else
+            meta="$(cargo metadata --manifest-path rust/Cargo.toml --no-deps --format-version 1)"
+            pkg_count="$(printf '%s\n' "$meta" | jq -er '[.packages[] | select(.name == "proofseam-kcheck-core")] | length')"
+            [ "$pkg_count" -eq 1 ]
+            unexpected="$(printf '%s\n' "$meta" | jq -er '[.packages[] | select(.name == "proofseam-kcheck-core") | .targets[] | select(.kind | any(. != "lib" and . != "rlib" and . != "test"))] | map(.name + ":" + (.kind | join(","))) | join(" ")')"
+            if [ -n "$unexpected" ]; then
+              echo "::error::uncovered proofseam-kcheck-core targets: $unexpected" >&2
+              exit 1
+            fi
+            test_targets_raw="$(printf '%s\n' "$meta" | jq -er '[.packages[] | select(.name == "proofseam-kcheck-core") | .targets[] | select(.kind | index("test")) | .name] | sort | join("\n")')"
+            if [ -n "$test_targets_raw" ]; then
+              test_targets=()
+              while IFS= read -r target || [ -n "$target" ]; do
+                if [ -n "$target" ]; then
+                  test_targets+=("$target")
+                fi
+              done <<< "$test_targets_raw"
+              for target in "${test_targets[@]}"; do
+                cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --test "$target"
+              done
+            fi
           fi
       - name: Save Rust target cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1

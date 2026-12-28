@@ -477,6 +477,20 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:871caa866d72eb45265686126c6658fa8e38bfb16ece86534180c7f91e667c93",
   },
+  {
+    suite: "mbt packages/core/src/verifier/choice-spec-2.mbt.test.ts",
+    from: 1,
+    to: 3,
+    digest:
+      "sha256:451747199c20540ee9e3622ff2fe1c585bf759f3a2a82f1fe133f4ff526b9583",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-2.mbt.test.ts",
+    from: 40,
+    to: 79,
+    digest:
+      "sha256:684623209feba567fc34f58e9ad1c2344b6bfce5eff53c898edd2ebc00a5a0c8",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>
