@@ -81,6 +81,37 @@ struct ProjUnwind {
     last_unit: (Val, bool),
 }
 
+fn trim_seen(seen: &mut Vec<ConvMemo>, frames: &mut [EtaFrame], budget: usize) {
+    if seen.capacity() > budget {
+        seen.truncate(budget);
+        seen.shrink_to_fit();
+        if seen.capacity() > budget {
+            *seen = Vec::new();
+        }
+        let len = seen.len();
+        for frame in frames.iter_mut().rev() {
+            if frame.base <= len {
+                break;
+            }
+            frame.base = len;
+        }
+    }
+}
+
+#[cfg(test)]
+fn assert_seen_budget(seen: &Vec<ConvMemo>, max_nodes: u32, outer_eval_frames: usize) {
+    let budget = index(max_nodes).saturating_sub(outer_eval_frames);
+    assert!(
+        seen.len() <= seen.capacity() && seen.capacity() <= budget,
+        "seen len={} cap={} budget={} max_nodes={} outer_eval_frames={}",
+        seen.len(),
+        seen.capacity(),
+        budget,
+        max_nodes,
+        outer_eval_frames,
+    );
+}
+
 impl ProjUnwind {
     const fn new() -> Self {
         Self {
@@ -108,6 +139,25 @@ impl Core<'_> {
         result
     }
 
+    #[cfg(test)]
+    pub(super) fn conv_observed(
+        &mut self,
+        a: Val,
+        b: Val,
+        observe: &mut impl FnMut(usize, usize, usize, usize),
+    ) -> Res<bool> {
+        if let Some(known) = self.known_pair(a, b) {
+            return Ok(known);
+        }
+        let start = self.steps;
+        let result = self.nested(|core, _| {
+            let step = core.step(a, b)?;
+            core.resolve_inner(step, observe)
+        });
+        self.finish_pair(a, b, start, result);
+        result
+    }
+
     fn decide(&mut self, a: Val, b: Val) -> Res<Option<Step>> {
         if a == b {
             return Ok(Some(Step::Decided(true)));
@@ -128,6 +178,21 @@ impl Core<'_> {
     }
 
     fn resolve(&mut self, step: Step) -> Res<bool> {
+        #[cfg(test)]
+        {
+            self.resolve_inner(step, &mut |_, _, _, _| {})
+        }
+        #[cfg(not(test))]
+        {
+            self.resolve_inner(step)
+        }
+    }
+
+    fn resolve_inner(
+        &mut self,
+        step: Step,
+        #[cfg(test)] observe: &mut dyn FnMut(usize, usize, usize, usize),
+    ) -> Res<bool> {
         const MAX_MEMO: usize = 4096;
         let depth = (self.depth, self.elided_depth);
         let mut seen = Vec::new();
@@ -139,8 +204,8 @@ impl Core<'_> {
                 Err(error) => Err(error),
                 Ok((Outcome::Tail(a, b), retry)) => {
                     let field = retry.is_some();
-                    if let Some(retry) = retry
-                        && let Err(error) = self.push_frame(
+                    if let Some(retry) = retry {
+                        if let Err(error) = self.push_frame(
                             &mut frames,
                             EtaFrame {
                                 retry,
@@ -148,10 +213,22 @@ impl Core<'_> {
                                 base: seen.len(),
                             },
                             FrameDepth::Root,
-                        )
-                    {
-                        outcome = Err(error);
-                        continue;
+                        ) {
+                            outcome = Err(error);
+                            continue;
+                        }
+                        let budget =
+                            index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
+                        trim_seen(&mut seen, &mut frames, budget);
+                        #[cfg(test)]
+                        {
+                            assert_seen_budget(
+                                &seen,
+                                self.limits.max_nodes,
+                                self.outer_eval_frames,
+                            );
+                            observe(self.outer_eval_frames, seen.len(), seen.capacity(), budget);
+                        }
                     }
                     let base = frames
                         .last()
@@ -159,7 +236,14 @@ impl Core<'_> {
                     let memo =
                         field || self.speculating || seen.len().saturating_sub(base) < MAX_MEMO;
                     outcome = self
-                        .tail_step(a, b, field, memo, &mut seen)
+                        .tail_step(
+                            (a, b),
+                            field,
+                            memo,
+                            (&mut seen, &mut frames),
+                            #[cfg(test)]
+                            observe,
+                        )
                         .and_then(|next| self.advance(next));
                     continue;
                 }
@@ -185,6 +269,7 @@ impl Core<'_> {
         limit: usize,
         result: Res<bool>,
     ) {
+        let base = base.min(seen.len());
         if result.is_ok() {
             seen.truncate(base.saturating_add(limit));
         }
@@ -203,11 +288,11 @@ impl Core<'_> {
 
     fn tail_step(
         &mut self,
-        a: Val,
-        b: Val,
+        (a, b): (Val, Val),
         field: bool,
         memo: bool,
-        seen: &mut Vec<ConvMemo>,
+        (seen, frames): (&mut Vec<ConvMemo>, &mut [EtaFrame]),
+        #[cfg(test)] observe: &mut dyn FnMut(usize, usize, usize, usize),
     ) -> Res<Step> {
         if let Some(known) = self.known_pair(a, b) {
             return Ok(Step::Decided(known));
@@ -217,14 +302,23 @@ impl Core<'_> {
         } else {
             self.elided_depth = self.elided_depth.saturating_add(1);
         }
-        if self.caches.enabled(4) && memo {
-            let room = index(self.limits.max_nodes)
-                .saturating_sub(self.outer_eval_frames)
-                .saturating_sub(seen.len());
-            let grow = seen.len().max(1).min(room);
-            if grow > 0 && (seen.len() < seen.capacity() || seen.try_reserve_exact(grow).is_ok()) {
+        let budget = index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
+        trim_seen(seen, frames, budget);
+        if self.caches.enabled(4) && memo && seen.len() < budget {
+            if seen.len() == seen.capacity() {
+                let grow = seen.len().max(1).min(budget.saturating_sub(seen.len()));
+                if grow > 0 && seen.try_reserve_exact(grow).is_ok() {
+                    trim_seen(seen, frames, budget);
+                }
+            }
+            if seen.len() < seen.capacity() && seen.capacity() <= budget {
                 seen.push((a, b, self.steps));
             }
+        }
+        #[cfg(test)]
+        {
+            assert_seen_budget(seen, self.limits.max_nodes, self.outer_eval_frames);
+            observe(self.outer_eval_frames, seen.len(), seen.capacity(), budget);
         }
         self.step(a, b)
     }

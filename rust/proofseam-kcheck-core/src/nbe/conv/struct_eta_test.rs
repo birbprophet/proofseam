@@ -108,7 +108,13 @@ fn deep_towers_rebuild_and_memoize_past_the_binder_window() -> Made<()> {
             let pairs = tower(c, count, false, false)?;
             let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
             c.limits.max_depth = depth;
-            assert_eq!(c.conv(a, b), Ok(true));
+            let mut events = 0_usize;
+            let res = c.conv_observed(a, b, &mut |_, len, cap, budget| {
+                events = events.saturating_add(1);
+                assert!(len <= cap && cap <= budget, "{len} {cap} {budget}");
+            });
+            assert_eq!(res, Ok(true));
+            assert!(events >= count, "{events} < {count}");
             assert_eq!((c.depth, c.elided_depth), (0, 0));
             for (left, right) in pairs {
                 assert_eq!(c.caches.conv.get(key(left, right)), Some(1));
@@ -599,33 +605,60 @@ fn eta_frames_and_seen_respect_outer_eval_frame_budget() -> Made<()> {
 
 #[test]
 fn tight_max_nodes_bounds_nested_seen_storage_and_restores_counters() -> Made<()> {
-    for (switches, remaining) in [
-        (Switches::ALL, 40_usize),
-        (Switches::NONE, 62_usize),
-        (Switches::ALL, 62_usize),
+    for (switches, remaining, bad, succeeds) in [
+        (Switches::ALL, 40_usize, false, true),
+        (Switches::NONE, 40_usize, false, false),
+        (Switches::ALL, 40_usize, true, true),
+        (Switches::NONE, 62_usize, false, true),
+        (Switches::ALL, 62_usize, false, true),
     ] {
         fresh(switches, Limits::DEFAULT.max_nodes, |c| {
-            let pairs = tower(c, 32, false, false)?;
+            let pairs = tower(c, 32, bad, false)?;
             let &(a, b) = pairs.last().ok_or(Fail::Invalid)?;
-            assert_eq!(c.conv(a, b), Ok(true));
+            assert_eq!(c.conv(a, b), Ok(!bad));
             c.caches.conv.clear();
             let baseline = c.heap.size();
             c.limits.max_nodes =
                 u32::try_from(baseline.max(remaining)).map_err(|_| Fail::Invalid)?;
-            let held = usize::try_from(c.limits.max_nodes)
-                .map_err(|_| Fail::Invalid)?
-                .saturating_sub(remaining);
+            let max_nodes = usize::try_from(c.limits.max_nodes).map_err(|_| Fail::Invalid)?;
+            let held = max_nodes.saturating_sub(remaining);
             c.outer_eval_frames = held;
-            let res = c.conv(a, b);
-            assert_eq!(res, Ok(true), "{switches:?} rem={remaining}");
+            let mut events = 0_usize;
+            let mut saw_110 = false;
+            let mut peak_cap = 0_usize;
+            let res = c.conv_observed(a, b, &mut |outer, len, cap, budget| {
+                events = events.saturating_add(1);
+                assert!(
+                    len <= cap && cap <= budget && budget == max_nodes.saturating_sub(outer),
+                    "outer={outer} len={len} cap={cap} budget={budget} max_nodes={max_nodes}"
+                );
+                if outer == held.saturating_add(25) {
+                    saw_110 = true;
+                }
+                peak_cap = peak_cap.max(cap);
+            });
+            let expected = if succeeds {
+                Ok(!bad)
+            } else {
+                Err(Code::from(Fail::Nodes))
+            };
+            assert_eq!(res, expected, "{switches:?} rem={remaining} bad={bad}");
+            assert!(events > 0);
+            if succeeds {
+                assert!(
+                    saw_110,
+                    "{switches:?} rem={remaining} bad={bad} held={held}"
+                );
+            }
             assert_eq!((c.outer_eval_frames, c.depth, c.elided_depth), (held, 0, 0));
             let inner = pairs
                 .iter()
                 .take(pairs.len().saturating_sub(1))
                 .filter(|&&(left, right)| c.caches.conv.get(key(left, right)).is_some())
                 .count();
-            if switches == Switches::ALL {
-                assert_eq!(c.caches.conv.get(key(a, b)), Some(1));
+            if switches == Switches::ALL && succeeds {
+                assert_eq!(c.caches.conv.get(key(a, b)), Some(u64::from(!bad)));
+                assert!(peak_cap > 0);
                 if remaining == 40 {
                     assert!(inner > 0 && inner <= 20, "{inner}");
                 } else {
@@ -633,6 +666,7 @@ fn tight_max_nodes_bounds_nested_seen_storage_and_restores_counters() -> Made<()
                 }
             } else {
                 assert_eq!(c.caches.conv.get(key(a, b)), None);
+                assert_eq!(peak_cap, 0);
                 assert_eq!(inner, 0);
             }
             c.outer_eval_frames = 0;
