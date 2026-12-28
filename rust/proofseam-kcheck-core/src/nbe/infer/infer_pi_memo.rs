@@ -861,7 +861,7 @@ fn walk_inner<'a>(
             let (heap, _, cache) = host.parts();
             match heap.cell(domain) {
                 Cell::Pi { term, .. } if !inline(heap.terms.facts(term)) => {
-                    cache.far_domains.note()
+                    cache.far_domains.note();
                 }
                 Cell::Pi { .. } | Cell::PiOf(_) => cache.inline_touches.note(),
                 _ => {}

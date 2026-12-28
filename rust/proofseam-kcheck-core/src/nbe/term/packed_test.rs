@@ -18,7 +18,8 @@ impl Random {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
-        u32::try_from(self.0 % u64::from(bound.max(1))).unwrap_or(0)
+        let found = self.0.checked_rem(u64::from(bound)).unwrap_or(0);
+        u32::try_from(found).unwrap_or(0)
     }
 }
 
@@ -257,7 +258,7 @@ fn packed_rows_match_plain_rows_for_every_variant_and_flag_change() -> Made {
         let flags = flags.get(index(random.next(5))).copied().unwrap_or(0);
         let shape = flags | params << SIZE_BITS | random.next(SIZE_MAX + 1);
         let range = if mask & FAR == 0 {
-            u32::BITS - mask.leading_zeros()
+            mask.bit_width()
         } else {
             32 + random.next(1 << 20)
         };
@@ -317,7 +318,7 @@ fn parameter_sets_are_scoped_to_blocks_and_spill_past_the_palette() -> Made {
             assert_eq!(local == 0, params(at) == 0);
             locals.push(local);
         }
-        assert_eq!(sets.starts.len(), 65_600 / 32);
+        assert_eq!(sets.starts.len(), 65_600 >> 5);
         for (at, &local) in (0..).zip(&locals) {
             assert_eq!(sets.get(at, local), Some(params(at)), "{distinct} {at}");
         }
@@ -355,7 +356,7 @@ fn rows_keep_their_facts_across_block_and_position_edges() -> Made {
     }
     let shared = base.words.iter().filter(|word| word.local() == LATE);
     assert_eq!(shared.count(), base.sets.late.len());
-    assert!(!base.sets.late.is_empty());
+    assert_ne!(base.sets.late, []);
     Ok(())
 }
 
@@ -386,7 +387,7 @@ fn references_mark_seen_then_shared_even_within_one_application() -> Made {
         base.get(5).map(|term| facts(&term)),
         Some((Node::App(TermId(3), TermId(3)), 0b11, 7))
     );
-    assert!(base.asides.is_empty());
+    assert_eq!(base.asides.len(), 0);
     Ok(())
 }
 

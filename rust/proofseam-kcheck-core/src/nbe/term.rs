@@ -903,24 +903,19 @@ impl<'a> Terms<'a> {
     #[inline]
     pub(super) fn node(&self, id: TermId) -> Node {
         let near = self.base.get(index(id.0)).and_then(|word| word.parts());
-        let parts = if let Some(parts) = near {
-            parts
-        } else {
-            self.apart(id)
-        };
+        let parts = near.unwrap_or_else(|| self.apart(id));
         packed::node(parts).unwrap_or(INVALID.node)
     }
 
     #[inline(never)]
     fn apart(&self, id: TermId) -> Parts {
-        let found = if let Some(at) = id.scratch_index() {
-            let made = self.scratch.terms.get(at);
-            made.map(|term| packed::parts(term.node))
-        } else {
+        let Some(at) = id.scratch_index() else {
             let word = self.base.get(index(id.0));
-            word.and_then(|&word| self.source.base().beside(word))
+            let found = word.and_then(|&word| self.source.base().beside(word));
+            return found.unwrap_or(LOST);
         };
-        found.unwrap_or(LOST)
+        let made = self.scratch.terms.get(at);
+        made.map_or(LOST, |term| packed::parts(term.node))
     }
 
     #[inline]
