@@ -50,7 +50,7 @@ const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
 });
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = loadFormalSuites(path.join(REPO_ROOT, "specs.json"));
-const LONGEST_SLOT_SECONDS = 135;
+const LONGEST_SLOT_SECONDS = 100;
 const BALANCE_SECONDS = 20;
 const BREAKS = Arr.makeBy(40, () => ({
   file: "docs/a.md",
@@ -63,6 +63,10 @@ const SPLIT_SUITES = {
   "packages/ops/src/dogfood-mint.mbt.test.ts": { suites: 2, breaks: 10 },
   "packages/ops/src/dogfood-statements.mbt.test.ts": { suites: 2, breaks: 32 },
   "packages/cli/src/empty-run.mbt.test.ts": { suites: 2, breaks: 5 },
+  "packages/cli/src/policy-check-integration.mbt.test.ts": {
+    suites: 2,
+    breaks: 2,
+  },
   "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 3, breaks: 7 },
   "packages/core/src/realize/audit-allowlist.mbt.test.ts": {
     suites: 2,
@@ -96,6 +100,10 @@ const SPLIT_SUITES = {
     suites: 2,
     breaks: 7,
   },
+  "packages/core/src/verifier/choice-target.mbt.test.ts": {
+    suites: 2,
+    breaks: 4,
+  },
   "packages/core/src/verifier/closure-budget-show.mbt.test.ts": {
     suites: 2,
     breaks: 2,
@@ -124,6 +132,10 @@ const SPLIT_SUITES = {
     suites: 8,
     breaks: 89,
   },
+  "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts": {
+    suites: 2,
+    breaks: 10,
+  },
   "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
     suites: 6,
     breaks: 17,
@@ -133,7 +145,7 @@ const SPLIT_SUITES = {
     breaks: 11,
   },
   "packages/core/src/verifier/meta-compare.mbt.test.ts": {
-    suites: 2,
+    suites: 4,
     breaks: 6,
   },
   "packages/core/src/verifier/meta-deps.mbt.test.ts": { suites: 5, breaks: 7 },
@@ -786,6 +798,10 @@ it.effect(
       assert.include(
         step("Check formal models"),
         "if: matrix.shard.formal == true"
+      );
+      assert.include(
+        wf,
+        "fetch-depth: ${{ (matrix.shard.dogfood == true || (matrix.shard.formal == true && matrix.shard.formal_scoped == true && !matrix.shard.formal_targets)) && '0' || '1' }}"
       );
       assert.include(step("Check formal models"), 'CARGO_INCREMENTAL: "1"');
       const formalStep = step("Check formal models");

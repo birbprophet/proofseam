@@ -2694,7 +2694,8 @@
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/conformance/rules.rs",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
-        "rust/proofseam-kcheck/tests/support/xorshift.rs"
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2726,7 +2727,24 @@
           "find": "if offset > 0 && !exprs.is_closed(val) {",
           "replace": "if false && offset > 0 && !exprs.is_closed(val) {",
           "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
-        },
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "rust/proofseam-kcheck-core/src/subst.rs",
           "find": "Expr::FVar(fv) => replace_fvar(exprs, cur, fv, offset, fvars),\n            Expr::BVar(idx) if idx >= offset => {",
@@ -5850,7 +5868,8 @@
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/anti-theater-mint.ts",
-        "packages/core/src/verifier/olean-harness.fake.ts"
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/choice-target-2.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -5863,7 +5882,19 @@
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "(d) => d.isChoiceSpec && targets.includes(d.name)",
           "replace": "(d) => d.isChoiceSpec"
-        },
+        }
+      ]
+    },
+    "packages/core/src/verifier/choice-target-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/anti-theater-mint.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/choice-target.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
         {
           "file": "packages/core/src/verifier/vacuity-gate.ts",
           "find": "if (choiceError !== undefined) return yield* choiceError;",
@@ -10003,7 +10034,9 @@
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
-        "packages/core/src/verifier/assay-harness.fake.ts"
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10036,7 +10069,9 @@
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-compare.mbt.test.ts",
-        "packages/core/src/verifier/assay-harness.fake.ts"
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10044,12 +10079,46 @@
           "find": "input.metaRoots?.has(Str.split(\".\")(def.module)[0]) !== true",
           "replace": "true",
           "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "policy.metaRoots.size === 0 ? STD_ALLOWED : [...STD_ALLOWED, \"Lean\"]",
           "replace": "STD_ALLOWED"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "metaDeps: metaDepRecord({ metaRoots: policy.metaRoots, oleans }),",
@@ -17356,14 +17425,28 @@
         "packages/cli/src/anti-theater.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/cli/src/anti-theater-harness.fake.ts",
-        "packages/cli/src/consumer-harness.fake.ts"
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/policy-check-integration-2.mbt.test.ts"
       ],
       "breaks": [
         {
           "file": "packages/cli/src/cli-check.ts",
           "find": "...verified,\n                ok: false,",
           "replace": "...verified,"
-        },
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/policy-check-integration-2.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/anti-theater.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/cli/src/anti-theater-harness.fake.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/policy-check-integration.mbt.test.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/cli/src/anti-theater.ts",
           "find": "if (!verdict.accepted)",
