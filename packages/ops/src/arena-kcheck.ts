@@ -489,6 +489,12 @@ const compareUsage = (): string =>
 const parityUsage = (): string =>
   "usage: arena-kcheck parity [--bin <path>] [--ref <path>] [--repo <dir>] [--out-dir <dir>] [--cache-dir <dir>] [--corpus-dir <dir>] [--round-dir <dir>] [--round-archive <path>] [--require-round] [--jobs <n>] [--concurrency <n>] [--timeout-ms <n>] [--allow-axiom <name>]... [--strict-axioms] [--max-steps <n>] [--max-depth <n>] [--max-nodes <n>] [--parse-only] [--extra-arg <arg>]... [--json <path>] [--fail-on-diff] [--dry-run]\n";
 
+const diffUsage = (): string =>
+  "usage: arena-kcheck diff --ref <path> [--bin <path>] [--repo <dir>] [--out-dir <dir>] [--cache-dir <dir>] [--corpuses <init,std,mathlib>] [--corpus <name|path>] [--input <name>=<path>]... [--period <n>] [--event <perf-event>] [--top <n>] [--jobs <n>] [--allow-axiom <name>]... [--strict-axioms] [--parse-only] [--extra-arg <arg>]... [--] [kcheck-args...]\n";
+
+const limitsUsage = (): string =>
+  "usage: arena-kcheck limits --ref <path> [--bin <path>] [--repo <dir>] [--out-dir <dir>] [--cache-dir <dir>] [--corpus <arena|round-2026-12|all|path>] [--corpus-dir <dir>] [--round-dir <dir>] [--round-archive <path>] [--files <path>...] [--sample <n>] [--flags <steps,depth,nodes>] [--max-cap <n>] [--timeout-ms <n>] [--jobs <n>] [--allow-axiom <name>]... [--strict-axioms] [--extra-arg <arg>]... [--fail-on-regression|--no-fail-on-regression]\n";
+
 const resolveProfdata = (
   host: string,
   expectedLlvm: string,
@@ -1008,9 +1014,12 @@ const compareVersionsDesc: Order.Order<string> = Order.make(
   }
 );
 
-const tryPerf = (candidate: string): ReadonlyArray<string> | undefined => {
+const tryPerf = (
+  candidate: string,
+  eventSpec: string
+): ReadonlyArray<string> | undefined => {
   if (!isExecutable(candidate)) return undefined;
-  const direct = spawnSync(candidate, ["stat", "-e", events, "--", "true"], {
+  const direct = spawnSync(candidate, ["stat", "-e", eventSpec, "--", "true"], {
     stdio: "ignore",
   });
   if (!direct.error && direct.status === 0) return [candidate];
@@ -1018,7 +1027,7 @@ const tryPerf = (candidate: string): ReadonlyArray<string> | undefined => {
   if (sudo !== undefined) {
     const elevated = spawnSync(
       sudo,
-      ["-n", candidate, "stat", "-e", events, "--", "true"],
+      ["-n", candidate, "stat", "-e", eventSpec, "--", "true"],
       { stdio: "ignore" }
     );
     if (!elevated.error && elevated.status === 0)
@@ -1027,19 +1036,19 @@ const tryPerf = (candidate: string): ReadonlyArray<string> | undefined => {
   return undefined;
 };
 
-const resolvePerfCmd = (): ReadonlyArray<string> => {
+const resolvePerfCmd = (eventSpec: string = events): ReadonlyArray<string> => {
   const perfOverride = readEnv("PERF");
   if (perfOverride !== "") {
-    const resolved = tryPerf(perfOverride);
+    const resolved = tryPerf(perfOverride, eventSpec);
     if (resolved === undefined)
       return fail(
-        `PERF candidate cannot run perf stat (${events}): ${perfOverride}`
+        `PERF candidate cannot run perf stat (${eventSpec}): ${perfOverride}`
       );
     return resolved;
   }
   const onPath = findOnPath("perf");
   if (onPath !== undefined) {
-    const resolved = tryPerf(onPath);
+    const resolved = tryPerf(onPath, eventSpec);
     if (resolved !== undefined) return resolved;
   }
   const toolsRoot = "/usr/lib/linux-tools";
@@ -1047,12 +1056,12 @@ const resolvePerfCmd = (): ReadonlyArray<string> => {
     const dirs = Arr.sort(readdirSync(toolsRoot), compareVersionsDesc);
     for (const entry of dirs) {
       const candidate = join(toolsRoot, entry, "perf");
-      const resolved = tryPerf(candidate);
+      const resolved = tryPerf(candidate, eventSpec);
       if (resolved !== undefined) return resolved;
     }
   }
   return fail(
-    `no working perf binary found for events ${events} (without modifying sysctl)`
+    `no working perf binary found for events ${eventSpec} (without modifying sysctl)`
   );
 };
 
@@ -2360,8 +2369,1528 @@ const runParity = async (args: ReadonlyArray<string>): Promise<void> => {
   }
 };
 
+export const DEFAULT_DIFF_PERIOD = 1_000_000;
+export const DEFAULT_DIFF_EVENT = "instructions:u";
+export const DEFAULT_DIFF_TOP = 30;
+
+export type LimitFlag = "max-steps" | "max-depth" | "max-nodes";
+
+export const DEFAULT_LIMIT_FLAGS: ReadonlyArray<LimitFlag> = [
+  "max-steps",
+  "max-depth",
+  "max-nodes",
+];
+
+export const DEFAULT_LIMIT_CAPS: Readonly<Record<LimitFlag, number>> = {
+  "max-steps": 1_000_000_000_000,
+  "max-depth": 1_048_576,
+  "max-nodes": 2_147_483_647,
+};
+
+export type ParseResult<T> =
+  | { readonly ok: true; readonly help: true }
+  | { readonly ok: true; readonly help: false; readonly value: T }
+  | { readonly ok: false; readonly error: string };
+
+export interface DiffCliOptions {
+  readonly refBin: string;
+  readonly bin: string;
+  readonly repoFlag: string;
+  readonly outDirFlag: string;
+  readonly cacheDir: string;
+  readonly corpuses: string;
+  readonly corpus: string;
+  readonly explicitInputs: ReadonlyArray<{
+    readonly name: string;
+    readonly path: string;
+  }>;
+  readonly period: number;
+  readonly event: string;
+  readonly top: number;
+  readonly jobs: string;
+  readonly extraArgs: ReadonlyArray<string>;
+}
+
+export interface LimitsCliOptions {
+  readonly refBin: string;
+  readonly bin: string;
+  readonly repoFlag: string;
+  readonly outDirFlag: string;
+  readonly cacheDir: string;
+  readonly corpus: string;
+  readonly corpusDirFlag: string;
+  readonly roundDirFlag: string;
+  readonly roundArchiveFlag: string;
+  readonly files: ReadonlyArray<string>;
+  readonly sample: number | undefined;
+  readonly flags: ReadonlyArray<LimitFlag>;
+  readonly maxCap: number | undefined;
+  readonly timeoutMs: number;
+  readonly jobs: string;
+  readonly extraArgs: ReadonlyArray<string>;
+  readonly failOnRegression: boolean;
+}
+
+export interface PerfSymbolSample {
+  readonly symbol: string;
+  readonly period: number;
+  readonly samples: number;
+}
+
+export type PerfReportParseResult =
+  | { readonly ok: true; readonly samples: ReadonlyArray<PerfSymbolSample> }
+  | { readonly ok: false; readonly error: string };
+
+export interface SymbolDiffRow {
+  readonly symbol: string;
+  readonly ref: number;
+  readonly cand: number;
+  readonly delta: number;
+  readonly deltaPct: number | null;
+  readonly sharePct: number;
+}
+
+export interface InstructionDiffSummary {
+  readonly refTotal: number;
+  readonly candTotal: number;
+  readonly deltaTotal: number;
+  readonly deltaPctTotal: number | null;
+  readonly totalSymbols: number;
+  readonly rows: ReadonlyArray<SymbolDiffRow>;
+}
+
+export type LimitProbeResult =
+  | { readonly status: "accept"; readonly stdoutSha256: string }
+  | { readonly status: "limit_reject" }
+  | { readonly status: "error"; readonly reason: string };
+
+export type LimitSearchResult =
+  | {
+      readonly ok: true;
+      readonly minAccepted: number;
+      readonly stdoutSha256: string;
+      readonly probes: number;
+    }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "invalid_cap"
+        | "cap_exceeded"
+        | "non_monotonic"
+        | "probe_error";
+      readonly detail: string;
+      readonly probes: number;
+    };
+
+export type LimitRowStatus = "IMPROVED" | "SAME" | "REGRESSED";
+
+export interface LimitComparisonRow {
+  readonly file: string;
+  readonly flag: LimitFlag;
+  readonly refMin: number;
+  readonly candMin: number;
+  readonly delta: number;
+  readonly status: LimitRowStatus;
+  readonly refProbes: number;
+  readonly candProbes: number;
+}
+
+export interface LimitComparisonSummary {
+  readonly checked: number;
+  readonly improved: number;
+  readonly same: number;
+  readonly regressed: number;
+  readonly maxRegression: number;
+  readonly ok: boolean;
+  readonly failureReason: string | null;
+  readonly rows: ReadonlyArray<LimitComparisonRow>;
+}
+
+const rustHashPattern = /::h[0-9a-f]{16}(?=$|::|[>,\s)])/gu;
+const perfReportDataPattern =
+  /^\s*[0-9]+(?:\.[0-9]+)?%\s+([0-9]+)\s+([0-9]+)\s+(.+?)\s*$/u;
+const perfReportSymbolPattern = /^(?:.+?\s+)?\[[k.Hgu!?]\]\s+(.+)$/u;
+
+const readArgValue = (
+  args: ReadonlyArray<string>,
+  index: number,
+  flag: string
+):
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly error: string } => {
+  const value = args[index + 1];
+  if (value === undefined || value === "") {
+    return { ok: false, error: `${flag} requires a value` };
+  }
+  return { ok: true, value };
+};
+
+const parseLimitFlagName = (raw: string): LimitFlag | undefined => {
+  const normalized = Str.toLowerCase(Str.trim(raw));
+  if (normalized === "steps" || normalized === "max-steps") return "max-steps";
+  if (normalized === "depth" || normalized === "max-depth") return "max-depth";
+  if (normalized === "nodes" || normalized === "max-nodes") return "max-nodes";
+  return undefined;
+};
+
+const parseLimitFlagsList = (
+  raw: string
+):
+  | { readonly ok: true; readonly value: ReadonlyArray<LimitFlag> }
+  | { readonly ok: false; readonly error: string } => {
+  const parts = Arr.filter(Str.split(/[,\s]+/u)(raw), (p) => p !== "");
+  if (parts.length === 0) {
+    return { ok: false, error: "--flags requires at least one flag name" };
+  }
+  const seen = new Set<LimitFlag>();
+  const out: Array<LimitFlag> = [];
+  for (const part of parts) {
+    const parsed = parseLimitFlagName(part);
+    if (parsed === undefined) {
+      return {
+        ok: false,
+        error: `invalid --flags entry: ${part} (expected steps, depth, or nodes)`,
+      };
+    }
+    if (!seen.has(parsed)) {
+      seen.add(parsed);
+      out.push(parsed);
+    }
+  }
+  return { ok: true, value: out };
+};
+
+export const normalizeRustSymbol = (raw: string): string =>
+  Str.replaceAll(rustHashPattern, "")(Str.trim(raw));
+
+export const parsePerfReport = (stdout: string): PerfReportParseResult => {
+  const lines = Str.split("\n")(stdout);
+  const samples: Array<PerfSymbolSample> = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = Str.trim(lines[i] ?? "");
+    if (trimmed === "" || Str.startsWith("#")(trimmed)) continue;
+    const match = perfReportDataPattern.exec(trimmed);
+    if (match === null) {
+      return {
+        ok: false,
+        error: `malformed perf report line ${String(i + 1)}: ${trimmed}`,
+      };
+    }
+    const periodRaw = match[1] ?? "";
+    const samplesRaw = match[2] ?? "";
+    const rest = match[3] ?? "";
+    const period = Number(periodRaw);
+    const sampleCount = Number(samplesRaw);
+    if (!Number.isSafeInteger(period) || !Number.isSafeInteger(sampleCount)) {
+      return {
+        ok: false,
+        error: `out-of-range perf report counters on line ${String(i + 1)}: ${trimmed}`,
+      };
+    }
+    const symMatch = perfReportSymbolPattern.exec(rest);
+    if (symMatch === null) {
+      return {
+        ok: false,
+        error: `missing symbol marker in perf report line ${String(i + 1)}: ${trimmed}`,
+      };
+    }
+    const symbol = normalizeRustSymbol(symMatch[1] ?? "");
+    if (symbol === "") {
+      return {
+        ok: false,
+        error: `empty symbol in perf report line ${String(i + 1)}: ${trimmed}`,
+      };
+    }
+    samples.push({ symbol, period, samples: sampleCount });
+  }
+  return { ok: true, samples };
+};
+
+export const diffPerfSamples = (options: {
+  readonly refSamples: ReadonlyArray<PerfSymbolSample>;
+  readonly candSamples: ReadonlyArray<PerfSymbolSample>;
+  readonly top?: number;
+}): InstructionDiffSummary => {
+  const refMap = new Map<string, number>();
+  const candMap = new Map<string, number>();
+  let refTotal = 0;
+  let candTotal = 0;
+
+  for (const sample of options.refSamples) {
+    const sym = normalizeRustSymbol(sample.symbol);
+    refMap.set(sym, (refMap.get(sym) ?? 0) + sample.period);
+    refTotal += sample.period;
+  }
+  for (const sample of options.candSamples) {
+    const sym = normalizeRustSymbol(sample.symbol);
+    candMap.set(sym, (candMap.get(sym) ?? 0) + sample.period);
+    candTotal += sample.period;
+  }
+
+  const allSymbols = new Set<string>([...refMap.keys(), ...candMap.keys()]);
+  const rows: Array<SymbolDiffRow> = [];
+  for (const symbol of allSymbols) {
+    const refVal = refMap.get(symbol) ?? 0;
+    const candVal = candMap.get(symbol) ?? 0;
+    const delta = candVal - refVal;
+    const deltaPct = refVal === 0 ? null : (delta / refVal) * 100;
+    const sharePct = refTotal === 0 ? 0 : (delta / refTotal) * 100;
+    rows.push({
+      symbol,
+      ref: refVal,
+      cand: candVal,
+      delta,
+      deltaPct,
+      sharePct,
+    });
+  }
+
+  const sorted = Arr.sort(
+    rows,
+    Order.make((left: SymbolDiffRow, right: SymbolDiffRow) => {
+      const absLeft = Math.abs(left.delta);
+      const absRight = Math.abs(right.delta);
+      if (absLeft > absRight) return -1;
+      if (absLeft < absRight) return 1;
+      return Str.Order(left.symbol, right.symbol);
+    })
+  );
+
+  const deltaTotal = candTotal - refTotal;
+  const deltaPctTotal = refTotal === 0 ? null : (deltaTotal / refTotal) * 100;
+  const limit =
+    options.top === undefined ? sorted.length : Math.max(0, options.top);
+
+  return {
+    refTotal,
+    candTotal,
+    deltaTotal,
+    deltaPctTotal,
+    totalSymbols: sorted.length,
+    rows: sorted.slice(0, limit),
+  };
+};
+
+export const parseDiffArgs = (
+  args: ReadonlyArray<string>
+): ParseResult<DiffCliOptions> => {
+  let refBin = "";
+  let bin = "";
+  let repoFlag = "";
+  let outDirFlag = "";
+  let cacheDir = join(homedir(), "kcheck-bench-cache");
+  let corpuses = "init,std,mathlib";
+  let corpus = "";
+  let periodRaw = String(DEFAULT_DIFF_PERIOD);
+  let event = DEFAULT_DIFF_EVENT;
+  let topRaw = String(DEFAULT_DIFF_TOP);
+  let jobsRaw = "1";
+  const explicitInputs: Array<{
+    readonly name: string;
+    readonly path: string;
+  }> = [];
+  const extraArgs: Array<string> = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "-h" || arg === "--help") {
+      return { ok: true, help: true };
+    }
+    if (arg === "--") {
+      for (let j = i + 1; j < args.length; j += 1) {
+        const item = args[j];
+        if (item !== undefined) extraArgs.push(item);
+      }
+      break;
+    }
+    if (arg === "--ref") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      refBin = val.value;
+      i += 1;
+    } else if (arg === "--bin") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      bin = val.value;
+      i += 1;
+    } else if (arg === "--repo") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      repoFlag = val.value;
+      i += 1;
+    } else if (arg === "--out-dir") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      outDirFlag = val.value;
+      i += 1;
+    } else if (arg === "--cache-dir") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      cacheDir = val.value;
+      i += 1;
+    } else if (arg === "--corpuses") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      corpuses = val.value;
+      i += 1;
+    } else if (arg === "--corpus") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      corpus = val.value;
+      i += 1;
+    } else if (arg === "--input") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      const spec = val.value;
+      const eqIdx = Str.indexOf("=")(spec);
+      if (
+        Option.isNone(eqIdx) ||
+        eqIdx.value <= 0 ||
+        eqIdx.value >= spec.length - 1
+      ) {
+        return {
+          ok: false,
+          error: `invalid --input (expected name=path): ${spec}`,
+        };
+      }
+      explicitInputs.push({
+        name: Str.slice(0, eqIdx.value)(spec),
+        path: Str.slice(eqIdx.value + 1)(spec),
+      });
+      i += 1;
+    } else if (arg === "--period") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      periodRaw = val.value;
+      i += 1;
+    } else if (arg === "--event") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      event = val.value;
+      i += 1;
+    } else if (arg === "--top") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      topRaw = val.value;
+      i += 1;
+    } else if (arg === "--jobs") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      jobsRaw = val.value;
+      i += 1;
+    } else if (arg === "--allow-axiom") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      extraArgs.push("--allow-axiom", val.value);
+      i += 1;
+    } else if (arg === "--strict-axioms") {
+      extraArgs.push("--strict-axioms");
+    } else if (arg === "--parse-only") {
+      extraArgs.push("--parse-only");
+    } else if (arg === "--extra-arg") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      extraArgs.push(val.value);
+      i += 1;
+    } else {
+      return { ok: false, error: `unknown option: ${arg}` };
+    }
+  }
+
+  if (refBin === "") {
+    return { ok: false, error: "diff requires --ref <path>" };
+  }
+  if (!positiveIntPattern.test(periodRaw)) {
+    return {
+      ok: false,
+      error: `--period must be a positive integer: ${periodRaw}`,
+    };
+  }
+  const period = Number(periodRaw);
+  if (!Number.isSafeInteger(period)) {
+    return {
+      ok: false,
+      error: `--period exceeds safe integer range: ${periodRaw}`,
+    };
+  }
+  if (Str.trim(event) === "") {
+    return { ok: false, error: "--event must be non-empty" };
+  }
+  if (!positiveIntPattern.test(topRaw)) {
+    return { ok: false, error: `--top must be a positive integer: ${topRaw}` };
+  }
+  const top = Number(topRaw);
+  if (!Number.isSafeInteger(top)) {
+    return { ok: false, error: `--top exceeds safe integer range: ${topRaw}` };
+  }
+  if (!positiveIntPattern.test(jobsRaw)) {
+    return {
+      ok: false,
+      error: `--jobs must be a positive integer: ${jobsRaw}`,
+    };
+  }
+
+  return {
+    ok: true,
+    help: false,
+    value: {
+      refBin,
+      bin,
+      repoFlag,
+      outDirFlag,
+      cacheDir,
+      corpuses,
+      corpus,
+      explicitInputs,
+      period,
+      event: Str.trim(event),
+      top,
+      jobs: jobsRaw,
+      extraArgs,
+    },
+  };
+};
+
+export const parseLimitsArgs = (
+  args: ReadonlyArray<string>
+): ParseResult<LimitsCliOptions> => {
+  let refBin = "";
+  let bin = "";
+  let repoFlag = "";
+  let outDirFlag = "";
+  let cacheDir = join(homedir(), "kcheck-bench-cache");
+  let corpus = "";
+  let corpusDirFlag = "";
+  let roundDirFlag = "";
+  let roundArchiveFlag = "";
+  let sampleRaw = "";
+  let flags: ReadonlyArray<LimitFlag> = DEFAULT_LIMIT_FLAGS;
+  let sawFlags = false;
+  let maxCapRaw = "";
+  let timeoutMsRaw = String(DEFAULT_TIMEOUT_MS);
+  let jobsRaw = "1";
+  let failOnRegression = true;
+  const files: Array<string> = [];
+  const extraArgs: Array<string> = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "-h" || arg === "--help") {
+      return { ok: true, help: true };
+    }
+    if (arg === "--ref") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      refBin = val.value;
+      i += 1;
+    } else if (arg === "--bin") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      bin = val.value;
+      i += 1;
+    } else if (arg === "--repo") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      repoFlag = val.value;
+      i += 1;
+    } else if (arg === "--out-dir") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      outDirFlag = val.value;
+      i += 1;
+    } else if (arg === "--cache-dir") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      cacheDir = val.value;
+      i += 1;
+    } else if (arg === "--corpus") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      corpus = val.value;
+      i += 1;
+    } else if (arg === "--corpus-dir") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      corpusDirFlag = val.value;
+      i += 1;
+    } else if (arg === "--round-dir") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      roundDirFlag = val.value;
+      i += 1;
+    } else if (arg === "--round-archive") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      roundArchiveFlag = val.value;
+      i += 1;
+    } else if (arg === "--files") {
+      const first = readArgValue(args, i, arg);
+      if (!first.ok) return first;
+      const collect = (raw: string): void => {
+        for (const piece of Str.split(",")(raw)) {
+          const trimmed = Str.trim(piece);
+          if (trimmed !== "") files.push(trimmed);
+        }
+      };
+      collect(first.value);
+      i += 1;
+      while (i + 1 < args.length) {
+        const next = args[i + 1] ?? "";
+        if (next === "" || Str.startsWith("-")(next)) break;
+        collect(next);
+        i += 1;
+      }
+    } else if (arg === "--sample") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      sampleRaw = val.value;
+      i += 1;
+    } else if (arg === "--flags") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      const parsed = parseLimitFlagsList(val.value);
+      if (!parsed.ok) return parsed;
+      if (!sawFlags) {
+        flags = parsed.value;
+        sawFlags = true;
+      } else {
+        const merged = new Set<LimitFlag>([...flags, ...parsed.value]);
+        flags = [...merged];
+      }
+      i += 1;
+    } else if (arg === "--max-cap") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      maxCapRaw = val.value;
+      i += 1;
+    } else if (arg === "--timeout-ms") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      timeoutMsRaw = val.value;
+      i += 1;
+    } else if (arg === "--jobs") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      jobsRaw = val.value;
+      i += 1;
+    } else if (arg === "--allow-axiom") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      extraArgs.push("--allow-axiom", val.value);
+      i += 1;
+    } else if (arg === "--strict-axioms") {
+      extraArgs.push("--strict-axioms");
+    } else if (arg === "--extra-arg") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      extraArgs.push(val.value);
+      i += 1;
+    } else if (arg === "--fail-on-regression") {
+      failOnRegression = true;
+    } else if (arg === "--no-fail-on-regression") {
+      failOnRegression = false;
+    } else {
+      return { ok: false, error: `unknown option: ${arg}` };
+    }
+  }
+
+  if (refBin === "") {
+    return { ok: false, error: "limits requires --ref <path>" };
+  }
+  if (!positiveIntPattern.test(timeoutMsRaw)) {
+    return {
+      ok: false,
+      error: `--timeout-ms must be a positive integer: ${timeoutMsRaw}`,
+    };
+  }
+  const timeoutMs = Number(timeoutMsRaw);
+  if (!Number.isSafeInteger(timeoutMs)) {
+    return {
+      ok: false,
+      error: `--timeout-ms exceeds safe integer range: ${timeoutMsRaw}`,
+    };
+  }
+  if (!positiveIntPattern.test(jobsRaw)) {
+    return {
+      ok: false,
+      error: `--jobs must be a positive integer: ${jobsRaw}`,
+    };
+  }
+
+  let sample: number | undefined;
+  if (sampleRaw !== "") {
+    if (!positiveIntPattern.test(sampleRaw)) {
+      return {
+        ok: false,
+        error: `--sample must be a positive integer: ${sampleRaw}`,
+      };
+    }
+    const parsedSample = Number(sampleRaw);
+    if (!Number.isSafeInteger(parsedSample)) {
+      return {
+        ok: false,
+        error: `--sample exceeds safe integer range: ${sampleRaw}`,
+      };
+    }
+    sample = parsedSample;
+  }
+
+  let maxCap: number | undefined;
+  if (maxCapRaw !== "") {
+    if (!positiveIntPattern.test(maxCapRaw)) {
+      return {
+        ok: false,
+        error: `--max-cap must be a positive integer: ${maxCapRaw}`,
+      };
+    }
+    const parsedCap = Number(maxCapRaw);
+    if (!Number.isSafeInteger(parsedCap)) {
+      return {
+        ok: false,
+        error: `--max-cap exceeds safe integer range: ${maxCapRaw}`,
+      };
+    }
+    maxCap = parsedCap;
+  }
+
+  return {
+    ok: true,
+    help: false,
+    value: {
+      refBin,
+      bin,
+      repoFlag,
+      outDirFlag,
+      cacheDir,
+      corpus,
+      corpusDirFlag,
+      roundDirFlag,
+      roundArchiveFlag,
+      files,
+      sample,
+      flags,
+      maxCap,
+      timeoutMs,
+      jobs: jobsRaw,
+      extraArgs,
+      failOnRegression,
+    },
+  };
+};
+
+export const classifyLimitProbe = (options: {
+  readonly exitCode: number | null;
+  readonly timedOut: boolean;
+  readonly stdoutSha256: string;
+}): LimitProbeResult => {
+  const outcome = classifyParityExit({
+    exitCode: options.exitCode,
+    timedOut: options.timedOut,
+  });
+  if (outcome === "accept") {
+    return { status: "accept", stdoutSha256: options.stdoutSha256 };
+  }
+  if (outcome === "reject") {
+    return { status: "limit_reject" };
+  }
+  return {
+    status: "error",
+    reason:
+      outcome === "error" ? `exit_code_${String(options.exitCode)}` : outcome,
+  };
+};
+
+export const findMinAcceptedLimit = async (options: {
+  readonly cap: number;
+  readonly probe: (limit: number) => Promise<LimitProbeResult>;
+}): Promise<LimitSearchResult> => {
+  const { cap, probe } = options;
+  if (!Number.isSafeInteger(cap) || cap < 1) {
+    return {
+      ok: false,
+      reason: "invalid_cap",
+      detail: `cap must be a positive safe integer, got ${String(cap)}`,
+      probes: 0,
+    };
+  }
+
+  let probes = 0;
+  let lastReject = 0;
+  let current = 1;
+  let firstAccept: number | undefined;
+  let acceptSha = "";
+
+  for (;;) {
+    const res = await probe(current);
+    probes += 1;
+    if (res.status === "error") {
+      return {
+        ok: false,
+        reason: "probe_error",
+        detail: `limit ${String(current)}: ${res.reason}`,
+        probes,
+      };
+    }
+    if (res.status === "accept") {
+      firstAccept = current;
+      acceptSha = res.stdoutSha256;
+      break;
+    }
+    lastReject = current;
+    if (current >= cap) {
+      return {
+        ok: false,
+        reason: "cap_exceeded",
+        detail: `rejected at cap ${String(cap)}`,
+        probes,
+      };
+    }
+    current = current > Math.floor(cap / 2) ? cap : current * 2;
+  }
+
+  let lo = lastReject;
+  let hi = firstAccept;
+
+  while (lo + 1 < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    const res = await probe(mid);
+    probes += 1;
+    if (res.status === "error") {
+      return {
+        ok: false,
+        reason: "probe_error",
+        detail: `limit ${String(mid)}: ${res.reason}`,
+        probes,
+      };
+    }
+    if (res.status === "accept") {
+      if (res.stdoutSha256 !== acceptSha) {
+        return {
+          ok: false,
+          reason: "non_monotonic",
+          detail: `stdout mismatch between limit ${String(hi)} and ${String(mid)}`,
+          probes,
+        };
+      }
+      hi = mid;
+      acceptSha = res.stdoutSha256;
+    } else {
+      lo = mid;
+    }
+  }
+
+  if (hi < cap) {
+    const nextRes = await probe(hi + 1);
+    probes += 1;
+    if (nextRes.status === "error") {
+      return {
+        ok: false,
+        reason: "probe_error",
+        detail: `limit ${String(hi + 1)}: ${nextRes.reason}`,
+        probes,
+      };
+    }
+    if (nextRes.status === "limit_reject") {
+      return {
+        ok: false,
+        reason: "non_monotonic",
+        detail: `accepted at ${String(hi)} but rejected at ${String(hi + 1)}`,
+        probes,
+      };
+    }
+    if (nextRes.stdoutSha256 !== acceptSha) {
+      return {
+        ok: false,
+        reason: "non_monotonic",
+        detail: `stdout mismatch between limit ${String(hi)} and ${String(hi + 1)}`,
+        probes,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    minAccepted: hi,
+    stdoutSha256: acceptSha,
+    probes,
+  };
+};
+
+export const compareLimits = async (options: {
+  readonly files: ReadonlyArray<string>;
+  readonly flags: ReadonlyArray<LimitFlag>;
+  readonly caps?: Partial<Record<LimitFlag, number>>;
+  readonly failOnRegression?: boolean;
+  readonly probe: (req: {
+    readonly side: RunLabel;
+    readonly file: string;
+    readonly flag: LimitFlag;
+    readonly limit: number;
+  }) => Promise<LimitProbeResult>;
+}): Promise<LimitComparisonSummary> => {
+  const failOnRegression = options.failOnRegression ?? true;
+  const rows: Array<LimitComparisonRow> = [];
+  let improved = 0;
+  let same = 0;
+  let regressed = 0;
+  let maxRegression = 0;
+
+  for (const file of options.files) {
+    for (const flag of options.flags) {
+      const cap = options.caps?.[flag] ?? DEFAULT_LIMIT_CAPS[flag];
+      const refRes = await findMinAcceptedLimit({
+        cap,
+        probe: (limit) => options.probe({ side: "ref", file, flag, limit }),
+      });
+      if (!refRes.ok) {
+        return {
+          checked: rows.length,
+          improved,
+          same,
+          regressed,
+          maxRegression,
+          ok: false,
+          failureReason: `ref ${file} --${flag}: ${refRes.reason} (${refRes.detail})`,
+          rows,
+        };
+      }
+
+      const candRes = await findMinAcceptedLimit({
+        cap,
+        probe: (limit) => options.probe({ side: "cand", file, flag, limit }),
+      });
+      if (!candRes.ok) {
+        return {
+          checked: rows.length,
+          improved,
+          same,
+          regressed,
+          maxRegression,
+          ok: false,
+          failureReason: `cand ${file} --${flag}: ${candRes.reason} (${candRes.detail})`,
+          rows,
+        };
+      }
+
+      if (candRes.minAccepted > refRes.minAccepted) {
+        const refAtCand = await options.probe({
+          side: "ref",
+          file,
+          flag,
+          limit: candRes.minAccepted,
+        });
+        if (refAtCand.status !== "accept") {
+          return {
+            checked: rows.length,
+            improved,
+            same,
+            regressed,
+            maxRegression,
+            ok: false,
+            failureReason: `ref ${file} --${flag}: non_monotonic at cand_min=${String(candRes.minAccepted)}`,
+            rows,
+          };
+        }
+        if (refAtCand.stdoutSha256 !== candRes.stdoutSha256) {
+          return {
+            checked: rows.length,
+            improved,
+            same,
+            regressed,
+            maxRegression,
+            ok: false,
+            failureReason: `stdout_mismatch ${file} --${flag} at cand_min=${String(candRes.minAccepted)}`,
+            rows,
+          };
+        }
+      }
+
+      if (refRes.stdoutSha256 !== candRes.stdoutSha256) {
+        return {
+          checked: rows.length,
+          improved,
+          same,
+          regressed,
+          maxRegression,
+          ok: false,
+          failureReason: `stdout_mismatch ${file} --${flag} (ref_min=${String(refRes.minAccepted)}, cand_min=${String(candRes.minAccepted)})`,
+          rows,
+        };
+      }
+
+      const delta = candRes.minAccepted - refRes.minAccepted;
+      let status: LimitRowStatus = "SAME";
+      if (delta < 0) {
+        status = "IMPROVED";
+        improved += 1;
+      } else if (delta > 0) {
+        status = "REGRESSED";
+        regressed += 1;
+        if (delta > maxRegression) maxRegression = delta;
+      } else {
+        same += 1;
+      }
+
+      rows.push({
+        file,
+        flag,
+        refMin: refRes.minAccepted,
+        candMin: candRes.minAccepted,
+        delta,
+        status,
+        refProbes: refRes.probes,
+        candProbes: candRes.probes,
+      });
+    }
+  }
+
+  const ok = !failOnRegression || regressed === 0;
+  const failureReason = ok
+    ? null
+    : `regressions=${String(regressed)} max_regression=${String(maxRegression)}`;
+
+  return {
+    checked: rows.length,
+    improved,
+    same,
+    regressed,
+    maxRegression,
+    ok,
+    failureReason,
+    rows,
+  };
+};
+
+const formatDeltaPct = (row: {
+  readonly ref: number;
+  readonly cand: number;
+  readonly deltaPct: number | null;
+}): string => {
+  if (row.deltaPct === null) {
+    return row.cand > 0 ? "new" : "0.00%";
+  }
+  return `${formatSigned(row.deltaPct, 2)}%`;
+};
+
+const recordAndReportPerf = (options: {
+  readonly perfCmd: ReadonlyArray<string>;
+  readonly label: RunLabel;
+  readonly targetBin: string;
+  readonly corpus: string;
+  readonly inputPath: string;
+  readonly period: number;
+  readonly event: string;
+  readonly jobs: string;
+  readonly extraArgs: ReadonlyArray<string>;
+  readonly outFile: string;
+  readonly errFile: string;
+  readonly dataFile: string;
+}): {
+  readonly rc: number;
+  readonly samples: ReadonlyArray<PerfSymbolSample>;
+} => {
+  writeFileSync(options.outFile, "");
+  writeFileSync(options.errFile, "");
+  const perfExe = options.perfCmd[0] ?? "";
+  const perfPrefix = options.perfCmd.slice(1);
+  const recordArgs = [
+    ...perfPrefix,
+    "record",
+    "-c",
+    String(options.period),
+    "-e",
+    options.event,
+    "-o",
+    options.dataFile,
+    "--",
+    options.targetBin,
+    "--jobs",
+    options.jobs,
+    ...options.extraArgs,
+    options.inputPath,
+  ];
+  const outFd = openSync(options.outFile, "w");
+  const errFd = openSync(options.errFile, "w");
+  let rc = 0;
+  try {
+    const res = spawnSync(perfExe, recordArgs, {
+      stdio: ["ignore", outFd, errFd],
+    });
+    if (res.error) {
+      return fail(
+        `failed to execute perf record for ${options.label}/${options.corpus}: ${res.error.message}`
+      );
+    }
+    rc = res.status ?? 1;
+  } finally {
+    closeSync(outFd);
+    closeSync(errFd);
+  }
+  if (rc !== 0) {
+    const errTail = Arr.takeRight(
+      Str.split("\n")(readFileSync(options.errFile, "utf8")),
+      20
+    );
+    return fail(
+      `perf record failed for ${options.label}/${options.corpus} (exit ${String(rc)}):\n${Arr.join(errTail, "\n")}`
+    );
+  }
+
+  const reportArgs = [
+    ...perfPrefix,
+    "report",
+    "--stdio",
+    "--no-children",
+    "--percent-limit",
+    "0",
+    "--show-total-period",
+    "-n",
+    "-g",
+    "none",
+    "-i",
+    options.dataFile,
+  ];
+  const reportRes = spawnSync(perfExe, reportArgs, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (reportRes.error) {
+    return fail(
+      `failed to execute perf report for ${options.label}/${options.corpus}: ${reportRes.error.message}`
+    );
+  }
+  if ((reportRes.status ?? 1) !== 0) {
+    return fail(
+      `perf report failed for ${options.label}/${options.corpus} (exit ${String(reportRes.status ?? 1)}): ${reportRes.stderr}`
+    );
+  }
+  const parsed = parsePerfReport(reportRes.stdout);
+  if (!parsed.ok) {
+    return fail(
+      `failed to parse perf report for ${options.label}/${options.corpus}: ${parsed.error}`
+    );
+  }
+  if (parsed.samples.length === 0) {
+    return fail(
+      `no perf samples extracted for ${options.label}/${options.corpus}`
+    );
+  }
+  return { rc, samples: parsed.samples };
+};
+
+const runDiff = async (args: ReadonlyArray<string>): Promise<void> => {
+  const parsed = parseDiffArgs(args);
+  if (!parsed.ok) {
+    process.stderr.write(`error: ${parsed.error}\n${diffUsage()}`);
+    process.exit(2);
+  }
+  if (parsed.help) {
+    process.stdout.write(diffUsage());
+    return;
+  }
+  const opts = parsed.value;
+
+  let bin = opts.bin;
+  if (bin === "") {
+    const paths = resolveBuildPaths({
+      repoFlag: opts.repoFlag,
+      outDirFlag: opts.outDirFlag,
+      defaultRoot: root,
+    });
+    const host = readHostFromArena(paths.outDir);
+    bin = join(paths.outDir, host, "release", "proofseam-kcheck");
+  }
+  bin = resolve(bin);
+  if (!isExecutable(bin)) {
+    return fail(`candidate binary is not executable: ${bin}`);
+  }
+  const refBin = resolve(opts.refBin);
+  if (!isExecutable(refBin)) {
+    return fail(`reference binary is not executable: ${refBin}`);
+  }
+
+  const inputs: Array<{ readonly name: string; readonly path: string }> = [];
+  if (opts.explicitInputs.length > 0) {
+    for (const entry of opts.explicitInputs) {
+      if (!isReadableFile(entry.path)) {
+        return fail(`missing corpus input ${entry.name}=${entry.path}`);
+      }
+      inputs.push(entry);
+    }
+  } else if (opts.corpus !== "") {
+    const direct = resolve(opts.corpus);
+    if (isReadableFile(direct)) {
+      inputs.push({ name: basename(direct), path: direct });
+    } else {
+      const fromCache = join(opts.cacheDir, `${opts.corpus}.ndjson`);
+      if (!isReadableFile(fromCache)) {
+        return fail(
+          `missing corpus file: ${opts.corpus} (checked ${fromCache})`
+        );
+      }
+      inputs.push({ name: opts.corpus, path: fromCache });
+    }
+  } else {
+    for (const name of Str.split(/[,\s]+/u)(opts.corpuses)) {
+      if (name === "") continue;
+      const inputPath = join(opts.cacheDir, `${name}.ndjson`);
+      if (!isReadableFile(inputPath)) {
+        return fail(`missing corpus file: ${inputPath}`);
+      }
+      inputs.push({ name, path: inputPath });
+    }
+  }
+  if (inputs.length === 0) return fail("no corpora selected", 2);
+
+  const perfCmd = resolvePerfCmd(opts.event);
+  const [binSha, refSha] = await Promise.all([
+    sha256File(bin),
+    sha256File(refBin),
+  ]);
+
+  const work = mkdtempSync(join(tmpdir(), "arena-diff-"));
+  try {
+    process.stdout.write(`perf_cmd=${Arr.join(perfCmd, " ")}\n`);
+    process.stdout.write(`event=${opts.event}\n`);
+    process.stdout.write(`period=${String(opts.period)}\n`);
+    process.stdout.write(`top=${String(opts.top)}\n`);
+    process.stdout.write(`jobs=${opts.jobs}\n`);
+    process.stdout.write(`bin=${bin}\n`);
+    process.stdout.write(`bin_sha256=${binSha}\n`);
+    process.stdout.write(`ref=${refBin}\n`);
+    process.stdout.write(`ref_sha256=${refSha}\n`);
+
+    for (const entry of inputs) {
+      const refOut = join(work, `ref_${entry.name}.out`);
+      const refErr = join(work, `ref_${entry.name}.err`);
+      const refData = join(work, `ref_${entry.name}.perf.data`);
+      const candOut = join(work, `cand_${entry.name}.out`);
+      const candErr = join(work, `cand_${entry.name}.err`);
+      const candData = join(work, `cand_${entry.name}.perf.data`);
+
+      const refRun = recordAndReportPerf({
+        perfCmd,
+        label: "ref",
+        targetBin: refBin,
+        corpus: entry.name,
+        inputPath: entry.path,
+        period: opts.period,
+        event: opts.event,
+        jobs: opts.jobs,
+        extraArgs: opts.extraArgs,
+        outFile: refOut,
+        errFile: refErr,
+        dataFile: refData,
+      });
+      const candRun = recordAndReportPerf({
+        perfCmd,
+        label: "cand",
+        targetBin: bin,
+        corpus: entry.name,
+        inputPath: entry.path,
+        period: opts.period,
+        event: opts.event,
+        jobs: opts.jobs,
+        extraArgs: opts.extraArgs,
+        outFile: candOut,
+        errFile: candErr,
+        dataFile: candData,
+      });
+
+      if (!filesEqual(refOut, candOut)) {
+        return fail(
+          `stdout mismatch between ref and cand on corpus ${entry.name}`
+        );
+      }
+
+      const summary = diffPerfSamples({
+        refSamples: refRun.samples,
+        candSamples: candRun.samples,
+        top: opts.top,
+      });
+
+      process.stdout.write(`\n[corpus:${entry.name}]\n`);
+      process.stdout.write(
+        `total_ref=${String(summary.refTotal)} total_cand=${String(summary.candTotal)} total_delta=${formatSigned(summary.deltaTotal, 0)} total_delta_pct=${formatDeltaPct({ ref: summary.refTotal, cand: summary.candTotal, deltaPct: summary.deltaPctTotal })} symbols=${String(summary.totalSymbols)}\n`
+      );
+      process.stdout.write(
+        "rank\tref\tcand\tdelta\tdelta_pct\tshare_pct\tsymbol\n"
+      );
+      for (let i = 0; i < summary.rows.length; i += 1) {
+        const row = summary.rows[i];
+        if (row === undefined) continue;
+        process.stdout.write(
+          Arr.join(
+            [
+              String(i + 1),
+              String(row.ref),
+              String(row.cand),
+              formatSigned(row.delta, 0),
+              formatDeltaPct(row),
+              `${formatSigned(row.sharePct, 2)}%`,
+              row.symbol,
+            ],
+            "\t"
+          ) + "\n"
+        );
+      }
+      process.stdout.write(
+        Arr.join(
+          [
+            "TOTAL",
+            String(summary.refTotal),
+            String(summary.candTotal),
+            formatSigned(summary.deltaTotal, 0),
+            formatDeltaPct({
+              ref: summary.refTotal,
+              cand: summary.candTotal,
+              deltaPct: summary.deltaPctTotal,
+            }),
+            `${formatSigned(summary.deltaPctTotal ?? 0, 2)}%`,
+            "(all symbols)",
+          ],
+          "\t"
+        ) + "\n"
+      );
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+};
+
+const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
+  const parsed = parseLimitsArgs(args);
+  if (!parsed.ok) {
+    process.stderr.write(`error: ${parsed.error}\n${limitsUsage()}`);
+    process.exit(2);
+  }
+  if (parsed.help) {
+    process.stdout.write(limitsUsage());
+    return;
+  }
+  const opts = parsed.value;
+
+  let bin = opts.bin;
+  if (bin === "") {
+    const paths = resolveBuildPaths({
+      repoFlag: opts.repoFlag,
+      outDirFlag: opts.outDirFlag,
+      defaultRoot: root,
+    });
+    const host = readHostFromArena(paths.outDir);
+    bin = join(paths.outDir, host, "release", "proofseam-kcheck");
+  }
+  bin = resolve(bin);
+  if (!isExecutable(bin)) {
+    return fail(`candidate binary is not executable: ${bin}`);
+  }
+  const refBin = resolve(opts.refBin);
+  if (!isExecutable(refBin)) {
+    return fail(`reference binary is not executable: ${refBin}`);
+  }
+
+  const work = mkdtempSync(join(tmpdir(), "arena-limits-"));
+  try {
+    const selectedFiles: Array<string> = [];
+
+    if (opts.files.length > 0) {
+      for (const item of opts.files) {
+        const resolved = resolve(item);
+        if (!isReadableFile(resolved)) {
+          return fail(`file is not readable: ${resolved}`);
+        }
+        selectedFiles.push(resolved);
+      }
+    } else if (opts.corpusDirFlag !== "") {
+      const resolvedDir = resolve(opts.corpusDirFlag);
+      if (!isReadableDir(resolvedDir)) {
+        return fail(`--corpus-dir is not readable: ${resolvedDir}`);
+      }
+      const loaded = await loadCorpusCases(
+        resolvedDir,
+        basename(resolvedDir),
+        undefined
+      );
+      for (const item of loaded.cases) {
+        if (item.expected === "accept") selectedFiles.push(item.fullPath);
+      }
+    } else {
+      const mode = opts.corpus === "" ? "all" : opts.corpus;
+      const shaSumsPath = join(opts.cacheDir, "SHA256SUMS");
+      const expectedSums = isReadableNonEmptyFile(shaSumsPath)
+        ? parseSha256Sums(readFileSync(shaSumsPath, "utf8"))
+        : new Map<string, string>();
+
+      const addCorpusFromCache = async (
+        name: "arena" | typeof DEFAULT_ROUND_NAME,
+        required: boolean
+      ): Promise<void> => {
+        const dirFlag = name === DEFAULT_ROUND_NAME ? opts.roundDirFlag : "";
+        const archiveFlag =
+          name === DEFAULT_ROUND_NAME ? opts.roundArchiveFlag : "";
+        const targetDir =
+          dirFlag !== "" ? resolve(dirFlag) : join(opts.cacheDir, name);
+        const archivePath =
+          archiveFlag !== ""
+            ? resolve(archiveFlag)
+            : join(
+                opts.cacheDir,
+                name === "arena"
+                  ? PINNED_ARENA_TARBALL
+                  : `${DEFAULT_ROUND_NAME}.tar.gz`
+              );
+        const hasDir = isReadableDir(targetDir);
+        const hasArchive = isReadableNonEmptyFile(archivePath);
+        if (!hasDir && !hasArchive) {
+          if (required) {
+            return fail(
+              `corpus ${name} not found (checked ${targetDir} and ${archivePath})`
+            );
+          }
+          return;
+        }
+        if (hasArchive) {
+          await verifyArchiveDigest(
+            archivePath,
+            expectedSums,
+            name === "arena" ? PINNED_ARENA_TARBALL_SHA256 : undefined,
+            name
+          );
+        }
+        let dirPath = targetDir;
+        if (!hasDir) {
+          dirPath = join(work, name);
+          extractTarArchive(archivePath, dirPath);
+        }
+        const loaded = await loadCorpusCases(
+          dirPath,
+          name,
+          name === "arena" ? PINNED_ARENA_COUNTS : undefined
+        );
+        for (const item of loaded.cases) {
+          if (item.expected === "accept") selectedFiles.push(item.fullPath);
+        }
+      };
+
+      if (mode === "arena") {
+        await addCorpusFromCache("arena", true);
+      } else if (mode === DEFAULT_ROUND_NAME) {
+        await addCorpusFromCache(DEFAULT_ROUND_NAME, true);
+      } else if (mode === "all") {
+        await addCorpusFromCache("arena", true);
+        await addCorpusFromCache(DEFAULT_ROUND_NAME, false);
+      } else {
+        const resolved = resolve(mode);
+        if (isReadableFile(resolved)) {
+          selectedFiles.push(resolved);
+        } else if (isReadableDir(resolved)) {
+          const loaded = await loadCorpusCases(
+            resolved,
+            basename(resolved),
+            undefined
+          );
+          for (const item of loaded.cases) {
+            if (item.expected === "accept") selectedFiles.push(item.fullPath);
+          }
+        } else {
+          return fail(
+            `unknown --corpus value (expected arena, ${DEFAULT_ROUND_NAME}, all, or readable path): ${mode}`,
+            2
+          );
+        }
+      }
+    }
+
+    const sortedUnique = Arr.sort([...new Set(selectedFiles)], Str.Order);
+    if (sortedUnique.length === 0) {
+      return fail("no files selected for limits check", 2);
+    }
+    const finalFiles =
+      opts.sample === undefined || opts.sample >= sortedUnique.length
+        ? sortedUnique
+        : sortedUnique.slice(0, opts.sample);
+
+    const caps: Partial<Record<LimitFlag, number>> =
+      opts.maxCap === undefined
+        ? {}
+        : {
+            "max-steps": opts.maxCap,
+            "max-depth": opts.maxCap,
+            "max-nodes": opts.maxCap,
+          };
+
+    process.stdout.write(`bin=${bin}\n`);
+    process.stdout.write(`ref=${refBin}\n`);
+    process.stdout.write(`files=${String(finalFiles.length)}\n`);
+    process.stdout.write(`flags=${Arr.join(opts.flags, ",")}\n`);
+    process.stdout.write(`timeout_ms=${String(opts.timeoutMs)}\n`);
+    process.stdout.write(
+      `fail_on_regression=${String(opts.failOnRegression)}\n`
+    );
+
+    const summary = await compareLimits({
+      files: finalFiles,
+      flags: opts.flags,
+      caps,
+      failOnRegression: opts.failOnRegression,
+      probe: async ({ side, file, flag, limit }) => {
+        const targetBin = side === "ref" ? refBin : bin;
+        const result = await runOneParityCase({
+          bin: targetBin,
+          casePath: basename(file),
+          fullPath: file,
+          expected: "accept",
+          flags: [
+            "--jobs",
+            opts.jobs,
+            ...opts.extraArgs,
+            `--${flag}`,
+            String(limit),
+          ],
+          timeoutMs: opts.timeoutMs,
+        });
+        return classifyLimitProbe({
+          exitCode: result.exitCode,
+          timedOut: result.outcome === "timeout",
+          stdoutSha256: result.stdoutSha256,
+        });
+      },
+    });
+
+    process.stdout.write("file\tflag\tref\tcand\tdelta\tstatus\n");
+    for (const row of summary.rows) {
+      process.stdout.write(
+        Arr.join(
+          [
+            row.file,
+            row.flag,
+            String(row.refMin),
+            String(row.candMin),
+            formatSigned(row.delta, 0),
+            row.status,
+          ],
+          "\t"
+        ) + "\n"
+      );
+    }
+    process.stdout.write(
+      `checked=${String(summary.checked)} improved=${String(summary.improved)} same=${String(summary.same)} regressed=${String(summary.regressed)} max_regression=${String(summary.maxRegression)}\n`
+    );
+    process.stdout.write(
+      `status=${summary.ok ? "ok" : `fail (${summary.failureReason ?? "unknown"})`}\n`
+    );
+
+    if (!summary.ok) {
+      process.exit(1);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+};
+
 const usage = (): string =>
-  "usage: arena-kcheck <build|run|measure|compare|parity> [options...]\n";
+  "usage: arena-kcheck <build|run|measure|compare|parity|diff|limits> [options...]\n";
 
 const main = async (): Promise<void> => {
   const argv = process.argv.slice(2);
@@ -2378,6 +3907,10 @@ const main = async (): Promise<void> => {
     await runMeasureOrCompare("compare", rest);
   } else if (command === "parity") {
     await runParity(rest);
+  } else if (command === "diff") {
+    await runDiff(rest);
+  } else if (command === "limits") {
+    await runLimits(rest);
   } else if (command === "-h" || command === "--help") {
     process.stdout.write(usage());
   } else {
