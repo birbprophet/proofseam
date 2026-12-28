@@ -49,21 +49,65 @@ enum Step {
     Stuck(Val, Val),
 }
 
+const ETA_REVERSE: u32 = 1;
+const ETA_DEPTH_CHARGED: u32 = 2;
+const ETA_PAST_SHIFT: u32 = 2;
+const ETA_PAST_MAX: u32 = u32::MAX >> ETA_PAST_SHIFT;
+
 #[derive(Clone, Copy)]
 struct EtaRetry {
     left: Val,
     right: Val,
-    induct: NameId,
-    total: u32,
-    past: u32,
-    idx: u32,
-    reverse: bool,
+    state: u32,
+}
+
+impl EtaRetry {
+    const fn new(left: Val, right: Val, past: u32, reverse: bool) -> Self {
+        Self {
+            left,
+            right,
+            state: (past << ETA_PAST_SHIFT) | if reverse { ETA_REVERSE } else { 0 },
+        }
+    }
+
+    const fn past(self) -> u32 {
+        self.state >> ETA_PAST_SHIFT
+    }
+
+    const fn reverse(self) -> bool {
+        self.state & ETA_REVERSE != 0
+    }
+
+    const fn depth_charged(self) -> bool {
+        self.state & ETA_DEPTH_CHARGED != 0
+    }
+
+    const fn with_past(self, past: u32) -> Self {
+        Self {
+            state: (past << ETA_PAST_SHIFT) | (self.state & ETA_REVERSE),
+            ..self
+        }
+    }
+
+    const fn with_depth_charged(self, charged: bool) -> Self {
+        Self {
+            state: (self.state & !ETA_DEPTH_CHARGED) | if charged { ETA_DEPTH_CHARGED } else { 0 },
+            ..self
+        }
+    }
+
+    const fn reversed(self) -> Self {
+        Self {
+            state: self.state & !ETA_REVERSE & !ETA_DEPTH_CHARGED,
+            ..self
+        }
+    }
 }
 
 struct EtaFrame {
     retry: EtaRetry,
     depth: (u32, u32),
-    base: usize,
+    base: u32,
 }
 
 type ConvMemo = (Val, Val, u64);
@@ -94,11 +138,12 @@ fn trim_seen(seen: &mut Vec<ConvMemo>, frames: &mut [EtaFrame], budget: usize) {
         *seen = Vec::new();
     }
     let len = seen.len();
+    let len_u32 = u32::try_from(len).unwrap_or(u32::MAX);
     for frame in frames.iter_mut().rev() {
-        if frame.base <= len {
+        if index(frame.base) <= len {
             break;
         }
-        frame.base = len;
+        frame.base = len_u32;
     }
 }
 
@@ -260,6 +305,63 @@ impl Core<'_> {
         Ok(Some(Step::Decided(equal)))
     }
 
+    fn push_eta_frame(
+        &mut self,
+        frames: &mut Vec<EtaFrame>,
+        retry: EtaRetry,
+        depth: (u32, u32),
+        base: usize,
+    ) -> Res<()> {
+        let base = u32::try_from(base).map_err(|_| Fail::Nodes)?;
+        let metered = self.speculating || self.meter_frames();
+        if retry.past() > 0 {
+            if metered && self.depth >= self.limits.max_depth {
+                return Err(Code::DEPTH);
+            }
+            let logical = self.depth.saturating_add(self.elided_depth);
+            if logical < self.limits.max_depth {
+                let depth_rem = index(self.limits.max_depth).saturating_sub(index(logical));
+                let node_rem = index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
+                let remaining = depth_rem.saturating_add(node_rem);
+                let grow = frames.len().max(1).min(remaining);
+                if grow == 0
+                    || (frames.len() == frames.capacity()
+                        && frames.try_reserve_exact(grow).is_err())
+                {
+                    return Err(Fail::Nodes.into());
+                }
+                if metered {
+                    self.depth = self.depth.wrapping_add(1);
+                } else {
+                    self.elided_depth = self.elided_depth.checked_add(1).ok_or(Fail::Nodes)?;
+                }
+                frames.push(EtaFrame {
+                    retry: retry.with_depth_charged(true),
+                    depth,
+                    base,
+                });
+                return Ok(());
+            }
+        }
+        self.push_frame(
+            frames,
+            EtaFrame {
+                retry: retry.with_depth_charged(false),
+                depth,
+                base,
+            },
+            FrameDepth::Root,
+        )
+    }
+
+    fn pop_eta_frame(&mut self, frames: &mut Vec<EtaFrame>) -> Option<EtaFrame> {
+        if frames.last()?.retry.depth_charged() {
+            frames.pop()
+        } else {
+            self.pop_frame(frames, FrameDepth::Root)
+        }
+    }
+
     fn resolve(&mut self, step: Step) -> Res<bool> {
         const MAX_MEMO: usize = 4096;
         let depth = (self.depth, self.elided_depth);
@@ -273,14 +375,21 @@ impl Core<'_> {
                 Ok((Outcome::Tail(a, b), retry)) => {
                     let field = retry.is_some();
                     if let Some(retry) = retry {
-                        if let Err(error) = self.push_frame(
+                        if retry.past() == 0
+                            && let Some(known) = self.known_pair(a, b)
+                        {
+                            outcome = if known {
+                                Ok((Outcome::Decided(true), None))
+                            } else {
+                                self.retry_eta(retry)
+                            };
+                            continue;
+                        }
+                        if let Err(error) = self.push_eta_frame(
                             &mut frames,
-                            EtaFrame {
-                                retry,
-                                depth: (self.depth, self.elided_depth),
-                                base: seen.len(),
-                            },
-                            FrameDepth::Root,
+                            retry,
+                            (self.depth, self.elided_depth),
+                            seen.len(),
                         ) {
                             outcome = Err(error);
                             continue;
@@ -313,7 +422,7 @@ impl Core<'_> {
                     }
                     let base = frames
                         .last()
-                        .map_or(0, |frame| frame.base.saturating_add(1));
+                        .map_or(0, |frame| index(frame.base).saturating_add(1));
                     let memo =
                         field || self.speculating || seen.len().saturating_sub(base) < MAX_MEMO;
                     outcome = self
@@ -322,15 +431,15 @@ impl Core<'_> {
                     continue;
                 }
             };
-            let Some(frame) = self.pop_frame(&mut frames, FrameDepth::Root) else {
+            let Some(frame) = self.pop_eta_frame(&mut frames) else {
                 (self.depth, self.elided_depth) = depth;
                 self.finish_chain(&mut seen, 0, MAX_MEMO, result);
                 return result;
             };
             (self.depth, self.elided_depth) = frame.depth;
-            self.finish_chain(&mut seen, frame.base, MAX_MEMO + 1, result);
+            self.finish_chain(&mut seen, index(frame.base), MAX_MEMO + 1, result);
             outcome = match result {
-                Ok(true) if frame.retry.past > 0 => self.eta_field(frame.retry),
+                Ok(true) if frame.retry.past() > 0 => self.eta_field(frame.retry),
                 Ok(false) => self.retry_eta(frame.retry),
                 other => other.map(|equal| (Outcome::Decided(equal), None)),
             };
@@ -373,10 +482,16 @@ impl Core<'_> {
         if let Some(known) = self.known_pair(a, b) {
             return Ok(Step::Decided(known));
         }
-        if self.speculating || (field && self.meter_frames()) {
-            self.enter()?;
-        } else {
-            self.elided_depth = self.elided_depth.saturating_add(1);
+        if !(field
+            && frames
+                .last()
+                .is_some_and(|frame| frame.retry.depth_charged()))
+        {
+            if self.speculating || (field && self.meter_frames()) {
+                self.enter()?;
+            } else {
+                self.elided_depth = self.elided_depth.saturating_add(1);
+            }
         }
         let budget = index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
         if seen.capacity() > budget {
@@ -551,15 +666,7 @@ impl Core<'_> {
         if self.eta(left, right)? || self.eta(right, left)? {
             return Ok((Outcome::Decided(true), None));
         }
-        let next = EtaRetry {
-            left,
-            right,
-            induct: NAMELESS,
-            total: 0,
-            past: 0,
-            idx: 0,
-            reverse: true,
-        };
+        let next = EtaRetry::new(left, right, 0, true);
         if let Some(outcome) = self.struct_eta(left, right, next)? {
             return Ok(outcome);
         }
@@ -567,27 +674,14 @@ impl Core<'_> {
     }
 
     fn retry_eta(&mut self, next: EtaRetry) -> Res<Next> {
-        let EtaRetry {
-            left,
-            right,
-            reverse,
-            ..
-        } = next;
-        if reverse
-            && let Some(outcome) = self.struct_eta(
-                right,
-                left,
-                EtaRetry {
-                    reverse: false,
-                    ..next
-                },
-            )?
+        if next.reverse()
+            && let Some(outcome) = self.struct_eta(next.right, next.left, next.reversed())?
         {
             return Ok(outcome);
         }
-        let equal = self.partial_eta(left, right)?
-            || self.partial_eta(right, left)?
-            || self.unit_eta(left, right)?;
+        let equal = self.partial_eta(next.left, next.right)?
+            || self.partial_eta(next.right, next.left)?
+            || self.unit_eta(next.left, next.right)?;
         Ok((Outcome::Decided(equal), None))
     }
 
@@ -1060,26 +1154,26 @@ impl Core<'_> {
     }
 
     fn eta_field(&mut self, retry: EtaRetry) -> Res<Next> {
-        let (a, b) = if retry.reverse {
+        let (a, b) = if retry.reverse() {
             (retry.left, retry.right)
         } else {
             (retry.right, retry.left)
         };
-        let past = retry.past.wrapping_sub(1);
+        let ctor = self.as_ctor(a).ok_or(Fail::Invalid)?;
+        let total = ctor.params.saturating_add(ctor.fields);
+        let past = retry.past().checked_sub(1).ok_or(Fail::Invalid)?;
+        let idx = ctor
+            .fields
+            .checked_sub(1)
+            .and_then(|last| last.checked_sub(index(past)))
+            .ok_or(Fail::Invalid)?;
+        let idx = u32::try_from(idx).map_err(|_| Fail::Invalid)?;
         let arg = self
             .heap
-            .app_field(a, index(retry.total), index(past))
+            .app_field(a, total, index(past))
             .ok_or(Fail::Invalid)?;
-        let field = self.projection(retry.induct, retry.idx, b)?;
-        let idx = if past > 0 {
-            retry.idx.checked_add(1).ok_or(Fail::Invalid)?
-        } else {
-            0
-        };
-        Ok((
-            Outcome::Tail(arg, field),
-            Some(EtaRetry { past, idx, ..retry }),
-        ))
+        let field = self.projection(ctor.induct, idx, b)?;
+        Ok((Outcome::Tail(arg, field), Some(retry.with_past(past))))
     }
 
     fn struct_eta(&mut self, a: Val, b: Val, retry: EtaRetry) -> Res<Option<Next>> {
@@ -1106,19 +1200,15 @@ impl Core<'_> {
             return Ok(Some((Outcome::Decided(true), None)));
         }
         let past = ctor.fields.saturating_sub(1);
-        let total_u32 = u32::try_from(total).map_err(|_| Fail::Invalid)?;
-        let past_u32 = u32::try_from(past).map_err(|_| Fail::Invalid)?;
+        let past_u32 = u32::try_from(past)
+            .ok()
+            .filter(|&p| p <= ETA_PAST_MAX)
+            .ok_or(Fail::Invalid)?;
         let arg = self.heap.app_field(a, total, past).ok_or(Fail::Invalid)?;
         let field = self.projection(ctor.induct, 0, b)?;
         Ok(Some((
             Outcome::Tail(arg, field),
-            Some(EtaRetry {
-                induct: ctor.induct,
-                total: total_u32,
-                past: past_u32,
-                idx: u32::from(past_u32 > 0),
-                ..retry
-            }),
+            Some(retry.with_past(past_u32)),
         )))
     }
 
