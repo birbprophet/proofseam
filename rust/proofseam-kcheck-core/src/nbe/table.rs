@@ -596,6 +596,7 @@ const ENTRIES_MOST_KEPT: usize = 1 << 15;
 const OUTLINE_TAG_SHIFT: u32 = 24;
 const OUTLINE_INDEX_MASK: u32 = (1 << OUTLINE_TAG_SHIFT) - 1;
 const OUTLINE_MAX_ENTRIES: usize = (1 << OUTLINE_TAG_SHIFT) - 1;
+const NEARBY: u32 = 3;
 const HASH_MULT_32: u32 = 0x9e37_79b1;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
@@ -610,6 +611,13 @@ struct OutlineEntry {
 }
 
 const _: () = assert!(core::mem::size_of::<OutlineEntry>() == 24);
+
+impl OutlineEntry {
+    #[inline]
+    const fn matches(&self, id: u32, head: u64, tail: u64) -> bool {
+        self.head == head && self.tail == tail && self.id != 0 && self.id != id
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct OutlineTable {
@@ -657,7 +665,7 @@ impl OutlineTable {
     }
 
     pub fn reset(&mut self, len: usize) {
-        let size = len.saturating_mul(2).next_power_of_two();
+        let size = len.saturating_mul(2).next_power_of_two().max(2);
         self.entries.clear();
         if self.entries.capacity() > ENTRIES_MOST_KEPT {
             self.entries = Vec::new();
@@ -686,43 +694,53 @@ impl OutlineTable {
     #[inline]
     pub fn probe(&mut self, id: u32, head: u64, tail: u64) -> Option<u32> {
         let hash = hash2(head, tail);
-        let slot_idx = index(hash) & self.mask;
+        let home = index(hash) & self.mask;
         let tag = hash.wrapping_shr(OUTLINE_TAG_SHIFT);
-        let word_idx = slot_idx.wrapping_shr(6);
-        let bit = 1_u64.wrapping_shl(u32::try_from(slot_idx & 63).unwrap_or(0));
-        let word = self.occupied.get_mut(word_idx)?;
-        if *word & bit != 0 {
-            let slot = self.slots.get_mut(slot_idx)?;
-            let raw = *slot;
-            let at = index(raw & OUTLINE_INDEX_MASK);
-            let entry = self.entries.get_mut(at)?;
+        let bit = 1_u64.wrapping_shl(u32::try_from(home & 63).unwrap_or(0));
+        let beside = 1_u64.wrapping_shl(u32::try_from((home ^ 1) & 63).unwrap_or(0));
+        let word = self.occupied.get_mut(home.wrapping_shr(6))?;
+        let mut free = (*word & bit == 0).then_some((home, bit));
+        if free.is_none() {
+            let raw = *self.slots.get(home)?;
             if raw.wrapping_shr(OUTLINE_TAG_SHIFT) == tag
-                && entry.id != 0
-                && entry.id != id
-                && entry.head == head
-                && entry.tail == tail
+                && let Some(entry) = self.entries.get(index(raw & OUTLINE_INDEX_MASK))
+                && entry.matches(id, head, tail)
             {
                 return Some(entry.id);
             }
-            entry.head = head;
-            entry.tail = tail;
-            entry.id = id;
-            *slot = tag.wrapping_shl(OUTLINE_TAG_SHIFT) | (raw & OUTLINE_INDEX_MASK);
-            return None;
+            if *word & beside == 0 {
+                free = Some((home ^ 1, beside));
+            } else {
+                let raw = *self.slots.get(home ^ 1)?;
+                if raw.wrapping_shr(OUTLINE_TAG_SHIFT) == tag
+                    && let Some(entry) = self.entries.get(index(raw & OUTLINE_INDEX_MASK))
+                    && entry.matches(id, head, tail)
+                {
+                    return Some(entry.id);
+                }
+            }
         }
+        let made = OutlineEntry {
+            head,
+            tail,
+            id,
+            pad: 0,
+        };
+        let Some((at, bit)) = free else {
+            let slot = self.slots.get_mut(home)?;
+            let raw = *slot & OUTLINE_INDEX_MASK;
+            *self.entries.get_mut(index(raw))? = made;
+            *slot = tag.wrapping_shl(OUTLINE_TAG_SHIFT) | raw;
+            return None;
+        };
         let next = self.entries.len();
         if next >= OUTLINE_MAX_ENTRIES {
             return None;
         }
         let encoded = u32::try_from(next).ok()?;
         *word |= bit;
-        self.entries.push(OutlineEntry {
-            head,
-            tail,
-            id,
-            pad: 0,
-        });
-        if let Some(slot) = self.slots.get_mut(slot_idx) {
+        self.entries.push(made);
+        if let Some(slot) = self.slots.get_mut(at) {
             *slot = tag.wrapping_shl(OUTLINE_TAG_SHIFT) | encoded;
         }
         None
@@ -731,8 +749,9 @@ impl OutlineTable {
 
 #[inline]
 const fn hash_id(id: u32) -> u32 {
-    let mixed = id.wrapping_mul(HASH_MULT_32);
-    mixed ^ mixed.wrapping_shr(16)
+    let mixed = id.wrapping_shr(NEARBY).wrapping_mul(HASH_MULT_32);
+    let mixed = mixed ^ mixed.wrapping_shr(16);
+    mixed.wrapping_shl(NEARBY) | id & ((1 << NEARBY) - 1)
 }
 
 #[derive(Clone, Debug)]
@@ -1598,7 +1617,7 @@ mod tests {
         let mut state = 0x517c_c1b7_2722_0a95_u64;
         let mut outline = OutlineTable::new();
         for batch in [0_usize, 1, 17, 4_000, 40_000, 16, 40_000, 96] {
-            let expected_size = batch.saturating_mul(2).next_power_of_two();
+            let expected_size = batch.saturating_mul(2).next_power_of_two().max(2);
             outline.reset(batch);
             assert_eq!(outline.mask, expected_size.wrapping_sub(1));
             let mut oracle: Vec<Option<(u64, u64, u32)>> = vec![None; expected_size];
@@ -1607,19 +1626,22 @@ mod tests {
                 let id = u32::try_from(step.saturating_add(1)).unwrap_or(1);
                 let head = pair(xorshift(&mut state) & 0x3ff, xorshift(&mut state) & 0x3ff);
                 let tail = pair(xorshift(&mut state) & 0x3ff, xorshift(&mut state) & 0x3ff);
-                let slot = index(hash2(head, tail)) & expected_size.wrapping_sub(1);
-                let expected = match oracle.get_mut(slot) {
-                    Some(Some((oh, ot, oid)))
-                        if *oid != 0 && *oid != id && *oh == head && *ot == tail =>
-                    {
-                        Some(*oid)
-                    }
-                    Some(cell) => {
-                        *cell = Some((head, tail, id));
-                        None
-                    }
-                    None => None,
-                };
+                let home = index(hash2(head, tail)) & expected_size.wrapping_sub(1);
+                let ways = [home, home ^ 1];
+                let filled = ways.map(|way| oracle.get(way).copied().flatten());
+                let vacant = filled.iter().position(Option::is_none).unwrap_or(2);
+                let expected = filled
+                    .iter()
+                    .take(vacant)
+                    .flatten()
+                    .find(|&&(oh, ot, oid)| oid != 0 && oid != id && (oh, ot) == (head, tail))
+                    .map(|&(_, _, oid)| oid);
+                let slot = ways.get(vacant).copied().unwrap_or(home);
+                if expected.is_none()
+                    && let Some(cell) = oracle.get_mut(slot)
+                {
+                    *cell = Some((head, tail, id));
+                }
                 assert_eq!(
                     outline.probe(id, head, tail),
                     expected,

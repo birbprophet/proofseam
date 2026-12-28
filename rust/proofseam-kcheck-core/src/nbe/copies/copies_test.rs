@@ -143,16 +143,24 @@ impl ReferenceCopies {
     fn find(&mut self, terms: &[Term], id: u32, term: &Term, depth: u32) -> Option<u32> {
         let outline = self.outline(terms, term, depth)?;
         let hash = hash2(outline.0, outline.1);
-        let slot = index(hash) & self.slots.len().wrapping_sub(1);
-        let (tag, known) = split(*self.slots.get(slot)?);
-        if tag == hash
-            && known != 0
-            && known != id
-            && self.outline_of(terms, known) == Some(outline)
-        {
-            return Some(known);
+        let home = index(hash) & self.slots.len().wrapping_sub(1);
+        let mut target = home;
+        for slot in [home, home ^ 1] {
+            let raw = *self.slots.get(slot)?;
+            if raw == 0 {
+                target = slot;
+                break;
+            }
+            let (tag, known) = split(raw);
+            if tag == hash
+                && known != 0
+                && known != id
+                && self.outline_of(terms, known) == Some(outline)
+            {
+                return Some(known);
+            }
         }
-        *self.slots.get_mut(slot)? = pair(hash, id);
+        *self.slots.get_mut(target)? = pair(hash, id);
         if index(id).wrapping_sub(self.start) == self.outlines.len() {
             self.outlines.push(outline);
         }

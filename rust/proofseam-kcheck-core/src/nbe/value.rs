@@ -17,6 +17,7 @@ const ID_LIMIT: u32 = (1 << 31) - 1;
 const NEAR: u32 = 31;
 const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
+const FEW: u32 = 1 << 14;
 pub(super) const EPOCH: usize = 1 << 19;
 const RETAIN: usize = 1 << 21;
 pub(super) const DEEP: u32 = 128;
@@ -471,7 +472,16 @@ impl<'a> Heap<'a> {
     }
 
     #[must_use]
+    #[inline]
     pub fn app_arg(&self, at: Val, past: usize) -> Option<Val> {
+        if let Cell::App { start, count } = self.cell(at) {
+            let at = index(start).wrapping_add(past);
+            return self.args.get(at).copied().filter(|_| past < index(count));
+        }
+        self.app_arg_step(at, past)
+    }
+
+    fn app_arg_step(&self, at: Val, past: usize) -> Option<Val> {
         let goal = self.app_arity(at).checked_sub(past)?;
         let cur = self.ancestor(at, goal);
         match self.cell(cur) {
@@ -1032,7 +1042,7 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    const fn current(&self, scope: &Scope) -> bool {
+    pub(super) const fn current(&self, scope: &Scope) -> bool {
         scope.epoch == self.epoch || scope.epoch == UNOPENED && scope.root == 0 && scope.count == 0
     }
 
@@ -1308,7 +1318,7 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn read(&self, scope: &Scope, idx: u32) -> Val {
+    pub(super) fn read(&self, scope: &Scope, idx: u32) -> Val {
         if idx < scope.count {
             let at = scope.top.wrapping_sub(index(idx)).wrapping_sub(1);
             return self.vars.get(at).copied().unwrap_or(Val::NONE);
@@ -1698,7 +1708,7 @@ impl<'a> Heap<'a> {
             key.hash = hash1(state);
             return true;
         }
-        if index(mask.count_ones()) > WIDE.saturating_sub(2) {
+        if mask >= FEW && index(mask.count_ones()) > WIDE.saturating_sub(2) {
             return false;
         }
         let mut used = 2_usize;

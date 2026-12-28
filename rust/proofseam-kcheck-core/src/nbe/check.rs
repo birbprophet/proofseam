@@ -75,7 +75,7 @@ impl Core<'_> {
         self.tick()?;
         hit(Event::CheckStep);
         match self.node(term) {
-            Node::App(..) => self.check_app(term, scope, want),
+            Node::App(..) => self.check_app(term, scope, want, None),
             Node::Lam(..) => {
                 let fixed = inner_memo::check_body(self, term, scope)?;
                 let value = self.heap.close(Shape::Lam, term, scope)?;
@@ -135,7 +135,35 @@ impl Core<'_> {
         Ok((level, found.value))
     }
 
-    fn check_app(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
+    fn check_fit(
+        &mut self,
+        term: TermId,
+        scope: &Scope,
+        want: bool,
+        goal: Option<(TermId, &Scope)>,
+    ) -> Res<Typed> {
+        let info = self.heap.terms.get(term);
+        if want
+            || goal.is_none()
+            || !matches!(info.node, Node::App(..))
+            || self.heap.terms.shared(term, info)
+        {
+            return self.check(term, scope, want);
+        }
+        self.nested(|core, _| {
+            core.tick()?;
+            hit(Event::CheckStep);
+            core.check_app(term, scope, want, goal)
+        })
+    }
+
+    fn check_app(
+        &mut self,
+        term: TermId,
+        scope: &Scope,
+        want: bool,
+        goal: Option<(TermId, &Scope)>,
+    ) -> Res<Typed> {
         let base = self.spine.len();
         let result = (|| {
             let mut head = term;
@@ -162,6 +190,7 @@ impl Core<'_> {
                         want,
                         base,
                         args,
+                        goal,
                     },
                 )? {
                 if out.done {
@@ -295,12 +324,28 @@ impl<'a> TelHost<'a> for Core<'a> {
         self.heap
             .peel_app_steps_chunk(cur, &mut self.args, |v| self.caches.get(Side::Type, v))
     }
+    fn tel_known(&self, node: Node, root: u32) -> Option<Cell> {
+        self.known_leaf(node, root)
+    }
+    #[inline]
+    fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
+        self.eval(term, scope)
+    }
+    #[inline]
+    fn tel_check(
+        &mut self,
+        term: TermId,
+        scope: &Scope,
+        want: bool,
+        goal: Option<(TermId, &Scope)>,
+    ) -> Res<(Val, Val)> {
+        self.check_fit(term, scope, want, goal)
+            .map(|found| (found.value, found.ty))
+    }
     fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)> {
         match op {
-            TelOp::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
             TelOp::ListAt(ls, r) => self.list_at(ls, r).map(|l| (Val(l), Val::NONE)),
             TelOp::ConstRoot(n, l) => self.const_root(n, l).map(|r| (Val(r), Val::NONE)),
-            TelOp::Check(t, s, u) => self.check(t, s, u).map(|f| (f.value, f.ty)),
             TelOp::CheckGoal(t, s, e, u) => self.check_goal(t, s, e, u).map(|v| (v, Val::NONE)),
             TelOp::Conv(a, b) => self.conv(a, b).map(|r| (Val(u32::from(r)), Val::NONE)),
             TelOp::Wrap(h, b) => self.wrap(h, b).map(|v| (v, Val::NONE)),
@@ -318,6 +363,8 @@ impl<'a> TelHost<'a> for Core<'a> {
 mod check_against_dag_test;
 #[cfg(test)]
 mod check_dag_test;
+#[cfg(test)]
+mod goal_fit_test;
 
 impl<'a> inner_memo::Host<'a> for Core<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena) {
@@ -350,6 +397,9 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
             Op::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
             Op::Expect(a, w, s) => self.expect(a, w, s).map(|()| (Val::NONE, Val::NONE)),
             Op::Check(t, s, w) => self.check(t, s, w).map(|f| (f.ty, f.value)),
+            Op::CheckFit(t, s, g) => self
+                .check_fit(t, s, false, Some(g))
+                .map(|f| (f.ty, f.value)),
             Op::CheckSort(t, s, w) => self.check_sort(t, s, w).map(|(l, v)| (Val(l.0), v)),
             Op::CheckVal(v, s, e, w) => self.check_goal(v, s, e, w).map(|v| (v, Val::NONE)),
             Op::Recalled(k) => {
