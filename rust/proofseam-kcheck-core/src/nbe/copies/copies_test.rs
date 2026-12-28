@@ -539,6 +539,7 @@ fn outline_table_retained_bytes_match_budget_after_clear() {
     use crate::expr::ExportNode;
     use crate::level::LevelArena;
 
+    #[cfg(target_pointer_width = "64")]
     assert_eq!(core::mem::size_of::<OutlineTable>(), 88);
 
     let mut table = OutlineTable::default();
@@ -591,4 +592,97 @@ fn outline_table_retained_bytes_match_budget_after_clear() {
     let spare = terms.retire();
     assert_eq!(spare.copies().slots.retained_bytes(), 0);
     assert_eq!(spare.copies().near.capacity(), 0);
+}
+
+#[test]
+fn outline_table_latches_growth_failure_until_clear_or_reset() {
+    use super::super::table::OutlineTable;
+
+    fn key(id: u32) -> (u64, u64) {
+        (
+            u64::from(id).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+            u64::from(id).wrapping_mul(0xd6e8_feb8_6659_fd93) ^ 0x55aa_aa55_0f0f_f0f0,
+        )
+    }
+
+    fn fill_until_fail(table: &mut OutlineTable, fail_used: bool) -> (usize, usize) {
+        table.reset(64, Kept::Every);
+        assert_eq!(table.capacity(), 128);
+        assert!(!table.grow_failed());
+        for id in 1..=96_u32 {
+            let (head, tail) = key(id);
+            assert_eq!(table.probe(id, head, tail), None);
+        }
+        assert_eq!((table.capacity(), table.entry_count()), (128, 96));
+        let (mut used_calls, mut slots_calls) = (0_usize, 0_usize);
+        let (head, tail) = key(97);
+        let found = table.try_probe_with(97, head, tail, |this| {
+            this.try_grow_with(
+                |words| {
+                    used_calls = used_calls.saturating_add(1);
+                    (!fail_used).then(|| alloc::vec![0_u64; words])
+                },
+                |_| {
+                    slots_calls = slots_calls.saturating_add(1);
+                    None
+                },
+            );
+        });
+        assert_eq!(found, None);
+        assert!(table.grow_failed());
+        assert_eq!((table.capacity(), table.entry_count()), (128, 97));
+        (used_calls, slots_calls)
+    }
+
+    let mut table = OutlineTable::default();
+    let (mut used_calls, mut slots_calls) = fill_until_fail(&mut table, false);
+    assert_eq!((used_calls, slots_calls), (1, 1));
+
+    let mut retry_grow_calls = 0_usize;
+    for id in 98..=400_u32 {
+        let (head, tail) = key(id);
+        let found = table.try_probe_with(id, head, tail, |_| {
+            retry_grow_calls = retry_grow_calls.saturating_add(1);
+        });
+        assert_eq!(found, None);
+        assert_eq!(table.probe(u32::MAX, head, tail), None);
+    }
+    assert_eq!(retry_grow_calls, 0);
+    assert_eq!((table.capacity(), table.entry_count()), (128, 97));
+    table.try_grow_with(
+        |_| {
+            used_calls = used_calls.saturating_add(1);
+            None
+        },
+        |_| {
+            slots_calls = slots_calls.saturating_add(1);
+            None
+        },
+    );
+    assert_eq!((used_calls, slots_calls), (1, 1));
+    for id in 1..=97_u32 {
+        let (head, tail) = key(id);
+        assert_eq!(table.probe(id, head, tail), None);
+        assert_eq!(table.probe(u32::MAX, head, tail), Some(id));
+    }
+
+    table.clear();
+    assert!(!table.grow_failed());
+    assert_eq!(table.entry_count(), 0);
+    for id in 1..=97_u32 {
+        let (head, tail) = key(id);
+        assert_eq!(table.probe(id, head, tail), None);
+    }
+    assert_eq!(table.capacity(), 256);
+
+    assert_eq!(fill_until_fail(&mut table, true), (1, 0));
+    table.reset(64, Kept::Every);
+    assert!(!table.grow_failed());
+    assert_eq!(table.entry_count(), 0);
+    for id in 1..=97_u32 {
+        let (head, tail) = key(id);
+        assert_eq!(table.probe(id, head, tail), None);
+    }
+    assert_eq!(table.capacity(), 256);
+    assert!(!table.grow_failed());
 }

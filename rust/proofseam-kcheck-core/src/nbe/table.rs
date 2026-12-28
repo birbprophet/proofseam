@@ -640,12 +640,15 @@ pub struct OutlineTable {
     entries: Vec<OutlineEntry>,
     mask: usize,
     kept: Kept,
+    grow_failed: bool,
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<OutlineTable>() == 88);
 
 impl OutlineTable {
     pub fn clear(&mut self) {
+        self.grow_failed = false;
         self.entries.clear();
         if self.entries.capacity() > ENTRIES_CLEAR_KEPT {
             self.entries = Vec::new();
@@ -660,6 +663,7 @@ impl OutlineTable {
     }
 
     pub fn reset(&mut self, len: usize, kept: Kept) {
+        self.grow_failed = false;
         let size = len.saturating_mul(2).next_power_of_two();
         self.entries.clear();
         if self.entries.capacity() > ENTRIES_MOST_KEPT {
@@ -702,6 +706,17 @@ impl OutlineTable {
 
     #[inline]
     pub fn probe(&mut self, id: u32, head: u64, tail: u64) -> Option<u32> {
+        self.probe_with(id, head, tail, Self::grow)
+    }
+
+    #[inline]
+    fn probe_with(
+        &mut self,
+        id: u32,
+        head: u64,
+        tail: u64,
+        grow: impl FnOnce(&mut Self),
+    ) -> Option<u32> {
         let size = self.mask.wrapping_add(1);
         let window = OUTLINE_MAX_PROBE.min(size);
         let hash = hash2(head, tail);
@@ -712,6 +727,9 @@ impl OutlineTable {
             let bit = 1_u64.rotate_left(u32::try_from(place & 63).unwrap_or(0));
             let slot = self.slots.get_mut(place)?;
             if *word & bit == 0 {
+                if self.grow_failed {
+                    return None;
+                }
                 let next = self.entries.len();
                 if next > OUTLINE_MAX_ENTRIES {
                     return None;
@@ -724,7 +742,7 @@ impl OutlineTable {
                 *slot = tag | encoded;
                 self.entries.push(OutlineEntry { head, tail, id });
                 if self.kept == Kept::Every && self.entries.len() > map_room(size, START) {
-                    self.grow();
+                    grow(self);
                 }
                 return None;
             }
@@ -749,17 +767,31 @@ impl OutlineTable {
 
     #[cold]
     fn grow(&mut self) {
+        self.grow_with(|words| try_vec(words, 0_u64), |size| try_vec(size, 0_u32));
+    }
+
+    fn grow_with(
+        &mut self,
+        alloc_used: impl FnOnce(usize) -> Option<Vec<u64>>,
+        alloc_slots: impl FnOnce(usize) -> Option<Vec<u32>>,
+    ) {
+        if self.grow_failed {
+            return;
+        }
         let Some(size) = self
             .mask
             .checked_add(1)
             .and_then(|size| size.checked_mul(2))
         else {
+            self.grow_failed = true;
             return;
         };
-        let Some(slots) = try_vec(size, 0_u32) else {
+        let Some(used) = alloc_used(size.div_ceil(64)) else {
+            self.grow_failed = true;
             return;
         };
-        let Some(used) = try_vec(size.div_ceil(64), 0_u64) else {
+        let Some(slots) = alloc_slots(size) else {
+            self.grow_failed = true;
             return;
         };
         self.slots = slots;
@@ -787,6 +819,41 @@ impl OutlineTable {
                 place = place.wrapping_add(1) & self.mask;
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn try_probe_with(
+        &mut self,
+        id: u32,
+        head: u64,
+        tail: u64,
+        grow: impl FnOnce(&mut Self),
+    ) -> Option<u32> {
+        self.probe_with(id, head, tail, grow)
+    }
+
+    #[cfg(test)]
+    pub(super) fn try_grow_with(
+        &mut self,
+        alloc_used: impl FnOnce(usize) -> Option<Vec<u64>>,
+        alloc_slots: impl FnOnce(usize) -> Option<Vec<u32>>,
+    ) {
+        self.grow_with(alloc_used, alloc_slots);
+    }
+
+    #[cfg(test)]
+    pub(super) const fn grow_failed(&self) -> bool {
+        self.grow_failed
+    }
+
+    #[cfg(test)]
+    pub(super) const fn capacity(&self) -> usize {
+        self.mask.wrapping_add(1)
+    }
+
+    #[cfg(test)]
+    pub(super) const fn entry_count(&self) -> usize {
+        self.entries.len()
     }
 
     #[cfg(test)]
@@ -933,7 +1000,7 @@ impl FarMap {
             return;
         }
         if self.slots.len() > FAR_WINDOW && self.len < self.slots.len().wrapping_shr(3) {
-            self.slots = vec![0; self.slots.len().wrapping_shr(1)];
+            self.slots = try_vec(self.slots.len().wrapping_shr(1), 0).unwrap_or_default();
         } else {
             self.slots.fill(0);
         }
