@@ -5,6 +5,9 @@
   "description": "Repository guards, dogfood runs, and CI shard selection for Proofseam.",
   "license": "Apache-2.0",
   "type": "module",
+  "scripts": {
+    "arena:kcheck": "bun run src/arena-kcheck.ts"
+  },
   "dependencies": {
     "@babel/parser": "catalog:",
     "@effect/platform-node": "catalog:",
