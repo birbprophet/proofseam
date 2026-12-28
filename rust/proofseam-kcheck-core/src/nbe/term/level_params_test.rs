@@ -1428,23 +1428,21 @@ fn below_spill_inheritance_and_spill_cap_exhaustion_preserve_soundness() -> Resu
     Ok(())
 }
 
-#[test]
-fn adversarial_shared_dag_bounds_transient_owned_storage() -> Result<(), Code> {
-    const COUNT: u32 = 512;
+fn build_adversarial_shared_dag(count: u32) -> Result<(LevelArena, LevelId, Vec<NameId>), Code> {
     let mut arena = LevelArena::with_limits(Limits {
         max_depth: crate::limits::MAX_LEVEL_HEIGHT,
         max_nodes: 200_000,
         max_steps: 200_000,
     });
     let mut base_leaves = Vec::new();
-    for i in 1..=COUNT {
+    for i in 1..=count {
         base_leaves.push(arena.param(NameId(i)).ok_or(Fail::Nodes)?);
     }
     let shared_s = balanced_max(&mut arena, &base_leaves)?;
     let mut derived = Vec::new();
-    for i in 1..=COUNT {
+    for i in 1..=count {
         let extra = arena
-            .param(NameId(COUNT.saturating_add(i)))
+            .param(NameId(count.saturating_add(i)))
             .ok_or(Fail::Nodes)?;
         derived.push(arena.max(shared_s, extra).ok_or(Fail::Nodes)?);
     }
@@ -1456,22 +1454,33 @@ fn adversarial_shared_dag_bounds_transient_owned_storage() -> Result<(), Code> {
     let expected = ref_collect(&arena, root)?;
     assert_eq!(
         expected.len(),
-        usize::try_from(COUNT.saturating_mul(2)).unwrap_or(0)
+        usize::try_from(count.saturating_mul(2)).unwrap_or(0)
     );
+    Ok((arena, root, expected))
+}
 
-    let base = Meta::new(arena.len(), 64 * 1024 * 1024);
-    let mut none_meta = Meta::over(&base, false);
+fn check_adversarial_none(
+    base: &Meta<'static>,
+    arena: &LevelArena,
+    root: LevelId,
+    expected: &[NameId],
+    count: u32,
+) -> Result<(), Code> {
+    let mut none_meta = Meta::over(base, false);
     let (resolved, peak, fell_back) = super::level_params::walk_spill_measured(
-        &arena,
+        arena,
         &none_meta.sets,
         &mut none_meta.level_cache,
         none_meta.max_nodes,
         root,
     )?;
-    assert!(fell_back);
-    assert!(peak <= super::level_params::transient_max_names());
-    assert_eq!(none_meta.level_cache.spill_stats(), (0, 0));
-    assert_eq!(none_meta.level_cache.spill_heap_bytes(), 0);
+    assert!(fell_back, "{count}");
+    assert!(
+        peak <= super::level_params::transient_max_names(),
+        "{count} {peak}"
+    );
+    assert_eq!(none_meta.level_cache.spill_stats(), (0, 0), "{count}");
+    assert_eq!(none_meta.level_cache.spill_heap_bytes(), 0, "{count}");
     match resolved {
         super::Resolved::Owned(owned) => {
             assert_eq!(owned, expected);
@@ -1479,10 +1488,31 @@ fn adversarial_shared_dag_bounds_transient_owned_storage() -> Result<(), Code> {
         }
         _ => return Err(Fail::Invalid.into()),
     }
-    let none_id = none_meta.level_params(&arena, root)?;
-    assert_eq!(none_meta.sets.get(none_id), Some(expected.as_slice()));
-    assert_eq!(none_meta.level_cache.spill_heap_bytes(), 0);
+    let none_id = none_meta.level_params(arena, root)?;
+    assert_eq!(none_meta.sets.get(none_id), Some(expected));
+    assert_eq!(none_meta.level_cache.spill_heap_bytes(), 0, "{count}");
 
+    let mut none_prod = Meta::over(base, false);
+    let none_prod_id = none_prod.level_params(arena, root)?;
+    assert_eq!(none_prod.sets.get(none_prod_id), Some(expected));
+    assert_eq!(none_prod.level_cache.spill_stats(), (0, 0), "{count}");
+    assert_eq!(none_prod.level_cache.spill_heap_bytes(), 0, "{count}");
+    let (none_inter_sets, none_inter_names) = none_prod.level_cache.inter_stats();
+    assert!(
+        none_inter_sets > 0 && none_inter_sets <= 4096 && none_inter_names <= 65_536,
+        "{count} {none_inter_sets} {none_inter_names}"
+    );
+    assert_eq!(none_prod.level_params(arena, root)?, none_prod_id);
+    assert_eq!(none_prod.level_cache.spill_heap_bytes(), 0, "{count}");
+    Ok(())
+}
+
+fn check_adversarial_exhausted(
+    arena: &LevelArena,
+    root: LevelId,
+    expected: &[NameId],
+    count: u32,
+) -> Result<(), Code> {
     let mut full_meta = Meta::new(arena.len(), 64 * 1024 * 1024);
     assert!(full_meta.level_cache.force_spill_full_for_test());
     assert!(
@@ -1495,16 +1525,19 @@ fn adversarial_shared_dag_bounds_transient_owned_storage() -> Result<(), Code> {
     assert_eq!(full_meta.level_cache.spill_attempts(), 1);
     let cap_stats = full_meta.level_cache.spill_stats();
     let (resolved_full, peak_full, fell_back_full) = super::level_params::walk_spill_measured(
-        &arena,
+        arena,
         &full_meta.sets,
         &mut full_meta.level_cache,
         full_meta.max_nodes,
         root,
     )?;
-    assert!(fell_back_full);
-    assert!(peak_full <= super::level_params::transient_max_names());
-    assert_eq!(full_meta.level_cache.spill_stats(), cap_stats);
-    assert_eq!(full_meta.level_cache.spill_attempts(), 1);
+    assert!(fell_back_full, "{count}");
+    assert!(
+        peak_full <= super::level_params::transient_max_names(),
+        "{count} {peak_full}"
+    );
+    assert_eq!(full_meta.level_cache.spill_stats(), cap_stats, "{count}");
+    assert_eq!(full_meta.level_cache.spill_attempts(), 1, "{count}");
     match resolved_full {
         super::Resolved::Owned(owned) => {
             assert_eq!(owned, expected);
@@ -1512,9 +1545,47 @@ fn adversarial_shared_dag_bounds_transient_owned_storage() -> Result<(), Code> {
         }
         _ => return Err(Fail::Invalid.into()),
     }
-    let full_id = full_meta.level_params(&arena, root)?;
-    assert_eq!(full_meta.sets.get(full_id), Some(expected.as_slice()));
-    assert_eq!(full_meta.level_cache.spill_attempts(), 1);
+    let full_id = full_meta.level_params(arena, root)?;
+    assert_eq!(full_meta.sets.get(full_id), Some(expected));
+    assert_eq!(full_meta.level_cache.spill_attempts(), 1, "{count}");
+
+    let mut full_prod = Meta::new(arena.len(), 64 * 1024 * 1024);
+    assert!(full_prod.level_cache.force_spill_full_for_test());
+    assert!(
+        full_prod
+            .level_cache
+            .fill_spill_for_test(&[NameId(1)])
+            .is_none()
+    );
+    assert!(full_prod.level_cache.spill_failed());
+    assert_eq!(full_prod.level_cache.spill_attempts(), 1);
+    let full_cap_stats = full_prod.level_cache.spill_stats();
+    let full_prod_id = full_prod.level_params(arena, root)?;
+    assert_eq!(full_prod.sets.get(full_prod_id), Some(expected));
+    assert_eq!(
+        full_prod.level_cache.spill_stats(),
+        full_cap_stats,
+        "{count}"
+    );
+    assert_eq!(full_prod.level_cache.spill_attempts(), 1, "{count}");
+    let (full_inter_sets, full_inter_names) = full_prod.level_cache.inter_stats();
+    assert!(
+        full_inter_sets > 0 && full_inter_sets <= 4096 && full_inter_names <= 65_536,
+        "{count} {full_inter_sets} {full_inter_names}"
+    );
+    assert_eq!(full_prod.level_params(arena, root)?, full_prod_id);
+    assert_eq!(full_prod.level_cache.spill_attempts(), 1, "{count}");
+    Ok(())
+}
+
+#[test]
+fn adversarial_shared_dag_bounds_transient_owned_storage() -> Result<(), Code> {
+    for count in [512_u32, 538] {
+        let (arena, root, expected) = build_adversarial_shared_dag(count)?;
+        let base = Meta::new(arena.len(), 64 * 1024 * 1024);
+        check_adversarial_none(&base, &arena, root, &expected, count)?;
+        check_adversarial_exhausted(&arena, root, &expected, count)?;
+    }
     Ok(())
 }
 

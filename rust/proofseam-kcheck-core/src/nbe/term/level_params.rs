@@ -792,6 +792,23 @@ fn merge_spill_vals(
     Ok(SpillVal::Owned(out))
 }
 
+fn try_push<T>(vec: &mut Vec<T>, item: T) -> Result<(), SpillAbort> {
+    if vec.len() == vec.capacity() {
+        let additional = vec.capacity().max(1);
+        vec.try_reserve_exact(additional)
+            .map_err(|_| SpillAbort::Budget)?;
+    }
+    vec.push(item);
+    Ok(())
+}
+
+fn try_clone_exact(src: &[NameId]) -> Result<Vec<NameId>, Code> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(src.len()).map_err(|_| Fail::Nodes)?;
+    out.extend_from_slice(src);
+    Ok(out)
+}
+
 fn finalize(value: ParamRef, cache: &LevelCache<'_>) -> Result<Resolved, Code> {
     match value {
         ParamRef::Set(id) => Ok(Resolved::Set(id)),
@@ -801,23 +818,52 @@ fn finalize(value: ParamRef, cache: &LevelCache<'_>) -> Result<Resolved, Code> {
                 .below
                 .and_then(|below| inter_get(&below.inter, &below.spill, id))
                 .ok_or(Fail::Invalid)?;
-            Ok(Resolved::Owned(slice.to_vec()))
+            Ok(Resolved::Owned(try_clone_exact(slice)?))
         }
         ParamRef::InterOwn(id) => {
             let slice = inter_get(&cache.inter, &cache.spill, id).ok_or(Fail::Invalid)?;
-            Ok(Resolved::Owned(slice.to_vec()))
+            Ok(Resolved::Owned(try_clone_exact(slice)?))
         }
     }
 }
 
-fn collect_root_children(arena: &LevelArena, root: LevelId) -> Result<BTreeSet<LevelId>, Code> {
+#[cold]
+#[inline(never)]
+fn finalize_spill(
+    value: ParamRef,
+    cache: &LevelCache<'_>,
+    budget: &mut TransientBudget,
+) -> Result<Resolved, SpillAbort> {
+    match value {
+        ParamRef::Set(id) => Ok(Resolved::Set(id)),
+        ParamRef::One(name) => Ok(Resolved::One(name)),
+        ParamRef::InterBelow(id) => {
+            let slice = cache
+                .below
+                .and_then(|below| inter_get(&below.inter, &below.spill, id))
+                .ok_or(Fail::Invalid)?;
+            Ok(Resolved::Owned(try_clone_owned(slice, budget)?))
+        }
+        ParamRef::InterOwn(id) => {
+            let slice = inter_get(&cache.inter, &cache.spill, id).ok_or(Fail::Invalid)?;
+            Ok(Resolved::Owned(try_clone_owned(slice, budget)?))
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn collect_root_children(
+    arena: &LevelArena,
+    root: LevelId,
+) -> Result<BTreeSet<LevelId>, SpillAbort> {
     let mut set = BTreeSet::new();
     let mut todo = Vec::new();
     match arena.get(root).ok_or(Fail::Invalid)? {
-        Level::Succ(inner) => todo.push(inner),
+        Level::Succ(inner) => try_push(&mut todo, inner)?,
         Level::Max(a, b) | Level::IMax(a, b) => {
-            todo.push(a);
-            todo.push(b);
+            try_push(&mut todo, a)?;
+            try_push(&mut todo, b)?;
         }
         Level::Zero | Level::Param(_) => {}
     }
@@ -862,15 +908,19 @@ fn take_slot(
     })
 }
 
+#[cold]
+#[inline(never)]
 fn build_postorder(
     arena: &LevelArena,
     cache: &LevelCache<'_>,
     root: LevelId,
-) -> Result<(Vec<LevelId>, BTreeMap<LevelId, u32>), Code> {
+) -> Result<(Vec<LevelId>, BTreeMap<LevelId, u32>), SpillAbort> {
     let mut expanded = BTreeSet::new();
     let mut refs: BTreeMap<LevelId, u32> = BTreeMap::new();
     let mut order = Vec::new();
-    let mut stack = vec![VisitPhase::Enter(root)];
+    let mut stack = Vec::new();
+    stack.try_reserve_exact(1).map_err(|_| SpillAbort::Budget)?;
+    stack.push(VisitPhase::Enter(root));
 
     while let Some(phase) = stack.pop() {
         match phase {
@@ -878,31 +928,31 @@ fn build_postorder(
                 if cache.get(cur).is_some() || !expanded.insert(cur) {
                     continue;
                 }
-                stack.push(VisitPhase::Exit(cur));
+                try_push(&mut stack, VisitPhase::Exit(cur))?;
                 match arena.get(cur).ok_or(Fail::Invalid)? {
                     Level::Zero | Level::Param(_) => {}
                     Level::Succ(inner) => {
                         if cache.get(inner).is_none() {
                             let count = refs.entry(inner).or_insert(0);
                             *count = count.saturating_add(1);
-                            stack.push(VisitPhase::Enter(inner));
+                            try_push(&mut stack, VisitPhase::Enter(inner))?;
                         }
                     }
                     Level::Max(a, b) | Level::IMax(a, b) => {
                         if cache.get(a).is_none() {
                             let count = refs.entry(a).or_insert(0);
                             *count = count.saturating_add(1);
-                            stack.push(VisitPhase::Enter(a));
+                            try_push(&mut stack, VisitPhase::Enter(a))?;
                         }
                         if b != a && cache.get(b).is_none() {
                             let count = refs.entry(b).or_insert(0);
                             *count = count.saturating_add(1);
-                            stack.push(VisitPhase::Enter(b));
+                            try_push(&mut stack, VisitPhase::Enter(b))?;
                         }
                     }
                 }
             }
-            VisitPhase::Exit(cur) => order.push(cur),
+            VisitPhase::Exit(cur) => try_push(&mut order, cur)?,
         }
     }
 
@@ -945,6 +995,8 @@ fn persist_spill_node(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn walk_spill_bounded(
     arena: &LevelArena,
     sets: &Layer<'_, NameId>,
@@ -957,8 +1009,8 @@ fn walk_spill_bounded(
         max_nodes,
         arena_len: arena.len(),
     };
-    let root_children = collect_root_children(arena, root).map_err(SpillAbort::Fail)?;
-    let (order, refs) = build_postorder(arena, cache, root).map_err(SpillAbort::Fail)?;
+    let root_children = collect_root_children(arena, root)?;
+    let (order, refs) = build_postorder(arena, cache, root)?;
     let mut vals: BTreeMap<LevelId, (SpillVal, u32)> = BTreeMap::new();
     let mut root_val = None;
 
@@ -1002,7 +1054,7 @@ fn walk_spill_bounded(
     }
 
     match root_val.ok_or(Fail::Invalid)? {
-        SpillVal::Ref(reference) => finalize(reference, cache).map_err(SpillAbort::Fail),
+        SpillVal::Ref(reference) => finalize_spill(reference, cache, budget),
         SpillVal::Owned(mut names) => match names.as_slice() {
             [] => Ok(Resolved::Set(0)),
             [name] => Ok(Resolved::One(*name)),
@@ -1014,6 +1066,8 @@ fn walk_spill_bounded(
     }
 }
 
+#[cold]
+#[inline(never)]
 fn walk_spill(
     arena: &LevelArena,
     sets: &Layer<'_, NameId>,
@@ -1053,13 +1107,17 @@ pub(super) const fn transient_max_names() -> usize {
     TRANSIENT_MAX_NAMES
 }
 
+#[cold]
+#[inline(never)]
 fn collect_uncached(
     arena: &LevelArena,
     sets: &Layer<'_, NameId>,
     cache: &LevelCache<'_>,
     root: LevelId,
 ) -> Result<Resolved, Code> {
-    let mut todo = vec![root];
+    let mut todo = Vec::new();
+    todo.try_reserve_exact(1).map_err(|_| Fail::Nodes)?;
+    todo.push(root);
     let mut seen = BTreeSet::new();
     let mut seen_refs = BTreeSet::new();
     let mut collected = BTreeSet::new();
@@ -1159,6 +1217,7 @@ fn lookup_cached(
     local.get(&level).copied().or_else(|| cache.get(level))
 }
 
+#[inline(never)]
 fn walk_dag(
     arena: &LevelArena,
     sets: &Layer<'_, NameId>,
@@ -1184,6 +1243,9 @@ fn walk_dag(
                         if let Some(id) = cache.inter.push(&[name]) {
                             ParamRef::InterOwn(id)
                         } else {
+                            drop(work);
+                            drop(values);
+                            drop(local);
                             return walk_spill(arena, sets, cache, max_nodes, root);
                         }
                     }
@@ -1227,6 +1289,10 @@ fn walk_dag(
                         } else if let Some(id) = cache.inter.push(&names) {
                             ParamRef::InterOwn(id)
                         } else {
+                            drop(names);
+                            drop(work);
+                            drop(values);
+                            drop(local);
                             return walk_spill(arena, sets, cache, max_nodes, root);
                         }
                     }

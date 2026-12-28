@@ -803,6 +803,7 @@ impl Heap<'_> {
     }
 }
 
+#[inline(never)]
 fn probe(
     ctx: &Ctx<'_>,
     left: (TermId, &Scope),
@@ -852,6 +853,7 @@ impl Recorder {
         }
     }
 
+    #[inline(never)]
     fn stage(
         &mut self,
         terms: &Terms<'_>,
