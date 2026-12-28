@@ -324,7 +324,7 @@ impl Meta<'static> {
 
 impl<'a> Meta<'a> {
     #[must_use]
-    pub fn over(below: &'a Meta<'static>, caches: bool) -> Self {
+    pub const fn over(below: &'a Meta<'static>, caches: bool) -> Self {
         Self {
             lists: Layer::over(&below.lists),
             source: Some(below),
