@@ -583,7 +583,10 @@ fn walk_dag(
                 if work.is_empty() {
                     return match merged {
                         Merge::Reuse(existing) => walk.finish(existing, sets, cache),
-                        Merge::New(names) => Ok(Resolved::Owned(names)),
+                        Merge::New(mut names) => {
+                            names.shrink_to_fit();
+                            Ok(Resolved::Owned(names))
+                        }
                     };
                 }
                 let value = match merged {
