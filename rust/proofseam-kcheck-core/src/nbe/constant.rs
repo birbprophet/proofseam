@@ -383,16 +383,17 @@ fn expect_tel<'a, H: TelHost<'a>>(
 
 #[inline]
 fn tel_leaf<'a, H: TelHost<'a>>(host: &H, term: TermId, scope: &Scope) -> Val {
-    let info = host.tel_heap().terms.facts(term);
-    if info.closed() {
-        return if scope.root() == 0 || !info.rooted() {
-            host.tel_fixed_get(term)
-        } else {
-            Val::NONE
-        };
-    }
-    if let Node::BVar(idx) = host.tel_heap().terms.node(term) {
+    tel_leaf_of(host, term, host.tel_heap().terms.node(term), scope)
+}
+
+#[inline]
+fn tel_leaf_of<'a, H: TelHost<'a>>(host: &H, term: TermId, node: Node, scope: &Scope) -> Val {
+    if let Node::BVar(idx) = node {
         return host.tel_heap().peek(scope, idx);
+    }
+    let info = host.tel_heap().terms.facts(term);
+    if info.closed() && (scope.root() == 0 || !info.rooted()) {
+        return host.tel_fixed_get(term);
     }
     Val::NONE
 }
@@ -549,9 +550,9 @@ fn fits_mixed_entry<'a, H: TelHost<'a>>(
     let (mut term, mut actual, mut past) = (term, actual, 0_usize);
     let mut budget = fit_size;
     loop {
-        let known = tel_leaf(host, term, scope);
+        let node = host.tel_heap().terms.node(term);
+        let known = tel_leaf_of(host, term, node, scope);
         let matched = if known == Val::NONE {
-            let node = host.tel_heap().terms.node(term);
             let step = match host.tel_heap().cell(actual) {
                 Cell::AppStep { prev, arg, .. } => Some((arg, prev, 0)),
                 Cell::App { .. } => host
@@ -635,11 +636,11 @@ fn fits_entry<'a, H: TelHost<'a>>(
 ) -> Res<bool> {
     let (mut term, mut actual, mut past) = (term, actual, 0_usize);
     loop {
-        let known = tel_leaf(host, term, scope);
+        let node = host.tel_heap().terms.node(term);
+        let known = tel_leaf_of(host, term, node, scope);
         if known != Val::NONE {
             return is_prefix_entry(host, known, actual, past);
         }
-        let node = host.tel_heap().terms.node(term);
         let step = match host.tel_heap().cell(actual) {
             Cell::AppStep { prev, arg, .. } => Some((arg, prev, 0)),
             Cell::App { .. } => host

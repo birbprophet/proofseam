@@ -213,36 +213,40 @@ impl Sets {
         (left, first): (u32, u32),
         (right, second): (u32, u32),
     ) -> Option<u32> {
-        if first == 0 && second == 0 {
-            return Some(0);
-        }
         let near = |id: u32, local| (id ^ at) >> BLOCK_BITS == 0 && local != LATE;
-        if first == second && near(left, first) && near(right, second) {
-            return Some(first);
-        }
-        let (one, two) = (self.get(left, first)?, self.get(right, second)?);
-        if two == 0 || one == two {
-            if one == 0 || near(left, first) {
+        if second == 0 {
+            if first == 0 || near(left, first) {
                 return Some(first);
             }
-            if one == two && near(right, second) {
-                return Some(second);
-            }
-            return self.enter(at, one);
+            let params = self.get(left, first)?;
+            return self.enter(at, params);
         }
-        if one == 0 {
+        if first == 0 {
             if near(right, second) {
                 return Some(second);
             }
-            return self.enter(at, two);
+            let params = self.get(right, second)?;
+            return self.enter(at, params);
         }
-        let params = meta.union(one, two).ok()?;
-        self.enter(at, params)
+        let (one, two) = (self.get(left, first)?, self.get(right, second)?);
+        if one != two {
+            let params = meta.union(one, two).ok()?;
+            return self.enter(at, params);
+        }
+        if near(right, second) {
+            return Some(second);
+        }
+        if near(left, first) {
+            return Some(first);
+        }
+        self.enter(at, one)
     }
 
     #[inline]
     fn open(&mut self, at: u32) -> Option<()> {
-        if index(at.wrapping_shr(BLOCK_BITS)) >= self.starts.len() {
+        if at.trailing_zeros() >= BLOCK_BITS
+            && index(at.wrapping_shr(BLOCK_BITS)) >= self.starts.len()
+        {
             self.starts.push(u32::try_from(self.rows.len()).ok()?);
         }
         Some(())
@@ -294,11 +298,16 @@ impl Base {
         if let Some(parts) = word.parts() {
             return node(parts);
         }
-        node(self.beside(word)?)
+        node(self.outlying(word)?)
     }
 
     #[cold]
     #[inline(never)]
+    fn outlying(&self, word: PackedTerm) -> Option<Parts> {
+        self.beside(word)
+    }
+
+    #[inline]
     pub(super) fn beside(&self, word: PackedTerm) -> Option<Parts> {
         if word.kind() != WIDE {
             return None;

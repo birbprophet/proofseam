@@ -909,12 +909,12 @@ impl<'a> Terms<'a> {
     #[cold]
     #[inline(never)]
     fn apart(&self, id: TermId) -> packed::Parts {
-        let made = id.scratch_index().and_then(|at| self.scratch.terms.get(at));
-        if let Some(term) = made {
-            return packed::parts(term.node);
-        }
-        let word = self.base.get(index(id.0));
-        let found = word.and_then(|&word| self.source.base().beside(word));
+        let found = if let Some(&word) = self.base.get(index(id.0)) {
+            self.source.base().beside(word)
+        } else {
+            let made = id.scratch_index().and_then(|at| self.scratch.terms.get(at));
+            made.map(|term| packed::parts(term.node))
+        };
         found.unwrap_or_else(|| packed::parts(INVALID.node))
     }
 
