@@ -1,10 +1,11 @@
 use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
-use super::super::recall::{Found, Key, Recall, SoftFar, WIDE};
+use super::super::recall::{Key, Recall, SoftFar, WIDE};
+use super::super::state::Core;
 use super::super::table::{hash1, index, pair, split};
 use super::super::tally::{Event, hit};
-use super::super::term::{Term, TermId};
+use super::super::term::{Node, Term, TermId};
 use super::super::value::{Cell, Heap, Scope, Val};
 use crate::level::NameId;
 
@@ -19,28 +20,13 @@ const FAR_MAX_KEY: usize = 512;
 const DEEP_MAX_RANGE: u32 = 1 << 14;
 const DEEP_MAX_KEY: usize = (1 << 14) + 2;
 
-#[derive(Clone, Copy)]
-pub(super) enum Op {
-    App(TermId, TermId),
-    Let(TermId, TermId),
-    Proj(NameId, u32, TermId),
-}
-
-pub(super) enum Req<'s> {
-    Eval(TermId, &'s Scope),
-    EvalApp(TermId, TermId, &'s Scope),
-    Enter,
-    Leave,
-}
-
-pub(super) trait Host<'a> {
-    fn parts(&mut self) -> (&mut Heap<'a>, &mut Recall, bool, bool);
-    fn req(&mut self, req: Req<'_>) -> Res<Val>;
-}
-
 #[inline]
-pub(super) const fn eligible(enabled: bool, info: &Term, shared: bool) -> bool {
-    enabled && info.size() > LARGE && !info.closed() && shared
+pub(super) fn eligible(core: &Core<'_>, term: TermId) -> bool {
+    let info = core.heap.terms.get(term);
+    info.size() > LARGE
+        && !info.closed()
+        && core.caches.enabled(7)
+        && core.heap.terms.shared(term, info)
 }
 
 #[inline]
@@ -239,45 +225,63 @@ const fn far_table(recall: &mut Recall, deep: bool) -> &mut SoftFar {
     }
 }
 
-fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: Op) -> Res<Val> {
-    hit(Event::EvalShared);
-    let (deep, frame, key) = {
-        let (heap, recall, _, _) = host.parts();
-        let info = *heap.terms.get(term);
-        let range = heap.terms.range(term, &info);
-        if range > DEEP_MAX_RANGE {
-            return run(host, scope, op);
-        }
-        heap.reach(term, scope)?;
-        let Some(needed) = needed_far_key(&info, range) else {
-            return run(host, scope, op);
-        };
-        let deep = range > FAR_MAX_RANGE || needed > FAR_MAX_KEY;
-        let evictions = recall.evictions;
-        let sf = far_table(recall, deep);
-        let base = sf.buf.len();
-        if needed > DEEP_MAX_KEY || base.saturating_add(needed) > sf.buf_cap() {
-            return run(host, scope, op);
-        }
-        let key = FarKey {
-            first: heap.terms.first_copy(term, &info),
-            root: if info.params() == 0 { 0 } else { scope.root() },
-            near: info.mask & !FAR_BIT,
-            far_end: if info.uses_far() { range } else { 0 },
-            needed,
-        };
-        let frame = match FarFrame::probe(sf, &key, heap, scope, evictions) {
-            FarProbe::Hit(value) => {
-                hit(Event::EvalSharedHit);
-                return Ok(value);
-            }
-            FarProbe::Skip => return run(host, scope, op),
-            FarProbe::Miss(frame) => frame,
-        };
-        (deep, frame, key)
+enum Memo {
+    Skip,
+    Closed(TermId, Option<u64>),
+    Soft(Key),
+    Far {
+        deep: bool,
+        frame: FarFrame,
+        key: FarKey,
+    },
+}
+
+enum Probe {
+    Hit(Val),
+    Miss(Memo),
+}
+
+fn probe_far(heap: &mut Heap<'_>, recall: &mut Recall, term: TermId, scope: &Scope) -> Res<Probe> {
+    let info = *heap.terms.get(term);
+    let range = heap.terms.range(term, &info);
+    if range > DEEP_MAX_RANGE {
+        return Ok(Probe::Miss(Memo::Skip));
+    }
+    heap.reach(term, scope)?;
+    let Some(needed) = needed_far_key(&info, range) else {
+        return Ok(Probe::Miss(Memo::Skip));
     };
-    let result = run(host, scope, op);
-    let (heap, recall, on, pending) = host.parts();
+    let deep = range > FAR_MAX_RANGE || needed > FAR_MAX_KEY;
+    let evictions = recall.evictions;
+    let sf = far_table(recall, deep);
+    let base = sf.buf.len();
+    if needed > DEEP_MAX_KEY || base.saturating_add(needed) > sf.buf_cap() {
+        return Ok(Probe::Miss(Memo::Skip));
+    }
+    let key = FarKey {
+        first: heap.terms.first_copy(term, &info),
+        root: if info.params() == 0 { 0 } else { scope.root() },
+        near: info.mask & !FAR_BIT,
+        far_end: if info.uses_far() { range } else { 0 },
+        needed,
+    };
+    Ok(match FarFrame::probe(sf, &key, heap, scope, evictions) {
+        FarProbe::Hit(value) => Probe::Hit(value),
+        FarProbe::Skip => Probe::Miss(Memo::Skip),
+        FarProbe::Miss(frame) => Probe::Miss(Memo::Far { deep, frame, key }),
+    })
+}
+
+fn finish_far(
+    core: &mut Core<'_>,
+    scope: &Scope,
+    result: Res<Val>,
+    deep: bool,
+    frame: FarFrame,
+    key: &FarKey,
+) -> Res<Val> {
+    let (on, pending) = (core.caches.enabled(7), core.caches.pending.is_some());
+    let (heap, recall) = (&core.heap, &mut core.caches.recall);
     let evictions = recall.evictions;
     let sf = far_table(recall, deep);
     let spill = frame.spill;
@@ -288,7 +292,7 @@ fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: O
     }
     if let Some(stamp) = spill {
         if clean && stamp.evictions == evictions {
-            stamp.save(&mut sf.buf, value, &key, heap, scope);
+            stamp.save(&mut sf.buf, value, key, heap, scope);
         }
         return Ok(value);
     }
@@ -311,77 +315,186 @@ fn dispatch_far<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, op: O
     Ok(value)
 }
 
-#[inline]
-pub(super) fn dispatch<'a>(
-    host: &mut impl Host<'a>,
-    term: TermId,
-    scope: &Scope,
-    op: Op,
-    inline_only: bool,
-) -> Res<Val> {
-    let (heap, _, enabled, _) = host.parts();
-    let info = heap.terms.get(term);
-    let shared = heap.terms.shared(term, info);
-    if !eligible(enabled, info, shared) {
-        return run(host, scope, op);
-    }
-    if inline_only && !fits_inline(info) {
-        return dispatch_far(host, term, scope, op);
+fn probe(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
+    if !eligible(core, term) {
+        return Ok(Probe::Miss(Memo::Skip));
     }
     hit(Event::EvalShared);
+    let (heap, recall) = (&mut core.heap, &mut core.caches.recall);
+    if !fits_inline(heap.terms.get(term)) {
+        return probe_far(heap, recall, term, scope);
+    }
     let mut key = Key::EMPTY;
-    let (heap, _, _, _) = host.parts();
     match heap.key(term, scope, &mut key) {
         Ok(()) => {}
-        Err(err) if inline_only && err == Code::from(Fail::Nodes) => return run(host, scope, op),
+        Err(err) if err == Code::from(Fail::Nodes) => return Ok(Probe::Miss(Memo::Skip)),
         Err(err) => return Err(err),
     }
-    let (_, recall, _, _) = host.parts();
-    let known = if inline_only {
-        recall.find_soft(&key)
+    let known = recall.find_soft(&key);
+    Ok(if known == Val::NONE {
+        Probe::Miss(Memo::Soft(key))
     } else {
-        recall.find(&key).value
-    };
-    if known != Val::NONE {
-        hit(Event::EvalSharedHit);
-        return Ok(known);
-    }
-    let value = run(host, scope, op)?;
-    let (_, recall, on, pending) = host.parts();
-    if on && inline_only {
-        recall.store_soft(&key, value, pending);
-    } else if on {
-        let found = Found {
-            value,
-            ty: Val::NONE,
-        };
-        recall.store(&key, found, pending);
-    }
-    Ok(value)
+        Probe::Hit(known)
+    })
 }
 
-#[inline]
-fn run<'a>(host: &mut impl Host<'a>, scope: &Scope, op: Op) -> Res<Val> {
-    match op {
-        Op::App(f, x) => host.req(Req::EvalApp(f, x, scope)),
-        Op::Let(value, body) => {
-            let base = host.parts().0.vars_len();
-            let _ = host.req(Req::Enter)?;
-            let result = (|| {
-                let value = host.req(Req::Eval(value, scope))?;
-                let inner = host.parts().0.bind(scope, value)?;
-                host.req(Req::Eval(body, &inner))
-            })();
-            let _ = host.req(Req::Leave);
-            host.parts().0.truncate_vars(base);
-            result
+impl Memo {
+    fn finish(self, core: &mut Core<'_>, scope: &Scope, result: Res<Val>) -> Res<Val> {
+        match self {
+            Self::Far { deep, frame, key } => {
+                return finish_far(core, scope, result, deep, frame, &key);
+            }
+            Self::Closed(term, key) => core.store_closed(term, key, result?),
+            Self::Soft(key) if core.caches.enabled(7) => {
+                core.caches
+                    .recall
+                    .store_soft(&key, result?, core.caches.pending.is_some());
+            }
+            _ => {}
         }
-        Op::Proj(name, idx, value) => {
-            let _ = host.req(Req::Enter)?;
-            let value = host.req(Req::Eval(value, scope));
-            let _ = host.req(Req::Leave);
-            let value = value?;
-            host.parts().0.make(Cell::Proj { name, idx, value })
+        result
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Entry {
+    Charged,
+    Codomain,
+    Child,
+}
+
+enum Action {
+    Bind(TermId, usize),
+    Body(Scope, usize),
+    Project(NameId, u32),
+}
+
+struct Frame {
+    action: Action,
+    memo: Memo,
+    entry: Entry,
+}
+
+struct Work {
+    frames: Vec<Frame>,
+    limit: usize,
+}
+
+impl Work {
+    fn descend(
+        &mut self,
+        core: &mut Core<'_>,
+        scope: &Scope,
+        mut term: TermId,
+        mut entry: Entry,
+    ) -> Res<Val> {
+        loop {
+            let (action, child) = match core.node(term) {
+                Node::Let(_, value, body) => (Action::Bind(body, core.heap.vars_len()), value),
+                Node::Proj { name, idx, value } => (Action::Project(name, idx), value),
+                _ => return core.eval(term, scope),
+            };
+            let memo = if entry != Entry::Charged && core.heap.terms.get(term).closed() {
+                let key = core.rooted_key(term, scope);
+                let known = match key {
+                    Some(k) => core
+                        .caches
+                        .rooted
+                        .get(k)
+                        .map_or(Val::NONE, |v| Val(split(v).1)),
+                    None => core.fixed.get(term),
+                };
+                if known != Val::NONE {
+                    return Ok(known);
+                }
+                core.charge_node(term)?;
+                Memo::Closed(term, key)
+            } else {
+                if entry != Entry::Charged {
+                    core.charge_node(term)?;
+                }
+                match probe(core, term, scope)? {
+                    Probe::Hit(value) => {
+                        hit(Event::EvalSharedHit);
+                        return Ok(value);
+                    }
+                    Probe::Miss(memo) => memo,
+                }
+            };
+            if self.frames.len() >= self.limit || self.frames.try_reserve(1).is_err() {
+                return memo.finish(core, scope, Err(Fail::Nodes.into()));
+            }
+            if entry != Entry::Child
+                && let Err(err) = core.enter()
+            {
+                return memo.finish(core, scope, Err(err));
+            }
+            self.frames.push(Frame {
+                action,
+                memo,
+                entry,
+            });
+            term = child;
+            entry = Entry::Child;
         }
     }
+}
+
+pub(super) fn spine(core: &mut Core<'_>, term: TermId, scope: &Scope, entry: Entry) -> Res<Val> {
+    let mut work = Work {
+        frames: Vec::new(),
+        limit: core
+            .tables
+            .terms
+            .base_len()
+            .saturating_add(core.heap.terms.scratch_len()),
+    };
+    let mut scope = *scope;
+    let mut result = work.descend(core, &scope, term, entry);
+    while let Some(Frame {
+        action,
+        memo,
+        entry,
+    }) = work.frames.pop()
+    {
+        match action {
+            Action::Bind(body, base) => {
+                match result.and_then(|value| core.heap.bind(&scope, value)) {
+                    Ok(inner) => {
+                        work.frames.push(Frame {
+                            action: Action::Body(scope, base),
+                            memo,
+                            entry,
+                        });
+                        scope = inner;
+                        let next = if entry == Entry::Codomain
+                            && matches!(core.node(body), Node::Let(..))
+                        {
+                            Entry::Codomain
+                        } else {
+                            Entry::Child
+                        };
+                        result = work.descend(core, &scope, body, next);
+                        continue;
+                    }
+                    Err(err) => {
+                        core.heap.truncate_vars(base);
+                        result = Err(err);
+                    }
+                }
+            }
+            Action::Body(outer, base) => {
+                core.heap.truncate_vars(base);
+                scope = outer;
+            }
+            Action::Project(name, idx) => {
+                result = result.and_then(|value| core.heap.make(Cell::Proj { name, idx, value }));
+            }
+        }
+        if entry != Entry::Child {
+            core.leave();
+        }
+        result = memo.finish(core, &scope, result);
+    }
+    result
 }
