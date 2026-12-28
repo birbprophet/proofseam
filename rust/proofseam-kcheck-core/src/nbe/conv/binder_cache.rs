@@ -839,9 +839,26 @@ fn probe(
     None
 }
 
+fn try_box_far_run_with(
+    run: FarRun,
+    reserve: impl FnOnce(&mut Vec<FarRun>) -> Option<()>,
+) -> Option<Box<[FarRun; 1]>> {
+    let mut buf = Vec::new();
+    reserve(&mut buf)?;
+    if buf.capacity() == 0 {
+        return None;
+    }
+    buf.push(run);
+    buf.into_boxed_slice().try_into().ok()
+}
+
+fn try_box_far_run(run: FarRun) -> Option<Box<[FarRun; 1]>> {
+    try_box_far_run_with(run, |buf| buf.try_reserve_exact(1).ok())
+}
+
 struct Recorder {
     staged: Vec<Staged>,
-    far_run: Option<Box<FarRun>>,
+    far_run: Option<Box<[FarRun; 1]>>,
     far_aborted: bool,
 }
 
@@ -854,16 +871,16 @@ impl Recorder {
         }
     }
 
-    #[inline(never)]
-    fn stage(
+    fn stage_with(
         &mut self,
         terms: &Terms<'_>,
         left: TermId,
-        scope: &Scope,
-        frame: &Scope,
-        level: u32,
-        step: usize,
+        scopes: (&Scope, &Scope),
+        pos: (u32, usize),
+        alloc_far: impl FnOnce(FarRun) -> Option<Box<[FarRun; 1]>>,
     ) {
+        let (scope, frame) = scopes;
+        let (level, step) = pos;
         let info = terms.get(left);
         let rooted = info.params() == 0 || scope.root() == frame.root();
         let open = !info.closed() && info.size() > LARGE;
@@ -875,13 +892,17 @@ impl Recorder {
             return;
         }
         if far && !self.far_aborted && self.far_run.is_none() {
-            self.far_run = Some(Box::new(FarRun {
+            let Some(run) = alloc_far(FarRun {
                 start_step: step,
                 base_scope: *scope,
                 base_frame: *frame,
                 doms: Vec::new(),
                 locals: Vec::new(),
-            }));
+            }) else {
+                self.far_aborted = true;
+                return;
+            };
+            self.far_run = Some(run);
         }
         self.staged.push(Staged {
             term: left,
@@ -893,8 +914,21 @@ impl Recorder {
         });
     }
 
+    #[inline(never)]
+    fn stage(
+        &mut self,
+        terms: &Terms<'_>,
+        left: TermId,
+        scope: &Scope,
+        frame: &Scope,
+        level: u32,
+        step: usize,
+    ) {
+        self.stage_with(terms, left, (scope, frame), (level, step), try_box_far_run);
+    }
+
     fn track_step(&mut self, dom: TermId, local: Val) {
-        if let Some(fr) = &mut self.far_run {
+        if let Some([fr]) = self.far_run.as_deref_mut() {
             if fr.doms.len() < MAX_FAR_RUN {
                 fr.doms.push(dom);
                 fr.locals.push(local);
@@ -958,7 +992,7 @@ fn finish(
         }
         heap.settle(
             &recorder.staged,
-            recorder.far_run.as_deref(),
+            recorder.far_run.as_deref().map(|[fr]| fr),
             exit_term,
             matched,
             generation,

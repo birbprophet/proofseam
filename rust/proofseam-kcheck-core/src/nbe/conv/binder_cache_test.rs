@@ -7,7 +7,10 @@ use super::super::super::state::{Core, Switches};
 use super::super::super::tables::Tables;
 use super::super::super::term::{Node, TermId};
 use super::super::super::value::{Scope, Val};
-use super::{FvWork, SMALL_CAP, SPARSE_CAP, TAG_SPARSE, WARM_WORDS};
+use super::{
+    FarRun, FvWork, Recorder, SMALL_CAP, SPARSE_CAP, TAG_SPARSE, WARM_WORDS, finish,
+    try_box_far_run, try_box_far_run_with,
+};
 use crate::expr::ExportNode;
 use crate::level::Level;
 use crate::limits::Limits;
@@ -1721,5 +1724,164 @@ fn reset_clears_warm_binders_and_matches_fresh_core() -> Res<()> {
     )?;
     let (_, steps_fresh, _) = measure_conv(&mut fresh, af, bf)?;
     assert_eq!(steps_after, steps_fresh);
+    Ok(())
+}
+
+fn make_far_run(step: usize, scope: Scope, frame: Scope) -> FarRun {
+    FarRun {
+        start_step: step,
+        base_scope: scope,
+        base_frame: frame,
+        doms: Vec::new(),
+        locals: Vec::new(),
+    }
+}
+
+fn check_far_conv_matches_uncached(
+    tables: &Tables,
+    library: &Library,
+    mismatch: bool,
+) -> Res<bool> {
+    let mut cached = Core::new(tables, library, BIG, Switches::ALL, true, None);
+    let mut reference = Core::new(tables, library, BIG, Switches::NONE, true, None);
+    let (prop_c, tail_c) = build_none_far_tail(&mut cached, 512, false)?;
+    let (prop_r, tail_r) = build_none_far_tail(&mut reference, 512, false)?;
+    let zero_c = cached.levels.zero();
+    let one_c = cached.levels.succ(zero_c).ok_or(Fail::Nodes)?;
+    let zero_r = reference.levels.zero();
+    let one_r = reference.levels.succ(zero_r).ok_or(Fail::Nodes)?;
+    let dom_c = cached.sort(zero_c)?;
+    let dom_r = reference.sort(zero_r)?;
+    let right_c = if mismatch { cached.sort(one_c)? } else { dom_c };
+    let right_r = if mismatch {
+        reference.sort(one_r)?
+    } else {
+        dom_r
+    };
+    let (lhs_c, rhs_c) = wrap_pair(
+        &mut cached,
+        PairSpec {
+            root: 0,
+            tail: tail_c,
+            prop: prop_c,
+            tag: u32::from(mismatch),
+            step0: dom_c,
+            filler: Val::NONE,
+            left_cap: dom_c,
+            right_cap: right_c,
+            depth: 512,
+            lam: false,
+        },
+    )?;
+    let (lhs_r, rhs_r) = wrap_pair(
+        &mut reference,
+        PairSpec {
+            root: 0,
+            tail: tail_r,
+            prop: prop_r,
+            tag: u32::from(mismatch),
+            step0: dom_r,
+            filler: Val::NONE,
+            left_cap: dom_r,
+            right_cap: right_r,
+            depth: 512,
+            lam: false,
+        },
+    )?;
+    let got = cached.conv(lhs_c, rhs_c)?;
+    let expected = reference.conv(lhs_r, rhs_r)?;
+    assert_eq!(got, expected);
+    Ok(got)
+}
+
+#[test]
+fn far_run_reservation_failure_abandons_cleanly_without_corrupting_state() -> Res<()> {
+    assert_eq!(
+        core::mem::size_of::<Recorder>(),
+        core::mem::size_of::<usize>().saturating_mul(5)
+    );
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+    let (prop, far_tail) = build_none_far_tail(&mut core, 512, false)?;
+    let mut near_open = core.make(Node::BVar(10))?;
+    for _ in 0..10_u32 {
+        near_open = core.make(Node::Pi(prop, near_open))?;
+    }
+    let zero = core.levels.zero();
+    let dom = core.sort(zero)?;
+    let mut scope = Scope::empty();
+    core.heap.extend(&mut scope, dom)?;
+    let mut recorder_empty = Recorder::new();
+    let mut calls = 0_usize;
+    assert!(try_box_far_run_with(make_far_run(1, scope, scope), |_| None).is_none());
+    assert!(try_box_far_run_with(make_far_run(1, scope, scope), |_| Some(())).is_none());
+    assert!(try_box_far_run(make_far_run(1, scope, scope)).is_some());
+    recorder_empty.stage_with(
+        &core.heap.terms,
+        far_tail,
+        (&scope, &scope),
+        (1, 1),
+        |run| {
+            calls = calls.saturating_add(1);
+            try_box_far_run_with(run, |_| None)
+        },
+    );
+    assert_eq!(calls, 1);
+    assert!(recorder_empty.far_run.is_none());
+    assert!(recorder_empty.far_aborted);
+    assert!(recorder_empty.staged.is_empty());
+    recorder_empty.track_step(prop, dom);
+    recorder_empty.stage_with(
+        &core.heap.terms,
+        far_tail,
+        (&scope, &scope),
+        (1, 2),
+        |run| {
+            calls = calls.saturating_add(1);
+            try_box_far_run(run)
+        },
+    );
+    assert_eq!(calls, 1);
+    assert!(recorder_empty.staged.is_empty());
+    finish(&mut core.heap, &recorder_empty, prop, None, 0, 0);
+    assert_eq!(core.heap.warm_binders, WarmBinders::default());
+
+    let mut recorder_mixed = Recorder::new();
+    recorder_mixed.stage(&core.heap.terms, near_open, &scope, &scope, 1, 1);
+    assert_eq!(recorder_mixed.staged.len(), 1);
+    recorder_mixed.stage_with(
+        &core.heap.terms,
+        far_tail,
+        (&scope, &scope),
+        (1, 2),
+        |run| try_box_far_run_with(run, |_| Some(())),
+    );
+    assert_eq!(recorder_mixed.staged.len(), 1);
+    assert!(recorder_mixed.far_run.is_none());
+    assert!(recorder_mixed.far_aborted);
+    recorder_mixed.track_step(prop, dom);
+    finish(&mut core.heap, &recorder_mixed, prop, None, 0, 0);
+    assert_eq!(core.heap.warm_binders.words.len(), 1);
+
+    let mut recorder_ok = Recorder::new();
+    recorder_ok.stage_with(
+        &core.heap.terms,
+        far_tail,
+        (&scope, &scope),
+        (1, 1),
+        try_box_far_run,
+    );
+    assert_eq!(recorder_ok.staged.len(), 1);
+    assert!(recorder_ok.far_run.is_some());
+    assert!(!recorder_ok.far_aborted);
+    recorder_ok.track_step(prop, dom);
+    assert_eq!(
+        recorder_ok.far_run.as_deref().map(|[fr]| fr.doms.len()),
+        Some(1)
+    );
+
+    assert!(check_far_conv_matches_uncached(&tables, &library, false)?);
+    assert!(!check_far_conv_matches_uncached(&tables, &library, true)?);
     Ok(())
 }
