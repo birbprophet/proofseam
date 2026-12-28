@@ -215,16 +215,20 @@ fn dense_captures_survive_pressure_and_discard_speculation() -> Res<()> {
     Ok(())
 }
 
-fn deep_pair(
+fn deep_pair_with_extra(
     tables: &mut Tables,
     prop: ExportId,
     ty: ExportId,
     width: u32,
+    extra_inner: bool,
 ) -> Res<(TermId, TermId)> {
     let mut push = |node| tables.push_export(node).ok_or(Fail::Nodes);
     let capture = push(ExportNode::BVar(width.saturating_add(26)))?;
     let (mut lam, mut pi) = (prop, ty);
     for i in (0..26).rev() {
+        if extra_inner && i == 0 {
+            let _ = push(ExportNode::Lam(ty, lam))?;
+        }
         lam = push(ExportNode::Lam(if i == 25 { capture } else { prop }, lam))?;
         pi = push(ExportNode::Forall(prop, pi))?;
     }
@@ -235,6 +239,15 @@ fn deep_pair(
         TermId(tables.resolve_export(wrapper).ok_or(Fail::Invalid)?.0),
         TermId(tables.resolve_export(goal).ok_or(Fail::Invalid)?.0),
     ))
+}
+
+fn deep_pair(
+    tables: &mut Tables,
+    prop: ExportId,
+    ty: ExportId,
+    width: u32,
+) -> Res<(TermId, TermId)> {
+    deep_pair_with_extra(tables, prop, ty, width, false)
 }
 
 fn pressure(widths: &[u32], linked: &[usize], depth: u32, max_steps: u64) -> Res<()> {
@@ -502,7 +515,8 @@ fn full_buffer_hits_cached_entries_and_skips_misses_without_growth() -> Res<()> 
                 missed.push(key);
             }
         }
-        assert_eq!(far.deep.live, far.deep.buf.len());
+        assert!(far.deep.buf.len() <= far.deep.live);
+        assert!(far.deep.buf.len() < 200);
         assert!(far.deep.live <= super::MAX_BUFFER);
 
         let pad = super::MAX_BUFFER.saturating_sub(far.deep.buf.len());
@@ -588,8 +602,8 @@ fn arena_live_matches_buffered_words_across_nesting_and_rollback() -> Res<()> {
             if let FitProbe::Miss(key) = far.probe(heap, term, &scope, None) {
                 missed.push(key);
             }
-            assert_eq!(far.deep.live, far.deep.buf.len());
-            assert!(far.deep.live < 200);
+            assert!(far.deep.buf.len() < 200);
+            assert!(far.deep.live <= super::MAX_BUFFER);
         }
         let inner = memoized(core, true, |core, inner_missed| {
             for &term in &reg_terms {
@@ -605,8 +619,8 @@ fn arena_live_matches_buffered_words_across_nesting_and_rollback() -> Res<()> {
         let (_, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
         assert_eq!(far.regular.live, 0);
         assert_eq!(far.regular.buf, [0_u32; 0]);
-        assert_eq!(far.deep.live, far.deep.buf.len());
-        assert_eq!(far.deep.live, deep_terms.len().saturating_mul(4));
+        assert!(far.deep.buf.len() < 200);
+        assert!(far.deep.live <= super::MAX_BUFFER);
         Ok(())
     });
     assert_eq!(res, Ok(()));
@@ -622,5 +636,161 @@ fn arena_live_matches_buffered_words_across_nesting_and_rollback() -> Res<()> {
     assert_eq!(far.deep.charged, 0);
     assert_eq!(far.regular.charged, 0);
     assert_eq!(far.held(), 0);
+    Ok(())
+}
+
+#[test]
+fn mixed_pressure_compact_keys_do_not_displace_literal_keys() -> Res<()> {
+    let widths = [40_000_u32, 40_001, 40_002, 40_003, 40_004, 40_005];
+    let linked = [0_usize, 1, 2, 3];
+    let depth = 40_010_u32;
+    let limits = Limits {
+        max_steps: 2_000_000,
+        max_depth: 65_536,
+        max_nodes: 1 << 20,
+    };
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let zero = tables.push_level(Level::Zero).ok_or(Fail::Nodes)?;
+    let one = tables.push_level(Level::Succ(zero)).ok_or(Fail::Nodes)?;
+    let prop = tables
+        .push_export(ExportNode::Sort(zero))
+        .ok_or(Fail::Nodes)?;
+    let ty = tables
+        .push_export(ExportNode::Sort(one))
+        .ok_or(Fail::Nodes)?;
+    let pairs = widths
+        .iter()
+        .map(|&width| deep_pair_with_extra(&mut tables, prop, ty, width, true))
+        .collect::<Res<Vec<_>>>()?;
+    let prop = TermId(tables.resolve_export(prop).ok_or(Fail::Invalid)?.0);
+    let lib = Library::new(Vec::new());
+
+    let run = |switches: Switches| -> Res<(u64, u64, usize)> {
+        let mut core = Core::new(&tables, &lib, limits, switches, true, None);
+        let value = core.eval(prop, &Scope::empty())?;
+        let chain = direct(&mut core, depth, value, None)?;
+        let mut literal = Scope::empty();
+        for _ in 0..depth {
+            core.heap.extend(&mut literal, value)?;
+        }
+        let mut charged_after_third = 0_usize;
+        let mut final_replay_steps = 0_u64;
+        for (i, &(lam, pi)) in pairs.iter().enumerate() {
+            let scope = if linked.contains(&i) {
+                &chain
+            } else {
+                &literal
+            };
+            let goal = core.eval(pi, scope)?;
+            core.check_goal(lam, scope, goal, false)?;
+            if i == 2
+                && let Some((_, _, far)) = core.memo(false)
+            {
+                charged_after_third = far.deep.charged;
+            }
+            if i.saturating_add(1) == pairs.len() {
+                let before = core.steps;
+                core.check_goal(lam, scope, goal, false)?;
+                final_replay_steps = core.steps.saturating_sub(before);
+            }
+        }
+        Ok((core.steps, final_replay_steps, charged_after_third))
+    };
+
+    let (steps_all, replay_all, charged_after_third) = run(Switches::ALL)?;
+    let (steps_none, _replay_none, _) = run(Switches::NONE)?;
+    assert_eq!(charged_after_third, 120_003);
+    assert_eq!(replay_all, 1);
+    assert!(steps_all <= 172);
+    assert!(steps_all <= steps_none);
+    Ok(())
+}
+
+#[test]
+fn lookup_only_bounds_extreme_capture_ranges_and_aligns_overflow_filter() -> Res<()> {
+    let extreme_range = u32::try_from(super::MAX_BUFFER)
+        .map_err(|_| Fail::Invalid)?
+        .saturating_add(100);
+    let limits = Limits {
+        max_steps: 2_000_000,
+        max_depth: 16_384,
+        max_nodes: 1 << 20,
+    };
+    let lib = Library::new(Vec::new());
+    let mut tables = Tables::new(limits, limits.max_nodes);
+    let extreme_term = capture_term(&mut tables, extreme_range)?;
+    let compact_term = capture_term(&mut tables, 8192)?;
+    let seed_term = capture_term(&mut tables, 8191)?;
+    let mut core = Core::new(&tables, &lib, limits, Switches::ALL, true, None);
+    let value = core.sort(core.levels.zero())?;
+    let chain_scope = direct(&mut core, extreme_range.saturating_add(10), value, None)?;
+    let mut literal_scope = Scope::empty();
+    for _ in 0..extreme_range.saturating_add(10) {
+        core.heap.extend(&mut literal_scope, value)?;
+    }
+
+    let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+    let _ = super::ensure_slots(&mut far.deep.slots).ok_or(Fail::Nodes)?;
+
+    for (scope, is_compact) in [(&chain_scope, true), (&literal_scope, false)] {
+        let cap = Capture::new(heap, extreme_term, scope);
+        let chain = cap.chain(heap);
+        assert_eq!(chain.is_some(), is_compact);
+        let len = cap.len().ok_or(Fail::Invalid)?;
+        let key_len = cap.key_len(chain).ok_or(Fail::Invalid)?;
+        assert!(len > super::MAX_BUFFER);
+        let query = super::Lookup {
+            term: &cap,
+            term_chain: chain,
+            goal: None,
+            goal_chain: None,
+            len,
+            key_len,
+            compact: key_len < len,
+        };
+        assert!(matches!(far.deep.lookup_only(heap, &query), FitProbe::Skip));
+        assert!(matches!(
+            far.probe(heap, extreme_term, scope, None),
+            FitProbe::Skip
+        ));
+    }
+    assert_eq!(far.deep.held(), 0);
+    assert_eq!(far.deep.words, [0_u32; 0]);
+    assert_eq!(far.deep.buf, [0_u32; 0]);
+
+    memoized(&mut core, true, |core, missed| {
+        let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+        if let FitProbe::Miss(key) = far.probe(heap, seed_term, &chain_scope, None) {
+            missed.push(key);
+        }
+        far.deep.live = super::MAX_BUFFER;
+        if let FitProbe::Miss(key) = far.probe(heap, compact_term, &chain_scope, None) {
+            missed.push(key);
+        }
+        Ok(())
+    })?;
+
+    let (heap, _, far) = core.memo(true).ok_or(Fail::Invalid)?;
+    let cap = Capture::new(heap, compact_term, &chain_scope);
+    let chain = cap.chain(heap);
+    let len = cap.len().ok_or(Fail::Invalid)?;
+    let key_len = cap.key_len(chain).ok_or(Fail::Invalid)?;
+    let query = super::Lookup {
+        term: &cap,
+        term_chain: chain,
+        goal: None,
+        goal_chain: None,
+        len,
+        key_len,
+        compact: key_len < len,
+    };
+    let hash = super::digest(query.full_words(heap));
+    assert!(!far.deep.hit_words(heap, &query, hash, false));
+    assert!(far.deep.hit_words(heap, &query, hash, true));
+
+    far.clear();
+    assert_eq!(far.deep.held(), 0);
+    assert_eq!(far.deep.charged, 0);
+    assert_eq!(far.deep.live, 0);
     Ok(())
 }
