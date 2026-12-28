@@ -981,6 +981,17 @@ impl<'a> Core<'a> {
 
     #[inline]
     pub(super) const fn tick(&mut self) -> Res<()> {
+        if self.steps < self.ceiling {
+            self.steps = self.steps.wrapping_add(1);
+            Ok(())
+        } else {
+            self.last_tick()
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    const fn last_tick(&mut self) -> Res<()> {
         self.spend(1)
     }
 

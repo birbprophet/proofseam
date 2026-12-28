@@ -45,6 +45,7 @@ const KIND_PI0: u32 = 9;
 const KIND_THUNK0: u32 = 10;
 const KIND_APP_STEP: u32 = 11;
 pub(super) const FLAT_APP_LIMIT: usize = 64;
+pub(super) const SHORT_APP: usize = 7;
 
 static EPOCHS: AtomicU64 = AtomicU64::new(1);
 
@@ -488,16 +489,23 @@ impl<'a> Heap<'a> {
 
     #[inline]
     fn push_slot(&mut self, cell: Cell, level: u32, head: Val) -> Result<u32, Code> {
-        if level == VOID.level {
-            return Err(Fail::Invalid.into());
-        }
         if self.slots.len() >= self.max_nodes() || level >= ID_LIMIT {
-            return Err(Fail::Nodes.into());
+            return Err(Self::refused(level));
         }
         let id = u32::try_from(self.slots.len()).map_err(|_| Fail::Nodes)?;
         let head = if head == Val::NONE { Val(id) } else { head };
         self.slots.push(Slot { cell, level, head });
         Ok(id)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn refused(level: u32) -> Code {
+        if level == VOID.level {
+            Fail::Invalid.into()
+        } else {
+            Fail::Nodes.into()
+        }
     }
 
     #[must_use]
@@ -701,12 +709,39 @@ impl<'a> Heap<'a> {
                 }
                 self.apply_more(function, args)
             }
-            _ => match rest {
-                [] => self.intern_app1(function, first),
-                &[second] => self.intern_app2(function, first, second),
+            _ => match *args {
+                [a] => self.intern_app1(function, a),
+                [a, b] => self.intern_app2(function, a, b),
+                [a, b, c] => self.intern_fixed(function, [a, b, c]),
+                [a, b, c, d] => self.intern_fixed(function, [a, b, c, d]),
                 _ => self.intern_app_n(function, args),
             },
         }
+    }
+
+    #[inline]
+    pub(super) fn apply_short(
+        &mut self,
+        function: Val,
+        args: &[Val; SHORT_APP],
+        count: usize,
+    ) -> Result<Val, Code> {
+        match (count, args) {
+            (1, &[a, ..]) => self.intern_app1(function, a),
+            (2, &[a, b, ..]) => self.intern_app2(function, a, b),
+            (3, _) => self.apply_first::<3>(function, args),
+            (4, _) => self.apply_first::<4>(function, args),
+            (5, _) => self.apply_first::<5>(function, args),
+            (6, _) => self.apply_first::<6>(function, args),
+            (7, _) => self.apply_first::<7>(function, args),
+            _ => self.apply(function, args.get(..count).ok_or(Fail::Invalid)?),
+        }
+    }
+
+    #[inline]
+    fn apply_first<const N: usize>(&mut self, function: Val, args: &[Val]) -> Result<Val, Code> {
+        let &own = args.first_chunk::<N>().ok_or(Fail::Invalid)?;
+        self.intern_fixed(function, own)
     }
 
     #[inline]
@@ -791,6 +826,54 @@ impl<'a> Heap<'a> {
         let made = self.apply(head, &first);
         self.joined = first;
         made
+    }
+
+    #[inline]
+    fn intern_fixed<const N: usize>(&mut self, head: Val, args: [Val; N]) -> Result<Val, Code> {
+        hit(Event::AppProbe);
+        let hash = hash_app_n(head, &args);
+        let (slots, pool) = (&self.slots, &self.args);
+        let found = self.known.seek(hash, |id| {
+            let Some(slot) = slots.get(index(id)) else {
+                return false;
+            };
+            let Cell::App { start, count } = slot.cell else {
+                return false;
+            };
+            slot.head == head
+                && index(count) == N
+                && pool.get(index(start)..).and_then(<[Val]>::first_chunk) == Some(&args)
+        });
+        match found {
+            Ok(id) => Ok(Val(id)),
+            Err(at) => self.new_app_fixed(at, hash, head, args),
+        }
+    }
+
+    #[inline(never)]
+    fn new_app_fixed<const N: usize>(
+        &mut self,
+        at: usize,
+        hash: u32,
+        head: Val,
+        args: [Val; N],
+    ) -> Result<Val, Code> {
+        hit(Event::AppNew);
+        let mut level = self.level(head);
+        for arg in args {
+            level = level.max(self.level(arg));
+        }
+        let start = self.args.len();
+        if start.saturating_add(N) > self.max_nodes() {
+            return Err(Fail::Nodes.into());
+        }
+        let (Ok(start), Ok(count)) = (u32::try_from(start), u32::try_from(N)) else {
+            return Err(Fail::Nodes.into());
+        };
+        let id = self.push_slot(Cell::App { start, count }, level, head)?;
+        self.args.extend_from_slice(&args);
+        self.known.put(at, hash, id);
+        Ok(Val(id))
     }
 
     #[inline]
@@ -1858,7 +1941,12 @@ impl<'a> Heap<'a> {
             let at = scope.top.wrapping_sub(index(idx)).wrapping_sub(1);
             return self.vars.get(at).copied().unwrap_or(Val::NONE);
         }
-        self.peek_env(scope, idx.wrapping_sub(scope.count))
+        self.captured(scope, idx.wrapping_sub(scope.count))
+    }
+
+    #[inline(never)]
+    fn captured(&self, scope: &Scope, idx: u32) -> Val {
+        self.peek_env(scope, idx)
     }
 
     fn walk_chain(&self, chain: u32, steps: u32) -> u32 {
@@ -1996,66 +2084,65 @@ impl<'a> Heap<'a> {
     #[inline]
     fn gather_near(&self, info: &Term, scope: &Scope, out: &mut [u32; 32]) -> (usize, u64) {
         let root = if info.params() == 0 { 0 } else { scope.root };
-        out[0] = root;
-        let (mut used, mut state) = (1_usize, u64::from(root));
+        let mask = info.mask & !FAR;
+        let mut state = u64::from(root);
         let bound = if scope.count >= NEAR {
             u32::MAX
         } else {
             1_u32.wrapping_shl(scope.count).wrapping_sub(1)
         };
-        let mut local = info.mask & !FAR & bound;
+        let [own, words @ ..] = out;
+        *own = root;
+        let mut local = mask & bound;
         let top = scope.top.wrapping_sub(1);
-        while local != 0 {
+        let mut words = words.iter_mut();
+        while local != 0
+            && let Some(word) = words.next()
+        {
             let at = top.wrapping_sub(index(local.trailing_zeros()));
             let value = self.vars.get(at).copied().unwrap_or(Val::NONE);
-            if let Some(slot) = out.get_mut(used) {
-                *slot = value.0;
-            }
-            used = used.wrapping_add(1);
+            *word = value.0;
             state = step(state, value.0);
             local &= local.wrapping_sub(1);
         }
-        let mut outer = info.mask & !FAR & !bound;
+        let outer = mask & !bound;
         if outer != 0 {
-            if scope.chain != 0 {
-                while outer != 0 {
-                    let value =
-                        self.peek_env(scope, outer.trailing_zeros().wrapping_sub(scope.count));
-                    if let Some(slot) = out.get_mut(used) {
-                        *slot = value.0;
-                    }
-                    used = used.wrapping_add(1);
-                    state = step(state, value.0);
-                    outer &= outer.wrapping_sub(1);
+            self.gather_outer(outer.wrapping_shr(scope.count), scope, words, &mut state);
+        }
+        (index(mask.count_ones()).wrapping_add(1), state)
+    }
+
+    #[inline]
+    fn gather_outer(
+        &self,
+        mut wanted: u32,
+        scope: &Scope,
+        words: core::slice::IterMut<'_, u32>,
+        state: &mut u64,
+    ) {
+        let mut near = scope.mask & !FAR;
+        let mut at = index(scope.env).wrapping_add(1);
+        for word in words {
+            if wanted == 0 {
+                return;
+            }
+            let bit = wanted.isolate_lowest_one();
+            let value = if scope.chain == 0 {
+                let below = near & bit.wrapping_sub(1);
+                at = at.wrapping_add(index(below.count_ones()));
+                near ^= below;
+                if near & bit == 0 {
+                    0
+                } else {
+                    self.pool.get(at).copied().unwrap_or(0)
                 }
             } else {
-                let first = index(scope.env).wrapping_add(1);
-                let mut near = scope.mask & !FAR;
-                let mut skipped = 0_u32;
-                let mut wanted = outer.wrapping_shr(scope.count);
-                while wanted != 0 {
-                    let bit = wanted.isolate_lowest_one();
-                    let below = near & bit.wrapping_sub(1);
-                    skipped = skipped.wrapping_add(below.count_ones());
-                    near ^= below;
-                    let value = if near & bit == 0 {
-                        0
-                    } else {
-                        self.pool
-                            .get(first.wrapping_add(index(skipped)))
-                            .copied()
-                            .unwrap_or(0)
-                    };
-                    if let Some(slot) = out.get_mut(used) {
-                        *slot = value;
-                    }
-                    used = used.wrapping_add(1);
-                    state = step(state, value);
-                    wanted ^= bit;
-                }
-            }
+                self.peek_env(scope, wanted.trailing_zeros()).0
+            };
+            *word = value;
+            *state = step(*state, value);
+            wanted ^= bit;
         }
-        (used, state)
     }
 
     fn gather_far(&mut self, info: &Term, range: u32, scope: &Scope) -> (usize, u64) {
@@ -2278,10 +2365,22 @@ impl<'a> Heap<'a> {
     #[inline]
     pub fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
         let info = self.usable(term, scope)?;
-        let first = self.terms.first_copy(term, &info);
-        if !self.fill(&info, first, scope, key) {
+        self.key_of(term, &info, scope, key)
+    }
+
+    #[inline]
+    pub(super) fn key_of(
+        &mut self,
+        term: TermId,
+        info: &Term,
+        scope: &Scope,
+        key: &mut Key,
+    ) -> Result<(), Code> {
+        self.live(scope)?;
+        let first = self.terms.first_copy(term, info);
+        if !self.fill(info, first, scope, key) {
             key.used = 0;
-            key.cell = self.close_with_info(Shape::Thunk, term, &info, first, scope)?;
+            key.cell = self.close_with_info(Shape::Thunk, term, info, first, scope)?;
         }
         Ok(())
     }
@@ -2293,31 +2392,29 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    pub fn key_inline(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<bool, Code> {
-        let info = self.usable(term, scope)?;
-        let first = self.terms.first_copy(term, &info);
-        Ok(self.fill(&info, first, scope, key))
+    pub(super) fn key_near(
+        &mut self,
+        term: TermId,
+        info: &Term,
+        scope: &Scope,
+        key: &mut Key,
+    ) -> Result<bool, Code> {
+        self.live(scope)?;
+        let first = self.terms.first_copy(term, info);
+        Ok(self.fill(info, first, scope, key))
     }
 
     #[inline]
     fn fill(&self, info: &Term, first: TermId, scope: &Scope, key: &mut Key) -> bool {
-        if info.mask & FAR != 0 {
+        let mask = info.mask;
+        if mask & FAR != 0 || mask >= FEW && index(mask.count_ones()) > WIDE.saturating_sub(2) {
             return false;
         }
         let root = if info.params() == 0 { 0 } else { scope.root };
-        key.words[0] = first.0.wrapping_add(1);
-        key.words[1] = root;
+        let [own, base, words @ ..] = &mut key.words;
+        *own = first.0.wrapping_add(1);
+        *base = root;
         let mut state = pair(first.0, root);
-        let mask = info.mask;
-        if mask == 0 {
-            key.used = 2;
-            key.hash = hash1(state);
-            return true;
-        }
-        if mask >= FEW && index(mask.count_ones()) > WIDE.saturating_sub(2) {
-            return false;
-        }
-        let mut used = 2_usize;
         let bound = if scope.count >= NEAR {
             u32::MAX
         } else {
@@ -2325,31 +2422,25 @@ impl<'a> Heap<'a> {
         };
         let mut local = mask & bound;
         let top = scope.top.wrapping_sub(1);
+        let mut words = words.iter_mut();
         while local != 0 {
+            let Some(word) = words.next() else {
+                return false;
+            };
             let at = top.wrapping_sub(index(local.trailing_zeros()));
-            let (Some(&Val(value)), Some(word)) = (self.vars.get(at), key.words.get_mut(used))
-            else {
+            let Some(&Val(value)) = self.vars.get(at) else {
                 return false;
             };
             *word = value;
             state = step(state, value);
-            used = used.wrapping_add(1);
             local &= local.wrapping_sub(1);
         }
         let outer = mask & !bound;
-        if outer != 0 {
-            let Some(end) = self.fill_outer(
-                outer.wrapping_shr(scope.count),
-                scope,
-                key,
-                used,
-                &mut state,
-            ) else {
-                return false;
-            };
-            used = end;
+        if outer != 0 && !self.fill_outer(outer.wrapping_shr(scope.count), scope, words, &mut state)
+        {
+            return false;
         }
-        key.used = used;
+        key.used = index(mask.count_ones()).wrapping_add(2);
         key.hash = hash1(state);
         true
     }
@@ -2357,41 +2448,38 @@ impl<'a> Heap<'a> {
     #[inline]
     fn fill_outer(
         &self,
-        wanted: u32,
+        mut wanted: u32,
         scope: &Scope,
-        key: &mut Key,
-        used: usize,
+        words: core::slice::IterMut<'_, u32>,
         state: &mut u64,
-    ) -> Option<usize> {
-        let (mut wanted, mut used) = (wanted, used);
-        if scope.chain != 0 {
-            while wanted != 0 {
-                let value = self.peek_env(scope, wanted.trailing_zeros());
-                *key.words.get_mut(used)? = value.0;
-                *state = step(*state, value.0);
-                used = used.wrapping_add(1);
-                wanted &= wanted.wrapping_sub(1);
-            }
-            return Some(used);
-        }
-        let mut at = index(scope.env).wrapping_add(1);
+    ) -> bool {
         let mut near = scope.mask & !FAR;
-        while wanted != 0 {
+        let mut at = index(scope.env).wrapping_add(1);
+        for word in words {
+            if wanted == 0 {
+                return true;
+            }
             let bit = wanted.isolate_lowest_one();
-            let below = near & bit.wrapping_sub(1);
-            at = at.wrapping_add(index(below.count_ones()));
-            near ^= below;
-            let value = if near & bit == 0 {
-                0
+            let value = if scope.chain == 0 {
+                let below = near & bit.wrapping_sub(1);
+                at = at.wrapping_add(index(below.count_ones()));
+                near ^= below;
+                if near & bit == 0 {
+                    0
+                } else {
+                    let Some(&value) = self.pool.get(at) else {
+                        return false;
+                    };
+                    value
+                }
             } else {
-                *self.pool.get(at)?
+                self.peek_env(scope, wanted.trailing_zeros()).0
             };
-            *key.words.get_mut(used)? = value;
+            *word = value;
             *state = step(*state, value);
-            used = used.wrapping_add(1);
             wanted ^= bit;
         }
-        Some(used)
+        wanted == 0
     }
 
     pub fn reach(&self, term: TermId, scope: &Scope) -> Result<u32, Code> {
@@ -2716,15 +2804,17 @@ impl EtaSpine {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeMap;
     use alloc::vec::Vec;
 
     use super::super::fail::{Code, Fail};
     use super::super::recall::Key;
     use super::super::source::Source;
-    use super::super::table::{hash1, pair};
+    use super::super::table::{hash1, index, pair, split};
     use super::super::term::{Node, TermId};
     use super::{
-        Cell, DEEP, FLAT_APP_LIMIT, Heap, ID_LIMIT, NEAR, Scope, Shape, UNKNOWN, UNOPENED, Val,
+        Cell, DEEP, FLAT_APP_LIMIT, Heap, ID_LIMIT, NEAR, SHORT_APP, Scope, Shape, UNKNOWN,
+        UNOPENED, Val, hash_app_n,
     };
     use crate::level::{LevelArena, LevelId, NameId};
     use crate::nat::Nat;
@@ -3701,6 +3791,62 @@ mod tests {
             before
         );
         Ok(())
+    }
+
+    fn colliding<const N: usize>(head: Val, values: &[Val]) -> Vec<[[Val; N]; 2]> {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut seen: BTreeMap<u32, [Val; N]> = BTreeMap::new();
+        let mut found = Vec::new();
+        for _ in 0..1 << 18 {
+            let args = core::array::from_fn(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let at = index(split(state).0) & values.len().wrapping_sub(1);
+                values.get(at).copied().unwrap_or(head)
+            });
+            if let Some(other) = seen.insert(hash_app_n(head, &args), args)
+                && other != args
+            {
+                found.push([other, args]);
+            }
+        }
+        found
+    }
+
+    fn keep_apart<const N: usize>(heap: &mut Heap<'_>, values: &[Val]) -> Result<(), Code> {
+        let &function = values.first().ok_or(Fail::Invalid)?;
+        let collisions = colliding::<N>(function, values);
+        assert!(!collisions.is_empty(), "no collision at arity {N}");
+        for both in collisions {
+            let mut made = Vec::new();
+            for args in both {
+                let mut padded = [function; SHORT_APP];
+                for (slot, arg) in padded.iter_mut().zip(args) {
+                    *slot = arg;
+                }
+                let value = heap.apply_short(function, &padded, N)?;
+                assert_eq!(heap.args(value), args);
+                assert_eq!(heap.apply(function, &args)?, value);
+                made.push(value);
+            }
+            assert_ne!(made.first(), made.last(), "{both:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spines_with_equal_hashes_stay_apart_at_every_short_arity() -> Result<(), Code> {
+        let source = Source::new(NODES);
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let values = (0..1 << 10)
+            .map(|level| heap.make(Cell::Sort(LevelId(level))))
+            .collect::<Result<Vec<_>, _>>()?;
+        keep_apart::<3>(&mut heap, &values)?;
+        keep_apart::<4>(&mut heap, &values)?;
+        keep_apart::<5>(&mut heap, &values)?;
+        keep_apart::<6>(&mut heap, &values)?;
+        keep_apart::<7>(&mut heap, &values)
     }
 
     #[test]

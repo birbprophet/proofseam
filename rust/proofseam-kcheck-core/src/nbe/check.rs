@@ -32,7 +32,13 @@ struct CheckProjFrame {
 
 impl Core<'_> {
     pub(super) fn check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
-        let info = self.heap.terms.get(term);
+        let outside;
+        let info = if let Some(info) = self.heap.terms.base().get(index(term.0)) {
+            info
+        } else {
+            outside = self.heap.terms.outside(term);
+            &outside
+        };
         match info.node {
             Node::BVar(_)
             | Node::FVar { .. }
@@ -51,7 +57,7 @@ impl Core<'_> {
         let shared = self.heap.terms.shared(term, info);
         let mut key = Key::EMPTY;
         if shared {
-            self.heap.key(term, scope, &mut key)?;
+            self.heap.key_of(term, info, scope, &mut key)?;
             let known = self.caches.recalled(&key);
             if known.ty != Val::NONE {
                 hit(Event::CheckKnown);
@@ -232,8 +238,11 @@ impl Core<'_> {
         let base = self.spine.len();
         let result = (|| {
             let mut head = term;
+            let terms = self.heap.terms.base();
             let node = loop {
-                let node = self.node(head);
+                let node = terms
+                    .get(index(head.0))
+                    .map_or_else(|| self.node(head), |info| info.node);
                 let Node::App(f, x) = node else {
                     break node;
                 };
