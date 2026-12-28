@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   accessSync,
@@ -17,26 +17,132 @@ import {
   writeFileSync,
 } from "node:fs";
 import { cpus, homedir, tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Num from "effect/Number";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const rustDir = join(root, "rust");
-const defaultArenaDir = join(rustDir, "target", "arena");
 const hostPattern = /^[A-Za-z0-9._-]+$/u;
 const positiveIntPattern = /^[1-9][0-9]*$/u;
 const unsignedIntPattern = /^[0-9]+$/u;
+const sha256Pattern = /^[0-9a-f]{64}$/u;
 const events = "instructions:u,cycles:u,cache-misses:u,branch-misses:u";
 
+export const PINNED_ARENA_TARBALL = "lean-arena-tests.tar.gz";
+export const PINNED_ARENA_TARBALL_SHA256 =
+  "26b3ad136c91ced5d82ffad50f8d6068c328ece7f0ec580f7de7f1ed0158b824";
+export const PINNED_ARENA_COUNTS = {
+  total: 492,
+  good: 258,
+  bad: 234,
+} as const;
+const DEFAULT_ROUND_NAME = "round-2026-12";
+const DEFAULT_TIMEOUT_MS = 120_000;
+const profileWarningPattern =
+  /warning:.*profile|profile.*mismatch|no profile data|corrupt|invalid profile/iu;
+
 type TargetCpu = "portable" | "x86-64-v3" | "native";
+type RunLabel = "ref" | "cand";
+export type ParityExpected = "accept" | "reject";
+export type ParityOutcome =
+  | "accept"
+  | "reject"
+  | "policy"
+  | "io"
+  | "timeout"
+  | "signal"
+  | "error";
+export type ParityDiffKind =
+  | "match"
+  | "gain"
+  | "wrong_accept"
+  | "regression"
+  | "accept_stdout_mismatch"
+  | "other_diff";
+
+export interface MetricStats {
+  readonly min: number;
+  readonly max: number;
+  readonly median: number;
+  readonly spread: number;
+}
+
+export interface PairSample {
+  readonly ref: number;
+  readonly cand: number;
+}
+
+export interface PairComparisonSummary {
+  readonly ref: MetricStats;
+  readonly cand: MetricStats;
+  readonly delta: MetricStats;
+  readonly pctMedian: number;
+}
+
+interface MeasurementSample {
+  readonly label: RunLabel;
+  readonly corpus: string;
+  readonly jobs: string;
+  readonly runIdx: number;
+  readonly pairIdx: number;
+  readonly rc: number;
+  readonly insn: number;
+  readonly cyc: number;
+  readonly cache: number;
+  readonly branch: number;
+  readonly ipc: number;
+  readonly secs: number;
+  readonly rssMib: number;
+  readonly outSha: string;
+}
+
+export interface ParityCaseOutcome {
+  readonly outcome: ParityOutcome;
+  readonly exitCode: number | null;
+  readonly stdoutSha256: string;
+}
+
+interface ParityCaseResult {
+  readonly path: string;
+  readonly expected: ParityExpected;
+  readonly outcome: ParityOutcome;
+  readonly exitCode: number | null;
+  readonly stdoutSha256: string;
+  readonly stderrTail: string;
+  readonly durationMs: number;
+}
+
+interface ParityCaseDiff {
+  readonly path: string;
+  readonly expected: ParityExpected;
+  readonly kind: Exclude<ParityDiffKind, "match">;
+  readonly refOutcome: ParityOutcome;
+  readonly refExitCode: number | null;
+  readonly candOutcome: ParityOutcome;
+  readonly candExitCode: number | null;
+}
+
+interface ParityCorpusSpec {
+  readonly name: string;
+  readonly dirPath: string;
+  readonly archivePath: string;
+  readonly archiveSha256: string;
+  readonly pinnedCounts:
+    | { readonly total: number; readonly good: number; readonly bad: number }
+    | undefined;
+  readonly pinnedArchiveSha256: string | undefined;
+  readonly tempRoot: string;
+}
+
 const defaultTargetCpu: TargetCpu = "native";
 
 const targetCpuFlags: Record<TargetCpu, string> = {
@@ -81,6 +187,15 @@ const isReadableFile = (filePath: string): boolean => {
   }
 };
 
+const isReadableDir = (dirPath: string): boolean => {
+  try {
+    accessSync(dirPath, constants.R_OK | constants.X_OK);
+    return statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 const findOnPath = (binary: string): string | undefined => {
   const pathEnv = readEnv("PATH");
   for (const dir of Str.split(delimiter)(pathEnv)) {
@@ -115,6 +230,9 @@ const sha256File = (filePath: string): Promise<string> =>
     })
   );
 
+const sha256Text = (content: string): string =>
+  createHash("sha256").update(content, "utf8").digest("hex");
+
 const filesEqual = (left: string, right: string): boolean => {
   const leftSize = statSync(left).size;
   const rightSize = statSync(right).size;
@@ -122,6 +240,179 @@ const filesEqual = (left: string, right: string): boolean => {
   const leftBuf = readFileSync(left);
   const rightBuf = readFileSync(right);
   return leftBuf.equals(rightBuf);
+};
+
+const encodeJsonPretty = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Unknown, { space: 2 })
+);
+
+export const resolveBuildPaths = (options: {
+  readonly repoFlag: string;
+  readonly outDirFlag: string;
+  readonly defaultRoot?: string;
+}): {
+  readonly repoDir: string;
+  readonly rustDir: string;
+  readonly outDir: string;
+} => {
+  const baseRoot = options.defaultRoot ?? root;
+  const repoDir = resolve(
+    options.repoFlag === "" ? baseRoot : options.repoFlag
+  );
+  const rustDir = join(repoDir, "rust");
+  const outDir =
+    options.outDirFlag === ""
+      ? join(rustDir, "target", "arena")
+      : resolve(options.outDirFlag);
+  return { repoDir, rustDir, outDir };
+};
+
+export const buildPairSchedule = (
+  pairs: number
+): ReadonlyArray<readonly [RunLabel, RunLabel]> => {
+  const schedule: Array<readonly [RunLabel, RunLabel]> = [];
+  for (let i = 0; i < pairs; i += 1) {
+    schedule.push(i % 2 === 0 ? ["ref", "cand"] : ["cand", "ref"]);
+  }
+  return schedule;
+};
+
+export const computeStats = (values: ReadonlyArray<number>): MetricStats => {
+  if (values.length === 0) {
+    return { min: 0, max: 0, median: 0, spread: 0 };
+  }
+  const sorted = Arr.sort(
+    values,
+    Order.make((a: number, b: number) => {
+      if (a < b) return -1;
+      if (a > b) return 1;
+      return 0;
+    })
+  );
+  const min = sorted[0] ?? 0;
+  const max = sorted[sorted.length - 1] ?? 0;
+  const mid = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length % 2 === 1
+      ? (sorted[mid] ?? 0)
+      : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+  return { min, max, median, spread: max - min };
+};
+
+export const computePairedComparison = (
+  samples: ReadonlyArray<PairSample>
+): PairComparisonSummary => {
+  const refStats = computeStats(Arr.map(samples, (s) => s.ref));
+  const candStats = computeStats(Arr.map(samples, (s) => s.cand));
+  const deltaStats = computeStats(Arr.map(samples, (s) => s.cand - s.ref));
+  const pctMedian =
+    refStats.median === 0
+      ? 0
+      : ((candStats.median - refStats.median) / refStats.median) * 100;
+  return { ref: refStats, cand: candStats, delta: deltaStats, pctMedian };
+};
+
+export const countProfileWarnings = (stderr: string): number =>
+  Arr.filter(Str.split("\n")(stderr), (line) =>
+    profileWarningPattern.test(line)
+  ).length;
+
+export const parseSha256Sums = (
+  content: string
+): ReadonlyMap<string, string> => {
+  const map = new Map<string, string>();
+  for (const rawLine of Str.split("\n")(content)) {
+    const line = Str.trim(rawLine);
+    if (line === "") continue;
+    const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/u.exec(line);
+    if (match === null) continue;
+    const digest = Str.toLowerCase(match[1] ?? "");
+    const fileName = Str.trim(match[2] ?? "");
+    if (sha256Pattern.test(digest) && fileName !== "") {
+      map.set(fileName, digest);
+    }
+  }
+  return map;
+};
+
+export const classifyParityExit = (options: {
+  readonly exitCode: number | null;
+  readonly timedOut: boolean;
+}): ParityOutcome => {
+  if (options.timedOut) return "timeout";
+  if (options.exitCode === null) return "signal";
+  if (options.exitCode === 0) return "accept";
+  if (options.exitCode === 1) return "reject";
+  if (options.exitCode === 2) return "io";
+  if (options.exitCode === 3) return "policy";
+  return "error";
+};
+
+export const diffParityCase = (options: {
+  readonly expected: ParityExpected;
+  readonly refResult: ParityCaseOutcome;
+  readonly candResult: ParityCaseOutcome;
+}): ParityDiffKind => {
+  const { expected, refResult, candResult } = options;
+  if (expected === "reject" && candResult.outcome === "accept") {
+    return "wrong_accept";
+  }
+  if (refResult.outcome === candResult.outcome) {
+    if (
+      candResult.outcome === "accept" &&
+      refResult.stdoutSha256 !== candResult.stdoutSha256
+    ) {
+      return "accept_stdout_mismatch";
+    }
+    if (refResult.exitCode !== candResult.exitCode) {
+      return "other_diff";
+    }
+    return "match";
+  }
+  if (expected === "accept") {
+    if (refResult.outcome !== "accept" && candResult.outcome === "accept") {
+      return "gain";
+    }
+    if (refResult.outcome === "accept" && candResult.outcome !== "accept") {
+      return "regression";
+    }
+    return "other_diff";
+  }
+  if (refResult.outcome !== "reject" && candResult.outcome === "reject") {
+    return "gain";
+  }
+  if (refResult.outcome === "reject" && candResult.outcome !== "reject") {
+    return "regression";
+  }
+  return "other_diff";
+};
+
+export const evaluateParityVerdict = (options: {
+  readonly wrongAccepts: ReadonlyArray<string>;
+  readonly diffs: ReadonlyArray<{
+    readonly kind: Exclude<ParityDiffKind, "match">;
+  }>;
+  readonly failOnDiff: boolean;
+}): { readonly ok: boolean; readonly reasons: ReadonlyArray<string> } => {
+  const { wrongAccepts, diffs, failOnDiff } = options;
+  const reasons: Array<string> = [];
+  if (wrongAccepts.length > 0) {
+    reasons.push(`wrong_accepts=${String(wrongAccepts.length)}`);
+  }
+  const regressions = Arr.filter(diffs, (d) => d.kind === "regression").length;
+  if (regressions > 0) reasons.push(`regressions=${String(regressions)}`);
+  const stdoutMismatches = Arr.filter(
+    diffs,
+    (d) => d.kind === "accept_stdout_mismatch"
+  ).length;
+  if (stdoutMismatches > 0) {
+    reasons.push(`accept_stdout_mismatches=${String(stdoutMismatches)}`);
+  }
+  const otherDiffs = Arr.filter(diffs, (d) => d.kind === "other_diff").length;
+  if (otherDiffs > 0) reasons.push(`other_diffs=${String(otherDiffs)}`);
+  const gains = Arr.filter(diffs, (d) => d.kind === "gain").length;
+  if (failOnDiff && gains > 0) reasons.push(`gains=${String(gains)}`);
+  return { ok: reasons.length === 0, reasons };
 };
 
 const parseTargetCpu = (raw: string): TargetCpu => {
@@ -184,14 +475,24 @@ const capture = (
 };
 
 const buildUsage = (): string =>
-  "usage: arena-kcheck build [--init <path>] [--std <path>] [--target-cpu <portable|x86-64-v3|native>] [--allow-axiom <name>]... [--strict-axioms] [init.ndjson] [std.ndjson]\n";
+  "usage: arena-kcheck build [--repo <dir>] [--out-dir <dir>] [--init <path>] [--std <path>] [--target-cpu <portable|x86-64-v3|native>] [--parallel-train|--serial-train] [--allow-axiom <name>]... [--strict-axioms] [init.ndjson] [std.ndjson]\n";
+
+const runUsage = (): string =>
+  "usage: arena-kcheck run [--repo <dir>] [--out-dir <dir>] [--] [kcheck-args...]\n";
 
 const measureUsage = (): string =>
-  "usage: arena-kcheck measure [--bin <path>] [--ref <path>] [--cache-dir <dir>] [--corpuses <init,std,mathlib>] [--input <name>=<path>]... [--jobs <1,8>] [--runs <n>] [--allow-axiom <name>]... [--strict-axioms] [--parse-only] [--extra-arg <arg>]...\n";
+  "usage: arena-kcheck measure [--bin <path>] [--ref <path>] [--repo <dir>] [--out-dir <dir>] [--cache-dir <dir>] [--corpuses <init,std,mathlib>] [--input <name>=<path>]... [--jobs <1,8>] [--runs <n>] [--pairs <n>] [--allow-axiom <name>]... [--strict-axioms] [--parse-only] [--extra-arg <arg>]...\n";
+
+const compareUsage = (): string =>
+  "usage: arena-kcheck compare --ref <path> [--bin <path>] [--repo <dir>] [--out-dir <dir>] [--pairs <n>] [--cache-dir <dir>] [--corpuses <init,std,mathlib>] [--input <name>=<path>]... [--jobs <1,8>] [--allow-axiom <name>]... [--strict-axioms] [--parse-only] [--extra-arg <arg>]...\n";
+
+const parityUsage = (): string =>
+  "usage: arena-kcheck parity [--bin <path>] [--ref <path>] [--repo <dir>] [--out-dir <dir>] [--cache-dir <dir>] [--corpus-dir <dir>] [--round-dir <dir>] [--round-archive <path>] [--require-round] [--jobs <n>] [--concurrency <n>] [--timeout-ms <n>] [--allow-axiom <name>]... [--strict-axioms] [--max-steps <n>] [--max-depth <n>] [--max-nodes <n>] [--parse-only] [--extra-arg <arg>]... [--json <path>] [--fail-on-diff] [--dry-run]\n";
 
 const resolveProfdata = (
   host: string,
-  expectedLlvm: string
+  expectedLlvm: string,
+  cwd: string
 ): {
   readonly path: string;
   readonly version: string;
@@ -203,7 +504,7 @@ const resolveProfdata = (
       return fail(`LLVM_PROFDATA is not executable: ${override}`);
     candidate = override;
   } else {
-    const sysrootRes = capture("rustc", ["--print", "sysroot"]);
+    const sysrootRes = capture("rustc", ["--print", "sysroot"], cwd);
     if (sysrootRes.status !== 0)
       return fail(`rustc --print sysroot failed: ${sysrootRes.stderr}`);
     const sysroot = Str.trim(sysrootRes.stdout);
@@ -223,7 +524,7 @@ const resolveProfdata = (
     return fail(
       "llvm-profdata not found (install rustup component llvm-tools or set LLVM_PROFDATA)"
     );
-  const versionRes = capture(candidate, ["--version"]);
+  const versionRes = capture(candidate, ["--version"], cwd);
   if (versionRes.status !== 0)
     return fail(`llvm-profdata --version failed: ${versionRes.stderr}`);
   const version = Str.trim(versionRes.stdout);
@@ -238,25 +539,144 @@ const collectProfrawFiles = (
   dir: string,
   prefix: string
 ): ReadonlyArray<string> =>
-  Arr.filter(readdirSync(dir), (entry) => {
-    if (!Str.startsWith(prefix)(entry) || !Str.endsWith(".profraw")(entry))
-      return false;
-    return statSync(join(dir, entry)).size > 0;
-  });
+  Arr.sort(
+    Arr.filter(readdirSync(dir), (entry) => {
+      if (!Str.startsWith(prefix)(entry) || !Str.endsWith(".profraw")(entry))
+        return false;
+      return statSync(join(dir, entry)).size > 0;
+    }),
+    Str.Order
+  );
 
 const joinFlags = (base: string, extra: string): string =>
   base === "" ? extra : `${base} ${extra}`;
 
+const readGitHead = (repoDir: string): string => {
+  const res = spawnSync("git", ["-C", repoDir, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (res.error || res.status !== 0) return "unknown";
+  return Str.trim(res.stdout);
+};
+
+interface TrainerResult {
+  readonly label: "init" | "std";
+  readonly status: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly durationMs: number;
+  readonly errorMessage: string;
+}
+
+const elapsedMs = (startNanos: bigint, endNanos: bigint): number =>
+  Math.round(Number(endNanos - startNanos) / 1e6);
+
+const runTrainer = (options: {
+  readonly label: "init" | "std";
+  readonly trainer: string;
+  readonly trainArgs: ReadonlyArray<string>;
+  readonly inputPath: string;
+  readonly rawDir: string;
+  readonly prefix: string;
+}): Promise<TrainerResult> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Clock.monotonicTimeNanos;
+      const result = yield* Effect.callback<{
+        readonly status: number;
+        readonly stdout: string;
+        readonly stderr: string;
+        readonly errorMessage: string;
+      }>((resume) => {
+        const stdoutChunks: Array<Buffer> = [];
+        const stderrChunks: Array<Buffer> = [];
+        const child = spawn(
+          options.trainer,
+          ["--jobs", "1", ...options.trainArgs, options.inputPath],
+          {
+            env: {
+              ...process.env,
+              LLVM_PROFILE_FILE: join(
+                options.rawDir,
+                `${options.prefix}%p-%m.profraw`
+              ),
+            },
+            stdio: ["ignore", "pipe", "pipe"],
+          }
+        );
+        child.stdout.on("data", (chunk: Buffer) => {
+          stdoutChunks.push(chunk);
+        });
+        child.stderr.on("data", (chunk: Buffer) => {
+          stderrChunks.push(chunk);
+        });
+        child.on("error", (err) => {
+          resume(
+            Effect.succeed({
+              status: 1,
+              stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+              stderr: Buffer.concat(stderrChunks).toString("utf8"),
+              errorMessage: err.message,
+            })
+          );
+        });
+        child.on("close", (code, signal) => {
+          resume(
+            Effect.succeed({
+              status: code ?? 1,
+              stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+              stderr: Buffer.concat(stderrChunks).toString("utf8"),
+              errorMessage:
+                signal === null ? "" : `terminated by signal ${signal}`,
+            })
+          );
+        });
+        return Effect.sync(() => {
+          child.kill("SIGKILL");
+        });
+      });
+      const finished = yield* Clock.monotonicTimeNanos;
+      return {
+        label: options.label,
+        ...result,
+        durationMs: elapsedMs(started, finished),
+      };
+    })
+  );
+
+const emitTrainerOutput = (res: TrainerResult): void => {
+  const tag = `[${res.label}]`;
+  for (const line of Str.split("\n")(Str.trim(res.stdout))) {
+    if (line !== "") process.stdout.write(`${tag} ${line}\n`);
+  }
+  for (const line of Str.split("\n")(Str.trim(res.stderr))) {
+    if (line !== "") process.stderr.write(`${tag} ${line}\n`);
+  }
+  if (res.errorMessage !== "") {
+    process.stderr.write(`${tag} error: ${res.errorMessage}\n`);
+  }
+};
+
 const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
+  let repoFlag = "";
+  let outDirFlag = "";
   let initPath = "";
   let stdPath = "";
   let targetCpu: TargetCpu = defaultTargetCpu;
+  let parallelTrain = true;
   const trainArgs: Array<string> = [];
   const positional: Array<string> = [];
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? "";
-    if (arg === "--init") {
+    if (arg === "--repo") {
+      repoFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--out-dir") {
+      outDirFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--init") {
       initPath = requireValue(args, i, arg);
       i += 1;
     } else if (arg === "--std") {
@@ -265,6 +685,10 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     } else if (arg === "--target-cpu") {
       targetCpu = parseTargetCpu(requireValue(args, i, arg));
       i += 1;
+    } else if (arg === "--parallel-train") {
+      parallelTrain = true;
+    } else if (arg === "--serial-train") {
+      parallelTrain = false;
     } else if (arg === "--allow-axiom") {
       trainArgs.push("--allow-axiom", requireValue(args, i, arg));
       i += 1;
@@ -292,6 +716,10 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     process.exit(2);
   }
 
+  const paths = resolveBuildPaths({ repoFlag, outDirFlag, defaultRoot: root });
+  if (!isReadableFile(join(paths.rustDir, "Cargo.toml")))
+    return fail(`missing Rust workspace Cargo.toml in ${paths.rustDir}`);
+
   const defaultCache = join(homedir(), "kcheck-bench-cache");
   if (initPath === "")
     initPath =
@@ -309,7 +737,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
   if (initReal === stdReal)
     return fail(`INIT and STD must be distinct files: ${initReal}`);
 
-  const rustcVvRes = capture("rustc", ["-vV"]);
+  const rustcVvRes = capture("rustc", ["-vV"], paths.repoDir);
   if (rustcVvRes.status !== 0)
     return fail(`rustc -vV failed: ${rustcVvRes.stderr}`);
   const rustcVv = Str.trim(rustcVvRes.stdout);
@@ -327,7 +755,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     : "";
   if (llvm === "") return fail("unable to determine rustc LLVM version");
 
-  const profdata = resolveProfdata(host, llvm);
+  const profdata = resolveProfdata(host, llvm, paths.repoDir);
   const work = mkdtempSync(join(tmpdir(), "arena-kcheck-"));
   try {
     if (/\s/u.test(work))
@@ -336,7 +764,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     const rawDir = join(work, "raw");
     const genDir = join(work, "gen");
     mkdirSync(rawDir, { recursive: true });
-    mkdirSync(defaultArenaDir, { recursive: true });
+    mkdirSync(paths.outDir, { recursive: true });
 
     const profileEnv: NodeJS.ProcessEnv = {
       ...process.env,
@@ -359,7 +787,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     ];
 
     const genRes = spawnSync("cargo", buildArgs, {
-      cwd: rustDir,
+      cwd: paths.rustDir,
       env: {
         ...profileEnv,
         CARGO_TARGET_DIR: genDir,
@@ -374,32 +802,55 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     if (!isExecutable(trainer))
       return fail(`instrumented trainer binary missing: ${trainer}`);
 
-    const trainInit = spawnSync(
-      trainer,
-      ["--jobs", "1", ...trainArgs, initReal],
-      {
-        env: {
-          ...process.env,
-          LLVM_PROFILE_FILE: join(rawDir, "init-%m-%p.profraw"),
-        },
-        stdio: "inherit",
-      }
-    );
-    if (trainInit.error || trainInit.status !== 0)
-      return fail("INIT PGO training run failed");
+    const trainStarted = await Effect.runPromise(Clock.monotonicTimeNanos);
+    let trainInit: TrainerResult;
+    let trainStd: TrainerResult;
+    if (parallelTrain) {
+      [trainInit, trainStd] = await Promise.all([
+        runTrainer({
+          label: "init",
+          trainer,
+          trainArgs,
+          inputPath: initReal,
+          rawDir,
+          prefix: "init-",
+        }),
+        runTrainer({
+          label: "std",
+          trainer,
+          trainArgs,
+          inputPath: stdReal,
+          rawDir,
+          prefix: "std-",
+        }),
+      ]);
+    } else {
+      trainInit = await runTrainer({
+        label: "init",
+        trainer,
+        trainArgs,
+        inputPath: initReal,
+        rawDir,
+        prefix: "init-",
+      });
+      trainStd = await runTrainer({
+        label: "std",
+        trainer,
+        trainArgs,
+        inputPath: stdReal,
+        rawDir,
+        prefix: "std-",
+      });
+    }
+    const trainFinished = await Effect.runPromise(Clock.monotonicTimeNanos);
+    const trainTotalMs = elapsedMs(trainStarted, trainFinished);
 
-    const trainStd = spawnSync(
-      trainer,
-      ["--jobs", "1", ...trainArgs, stdReal],
-      {
-        env: {
-          ...process.env,
-          LLVM_PROFILE_FILE: join(rawDir, "std-%m-%p.profraw"),
-        },
-        stdio: "inherit",
-      }
-    );
-    if (trainStd.error || trainStd.status !== 0)
+    emitTrainerOutput(trainInit);
+    emitTrainerOutput(trainStd);
+
+    if (trainInit.status !== 0 || trainInit.errorMessage !== "")
+      return fail("INIT PGO training run failed");
+    if (trainStd.status !== 0 || trainStd.errorMessage !== "")
       return fail("STD PGO training run failed");
 
     const initRaw = collectProfrawFiles(rawDir, "init-");
@@ -411,20 +862,25 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       return fail("no non-empty STD profile data generated");
 
     const allRaw = Arr.map(
-      Arr.filter(readdirSync(rawDir), Str.endsWith(".profraw")),
+      Arr.sort(
+        Arr.filter(readdirSync(rawDir), Str.endsWith(".profraw")),
+        Str.Order
+      ),
       (entry) => join(rawDir, entry)
     );
     const mergedPath = join(work, "merged.profdata");
-    const mergeRes = capture(profdata.path, [
-      "merge",
-      "-o",
-      mergedPath,
-      ...allRaw,
-    ]);
+    const mergeRes = capture(
+      profdata.path,
+      ["merge", "-o", mergedPath, ...allRaw],
+      paths.repoDir
+    );
+    if (mergeRes.stderr !== "") process.stderr.write(mergeRes.stderr);
     if (mergeRes.status !== 0)
       return fail(`llvm-profdata merge failed: ${mergeRes.stderr}`);
     if (!isReadableNonEmptyFile(mergedPath))
       return fail("merged profdata is empty");
+
+    const mergeWarnings = countProfileWarnings(mergeRes.stderr);
 
     const [profdataSha256, initSha256, stdSha256] = await Promise.all([
       sha256File(mergedPath),
@@ -432,34 +888,40 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       sha256File(stdReal),
     ]);
 
-    const useRes = capture("cargo", buildArgs, rustDir, {
+    const useRes = capture("cargo", buildArgs, paths.rustDir, {
       ...profileEnv,
-      CARGO_TARGET_DIR: defaultArenaDir,
+      CARGO_TARGET_DIR: paths.outDir,
       RUSTFLAGS: joinFlags(cpuFlags, `-C profile-use=${mergedPath}`),
     });
     if (useRes.stderr !== "") process.stderr.write(useRes.stderr);
     if (useRes.stdout !== "") process.stdout.write(useRes.stdout);
     if (useRes.status !== 0) return fail("PGO profile-use build failed");
 
-    const warningPattern =
-      /warning:.*profile|profile.*mismatch|no profile data/iu;
-    const profileWarnings = Arr.filter(Str.split("\n")(useRes.stderr), (line) =>
-      warningPattern.test(line)
-    ).length;
+    const profileWarnings = countProfileWarnings(useRes.stderr);
 
-    const bin = join(defaultArenaDir, host, "release", "proofseam-kcheck");
+    const bin = join(paths.outDir, host, "release", "proofseam-kcheck");
     if (!isExecutable(bin)) return fail(`arena binary missing: ${bin}`);
 
     const binarySha256 = await sha256File(bin);
     const cpuModel = cpus()[0]?.model ?? "unknown";
+    const gitHead = readGitHead(paths.repoDir);
 
-    writeFileSync(join(defaultArenaDir, "host"), `${host}\n`, "utf8");
+    writeFileSync(join(paths.outDir, "host"), `${host}\n`, "utf8");
     const infoLines = [
+      `repo_dir=${paths.repoDir}`,
+      `git_head=${gitHead}`,
+      `out_dir=${paths.outDir}`,
       `host=${host}`,
       `cpu_model=${cpuModel}`,
       `target_cpu=${targetCpu}`,
       `rustflags=${cpuFlags}`,
+      `train_mode=${parallelTrain ? "parallel" : "serial"}`,
+      `train_init_ms=${String(trainInit.durationMs)}`,
+      `train_std_ms=${String(trainStd.durationMs)}`,
+      `train_total_ms=${String(trainTotalMs)}`,
       `train_args=${Arr.join(trainArgs, " ")}`,
+      `profraw_init_count=${String(initRaw.length)}`,
+      `profraw_std_count=${String(stdRaw.length)}`,
       "profile_panic=abort",
       "profile_overflow_checks=false",
       "profile_lto=fat",
@@ -472,6 +934,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       `std_path=${stdReal}`,
       `std_sha256=${stdSha256}`,
       `profdata_sha256=${profdataSha256}`,
+      `merge_warnings=${String(mergeWarnings)}`,
       `profile_warnings=${String(profileWarnings)}`,
       `binary_path=${bin}`,
       `binary_sha256=${binarySha256}`,
@@ -481,7 +944,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       "",
     ];
     const info = Arr.join(infoLines, "\n");
-    writeFileSync(join(defaultArenaDir, "build-info.txt"), info, "utf8");
+    writeFileSync(join(paths.outDir, "build-info.txt"), info, "utf8");
     process.stdout.write(info);
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -489,11 +952,41 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
 };
 
 const runArena = (args: ReadonlyArray<string>): void => {
-  const host = readHostFromArena(defaultArenaDir);
-  const bin = join(defaultArenaDir, host, "release", "proofseam-kcheck");
+  let repoFlag = "";
+  let outDirFlag = "";
+  const kcheckArgs: Array<string> = [];
+  let sawSeparator = false;
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (!sawSeparator && arg === "--repo") {
+      repoFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (!sawSeparator && arg === "--out-dir") {
+      outDirFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (!sawSeparator && (arg === "-h" || arg === "--help")) {
+      process.stdout.write(runUsage());
+      return;
+    } else if (!sawSeparator && arg === "--") {
+      sawSeparator = true;
+    } else {
+      kcheckArgs.push(arg);
+    }
+  }
+
+  const paths = resolveBuildPaths({ repoFlag, outDirFlag, defaultRoot: root });
+  const host = readHostFromArena(paths.outDir);
+  const bin = join(paths.outDir, host, "release", "proofseam-kcheck");
   if (!isExecutable(bin))
     return fail(`missing executable arena binary: ${bin}`);
-  const res = spawnSync(bin, ["--jobs", "1", ...args], { stdio: "inherit" });
+
+  const hasJobs = Arr.some(
+    kcheckArgs,
+    (arg) => arg === "--jobs" || Str.startsWith("--jobs=")(arg)
+  );
+  const finalArgs = hasJobs ? kcheckArgs : ["--jobs", "1", ...kcheckArgs];
+  const res = spawnSync(bin, finalArgs, { stdio: "inherit" });
   if (res.error) return fail(`failed to execute ${bin}: ${res.error.message}`);
   process.exit(res.status ?? 1);
 };
@@ -581,17 +1074,18 @@ const parseWallSeconds = (raw: string): number => {
 
 const runOneMeasurement = async (options: {
   readonly perfCmd: ReadonlyArray<string>;
-  readonly label: string;
+  readonly label: RunLabel;
   readonly targetBin: string;
   readonly corpus: string;
   readonly inputPath: string;
   readonly jobs: string;
   readonly runIdx: number;
+  readonly pairIdx: number;
   readonly extraArgs: ReadonlyArray<string>;
   readonly outFile: string;
   readonly errFile: string;
   readonly work: string;
-}): Promise<void> => {
+}): Promise<MeasurementSample> => {
   const tag = `${options.label}_${options.corpus}_j${options.jobs}_r${String(options.runIdx)}`;
   const perfLog = join(options.work, `${tag}.perf`);
   const timeLog = join(options.work, `${tag}.time`);
@@ -694,30 +1188,64 @@ const runOneMeasurement = async (options: {
   ];
   process.stdout.write(`${Arr.join(row, "\t")}\n`);
 
-  if (rc !== 0) {
-    const errTail = Arr.takeRight(
-      Str.split("\n")(readFileSync(options.errFile, "utf8")),
-      20
-    );
-    process.stderr.write(
-      `error: ${tag} exited with ${String(rc)}\n${Arr.join(errTail, "\n")}\n`
-    );
-    process.exit(rc);
-  }
+  return {
+    label: options.label,
+    corpus: options.corpus,
+    jobs: options.jobs,
+    runIdx: options.runIdx,
+    pairIdx: options.pairIdx,
+    rc,
+    insn,
+    cyc,
+    cache,
+    branch,
+    ipc,
+    secs,
+    rssMib,
+    outSha,
+  };
 };
 
-const runMeasure = async (args: ReadonlyArray<string>): Promise<void> => {
+const metricExtractors: ReadonlyArray<{
+  readonly name: string;
+  readonly scale: number;
+  readonly digits: number;
+  readonly pick: (s: MeasurementSample) => number;
+}> = [
+  { name: "insn_G", scale: 1e9, digits: 3, pick: (s) => s.insn },
+  { name: "cyc_G", scale: 1e9, digits: 3, pick: (s) => s.cyc },
+  { name: "cache_miss_M", scale: 1e6, digits: 3, pick: (s) => s.cache },
+  { name: "branch_miss_M", scale: 1e6, digits: 3, pick: (s) => s.branch },
+  { name: "ipc", scale: 1, digits: 3, pick: (s) => s.ipc },
+  { name: "wall_s", scale: 1, digits: 2, pick: (s) => s.secs },
+  { name: "rss_MiB", scale: 1, digits: 1, pick: (s) => s.rssMib },
+];
+
+const formatSigned = (value: number, digits: number): string => {
+  const fixed = value.toFixed(digits);
+  return value > 0 ? `+${fixed}` : fixed;
+};
+
+const runMeasureOrCompare = async (
+  mode: "measure" | "compare",
+  args: ReadonlyArray<string>
+): Promise<void> => {
   let bin = "";
   let refBin = "";
+  let repoFlag = "";
+  let outDirFlag = "";
   let cacheDir = join(homedir(), "kcheck-bench-cache");
   let corpuses = "init,std,mathlib";
   let jobsSpec = "1";
-  let runsRaw = "1";
+  let runsRaw = "";
+  let pairsRaw = "";
   const extraArgs: Array<string> = [];
   const explicitInputs: Array<{
     readonly name: string;
     readonly path: string;
   }> = [];
+
+  const usageText = mode === "compare" ? compareUsage() : measureUsage();
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? "";
@@ -726,6 +1254,12 @@ const runMeasure = async (args: ReadonlyArray<string>): Promise<void> => {
       i += 1;
     } else if (arg === "--ref") {
       refBin = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--repo") {
+      repoFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--out-dir") {
+      outDirFlag = requireValue(args, i, arg);
       i += 1;
     } else if (arg === "--cache-dir") {
       cacheDir = requireValue(args, i, arg);
@@ -753,6 +1287,9 @@ const runMeasure = async (args: ReadonlyArray<string>): Promise<void> => {
     } else if (arg === "--runs") {
       runsRaw = requireValue(args, i, arg);
       i += 1;
+    } else if (arg === "--pairs") {
+      pairsRaw = requireValue(args, i, arg);
+      i += 1;
     } else if (arg === "--allow-axiom") {
       extraArgs.push("--allow-axiom", requireValue(args, i, arg));
       i += 1;
@@ -764,21 +1301,43 @@ const runMeasure = async (args: ReadonlyArray<string>): Promise<void> => {
       extraArgs.push(requireValue(args, i, arg));
       i += 1;
     } else if (arg === "-h" || arg === "--help") {
-      process.stdout.write(measureUsage());
+      process.stdout.write(usageText);
       return;
     } else {
-      process.stderr.write(`error: unknown option: ${arg}\n${measureUsage()}`);
+      process.stderr.write(`error: unknown option: ${arg}\n${usageText}`);
       process.exit(2);
     }
   }
 
-  if (!positiveIntPattern.test(runsRaw))
-    return fail(`--runs must be a positive integer: ${runsRaw}`, 2);
-  const runs = Number(runsRaw);
+  if (mode === "compare" && refBin === "") {
+    process.stderr.write(`error: compare requires --ref <path>\n${usageText}`);
+    process.exit(2);
+  }
+  if (runsRaw !== "" && pairsRaw !== "") {
+    return fail("specify only one of --runs or --pairs", 2);
+  }
+
+  let countRaw = mode === "compare" ? "3" : "1";
+  if (pairsRaw !== "") {
+    countRaw = pairsRaw;
+  } else if (runsRaw !== "") {
+    countRaw = runsRaw;
+  }
+  if (!positiveIntPattern.test(countRaw))
+    return fail(
+      `${pairsRaw !== "" || mode === "compare" ? "--pairs" : "--runs"} must be a positive integer: ${countRaw}`,
+      2
+    );
+  const runs = Number(countRaw);
 
   if (bin === "") {
-    const host = readHostFromArena(defaultArenaDir);
-    bin = join(defaultArenaDir, host, "release", "proofseam-kcheck");
+    const paths = resolveBuildPaths({
+      repoFlag,
+      outDirFlag,
+      defaultRoot: root,
+    });
+    const host = readHostFromArena(paths.outDir);
+    bin = join(paths.outDir, host, "release", "proofseam-kcheck");
   }
   bin = resolve(bin);
   if (!isExecutable(bin))
@@ -820,73 +1379,256 @@ const runMeasure = async (args: ReadonlyArray<string>): Promise<void> => {
   }
   if (inputs.length === 0) return fail("no corpora selected", 2);
 
+  const [binSha, refSha] = await Promise.all([
+    sha256File(bin),
+    refBin === "" ? Promise.resolve("") : sha256File(refBin),
+  ]);
+  const schedule = buildPairSchedule(runs);
+
   const work = mkdtempSync(join(tmpdir(), "arena-measure-"));
   try {
     process.stdout.write(`perf_cmd=${Arr.join(perfCmd, " ")}\n`);
     process.stdout.write(`bin=${bin}\n`);
-    if (refBin !== "") process.stdout.write(`ref=${refBin}\n`);
+    process.stdout.write(`bin_sha256=${binSha}\n`);
+    if (refBin !== "") {
+      process.stdout.write(`ref=${refBin}\n`);
+      process.stdout.write(`ref_sha256=${refSha}\n`);
+      process.stdout.write(`pairs=${String(runs)}\n`);
+      process.stdout.write(
+        `schedule=${Arr.join(
+          Arr.map(schedule, ([first]) => (first === "ref" ? "AB" : "BA")),
+          ","
+        )}\n`
+      );
+    } else {
+      process.stdout.write(`runs=${String(runs)}\n`);
+    }
+    if (extraArgs.length > 0) {
+      process.stdout.write(`extra_args=${Arr.join(extraArgs, " ")}\n`);
+    }
     process.stdout.write(
       "label\tcorpus\tjobs\trun\texit\tinsn_G\tcyc_G\tcache_miss_M\tbranch_miss_M\tipc\twall_s\trss_MiB\tstdout_sha256\n"
     );
 
+    const allSamples: Array<MeasurementSample> = [];
+
     for (const entry of inputs) {
       let baselineOut = "";
+      let baselineRc: number | undefined;
       for (const jobs of jobsList) {
-        for (let r = 1; r <= runs; r += 1) {
-          let refOut = "";
-          if (refBin !== "") {
-            refOut = join(work, `ref_${entry.name}_j${jobs}_r${String(r)}.out`);
-            const refErr = join(
+        if (refBin === "") {
+          for (let r = 1; r <= runs; r += 1) {
+            const candOut = join(
               work,
-              `ref_${entry.name}_j${jobs}_r${String(r)}.err`
+              `cand_${entry.name}_j${jobs}_r${String(r)}.out`
             );
-            await runOneMeasurement({
+            const candErr = join(
+              work,
+              `cand_${entry.name}_j${jobs}_r${String(r)}.err`
+            );
+            const sample = await runOneMeasurement({
               perfCmd,
-              label: "ref",
-              targetBin: refBin,
+              label: "cand",
+              targetBin: bin,
               corpus: entry.name,
               inputPath: entry.path,
               jobs,
               runIdx: r,
+              pairIdx: r,
               extraArgs,
-              outFile: refOut,
-              errFile: refErr,
+              outFile: candOut,
+              errFile: candErr,
               work,
             });
+            allSamples.push(sample);
+            if (sample.rc !== 0) {
+              const errTail = Arr.takeRight(
+                Str.split("\n")(readFileSync(candErr, "utf8")),
+                20
+              );
+              process.stderr.write(
+                `error: cand_${entry.name}_j${jobs}_r${String(r)} exited with ${String(sample.rc)}\n${Arr.join(errTail, "\n")}\n`
+              );
+              process.exit(sample.rc);
+            }
+            if (baselineOut === "") {
+              baselineOut = candOut;
+              baselineRc = sample.rc;
+            } else if (!filesEqual(baselineOut, candOut)) {
+              return fail(
+                `stdout mismatch across jobs/runs for cand on ${entry.name} --jobs ${jobs} run ${String(r)}`
+              );
+            } else if (baselineRc !== sample.rc) {
+              return fail(
+                `exit code mismatch across jobs/runs for cand on ${entry.name} --jobs ${jobs} run ${String(r)}`
+              );
+            }
+          }
+          continue;
+        }
+
+        for (let p = 0; p < schedule.length; p += 1) {
+          const r = p + 1;
+          const pair = schedule[p] ?? ["ref", "cand"];
+          const outFiles: Record<RunLabel, string> = {
+            ref: join(work, `ref_${entry.name}_j${jobs}_r${String(r)}.out`),
+            cand: join(work, `cand_${entry.name}_j${jobs}_r${String(r)}.out`),
+          };
+          const errFiles: Record<RunLabel, string> = {
+            ref: join(work, `ref_${entry.name}_j${jobs}_r${String(r)}.err`),
+            cand: join(work, `cand_${entry.name}_j${jobs}_r${String(r)}.err`),
+          };
+          const pairSamples: Partial<Record<RunLabel, MeasurementSample>> = {};
+
+          for (const label of pair) {
+            const sample = await runOneMeasurement({
+              perfCmd,
+              label,
+              targetBin: label === "ref" ? refBin : bin,
+              corpus: entry.name,
+              inputPath: entry.path,
+              jobs,
+              runIdx: r,
+              pairIdx: r,
+              extraArgs,
+              outFile: outFiles[label],
+              errFile: errFiles[label],
+              work,
+            });
+            allSamples.push(sample);
+            pairSamples[label] = sample;
           }
 
-          const candOut = join(
-            work,
-            `cand_${entry.name}_j${jobs}_r${String(r)}.out`
-          );
-          const candErr = join(
-            work,
-            `cand_${entry.name}_j${jobs}_r${String(r)}.err`
-          );
-          await runOneMeasurement({
-            perfCmd,
-            label: "cand",
-            targetBin: bin,
-            corpus: entry.name,
-            inputPath: entry.path,
-            jobs,
-            runIdx: r,
-            extraArgs,
-            outFile: candOut,
-            errFile: candErr,
-            work,
-          });
-
-          if (refBin !== "" && !filesEqual(refOut, candOut))
+          const refSample = pairSamples.ref;
+          const candSample = pairSamples.cand;
+          if (refSample === undefined || candSample === undefined) {
             return fail(
-              `stdout mismatch between ref and cand on ${entry.name} --jobs ${jobs} run ${String(r)}`
+              `missing pair sample for ${entry.name} --jobs ${jobs} pair ${String(r)}`
             );
+          }
 
-          if (baselineOut === "") baselineOut = candOut;
-          else if (!filesEqual(baselineOut, candOut))
+          if (refSample.rc !== candSample.rc) {
             return fail(
-              `stdout mismatch across jobs/runs for cand on ${entry.name} --jobs ${jobs} run ${String(r)}`
+              `exit code mismatch between ref (${String(refSample.rc)}) and cand (${String(candSample.rc)}) on ${entry.name} --jobs ${jobs} pair ${String(r)}`
             );
+          }
+          if (refSample.rc !== 0) {
+            const errTail = Arr.takeRight(
+              Str.split("\n")(readFileSync(errFiles.cand, "utf8")),
+              20
+            );
+            process.stderr.write(
+              `error: ${entry.name} --jobs ${jobs} pair ${String(r)} exited with ${String(refSample.rc)}\n${Arr.join(errTail, "\n")}\n`
+            );
+            process.exit(refSample.rc);
+          }
+          if (!filesEqual(outFiles.ref, outFiles.cand)) {
+            return fail(
+              `stdout mismatch between ref and cand on ${entry.name} --jobs ${jobs} pair ${String(r)}`
+            );
+          }
+          if (baselineOut === "") {
+            baselineOut = outFiles.cand;
+            baselineRc = candSample.rc;
+          } else if (!filesEqual(baselineOut, outFiles.cand)) {
+            return fail(
+              `stdout mismatch across jobs/runs for cand on ${entry.name} --jobs ${jobs} pair ${String(r)}`
+            );
+          } else if (baselineRc !== candSample.rc) {
+            return fail(
+              `exit code mismatch across jobs/runs for cand on ${entry.name} --jobs ${jobs} pair ${String(r)}`
+            );
+          }
+        }
+      }
+    }
+
+    process.stdout.write(
+      "\nsummary_kind\tlabel\tcorpus\tjobs\tn\tmetric\tmedian\tmin\tmax\tspread\n"
+    );
+    for (const entry of inputs) {
+      for (const jobs of jobsList) {
+        const labels: ReadonlyArray<RunLabel> =
+          refBin === "" ? ["cand"] : ["ref", "cand"];
+        for (const label of labels) {
+          const subset = Arr.filter(
+            allSamples,
+            (s) =>
+              s.corpus === entry.name && s.jobs === jobs && s.label === label
+          );
+          for (const metric of metricExtractors) {
+            const stats = computeStats(
+              Arr.map(subset, (s) => metric.pick(s) / metric.scale)
+            );
+            process.stdout.write(
+              Arr.join(
+                [
+                  "summary",
+                  label,
+                  entry.name,
+                  jobs,
+                  String(subset.length),
+                  metric.name,
+                  stats.median.toFixed(metric.digits),
+                  stats.min.toFixed(metric.digits),
+                  stats.max.toFixed(metric.digits),
+                  stats.spread.toFixed(metric.digits),
+                ],
+                "\t"
+              ) + "\n"
+            );
+          }
+        }
+        if (refBin !== "") {
+          const refSamples = Arr.filter(
+            allSamples,
+            (s) =>
+              s.corpus === entry.name && s.jobs === jobs && s.label === "ref"
+          );
+          const candSamples = Arr.filter(
+            allSamples,
+            (s) =>
+              s.corpus === entry.name && s.jobs === jobs && s.label === "cand"
+          );
+          const refByPair = new Map<number, MeasurementSample>();
+          for (const s of refSamples) refByPair.set(s.pairIdx, s);
+          const paired: Array<{
+            readonly ref: MeasurementSample;
+            readonly cand: MeasurementSample;
+          }> = [];
+          for (const cand of candSamples) {
+            const ref = refByPair.get(cand.pairIdx);
+            if (ref !== undefined) paired.push({ ref, cand });
+          }
+          for (const metric of metricExtractors) {
+            const comp = computePairedComparison(
+              Arr.map(paired, ({ ref, cand }) => ({
+                ref: metric.pick(ref) / metric.scale,
+                cand: metric.pick(cand) / metric.scale,
+              }))
+            );
+            process.stdout.write(
+              Arr.join(
+                [
+                  "delta",
+                  "cand-ref",
+                  entry.name,
+                  jobs,
+                  String(paired.length),
+                  metric.name,
+                  formatSigned(comp.delta.median, metric.digits),
+                  `${formatSigned(comp.pctMedian, 2)}%`,
+                  formatSigned(comp.delta.min, metric.digits),
+                  formatSigned(comp.delta.max, metric.digits),
+                  comp.delta.spread.toFixed(metric.digits),
+                ],
+                "\t"
+              ) + "\n"
+            );
+          }
+          process.stdout.write(
+            `parity_check\t${entry.name}\t${jobs}\tstdout_identical=true\texit_codes_identical=true\tpairs=${String(paired.length)}\n`
+          );
         }
       }
     }
@@ -895,22 +1637,768 @@ const runMeasure = async (args: ReadonlyArray<string>): Promise<void> => {
   }
 };
 
+const walkFiles = (
+  baseDir: string,
+  currentDir: string = baseDir
+): ReadonlyArray<string> => {
+  const collected: Array<string> = [];
+  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    const full = join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      for (const child of walkFiles(baseDir, full)) collected.push(child);
+    } else if (entry.isFile()) {
+      collected.push(Str.replaceAll("\\", "/")(relative(baseDir, full)));
+    }
+  }
+  return Arr.sort(collected, Str.Order);
+};
+
+const extractTarArchive = (archivePath: string, targetDir: string): void => {
+  mkdirSync(targetDir, { recursive: true });
+  const res = spawnSync("tar", ["-xzf", archivePath, "-C", targetDir], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (res.error || res.status !== 0) {
+    return fail(
+      `failed to extract archive ${archivePath}: ${res.error?.message ?? res.stderr}`
+    );
+  }
+};
+
+const verifyArchiveDigest = async (
+  archivePath: string,
+  expectedMap: ReadonlyMap<string, string>,
+  pinnedSha256: string | undefined,
+  label: string
+): Promise<string> => {
+  if (archivePath === "") return "";
+  if (!isReadableNonEmptyFile(archivePath))
+    return fail(`corpus archive is missing or empty: ${archivePath}`);
+  const actual = await sha256File(archivePath);
+  if (pinnedSha256 !== undefined && actual !== pinnedSha256) {
+    return fail(
+      `${label} archive sha256 mismatch: expected pinned ${pinnedSha256}, got ${actual}`
+    );
+  }
+  const expectedFromFile = expectedMap.get(basename(archivePath));
+  if (expectedFromFile !== undefined && actual !== expectedFromFile) {
+    return fail(
+      `${label} archive sha256 mismatch vs SHA256SUMS: expected ${expectedFromFile}, got ${actual}`
+    );
+  }
+  return actual;
+};
+
+const runOneParityCase = (options: {
+  readonly bin: string;
+  readonly casePath: string;
+  readonly fullPath: string;
+  readonly expected: ParityExpected;
+  readonly flags: ReadonlyArray<string>;
+  readonly timeoutMs: number;
+}): Promise<ParityCaseResult> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Clock.monotonicTimeNanos;
+      const runChild = Effect.callback<Omit<ParityCaseResult, "durationMs">>(
+        (resume) => {
+          const stdoutHash = createHash("sha256");
+          const stderrChunks: Array<Buffer> = [];
+          let settled = false;
+
+          const child = spawn(
+            options.bin,
+            [...options.flags, options.fullPath],
+            {
+              stdio: ["ignore", "pipe", "pipe"],
+            }
+          );
+
+          const finish = (exitCode: number | null, errText: string): void => {
+            if (settled) return;
+            settled = true;
+            const stderrAll =
+              errText !== ""
+                ? errText
+                : Buffer.concat(stderrChunks).toString("utf8");
+            const stderrLines = Arr.takeRight(
+              Str.split("\n")(Str.trim(stderrAll)),
+              3
+            );
+            resume(
+              Effect.succeed({
+                path: options.casePath,
+                expected: options.expected,
+                outcome: classifyParityExit({ exitCode, timedOut: false }),
+                exitCode,
+                stdoutSha256: stdoutHash.digest("hex"),
+                stderrTail: Arr.join(stderrLines, " | "),
+              })
+            );
+          };
+
+          child.stdout.on("data", (chunk: Buffer) => {
+            stdoutHash.update(chunk);
+          });
+          child.stderr.on("data", (chunk: Buffer) => {
+            stderrChunks.push(chunk);
+          });
+          child.on("error", (err) => {
+            finish(null, err.message);
+          });
+          child.on("close", (code) => {
+            finish(code, "");
+          });
+
+          return Effect.sync(() => {
+            if (!settled) {
+              settled = true;
+              child.kill("SIGKILL");
+            }
+          });
+        }
+      );
+
+      const maybeResult = yield* runChild.pipe(
+        Effect.timeoutOption(options.timeoutMs)
+      );
+      const finished = yield* Clock.monotonicTimeNanos;
+      const durationMs = elapsedMs(started, finished);
+      return Option.match(maybeResult, {
+        onNone: () => ({
+          path: options.casePath,
+          expected: options.expected,
+          outcome: classifyParityExit({ exitCode: null, timedOut: true }),
+          exitCode: null,
+          stdoutSha256: sha256Text(""),
+          stderrTail: `timed out after ${String(options.timeoutMs)}ms`,
+          durationMs,
+        }),
+        onSome: (result) => ({
+          ...result,
+          durationMs,
+        }),
+      });
+    })
+  );
+
+const mapWithConcurrency = async <T, R>(
+  items: ReadonlyArray<T>,
+  concurrency: number,
+  worker: (item: T) => Promise<R>
+): Promise<ReadonlyArray<R>> => {
+  const results = Array.from<R>({ length: items.length });
+  let nextIndex = 0;
+  const runWorker = async (): Promise<void> => {
+    for (;;) {
+      const idx = nextIndex;
+      if (idx >= items.length) return;
+      nextIndex += 1;
+      const item = items[idx];
+      if (item !== undefined) {
+        results[idx] = await worker(item);
+      }
+    }
+  };
+  const count = Num.clamp(concurrency, {
+    minimum: 1,
+    maximum: Math.max(1, items.length),
+  });
+  await Promise.all(Array.from({ length: count }, () => runWorker()));
+  return results;
+};
+
+const loadCorpusCases = async (
+  corpusDir: string,
+  name: string,
+  pinnedCounts:
+    | { readonly total: number; readonly good: number; readonly bad: number }
+    | undefined
+): Promise<{
+  readonly cases: ReadonlyArray<{
+    readonly path: string;
+    readonly fullPath: string;
+    readonly expected: ParityExpected;
+  }>;
+  readonly goodCount: number;
+  readonly badCount: number;
+  readonly manifestSha256: string;
+}> => {
+  const files = Arr.filter(walkFiles(corpusDir), Str.endsWith(".ndjson"));
+  if (files.length === 0) {
+    return fail(`no .ndjson files found in corpus ${name}: ${corpusDir}`);
+  }
+  const cases: Array<{
+    readonly path: string;
+    readonly fullPath: string;
+    readonly expected: ParityExpected;
+  }> = [];
+  let goodCount = 0;
+  let badCount = 0;
+  for (const rel of files) {
+    let expected: ParityExpected;
+    if (Str.startsWith("good/")(rel)) {
+      expected = "accept";
+      goodCount += 1;
+    } else if (Str.startsWith("bad/")(rel)) {
+      expected = "reject";
+      badCount += 1;
+    } else {
+      return fail(
+        `unexpected .ndjson outside good/ or bad/ in corpus ${name}: ${rel}`
+      );
+    }
+    cases.push({ path: rel, fullPath: join(corpusDir, rel), expected });
+  }
+  if (
+    pinnedCounts !== undefined &&
+    (cases.length !== pinnedCounts.total ||
+      goodCount !== pinnedCounts.good ||
+      badCount !== pinnedCounts.bad)
+  ) {
+    return fail(
+      `corpus ${name} count mismatch: expected ${String(pinnedCounts.total)} (${String(pinnedCounts.good)} good, ${String(pinnedCounts.bad)} bad), got ${String(cases.length)} (${String(goodCount)} good, ${String(badCount)} bad)`
+    );
+  }
+  const manifestLines: Array<string> = [];
+  for (const item of cases) {
+    const digest = await sha256File(item.fullPath);
+    manifestLines.push(`${item.path}\t${digest}`);
+  }
+  const manifestSha256 = sha256Text(`${Arr.join(manifestLines, "\n")}\n`);
+  return { cases, goodCount, badCount, manifestSha256 };
+};
+
+const runParity = async (args: ReadonlyArray<string>): Promise<void> => {
+  let bin = "";
+  let refBin = "";
+  let repoFlag = "";
+  let outDirFlag = "";
+  let cacheDir = join(homedir(), "kcheck-bench-cache");
+  let corpusDirFlag = "";
+  let roundDirFlag = "";
+  let roundArchiveFlag = "";
+  let requireRound = false;
+  let jobsRaw = "1";
+  let concurrencyRaw = String(
+    Num.clamp(cpus().length, { minimum: 1, maximum: 8 })
+  );
+  let timeoutMsRaw = String(DEFAULT_TIMEOUT_MS);
+  let jsonOutPath = "";
+  let failOnDiff = false;
+  let dryRun = false;
+  const extraFlags: Array<string> = [];
+
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg === "--bin") {
+      bin = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--ref") {
+      refBin = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--repo") {
+      repoFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--out-dir") {
+      outDirFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--cache-dir") {
+      cacheDir = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--corpus-dir") {
+      corpusDirFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--round-dir") {
+      roundDirFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--round-archive") {
+      roundArchiveFlag = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--require-round") {
+      requireRound = true;
+    } else if (arg === "--jobs") {
+      jobsRaw = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--concurrency") {
+      concurrencyRaw = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--timeout-ms") {
+      timeoutMsRaw = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--allow-axiom") {
+      extraFlags.push("--allow-axiom", requireValue(args, i, arg));
+      i += 1;
+    } else if (arg === "--strict-axioms") {
+      extraFlags.push("--strict-axioms");
+    } else if (arg === "--parse-only") {
+      extraFlags.push("--parse-only");
+    } else if (arg === "--max-steps") {
+      extraFlags.push("--max-steps", requireValue(args, i, arg));
+      i += 1;
+    } else if (arg === "--max-depth") {
+      extraFlags.push("--max-depth", requireValue(args, i, arg));
+      i += 1;
+    } else if (arg === "--max-nodes") {
+      extraFlags.push("--max-nodes", requireValue(args, i, arg));
+      i += 1;
+    } else if (arg === "--extra-arg") {
+      extraFlags.push(requireValue(args, i, arg));
+      i += 1;
+    } else if (arg === "--json") {
+      jsonOutPath = requireValue(args, i, arg);
+      i += 1;
+    } else if (arg === "--fail-on-diff") {
+      failOnDiff = true;
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "-h" || arg === "--help") {
+      process.stdout.write(parityUsage());
+      return;
+    } else {
+      process.stderr.write(`error: unknown option: ${arg}\n${parityUsage()}`);
+      process.exit(2);
+    }
+  }
+
+  if (!positiveIntPattern.test(jobsRaw))
+    return fail(`--jobs must be a positive integer: ${jobsRaw}`, 2);
+  if (!positiveIntPattern.test(concurrencyRaw))
+    return fail(
+      `--concurrency must be a positive integer: ${concurrencyRaw}`,
+      2
+    );
+  if (!positiveIntPattern.test(timeoutMsRaw))
+    return fail(`--timeout-ms must be a positive integer: ${timeoutMsRaw}`, 2);
+
+  const concurrency = Number(concurrencyRaw);
+  const timeoutMs = Number(timeoutMsRaw);
+  const kcheckFlags = ["--jobs", jobsRaw, ...extraFlags];
+
+  if (bin === "") {
+    const paths = resolveBuildPaths({
+      repoFlag,
+      outDirFlag,
+      defaultRoot: root,
+    });
+    const host = readHostFromArena(paths.outDir);
+    bin = join(paths.outDir, host, "release", "proofseam-kcheck");
+  }
+  bin = resolve(bin);
+  if (!isExecutable(bin))
+    return fail(`candidate binary is not executable: ${bin}`);
+
+  if (refBin !== "") {
+    refBin = resolve(refBin);
+    if (!isExecutable(refBin))
+      return fail(`reference binary is not executable: ${refBin}`);
+  }
+
+  const shaSumsPath = join(cacheDir, "SHA256SUMS");
+  const expectedSums = isReadableNonEmptyFile(shaSumsPath)
+    ? parseSha256Sums(readFileSync(shaSumsPath, "utf8"))
+    : new Map<string, string>();
+
+  const work = mkdtempSync(join(tmpdir(), "arena-parity-"));
+  try {
+    const corpora: Array<ParityCorpusSpec> = [];
+
+    if (corpusDirFlag !== "") {
+      const resolvedCorpus = resolve(corpusDirFlag);
+      if (!isReadableDir(resolvedCorpus)) {
+        return fail(`--corpus-dir is not readable: ${resolvedCorpus}`);
+      }
+      corpora.push({
+        name: basename(resolvedCorpus),
+        dirPath: resolvedCorpus,
+        archivePath: "",
+        archiveSha256: "",
+        pinnedCounts: undefined,
+        pinnedArchiveSha256: undefined,
+        tempRoot: "",
+      });
+    } else {
+      const arenaArchive = join(cacheDir, PINNED_ARENA_TARBALL);
+      const arenaDir = join(cacheDir, "arena");
+      const hasArchive = isReadableNonEmptyFile(arenaArchive);
+      const hasDir = isReadableDir(arenaDir);
+      if (!hasArchive && !hasDir) {
+        return fail(
+          `neither ${arenaDir} nor ${arenaArchive} found in cache dir ${cacheDir}`
+        );
+      }
+      const archiveSha = hasArchive
+        ? await verifyArchiveDigest(
+            arenaArchive,
+            expectedSums,
+            PINNED_ARENA_TARBALL_SHA256,
+            "arena"
+          )
+        : "";
+      let dirPath = arenaDir;
+      let tempRoot = "";
+      if (!hasDir) {
+        tempRoot = join(work, "arena");
+        extractTarArchive(arenaArchive, tempRoot);
+        dirPath = tempRoot;
+      }
+      corpora.push({
+        name: "arena",
+        dirPath,
+        archivePath: hasArchive ? arenaArchive : "",
+        archiveSha256: archiveSha,
+        pinnedCounts: PINNED_ARENA_COUNTS,
+        pinnedArchiveSha256: PINNED_ARENA_TARBALL_SHA256,
+        tempRoot,
+      });
+
+      const defaultRoundDir = join(cacheDir, DEFAULT_ROUND_NAME);
+      const defaultRoundArchive = join(
+        cacheDir,
+        `${DEFAULT_ROUND_NAME}.tar.gz`
+      );
+      const roundDir =
+        roundDirFlag !== "" ? resolve(roundDirFlag) : defaultRoundDir;
+      const roundArchive =
+        roundArchiveFlag !== ""
+          ? resolve(roundArchiveFlag)
+          : defaultRoundArchive;
+      const hasRoundDir = isReadableDir(roundDir);
+      const hasRoundArchive = isReadableNonEmptyFile(roundArchive);
+
+      if (roundDirFlag !== "" && !hasRoundDir) {
+        return fail(`--round-dir is not readable: ${roundDir}`);
+      }
+      if (roundArchiveFlag !== "" && !hasRoundArchive) {
+        return fail(`--round-archive is missing or empty: ${roundArchive}`);
+      }
+
+      if (hasRoundDir || hasRoundArchive) {
+        const roundSha = hasRoundArchive
+          ? await verifyArchiveDigest(
+              roundArchive,
+              expectedSums,
+              undefined,
+              DEFAULT_ROUND_NAME
+            )
+          : "";
+        let roundTargetDir = roundDir;
+        let roundTemp = "";
+        if (!hasRoundDir) {
+          roundTemp = join(work, DEFAULT_ROUND_NAME);
+          extractTarArchive(roundArchive, roundTemp);
+          roundTargetDir = roundTemp;
+        }
+        corpora.push({
+          name: DEFAULT_ROUND_NAME,
+          dirPath: roundTargetDir,
+          archivePath: hasRoundArchive ? roundArchive : "",
+          archiveSha256: roundSha,
+          pinnedCounts: undefined,
+          pinnedArchiveSha256: undefined,
+          tempRoot: roundTemp,
+        });
+      } else if (requireRound) {
+        return fail(
+          `${DEFAULT_ROUND_NAME} corpus not found (checked ${roundDir} and ${roundArchive})`
+        );
+      }
+    }
+
+    const [binSha, refSha] = await Promise.all([
+      sha256File(bin),
+      refBin === "" ? Promise.resolve("") : sha256File(refBin),
+    ]);
+
+    process.stdout.write(`bin=${bin}\n`);
+    process.stdout.write(`bin_sha256=${binSha}\n`);
+    if (refBin !== "") {
+      process.stdout.write(`ref=${refBin}\n`);
+      process.stdout.write(`ref_sha256=${refSha}\n`);
+    }
+    process.stdout.write(`flags=${Arr.join(kcheckFlags, " ")}\n`);
+    process.stdout.write(`concurrency=${String(concurrency)}\n`);
+    process.stdout.write(`timeout_ms=${String(timeoutMs)}\n`);
+    if (
+      corpusDirFlag === "" &&
+      !Arr.some(corpora, (c) => c.name === DEFAULT_ROUND_NAME)
+    ) {
+      process.stdout.write(`round_2026_12=absent\n`);
+    }
+
+    const jsonReports: Array<Record<string, unknown>> = [];
+    let overallOk = true;
+
+    for (const corpus of corpora) {
+      const loaded = await loadCorpusCases(
+        corpus.dirPath,
+        corpus.name,
+        corpus.pinnedCounts
+      );
+
+      process.stdout.write(`\n[corpus:${corpus.name}]\n`);
+      process.stdout.write(`corpus_dir=${corpus.dirPath}\n`);
+      if (corpus.archivePath !== "") {
+        process.stdout.write(`archive_path=${corpus.archivePath}\n`);
+        process.stdout.write(`archive_sha256=${corpus.archiveSha256}\n`);
+      }
+      process.stdout.write(`manifest_sha256=${loaded.manifestSha256}\n`);
+      process.stdout.write(
+        `cases_total=${String(loaded.cases.length)} good=${String(loaded.goodCount)} bad=${String(loaded.badCount)}\n`
+      );
+
+      if (dryRun) {
+        process.stdout.write("status=dry-run\n");
+        jsonReports.push({
+          name: corpus.name,
+          dir: corpus.dirPath,
+          archivePath: corpus.archivePath || null,
+          archiveSha256: corpus.archiveSha256 || null,
+          manifestSha256: loaded.manifestSha256,
+          counts: {
+            total: loaded.cases.length,
+            good: loaded.goodCount,
+            bad: loaded.badCount,
+          },
+          dryRun: true,
+        });
+        continue;
+      }
+
+      const candResults = await mapWithConcurrency(
+        loaded.cases,
+        concurrency,
+        (item) =>
+          runOneParityCase({
+            bin,
+            casePath: item.path,
+            fullPath: item.fullPath,
+            expected: item.expected,
+            flags: kcheckFlags,
+            timeoutMs,
+          })
+      );
+
+      const refResults =
+        refBin === ""
+          ? []
+          : await mapWithConcurrency(loaded.cases, concurrency, (item) =>
+              runOneParityCase({
+                bin: refBin,
+                casePath: item.path,
+                fullPath: item.fullPath,
+                expected: item.expected,
+                flags: kcheckFlags,
+                timeoutMs,
+              })
+            );
+
+      const goodAccept = Arr.filter(
+        candResults,
+        (r) => r.expected === "accept" && r.outcome === "accept"
+      ).length;
+      const goodReject = Arr.filter(
+        candResults,
+        (r) => r.expected === "accept" && r.outcome === "reject"
+      ).length;
+      const goodOther = loaded.goodCount - goodAccept - goodReject;
+
+      const badReject = Arr.filter(
+        candResults,
+        (r) => r.expected === "reject" && r.outcome === "reject"
+      ).length;
+      const wrongAccepts = Arr.filter(
+        candResults,
+        (r) => r.expected === "reject" && r.outcome === "accept"
+      );
+      const badOther = loaded.badCount - badReject - wrongAccepts.length;
+
+      const goodNonAccepts = Arr.filter(
+        candResults,
+        (r) => r.expected === "accept" && r.outcome !== "accept"
+      );
+      const badNonRejects = Arr.filter(
+        candResults,
+        (r) => r.expected === "reject" && r.outcome !== "reject"
+      );
+
+      const diffs: Array<ParityCaseDiff> = [];
+      if (refBin !== "") {
+        for (let i = 0; i < candResults.length; i += 1) {
+          const candRes = candResults[i];
+          const refRes = refResults[i];
+          if (candRes === undefined || refRes === undefined) continue;
+          const kind = diffParityCase({
+            expected: candRes.expected,
+            refResult: refRes,
+            candResult: candRes,
+          });
+          if (kind !== "match") {
+            diffs.push({
+              path: candRes.path,
+              expected: candRes.expected,
+              kind,
+              refOutcome: refRes.outcome,
+              refExitCode: refRes.exitCode,
+              candOutcome: candRes.outcome,
+              candExitCode: candRes.exitCode,
+            });
+          }
+        }
+      }
+
+      const verdict = evaluateParityVerdict({
+        wrongAccepts: Arr.map(wrongAccepts, (r) => r.path),
+        diffs,
+        failOnDiff,
+      });
+      if (!verdict.ok) overallOk = false;
+
+      process.stdout.write(
+        `good_accept=${String(goodAccept)}/${String(loaded.goodCount)} good_reject=${String(goodReject)} good_other=${String(goodOther)}\n`
+      );
+      process.stdout.write(
+        `bad_reject=${String(badReject)}/${String(loaded.badCount)} wrong_accept=${String(wrongAccepts.length)} bad_other=${String(badOther)}\n`
+      );
+
+      if (wrongAccepts.length > 0) {
+        process.stdout.write("wrong_accepts:\n");
+        for (const item of wrongAccepts) {
+          process.stdout.write(`  - ${item.path}\n`);
+        }
+      }
+      if (goodNonAccepts.length > 0) {
+        process.stdout.write(
+          `good_non_accepts=${String(goodNonAccepts.length)}:\n`
+        );
+        for (const item of goodNonAccepts) {
+          process.stdout.write(
+            `  - ${item.path}\t${item.outcome}\texit=${String(item.exitCode)}\n`
+          );
+        }
+      }
+      if (badNonRejects.length > 0) {
+        process.stdout.write(
+          `bad_non_rejects=${String(badNonRejects.length)}:\n`
+        );
+        for (const item of badNonRejects) {
+          process.stdout.write(
+            `  - ${item.path}\t${item.outcome}\texit=${String(item.exitCode)}\n`
+          );
+        }
+      }
+      if (refBin !== "") {
+        process.stdout.write(`diff_count=${String(diffs.length)}\n`);
+        for (const diff of diffs) {
+          process.stdout.write(
+            `  - ${diff.kind}\t${diff.path}\tref=${diff.refOutcome}(${String(diff.refExitCode)})\tcand=${diff.candOutcome}(${String(diff.candExitCode)})\n`
+          );
+        }
+      }
+      process.stdout.write(
+        `status=${verdict.ok ? "ok" : `fail (${Arr.join(verdict.reasons, ",")})`}\n`
+      );
+
+      jsonReports.push({
+        name: corpus.name,
+        dir: corpus.dirPath,
+        archivePath: corpus.archivePath || null,
+        archiveSha256: corpus.archiveSha256 || null,
+        manifestSha256: loaded.manifestSha256,
+        counts: {
+          total: loaded.cases.length,
+          good: loaded.goodCount,
+          goodAccept,
+          goodReject,
+          goodOther,
+          bad: loaded.badCount,
+          badReject,
+          wrongAccept: wrongAccepts.length,
+          badOther,
+        },
+        wrongAccepts: Arr.map(wrongAccepts, (r) => r.path),
+        goodNonAccepts: Arr.map(goodNonAccepts, (r) => ({
+          path: r.path,
+          outcome: r.outcome,
+          exitCode: r.exitCode,
+        })),
+        badNonRejects: Arr.map(badNonRejects, (r) => ({
+          path: r.path,
+          outcome: r.outcome,
+          exitCode: r.exitCode,
+        })),
+        diffs,
+        ok: verdict.ok,
+        reasons: verdict.reasons,
+      });
+    }
+
+    if (jsonOutPath !== "") {
+      const resolvedJson = resolve(jsonOutPath);
+      const payload = encodeJsonPretty({
+        bin,
+        binSha256: binSha,
+        ref: refBin === "" ? null : refBin,
+        refSha256: refSha === "" ? null : refSha,
+        flags: kcheckFlags,
+        concurrency,
+        timeoutMs,
+        dryRun,
+        ok: overallOk,
+        corpora: jsonReports,
+      });
+      writeFileSync(resolvedJson, `${payload}\n`, "utf8");
+      process.stdout.write(`json_receipt=${resolvedJson}\n`);
+    }
+
+    if (!overallOk) {
+      process.exit(1);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+};
+
 const usage = (): string =>
-  "usage: arena-kcheck <build|run|measure> [options...]\n";
+  "usage: arena-kcheck <build|run|measure|compare|parity> [options...]\n";
 
-const argv = process.argv.slice(2);
-const command = argv[0];
-const rest = argv.slice(1);
+const main = async (): Promise<void> => {
+  const argv = process.argv.slice(2);
+  const command = argv[0];
+  const rest = argv.slice(1);
 
-if (command === "build") {
-  await runBuild(rest);
-} else if (command === "run") {
-  runArena(rest);
-} else if (command === "measure") {
-  await runMeasure(rest);
-} else if (command === "-h" || command === "--help") {
-  process.stdout.write(usage());
-} else {
-  process.stderr.write(usage());
-  process.exit(2);
+  if (command === "build") {
+    await runBuild(rest);
+  } else if (command === "run") {
+    runArena(rest);
+  } else if (command === "measure") {
+    await runMeasureOrCompare("measure", rest);
+  } else if (command === "compare") {
+    await runMeasureOrCompare("compare", rest);
+  } else if (command === "parity") {
+    await runParity(rest);
+  } else if (command === "-h" || command === "--help") {
+    process.stdout.write(usage());
+  } else {
+    process.stderr.write(usage());
+    process.exit(2);
+  }
+};
+
+const isMain = (): boolean => {
+  const argv1 = process.argv[1];
+  if (argv1 === undefined || argv1 === "") return false;
+  try {
+    return (
+      realpathSync(resolve(argv1)) ===
+      realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+};
+
+if (isMain()) {
+  await main();
 }
