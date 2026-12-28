@@ -3292,14 +3292,83 @@ fn check_wrapped_cliffs(range: u32, wrappers: u32, is_proj: bool) -> Made<()> {
 }
 
 #[test]
-fn nested_shared_far_keys_match_uncached_dags_at_exact_limits() -> Made<()> {
-    for is_proj in [false, true] {
-        for wrappers in [135, 136, 137, 138, 139, 140, 200] {
-            check_wrapped_cliffs(512, wrappers, is_proj)?;
-        }
-        check_wrapped_cliffs(1024, 200, is_proj)?;
-    }
-    Ok(())
+fn nested_shared_far_keys_let_512_135_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 135, false)
+}
+
+#[test]
+fn nested_shared_far_keys_let_512_136_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 136, false)
+}
+
+#[test]
+fn nested_shared_far_keys_let_512_137_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 137, false)
+}
+
+#[test]
+fn nested_shared_far_keys_let_512_138_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 138, false)
+}
+
+#[test]
+fn nested_shared_far_keys_let_512_139_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 139, false)
+}
+
+#[test]
+fn nested_shared_far_keys_let_512_140_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 140, false)
+}
+
+#[test]
+fn nested_shared_far_keys_let_512_200_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 200, false)
+}
+
+#[test]
+fn nested_shared_far_keys_let_1024_200_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(1024, 200, false)
+}
+
+#[test]
+fn nested_shared_far_keys_proj_512_135_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 135, true)
+}
+
+#[test]
+fn nested_shared_far_keys_proj_512_136_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 136, true)
+}
+
+#[test]
+fn nested_shared_far_keys_proj_512_137_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 137, true)
+}
+
+#[test]
+fn nested_shared_far_keys_proj_512_138_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 138, true)
+}
+
+#[test]
+fn nested_shared_far_keys_proj_512_139_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 139, true)
+}
+
+#[test]
+fn nested_shared_far_keys_proj_512_140_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 140, true)
+}
+
+#[test]
+fn nested_shared_far_keys_proj_512_200_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(512, 200, true)
+}
+
+#[test]
+fn nested_shared_far_keys_proj_1024_200_match_uncached_at_exact_limits() -> Made<()> {
+    check_wrapped_cliffs(1024, 200, true)
 }
 
 #[test]
