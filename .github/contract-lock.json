@@ -191,7 +191,7 @@
     {
       "id": "job:packages",
       "category": "workflow",
-      "oracleDigest": "sha256:8fbaf67c760ca40dd5e6277be8ec0b67f08abedccea7d25a884c8f5575aead51",
+      "oracleDigest": "sha256:26456b02c9b8eb9cb81e0211496905af1cb657b9816c8ab94984cae3dcf4a996",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job packages keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
@@ -343,7 +343,7 @@
     {
       "id": "step:packages/Check packages",
       "category": "workflow",
-      "oracleDigest": "sha256:0795a33f558efb3425ffa7ec206ecb7d54da3249d0a99a29f0548a0abe45321a",
+      "oracleDigest": "sha256:48510477476dd625f9c0f76a53ed1137822dd40577ed5911b6569a0d3a254b19",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check packages\" of job packages keeps its exact command, condition, and environment."
@@ -375,7 +375,7 @@
     {
       "id": "step:rust/Check Rust",
       "category": "workflow",
-      "oracleDigest": "sha256:b5ab037d5875d5b657ae6ea1927ed8b67ccd75ae6cf79edbe4295d7e833c9c43",
+      "oracleDigest": "sha256:386b8b6e36cbe0f545486cb49c444196554735f5a74b5ae5064ee760d77b17d1",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check Rust\" of job rust keeps its exact command, condition, and environment."
@@ -399,7 +399,7 @@
     {
       "id": "step:shards/Check core MBT",
       "category": "workflow",
-      "oracleDigest": "sha256:90e2378c922cd9c6c8f827eb4aecfd46d471e22b0c89ea0541f0eceaa730bed5",
+      "oracleDigest": "sha256:20293cb0628f3b1507c68065dce3cfbe926ef516c4775f4ab4ea6b0cd54c391c",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check core MBT\" of job shards keeps its exact command, condition, and environment."
@@ -407,7 +407,7 @@
     {
       "id": "step:shards/Check formal models",
       "category": "workflow",
-      "oracleDigest": "sha256:3733c1ba906d3fbcd25afe3a375bcfdd7a0ceff2e0f8d77325c8c25ad2e1d99b",
+      "oracleDigest": "sha256:53876f723a93f57604d826b5ac6e9fe11ee37427815d83f59bbc248067b52bf4",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check formal models\" of job shards keeps its exact command, condition, and environment."
@@ -461,5 +461,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:49b8861f465b2a4145d42ff6f5b28defc37ccfb41b2d2e785a552256d6770b16"
+  "manifestDigest": "sha256:fdad65240bd3bfa5ae1aa7b2131092b463de33bcd150ef932dfe6bc317277082"
 }

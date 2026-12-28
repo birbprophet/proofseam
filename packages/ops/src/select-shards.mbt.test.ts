@@ -50,7 +50,7 @@ const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
 });
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = loadFormalSuites(path.join(REPO_ROOT, "specs.json"));
-const LONGEST_SLOT_SECONDS = 100;
+const LONGEST_SLOT_SECONDS = 135;
 const BALANCE_SECONDS = 20;
 const BREAKS = Arr.makeBy(40, () => ({
   file: "docs/a.md",
@@ -777,11 +777,11 @@ it.effect(
       assert.include(coreStep, "CORE_FILES: ${{ matrix.shard.core_files }}");
       assert.include(
         coreStep,
-        'vp test run --project integration-witness --project integration-verifier --maxWorkers=3 --reporter=default --reporter=github-actions "${files[@]}"'
+        'vp test run --project integration-witness --project integration-verifier --maxWorkers=4 --reporter=default --reporter=github-actions "${files[@]}"'
       );
       assert.include(
         coreStep,
-        'vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=3 --reporter=default --reporter=github-actions'
+        'vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=4 --reporter=default --reporter=github-actions'
       );
       assert.include(
         step("Check formal models"),
@@ -790,7 +790,7 @@ it.effect(
       assert.include(step("Check formal models"), 'CARGO_INCREMENTAL: "1"');
       const formalStep = step("Check formal models");
       for (const line of [
-        'FORMAL_JOBS: "3"',
+        'FORMAL_JOBS: "4"',
         "FORMAL_SCOPED: ${{ matrix.shard.formal_scoped }}",
         "FORMAL_SLOTS: ${{ matrix.shard.formal_slots }}",
         "FORMAL_TOTAL: ${{ matrix.shard.formal_total }}",
@@ -829,7 +829,7 @@ it.effect(
               FAILING: input.failing,
               BASE: input.base,
               DIFF: "packages/core/src/verifier/sandbox.ts",
-              FORMAL_JOBS: "3",
+              FORMAL_JOBS: "4",
               FORMAL_SCOPED: input.scoped,
               FORMAL_SLOTS: input.slots,
               FORMAL_TOTAL: "9",

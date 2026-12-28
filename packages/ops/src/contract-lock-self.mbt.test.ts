@@ -241,8 +241,9 @@ const EDITS = {
     ],
   },
   lateFailure: {
-    find: "fail-fast: true",
-    replace: "fail-fast: false",
+    find: "      fail-fast: true\n      matrix:\n        shard: ${{ fromJSON",
+    replace:
+      "      fail-fast: false\n      matrix:\n        shard: ${{ fromJSON",
     breaks: ["job:shards"],
   },
   skippedJob: {
