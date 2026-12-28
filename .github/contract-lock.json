@@ -207,7 +207,7 @@
     {
       "id": "job:rust",
       "category": "workflow",
-      "oracleDigest": "sha256:fe345e4e7f7a07f2d0372ff6d67a6df1ea7a8a4b2f2e611b55b8e54579e090cb",
+      "oracleDigest": "sha256:b3052bd660debca0a0b9857d8cea008144edb34aa7bcc9bb67577c25e8e772a9",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job rust keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
@@ -375,7 +375,7 @@
     {
       "id": "step:rust/Check Rust",
       "category": "workflow",
-      "oracleDigest": "sha256:386b8b6e36cbe0f545486cb49c444196554735f5a74b5ae5064ee760d77b17d1",
+      "oracleDigest": "sha256:e61328d3b68f9b5ef62939e2b0e4871aa635d0dd90db88420d11ecd4a6ca792c",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check Rust\" of job rust keeps its exact command, condition, and environment."
@@ -461,5 +461,5 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:d96cc438e2213876cbe5abb7c65d775e615dcc3ccd969f2429dc58321e9b867d"
+  "manifestDigest": "sha256:eb4a2217051bedbca145b47953596a2b1c2284d81997c7593598e760af46f9dd"
 }

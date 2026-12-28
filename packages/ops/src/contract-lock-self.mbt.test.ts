@@ -354,9 +354,8 @@ const EDITS = {
     breaks: ["job:packages"],
   },
   weakRust: {
-    find: "          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core\n",
-    replace:
-      "          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core || true\n",
+    find: '          [[ "$RUST_PART" =~ ^[12]$ ]]\n',
+    replace: '          exit 0\n          [[ "$RUST_PART" =~ ^[12]$ ]]\n',
     breaks: ["step:rust/Check Rust", "neutralized-gate-command"],
   },
   weakFormal: {

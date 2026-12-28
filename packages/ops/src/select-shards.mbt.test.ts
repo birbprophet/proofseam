@@ -62,6 +62,7 @@ const SPLIT_SUITES = {
   "packages/ops/src/contract-lock-self.mbt.test.ts": { suites: 2, breaks: 54 },
   "packages/ops/src/dogfood-mint.mbt.test.ts": { suites: 2, breaks: 10 },
   "packages/ops/src/dogfood-statements.mbt.test.ts": { suites: 2, breaks: 32 },
+  "packages/cli/src/base-statements.mbt.test.ts": { suites: 2, breaks: 2 },
   "packages/cli/src/empty-run.mbt.test.ts": { suites: 2, breaks: 5 },
   "packages/cli/src/policy-check-integration.mbt.test.ts": {
     suites: 2,
@@ -133,7 +134,7 @@ const SPLIT_SUITES = {
     breaks: 89,
   },
   "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 10,
   },
   "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
@@ -152,6 +153,10 @@ const SPLIT_SUITES = {
   "packages/core/src/verifier/meta-source.mbt.test.ts": {
     suites: 2,
     breaks: 3,
+  },
+  "packages/core/src/verifier/olean-boundary.mbt.test.ts": {
+    suites: 2,
+    breaks: 4,
   },
   "packages/core/src/verifier/olean-extension.mbt.test.ts": {
     suites: 4,
@@ -198,7 +203,7 @@ const SPLIT_SUITES = {
     breaks: 4,
   },
   "packages/core/src/witness/zero-magic-constant.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 157,
   },
   "packages/ops/src/specs-anchors.mbt.test.ts": {
@@ -777,7 +782,7 @@ it.effect(
       assert.notInclude(wf, "statuses: write");
       assert.strictEqual(
         Str.split("mold-${{ env.MOLD_VERSION }}")(wf).length - 1,
-        17
+        18
       );
       const steps = Str.split("\n      - ")(wf);
       const step = (name: string): string => {

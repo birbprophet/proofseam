@@ -36,7 +36,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          filter: blob:none
           sparse-checkout: |
             package.json
             specs.json
@@ -209,7 +208,7 @@ jobs:
           set -euo pipefail
           vp run rust:check
   rust:
-    name: rust
+    name: rust (${{ matrix.part }})
     needs: [select]
     if: needs.select.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -217,6 +216,10 @@ jobs:
       contents: read
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: true
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -251,9 +254,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: rust/target
-          key: cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+          key: cargo-core-opt2-inc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
-            cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-
+            cargo-core-opt2-inc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-
+            cargo-core-opt2-inc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
             cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
       - name: Finish installing pinned Rust toolchain and tools
         run: |
@@ -288,17 +292,37 @@ jobs:
           fi
       - name: Check Rust
         env:
-          CARGO_INCREMENTAL: "0"
+          CARGO_INCREMENTAL: "1"
           CARGO_PROFILE_DEV_OPT_LEVEL: "2"
+          RUST_PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core
+          [[ "$RUST_PART" =~ ^[12]$ ]]
+          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib --no-run
+          list_out="$(cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --list --format=terse)"
+          mapfile -t all_tests < <(printf '%s\n' "$list_out" | sed -n 's/: test$//p' | LC_ALL=C sort)
+          [ "${#all_tests[@]}" -gt 0 ]
+          [ "$(printf '%s\n' "${all_tests[@]}" | wc -l)" -eq "$(printf '%s\n' "${all_tests[@]}" | LC_ALL=C sort -u | wc -l)" ]
+          mapfile -t mine < <(printf '%s\n' "${all_tests[@]}" | awk -v p="$RUST_PART" '((NR - 1) % 2) == (p - 1)')
+          [ "${#mine[@]}" -gt 0 ]
+          echo "proofseam-kcheck-core part $RUST_PART/2: running ${#mine[@]} of ${#all_tests[@]} lib tests"
+          out="$(mktemp)"
+          trap 'rm -f "$out"' EXIT
+          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --exact "${mine[@]}" | tee "$out"
+          passed="$(sed -nE 's/^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored; 0 measured;.*$/\1/p' "$out" | tail -n 1)"
+          if [ "$passed" != "${#mine[@]}" ]; then
+            echo "::error::expected ${#mine[@]} passed tests in part $RUST_PART/2, got ${passed:-none}" >&2
+            exit 1
+          fi
+          if [ "$RUST_PART" = "1" ]; then
+            cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --doc
+          fi
       - name: Save Rust target cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: rust/target
-          key: cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+          key: cargo-core-opt2-inc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
   rust-cli:
     name: rust-cli
     needs: [select]
