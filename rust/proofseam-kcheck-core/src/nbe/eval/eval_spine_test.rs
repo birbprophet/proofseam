@@ -1,3 +1,5 @@
+extern crate std;
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -343,6 +345,200 @@ fn reads_variable(core: &Core<'_>, term: TermId) -> bool {
         Node::App(f, x) => reads_variable(core, f) || reads_variable(core, x),
         node => matches!(node, Node::BVar(_)),
     }
+}
+
+const STACK_TEST_BYTES: usize = 2 * 1024 * 1024;
+const STACK_TEST_LIMITS: Limits = Limits {
+    max_steps: 4_000_000,
+    max_depth: 10_000,
+    max_nodes: 1 << 21,
+};
+
+fn build_right_nested(depth: usize, open: bool, two_arg: bool) -> Made<(Tables, TermId, TermId)> {
+    let mut tables = Tables::new(STACK_TEST_LIMITS, STACK_TEST_LIMITS.max_nodes);
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f_name = tables.intern_name("f").ok_or("f")?;
+    let a_name = tables.intern_name("a").ok_or("a")?;
+    let f = push(&mut tables, ExportNode::Const(f_name, empty))?;
+    let a = push(&mut tables, ExportNode::Const(a_name, empty))?;
+    let head = if two_arg {
+        push(&mut tables, ExportNode::App(f, a))?
+    } else {
+        f
+    };
+    let mut cur = if open {
+        push(&mut tables, ExportNode::BVar(0))?
+    } else {
+        a
+    };
+    for _ in 0..depth {
+        cur = push(&mut tables, ExportNode::App(head, cur))?;
+    }
+    let root = term_of(&tables, cur)?;
+    let arg = term_of(&tables, a)?;
+    Ok((tables, root, arg))
+}
+
+fn run_on_2mib<T: Send + 'static>(work: impl FnOnce() -> Made<T> + Send + 'static) -> Made<T> {
+    let handle = std::thread::Builder::new()
+        .stack_size(STACK_TEST_BYTES)
+        .spawn(work)
+        .map_err(|e| format!("spawn: {e}"))?;
+    handle.join().map_err(|_| String::from("thread panic"))?
+}
+
+fn eval_nested(depth: usize, open: bool, two_arg: bool, switches: Switches) -> Made<Val> {
+    run_on_2mib(move || {
+        let (tables, root, a) = build_right_nested(depth, open, two_arg)?;
+        let library = Library::new(Vec::new());
+        let mut core = Core::new(&tables, &library, STACK_TEST_LIMITS, switches, true, None);
+        let scope = if open {
+            let val = core
+                .eval(a, &Scope::empty())
+                .map_err(|e| format!("{e:?}"))?;
+            core.heap
+                .bind(&Scope::empty(), val)
+                .map_err(|e| format!("{e:?}"))?
+        } else {
+            Scope::empty()
+        };
+        let value = core.eval(root, &scope).map_err(|e| format!("{e:?}"))?;
+        assert_eq!((core.depth, core.args.len()), (0, 0));
+        Ok(value)
+    })
+}
+
+#[test]
+fn right_nested_apps_fit_within_2mib_stack() -> Made<()> {
+    for (depth, open, two_arg) in [
+        (4_500, false, false),
+        (6_000, true, false),
+        (4_500, false, true),
+        (6_000, true, true),
+    ] {
+        let all = eval_nested(depth, open, two_arg, Switches::ALL)?;
+        let none = eval_nested(depth, open, two_arg, Switches::NONE)?;
+        assert_eq!(all, none, "depth={depth} open={open} two_arg={two_arg}");
+    }
+    Ok(())
+}
+
+fn build_open_eight_arg() -> Made<(Tables, TermId, TermId, TermId)> {
+    let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let f_name = tables.intern_name("f").ok_or("f")?;
+    let a_name = tables.intern_name("a").ok_or("a")?;
+    let f = push(&mut tables, ExportNode::Const(f_name, empty))?;
+    let a = push(&mut tables, ExportNode::Const(a_name, empty))?;
+    let v = push(&mut tables, ExportNode::BVar(0))?;
+    let args = [v, a, a, a, a, a, a, a];
+    let spine = apply_all(&mut tables, f, &args)?;
+    let spine_id = term_of(&tables, spine)?;
+    let f_id = term_of(&tables, f)?;
+    let a_id = term_of(&tables, a)?;
+    Ok((tables, spine_id, f_id, a_id))
+}
+
+#[test]
+fn eight_arg_spill_uses_exact_capacity_and_step_counts() -> Made<()> {
+    let library = Library::new(Vec::new());
+    let (tables, spine, f, a) = build_open_eight_arg()?;
+    for (switches, expected_steps) in [(Switches::ALL, 3_u64), (Switches::NONE, 10_u64)] {
+        let mut core = Core::new(&tables, &library, LIMITS, switches, true, None);
+        assert_eq!(core.args.capacity(), 0);
+        let a_val = core
+            .eval(a, &Scope::empty())
+            .map_err(|e| format!("{e:?}"))?;
+        let scope = core
+            .heap
+            .bind(&Scope::empty(), a_val)
+            .map_err(|e| format!("{e:?}"))?;
+        core.steps = 0;
+        let actual = core.eval(spine, &scope).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(core.args.capacity(), 8, "switches={switches:?}");
+        assert_eq!(core.args.len(), 0);
+        assert_eq!(core.depth, 0);
+        assert_eq!(core.steps, expected_steps, "switches={switches:?}");
+        let mut ref_core = Core::new(&tables, &library, LIMITS, switches, true, None);
+        let ref_a = ref_core
+            .eval(a, &Scope::empty())
+            .map_err(|e| format!("{e:?}"))?;
+        let ref_scope = ref_core
+            .heap
+            .bind(&Scope::empty(), ref_a)
+            .map_err(|e| format!("{e:?}"))?;
+        ref_core.steps = 0;
+        let ref_val = general(&mut ref_core, spine, &ref_scope).map_err(|e| format!("{e:?}"))?;
+        assert_eq!((actual, core.steps), (ref_val, ref_core.steps));
+        let f_val = core
+            .eval(f, &Scope::empty())
+            .map_err(|e| format!("{e:?}"))?;
+        let expected = core
+            .heap
+            .apply(f_val, &[a_val; 8])
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(actual, expected, "switches={switches:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn reused_args_seven_to_eight_preserves_prior_elements() -> Made<()> {
+    let library = Library::new(Vec::new());
+    let (tables, spine, f, a) = build_open_eight_arg()?;
+    let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
+    let a_val = core
+        .eval(a, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+    let f_val = core
+        .eval(f, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+    let scope = core
+        .heap
+        .bind(&Scope::empty(), a_val)
+        .map_err(|e| format!("{e:?}"))?;
+    let prior: Vec<Val> = (0..7).map(|i| Val(100_u32.wrapping_add(i))).collect();
+    core.args.reserve_exact(7);
+    core.args.extend_from_slice(&prior);
+    assert_eq!((core.args.len(), core.args.capacity()), (7, 7));
+    let actual = core.eval(spine, &scope).map_err(|e| format!("{e:?}"))?;
+    assert_eq!(core.args, prior);
+    assert_eq!(core.depth, 0);
+    let expected = core
+        .heap
+        .apply(f_val, &[a_val; 8])
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
+#[test]
+fn fallible_arg_reservation_fails_closed_without_mutating_args() -> Made<()> {
+    let library = Library::new(Vec::new());
+    let (tables, spine, _f, a) = build_open_eight_arg()?;
+    let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
+    let a_val = core
+        .eval(a, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+    let scope = core
+        .heap
+        .bind(&Scope::empty(), a_val)
+        .map_err(|e| format!("{e:?}"))?;
+    super::arg_reserve_probe::set_fail_next(true);
+    assert_eq!(core.eval(spine, &scope), Err(Code::from(Fail::Nodes)));
+    assert_eq!(
+        (core.args.len(), core.args.capacity(), core.depth),
+        (0, 0, 0)
+    );
+
+    let prior: Vec<Val> = (0..7).map(|i| Val(200_u32.wrapping_add(i))).collect();
+    core.args.reserve_exact(7);
+    core.args.extend_from_slice(&prior);
+    super::arg_reserve_probe::set_fail_next(true);
+    assert_eq!(core.eval(spine, &scope), Err(Code::from(Fail::Nodes)));
+    assert_eq!(core.args, prior);
+    assert_eq!(core.depth, 0);
+    Ok(())
 }
 
 #[test]
