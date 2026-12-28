@@ -27,6 +27,8 @@ const KNOWN_MOST_KEPT: usize = 1 << 22;
 const CTX_MOST_KEPT: usize = 1 << 16;
 const ANCHOR_CONTEXT_CAP: usize = 1 << 20;
 const ANCHOR_BIT: u32 = 1 << 31;
+const SHARE_LOCALS_BIT: u32 = 1 << 31;
+const _: () = assert!(ID_LIMIT & SHARE_LOCALS_BIT == 0);
 const ROOT_MOST_KEPT: usize = 1 << 14;
 const APP1_L1_CAP: usize = 1 << 13;
 const CELL_L1_CAP: usize = 1 << 12;
@@ -226,10 +228,18 @@ pub struct Heap<'a> {
     pub(super) warm_binders: WarmBinders,
     pub(super) skips: Vec<(u32, u32)>,
     pub(super) spines: Spines,
-    max_nodes: usize,
-    share_locals: bool,
+    max_nodes_and_share: u32,
     anchor_contexts: u32,
 }
+
+#[cfg(all(not(test), target_pointer_width = "64"))]
+const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1448);
+#[cfg(all(not(test), target_pointer_width = "64"))]
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5552);
+#[cfg(all(not(test), target_pointer_width = "32"))]
+const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 760);
+#[cfg(all(not(test), target_pointer_width = "32"))]
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2952);
 
 #[inline]
 const fn is_deep(range: u32) -> bool {
@@ -300,12 +310,35 @@ impl<'a> Heap<'a> {
             warm_binders: WarmBinders::default(),
             skips: Vec::new(),
             spines: Spines::default(),
-            max_nodes: index(max_nodes.min(ID_LIMIT)),
-            share_locals,
+            max_nodes_and_share: Self::pack_config(max_nodes, share_locals),
             anchor_contexts: 0,
         };
         heap.clear();
         heap
+    }
+
+    #[inline]
+    const fn pack_config(max_nodes: u32, share_locals: bool) -> u32 {
+        let clamped = if max_nodes < ID_LIMIT {
+            max_nodes
+        } else {
+            ID_LIMIT
+        };
+        if share_locals {
+            clamped | SHARE_LOCALS_BIT
+        } else {
+            clamped
+        }
+    }
+
+    #[inline]
+    fn max_nodes(&self) -> usize {
+        index(self.max_nodes_and_share & !SHARE_LOCALS_BIT)
+    }
+
+    #[inline]
+    const fn share_locals(&self) -> bool {
+        self.max_nodes_and_share & SHARE_LOCALS_BIT != 0
     }
 
     #[must_use]
@@ -458,7 +491,7 @@ impl<'a> Heap<'a> {
         if level == VOID.level {
             return Err(Fail::Invalid.into());
         }
-        if self.slots.len() >= self.max_nodes || level >= ID_LIMIT {
+        if self.slots.len() >= self.max_nodes() || level >= ID_LIMIT {
             return Err(Fail::Nodes.into());
         }
         let id = u32::try_from(self.slots.len()).map_err(|_| Fail::Nodes)?;
@@ -795,7 +828,7 @@ impl<'a> Heap<'a> {
         hit(Event::AppNew);
         let level = self.level(head).max(self.level(arg));
         let start = u32::try_from(self.args.len()).map_err(|_| Fail::Nodes)?;
-        if self.args.len().saturating_add(1) > self.max_nodes {
+        if self.args.len().saturating_add(1) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
         let id = self.push_slot(Cell::App { start, count: 1 }, level, head)?;
@@ -830,7 +863,7 @@ impl<'a> Heap<'a> {
         hit(Event::AppNew);
         let level = self.level(head).max(self.level(a0)).max(self.level(a1));
         let start = u32::try_from(self.args.len()).map_err(|_| Fail::Nodes)?;
-        if self.args.len().saturating_add(2) > self.max_nodes {
+        if self.args.len().saturating_add(2) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
         let id = self.push_slot(Cell::App { start, count: 2 }, level, head)?;
@@ -923,7 +956,7 @@ impl<'a> Heap<'a> {
             level = level.max(self.level(arg));
         }
         let start = u32::try_from(self.args.len()).map_err(|_| Fail::Nodes)?;
-        if self.args.len().saturating_add(args.len()) > self.max_nodes {
+        if self.args.len().saturating_add(args.len()) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
         let id = self.push_slot(Cell::App { start, count }, level, head)?;
@@ -1008,7 +1041,7 @@ impl<'a> Heap<'a> {
         self.held(ty)?;
         let cell = Cell::Local { level, ty };
         let next = level.checked_add(1).ok_or(Fail::Nodes)?;
-        if !self.share_locals {
+        if !self.share_locals() {
             let id = self.push_slot(cell, next, Val::NONE)?;
             return Ok(Val(id));
         }
@@ -1202,7 +1235,44 @@ impl<'a> Heap<'a> {
 
     #[inline]
     fn anchor_cap(&self) -> usize {
-        self.max_nodes.clamp(CTX_MOST_KEPT, ANCHOR_CONTEXT_CAP)
+        self.max_nodes()
+            .clamp(CTX_MOST_KEPT, ANCHOR_CONTEXT_CAP)
+            .min(index(ID_LIMIT).saturating_sub(self.max_nodes()))
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn anchor_cap_for_test(max_nodes: u32) -> usize {
+        let clamped = index(max_nodes.min(ID_LIMIT));
+        clamped
+            .clamp(CTX_MOST_KEPT, ANCHOR_CONTEXT_CAP)
+            .min(index(ID_LIMIT).saturating_sub(clamped))
+    }
+
+    #[cfg(test)]
+    pub(super) const fn set_max_nodes_for_test(&mut self, max_nodes: u32) {
+        self.max_nodes_and_share = Self::pack_config(max_nodes, self.share_locals());
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(super) const fn contexts_len(&self) -> usize {
+        self.contexts.len()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(super) const fn known_contexts_stats(&self) -> (usize, usize, u32) {
+        (
+            self.known_contexts.size(),
+            self.known_contexts.len(),
+            self.known_contexts.stamp,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn known_contexts_seek(&self, parent: u32, value: Val) -> Result<u32, usize> {
+        self.known_contexts.seek(parent, value.0)
     }
 
     #[cfg(test)]
@@ -1241,7 +1311,7 @@ impl<'a> Heap<'a> {
             return Ok(());
         }
         let needed = self.anchor_ancestors(at);
-        if self.mandatory_contexts().saturating_add(needed) > self.max_nodes {
+        if self.mandatory_contexts().saturating_add(needed) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
         while at != 0 {
@@ -1287,7 +1357,7 @@ impl<'a> Heap<'a> {
             }
             Err(at) => {
                 let parent_needed = self.anchor_ancestors(parent);
-                if self.mandatory_contexts().saturating_add(parent_needed) >= self.max_nodes
+                if self.mandatory_contexts().saturating_add(parent_needed) >= self.max_nodes()
                     || self.contexts.len() >= index(ID_LIMIT)
                 {
                     return Err(Fail::Nodes.into());
@@ -1321,6 +1391,29 @@ impl<'a> Heap<'a> {
     }
 
     fn link_anchor(&mut self, parent: u32, value: Val) -> Result<Option<u32>, Code> {
+        self.link_anchor_inner(parent, value, |map, at, parent, value, id| {
+            map.try_put(at, parent, value, id)
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn link_anchor_with(
+        &mut self,
+        parent: u32,
+        value: Val,
+        try_alloc: impl FnOnce(usize) -> bool,
+    ) -> Result<Option<u32>, Code> {
+        self.link_anchor_inner(parent, value, |map, at, parent, value, id| {
+            map.try_put_with(at, parent, value, id, try_alloc)
+        })
+    }
+
+    fn link_anchor_inner(
+        &mut self,
+        parent: u32,
+        value: Val,
+        put: impl FnOnce(&mut PairMap<CTX_MOST_KEPT>, usize, u32, u32, u32) -> bool,
+    ) -> Result<Option<u32>, Code> {
         match self.known_contexts.seek(parent, value.0) {
             Ok(id) => Ok(Some(id)),
             Err(at) => {
@@ -1359,6 +1452,9 @@ impl<'a> Heap<'a> {
                         return Ok(None);
                     }
                 }
+                if !put(&mut self.known_contexts, at, parent, value.0, id) {
+                    return Ok(None);
+                }
                 self.contexts.push(Context {
                     parent,
                     jump,
@@ -1367,7 +1463,6 @@ impl<'a> Heap<'a> {
                     level: level | ANCHOR_BIT,
                 });
                 self.anchor_contexts = self.anchor_contexts.saturating_add(1);
-                self.known_contexts.put(at, parent, value.0, id);
                 Ok(Some(id))
             }
         }
@@ -1887,7 +1982,7 @@ impl<'a> Heap<'a> {
             0
         } else {
             let env = u32::try_from(self.pool.len()).map_err(|_| Fail::Nodes)?;
-            if self.pool.len().saturating_add(1) > self.max_nodes {
+            if self.pool.len().saturating_add(1) > self.max_nodes() {
                 return Err(Fail::Nodes.into());
             }
             env
@@ -1943,7 +2038,7 @@ impl<'a> Heap<'a> {
             }
         }
         let env = u32::try_from(self.pool.len()).map_err(|_| Fail::Nodes)?;
-        if self.pool.len().saturating_add(wanted.len()) > self.max_nodes {
+        if self.pool.len().saturating_add(wanted.len()) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
         let id = self.push_slot(shape.cell(term, env), level, Val::NONE)?;

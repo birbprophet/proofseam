@@ -514,6 +514,62 @@ impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
         }
     }
 
+    #[inline]
+    pub fn try_put(&mut self, at: usize, a: u32, b: u32, id: u32) -> bool {
+        self.try_put_inner(at, a, b, id, |size| try_vec(size, PairSlot::EMPTY))
+    }
+
+    #[cfg(test)]
+    pub(super) fn try_put_with(
+        &mut self,
+        at: usize,
+        a: u32,
+        b: u32,
+        id: u32,
+        try_alloc: impl FnOnce(usize) -> bool,
+    ) -> bool {
+        self.try_put_inner(at, a, b, id, |size| {
+            if try_alloc(size) {
+                try_vec(size, PairSlot::EMPTY)
+            } else {
+                None
+            }
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn try_put_inner(
+        &mut self,
+        at: usize,
+        a: u32,
+        b: u32,
+        id: u32,
+        alloc: impl FnOnce(usize) -> Option<Vec<PairSlot>>,
+    ) -> bool {
+        let Some(next_len) = self.len.checked_add(1) else {
+            return false;
+        };
+        if next_len <= map_room(self.slots.len(), PAIR_LARGE) {
+            if let Some(slot) = self.slots.get_mut(at) {
+                *slot = PairSlot {
+                    a,
+                    b,
+                    id,
+                    stamp: self.stamp,
+                };
+                self.len = next_len;
+                return true;
+            }
+            return false;
+        }
+        self.try_grow_with(a, b, id, alloc)
+    }
+
     #[cold]
     fn grow(&mut self, a: u32, b: u32, id: u32) {
         let size = self.slots.len().wrapping_mul(2).max(START);
@@ -532,6 +588,49 @@ impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
             stamp: self.stamp,
         });
         self.len = self.len.saturating_add(1);
+    }
+
+    #[cold]
+    fn try_grow_with(
+        &mut self,
+        a: u32,
+        b: u32,
+        id: u32,
+        alloc: impl FnOnce(usize) -> Option<Vec<PairSlot>>,
+    ) -> bool {
+        let size = if self.slots.is_empty() {
+            START
+        } else {
+            let Some(next) = self.slots.len().checked_mul(2) else {
+                return false;
+            };
+            next
+        };
+        if !size.is_power_of_two() || size <= self.slots.len() {
+            return false;
+        }
+        let Some(fresh) = alloc(size) else {
+            return false;
+        };
+        if fresh.len() != size {
+            return false;
+        }
+        let old = core::mem::replace(&mut self.slots, fresh);
+        let mut count = 0_usize;
+        for slot in old {
+            if slot.stamp == self.stamp {
+                self.place(slot);
+                count = count.saturating_add(1);
+            }
+        }
+        self.place(PairSlot {
+            a,
+            b,
+            id,
+            stamp: self.stamp,
+        });
+        self.len = count.saturating_add(1);
+        true
     }
 
     #[inline]
