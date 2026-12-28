@@ -7,7 +7,7 @@ use super::super::super::state::{Core, Switches};
 use super::super::super::tables::Tables;
 use super::super::super::term::{Node, TermId};
 use super::super::super::value::{Scope, Val};
-use super::{FvWork, MAX_CAPTURE_RANGE, SPARSE_CAP, TAG_SPARSE, WARM_WORDS};
+use super::{FvWork, SMALL_CAP, SPARSE_CAP, TAG_SPARSE, WARM_WORDS};
 use crate::expr::ExportNode;
 use crate::level::Level;
 use crate::limits::Limits;
@@ -696,7 +696,7 @@ fn dense_fallback_preserves_legacy_range_256_budgets_and_soundness() -> Res<()> 
         assert!(warm_total <= main_steps);
         assert!(warm_total < none_total);
         assert!(warm.heap.warm_binders.words.len() <= WARM_WORDS);
-        if usize::try_from(captures).unwrap_or(usize::MAX) > SPARSE_CAP {
+        if usize::try_from(captures).unwrap_or(usize::MAX) > SMALL_CAP {
             check_dense_fallback_tamper(&mut warm, prop_w, tail_w, captures, offset, depth)?;
         }
     }
@@ -793,13 +793,13 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
 
     let mut work = FvWork::new();
     assert!(work.collect(&core.heap.terms, app, 0));
-    assert_eq!(work.active, alloc::vec![30, 70]);
+    assert!(work.active.iter().copied().eq([30, 70]));
 
     let pi3 = core.make(Node::Pi(prop, pi2))?;
     let app3 = core.make(Node::App(pi3, b70))?;
     let mut work3 = FvWork::new();
     assert!(work3.collect(&core.heap.terms, app3, 0));
-    assert_eq!(work3.active, alloc::vec![29, 70]);
+    assert!(work3.active.iter().copied().eq([29, 70]));
 
     let b34 = core.make(Node::BVar(34))?;
     let mut pi5 = b34;
@@ -809,7 +809,7 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
     let app5 = core.make(Node::App(pi5, b70))?;
     let mut work5 = FvWork::new();
     assert!(work5.collect(&core.heap.terms, app5, 0));
-    assert_eq!(work5.active, alloc::vec![29, 70]);
+    assert!(work5.active.iter().copied().eq([29, 70]));
 
     let mut pi33 = b32;
     for _ in 0..33_u32 {
@@ -818,7 +818,7 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
     let app33 = core.make(Node::App(pi33, b70))?;
     let mut work33 = FvWork::new();
     assert!(work33.collect(&core.heap.terms, app33, 0));
-    assert_eq!(work33.active, alloc::vec![70]);
+    assert!(work33.active.iter().copied().eq([70]));
 
     let mut inner = prop;
     for _ in 0..10_u32 {
@@ -877,8 +877,8 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
 fn over_sparse_cap_far_run_skips_safely_without_rollover_or_corruption() -> Res<()> {
     let tables = Tables::new(BIG, BIG.max_nodes);
     let library = Library::new(Vec::new());
-    let sparse_plus = u32::try_from(SPARSE_CAP.saturating_add(16)).unwrap_or(200);
-    let dense_plus = MAX_CAPTURE_RANGE.saturating_add(16);
+    let sparse_plus = u32::try_from(SPARSE_CAP.saturating_add(16)).map_err(|_| Fail::Nodes)?;
+    let dense_plus = u32::try_from(SPARSE_CAP.saturating_add(1)).map_err(|_| Fail::Nodes)?;
     for (count, base_offset) in [(sparse_plus, 200_u32), (dense_plus, 16_u32)] {
         let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
         let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
@@ -947,6 +947,119 @@ fn build_dense_capture_pair(
         changed = core.make(Node::Pi(v, changed))?;
     }
     Ok((prop, orig, changed))
+}
+
+#[test]
+fn wide_capture_boundaries_match_uncached_and_keep_shared_suffixes() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    for count in [128_u32, 129, 144, 256, 512, 1024, 2047, 2048] {
+        for switches in [Switches::ALL, Switches::NONE] {
+            let mut core = Core::new(&tables, &library, BIG, switches, true, None);
+            let (prop, tail, changed) = build_dense_capture_pair(&mut core, count, 301, 0)?;
+            let zero = core.levels.zero();
+            let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+            let dom = core.sort(zero)?;
+            let other = core.sort(one)?;
+            let spec = |tag, tail, right_cap| PairSpec {
+                root: 0,
+                tail,
+                prop,
+                tag,
+                step0: dom,
+                filler: dom,
+                left_cap: dom,
+                right_cap,
+                depth: count.saturating_add(298),
+                lam: false,
+            };
+            let (a, b) = wrap_pair(&mut core, spec(0, tail, dom))?;
+            assert!(core.conv(a, b)?);
+            let admitted = switches == Switches::ALL && count <= 2047;
+            let words = &core.heap.warm_binders.words;
+            assert!(words.len() <= super::WARM_RUN.saturating_mul(2));
+            if admitted {
+                assert_eq!(words.get(..2), Some([TAG_SPARSE, count].as_slice()));
+                let end = usize::try_from(count.saturating_mul(2).saturating_add(2))
+                    .map_err(|_| Fail::Nodes)?;
+                let pairs = words.get(2..end).ok_or(Fail::Invalid)?;
+                assert!(
+                    pairs
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .zip(301_u32..)
+                        .all(|(&pair, idx)| pair == [idx, dom.0])
+                );
+            }
+            let (a, b) = wrap_pair(&mut core, spec(1, tail, dom))?;
+            let (eq, steps, nodes) = measure_conv(&mut core, a, b)?;
+            assert!(eq);
+            assert_eq!((steps, nodes) == (4, 0), admitted);
+            let (a, b) = wrap_pair(&mut core, spec(2, changed, dom))?;
+            let (eq, steps, _) = measure_conv(&mut core, a, b)?;
+            assert!(eq);
+            if count == 129 && switches == Switches::ALL {
+                assert!(steps <= 8);
+            }
+            let saved = core.heap.warm_binders.clone();
+            core.caches.begin_pending();
+            let (a, b) = wrap_pair(&mut core, spec(3, tail, other))?;
+            assert!(!core.conv(a, b)?);
+            core.caches.end_pending();
+            assert_eq!(core.heap.warm_binders, saved);
+            let (a, b) = wrap_pair(&mut core, spec(4, tail, Val::NONE))?;
+            assert_eq!(core.conv(a, b), Err(Fail::Loose.into()));
+            core.reset();
+            assert_eq!(core.heap.warm_binders, WarmBinders::default());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn shifted_wide_domains_match_shadowing_model_and_visit_limit() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+    let prop = core.make(Node::Sort(core.levels.zero()))?;
+    for count in [128_u32, 129, 2047, 2048] {
+        let mut body = core.make(Node::BVar(0))?;
+        for idx in (1..=count).rev() {
+            let var = core.make(Node::BVar(idx))?;
+            body = core.make(Node::App(body, var))?;
+        }
+        let root = core.make(Node::Lam(prop, body))?;
+        let mut work = FvWork::new();
+        assert_eq!(work.collect(&core.heap.terms, root, 31), count <= 2047);
+        if count > 2047 {
+            assert!(work.dom_spans.is_empty());
+            continue;
+        }
+        let visits = work.visits;
+        assert!(work.collect(&core.heap.terms, root, 31));
+        assert_eq!(work.visits, visits);
+        assert!(
+            work.active
+                .iter()
+                .copied()
+                .eq(31..31_u32.saturating_add(count))
+        );
+        work.active.remove_bound(31);
+        assert!(
+            work.active
+                .iter()
+                .copied()
+                .eq(32..31_u32.saturating_add(count))
+        );
+        let mut limited = FvWork::new();
+        limited.visits = super::FV_VISIT_CAP.saturating_sub(visits).saturating_add(1);
+        assert!(!limited.collect(&core.heap.terms, root, 31));
+        assert_eq!(limited.visits, super::FV_VISIT_CAP);
+        assert!(limited.dom_spans.is_empty());
+        assert_eq!(limited.active.len(), 0);
+    }
+    Ok(())
 }
 
 fn check_sparse_chosen_when_strictly_shorter(tables: &Tables, library: &Library) -> Res<()> {
