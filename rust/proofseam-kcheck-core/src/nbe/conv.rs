@@ -47,6 +47,35 @@ enum Step {
     Stuck(Val, Val),
 }
 
+#[derive(Clone, Copy)]
+struct ConvProjFrame {
+    a: Val,
+    b: Val,
+    start: u64,
+}
+
+struct ProjUnwind {
+    stuck_a: Val,
+    stuck_b: Val,
+    ty_a: Option<(Val, Val)>,
+    ty_b: Option<(Val, Val)>,
+    last_prop: (Val, bool),
+    last_unit: (Val, bool),
+}
+
+impl ProjUnwind {
+    const fn new() -> Self {
+        Self {
+            stuck_a: Val::NONE,
+            stuck_b: Val::NONE,
+            ty_a: None,
+            ty_b: None,
+            last_prop: (Val::NONE, false),
+            last_unit: (Val::NONE, false),
+        }
+    }
+}
+
 impl Core<'_> {
     pub(super) fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
         if let Some(known) = self.known_pair(a, b) {
@@ -560,13 +589,153 @@ impl Core<'_> {
                     value: inner,
                 },
             ) if name == other && idx == at => {
-                Ok(self.conv(value, inner)? && self.spines(a, b, NAMELESS)?)
+                if self.meter_frames() {
+                    Ok(self.conv(value, inner)? && self.spines(a, b, NAMELESS)?)
+                } else {
+                    self.congruent_proj(a, b, value, inner)
+                }
             }
             (Cell::Local { .. }, Cell::Local { .. }) => {
                 Ok(left == right && self.spines(a, b, NAMELESS)?)
             }
             _ => Ok(false),
         }
+    }
+
+    fn proj_type_step(&mut self, state: &mut Option<(Val, Val)>, at: Val) -> Res<Val> {
+        let found = if let Some((prev, prev_ty)) = *state
+            && let Cell::Proj { name, idx, value } = self.heap.cell(at)
+            && value == prev
+        {
+            self.projected_type(name, idx, value, prev_ty)?
+        } else {
+            self.infer(at)?
+        };
+        *state = Some((at, found));
+        Ok(found)
+    }
+
+    fn retry_proj_frame(&mut self, state: &mut ProjUnwind, a: Val, b: Val) -> Res<bool> {
+        let bare_a = match self.heap.cell(a) {
+            Cell::Proj { value, .. } => Some(value),
+            _ => None,
+        };
+        let bare_b = match self.heap.cell(b) {
+            Cell::Proj { value, .. } => Some(value),
+            _ => None,
+        };
+        let next_a = if let Some(inner) = bare_a
+            && inner == state.stuck_a
+        {
+            a
+        } else {
+            self.whnf(a, Mode::Core)?
+        };
+        let next_b = if let Some(inner) = bare_b
+            && inner == state.stuck_b
+        {
+            b
+        } else {
+            self.whnf(b, Mode::Core)?
+        };
+        if next_a != a || next_b != b {
+            state.stuck_a = Val::NONE;
+            state.stuck_b = Val::NONE;
+            state.ty_a = None;
+            state.ty_b = None;
+            return self.conv(next_a, next_b);
+        }
+        if bare_a.is_some() {
+            state.stuck_a = a;
+        }
+        if bare_b.is_some() {
+            state.stuck_b = b;
+        }
+        let ta = self.proj_type_step(&mut state.ty_a, a)?;
+        let is_prop = if state.last_prop.0 == ta {
+            state.last_prop.1
+        } else {
+            let p = self.is_prop(ta)?;
+            state.last_prop = (ta, p);
+            p
+        };
+        if is_prop {
+            let tb = self.proj_type_step(&mut state.ty_b, b)?;
+            return self.conv(ta, tb);
+        }
+        let is_unit = if state.last_unit.0 == ta {
+            state.last_unit.1
+        } else {
+            let u = self.unit_like(ta)?;
+            state.last_unit = (ta, u);
+            u
+        };
+        if is_unit {
+            let tb = self.proj_type_step(&mut state.ty_b, b)?;
+            return self.conv(ta, tb);
+        }
+        Ok(false)
+    }
+
+    fn congruent_proj(&mut self, a: Val, b: Val, mut cur_a: Val, mut cur_b: Val) -> Res<bool> {
+        let mut frames = Vec::new();
+        let result = (|| {
+            self.push_child_frame(&mut frames, ConvProjFrame { a, b, start: 0 }, false)?;
+            let mut ok = loop {
+                if let Some(known) = self.known_pair(cur_a, cur_b) {
+                    break known;
+                }
+                let (left, right) = (self.heap.head(cur_a), self.heap.head(cur_b));
+                let (
+                    Cell::Proj {
+                        name,
+                        idx,
+                        value: next_a,
+                    },
+                    Cell::Proj {
+                        name: other,
+                        idx: at,
+                        value: next_b,
+                    },
+                ) = (self.heap.cell(left), self.heap.cell(right))
+                else {
+                    break self.conv(cur_a, cur_b)?;
+                };
+                if name != other || idx != at {
+                    break self.conv(cur_a, cur_b)?;
+                }
+                let start = self.steps;
+                self.push_child_frame(
+                    &mut frames,
+                    ConvProjFrame {
+                        a: cur_a,
+                        b: cur_b,
+                        start,
+                    },
+                    false,
+                )?;
+                self.tick()?;
+                hit(Event::ConvCompare);
+                cur_a = next_a;
+                cur_b = next_b;
+            };
+            let mut state = ProjUnwind::new();
+            while let Some(frame) = frames.last().copied() {
+                if ok {
+                    ok = self.spines(frame.a, frame.b, NAMELESS)?;
+                }
+                if frames.len() > 1 {
+                    if !ok {
+                        ok = self.retry_proj_frame(&mut state, frame.a, frame.b)?;
+                    }
+                    self.finish_pair(frame.a, frame.b, frame.start, Ok(ok));
+                }
+                let _ = self.pop_child_frame(&mut frames, false);
+            }
+            Ok(ok)
+        })();
+        self.drop_child_frames(&mut frames, false);
+        result
     }
 
     fn offset(&mut self, a: Val, left: &Look, b: Val, right: &Look) -> Res<Option<bool>> {

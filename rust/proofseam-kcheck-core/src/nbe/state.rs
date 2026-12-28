@@ -26,6 +26,13 @@ pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 22;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum FrameDepth {
+    Root,
+    Metered,
+    Elided,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Mode {
     Cheap,
     Core,
@@ -636,6 +643,94 @@ impl<'a> Core<'a> {
     #[inline]
     pub(super) const fn leave(&mut self) {
         self.depth = self.depth.wrapping_sub(1);
+    }
+
+    #[inline]
+    pub(super) const fn meter_frames(&self) -> bool {
+        self.speculating || self.caches.pending.is_some()
+    }
+
+    #[inline]
+    pub(super) const fn release_depth(&mut self, depth: FrameDepth) {
+        match depth {
+            FrameDepth::Root => {}
+            FrameDepth::Metered => self.leave(),
+            FrameDepth::Elided => self.elided_depth = self.elided_depth.saturating_sub(1),
+        }
+    }
+
+    #[inline]
+    const fn child_depth(has_parent: bool, metered: bool) -> FrameDepth {
+        if !has_parent {
+            FrameDepth::Root
+        } else if metered {
+            FrameDepth::Metered
+        } else {
+            FrameDepth::Elided
+        }
+    }
+
+    pub(super) fn push_frame<T>(
+        &mut self,
+        frames: &mut Vec<T>,
+        frame: T,
+        depth: FrameDepth,
+    ) -> Res<()> {
+        match depth {
+            FrameDepth::Root => {}
+            FrameDepth::Metered => self.enter()?,
+            FrameDepth::Elided => {
+                self.elided_depth = self.elided_depth.checked_add(1).ok_or(Fail::Nodes)?;
+            }
+        }
+        let limit = index(self.limits.max_nodes);
+        let remaining = limit.saturating_sub(self.outer_eval_frames);
+        let grow = frames.len().max(1).min(remaining);
+        if remaining == 0
+            || (frames.len() == frames.capacity() && frames.try_reserve_exact(grow).is_err())
+        {
+            self.release_depth(depth);
+            return Err(Fail::Nodes.into());
+        }
+        let Some(next) = self.outer_eval_frames.checked_add(1) else {
+            self.release_depth(depth);
+            return Err(Fail::Nodes.into());
+        };
+        frames.push(frame);
+        self.outer_eval_frames = next;
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) fn pop_frame<T>(&mut self, frames: &mut Vec<T>, depth: FrameDepth) -> Option<T> {
+        let frame = frames.pop()?;
+        self.outer_eval_frames = self.outer_eval_frames.saturating_sub(1);
+        self.release_depth(depth);
+        Some(frame)
+    }
+
+    #[inline]
+    pub(super) fn push_child_frame<T>(
+        &mut self,
+        frames: &mut Vec<T>,
+        frame: T,
+        metered: bool,
+    ) -> Res<()> {
+        self.push_frame(
+            frames,
+            frame,
+            Self::child_depth(!frames.is_empty(), metered),
+        )
+    }
+
+    #[inline]
+    pub(super) fn pop_child_frame<T>(&mut self, frames: &mut Vec<T>, metered: bool) -> Option<T> {
+        self.pop_frame(frames, Self::child_depth(frames.len() > 1, metered))
+    }
+
+    #[inline]
+    pub(super) fn drop_child_frames<T>(&mut self, frames: &mut Vec<T>, metered: bool) {
+        while self.pop_child_frame(frames, metered).is_some() {}
     }
 
     #[inline]
