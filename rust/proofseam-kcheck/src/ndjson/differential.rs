@@ -17,7 +17,6 @@ const ALL: u32 = u32::MAX;
 const SWITCHES: u32 = 11;
 const SHARED_LOCALS: u32 = 1 << 8;
 const KEPT_ARENAS: u32 = 1 << 9;
-const WORKERS: u64 = 4;
 const STACK: usize = 64 << 20;
 const LIMITS: Limits = Limits {
     max_steps: 2_000_000,
@@ -507,35 +506,24 @@ fn field(line: &str, key: &str) -> Option<String> {
     tail.get(..end).map(String::from)
 }
 
-fn sweep(cases: u64, case: impl Fn(u64) -> Result<Option<bool>> + Sync) -> Result<(u32, u32)> {
-    let case = &case;
+fn sweep(cases: u64, case: impl Fn(u64) -> Result<Option<bool>> + Send) -> Result<(u32, u32)> {
     thread::scope(|scope| {
-        let workers: std::io::Result<Vec<_>> = (0..WORKERS)
-            .map(|worker| {
-                thread::Builder::new()
-                    .stack_size(STACK)
-                    .spawn_scoped(scope, move || {
-                        let (mut accepted, mut rejected) = (0_u32, 0_u32);
-                        for id in (0..cases).filter(|id| id % WORKERS == worker) {
-                            match case(id)? {
-                                Some(true) => accepted = accepted.saturating_add(1),
-                                Some(false) => rejected = rejected.saturating_add(1),
-                                None => {}
-                            }
-                        }
-                        Ok::<_, String>((accepted, rejected))
-                    })
+        thread::Builder::new()
+            .stack_size(STACK)
+            .spawn_scoped(scope, move || {
+                let (mut accepted, mut rejected) = (0_u32, 0_u32);
+                for id in 0..cases {
+                    match case(id)? {
+                        Some(true) => accepted = accepted.saturating_add(1),
+                        Some(false) => rejected = rejected.saturating_add(1),
+                        None => {}
+                    }
+                }
+                Ok::<_, String>((accepted, rejected))
             })
-            .collect();
-        let mut total = (0_u32, 0_u32);
-        for worker in workers.map_err(|err| err.to_string())? {
-            let (accepted, rejected) = worker.join().map_err(|_| "worker failed")??;
-            total = (
-                total.0.saturating_add(accepted),
-                total.1.saturating_add(rejected),
-            );
-        }
-        Ok(total)
+            .map_err(|err| err.to_string())?
+            .join()
+            .map_err(|_| String::from("worker failed"))?
     })
 }
 
