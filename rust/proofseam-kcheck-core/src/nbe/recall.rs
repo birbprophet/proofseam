@@ -680,6 +680,12 @@ const fn far_pending(entry: &[u32; 4]) -> bool {
     entry[2] & FAR_PENDING != 0
 }
 
+#[derive(Clone, Copy, Debug)]
+enum FarTier {
+    Far,
+    Deep,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct SoftFar {
     pub(super) slots: Vec<[u32; 4]>,
@@ -689,14 +695,11 @@ pub(super) struct SoftFar {
     pub(super) len: usize,
     mark: Option<usize>,
     kept: usize,
-    words_cap: usize,
-    buf_cap: usize,
-    words_kept: usize,
-    buf_kept: usize,
+    tier: FarTier,
 }
 
 impl SoftFar {
-    const fn new(words_cap: usize, buf_cap: usize, words_kept: usize, buf_kept: usize) -> Self {
+    const fn new(tier: FarTier) -> Self {
         Self {
             slots: Vec::new(),
             words: Vec::new(),
@@ -705,31 +708,37 @@ impl SoftFar {
             len: 0,
             mark: None,
             kept: 0,
-            words_cap,
-            buf_cap,
-            words_kept,
-            buf_kept,
+            tier,
         }
     }
 
     #[inline]
     pub(super) const fn buf_cap(&self) -> usize {
-        self.buf_cap
+        match self.tier {
+            FarTier::Far => FAR_BUF_CAP,
+            FarTier::Deep => DEEP_BUF_CAP,
+        }
     }
 
-    #[cfg(test)]
     pub(super) const fn words_cap(&self) -> usize {
-        self.words_cap
+        match self.tier {
+            FarTier::Far => FAR_WORDS_CAP,
+            FarTier::Deep => DEEP_WORDS_CAP,
+        }
     }
 
-    #[cfg(test)]
     pub(super) const fn words_kept(&self) -> usize {
-        self.words_kept
+        match self.tier {
+            FarTier::Far => FAR_WORDS_CAP,
+            FarTier::Deep => 0,
+        }
     }
 
-    #[cfg(test)]
     pub(super) const fn buf_kept(&self) -> usize {
-        self.buf_kept
+        match self.tier {
+            FarTier::Far => FAR_BUF_CAP,
+            FarTier::Deep => 0,
+        }
     }
 
     #[must_use]
@@ -776,7 +785,7 @@ impl SoftFar {
             .buf
             .get(span.0..span.1)
             .and_then(|key| u32::try_from(key.len()).ok())
-            .filter(|&len| len != 0 && len & FAR_PENDING == 0 && index(len) <= self.words_cap)
+            .filter(|&len| len != 0 && len & FAR_PENDING == 0 && index(len) <= self.words_cap())
         else {
             return false;
         };
@@ -784,7 +793,7 @@ impl SoftFar {
             self.mark = None;
         }
         let mut evicted = false;
-        if self.words.len().saturating_add(index(key_len)) > self.words_cap {
+        if self.words.len().saturating_add(index(key_len)) > self.words_cap() {
             if pending {
                 return false;
             }
@@ -972,7 +981,7 @@ impl SoftFar {
         self.buf.clear();
         self.mark = None;
         self.kept = 0;
-        if self.words_kept == 0 {
+        if self.words_kept() == 0 {
             self.slots = Vec::new();
             self.words = Vec::new();
             self.noted = Vec::new();
@@ -985,10 +994,10 @@ impl SoftFar {
             self.words.clear();
             self.len = 0;
         }
-        if self.words.capacity() > self.words_kept {
+        if self.words.capacity() > self.words_kept() {
             self.words = Vec::new();
         }
-        if self.buf.capacity() > self.buf_kept {
+        if self.buf.capacity() > self.buf_kept() {
             self.buf = Vec::new();
         }
     }
@@ -1003,6 +1012,28 @@ pub(super) struct WarmBinders {
 }
 
 #[derive(Clone, Debug)]
+pub(super) struct ChainEntry {
+    pub(super) tagged: u32,
+    pub(super) root: u32,
+    pub(super) near: [u32; 31],
+    pub(super) chain: u32,
+    pub(super) value: Val,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ChainTable {
+    pub(super) entries: Vec<ChainEntry>,
+}
+
+impl ChainTable {
+    pub(super) const fn tables_size(&self) -> usize {
+        self.entries
+            .capacity()
+            .saturating_mul(size_of::<ChainEntry>())
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Recall {
     pub(super) evictions: u64,
     tiny: TinyTable,
@@ -1013,9 +1044,13 @@ pub struct Recall {
     soft_wide: Table<WIDE>,
     pub(super) soft_far: SoftFar,
     pub(super) soft_deep: SoftFar,
+    pub(super) soft_chain: ChainTable,
     cells: Memo,
     noted: Vec<u64>,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Recall>() <= 952);
 
 impl Default for Recall {
     fn default() -> Self {
@@ -1034,8 +1069,11 @@ impl Recall {
             soft_tiny: TinyTable::new(),
             soft_near: Table::new(),
             soft_wide: Table::new(),
-            soft_far: SoftFar::new(FAR_WORDS_CAP, FAR_BUF_CAP, FAR_WORDS_CAP, FAR_BUF_CAP),
-            soft_deep: SoftFar::new(DEEP_WORDS_CAP, DEEP_BUF_CAP, 0, 0),
+            soft_far: SoftFar::new(FarTier::Far),
+            soft_deep: SoftFar::new(FarTier::Deep),
+            soft_chain: ChainTable {
+                entries: Vec::new(),
+            },
             cells: Memo::new(MOST, true),
             noted: Vec::new(),
         }
@@ -1139,7 +1177,8 @@ impl Recall {
             .saturating_add(self.wide.held())
             .saturating_add(self.soft_wide.held())
             .saturating_add(self.soft_far.held())
-            .saturating_add(self.soft_deep.held());
+            .saturating_add(self.soft_deep.held())
+            .saturating_add(self.soft_chain.entries.len());
         tables.saturating_add(self.cells.held())
     }
 
@@ -1178,6 +1217,7 @@ impl Recall {
         self.soft_wide.clear();
         self.soft_far.clear();
         self.soft_deep.clear();
+        self.soft_chain.entries = Vec::new();
         self.cells.clear();
         self.noted.clear();
     }
