@@ -110,7 +110,7 @@ const SPLIT_SUITES = {
     breaks: 2,
   },
   "packages/core/src/verifier/decidable-audit.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 6,
   },
   "packages/ops/src/driver-catch-guard.mbt.test.ts": {
@@ -134,7 +134,7 @@ const SPLIT_SUITES = {
     breaks: 89,
   },
   "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts": {
-    suites: 3,
+    suites: 5,
     breaks: 10,
   },
   "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
@@ -1668,6 +1668,10 @@ it.effect(
         )
       );
       assert.isAtMost(packFormalShards(SUITES).length, 28);
+      assert.isAtMost(
+        8 + fullDog.length + fullCore.length + packFormalShards(SUITES).length,
+        40
+      );
       assert.deepStrictEqual(
         Arr.sort(
           Arr.flatMap(fullDog, (s) => [...s.modules]),
@@ -1802,6 +1806,61 @@ it.effect(
       });
       assert.deepStrictEqual(opsTestPlan.coreFiles, []);
       assert.deepStrictEqual(opsTestPlan.dogfoodModules, []);
+
+      const arenaPlan = selectPlan({
+        files: [
+          "packages/ops/src/arena-kcheck.ts",
+          "packages/ops/src/arena-kcheck.mbt.test.ts",
+        ],
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual([...arenaPlan.ids], ["packages", "core-mbt"]);
+      assert.isFalse(arenaPlan.fullFormal);
+      assert.deepStrictEqual(arenaPlan.coreFiles, []);
+      assert.deepStrictEqual(arenaPlan.dogfoodModules, []);
+      const arenaOut = buildSelectOutput({
+        ...arenaPlan,
+        suites: SUITES,
+        changed: ["packages/ops/src/arena-kcheck.ts"],
+        coreCandidates,
+        leanModules,
+      });
+      assert.deepStrictEqual([...arenaOut.matrix], []);
+      assert.isFalse(arenaOut.has_shards);
+      assert.isTrue(arenaOut.packages);
+      assert.isFalse(arenaOut.rust);
+
+      const kcheckCorePlan = selectPlan({
+        files: ["rust/proofseam-kcheck-core/src/nbe/natural.rs"],
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual(
+        [...kcheckCorePlan.ids],
+        ["lean", "rust", "core-mbt"]
+      );
+      assert.deepStrictEqual(kcheckCorePlan.coreFiles, [
+        "packages/ops/src/kcheck-realize.mbt.test.ts",
+      ]);
+      assert.isTrue(
+        Arr.every(
+          kcheckCorePlan.dogfoodModules ?? [],
+          Str.startsWith("proofseam.kcheck.")
+        )
+      );
+      const kcheckCoreFallback = selectPlan({
+        files: ["rust/proofseam-kcheck-core/src/nbe/natural.rs"],
+        triggers,
+        context: {
+          ...ctx,
+          coreCandidates: Arr.filter(
+            coreCandidates,
+            (file) => file !== "packages/ops/src/kcheck-realize.mbt.test.ts"
+          ),
+        },
+      });
+      assert.isUndefined(kcheckCoreFallback.coreFiles);
 
       assert.isTrue(
         Result.isSuccess(

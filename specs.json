@@ -2696,7 +2696,9 @@
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2716,18 +2718,6 @@
           "find": "if self.is_always_zero(rhs) {\n            return Some(self.zero());",
           "replace": "if false && self.is_always_zero(rhs) {\n            return Some(self.zero());",
           "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/level.rs",
-          "find": "self.leq_normalized(b, a) && self.leq_normalized(a, b)",
-          "replace": "self.leq_normalized(b, a) || self.leq_normalized(a, b)",
-          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/subst.rs",
-          "find": "if offset > 0 && !exprs.is_closed(val) {",
-          "replace": "if false && offset > 0 && !exprs.is_closed(val) {",
-          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
         }
       ]
     },
@@ -2744,7 +2734,9 @@
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2757,12 +2749,6 @@
           "file": "rust/proofseam-kcheck-core/src/nat.rs",
           "find": "let (Some(bits), Some(width)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {\n        return None;\n    };\n    bits.checked_mul(width)",
           "replace": "let (Some(_), Some(_)) = (quotient.checked_mul(64), divisor.checked_add(8)) else {\n        return None;\n    };\n    Some(dividend)",
-          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/inductive.rs",
-          "find": "!self.mentions_family(term)?,",
-          "replace": "true || !self.mentions_family(term)?,",
           "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
         }
       ]
@@ -9519,7 +9505,8 @@
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
-        "packages/core/src/verifier/decidable-audit-2.mbt.test.ts"
+        "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -9534,12 +9521,6 @@
           "find": "for (ms, data) in inspected do checkGeneratedEntries ms data vacEnv",
           "replace": "let _ := inspected",
           "killedBy": "refuses a pinned olean whose instance entry was forged, in a module audit and alone"
-        },
-        {
-          "file": "packages/core/src/verifier/index.ts",
-          "find": "wrapErr({ mod, lbl, ms, closure: local.closure })",
-          "replace": "wrapErr({ mod, lbl, ms })",
-          "killedBy": "wide derived equality and bounded options verify, and refusals name the module and cause"
         }
       ]
     },
@@ -9550,7 +9531,8 @@
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
-        "packages/core/src/verifier/decidable-audit.mbt.test.ts"
+        "packages/core/src/verifier/decidable-audit.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -24215,7 +24197,9 @@
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -24519,6 +24503,85 @@
           "find": "if (base.tag === \"obj\" && base.isArray && mayAct(v)) convert(st, v);",
           "replace": "",
           "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "self.leq_normalized(b, a) && self.leq_normalized(a, b)",
+          "replace": "self.leq_normalized(b, a) || self.leq_normalized(a, b)",
+          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/subst.rs",
+          "find": "if offset > 0 && !exprs.is_closed(val) {",
+          "replace": "if false && offset > 0 && !exprs.is_closed(val) {",
+          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/inductive.rs",
+          "find": "!self.mentions_family(term)?,",
+          "replace": "true || !self.mentions_family(term)?,",
+          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
+        }
+      ]
+    },
+    "packages/core/src/verifier/decidable-audit-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "wrapErr({ mod, lbl, ms, closure: local.closure })",
+          "replace": "wrapErr({ mod, lbl, ms })",
+          "killedBy": "wide derived equality and bounded options verify, and refusals name the module and cause"
         }
       ]
     }
