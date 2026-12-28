@@ -1,4 +1,3 @@
-use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -354,6 +353,7 @@ fn switches_none_allocates_zero_and_skips_caching() {
     assert_eq!(core.caches.recent.size(), 0);
     assert_eq!(core.caches.tables_size(), 0);
     assert!(core.caches.recent(Val(1)).is_none());
+    assert!(core.caches.recent_owned(Val(1)).is_none());
 }
 
 #[test]
@@ -383,6 +383,277 @@ fn oversized_and_none_key_skip_without_allocating_or_evicting() {
     assert_eq!(cache.size(), size_before);
     assert_eq!(cache.get(Val(42)), Some(&live));
     assert_eq!(cache.get(Val(99)), None);
+}
+
+struct ClockSlot {
+    at: Val,
+    value: Nat,
+    limbs_cap: usize,
+    recent: bool,
+}
+
+struct ClockModel {
+    slots: Vec<Option<ClockSlot>>,
+    free_head: Vec<usize>,
+    clock: usize,
+    len: usize,
+    limbs: usize,
+    limbs_cap_total: usize,
+    evictions: usize,
+    wraps: usize,
+}
+
+impl ClockModel {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            free_head: Vec::new(),
+            clock: 0,
+            len: 0,
+            limbs: 0,
+            limbs_cap_total: 0,
+            evictions: 0,
+            wraps: 0,
+        }
+    }
+
+    fn find(&self, at: Val) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| matches!(slot, Some(entry) if entry.at == at))
+    }
+
+    fn get(&mut self, at: Val) -> Option<Nat> {
+        let slot = self.find(at)?;
+        let entry = self.slots.get_mut(slot)?.as_mut()?;
+        entry.recent = true;
+        Some(entry.value.clone())
+    }
+
+    fn evict_one(&mut self) -> bool {
+        let total = self.slots.len();
+        if self.len == 0 || total == 0 {
+            return false;
+        }
+        let limit = total.saturating_mul(2);
+        for _ in 0..limit {
+            if self.clock >= total {
+                self.clock = 0;
+            }
+            let slot = self.clock;
+            self.clock = self.clock.wrapping_add(1);
+            if self.clock >= total {
+                self.clock = 0;
+                self.wraps = self.wraps.saturating_add(1);
+            }
+            let Some(Some(entry)) = self.slots.get_mut(slot) else {
+                continue;
+            };
+            if entry.recent {
+                entry.recent = false;
+                continue;
+            }
+            let entry_limbs = entry.value.as_limbs().len();
+            let entry_cap = entry.limbs_cap;
+            if let Some(cell) = self.slots.get_mut(slot) {
+                *cell = None;
+            }
+            self.free_head.push(slot);
+            self.len = self.len.saturating_sub(1);
+            self.limbs = self.limbs.saturating_sub(entry_limbs);
+            self.limbs_cap_total = self.limbs_cap_total.saturating_sub(entry_cap);
+            self.evictions = self.evictions.saturating_add(1);
+            return true;
+        }
+        false
+    }
+
+    fn insert(&mut self, at: Val, value: &Nat, cap: usize) {
+        if let Some(slot) = self.find(at) {
+            if let Some(Some(entry)) = self.slots.get_mut(slot) {
+                entry.recent = true;
+            }
+            return;
+        }
+        let new_limbs = value.as_limbs().len();
+        while self.len >= MAX_RECENT_ENTRIES
+            || self.limbs.saturating_add(new_limbs) > MAX_RECENT_LIMBS
+            || self.limbs_cap_total.saturating_add(cap) > MAX_RECENT_LIMBS
+        {
+            if !self.evict_one() {
+                return;
+            }
+        }
+        let entry = ClockSlot {
+            at,
+            value: value.clone(),
+            limbs_cap: cap,
+            recent: false,
+        };
+        if let Some(reused) = self.free_head.pop() {
+            if let Some(cell) = self.slots.get_mut(reused) {
+                *cell = Some(entry);
+            }
+        } else {
+            self.slots.push(Some(entry));
+        }
+        self.len = self.len.saturating_add(1);
+        self.limbs = self.limbs.saturating_add(new_limbs);
+        self.limbs_cap_total = self.limbs_cap_total.saturating_add(cap);
+    }
+
+    fn assert_eq(&self, cache: &RecentNatCache) {
+        assert_eq!(cache.len(), self.len);
+        assert_eq!(cache.limbs, self.limbs);
+        let Some([inner]) = cache.inner.as_deref() else {
+            assert_eq!(self.len, 0);
+            assert!(self.slots.is_empty());
+            return;
+        };
+        assert_eq!(inner.clock, self.clock);
+        assert_eq!(inner.limbs_cap_total, self.limbs_cap_total);
+        assert_eq!(inner.entries.len(), self.slots.len());
+        for (idx, (actual, expected)) in inner.entries.iter().zip(self.slots.iter()).enumerate() {
+            match expected {
+                None => {
+                    assert_eq!(actual.at, Val::NONE, "slot {idx}");
+                    assert_eq!(actual.limbs_cap, 0, "slot {idx}");
+                    assert!(!actual.recent, "slot {idx}");
+                }
+                Some(want) => {
+                    assert_eq!(actual.at, want.at, "slot {idx}");
+                    assert_eq!(actual.value, want.value, "slot {idx}");
+                    assert_eq!(actual.limbs_cap, want.limbs_cap, "slot {idx}");
+                    assert_eq!(actual.recent, want.recent, "slot {idx}");
+                }
+            }
+        }
+    }
+}
+
+fn exact_probe_cap(limbs: usize) -> usize {
+    let mut probe = Vec::<u64>::new();
+    let ok = probe.try_reserve_exact(limbs).is_ok();
+    assert!(ok);
+    probe.capacity()
+}
+
+fn entry_recent(cache: &RecentNatCache, at: Val) -> Option<bool> {
+    let [inner] = cache.inner.as_deref()?;
+    let slot = inner.find_slot(at)?;
+    Some(inner.entries.get(slot)?.recent)
+}
+
+fn run_seeded_clock_entry_model() {
+    let mut model = ClockModel::new();
+    let mut checked = RecentNatCache::new();
+    for id in 1_u32..=u32::try_from(MAX_RECENT_ENTRIES).unwrap_or(0) {
+        let val = Nat::from_u64(u64::from(id));
+        checked.insert(Val(id), &val);
+        model.insert(Val(id), &val, 0);
+        model.assert_eq(&checked);
+    }
+    check_invariants(&checked);
+    assert_eq!(model.evictions, 0);
+
+    let mut seed = 0x517c_c1b7_2722_0a95_u64;
+    let key_span = u64::try_from(MAX_RECENT_ENTRIES.saturating_mul(2)).unwrap_or(8192);
+    for step in 0..24_000_u32 {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let op = seed & 7;
+        let key = u32::try_from(seed.wrapping_shr(16).checked_rem(key_span).unwrap_or(0))
+            .unwrap_or(0)
+            .saturating_add(1);
+        match op {
+            0..=3 => {
+                let val = Nat::from_u64(u64::from(key));
+                checked.insert(Val(key), &val);
+                model.insert(Val(key), &val, 0);
+            }
+            4 | 5 => {
+                let got = checked.get(Val(key)).cloned();
+                let want = model.get(Val(key));
+                assert_eq!(got, want);
+            }
+            _ => {
+                let got = checked.get_owned(Val(key));
+                let want = model.get(Val(key));
+                assert_eq!(got, want);
+            }
+        }
+        model.assert_eq(&checked);
+        if step.trailing_zeros() >= 10 {
+            check_invariants(&checked);
+        }
+    }
+    check_invariants(&checked);
+    model.assert_eq(&checked);
+    assert!(model.evictions > MAX_RECENT_ENTRIES);
+    assert!(model.wraps >= 2);
+}
+
+fn run_seeded_clock_limb_model() {
+    let small_chunk = 1_usize << 14;
+    let mid_chunk = 1_usize << 15;
+    let large_chunk = 1_usize << 16;
+    let sizes = [small_chunk, mid_chunk, large_chunk];
+    let caps = [
+        exact_probe_cap(small_chunk),
+        exact_probe_cap(mid_chunk),
+        exact_probe_cap(large_chunk),
+    ];
+    let mut limb_model = ClockModel::new();
+    let mut limb_cache = RecentNatCache::new();
+    for id in 1_u32..=32 {
+        let val = big_nat(mid_chunk, u64::from(id));
+        limb_cache.insert(Val(id), &val);
+        limb_model.insert(Val(id), &val, caps[1]);
+        limb_model.assert_eq(&limb_cache);
+    }
+    check_invariants(&limb_cache);
+    assert_eq!(limb_model.limbs, MAX_RECENT_LIMBS);
+    assert_eq!(limb_model.evictions, 0);
+
+    let mut limb_seed = 0x243f_6a88_85a3_08d3_u64;
+    for step in 0..240_u32 {
+        limb_seed = limb_seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let op = limb_seed & 3;
+        let key = u32::try_from(limb_seed.wrapping_shr(16) % 96)
+            .unwrap_or(0)
+            .saturating_add(1);
+        let size_idx = usize::try_from(limb_seed.wrapping_shr(32) % 3).unwrap_or(0);
+        let chunk = sizes.get(size_idx).copied().unwrap_or(mid_chunk);
+        let cap = caps.get(size_idx).copied().unwrap_or(caps[1]);
+        match op {
+            0 | 1 => {
+                let val = big_nat(chunk, u64::from(key));
+                limb_cache.insert(Val(key), &val);
+                limb_model.insert(Val(key), &val, cap);
+            }
+            2 => {
+                let got = limb_cache.get(Val(key)).cloned();
+                let want = limb_model.get(Val(key));
+                assert_eq!(got, want);
+            }
+            _ => {
+                let got = limb_cache.get_owned(Val(key));
+                let want = limb_model.get(Val(key));
+                assert_eq!(got, want);
+            }
+        }
+        limb_model.assert_eq(&limb_cache);
+        if step.trailing_zeros() >= 4 {
+            check_invariants(&limb_cache);
+        }
+    }
+    check_invariants(&limb_cache);
+    limb_model.assert_eq(&limb_cache);
+    assert!(limb_model.evictions > 0);
+    assert!(limb_model.wraps >= 2);
 }
 
 #[test]
@@ -417,50 +688,8 @@ fn clock_promotes_on_get_and_duplicate_insert_and_preserves_buckets() {
     assert_eq!(cache.get(Val(3)), None);
     assert_eq!(cache.get(Val(4)), None);
 
-    let mut model: VecDeque<(u32, bool)> = VecDeque::new();
-    let mut checked = RecentNatCache::new();
-    let mut seed = 0x517c_c1b7_2722_0a95_u64;
-    for step in 0..4500_u32 {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        let op = seed & 3;
-        let key = u32::try_from(seed.wrapping_shr(16) & 0x1fff)
-            .unwrap_or(0)
-            .saturating_add(1);
-        if op == 0 {
-            let val = Nat::from_u64(u64::from(key));
-            checked.insert(Val(key), &val);
-            if let Some(item) = model.iter_mut().find(|(k, _)| *k == key) {
-                item.1 = true;
-            } else {
-                while model.len() >= MAX_RECENT_ENTRIES {
-                    if let Some((k, recent)) = model.pop_front() {
-                        if recent {
-                            model.push_back((k, false));
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                model.push_back((key, false));
-            }
-        } else {
-            let hit = checked.get(Val(key)).is_some();
-            if let Some(item) = model.iter_mut().find(|(k, _)| *k == key) {
-                assert!(hit);
-                item.1 = true;
-            } else {
-                assert!(!hit);
-            }
-        }
-        if step.trailing_zeros() >= 8 {
-            check_invariants(&checked);
-            assert_eq!(checked.len(), model.len());
-        }
-    }
-    check_invariants(&checked);
-    assert_eq!(checked.len(), model.len());
+    run_seeded_clock_entry_model();
+    run_seeded_clock_limb_model();
 }
 
 #[test]
@@ -515,6 +744,90 @@ fn limb_cap_retire_accounting_and_forget_numbers() {
     assert!(clear_core.retire().is_some());
 }
 
+fn check_over_reservation_and_hit_oom(sample: &Nat) {
+    for over_kind in 0_u8..2 {
+        let mut cache = RecentNatCache::new();
+        let inserted = cache.insert_with(
+            Val(1),
+            sample,
+            |v, n| {
+                let want = if over_kind == 0 {
+                    n.saturating_add(1)
+                } else {
+                    n
+                };
+                v.try_reserve_exact(want).ok()
+            },
+            |v, n| {
+                let want = if over_kind == 1 {
+                    n.saturating_add(1)
+                } else {
+                    n
+                };
+                v.try_reserve_exact(want).ok()
+            },
+            |v, n| v.try_reserve_exact(n).ok(),
+            |v, n| v.try_reserve_exact(n).ok(),
+        );
+        assert!(!inserted);
+        assert!(cache.inner.is_none());
+        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.size(), 0);
+
+        let direct = RecentNatInner::try_new_with(
+            &mut |v, n| {
+                let want = if over_kind == 0 {
+                    n.saturating_add(1)
+                } else {
+                    n
+                };
+                v.try_reserve_exact(want).ok()
+            },
+            &mut |v, n| {
+                let want = if over_kind == 1 {
+                    n.saturating_add(1)
+                } else {
+                    n
+                };
+                v.try_reserve_exact(want).ok()
+            },
+            &mut |v, n| v.try_reserve_exact(n).ok(),
+        );
+        assert!(direct.is_none());
+    }
+
+    let tables = Tables::new(Limits::DEFAULT, Limits::DEFAULT.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(
+        &tables,
+        &library,
+        Limits::DEFAULT,
+        Switches::ALL,
+        true,
+        None,
+    );
+    core.caches.remember(Val(7), sample);
+    check_invariants(&core.caches.recent);
+    let size_before_hit_oom = core.caches.recent.size();
+    assert!(core.caches.recent_owned_with(Val(7), |_, _| None).is_none());
+    assert!(
+        core.caches
+            .recent_owned_with(Val(7), |v, n| v.try_reserve_exact(n.saturating_sub(1)).ok())
+            .is_none()
+    );
+    check_invariants(&core.caches.recent);
+    assert_eq!(core.caches.recent.len(), 1);
+    assert_eq!(core.caches.recent.size(), size_before_hit_oom);
+    assert_eq!(entry_recent(&core.caches.recent, Val(7)), Some(false));
+    let hit = core
+        .caches
+        .recent_owned_with(Val(7), |v, n| v.try_reserve_exact(n).ok());
+    assert_eq!(hit, Some(sample.clone()));
+    assert_eq!(entry_recent(&core.caches.recent, Val(7)), Some(true));
+    assert_eq!(core.caches.recent_owned(Val(7)), Some(sample.clone()));
+    assert_eq!(core.caches.recent_owned(Val(8)), None);
+}
+
 #[test]
 fn oom_fallback_skips_cleanly_without_panicking_or_evicting() {
     let sample = big_nat(65, 3);
@@ -549,6 +862,8 @@ fn oom_fallback_skips_cleanly_without_panicking_or_evicting() {
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.size(), 0);
     }
+
+    check_over_reservation_and_hit_oom(&sample);
 
     let mut cache = RecentNatCache::new();
     for id in 1_u32..=16 {

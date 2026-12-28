@@ -84,7 +84,7 @@ impl RecentNatInner {
     ) -> Option<Box<[Self; 1]>> {
         let mut buckets = Vec::new();
         reserve_buckets(&mut buckets, RECENT_BUCKETS)?;
-        if buckets.capacity() < RECENT_BUCKETS {
+        if buckets.capacity() != RECENT_BUCKETS {
             return None;
         }
         buckets.resize(RECENT_BUCKETS, NONE_ENTRY);
@@ -95,7 +95,7 @@ impl RecentNatInner {
         }
         let mut boxed = Vec::new();
         reserve_inner(&mut boxed, 1)?;
-        if boxed.capacity() < 1 {
+        if boxed.capacity() != 1 {
             return None;
         }
         boxed.push(Self {
@@ -271,6 +271,7 @@ impl RecentNatCache {
         self.limbs = 0;
     }
 
+    #[cfg(test)]
     fn get(&mut self, at: Val) -> Option<&Nat> {
         if at == Val::NONE {
             return None;
@@ -280,6 +281,26 @@ impl RecentNatCache {
         let entry = inner.entries.get_mut(slot)?;
         entry.recent = true;
         Some(&entry.value)
+    }
+
+    fn get_owned(&mut self, at: Val) -> Option<Nat> {
+        self.get_owned_with(at, |v, n| v.try_reserve_exact(n).ok())
+    }
+
+    fn get_owned_with(
+        &mut self,
+        at: Val,
+        reserve_limbs: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+    ) -> Option<Nat> {
+        if at == Val::NONE {
+            return None;
+        }
+        let [inner] = self.inner.as_deref_mut()?;
+        let slot = inner.find_slot(at)?;
+        let entry = inner.entries.get_mut(slot)?;
+        let (cloned, _) = try_clone_nat_with(&entry.value, reserve_limbs)?;
+        entry.recent = true;
+        Some(cloned)
     }
 
     fn insert(&mut self, at: Val, value: &Nat) {
@@ -633,8 +654,22 @@ impl Caches {
         self.recent.clear();
     }
 
+    #[cfg(test)]
     pub(super) fn recent(&mut self, at: Val) -> Option<&Nat> {
         self.recent.get(at)
+    }
+
+    pub(super) fn recent_owned(&mut self, at: Val) -> Option<Nat> {
+        self.recent.get_owned(at)
+    }
+
+    #[cfg(test)]
+    pub(super) fn recent_owned_with(
+        &mut self,
+        at: Val,
+        reserve_limbs: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+    ) -> Option<Nat> {
+        self.recent.get_owned_with(at, reserve_limbs)
     }
 
     pub(super) fn remember(&mut self, at: Val, value: &Nat) {
