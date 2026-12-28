@@ -246,7 +246,7 @@ fn build_random_terms(state: &mut u64) -> Vec<Term> {
 fn first_of(copies: &mut Copies, terms: &Base, tid: TermId) -> TermId {
     terms
         .get(tid.0)
-        .map_or(tid, |info| copies.first_known(terms, tid, &info))
+        .map_or(tid, |_| copies.first_known(terms, tid))
 }
 
 type Renaming = BTreeMap<u32, u32>;
@@ -450,14 +450,8 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
 
     let mut direct = Copies::default();
     direct.note(source.base(), 2..3, Kept::Every);
-    assert_eq!(
-        direct.first_known(source.base(), base_lam, &base_lam_info),
-        base_lam
-    );
-    assert_eq!(
-        direct.first_known(source.base(), scratch_lam, &scratch_lam_info),
-        scratch_lam
-    );
+    assert_eq!(direct.first_known(source.base(), base_lam), base_lam);
+    assert_eq!(direct.first_known(source.base(), scratch_lam), scratch_lam);
     assert_eq!(direct.far.get(scratch_lam.0), None);
 
     terms.clear_scratch();
@@ -467,10 +461,7 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
     assert_eq!(reused_bvar, TermId(SCRATCH));
     let reused_info = terms.known(reused_bvar).ok_or("missing reused bvar")?;
     assert_eq!(terms.first_copy(reused_bvar, &reused_info), reused_bvar);
-    assert_eq!(
-        direct.first_known(source.base(), reused_bvar, &reused_info),
-        reused_bvar
-    );
+    assert_eq!(direct.first_known(source.base(), reused_bvar), reused_bvar);
     assert_eq!(direct.far.get(reused_bvar.0), None);
     Ok(())
 }

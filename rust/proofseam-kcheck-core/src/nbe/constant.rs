@@ -320,12 +320,12 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
     scope: &Scope,
     fit_size: u32,
 ) -> Res<()> {
-    let info = host.tel_heap().terms.get(wanted);
-    if let Node::BVar(idx) = info.node {
+    let terms = &host.tel_heap().terms;
+    if let Node::BVar(idx) = terms.node(wanted) {
         if host.tel_heap().peek(scope, idx) == actual {
             return Ok(());
         }
-    } else if info.closed() {
+    } else if terms.facts(wanted).closed() {
         let expected = host.tel_eval(wanted, scope)?;
         if expected == actual {
             return Ok(());
@@ -383,12 +383,16 @@ fn expect_tel<'a, H: TelHost<'a>>(
 
 #[inline]
 fn tel_leaf<'a, H: TelHost<'a>>(host: &H, term: TermId, scope: &Scope) -> Val {
-    let info = host.tel_heap().terms.get(term);
-    if let Node::BVar(idx) = info.node {
-        return host.tel_heap().peek(scope, idx);
+    let info = host.tel_heap().terms.facts(term);
+    if info.closed() {
+        return if scope.root() == 0 || !info.rooted() {
+            host.tel_fixed_get(term)
+        } else {
+            Val::NONE
+        };
     }
-    if info.closed() && (scope.root() == 0 || info.params() == 0) {
-        return host.tel_fixed_get(term);
+    if let Node::BVar(idx) = host.tel_heap().terms.node(term) {
+        return host.tel_heap().peek(scope, idx);
     }
     Val::NONE
 }
@@ -416,7 +420,7 @@ const FIT_STACK: usize = 9;
 const _: () = assert!(FIT_SIZE == 9);
 
 fn peel_proj(terms: &Terms<'_>, mut term: TermId) -> Option<TermId> {
-    while let Node::Proj { value, .. } = terms.get(term).node {
+    while let Node::Proj { value, .. } = terms.node(term) {
         let forward = (!term.is_base() && value.is_base())
             || (term.is_base() == value.is_base() && value.0 < term.0);
         if !forward {
@@ -434,7 +438,7 @@ fn consume_non_proj(terms: &Terms<'_>, root: TermId, mut budget: u32) -> Option<
     loop {
         let term = peel_proj(terms, cur)?;
         budget = budget.checked_sub(1)?;
-        match terms.get(term).node {
+        match terms.node(term) {
             Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
                 let slot = pending.get_mut(sp)?;
                 *slot = a;
@@ -470,12 +474,11 @@ fn consume_non_proj(terms: &Terms<'_>, root: TermId, mut budget: u32) -> Option<
 }
 
 fn fits_small_template(terms: &Terms<'_>, term: TermId, max_size: u32) -> bool {
-    let info = terms.get(term);
-    if info.size() <= max_size {
+    if terms.size(term) <= max_size {
         return true;
     }
     if !matches!(
-        info.node,
+        terms.node(term),
         Node::Proj { .. } | Node::App(..) | Node::Lam(..) | Node::Pi(..)
     ) {
         return false;
@@ -490,12 +493,11 @@ fn fits_val_entry<'a, H: TelHost<'a>>(
     actual: Val,
     fit_size: u32,
 ) -> Res<bool> {
-    let info = host.tel_heap().terms.get(wanted);
-    if info.size() <= fit_size {
+    if host.tel_heap().terms.size(wanted) <= fit_size {
         return fits_entry(host, wanted, scope, actual);
     }
     if matches!(
-        info.node,
+        host.tel_heap().terms.node(wanted),
         Node::Proj { .. } | Node::App(..) | Node::Lam(..) | Node::Pi(..)
     ) {
         return fits_mixed_entry(host, wanted, scope, actual, fit_size);
@@ -549,7 +551,7 @@ fn fits_mixed_entry<'a, H: TelHost<'a>>(
     loop {
         let known = tel_leaf(host, term, scope);
         let matched = if known == Val::NONE {
-            let node = host.tel_heap().terms.get(term).node;
+            let node = host.tel_heap().terms.node(term);
             let step = match host.tel_heap().cell(actual) {
                 Cell::AppStep { prev, arg, .. } => Some((arg, prev, 0)),
                 Cell::App { .. } => host
@@ -600,8 +602,7 @@ fn fits_mixed_entry<'a, H: TelHost<'a>>(
             if !is_prefix_entry(host, known, actual, past)? {
                 return Ok(false);
             }
-            let info = host.tel_heap().terms.get(term);
-            let next_budget = if info.size() == 1 {
+            let next_budget = if host.tel_heap().terms.size(term) == 1 {
                 budget.checked_sub(1)
             } else {
                 consume_non_proj(&host.tel_heap().terms, term, budget)
@@ -638,7 +639,7 @@ fn fits_entry<'a, H: TelHost<'a>>(
         if known != Val::NONE {
             return is_prefix_entry(host, known, actual, past);
         }
-        let node = host.tel_heap().terms.get(term).node;
+        let node = host.tel_heap().terms.node(term);
         let step = match host.tel_heap().cell(actual) {
             Cell::AppStep { prev, arg, .. } => Some((arg, prev, 0)),
             Cell::App { .. } => host
@@ -726,7 +727,7 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
             && let Node::Pi(domain, inner) = host.tel_heap().terms.node(body)
         {
             let arg = host.tel_parts().2.pop().ok_or(Fail::Invalid)?;
-            let used = want || host.tel_heap().terms.get(inner).uses_bound();
+            let used = want || host.tel_heap().terms.facts(inner).uses_bound();
             let node = host.tel_heap().terms.node(arg);
             let found = if matches!(node, Node::Lam(..)) {
                 let expected = host.tel_eval(domain, frame.scope())?;
@@ -776,7 +777,7 @@ fn const_head_val<'a, H: TelHost<'a>>(
     list: u32,
     scope_root: u32,
 ) -> Res<Val> {
-    let fixed_ok = scope_root == 0 || host.tel_heap().terms.get(head).params() == 0;
+    let fixed_ok = scope_root == 0 || !host.tel_heap().terms.facts(head).rooted();
     if fixed_ok {
         let known = host.tel_fixed_get(head);
         if known != Val::NONE {
@@ -1110,29 +1111,27 @@ impl TelCache {
     }
 
     fn push_tel_param(&mut self, terms: &Terms<'_>, pi: TermId) -> Option<TermId> {
-        let pi_info = terms.get(pi);
-        let Node::Pi(domain, inner) = pi_info.node else {
+        let Node::Pi(domain, inner) = terms.node(pi) else {
             return None;
         };
-        let dom_info = terms.get(domain);
-        let inner_info = terms.get(inner);
+        let (pi_info, dom_info) = (terms.facts(pi), terms.facts(domain));
         let mut flags = 0_u8;
-        if inner_info.uses_bound() {
+        if terms.facts(inner).uses_bound() {
             flags |= TelParam::DEPENDS;
         }
         let mut bvar = 0_u32;
-        if let Node::BVar(idx) = dom_info.node {
+        if let Node::BVar(idx) = terms.node(domain) {
             flags |= TelParam::BVAR;
             bvar = idx;
         } else if dom_info.closed() {
             flags |= TelParam::CLOSED;
-            if dom_info.params() == 0 {
+            if !dom_info.rooted() {
                 flags |= TelParam::ZERO_PARAMS;
             }
         } else if fits_small_template(terms, domain, FIT_SIZE) {
             flags |= TelParam::SMALL_FIT;
         }
-        if pi_info.closed() && pi_info.params() == 0 {
+        if pi_info.closed() && !pi_info.rooted() {
             flags |= TelParam::PI_ZERO_PARAMS;
         }
         self.pool.push(TelParam {
@@ -1153,14 +1152,14 @@ impl TelCache {
         len: u32,
         arity: u32,
     ) -> TelSpan {
-        let body_info = terms.get(body);
-        let done = !matches!(body_info.node, Node::Pi(..));
+        let (node, body_info) = (terms.node(body), terms.facts(body));
+        let done = !matches!(node, Node::Pi(..));
         let mut body_flags = 0_u8;
         let mut body_bvar = 0_u32;
-        if let Node::BVar(idx) = body_info.node {
+        if let Node::BVar(idx) = node {
             body_flags |= TEL_BODY_BVAR;
             body_bvar = idx;
-        } else if body_info.closed() && body_info.params() == 0 {
+        } else if body_info.closed() && !body_info.rooted() {
             body_flags |= TEL_BODY_ZERO_PARAMS;
         }
         TelSpan {
@@ -1296,12 +1295,12 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
 ) -> Res<Val> {
     let (node, closed, shared_app, range) = {
         let terms = &host.heap_ref().terms;
-        let info = terms.get(term);
-        let shared = matches!(info.node, Node::App(..))
-            && info.size() > SHARED_APP_SIZE
+        let (node, info) = (terms.node(term), terms.facts(term));
+        let shared = matches!(node, Node::App(..))
             && !info.closed()
-            && terms.shared(term, info);
-        (info.node, info.closed(), shared, terms.range(term, info))
+            && terms.shared(term, info)
+            && terms.size(term) > SHARED_APP_SIZE;
+        (node, info.closed(), shared, terms.range(term, info))
     };
     if let Node::BVar(idx) = node {
         let at = vars
@@ -1418,8 +1417,8 @@ fn eval_app_vars<'a, H: ProjHost<'a>>(
             let start = *base.get_or_insert(before);
             host.tick_op(TickOp::Stride(before.saturating_add(1).wrapping_sub(start)))?;
             let (next_node, closed) = {
-                let info = host.heap_ref().terms.get(head);
-                (info.node, info.closed())
+                let terms = &host.heap_ref().terms;
+                (terms.node(head), terms.facts(head).closed())
             };
             match next_node {
                 Node::App(nf, nx) if !closed => (head, last) = (nf, nx),
@@ -1482,7 +1481,7 @@ fn walk_from<'a, H: ProjHost<'a>>(
         let res = (|| {
             let (mut frame, mut body) = (host.heap_ref().frame(at)?, term);
             while let Node::Pi(dom, inner) = host.heap_ref().terms.node(body) {
-                let dep = host.heap_ref().terms.get(inner).uses_bound();
+                let dep = host.heap_ref().terms.facts(inner).uses_bound();
                 let scope = *frame.scope();
                 if strict && (field == idx || dep) {
                     let d = host.val_op(ValOp::Eval(dom, &scope))?;
@@ -1617,7 +1616,7 @@ fn step_cached<'a, H: ProjHost<'a>>(
             let at = eval_in_vars(host, entry.body, entry.root, &entry.vars, &mut entry.anchor)?;
             return walk_from(host, query, at, field);
         }
-        let dependent = host.heap_ref().terms.get(inner).uses_bound();
+        let dependent = host.heap_ref().terms.facts(inner).uses_bound();
         let need_domain = field == idx || (strict && dependent);
         let (domain, dom_ticked) = if need_domain {
             let evaluated = eval_in_vars(host, dom, entry.root, &entry.vars, &mut entry.anchor)?;

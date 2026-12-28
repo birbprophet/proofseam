@@ -89,7 +89,7 @@ pub(super) fn check_header(core: &mut Core<'_>, header: &Header) -> Res<LevelId>
 
 pub(super) fn check_scope(core: &mut Core<'_>, header: &Header, term: TermId) -> Res<()> {
     charge_params(core, header)?;
-    let closed = core.heap.terms.get(term).closed();
+    let closed = core.heap.terms.facts(term).closed();
     if !closed || core.heap.terms.level(term) != 0 {
         return Err(Fail::Loose.into());
     }

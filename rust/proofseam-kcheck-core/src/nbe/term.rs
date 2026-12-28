@@ -8,7 +8,7 @@ use core::ops::{Deref, Range};
 
 use self::level_params::{LevelCache, Resolved};
 pub use self::packed::Base;
-use self::packed::PackedTerm;
+use self::packed::{LOCAL, PackedTerm};
 use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::layer::Layer;
@@ -27,6 +27,7 @@ const SHARED: u32 = 1 << 31;
 const SEEN: u32 = 1 << 30;
 const FLAGS: u32 = SHARED | SEEN;
 const PARAMS_MAX: u32 = (1 << 22) - 1;
+const LOST: u32 = !FLAGS;
 const FEW: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -51,6 +52,9 @@ impl TermId {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Node {
+    App(TermId, TermId),
+    Lam(TermId, TermId),
+    Pi(TermId, TermId),
     BVar(u32),
     FVar {
         id: u32,
@@ -61,13 +65,10 @@ pub enum Node {
         name: NameId,
         levels: u32,
     },
-    App(TermId, TermId),
-    Lam(TermId, TermId),
-    Pi(TermId, TermId),
-    Let(TermId, TermId, TermId),
     Nat(u32),
     Str(u32),
     Bytes(u32),
+    Let(TermId, TermId, TermId),
     Proj {
         name: NameId,
         idx: u32,
@@ -98,6 +99,57 @@ const INVALID: Term = Term {
     mask: FAR,
     shape: 0,
 };
+
+#[derive(Clone, Copy, Debug)]
+pub struct Facts {
+    pub mask: u32,
+    marks: u32,
+}
+
+impl Facts {
+    #[must_use]
+    pub const fn closed(self) -> bool {
+        self.mask == 0
+    }
+
+    #[must_use]
+    pub const fn shared(self) -> bool {
+        self.marks & SHARED != 0
+    }
+
+    #[must_use]
+    pub const fn rooted(self) -> bool {
+        self.marks & LOCAL != 0
+    }
+
+    #[must_use]
+    pub const fn uses_far(self) -> bool {
+        self.mask & FAR != 0
+    }
+
+    #[must_use]
+    pub const fn uses_bound(self) -> bool {
+        self.mask & 1 != 0
+    }
+}
+
+impl From<&Term> for Facts {
+    #[inline]
+    fn from(term: &Term) -> Self {
+        let rooted = if term.params() == 0 { 0 } else { LOCAL };
+        Self {
+            mask: term.mask,
+            marks: term.shape & FLAGS | rooted,
+        }
+    }
+}
+
+impl From<View> for Facts {
+    #[inline]
+    fn from(view: View) -> Self {
+        Self::from(&view.0)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct View(Term);
@@ -740,16 +792,17 @@ impl<'a> Terms<'a> {
     }
 
     #[inline]
-    pub fn first_copy(&mut self, term: TermId, info: &Term) -> TermId {
+    pub fn first_copy(&mut self, term: TermId, info: impl Into<Facts>) -> TermId {
+        let info = info.into();
         if !term.is_base() || info.closed() || info.uses_far() {
             return term;
         }
-        self.copies.first_known(self.source.base(), term, info)
+        self.copies.first_known(self.source.base(), term)
     }
 
     #[inline]
-    pub(super) fn shared(&self, term: TermId, info: impl Deref<Target = Term> + Copy) -> bool {
-        info.shared() || self.copies.copied(term)
+    pub(super) fn shared(&self, term: TermId, info: impl Into<Facts>) -> bool {
+        info.into().shared() || self.copies.copied(term)
     }
 
     pub fn note_copies(&mut self, range: Range<usize>, kept: Kept) {
@@ -771,6 +824,13 @@ impl<'a> Terms<'a> {
     }
 
     #[inline]
+    pub(super) fn known_facts(&self, id: TermId) -> Option<Facts> {
+        if let Some(&word) = self.base.get(index(id.0)) {
+            return Some(word.facts());
+        }
+        self.scratch.get(id.0 ^ SCRATCH).map(Facts::from)
+    }
+
     pub(super) fn known(&self, id: TermId) -> Option<Term> {
         if let Some(&word) = self.base.get(index(id.0)) {
             return self.source.base().open(id.0, word);
@@ -785,12 +845,13 @@ impl<'a> Terms<'a> {
     }
 
     #[inline]
-    pub(super) fn range(&self, id: TermId, term: impl Deref<Target = Term> + Copy) -> u32 {
-        if !term.uses_far() {
-            return u32::BITS.wrapping_sub(term.mask.leading_zeros());
+    pub(super) fn range(&self, id: TermId, info: impl Into<Facts>) -> u32 {
+        let info = info.into();
+        if !info.uses_far() {
+            return u32::BITS.wrapping_sub(info.mask.leading_zeros());
         }
         if id.is_base() {
-            self.source.base().range(id.0, &term)
+            self.source.base().reach(id.0)
         } else {
             self.scratch.ranges.reach(id.0 ^ SCRATCH)
         }
@@ -806,17 +867,28 @@ impl<'a> Terms<'a> {
             return View(self.made(id));
         };
         let base = self.source.base();
-        let (mask, shape) = base
-            .facts_of(id.0, word)
-            .unwrap_or((INVALID.mask, INVALID.shape));
         View(Term {
-            node: base.node_of(id.0, word).unwrap_or(INVALID.node),
-            mask,
-            shape,
+            node: base.node_of(word).unwrap_or(INVALID.node),
+            mask: word.facts().mask,
+            shape: base.shape_of(id.0, word).unwrap_or(LOST),
         })
     }
 
     #[inline]
+    pub(super) fn facts(&self, id: TermId) -> Facts {
+        self.base
+            .get(index(id.0))
+            .map_or_else(|| Facts::from(&self.made(id)), |&word| word.facts())
+    }
+
+    #[inline]
+    pub(super) fn size(&self, id: TermId) -> u32 {
+        let found = self.source.base().size(id.0);
+        found.unwrap_or_else(|| self.made(id).size())
+    }
+
+    #[cold]
+    #[inline(never)]
     fn made(&self, id: TermId) -> Term {
         let found = id.scratch_index().and_then(|at| self.scratch.terms.get(at));
         found.copied().unwrap_or(INVALID)
@@ -828,7 +900,7 @@ impl<'a> Terms<'a> {
             || self.made(id).node,
             |&word| {
                 let base = self.source.base();
-                base.node_of(id.0, word).unwrap_or(INVALID.node)
+                base.node_of(word).unwrap_or(INVALID.node)
             },
         )
     }

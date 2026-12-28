@@ -6,19 +6,16 @@ use super::recall::{Found, Key};
 use super::state::{Core, Side};
 use super::table::{index, pair, split};
 use super::tally::{Event, hit};
-use super::term::{Node, Term, TermId};
+use super::term::{Facts, Node, TermId};
 use super::value::{Cell, Scope, Shape, Val};
 use crate::level::{LevelId, NameId};
 
 impl Core<'_> {
     #[inline]
     pub(super) fn eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
-        let info = self.heap.terms.get(term);
-        if let Node::BVar(idx) = info.node {
-            return self.heap.lookup(scope, idx);
-        }
+        let info = self.heap.terms.facts(term);
         if info.closed() {
-            if scope.root() == 0 || info.params() == 0 {
+            if scope.root() == 0 || !info.rooted() {
                 let known = self.fixed.get(term);
                 if known != Val::NONE {
                     return Ok(known);
@@ -26,12 +23,15 @@ impl Core<'_> {
             }
             return self.eval_closed(term, scope);
         }
+        if let Node::BVar(idx) = self.node(term) {
+            return self.heap.lookup(scope, idx);
+        }
         self.eval_node(term, scope)
     }
 
     #[inline]
     pub(super) fn eval_branch(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
-        if self.heap.terms.get(term).closed() {
+        if self.heap.terms.facts(term).closed() {
             self.eval_closed(term, scope)
         } else {
             self.eval_node(term, scope)
@@ -39,7 +39,7 @@ impl Core<'_> {
     }
 
     fn rooted_key(&self, term: TermId, scope: &Scope) -> Option<u64> {
-        (scope.root() != 0 && self.heap.terms.get(term).params() != 0)
+        (scope.root() != 0 && self.heap.terms.facts(term).rooted())
             .then(|| pair(term.0, scope.root()))
     }
 
@@ -137,7 +137,7 @@ impl Core<'_> {
             return self.eval_app(f, x, scope);
         }
         hit(Event::EvalShared);
-        if !shared::fits_inline(&self.heap.terms.get(term)) {
+        if !shared::fits_inline(self.heap.terms.facts(term)) {
             return shared::eval_far_app(self, term, f, x, scope);
         }
         let mut key = Key::EMPTY;
@@ -164,18 +164,23 @@ impl Core<'_> {
 
     #[inline]
     pub(super) fn leaf(&self, term: TermId, scope: &Scope) -> Val {
-        self.leaf_of(&self.heap.terms.get(term), term, scope)
+        let info = self.heap.terms.facts(term);
+        if info.closed() {
+            return self.fixed_leaf(info, term, scope);
+        }
+        if let Node::BVar(idx) = self.node(term) {
+            return self.heap.peek(scope, idx);
+        }
+        Val::NONE
     }
 
     #[inline]
-    pub(super) fn leaf_of(&self, info: &Term, term: TermId, scope: &Scope) -> Val {
-        if let Node::BVar(idx) = info.node {
-            return self.heap.peek(scope, idx);
+    fn fixed_leaf(&self, info: Facts, term: TermId, scope: &Scope) -> Val {
+        if scope.root() == 0 || !info.rooted() {
+            self.fixed.get(term)
+        } else {
+            Val::NONE
         }
-        if info.closed() && (scope.root() == 0 || info.params() == 0) {
-            return self.fixed.get(term);
-        }
-        Val::NONE
     }
 
     pub(super) fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
@@ -185,28 +190,39 @@ impl Core<'_> {
             let (mut head, mut last) = (f, x);
             let live = self.heap.current(scope);
             let info = loop {
-                let own = self.heap.terms.get(last);
-                let mut arg = match own.node {
-                    Node::BVar(idx) if live => self.heap.read(scope, idx),
-                    _ => self.leaf_of(&own, last, scope),
-                };
-                if arg == Val::NONE {
-                    arg = if own.closed() {
+                let own = self.heap.terms.facts(last);
+                let arg = if own.closed() {
+                    let known = self.fixed_leaf(own, last, scope);
+                    if known == Val::NONE {
                         self.eval_closed(last, scope)?
                     } else {
-                        self.eval_node(last, scope)?
+                        known
+                    }
+                } else {
+                    let known = match self.node(last) {
+                        Node::BVar(idx) if live => self.heap.read(scope, idx),
+                        Node::BVar(idx) => self.heap.peek(scope, idx),
+                        _ => Val::NONE,
                     };
-                }
+                    if known == Val::NONE {
+                        self.eval_node(last, scope)?
+                    } else {
+                        known
+                    }
+                };
                 self.args.push(arg);
                 self.stride(self.args.len().wrapping_sub(base))?;
-                let info = self.heap.terms.get(head);
-                match info.node {
-                    Node::App(f, x) if !info.closed() => (head, last) = (f, x),
-                    _ => break info,
+                let info = self.heap.terms.facts(head);
+                if info.closed() {
+                    break info;
                 }
+                let Node::App(f, x) = self.node(head) else {
+                    break info;
+                };
+                (head, last) = (f, x);
             };
-            let redex = matches!(info.node, Node::BVar(_));
-            let mut value = self.leaf_of(&info, head, scope);
+            let redex = !info.closed() && matches!(self.node(head), Node::BVar(_));
+            let mut value = self.leaf(head, scope);
             if value == Val::NONE {
                 value = self.eval_branch(head, scope)?;
             }
@@ -301,7 +317,7 @@ impl Core<'_> {
     pub(super) fn uses_bound(&self, at: Val) -> bool {
         match self.heap.cell(at) {
             Cell::Lam { term, .. } | Cell::Pi { term, .. } => match self.node(term) {
-                Node::Lam(_, body) | Node::Pi(_, body) => self.heap.terms.get(body).uses_bound(),
+                Node::Lam(_, body) | Node::Pi(_, body) => self.heap.terms.facts(body).uses_bound(),
                 _ => true,
             },
             _ => true,

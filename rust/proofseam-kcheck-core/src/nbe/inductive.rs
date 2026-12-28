@@ -662,7 +662,7 @@ fn instantiate_at(
         term,
         place,
         result,
-        core.heap.terms.get(result).closed(),
+        core.heap.terms.facts(result).closed(),
     );
     Ok(result)
 }
@@ -687,7 +687,7 @@ fn instantiate_node(
                 .and_then(|last| last.checked_sub(rel))
                 .ok_or(Fail::Loose)?;
             let value = subst.bound.get(at).copied().ok_or(Fail::Loose)?;
-            if !core.heap.terms.get(value).closed() {
+            if !core.heap.terms.facts(value).closed() {
                 return Err(Fail::Loose.into());
             }
             Ok(value)
@@ -777,7 +777,7 @@ fn fvar_val(core: &Core<'_>, var: TermId) -> Res<Val> {
 }
 
 fn check_param_val(core: &mut Core<'_>, domain: Val, param: TermId) -> Res<Val> {
-    if !core.heap.terms.get(param).closed() {
+    if !core.heap.terms.facts(param).closed() {
         return Err(Fail::Loose.into());
     }
     let typed = core.check(param, &Scope::empty(), true)?;
@@ -823,7 +823,7 @@ fn telescope_term_with(
             };
             core.tick()?;
             let &param = prefix.get(used).ok_or(Fail::Invalid)?;
-            if !core.heap.terms.get(param).closed() {
+            if !core.heap.terms.facts(param).closed() {
                 return Err(Fail::Loose.into());
             }
             subst.bound.push(param);
@@ -861,7 +861,7 @@ fn skip_params_val(core: &mut Core<'_>, mut ty: Val, mut rest: &[TermId]) -> Res
                 break;
             };
             core.tick()?;
-            if !core.heap.terms.get(param).closed() {
+            if !core.heap.terms.facts(param).closed() {
                 return Err(Fail::Loose.into());
             }
             let val = core.open_term(param)?;
@@ -878,7 +878,7 @@ fn skip_params_val(core: &mut Core<'_>, mut ty: Val, mut rest: &[TermId]) -> Res
                     break;
                 };
                 core.tick()?;
-                if !core.heap.terms.get(param).closed() {
+                if !core.heap.terms.facts(param).closed() {
                     return Err(Fail::Loose.into());
                 }
                 let val = core.open_term(param)?;

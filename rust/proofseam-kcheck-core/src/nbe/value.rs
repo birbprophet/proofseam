@@ -10,7 +10,7 @@ use super::table::{
     hash1, hash2, index, pair,
 };
 use super::tally::{Event, hit};
-use super::term::{self, Term, TermId, Terms};
+use super::term::{self, Facts, TermId, Terms};
 use crate::level::{LevelId, NameId};
 
 const ID_LIMIT: u32 = (1 << 31) - 1;
@@ -1075,9 +1075,11 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn usable(&self, term: TermId, scope: &Scope) -> Result<Term, Code> {
+    fn usable(&self, term: TermId, scope: &Scope) -> Result<Facts, Code> {
         self.live(scope)?;
-        Ok(self.terms.known(term).ok_or(Fail::Invalid)?)
+        self.terms
+            .known_facts(term)
+            .ok_or_else(|| Fail::Invalid.into())
     }
 
     #[must_use]
@@ -1593,7 +1595,7 @@ impl<'a> Heap<'a> {
 
     pub fn opened(&self, closure: Val) -> Result<Scope, Code> {
         let (term, env) = self.closure(closure).ok_or(Fail::Invalid)?;
-        let info = self.terms.get(term);
+        let info = self.terms.facts(term);
         let range = self.terms.range(term, info);
         let deep = is_deep(range);
         let first = index(env).wrapping_add(1);
@@ -1815,8 +1817,8 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn gather_near(&self, info: &Term, scope: &Scope, out: &mut [u32; 32]) -> (usize, u64) {
-        let root = if info.params() == 0 { 0 } else { scope.root };
+    fn gather_near(&self, info: Facts, scope: &Scope, out: &mut [u32; 32]) -> (usize, u64) {
+        let root = if info.rooted() { scope.root } else { 0 };
         out[0] = root;
         let (mut used, mut state) = (1_usize, u64::from(root));
         let bound = if scope.count >= NEAR {
@@ -1879,7 +1881,7 @@ impl<'a> Heap<'a> {
         (used, state)
     }
 
-    fn gather_far(&mut self, info: &Term, range: u32, scope: &Scope) -> (usize, u64) {
+    fn gather_far(&mut self, info: Facts, range: u32, scope: &Scope) -> (usize, u64) {
         let mut stack = [0_u32; 32];
         let (mut used, mut state) = self.gather_near(info, scope, &mut stack);
         if self.buffer.len() < used {
@@ -1899,27 +1901,27 @@ impl<'a> Heap<'a> {
 
     pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
         let info = self.usable(term, scope)?;
-        let first = self.terms.first_copy(term, &info);
-        self.close_with_info(shape, term, &info, first, scope)
+        let first = self.terms.first_copy(term, info);
+        self.close_with_info(shape, term, info, first, scope)
     }
 
     fn close_with_info(
         &mut self,
         shape: Shape,
         term: TermId,
-        info: &Term,
+        info: Facts,
         first: TermId,
         scope: &Scope,
     ) -> Result<Val, Code> {
         let range = self.terms.range(term, info);
         let level = self.terms.level(term);
         if !info.uses_far() && info.mask == 0 {
-            let root = if info.params() == 0 { 0 } else { scope.root };
+            let root = if info.rooted() { scope.root } else { 0 };
             return self.intern_close0(shape, first, root, level);
         }
         if is_deep(range) {
             let chain = self.chain(range, scope)?;
-            let root = if info.params() == 0 { 0 } else { scope.root };
+            let root = if info.rooted() { scope.root } else { 0 };
             let wanted = [root, chain];
             let state = pair(root, chain);
             return self.intern_close_span(shape, first, &wanted, state, level, true);
@@ -2048,10 +2050,10 @@ impl<'a> Heap<'a> {
 
     pub(super) fn known_thunk(&self, term: TermId, first: TermId, scope: &Scope) -> Option<Val> {
         let info = self.usable(term, scope).ok()?;
-        let range = self.terms.range(term, &info);
+        let range = self.terms.range(term, info);
         let mut words = [0; 32];
         let (used, state, end) = if is_deep(range) {
-            let root = if info.params() == 0 { 0 } else { scope.root };
+            let root = if info.rooted() { scope.root } else { 0 };
             let (mut chain, count) = if scope.env == 0 && scope.context != UNKNOWN {
                 (scope.context, 0)
             } else if scope.env == 0 && range <= scope.count {
@@ -2071,7 +2073,7 @@ impl<'a> Heap<'a> {
             words[1] = chain;
             (2, pair(root, chain), NEAR)
         } else {
-            let (used, state) = self.gather_near(&info, scope, &mut words);
+            let (used, state) = self.gather_near(info, scope, &mut words);
             (used, state, range)
         };
         let far = (NEAR..end).map(|idx| self.read(scope, idx).0);
@@ -2099,10 +2101,10 @@ impl<'a> Heap<'a> {
     #[inline]
     pub fn key(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<(), Code> {
         let info = self.usable(term, scope)?;
-        let first = self.terms.first_copy(term, &info);
-        if !self.fill(&info, first, scope, key) {
+        let first = self.terms.first_copy(term, info);
+        if !self.fill(info, first, scope, key) {
             key.used = 0;
-            key.cell = self.close_with_info(Shape::Thunk, term, &info, first, scope)?;
+            key.cell = self.close_with_info(Shape::Thunk, term, info, first, scope)?;
         }
         Ok(())
     }
@@ -2110,16 +2112,16 @@ impl<'a> Heap<'a> {
     #[inline]
     pub fn key_inline(&mut self, term: TermId, scope: &Scope, key: &mut Key) -> Result<bool, Code> {
         let info = self.usable(term, scope)?;
-        let first = self.terms.first_copy(term, &info);
-        Ok(self.fill(&info, first, scope, key))
+        let first = self.terms.first_copy(term, info);
+        Ok(self.fill(info, first, scope, key))
     }
 
     #[inline]
-    fn fill(&self, info: &Term, first: TermId, scope: &Scope, key: &mut Key) -> bool {
+    fn fill(&self, info: Facts, first: TermId, scope: &Scope, key: &mut Key) -> bool {
         if info.mask & FAR != 0 {
             return false;
         }
-        let root = if info.params() == 0 { 0 } else { scope.root };
+        let root = if info.rooted() { scope.root } else { 0 };
         key.words[0] = first.0.wrapping_add(1);
         key.words[1] = root;
         let mut state = pair(first.0, root);
@@ -2212,7 +2214,7 @@ impl<'a> Heap<'a> {
     pub fn reach(&self, term: TermId, scope: &Scope) -> Result<u32, Code> {
         let info = self.usable(term, scope)?;
         let mut level = self.terms.level(term);
-        let range = self.terms.range(term, &info);
+        let range = self.terms.range(term, info);
         if is_deep(range) {
             if scope.env == 0 && scope.context != UNKNOWN {
                 return Ok(level.max(self.context_level(scope.context)));
@@ -2248,12 +2250,12 @@ impl<'a> Heap<'a> {
         let Ok(info) = self.usable(term, scope) else {
             return false;
         };
-        let range = self.terms.range(term, &info);
-        if own != self.terms.first_copy(term, &info) || is_deep(range) {
+        let range = self.terms.range(term, info);
+        if own != self.terms.first_copy(term, info) || is_deep(range) {
             return false;
         }
         let mut at = index(env);
-        let root = if info.params() == 0 { 0 } else { scope.root };
+        let root = if info.rooted() { scope.root } else { 0 };
         if self.pool.get(at) != Some(&root) {
             return false;
         }
@@ -3012,7 +3014,7 @@ mod tests {
                         let mut made = Vec::from([scope]);
                         for &term in &terms {
                             let at = heap.close(Shape::Lam, term, &scope)?;
-                            let shallow = heap.terms.range(term, heap.terms.get(term)) <= DEEP;
+                            let shallow = heap.terms.range(term, heap.terms.facts(term)) <= DEEP;
                             assert_eq!(heap.covers(term, &scope, at), shallow);
                             for stale in &old {
                                 assert!(!heap.covers(term, stale, at));

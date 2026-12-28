@@ -32,8 +32,7 @@ struct CheckProjFrame {
 
 impl Core<'_> {
     pub(super) fn check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
-        let info = self.heap.terms.get(term);
-        match info.node {
+        match self.node(term) {
             Node::BVar(_)
             | Node::FVar { .. }
             | Node::Sort(_)
@@ -48,7 +47,7 @@ impl Core<'_> {
             }
             _ => {}
         }
-        let shared = self.heap.terms.shared(term, info);
+        let shared = self.heap.terms.shared(term, self.heap.terms.facts(term));
         let mut key = Key::EMPTY;
         if shared {
             self.heap.key(term, scope, &mut key)?;
@@ -129,16 +128,15 @@ impl Core<'_> {
                 metered,
             )?;
             let mut subject = loop {
-                let info = self.heap.terms.get(cur);
                 let Node::Proj {
                     name: proj_name,
                     idx: proj_idx,
                     value: inner,
-                } = info.node
+                } = self.node(cur)
                 else {
                     break self.check(cur, scope, true)?;
                 };
-                let shared = self.heap.terms.shared(cur, info);
+                let shared = self.heap.terms.shared(cur, self.heap.terms.facts(cur));
                 let mut key_idx = None;
                 if shared {
                     let mut key = Key::EMPTY;
@@ -309,8 +307,7 @@ impl Core<'_> {
         expected: Val,
         want: bool,
     ) -> Res<Val> {
-        let info = self.heap.terms.get(term);
-        if !matches!(info.node, Node::Lam(..)) {
+        if !matches!(self.node(term), Node::Lam(..)) {
             let found = self.check(term, scope, want)?;
             if !self.conv(found.ty, expected)? {
                 return Err(Fail::Mismatch(found.ty.0).into());
@@ -320,7 +317,7 @@ impl Core<'_> {
         let memo = self
             .heap
             .terms
-            .shared(term, info)
+            .shared(term, self.heap.terms.facts(term))
             .then(|| self.heap.close(Shape::Lam, term, scope))
             .transpose()?
             .map(|at| pair(at.0, expected.0));

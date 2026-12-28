@@ -6,7 +6,7 @@ use super::super::fail::{Fail, Res};
 use super::super::recall::{Fixed, WarmBinders};
 use super::super::table::{Memo, hash1, index, pair, split};
 use super::super::tally::{Event, hit};
-use super::super::term::{Node, Term, TermId, Terms};
+use super::super::term::{Facts, Node, TermId, Terms};
 use super::super::value::{Heap, Scope, Val, pair_key as key};
 
 const LARGE: u32 = 8;
@@ -194,7 +194,7 @@ impl FvWork {
     }
 
     fn collect(&mut self, terms: &Terms<'_>, root: TermId, base_shift: u32) -> bool {
-        let info = terms.get(root);
+        let info = terms.facts(root);
         if info.closed() {
             return true;
         }
@@ -220,7 +220,7 @@ impl FvWork {
                 return false;
             }
             self.visits = self.visits.saturating_add(1);
-            let info = terms.get(cur);
+            let info = terms.facts(cur);
             if info.closed() || terms.range(cur, info) <= depth || !self.mark_seen((cur, depth)) {
                 continue;
             }
@@ -290,8 +290,8 @@ impl FvWork {
     }
 }
 
-fn closed_val(ctx: &Ctx<'_>, term: TermId, info: &Term, root: u32) -> Option<Val> {
-    let val = if root == 0 || info.params() == 0 {
+fn closed_val(ctx: &Ctx<'_>, term: TermId, info: Facts, root: u32) -> Option<Val> {
+    let val = if root == 0 || !info.rooted() {
         ctx.fixed.get(term)
     } else {
         Val(split(ctx.rooted.get(pair(term.0, root))?).1)
@@ -418,7 +418,7 @@ impl Heap<'_> {
     fn captured_dense(
         &self,
         term: TermId,
-        info: &Term,
+        info: Facts,
     ) -> Option<impl Iterator<Item = u32> + Clone + use<>> {
         let near = info.mask & NEAR_MASK;
         let far = if info.uses_far() {
@@ -443,7 +443,7 @@ impl Heap<'_> {
     fn matches_stored(
         &self,
         term: TermId,
-        info: &Term,
+        info: Facts,
         stored: &[u32],
         scope: &Scope,
         frame: &Scope,
@@ -478,7 +478,7 @@ impl Heap<'_> {
     fn warmed(
         &self,
         term: TermId,
-        info: &Term,
+        info: Facts,
         scope: &Scope,
         frame: &Scope,
         level: u32,
@@ -513,7 +513,7 @@ impl Heap<'_> {
         frame: &Scope,
         buf: &'b mut [u32; DENSE_CAP],
     ) -> Option<&'b [u32]> {
-        let refs = self.captured_dense(term, &self.terms.get(term))?;
+        let refs = self.captured_dense(term, self.terms.facts(term))?;
         let mut count = 0;
         for idx in refs {
             *buf.get_mut(count)? = self.same(scope, frame, idx)?;
@@ -523,7 +523,7 @@ impl Heap<'_> {
     }
 
     fn seed_exit_fv(&self, work: &mut FvWork, exit_term: TermId, matched: Option<u32>) -> bool {
-        let info = self.terms.get(exit_term);
+        let info = self.terms.facts(exit_term);
         if info.closed() {
             return true;
         }
@@ -710,7 +710,7 @@ impl Heap<'_> {
     }
 
     fn prefer_dense(&self, term: TermId, sparse_len: usize) -> bool {
-        let info = self.terms.get(term);
+        let info = self.terms.facts(term);
         let range = self.terms.range(term, info);
         range <= MAX_CAPTURE_RANGE
             && index((info.mask & NEAR_MASK).count_ones())
@@ -811,23 +811,24 @@ fn probe(
     right: (TermId, &Scope),
     matched: &mut Option<u32>,
 ) -> Option<bool> {
-    let (li, ri) = (ctx.heap.terms.get(left.0), ctx.heap.terms.get(right.0));
-    let large = li.size() > LARGE && ri.size() > LARGE;
-    if large && left.0 == right.0 && (li.params() == 0 || left.1.root() == right.1.root()) {
+    let (li, ri) = (ctx.heap.terms.facts(left.0), ctx.heap.terms.facts(right.0));
+    let size = |id| ctx.heap.terms.size(id);
+    let large = size(left.0) > LARGE && size(right.0) > LARGE;
+    if large && left.0 == right.0 && (!li.rooted() || left.1.root() == right.1.root()) {
         if li.closed() {
             return Some(true);
         }
         *matched = ctx
             .heap
-            .warmed(left.0, &li, left.1, right.1, ctx.level, ctx.evictions);
+            .warmed(left.0, li, left.1, right.1, ctx.level, ctx.evictions);
         return matched.map(|_| true);
     }
     if !li.closed() || !ri.closed() {
         return None;
     }
     let (lv, rv) = (
-        closed_val(ctx, left.0, &li, left.1.root())?,
-        closed_val(ctx, right.0, &ri, right.1.root())?,
+        closed_val(ctx, left.0, li, left.1.root())?,
+        closed_val(ctx, right.0, ri, right.1.root())?,
     );
     if large && lv == rv {
         return Some(true);
@@ -881,9 +882,9 @@ impl Recorder {
     ) {
         let (scope, frame) = scopes;
         let (level, step) = pos;
-        let info = terms.get(left);
-        let rooted = info.params() == 0 || scope.root() == frame.root();
-        let open = !info.closed() && info.size() > LARGE;
+        let info = terms.facts(left);
+        let rooted = !info.rooted() || scope.root() == frame.root();
+        let open = !info.closed() && terms.size(left) > LARGE;
         if !rooted || !open || self.staged.len() >= WARM_RUN {
             return;
         }
@@ -1057,7 +1058,7 @@ pub(super) fn run<'a>(
                 return Ok(Outcome::Decided(false));
             }
             let (heap, _, _, _) = host.parts();
-            let used = heap.terms.get(body).uses_bound() || heap.terms.get(inner).uses_bound();
+            let used = heap.terms.facts(body).uses_bound() || heap.terms.facts(inner).uses_bound();
             let local = if used {
                 level = level.max(heap.level(dom));
                 let local = heap.local(level, dom)?;

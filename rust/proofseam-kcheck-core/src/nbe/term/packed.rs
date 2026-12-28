@@ -1,245 +1,200 @@
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use super::{FAR, FLAGS, Measured, Meta, Node, Ranges, SIZE_BITS, SIZE_MAX, Term, TermId};
+use super::{
+    FAR, FLAGS, Facts, Measured, Meta, Node, Ranges, SEEN, SIZE_BITS, SIZE_MAX, Term, TermId,
+};
 use crate::level::{LevelId, NameId};
-use crate::nbe::table::{index, split};
+use crate::nbe::table::index;
 
-const ID_BITS: u32 = 27;
-const ID_END: u32 = 1 << ID_BITS;
-const RECENT: u32 = 1 << 8;
-const LEFT: u64 = 1 << 35;
-const TAG_AT: u32 = 36;
-const ESCAPE: u32 = 3;
-const SIZE_AT: u32 = 38;
-const INFO_AT: u32 = 46;
-const SEEN_AT: u64 = 1 << 62;
-const BLOCK_BITS: u32 = 16;
-const LOCAL: u32 = (1 << BLOCK_BITS) - 1;
-const SLOTS: usize = 1 << 17;
-const PROBES: usize = 8;
+const KIND_AT: u32 = 28;
+const FIRST: u32 = (1 << KIND_AT) - 1;
+const LOCAL_AT: u32 = 27;
+const SECOND: u32 = (1 << LOCAL_AT) - 1;
+pub(super) const LOCAL: u32 = !FLAGS & !SECOND;
+const LATE: u32 = LOCAL >> LOCAL_AT;
+const BLOCK_BITS: u32 = 5;
 
-const BVAR: u32 = 0;
-const FVAR: u32 = 1;
-const SORT: u32 = 2;
-const CONST: u32 = 3;
-const APP: u32 = 4;
-const LAM: u32 = 5;
-const PI: u32 = 6;
-const LET: u32 = 7;
-const NAT: u32 = 8;
-const STR: u32 = 9;
-const BYTES: u32 = 10;
+const APP: u32 = 0;
+const LAM: u32 = 1;
+const PI: u32 = 2;
+const BVAR: u32 = 3;
+const FVAR: u32 = 4;
+const SORT: u32 = 5;
+const CONST: u32 = 6;
+const NAT: u32 = 7;
+const STR: u32 = 8;
+const BYTES: u32 = 9;
+const LET: u32 = 10;
 const PROJ: u32 = 11;
+const WIDE: u32 = 15;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(transparent)]
-pub(super) struct PackedTerm(u64);
-
-const _: () = assert!(core::mem::size_of::<PackedTerm>() == 8);
+type Aside = [u32; 3];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(C)]
-struct Info {
+pub(super) struct PackedTerm {
+    left: u32,
+    right: u32,
     mask: u32,
-    params: u32,
 }
 
-const _: () = assert!(core::mem::size_of::<Info>() == 8);
-
-type Pair = [u32; 2];
-type Triple = [u32; 3];
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Layout {
-    Inline(u64),
-    Pair(u32, Pair),
-    Triple(u32, Triple),
-}
-
-#[inline]
-fn escape(subtag: u32, payload: u32) -> u64 {
-    u64::from(ESCAPE).wrapping_shl(TAG_AT)
-        | u64::from(subtag).wrapping_shl(u32::BITS)
-        | u64::from(payload)
-}
-
-#[inline]
-fn link(at: u32, kind: u32, left: u32, right: u32) -> Option<Layout> {
-    let (first, second) = (at.checked_sub(left)?, at.checked_sub(right)?);
-    let (first, second) = (first.checked_sub(1)?, second.checked_sub(1)?);
-    let tag = u64::from(kind.wrapping_sub(APP)).wrapping_shl(TAG_AT);
-    let word =
-        |far: u32, recent: u32| tag | u64::from(recent).wrapping_shl(ID_BITS) | u64::from(far);
-    Some(if second < RECENT && left < ID_END {
-        Layout::Inline(word(left, second))
-    } else if first < RECENT && right < ID_END {
-        Layout::Inline(word(right, first) | LEFT)
-    } else {
-        Layout::Pair(kind, [left, right])
-    })
-}
-
-fn layout(at: u32, node: Node) -> Option<Layout> {
-    Some(match node {
-        Node::BVar(idx) => Layout::Inline(escape(BVAR, idx)),
-        Node::FVar { id, level } => Layout::Pair(FVAR, [id, level]),
-        Node::Sort(level) => Layout::Inline(escape(SORT, level.0)),
-        Node::Const { name, levels } => Layout::Pair(CONST, [name.0, levels]),
-        Node::App(f, x) => link(at, APP, f.0, x.0)?,
-        Node::Lam(ty, body) => link(at, LAM, ty.0, body.0)?,
-        Node::Pi(ty, body) => link(at, PI, ty.0, body.0)?,
-        Node::Let(ty, value, body) => {
-            if ty.0.max(value.0).max(body.0) >= at {
-                return None;
-            }
-            Layout::Triple(LET, [ty.0, value.0, body.0])
-        }
-        Node::Nat(id) => Layout::Inline(escape(NAT, id)),
-        Node::Str(id) => Layout::Inline(escape(STR, id)),
-        Node::Bytes(id) => Layout::Inline(escape(BYTES, id)),
-        Node::Proj { name, idx, value } => {
-            if value.0 >= at {
-                return None;
-            }
-            Layout::Triple(PROJ, [name.0, idx, value.0])
-        }
-    })
-}
+const _: () = assert!(core::mem::size_of::<PackedTerm>() == 12);
 
 impl PackedTerm {
     #[inline]
-    fn seal(body: u64, size: u32, info: u32, flags: u32) -> Self {
-        Self(
-            body | u64::from(size).wrapping_shl(SIZE_AT)
-                | u64::from(info).wrapping_shl(INFO_AT)
-                | u64::from(flags).wrapping_shl(u32::BITS),
-        )
+    const fn new(kind: u32, first: u32, second: u32) -> Self {
+        Self {
+            left: kind.wrapping_shl(KIND_AT) | first,
+            right: second,
+            mask: 0,
+        }
     }
 
     #[inline]
-    fn high(self) -> u32 {
-        split(self.0).0
+    const fn kind(self) -> u32 {
+        self.left.wrapping_shr(KIND_AT)
     }
 
     #[inline]
-    fn low(self) -> u32 {
-        split(self.0).1
+    const fn local(self) -> u32 {
+        (self.right & LOCAL).wrapping_shr(LOCAL_AT)
     }
 
     #[inline]
-    fn tag(self) -> u32 {
-        self.high().wrapping_shr(TAG_AT.wrapping_sub(u32::BITS)) & ESCAPE
-    }
-
-    #[inline]
-    pub(super) fn size(self) -> u32 {
-        self.high().wrapping_shr(SIZE_AT.wrapping_sub(u32::BITS)) & SIZE_MAX
-    }
-
-    #[inline]
-    fn info(self) -> u32 {
-        self.high().wrapping_shr(INFO_AT.wrapping_sub(u32::BITS)) & LOCAL
-    }
-
-    #[inline]
-    pub(super) fn flags(self) -> u32 {
-        self.high() & FLAGS
+    pub(super) const fn facts(self) -> Facts {
+        Facts {
+            mask: self.mask,
+            marks: self.right,
+        }
     }
 
     #[inline]
     const fn refer(&mut self) {
-        self.0 |= SEEN_AT | (self.0 & SEEN_AT).wrapping_shl(1);
-    }
-
-    #[inline]
-    fn linked(self, at: u32) -> Option<Node> {
-        let tag = self.tag();
-        if tag == ESCAPE {
-            return None;
-        }
-        let far = self.low() & ID_END.wrapping_sub(1);
-        let (delta, _) = split(self.0.wrapping_shl(u32::BITS.wrapping_sub(ID_BITS)));
-        let recent = at
-            .wrapping_sub(delta & RECENT.wrapping_sub(1))
-            .wrapping_sub(1);
-        let (left, right) = if self.0 & LEFT == 0 {
-            (TermId(far), TermId(recent))
-        } else {
-            (TermId(recent), TermId(far))
-        };
-        Some(match tag {
-            0 => Node::App(left, right),
-            1 => Node::Lam(left, right),
-            _ => Node::Pi(left, right),
-        })
+        self.right |= SEEN | (self.right & SEEN).wrapping_shl(1);
     }
 }
 
 #[inline]
-const fn block_of(at: u32) -> u32 {
-    at.wrapping_shr(BLOCK_BITS)
+const fn couple(kind: u32, first: u32, second: u32) -> (PackedTerm, Option<Aside>) {
+    if first <= FIRST && second <= SECOND {
+        (PackedTerm::new(kind, first, second), None)
+    } else {
+        beside(kind, [first, second, 0])
+    }
+}
+
+#[inline]
+const fn beside(kind: u32, aside: Aside) -> (PackedTerm, Option<Aside>) {
+    (PackedTerm::new(WIDE, kind, 0), Some(aside))
+}
+
+#[inline]
+const fn link(at: u32, kind: u32, left: u32, right: u32) -> Option<(PackedTerm, Option<Aside>)> {
+    if left >= at || right >= at {
+        return None;
+    }
+    Some(couple(kind, left, right))
+}
+
+fn pack(at: u32, node: Node) -> Option<(PackedTerm, Option<Aside>)> {
+    Some(match node {
+        Node::BVar(idx) => couple(BVAR, idx, 0),
+        Node::FVar { id, level } => couple(FVAR, id, level),
+        Node::Sort(level) => couple(SORT, level.0, 0),
+        Node::Const { name, levels } => couple(CONST, name.0, levels),
+        Node::App(f, x) => link(at, APP, f.0, x.0)?,
+        Node::Lam(ty, body) => link(at, LAM, ty.0, body.0)?,
+        Node::Pi(ty, body) => link(at, PI, ty.0, body.0)?,
+        Node::Nat(id) => couple(NAT, id, 0),
+        Node::Str(id) => couple(STR, id, 0),
+        Node::Bytes(id) => couple(BYTES, id, 0),
+        Node::Let(ty, value, body) => {
+            let aside = [ty.0, value.0, body.0];
+            if aside.iter().any(|&child| child >= at) {
+                return None;
+            }
+            beside(LET, aside)
+        }
+        Node::Proj { name, idx, value } => {
+            if value.0 >= at {
+                return None;
+            }
+            beside(PROJ, [name.0, idx, value.0])
+        }
+    })
 }
 
 #[derive(Clone, Debug, Default)]
-struct InfoBuilder {
-    slots: Option<Box<[u32; SLOTS]>>,
+struct Sets {
+    starts: Vec<u32>,
+    rows: Vec<u32>,
+    late: Vec<(u32, u32)>,
 }
 
-impl InfoBuilder {
+impl Sets {
     #[inline]
-    fn reserve(&mut self) -> Option<()> {
-        if self.slots.is_none() {
-            self.allocate()?;
+    fn reserve(&mut self, more: usize) -> Option<()> {
+        self.starts.try_reserve(more).ok()?;
+        self.rows.try_reserve(more).ok()?;
+        self.late.try_reserve(more).ok()
+    }
+
+    #[inline]
+    fn get(&self, at: u32, local: u32) -> Option<u32> {
+        match local {
+            0 => Some(0),
+            LATE => self.outside(at),
+            _ => {
+                let start = *self.starts.get(index(at.wrapping_shr(BLOCK_BITS)))?;
+                let row = start.wrapping_add(local).wrapping_sub(1);
+                self.rows.get(index(row)).copied()
+            }
         }
-        Some(())
     }
 
     #[cold]
     #[inline(never)]
-    fn allocate(&mut self) -> Option<()> {
-        let mut slots = Vec::new();
-        slots.try_reserve_exact(SLOTS).ok()?;
-        slots.resize(SLOTS, 0);
-        self.slots = Some(slots.into_boxed_slice().try_into().ok()?);
+    fn outside(&self, at: u32) -> Option<u32> {
+        let found = self.late.binary_search_by_key(&at, |&(owner, _)| owner);
+        self.late.get(found.ok()?).map(|&(_, params)| params)
+    }
+
+    #[inline]
+    fn open(&mut self, at: u32) -> Option<()> {
+        if index(at.wrapping_shr(BLOCK_BITS)) >= self.starts.len() {
+            self.starts.push(u32::try_from(self.rows.len()).ok()?);
+        }
         Some(())
     }
 
     #[inline]
-    fn intern(&mut self, infos: &mut Vec<Info>, start: u32, block: u32, info: Info) -> Option<u32> {
-        let slots = self.slots.as_deref_mut()?;
-        let mixed = info.mask.wrapping_mul(0x9e37_79b1) ^ info.params.wrapping_mul(0x85eb_ca6b);
-        let home = index(mixed ^ mixed.wrapping_shr(16));
-        let owner = block.wrapping_add(1);
-        let next = u32::try_from(infos.len()).ok()?.checked_sub(start)?;
-        if next > LOCAL {
-            return None;
+    fn enter(&mut self, at: u32, params: u32) -> Option<u32> {
+        if params == 0 {
+            return Some(0);
         }
-        for step in 0..PROBES {
-            let slot = slots.get_mut(home.wrapping_add(step) & SLOTS.wrapping_sub(1))?;
-            if slot.wrapping_shr(BLOCK_BITS) != owner {
-                *slot = owner.wrapping_shl(BLOCK_BITS) | next;
-                break;
-            }
-            let local = *slot & LOCAL;
-            if infos.get(index(start.wrapping_add(local))) == Some(&info) {
-                return Some(local);
-            }
+        let own = self.rows.get(index(*self.starts.last()?)..)?;
+        let found = own.iter().position(|&known| known == params);
+        let local = u32::try_from(found.unwrap_or(own.len()))
+            .ok()?
+            .wrapping_add(1);
+        if local >= LATE {
+            self.late.push((at, params));
+            return Some(LATE);
         }
-        infos.push(info);
-        Some(next)
+        if found.is_none() {
+            self.rows.push(params);
+        }
+        Some(local)
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Base {
     words: Vec<PackedTerm>,
-    pairs: Vec<Pair>,
-    triples: Vec<Triple>,
-    infos: Vec<Info>,
-    starts: Vec<u32>,
-    build: InfoBuilder,
+    sizes: Vec<u8>,
+    asides: Vec<Aside>,
+    sets: Sets,
     ranges: Ranges,
 }
 
@@ -255,84 +210,83 @@ impl Base {
     }
 
     #[inline]
-    pub(super) fn node_of(&self, at: u32, word: PackedTerm) -> Option<Node> {
-        word.linked(at).or_else(|| self.escaped(word))
-    }
-
-    #[inline]
-    fn escaped(&self, word: PackedTerm) -> Option<Node> {
-        let payload = word.low();
-        let pair = || self.pairs.get(index(payload)).copied();
-        let triple = || self.triples.get(index(payload)).copied();
-        Some(match word.high() & 15 {
-            BVAR => Node::BVar(payload),
-            FVAR => {
-                let [id, level] = pair()?;
-                Node::FVar { id, level }
-            }
-            SORT => Node::Sort(LevelId(payload)),
-            CONST => {
-                let [name, levels] = pair()?;
-                Node::Const {
-                    name: NameId(name),
-                    levels,
-                }
-            }
-            APP => {
-                let [f, x] = pair()?;
-                Node::App(TermId(f), TermId(x))
-            }
-            LAM => {
-                let [ty, body] = pair()?;
-                Node::Lam(TermId(ty), TermId(body))
-            }
-            PI => {
-                let [ty, body] = pair()?;
-                Node::Pi(TermId(ty), TermId(body))
-            }
-            LET => {
-                let [ty, value, body] = triple()?;
-                Node::Let(TermId(ty), TermId(value), TermId(body))
-            }
-            NAT => Node::Nat(payload),
-            STR => Node::Str(payload),
-            BYTES => Node::Bytes(payload),
-            PROJ => {
-                let [name, idx, value] = triple()?;
-                Node::Proj {
-                    name: NameId(name),
-                    idx,
-                    value: TermId(value),
-                }
+    pub(super) fn node_of(&self, word: PackedTerm) -> Option<Node> {
+        let (first, second) = (word.left & FIRST, word.right & SECOND);
+        Some(match word.kind() {
+            BVAR => Node::BVar(first),
+            FVAR => Node::FVar {
+                id: first,
+                level: second,
+            },
+            SORT => Node::Sort(LevelId(first)),
+            CONST => Node::Const {
+                name: NameId(first),
+                levels: second,
+            },
+            APP => Node::App(TermId(first), TermId(second)),
+            LAM => Node::Lam(TermId(first), TermId(second)),
+            PI => Node::Pi(TermId(first), TermId(second)),
+            NAT => Node::Nat(first),
+            STR => Node::Str(first),
+            BYTES => Node::Bytes(first),
+            WIDE => {
+                return self.beside(
+                    first & 15,
+                    first.wrapping_shr(4).wrapping_shl(LOCAL_AT) | second,
+                );
             }
             _ => return None,
         })
     }
 
-    #[inline]
-    fn info_of(&self, at: u32, word: PackedTerm) -> Option<Info> {
-        let start = self.starts.get(index(block_of(at)))?;
-        self.infos
-            .get(index(start.wrapping_add(word.info())))
-            .copied()
+    #[cold]
+    #[inline(never)]
+    fn beside(&self, kind: u32, row: u32) -> Option<Node> {
+        let &[first, second, third] = self.asides.get(index(row))?;
+        Some(match kind {
+            BVAR => Node::BVar(first),
+            FVAR => Node::FVar {
+                id: first,
+                level: second,
+            },
+            SORT => Node::Sort(LevelId(first)),
+            CONST => Node::Const {
+                name: NameId(first),
+                levels: second,
+            },
+            APP => Node::App(TermId(first), TermId(second)),
+            LAM => Node::Lam(TermId(first), TermId(second)),
+            PI => Node::Pi(TermId(first), TermId(second)),
+            NAT => Node::Nat(first),
+            STR => Node::Str(first),
+            BYTES => Node::Bytes(first),
+            LET => Node::Let(TermId(first), TermId(second), TermId(third)),
+            PROJ => Node::Proj {
+                name: NameId(first),
+                idx: second,
+                value: TermId(third),
+            },
+            _ => return None,
+        })
     }
 
     #[inline]
-    pub(super) fn facts_of(&self, at: u32, word: PackedTerm) -> Option<(u32, u32)> {
-        let info = self.info_of(at, word)?;
-        Some((
-            info.mask,
-            word.flags() | info.params.wrapping_shl(SIZE_BITS) | word.size(),
-        ))
+    pub(super) fn size(&self, at: u32) -> Option<u32> {
+        self.sizes.get(index(at)).copied().map(u32::from)
+    }
+
+    #[inline]
+    pub(super) fn shape_of(&self, at: u32, word: PackedTerm) -> Option<u32> {
+        let params = self.sets.get(at, word.local())?;
+        Some(params.wrapping_shl(SIZE_BITS) | word.right & FLAGS | self.size(at)?)
     }
 
     #[inline]
     pub(super) fn open(&self, at: u32, word: PackedTerm) -> Option<Term> {
-        let (mask, shape) = self.facts_of(at, word)?;
         Some(Term {
-            node: self.node_of(at, word)?,
-            mask,
-            shape,
+            node: self.node_of(word)?,
+            mask: word.mask,
+            shape: self.shape_of(at, word)?,
         })
     }
 
@@ -345,35 +299,36 @@ impl Base {
     #[must_use]
     #[inline]
     pub fn node(&self, at: u32) -> Option<Node> {
-        self.node_of(at, *self.words.get(index(at))?)
+        self.node_of(*self.words.get(index(at))?)
     }
 
-    pub(in crate::nbe) fn rows(&self, range: Range<usize>) -> impl Iterator<Item = (u32, Term)> {
+    #[inline]
+    pub(in crate::nbe) fn row(&self, at: u32) -> Option<(Node, u32)> {
+        let &word = self.words.get(index(at))?;
+        Some((self.node_of(word)?, word.mask))
+    }
+
+    #[inline]
+    pub(in crate::nbe) fn rows(
+        &self,
+        range: Range<usize>,
+    ) -> impl Iterator<Item = (u32, (Node, u32))> {
         let start = u32::try_from(range.start).unwrap_or(u32::MAX);
         let own = self.words.get(range).unwrap_or_default();
-        let mut block = u32::MAX;
-        let mut infos: &[Info] = &[];
-        (start..).zip(own).map_while(move |(at, &word)| {
-            if block_of(at) != block {
-                block = block_of(at);
-                infos = self.infos.get(index(*self.starts.get(index(block))?)..)?;
-            }
-            let info = infos.get(index(word.info()))?;
-            Some((
-                at,
-                Term {
-                    node: self.node_of(at, word)?,
-                    mask: info.mask,
-                    shape: word.flags() | info.params.wrapping_shl(SIZE_BITS) | word.size(),
-                },
-            ))
-        })
+        (start..)
+            .zip(own)
+            .map_while(|(at, &word)| Some((at, (self.node_of(word)?, word.mask))))
     }
 
     #[must_use]
     #[inline]
     pub fn range(&self, at: u32, term: &Term) -> u32 {
         self.ranges.of(at, term.mask)
+    }
+
+    #[inline]
+    pub(super) fn reach(&self, at: u32) -> u32 {
+        self.ranges.reach(at)
     }
 
     #[must_use]
@@ -390,7 +345,7 @@ impl Base {
     pub(in crate::nbe) fn gather(&self, ahead: &[[u32; 2]]) {
         let mut seen = 0;
         for &at in ahead.as_flattened() {
-            seen |= self.words.get(index(at)).map_or(0, |word| word.0);
+            seen |= self.words.get(index(at)).map_or(0, |word| word.mask);
         }
         core::hint::black_box(seen);
     }
@@ -404,54 +359,26 @@ impl Base {
     #[inline]
     pub(in crate::nbe) fn reserve(&mut self, more: usize) -> Option<()> {
         self.words.try_reserve(more).ok()?;
-        self.pairs.try_reserve(more).ok()?;
-        self.triples.try_reserve(1).ok()?;
-        self.infos.try_reserve(more).ok()?;
-        self.starts.try_reserve(1).ok()?;
-        self.ranges.reserve(self.words.len(), more)?;
-        self.build.reserve()
+        self.sizes.try_reserve(more).ok()?;
+        self.asides.try_reserve(more).ok()?;
+        self.sets.reserve(more)?;
+        self.ranges.reserve(self.words.len(), more)
     }
 
     #[inline]
-    fn describe(&mut self, at: u32, info: Info, near: [(u32, PackedTerm, Info); 2]) -> Option<u32> {
-        let block = block_of(at);
-        for (id, word, known) in near {
-            if known == info && block_of(id) == block {
-                return Some(word.info());
-            }
+    fn publish(&mut self, row: (PackedTerm, Option<Aside>), facts: Facts, size: u32) -> Option<()> {
+        let (mut word, aside) = row;
+        let size = u8::try_from(size).ok()?;
+        if let Some(aside) = aside {
+            let row = u32::try_from(self.asides.len()).ok()?;
+            word.left |= row.wrapping_shr(LOCAL_AT).wrapping_shl(4);
+            word.right = row & SECOND;
+            self.asides.push(aside);
         }
-        self.enter(at, info)
-    }
-
-    #[inline]
-    fn enter(&mut self, at: u32, info: Info) -> Option<u32> {
-        let block = block_of(at);
-        let start = if let Some(&start) = self.starts.get(index(block)) {
-            start
-        } else {
-            let start = u32::try_from(self.infos.len()).ok()?;
-            self.starts.push(start);
-            start
-        };
-        self.build.intern(&mut self.infos, start, block, info)
-    }
-
-    #[inline]
-    fn publish(&mut self, layout: Layout, size: u32, info: u32, flags: u32) -> Option<()> {
-        let body = match layout {
-            Layout::Inline(body) => body,
-            Layout::Pair(subtag, pair) => {
-                let row = u32::try_from(self.pairs.len()).ok()?;
-                self.pairs.push(pair);
-                escape(subtag, row)
-            }
-            Layout::Triple(subtag, triple) => {
-                let row = u32::try_from(self.triples.len()).ok()?;
-                self.triples.push(triple);
-                escape(subtag, row)
-            }
-        };
-        self.words.push(PackedTerm::seal(body, size, info, flags));
+        word.right |= facts.marks;
+        word.mask = facts.mask;
+        self.words.push(word);
+        self.sizes.push(size);
         Some(())
     }
 
@@ -459,16 +386,17 @@ impl Base {
         self.reserve(1)?;
         let at = u32::try_from(self.words.len()).ok()?;
         let term = &made.term;
-        let layout = layout(at, term.node)?;
-        let info = Info {
-            mask: term.mask,
-            params: term.params(),
-        };
-        let info = self.enter(at, info)?;
+        let row = pack(at, term.node)?;
+        self.sets.open(at)?;
+        let local = self.sets.enter(at, term.params())?;
         if term.uses_far() {
             self.ranges.mark(index(at), made.range)?;
         }
-        self.publish(layout, term.size(), info, term.shape & FLAGS)
+        let facts = Facts {
+            mask: term.mask,
+            marks: term.shape & FLAGS | local.wrapping_shl(LOCAL_AT),
+        };
+        self.publish(row, facts, term.size())
     }
 
     #[inline]
@@ -480,42 +408,46 @@ impl Base {
         let second = self.words.get_mut(index(right))?;
         second.refer();
         let second = *second;
-        let (one, two) = (self.info_of(left, first)?, self.info_of(right, second)?);
         let binds = kind != APP;
         let inner = if binds {
-            two.mask.wrapping_shr(1) | two.mask & FAR
+            second.mask.wrapping_shr(1) | second.mask & FAR
         } else {
-            two.mask
+            second.mask
         };
-        let mut mask = one.mask | inner;
-        let params = if one.params == two.params || two.params == 0 {
-            one.params
+        let mut mask = first.mask | inner;
+        self.sets.open(at)?;
+        let near = |id: u32| (id ^ at).wrapping_shr(BLOCK_BITS) == 0;
+        let (one, two) = (first.local(), second.local());
+        let local = if one != LATE && near(left) && (two == 0 || one == two && near(right)) {
+            one
+        } else if two != LATE && one == 0 && near(right) {
+            two
         } else {
-            meta.union(one.params, two.params).ok()?
+            let (one, two) = (self.sets.get(left, one)?, self.sets.get(right, two)?);
+            let params = if one == two || two == 0 {
+                one
+            } else {
+                meta.union(one, two).ok()?
+            };
+            self.sets.enter(at, params)?
         };
-        let size = first
-            .size()
-            .wrapping_add(second.size())
-            .wrapping_add(1)
-            .min(SIZE_MAX);
-        let layout = link(at, kind, left, right)?;
-        let mut range = 0;
+        let size = self.size(left)?.wrapping_add(self.size(right)?);
+        let size = size.wrapping_add(1).min(SIZE_MAX);
+        let row = link(at, kind, left, right)?;
         if mask & FAR != 0 {
-            range = self
+            let range = self
                 .ranges
-                .of(right, two.mask)
+                .of(right, second.mask)
                 .saturating_sub(u32::from(binds))
-                .max(self.ranges.of(left, one.mask));
+                .max(self.ranges.of(left, first.mask));
             if range < u32::BITS {
                 mask &= !FAR;
+            } else {
+                self.ranges.mark(index(at), range)?;
             }
         }
-        let info = Info { mask, params };
-        let info = self.describe(at, info, [(left, first, one), (right, second, two)])?;
-        if mask & FAR != 0 {
-            self.ranges.mark(index(at), range)?;
-        }
-        self.publish(layout, size, info, 0)
+        let marks = local.wrapping_shl(LOCAL_AT);
+        self.publish(row, Facts { mask, marks }, size)
     }
 
     #[inline]

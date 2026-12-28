@@ -2,9 +2,8 @@ use alloc::vec::Vec;
 
 use super::super::{INVALID, Meta, SCRATCH, SEEN, SHARED, ScratchBase, Spare, Terms, View};
 use super::{
-    APP, Base, ESCAPE, FAR, ID_END, INFO_AT, Info, InfoBuilder, LAM, LEFT, LOCAL, Layout, Measured,
-    Node, PI, PROBES, PackedTerm, SIZE_BITS, SIZE_MAX, SLOTS, Term, TermId, escape, index, layout,
-    link,
+    APP, Aside, Base, FAR, FIRST, FLAGS, Facts, LAM, LATE, LET, LOCAL, LOCAL_AT, Measured, Node,
+    PI, PROJ, PackedTerm, SECOND, SIZE_BITS, SIZE_MAX, Sets, Term, TermId, WIDE, index, link, pack,
 };
 use crate::expr::ExportNode;
 use crate::level::{LevelArena, LevelId, NameId};
@@ -35,44 +34,42 @@ fn measured(node: Node, mask: u32, shape: u32, range: u32) -> Measured {
     }
 }
 
-fn unlink(at: u32, laid: Layout) -> Option<(u32, u32, u32)> {
-    match laid {
-        Layout::Inline(body) => {
-            let word = PackedTerm::seal(body, SIZE_MAX, LOCAL, SEEN | SHARED);
-            assert_eq!((word.size(), word.info()), (SIZE_MAX, LOCAL));
-            assert_eq!(word.flags(), SEEN | SHARED);
-            match word.linked(at)? {
-                Node::App(f, x) => Some((APP, f.0, x.0)),
-                Node::Lam(ty, body) => Some((LAM, ty.0, body.0)),
-                Node::Pi(ty, body) => Some((PI, ty.0, body.0)),
-                _ => None,
-            }
-        }
-        Layout::Pair(kind, [left, right]) => Some((kind, left, right)),
-        Layout::Triple(..) => None,
-    }
+fn unlink(row: (PackedTerm, Option<Aside>)) -> Option<Node> {
+    let (mut word, aside) = row;
+    word.right |= FLAGS | LOCAL;
+    word.mask = u32::MAX;
+    let marks = word.facts();
+    assert!(marks.shared() && marks.rooted() && marks.uses_far());
+    assert_eq!((word.local(), marks.mask), (LATE, u32::MAX));
+    let base = Base {
+        asides: aside.into_iter().collect(),
+        ..Base::default()
+    };
+    base.node_of(word)
 }
 
 #[test]
 fn links_round_trip_at_every_distance_and_id_boundary() {
+    const PACKED: u32 = 1 << 27;
     let distances = [1, 2, 255, 256, 257, 258, 65_535, 65_536, 65_537];
-    let absolute = [0, 1, ID_END - 1, ID_END, ID_END + 1, SCRATCH - 3];
-    let owners = [
+    let absolute = [
+        0,
         1,
-        2,
-        256,
-        257,
-        258,
-        65_536,
-        65_537,
-        ID_END - 1,
-        ID_END,
-        ID_END + 1,
-        ID_END + 255,
-        ID_END + 256,
-        ID_END + 257,
-        SCRATCH - 2,
+        PACKED - 1,
+        PACKED,
+        PACKED + 1,
+        FIRST - 1,
+        FIRST,
+        FIRST + 1,
+        SCRATCH - 3,
     ];
+    let owners = [1, 2, 256, 257, 258, 65_536, 65_537, SCRATCH - 2]
+        .into_iter()
+        .chain(
+            [PACKED, FIRST + 1]
+                .into_iter()
+                .flat_map(|end| [end - 1, end, end + 1, end + 255, end + 256, end + 257]),
+        );
     let (mut inline, mut wide) = (0, 0);
     for at in owners {
         let children: Vec<u32> = distances
@@ -82,14 +79,18 @@ fn links_round_trip_at_every_distance_and_id_boundary() {
             .collect();
         for &left in &children {
             for &right in &children {
-                for kind in [APP, LAM, PI] {
-                    let laid = link(at, kind, left, right);
-                    let near = |id: u32| at - id <= 256;
-                    let fits = near(right) && left < ID_END || near(left) && right < ID_END;
-                    let found = laid.and_then(|laid| unlink(at, laid));
-                    assert_eq!(found, Some((kind, left, right)), "{at}");
-                    let packed = matches!(laid, Some(Layout::Inline(_)));
-                    assert_eq!(packed, fits, "{at} {left} {right}");
+                let (one, two) = (TermId(left), TermId(right));
+                for (kind, node) in [
+                    (APP, Node::App(one, two)),
+                    (LAM, Node::Lam(one, two)),
+                    (PI, Node::Pi(one, two)),
+                ] {
+                    let row = link(at, kind, left, right);
+                    assert_eq!(row, pack(at, node));
+                    assert_eq!(row.and_then(unlink), Some(node), "{at}");
+                    let fits = left <= FIRST && right < PACKED;
+                    let beside = row.is_some_and(|(_, aside)| aside.is_some());
+                    assert_eq!(beside, !fits, "{at} {left} {right}");
                     (inline, wide) = (inline + u32::from(fits), wide + u32::from(!fits));
                 }
             }
@@ -108,12 +109,61 @@ fn links_round_trip_at_every_distance_and_id_boundary() {
                         value: TermId(bad),
                     },
                 ] {
-                    assert_eq!(layout(at, node), None);
+                    assert_eq!(pack(at, node), None);
                 }
             }
         }
     }
     assert!(inline > 1_000 && wide > 1_000, "{inline} {wide}");
+}
+
+#[test]
+fn leaves_round_trip_at_every_payload_boundary() {
+    let edges = [
+        0,
+        1,
+        SECOND - 1,
+        SECOND,
+        SECOND + 1,
+        FIRST - 1,
+        FIRST,
+        FIRST + 1,
+        SCRATCH - 1,
+        SCRATCH,
+        SCRATCH | FIRST,
+        u32::MAX,
+    ];
+    for first in edges {
+        for node in [
+            Node::BVar(first),
+            Node::Sort(LevelId(first)),
+            Node::Nat(first),
+            Node::Str(first),
+            Node::Bytes(first),
+        ] {
+            let row = pack(0, node);
+            let beside = row.is_some_and(|(_, aside)| aside.is_some());
+            assert_eq!(beside, first > FIRST);
+            assert_eq!(row.and_then(unlink), Some(node));
+        }
+        for second in edges {
+            for node in [
+                Node::FVar {
+                    id: first,
+                    level: second,
+                },
+                Node::Const {
+                    name: NameId(first),
+                    levels: second,
+                },
+            ] {
+                let row = pack(0, node);
+                let beside = row.is_some_and(|(_, aside)| aside.is_some());
+                assert_eq!(beside, first > FIRST || second > SECOND);
+                assert_eq!(row.and_then(unlink), Some(node));
+            }
+        }
+    }
 }
 
 fn random_node(random: &mut Random, at: u32) -> Node {
@@ -173,7 +223,8 @@ fn agree(base: &Base, model: &ScratchBase, at: u32) {
 #[test]
 fn packed_rows_match_plain_rows_for_every_variant_and_flag_change() -> Made {
     let mut random = Random(0x9e37_79b9_7f4a_7c15);
-    let (mut base, mut model) = (Base::default(), ScratchBase::default());
+    let mut base = Base::default();
+    let mut model = ScratchBase::default();
     let mut variants = [0_u32; 12];
     for at in 0..70_000_u32 {
         let node = random_node(&mut random, at);
@@ -200,7 +251,12 @@ fn packed_rows_match_plain_rows_for_every_variant_and_flag_change() -> Made {
         } else {
             bits
         };
-        let params = random.next((1 << 22) - 1) >> random.next(22);
+        let few = random.next(4) * (at >> 6 & 3);
+        let params = if at & 1024 == 0 {
+            few
+        } else {
+            random.next((1 << 22) - 1) >> random.next(22)
+        };
         let flags = [0, 0, SEEN, SEEN | SHARED, SHARED];
         let flags = flags.get(index(random.next(5))).copied().unwrap_or(0);
         let shape = flags | params << SIZE_BITS | random.next(SIZE_MAX + 1);
@@ -236,92 +292,71 @@ fn packed_rows_match_plain_rows_for_every_variant_and_flag_change() -> Made {
         let start = u32::try_from(range.start).map_err(|_| "start")?;
         let wanted: Vec<_> = (start..)
             .zip(model.terms.get(range.clone()).unwrap_or_default())
-            .map(|(at, term)| (at, facts(term)))
+            .map(|(at, term)| (at, (term.node, term.mask)))
             .collect();
-        let found: Vec<_> = base
-            .rows(range)
-            .map(|(at, term)| (at, facts(&term)))
-            .collect();
+        let found: Vec<_> = base.rows(range).collect();
         assert_eq!(found, wanted);
     }
     assert_eq!(base.rows(0..70_001).count(), 0);
     assert!(base.refer(70_000).is_none());
     assert_eq!((base.len(), model.len()), (70_000, 70_000));
+    assert!(base.sets.late.len() > 1_000 && base.sets.rows.len() > 1_000);
     Ok(())
 }
 
 #[test]
-fn infos_are_scoped_to_blocks_at_their_edges() -> Made {
+fn parameter_sets_are_scoped_to_blocks_and_spill_past_the_palette() -> Made {
+    for distinct in [1, 2, LATE - 1, LATE, LATE + 1, 32, 33] {
+        let mut sets = Sets::default();
+        let mut locals = Vec::new();
+        let params = |at: u32| at % 32 % distinct * 7 + at % 3;
+        for at in 0..65_600 {
+            sets.reserve(1).ok_or("reserve")?;
+            sets.open(at).ok_or("open")?;
+            let local = sets.enter(at, params(at)).ok_or("enter")?;
+            assert!(local <= LATE);
+            assert_eq!(local == 0, params(at) == 0);
+            locals.push(local);
+        }
+        assert_eq!(sets.starts.len(), 65_600 / 32);
+        for (at, &local) in (0..).zip(&locals) {
+            assert_eq!(sets.get(at, local), Some(params(at)), "{distinct} {at}");
+        }
+        let late = locals.iter().filter(|&&local| local == LATE).count();
+        assert_eq!(sets.late.len(), late);
+        assert_eq!(sets.get(65_600, 1), None);
+        assert_eq!(sets.get(65_600, LATE), None);
+        assert_eq!(sets.get(65_600, 0), Some(0));
+    }
+    Ok(())
+}
+
+#[test]
+fn rows_keep_their_facts_across_block_and_position_edges() -> Made {
     let mut base = Base::default();
     let last = 65_538_u32;
+    let row = |at: u32| {
+        let shape = at << SIZE_BITS | at & SIZE_MAX;
+        measured(Node::BVar(at), at & 7, shape, 3)
+    };
     for at in 0..=last {
-        let mask = at & 7;
-        let made = measured(Node::BVar(at), mask, at << SIZE_BITS, 3);
-        base.push(&made).ok_or("push")?;
+        base.push(&row(at)).ok_or("push")?;
     }
-    assert_eq!(base.starts, [0, 65_536]);
-    assert_eq!(base.infos.len(), 65_539);
-    for at in [0, 1, 65_534, 65_535, 65_536, 65_537, last] {
+    let edges = [0, 1, 5, 6, 7, 31, 32, 33, 63, 64, 65_534, 65_535];
+    for at in edges.into_iter().chain([65_536, 65_537, last]) {
         let term = base.get(at).ok_or("row")?;
-        assert_eq!(facts(&term), (Node::BVar(at), at & 7, at << SIZE_BITS));
+        assert_eq!(facts(&term), facts(&row(at).term));
+        let word = *base.words.get(index(at)).ok_or("word")?;
+        let marks = |facts: Facts| {
+            let uses = (facts.uses_bound(), facts.uses_far(), facts.closed());
+            (facts.mask, facts.rooted(), facts.shared(), uses)
+        };
+        assert_eq!(marks(word.facts()), marks(Facts::from(&term)));
+        assert_eq!(word.facts().rooted(), term.params() != 0);
     }
-    let word = |at: usize| base.words.get(at).map(|word| word.info());
-    assert_eq!(word(65_535), Some(LOCAL));
-    assert_eq!(word(65_536), Some(0));
-    assert_eq!(word(65_537), Some(1));
-
-    let mut same = Base::default();
-    for at in 0..=last {
-        let made = measured(Node::BVar(at), 1, 7 << SIZE_BITS | 1, 1);
-        same.push(&made).ok_or("push")?;
-    }
-    assert_eq!((same.infos.len(), same.starts.len()), (2, 2));
-    Ok(())
-}
-
-#[test]
-fn a_saturated_probe_appends_exact_duplicates() -> Made {
-    let home = |mask: u32| {
-        let mixed = mask.wrapping_mul(0x9e37_79b1);
-        index(mixed ^ mixed >> 16) & (SLOTS - 1)
-    };
-    let full: Vec<Info> = (0..FAR)
-        .filter(|&mask| home(mask) == 77)
-        .take(PROBES + 3)
-        .map(|mask| Info { mask, params: 0 })
-        .collect();
-    assert_eq!(full.len(), PROBES + 3);
-    let mut infos = Vec::from([Info { mask: 9, params: 9 }]);
-    let mut build = InfoBuilder::default();
-    build.reserve().ok_or("reserve")?;
-    let mut enter = |infos: &mut Vec<Info>, start, block, info| {
-        let at = build.intern(infos, start, block, info)?;
-        (infos.get(index(start + at)) == Some(&info)).then_some(at)
-    };
-    for round in 0..3_u32 {
-        for (at, &info) in (0..).zip(&full) {
-            let found = enter(&mut infos, 1, 0, info).ok_or("intern")?;
-            let kept = usize::try_from(at).is_ok_and(|at: usize| at < PROBES);
-            let wanted = if kept || round == 0 {
-                at
-            } else {
-                at + 3 * round
-            };
-            assert_eq!(found, wanted, "{round}");
-        }
-    }
-    assert_eq!(infos.len(), 1 + PROBES + 9);
-    let start = u32::try_from(infos.len()).map_err(|_| "start")?;
-    for (at, &info) in (0..).zip(&full) {
-        assert_eq!(enter(&mut infos, start, 1, info), Some(at));
-    }
-    let mut packed = Base::default();
-    for (at, info) in (0..).zip(full.iter().cycle().take(64)) {
-        let made = measured(Node::BVar(at), info.mask, 1, 0);
-        packed.push(&made).ok_or("push")?;
-        assert_eq!(packed.get(at).map(|term| term.mask), Some(info.mask));
-    }
-    assert!(packed.infos.len() > full.len());
+    let shared = base.words.iter().filter(|word| word.local() == LATE);
+    assert_eq!(shared.count(), base.sets.late.len());
+    assert!(!base.sets.late.is_empty());
     Ok(())
 }
 
@@ -352,7 +387,7 @@ fn references_mark_seen_then_shared_even_within_one_application() -> Made {
         base.get(5).map(|term| facts(&term)),
         Some((Node::App(TermId(3), TermId(3)), 0b11, 7))
     );
-    assert_eq!((base.pairs.len(), base.triples.len()), (0, 0));
+    assert!(base.asides.is_empty());
     Ok(())
 }
 
@@ -362,35 +397,49 @@ fn malformed_words_fail_closed() -> Made {
     let made = measured(Node::Nat(3), 0, 1, 0);
     base.push(&made).ok_or("push")?;
     let sound = *base.words.first().ok_or("word")?;
-    let bad = (12..16)
-        .map(|subtag| PackedTerm::seal(escape(subtag, 0), 1, 0, 0))
-        .chain([1, 3, 4, 5, 6, 7, 11].map(|subtag| PackedTerm::seal(escape(subtag, 0), 1, 0, 0)));
     let source = Source::new(8);
-    let mut terms = Terms::new(&source, 8, true, Spare::default());
+    let invalid = facts(&INVALID);
     let closed = |view: View| {
-        assert_eq!(facts(&view), facts(&INVALID));
-        assert!(view.uses_far() && !view.closed());
+        assert_eq!(facts(&view).0, invalid.0);
+        assert_eq!(view.uses_bound(), view.mask & 1 != 0);
     };
-    for word in bad {
-        assert_eq!(word.0 >> 36 & 3, u64::from(ESCAPE));
-        assert_eq!(base.node_of(0, word), None);
+    let unassigned = [LET, PROJ, 12, 13, 14].map(|kind| PackedTerm::new(kind, 0, 0));
+    let missing = (0..16).map(|kind| PackedTerm::new(WIDE, kind, 0));
+    for word in unassigned.into_iter().chain(missing) {
+        assert_eq!(base.node_of(word), None);
         base.words = Vec::from([word]);
         assert!(base.get(0).is_none() && base.measured(0).is_none());
         assert_eq!((base.node(0), base.rows(0..1).count()), (None, 0));
-        terms.base = &[];
+        assert!(base.row(0).is_none());
+        let mut terms = Terms::new(&source, 8, true, Spare::default());
+        assert_eq!(facts(&terms.get(TermId(0))), invalid);
+        assert!(terms.facts(TermId(0)).uses_far());
+        assert_eq!(terms.range(TermId(0), terms.get(TermId(0))), u32::MAX);
+        terms.base = &base.words;
         closed(terms.get(TermId(0)));
+        assert!(terms.known(TermId(0)).is_none());
+        assert_eq!(terms.node(TermId(0)), INVALID.node);
+        assert!(!terms.params_declared(TermId(0), &[]));
     }
-    for word in [sound, PackedTerm(LEFT)] {
-        let lost = PackedTerm(word.0 | 1 << INFO_AT);
-        base.words = Vec::from([lost]);
-        assert!(base.get(0).is_none() && base.rows(0..1).next().is_none());
+    base.asides.push([0; 3]);
+    for kind in 12..16 {
+        assert_eq!(base.node_of(PackedTerm::new(WIDE, kind, 0)), None);
+        assert_eq!(base.node_of(PackedTerm::new(WIDE, kind, 1)), None);
     }
-    let words = [PackedTerm::seal(escape(12, 0), 1, 0, 0)];
-    terms.base = &words;
-    closed(terms.get(TermId(0)));
-    assert!(terms.known(TermId(0)).is_none());
-    assert_eq!(terms.node(TermId(0)), INVALID.node);
-    assert_eq!(terms.range(TermId(0), terms.get(TermId(0))), u32::MAX);
+    for local in 1..=LATE {
+        let right = sound.right | local << LOCAL_AT;
+        base.words = Vec::from([PackedTerm { right, ..sound }]);
+        assert!(base.get(0).is_none() && base.measured(0).is_none());
+        let mut terms = Terms::new(&source, 8, true, Spare::default());
+        terms.base = &base.words;
+        let lost = terms.get(TermId(0));
+        assert!(terms.facts(TermId(0)).rooted() && lost.params() != 0);
+        assert!(!terms.meta.params_declared(&lost, &[]));
+        assert!(!terms.params_declared(TermId(0), &[]));
+    }
+    base.words = Vec::from([sound]);
+    base.sizes.clear();
+    assert!(base.get(0).is_none() && base.measured(0).is_none());
     Ok(())
 }
 
@@ -403,8 +452,8 @@ fn failed_reservations_and_operands_publish_nothing() -> Made {
     base.push(&made).ok_or("push")?;
     let shape = |base: &Base| {
         (
-            (base.words.clone(), base.pairs.clone(), base.triples.clone()),
-            (base.infos.clone(), base.starts.clone()),
+            (base.words.clone(), base.sizes.clone(), base.asides.clone()),
+            (base.sets.rows.clone(), base.sets.late.clone()),
             (base.ranges.far.clone(), base.ranges.marks.clone()),
         )
     };
@@ -417,7 +466,7 @@ fn failed_reservations_and_operands_publish_nothing() -> Made {
     assert!(base.push(&own).is_none());
     assert_eq!(shape(&base), before);
     base.push(&made).ok_or("push")?;
-    assert_eq!((base.len(), base.starts.len()), (2, 1));
+    assert_eq!((base.len(), base.sets.starts.len()), (2, 1));
     Ok(())
 }
 

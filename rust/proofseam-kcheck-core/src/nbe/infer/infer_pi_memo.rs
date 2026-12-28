@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use super::super::fail::{Fail, Res};
 use super::super::recall::{Key, Recall, WIDE};
 use super::super::table::{hash1, index, pair};
-use super::super::term::{Node, Term, TermId};
+use super::super::term::{Facts, Node, TermId};
 use super::super::value::{Cell, DEEP, Heap, Scope, Val};
 use crate::level::{LevelArena, LevelId};
 
@@ -529,7 +529,7 @@ pub(super) trait Host<'a> {
     fn memo_on(&self) -> bool;
 }
 
-fn captures(info: &Term) -> impl Iterator<Item = u32> {
+fn captures(info: Facts) -> impl Iterator<Item = u32> {
     let mut mask = info.mask & !FAR_BIT;
     core::iter::from_fn(move || {
         if mask == 0 {
@@ -546,7 +546,7 @@ pub(super) fn mix(state: u64, value: u32) -> u64 {
     (state.rotate_left(29) ^ u64::from(value)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
-fn inline(info: &Term) -> bool {
+fn inline(info: Facts) -> bool {
     !info.uses_far() && index(info.mask.count_ones()) <= WIDE.saturating_sub(2)
 }
 
@@ -554,7 +554,7 @@ fn probe_far(
     (heap, pi_cache): (&Heap<'_>, &InferPiCache),
     target: Val,
     term: TermId,
-    info: &Term,
+    info: Facts,
     scope: &Scope,
     max_level: u32,
     missed: &mut Missed,
@@ -663,7 +663,7 @@ fn probe(
     (heap, recall, pi_cache): (&Heap<'_>, &Recall, &InferPiCache),
     target: Val,
     term: TermId,
-    info: &Term,
+    info: Facts,
     scope: &Scope,
     max_level: u32,
     missed: &mut Missed,
@@ -679,7 +679,7 @@ fn probe(
             missed,
         );
     }
-    let root = if info.params() == 0 { 0 } else { scope.root() };
+    let root = if info.rooted() { scope.root() } else { 0 };
     let mut state = pair(term.0, root);
     let near = index(info.mask.count_ones());
     pi_cache.inline_touches.note();
@@ -833,10 +833,10 @@ fn walk_inner<'a>(
         };
         if is_pi && memo_on {
             let (heap, recall, pi_cache) = host.parts();
-            let info = *heap.terms.get(body);
-            if heap.terms.shared(body, &info) {
-                let first_term = if inline(&info) {
-                    heap.terms.first_copy(body, &info)
+            let info = heap.terms.facts(body);
+            if heap.terms.shared(body, info) {
+                let first_term = if inline(info) {
+                    heap.terms.first_copy(body, info)
                 } else {
                     body
                 };
@@ -845,7 +845,7 @@ fn walk_inner<'a>(
                     (heap, recall, pi_cache),
                     probe_target,
                     first_term,
-                    &info,
+                    info,
                     frame.scope(),
                     max_level,
                     missed,
@@ -860,14 +860,16 @@ fn walk_inner<'a>(
         if memo_on {
             let (heap, _, cache) = host.parts();
             match heap.cell(domain) {
-                Cell::Pi { term, .. } if !inline(&heap.terms.get(term)) => cache.far_domains.note(),
+                Cell::Pi { term, .. } if !inline(heap.terms.facts(term)) => {
+                    cache.far_domains.note()
+                }
                 Cell::Pi { .. } | Cell::PiOf(_) => cache.inline_touches.note(),
                 _ => {}
             }
         }
         domains.push(host.sort_of(domain)?);
         let heap = host.parts().0;
-        let info = heap.terms.get(body);
+        let info = heap.terms.facts(body);
         let range = heap.terms.range(body, info);
         let base = if first {
             outer
@@ -879,7 +881,7 @@ fn walk_inner<'a>(
         first = false;
         let fresh = base.max(heap.level(domain));
         let next_level = fresh.checked_add(1).ok_or(Fail::Nodes)?;
-        let local = if heap.terms.get(inner).uses_bound() {
+        let local = if heap.terms.facts(inner).uses_bound() {
             heap.local(fresh, domain)?
         } else {
             Val::NONE
@@ -1081,7 +1083,7 @@ mod tests {
             let body = core.make(Node::BVar(range))?;
             let term = core.make(Node::Pi(domain, body))?;
             let _ = core.make(Node::Pi(term, term))?;
-            let info = *core.heap.terms.get(term);
+            let info = core.heap.terms.facts(term);
             let mut model = BTreeMap::new();
             for extra in [false, true] {
                 for changed in [range, 1, 29, 30, 0, 31, 64, range.saturating_sub(1), 1] {
@@ -1106,7 +1108,7 @@ mod tests {
                         (&core.heap, &core.caches.infer_pi),
                         target,
                         term,
-                        &info,
+                        info,
                         &frame,
                         core.heap.level(target),
                         &mut missed,

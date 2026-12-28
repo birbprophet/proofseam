@@ -5,7 +5,7 @@ use super::super::recall::{ChainEntry, ChainTable, Key, Recall, SoftFar, WIDE};
 use super::super::state::Core;
 use super::super::table::{hash1, index, pair, split};
 use super::super::tally::{Event, hit};
-use super::super::term::{Node, Term, TermId};
+use super::super::term::{Facts, Node, TermId};
 use super::super::value::{Cell, Heap, Scope, Val};
 use crate::level::NameId;
 
@@ -22,15 +22,15 @@ const DEEP_MAX_KEY: usize = (1 << 14) + 2;
 
 #[inline]
 pub(super) fn eligible(core: &Core<'_>, term: TermId) -> bool {
-    let info = core.heap.terms.get(term);
-    info.size() > LARGE
-        && !info.closed()
-        && core.caches.enabled(7)
+    let info = core.heap.terms.facts(term);
+    !info.closed()
         && core.heap.terms.shared(term, info)
+        && core.heap.terms.size(term) > LARGE
+        && core.caches.enabled(7)
 }
 
 #[inline]
-pub(super) fn fits_inline(info: &Term) -> bool {
+pub(super) fn fits_inline(info: Facts) -> bool {
     !info.uses_far()
         && usize::try_from(info.mask.count_ones()).is_ok_and(|n| n <= WIDE.saturating_sub(2))
 }
@@ -41,7 +41,7 @@ const fn mix(state: u64, value: u64) -> u64 {
 }
 
 #[inline]
-fn needed_far_key(info: &Term, range: u32) -> Option<usize> {
+fn needed_far_key(info: Facts, range: u32) -> Option<usize> {
     let near_mask = info.mask & !FAR_BIT;
     let far_count = if info.uses_far() {
         range.saturating_sub(NEAR_VARS)
@@ -361,7 +361,7 @@ const CHAIN_TAG: u32 = 1 << 31;
 
 impl ChainEntry {
     fn new(heap: &Heap<'_>, term: TermId, scope: &Scope, chain: u32) -> Self {
-        let info = heap.terms.get(term);
+        let info = heap.terms.facts(term);
         let mut near = [0; 31];
         let mut mask = info.mask & !FAR_BIT;
         for word in &mut near {
@@ -373,7 +373,7 @@ impl ChainEntry {
         }
         Self {
             tagged: term.0 | CHAIN_TAG,
-            root: if info.params() == 0 { 0 } else { scope.root() },
+            root: if info.rooted() { scope.root() } else { 0 },
             near,
             chain,
             value: Val::NONE,
@@ -438,8 +438,8 @@ fn probe_chain(
 }
 
 fn probe_far(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
-    let info = *core.heap.terms.get(term);
-    let range = core.heap.terms.range(term, &info);
+    let info = core.heap.terms.facts(term);
+    let range = core.heap.terms.range(term, info);
     if range > DEEP_MAX_RANGE {
         if core.meter_frames() {
             return Ok(Probe::Miss(Memo::Skip));
@@ -448,7 +448,7 @@ fn probe_far(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
     }
     let (heap, recall) = (&mut core.heap, &mut core.caches.recall);
     heap.reach(term, scope)?;
-    let Some(needed) = needed_far_key(&info, range) else {
+    let Some(needed) = needed_far_key(info, range) else {
         return Ok(Probe::Miss(Memo::Skip));
     };
     let deep = range > FAR_MAX_RANGE || needed > FAR_MAX_KEY;
@@ -459,8 +459,8 @@ fn probe_far(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
         return Ok(Probe::Miss(Memo::Skip));
     }
     let key = FarKey {
-        first: heap.terms.first_copy(term, &info),
-        root: if info.params() == 0 { 0 } else { scope.root() },
+        first: heap.terms.first_copy(term, info),
+        root: if info.rooted() { scope.root() } else { 0 },
         near: info.mask & !FAR_BIT,
         far_end: if info.uses_far() { range } else { 0 },
         needed,
@@ -546,7 +546,7 @@ fn probe(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
         return Ok(Probe::Miss(Memo::Skip));
     }
     hit(Event::EvalShared);
-    if !fits_inline(&core.heap.terms.get(term)) {
+    if !fits_inline(core.heap.terms.facts(term)) {
         return probe_far(core, term, scope);
     }
     let (heap, recall) = (&mut core.heap, &mut core.caches.recall);
@@ -667,7 +667,7 @@ impl Work {
                 Node::App(..) => return self.eval_application(core, term, scope),
                 _ => return core.eval(term, scope),
             };
-            let memo = if entry != Entry::Charged && core.heap.terms.get(term).closed() {
+            let memo = if entry != Entry::Charged && core.heap.terms.facts(term).closed() {
                 let key = core.rooted_key(term, scope);
                 let known = match key {
                     Some(k) => core
