@@ -568,7 +568,9 @@ fn nested_eval_and_proj_share_aggregate_live_frame_budget() -> Made<()> {
 fn ordinary_proj_walk_preserves_nested_attempt_logical_depth() -> Made<()> {
     let text = format!(
         "{REC_SCRIPT}\
-         (def g () (-> S S) (\\ (x S) a))\n"
+         (def g () (-> S Type) (\\ (x S) S))\n\
+         (axiom k () (-> (g (f (f (f (f (f (f (f a)))))))) S))\n\
+         (axiom w () (g (f (f (f (f (f (f (f b)))))))))\n"
     );
     let script = Script::parse(&text)?;
     let limits = Limits {
@@ -576,42 +578,127 @@ fn ordinary_proj_walk_preserves_nested_attempt_logical_depth() -> Made<()> {
         max_steps: 1 << 16,
         max_nodes: 1 << 16,
     };
-    let mut got_all = (0_u64, 0_usize);
-    let mut got_none = (0_u64, 0_usize);
-    for switches in [Switches::ALL, Switches::NONE] {
-        with_core(&script, limits, switches, |core| {
-            let s_name = named(core, "S")?;
-            let g_val = const_val(core, "g")?;
-            let f_val = const_val(core, "f")?;
-            let mut left = const_val(core, "a")?;
-            let mut right = const_val(core, "b")?;
-            for _ in 0..7 {
-                left = core.heap.app(f_val, left)?;
-                right = core.heap.app(f_val, right)?;
-            }
-            let gl = core.heap.app(g_val, left)?;
-            let gr = core.heap.app(g_val, right)?;
-            let lhs = proj_val_chain(core, s_name, gl, 6)?;
-            let rhs = proj_val_chain(core, s_name, gr, 6)?;
+    let build = |core: &mut Core<'_>| -> Res<TermId> {
+        let s_name = named(core, "S")?;
+        let k_term = const_term(core, "k")?;
+        let w_term = const_term(core, "w")?;
+        let applied = core.make(Node::App(k_term, w_term))?;
+        proj_term_chain(core, s_name, applied, 6)
+    };
+    let measure = |on: Switches| -> Made<(u64, u32, usize, usize)> {
+        let mut out = (0_u64, 0_u32, 0_usize, 0_usize);
+        with_core(&script, limits, on, |core| {
+            let term = build(core)?;
             let before_steps = core.steps;
-            let before_nodes = core.heap.size();
-            assert!(core.conv(lhs, rhs)?);
-            let used = (
-                core.steps.saturating_sub(before_steps),
-                core.heap.size().saturating_sub(before_nodes),
-            );
-            if switches == Switches::ALL {
-                got_all = used;
-            } else {
-                got_none = used;
+            let before_held: usize = core.caches.held().into_iter().sum();
+            let _ = core.check(term, &Scope::empty(), true)?;
+            let steps = core.steps.saturating_sub(before_steps);
+            let held = core
+                .caches
+                .held()
+                .into_iter()
+                .sum::<usize>()
+                .saturating_sub(before_held);
+            let conv_cap = core.caches.conv.size();
+            let base = Limits {
+                max_depth: 16,
+                max_steps: 1 << 16,
+                max_nodes: 1 << 16,
+            };
+            let mut lo = 0_u32;
+            let mut hi = 1_024_u32;
+            while lo < hi {
+                let mid = lo.midpoint(hi);
+                let ok = with_core(&script, base, on, |probe| {
+                    let probe_term = build(probe)?;
+                    probe.limits.max_nodes = mid;
+                    Ok(probe.check(probe_term, &Scope::empty(), true).is_ok())
+                })
+                .unwrap_or(false);
+                if ok {
+                    hi = mid;
+                } else {
+                    lo = mid.saturating_add(1);
+                }
             }
+            out = (steps, lo, held, conv_cap);
             Ok(())
         })?;
-    }
+        Ok(out)
+    };
+    let all = measure(Switches::ALL)?;
+    let none = measure(Switches::NONE)?;
     assert!(
-        got_all.0 <= got_none.0 && got_all.1 <= got_none.1,
-        "ALL={got_all:?} NONE={got_none:?}"
+        all.0 <= 1_070 && none.0 <= 1_079,
+        "ALL={all:?} NONE={none:?}"
     );
+    assert!(all.1 <= 31 && none.1 <= 32, "ALL={all:?} NONE={none:?}");
+    assert!(
+        all.0 <= none.0 && all.1 <= none.1,
+        "ALL={all:?} NONE={none:?}"
+    );
+    assert!(all.2 <= 19, "ALL={all:?}");
+    assert!(all.3 <= 64, "ALL={all:?}");
+    Ok(())
+}
+
+#[test]
+fn warm_cache_proj_unwind_charges_tick_at_exact_step_budget() -> Made<()> {
+    let text = format!(
+        "{REC_SCRIPT}\
+         (def idS () (-> S S) (\\ (x S) x))\n"
+    );
+    let script = Script::parse(&text)?;
+    let limits = Limits {
+        max_depth: 64,
+        max_steps: 1 << 16,
+        max_nodes: 1 << 16,
+    };
+    with_core(&script, limits, Switches::ALL, |core| {
+        let s_name = named(core, "S")?;
+        let mk = const_val(core, "S.mk")?;
+        let id_s = const_val(core, "idS")?;
+        let a_val = const_val(core, "a")?;
+        let app = core.heap.app(id_s, a_val)?;
+        assert_eq!(core.whnf(app, Mode::Full)?, a_val);
+        let wrapped = core.heap.app(mk, app)?;
+        let chain2 = proj_val_chain(core, s_name, wrapped, 2)?;
+        assert_eq!(core.attempt(2, |c| c.whnf(chain2, Mode::Full))?, None);
+        assert_eq!(
+            core.attempt(3, |c| c.whnf(chain2, Mode::Full))?,
+            Some(chain2)
+        );
+        Ok(())
+    })?;
+    with_core(&script, limits, Switches::ALL, |core| {
+        let s_name = named(core, "S")?;
+        let mk = const_val(core, "S.mk")?;
+        let id_s = const_val(core, "idS")?;
+        let a_val = const_val(core, "a")?;
+        let before_warm: usize = core.caches.held().into_iter().sum();
+        let app = core.heap.app(id_s, a_val)?;
+        assert_eq!(core.whnf(app, Mode::Full)?, a_val);
+        let wrapped = core.heap.app(mk, app)?;
+        let chain1024 = proj_val_chain(core, s_name, wrapped, 1_024)?;
+        core.limits.max_depth = 2_048;
+        assert_eq!(
+            core.attempt(1_024, |c| c.whnf(chain1024, Mode::Full))?,
+            None
+        );
+        let held_after = core
+            .caches
+            .held()
+            .into_iter()
+            .sum::<usize>()
+            .saturating_sub(before_warm);
+        assert_eq!(held_after, 1, "held_after={held_after}");
+        assert_eq!(
+            core.attempt(1_025, |c| c.whnf(chain1024, Mode::Full))?,
+            Some(chain1024)
+        );
+        assert_eq!(core.whnf(chain1024, Mode::Full)?, chain1024);
+        Ok(())
+    })?;
     Ok(())
 }
 

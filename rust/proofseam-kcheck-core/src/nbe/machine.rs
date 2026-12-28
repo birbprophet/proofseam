@@ -430,6 +430,7 @@ impl Core<'_> {
             None
         };
         if let Some(found) = known {
+            self.tick()?;
             return Ok(Next::Head(found));
         }
         if parent_depth == FrameDepth::Elided {
