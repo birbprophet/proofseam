@@ -1096,7 +1096,13 @@ fn shared_prefixes_match_uncached_across_name_and_spill_limits() -> Result<(), C
                 compare_walk(&mut meta, &arena, root)?;
                 if count >= 362 {
                     assert_eq!(meta.level_cache.inter_stats(), (360, 65_340));
-                    assert!(meta.level_cache.own_len() <= index(succ.0).min(limit));
+                    if switches == Switches::NONE || limit < arena.len() {
+                        assert!(meta.level_cache.own_len() <= index(succ.0).min(limit));
+                        assert_eq!(meta.level_cache.spill_stats(), (0, 0));
+                    } else {
+                        assert!(meta.level_cache.own_len() <= index(root.0).min(limit));
+                        assert!(meta.level_cache.spill_stats().0 > 0);
+                    }
                 }
                 for level in [
                     root, duplicate, shared, succ, chain, first, high, empty, zero,
@@ -1265,5 +1271,155 @@ fn overlapping_root_unions_shrink_to_exact_capacity() -> Result<(), Code> {
     for (root, expected_len, expected_inter) in cases {
         assert_overlap_capacity(&base, &arena, root, expected_len, expected_inter)?;
     }
+    Ok(())
+}
+
+#[test]
+fn multi_root_shared_spilled_dag_reuses_spill_and_respects_switches() -> Result<(), Code> {
+    assert!(core::mem::size_of::<super::level_params::LevelCache<'_>>() <= 128);
+    let mut arena = LevelArena::with_limits(Limits {
+        max_depth: crate::limits::MAX_LEVEL_HEIGHT,
+        max_nodes: 200_000,
+        max_steps: 200_000,
+    });
+    for count in [361_u32, 363, 512] {
+        let mut chain = arena.param(NameId(1)).ok_or(Fail::Nodes)?;
+        for i in 2..=count {
+            let p = arena.param(NameId(i)).ok_or(Fail::Nodes)?;
+            chain = arena.max(chain, p).ok_or(Fail::Nodes)?;
+        }
+        let succ_chain = arena.succ(chain).ok_or(Fail::Nodes)?;
+        let junction = arena.imax(succ_chain, chain).ok_or(Fail::Nodes)?;
+        let mut roots = Vec::new();
+        for r in 0..200_u32 {
+            let extra = arena
+                .param(NameId(10_000_u32.saturating_add(r)))
+                .ok_or(Fail::Nodes)?;
+            let parent = if r % 2 == 0 { chain } else { junction };
+            roots.push(arena.max(parent, extra).ok_or(Fail::Nodes)?);
+        }
+        let base = Meta::new(arena.len(), 4 * 1024 * 1024);
+        for switches in [Switches::ALL, Switches::NONE] {
+            let mut meta = Meta::over(&base, switches.has(5));
+            let first = *roots.first().ok_or(Fail::Invalid)?;
+            let first_resolved = super::level_params::resolve(
+                &arena,
+                &meta.sets,
+                &mut meta.level_cache,
+                meta.max_nodes,
+                first,
+            )?;
+            let expected_first = ref_collect(&arena, first)?;
+            match first_resolved {
+                super::Resolved::Owned(owned) => {
+                    assert_eq!(owned, expected_first);
+                    assert_eq!(owned.capacity(), owned.len());
+                }
+                _ => return Err(Fail::Invalid.into()),
+            }
+            let spill_after_first = meta.level_cache.spill_stats();
+            let heap_after_first = meta.level_cache.spill_heap_bytes();
+            if count <= 361 || switches == Switches::NONE {
+                assert_eq!(spill_after_first, (0, 0), "{count} {switches:?}");
+                assert_eq!(heap_after_first, 0, "{count} {switches:?}");
+            } else {
+                assert!(spill_after_first.0 > 0, "{count} {switches:?}");
+                assert!(heap_after_first > 0, "{count} {switches:?}");
+            }
+            for &root in roots.iter().skip(1) {
+                compare_walk(&mut meta, &arena, root)?;
+                assert_eq!(
+                    meta.level_cache.spill_stats(),
+                    spill_after_first,
+                    "{count} {switches:?}"
+                );
+            }
+            let full_id = meta.level_params(&arena, first)?;
+            assert_eq!(meta.sets.get(full_id), Some(expected_first.as_slice()));
+            meta.forget();
+            assert_eq!(meta.level_cache.spill_stats(), (0, 0));
+            assert_eq!(meta.level_cache.spill_heap_bytes(), 0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn below_spill_inheritance_and_spill_cap_exhaustion_preserve_soundness() -> Result<(), Code> {
+    let mut arena = LevelArena::with_limits(Limits {
+        max_depth: crate::limits::MAX_LEVEL_HEIGHT,
+        max_nodes: 200_000,
+        max_steps: 200_000,
+    });
+    let mut chain = arena.param(NameId(1)).ok_or(Fail::Nodes)?;
+    for i in 2..=512_u32 {
+        let p = arena.param(NameId(i)).ok_or(Fail::Nodes)?;
+        chain = arena.max(chain, p).ok_or(Fail::Nodes)?;
+    }
+    let p_a = arena.param(NameId(20_001)).ok_or(Fail::Nodes)?;
+    let p_b = arena.param(NameId(20_002)).ok_or(Fail::Nodes)?;
+    let p_c = arena.param(NameId(20_003)).ok_or(Fail::Nodes)?;
+    let base_root = arena.max(chain, p_a).ok_or(Fail::Nodes)?;
+    let mut base = Meta::new(arena.len(), 4 * 1024 * 1024);
+    let base_id = base.level_params(&arena, base_root)?;
+    assert_eq!(
+        base.sets.get(base_id),
+        Some(ref_collect(&arena, base_root)?.as_slice())
+    );
+    let base_spill = base.level_cache.spill_stats();
+    assert!(base_spill.0 > 0);
+    assert!(base.level_cache.spill_heap_bytes() > 0);
+
+    let derived_b = arena.max(chain, p_b).ok_or(Fail::Nodes)?;
+    let derived_c = arena.max(derived_b, p_c).ok_or(Fail::Nodes)?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        let mut over = Meta::over(&base, switches.has(5));
+        assert_eq!(over.level_cache.spill_heap_bytes(), 0);
+        for lvl in [base_root, chain, derived_b, derived_c] {
+            compare_walk(&mut over, &arena, lvl)?;
+        }
+        assert_eq!(over.level_cache.spill_stats(), (0, 0));
+        assert_eq!(over.level_cache.spill_heap_bytes(), 0);
+        over.forget();
+        assert_eq!(base.level_cache.spill_stats(), base_spill);
+        let id = over.level_params(&arena, derived_c)?;
+        assert_eq!(
+            over.sets.get(id),
+            Some(ref_collect(&arena, derived_c)?.as_slice())
+        );
+    }
+
+    let mut fresh_meta = Meta::new(arena.len(), 4 * 1024 * 1024);
+    assert!(fresh_meta.level_cache.force_spill_full_for_test());
+    assert!(
+        fresh_meta
+            .level_cache
+            .fill_spill_for_test(&[NameId(1)])
+            .is_none()
+    );
+    let cap_stats = fresh_meta.level_cache.spill_stats();
+    let j1 = arena.max(chain, p_b).ok_or(Fail::Nodes)?;
+    let j2 = arena.imax(j1, chain).ok_or(Fail::Nodes)?;
+    let root = arena.max(j2, j1).ok_or(Fail::Nodes)?;
+    let resolved = super::level_params::resolve(
+        &arena,
+        &fresh_meta.sets,
+        &mut fresh_meta.level_cache,
+        fresh_meta.max_nodes,
+        root,
+    )?;
+    let expected = ref_collect(&arena, root)?;
+    match resolved {
+        super::Resolved::Owned(owned) => {
+            assert_eq!(owned, expected);
+            assert_eq!(owned.capacity(), owned.len());
+        }
+        _ => return Err(Fail::Invalid.into()),
+    }
+    assert_eq!(fresh_meta.level_cache.spill_stats(), cap_stats);
+    let root_id = fresh_meta.level_params(&arena, root)?;
+    assert_eq!(fresh_meta.sets.get(root_id), Some(expected.as_slice()));
+    let reused_root = arena.max(j2, j1).ok_or(Fail::Nodes)?;
+    assert_eq!(fresh_meta.level_params(&arena, reused_root)?, root_id);
     Ok(())
 }

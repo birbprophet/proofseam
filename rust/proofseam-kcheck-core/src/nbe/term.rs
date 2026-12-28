@@ -331,7 +331,7 @@ impl<'a> Meta<'a> {
             prefixes: BTreeMap::new(),
             prefix_payload: 0,
             list_params: Vec::new(),
-            level_cache: LevelCache::over(&below.level_cache),
+            level_cache: LevelCache::over(&below.level_cache, caches),
             sets: Layer::over(&below.sets),
             unions: Memo::new(1 << 16, caches),
             payload: 0,
