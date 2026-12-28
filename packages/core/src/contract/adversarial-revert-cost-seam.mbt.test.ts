@@ -168,6 +168,50 @@ it.effect(
             maxConcurrentPerIdentity: 1,
           },
         },
+        zeroCostRevertRetain: {
+          ...SOUND_INPUT,
+          identities: ["alice"],
+          pricing: {
+            workerSuccessCost: "100",
+            workerRevertCost: "0",
+            identitySuccessCharge: "100",
+            identityRevertCharge: "0",
+            reservationAmount: "100",
+          },
+          caps: {
+            maxDailyCostPerIdentity: "200",
+            globalDailyBudget: "200",
+            maxGlobalDailyDrain: "200",
+          },
+          settlement: {
+            ...BASE_SETTLEMENT,
+            perIdentityOnRevert: "retain",
+            globalOnRevert: "charge",
+            retryAccounting: "accumulate",
+            maxConcurrentInFlight: 1,
+          },
+        },
+        debitOnSettleAsymmetricSafe: {
+          ...SOUND_INPUT,
+          identities: ["alice"],
+          pricing: {
+            workerSuccessCost: "200",
+            workerRevertCost: "100",
+            identitySuccessCharge: "200",
+            identityRevertCharge: "100",
+            reservationAmount: "0",
+          },
+          caps: {
+            maxDailyCostPerIdentity: "150",
+            globalDailyBudget: "500",
+            maxGlobalDailyDrain: "500",
+          },
+          settlement: {
+            ...BASE_SETTLEMENT,
+            reservationMode: "debit-on-settle",
+            maxConcurrentInFlight: 1,
+          },
+        },
       } satisfies Readonly<Record<string, C.AdversarialRevertCostInput>>;
 
       const verdict = yield* exhaustive({
@@ -636,6 +680,275 @@ it.effect(
           mustContain: ["per-identity-revert-undercharged"],
           witnessLen: 0,
         },
+        zeroCostRevertResetToZero: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "100",
+              workerRevertCost: "0",
+              identitySuccessCharge: "100",
+              identityRevertCharge: "0",
+              reservationAmount: "100",
+            },
+            caps: {
+              maxDailyCostPerIdentity: "200",
+              globalDailyBudget: "500",
+              maxGlobalDailyDrain: "500",
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              perIdentityOnRevert: "reset-to-zero",
+              maxConcurrentInFlight: 1,
+            },
+          },
+          mustContain: [
+            "per-identity-revert-cap-reset",
+            "per-identity-daily-cost-exceeded",
+          ],
+          witnessLen: 8,
+        },
+        zeroCostRevertResetToZeroTightCap: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "100",
+              workerRevertCost: "0",
+              identitySuccessCharge: "100",
+              identityRevertCharge: "0",
+              reservationAmount: "100",
+            },
+            caps: {
+              maxDailyCostPerIdentity: "100",
+              globalDailyBudget: "500",
+              maxGlobalDailyDrain: "500",
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              perIdentityOnRevert: "reset-to-zero",
+              maxConcurrentInFlight: 1,
+            },
+          },
+          mustContain: ["per-identity-revert-cap-reset"],
+          witnessLen: 0,
+        },
+        zeroCostRevertRefund: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "100",
+              workerRevertCost: "0",
+              identitySuccessCharge: "100",
+              identityRevertCharge: "100",
+              reservationAmount: "100",
+            },
+            caps: {
+              maxDailyCostPerIdentity: "200",
+              globalDailyBudget: "500",
+              maxGlobalDailyDrain: "500",
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              perIdentityOnRevert: "refund",
+              maxConcurrentInFlight: 1,
+            },
+          },
+          mustContain: [
+            "per-identity-revert-refund",
+            "per-identity-daily-cost-exceeded",
+          ],
+          witnessLen: 8,
+        },
+        zeroCostRevertRetryReset: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "100",
+              workerRevertCost: "0",
+              identitySuccessCharge: "100",
+              identityRevertCharge: "100",
+              reservationAmount: "100",
+            },
+            caps: {
+              maxDailyCostPerIdentity: "100",
+              globalDailyBudget: "500",
+              maxGlobalDailyDrain: "500",
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              retryAccounting: "reset-on-retry",
+              maxConcurrentInFlight: 1,
+            },
+          },
+          mustContain: [
+            "retry-accounting-loss",
+            "per-identity-daily-cost-exceeded",
+          ],
+          witnessLen: 4,
+        },
+        zeroCostRevertGlobalRefund: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "100",
+              workerRevertCost: "0",
+              identitySuccessCharge: "100",
+              identityRevertCharge: "0",
+              reservationAmount: "100",
+            },
+            caps: {
+              maxDailyCostPerIdentity: "200",
+              globalDailyBudget: "200",
+              maxGlobalDailyDrain: "200",
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              globalOnRevert: "refund",
+              maxConcurrentInFlight: 1,
+            },
+          },
+          mustContain: ["global-revert-undercharged"],
+          witnessLen: 0,
+        },
+        u128TrackedPlusReservedOverflow: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "100",
+              workerRevertCost: "100",
+              identitySuccessCharge: "100",
+              identityRevertCharge: String((1n << 128n) - 1n),
+              reservationAmount: "100",
+            },
+            caps: {
+              maxDailyCostPerIdentity: "200",
+              globalDailyBudget: "200",
+              maxGlobalDailyDrain: "200",
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              maxConcurrentInFlight: 2,
+            },
+          },
+          mustContain: ["accounting-overflow"],
+          witnessLen: 3,
+        },
+        u128TrackedDoubleRevertOverflow: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "100",
+              workerRevertCost: "100",
+              identitySuccessCharge: "100",
+              identityRevertCharge: String((1n << 128n) - 1n),
+              reservationAmount: "0",
+            },
+            caps: {
+              maxDailyCostPerIdentity: String((1n << 128n) - 1n),
+              globalDailyBudget: String((1n << 128n) - 1n),
+              maxGlobalDailyDrain: String((1n << 128n) - 1n),
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              reservationMode: "debit-on-settle",
+              maxConcurrentInFlight: 2,
+            },
+          },
+          mustContain: [
+            "unbounded-concurrent-reservations",
+            "accounting-overflow",
+          ],
+          witnessLen: 4,
+        },
+        u128ActualSpendOverflow: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: String((1n << 128n) - 1n),
+              workerRevertCost: String((1n << 128n) - 1n),
+              identitySuccessCharge: String((1n << 128n) - 1n),
+              identityRevertCharge: String((1n << 128n) - 1n),
+              reservationAmount: "0",
+            },
+            caps: {
+              maxDailyCostPerIdentity: String((1n << 128n) - 1n),
+              globalDailyBudget: String((1n << 128n) - 1n),
+              maxGlobalDailyDrain: String((1n << 128n) - 1n),
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              reservationMode: "debit-on-settle",
+              maxConcurrentInFlight: 2,
+            },
+          },
+          mustContain: [
+            "unbounded-concurrent-reservations",
+            "accounting-overflow",
+          ],
+          witnessLen: 4,
+        },
+        debitOnSettleAsymmetricPricing: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "200",
+              workerRevertCost: "100",
+              identitySuccessCharge: "200",
+              identityRevertCharge: "100",
+              reservationAmount: "0",
+            },
+            caps: {
+              maxDailyCostPerIdentity: "200",
+              globalDailyBudget: "500",
+              maxGlobalDailyDrain: "500",
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              reservationMode: "debit-on-settle",
+              maxConcurrentInFlight: 2,
+            },
+          },
+          mustContain: [
+            "unbounded-concurrent-reservations",
+            "per-identity-daily-cost-exceeded",
+          ],
+          witnessLen: 4,
+        },
+        globallyShortestMixedBeatsRevertOnly: {
+          input: {
+            ...SOUND_INPUT,
+            identities: ["alice"],
+            pricing: {
+              workerSuccessCost: "300",
+              workerRevertCost: "100",
+              identitySuccessCharge: "100",
+              identityRevertCharge: "50",
+              reservationAmount: "100",
+            },
+            caps: {
+              maxDailyCostPerIdentity: "200",
+              globalDailyBudget: "500",
+              maxGlobalDailyDrain: "500",
+            },
+            settlement: {
+              ...BASE_SETTLEMENT,
+              maxConcurrentInFlight: 1,
+            },
+          },
+          mustContain: [
+            "per-identity-revert-undercharged",
+            "per-identity-daily-cost-exceeded",
+          ],
+          witnessLen: 2,
+        },
       } satisfies Readonly<
         Record<
           string,
@@ -647,6 +960,7 @@ it.effect(
         >
       >;
 
+      const maxU128 = (1n << 128n) - 1n;
       const verdict = yield* exhaustive({
         axes: {
           name: Rec.keys(cases),
@@ -662,6 +976,21 @@ it.effect(
               [...spec.mustContain],
               name
             );
+            for (const f of res.violations) {
+              if (
+                (f.code === "accounting-overflow" ||
+                  f.code === "per-identity-daily-cost-exceeded" ||
+                  f.code === "global-daily-budget-exceeded" ||
+                  f.code === "global-drain-cap-exceeded") &&
+                f.observedCost !== undefined &&
+                f.limitCost !== undefined
+              ) {
+                assert.isTrue(
+                  BigInt(f.observedCost) > BigInt(f.limitCost),
+                  `${name}: observed ${f.observedCost} must exceed limit ${f.limitCost}`
+                );
+              }
+            }
             if (spec.witnessLen > 0) {
               assert.isNotNull(res.shortestCounterexample, name);
               assert.strictEqual(
@@ -670,7 +999,10 @@ it.effect(
                 `${name}: ${JSON.stringify(res.shortestCounterexample)}`
               );
               assert.notInclude(codesOf(res), "witness-replay-mismatch", name);
-              if (name === "mixedOnlySuccessUndercharge") {
+              if (
+                name === "mixedOnlySuccessUndercharge" ||
+                name === "globallyShortestMixedBeatsRevertOnly"
+              ) {
                 assert.isTrue(
                   Arr.some(
                     res.shortestCounterexample,
@@ -679,6 +1011,69 @@ it.effect(
                   name
                 );
                 assert.include(res.checkedSchedules, "adversary-mixed-fault");
+              }
+              if (name === "u128TrackedDoubleRevertOverflow") {
+                const lastStep =
+                  res.shortestCounterexample[
+                    res.shortestCounterexample.length - 1
+                  ];
+                assert.strictEqual(
+                  lastStep?.identityTrackedSpent,
+                  String(2n * maxU128)
+                );
+              }
+              if (name === "u128ActualSpendOverflow") {
+                assert.strictEqual(
+                  res.totals.maxObservedIdentityCost,
+                  String(2n * maxU128)
+                );
+                assert.strictEqual(
+                  res.totals.maxObservedGlobalDrain,
+                  String(2n * maxU128)
+                );
+              }
+              const replayEvents = Arr.map(res.shortestCounterexample, (w) => ({
+                action: w.action,
+                ...(w.identity === undefined ? {} : { identity: w.identity }),
+                ...(w.ok === undefined ? {} : { ok: w.ok }),
+              }));
+              if (Arr.isReadonlyArrayNonEmpty(replayEvents)) {
+                const replayed = C.evaluateAdversarialRevertCostSeam({
+                  ...spec.input,
+                  schedules: [
+                    {
+                      id: "bfs-witness-replay",
+                      events: replayEvents,
+                    },
+                  ],
+                });
+                assertValidVerdict(replayed);
+                assert.isFalse(replayed.accepted, `${name}: replay`);
+                const replayFindings = Arr.filter(
+                  replayed.violations,
+                  (v) => v.schedule === "bfs-witness-replay"
+                );
+                assert.isAbove(
+                  replayFindings.length,
+                  0,
+                  `${name}: BFS witness did not replay as explicit schedule`
+                );
+                assert.isTrue(
+                  Arr.some(
+                    replayFindings,
+                    (v) =>
+                      v.code === "schedule-invariant-violation" ||
+                      v.code === "accounting-overflow"
+                  ),
+                  `${name}: unexpected replay findings ${JSON.stringify(replayFindings)}`
+                );
+                assert.isFalse(
+                  Arr.some(
+                    replayFindings,
+                    (v) => v.code === "malformed-schedule-event"
+                  ),
+                  `${name}: witness replay was malformed`
+                );
               }
             }
           }),
@@ -783,6 +1178,34 @@ it.effect(
         ).length,
         C.MAX_REVERT_COST_DUPLICATE_DIAGNOSTICS
       );
+      assert.isAtMost(
+        dupeBounded.violations.length,
+        C.MAX_REVERT_COST_TOTAL_DIAGNOSTICS
+      );
+
+      const combinedManyViolations = C.evaluateAdversarialRevertCostSeam({
+        ...SOUND_INPUT,
+        identities: manyDupes,
+        schedules: Arr.flatMap(
+          Arr.makeBy(10, (i) => `sched_${String(i)}`),
+          (id) => [
+            { id, events: [{ action: "admit" as const, identity: "id_0" }] },
+            { id, events: [{ action: "admit" as const, identity: "id_0" }] },
+          ]
+        ),
+        settlement: {
+          ...BASE_SETTLEMENT,
+          perIdentityOnRevert: "reset-to-zero",
+          globalOnRevert: "refund",
+          retryAccounting: "reset-on-retry",
+        },
+      });
+      assertValidVerdict(combinedManyViolations);
+      assert.isFalse(combinedManyViolations.accepted);
+      assert.isAtMost(
+        combinedManyViolations.violations.length,
+        C.MAX_REVERT_COST_TOTAL_DIAGNOSTICS
+      );
 
       const badScheduleCases = {
         unknownId: {
@@ -831,6 +1254,47 @@ it.effect(
           },
           code: "malformed-schedule-event" as const,
         },
+        retryWithoutPriorSpend: {
+          schedule: {
+            id: "s-retry-no-spend",
+            events: [{ action: "retry" as const, identity: "alice" }],
+          },
+          code: "malformed-schedule-event" as const,
+        },
+        retryZeroCap: {
+          schedule: {
+            id: "s-retry-zero-cap",
+            events: [
+              { action: "retry" as const, identity: "alice" },
+              { action: "settle" as const, identity: "alice", ok: false },
+            ],
+          },
+          code: "malformed-schedule-event" as const,
+        },
+        retryZeroCapAfterSpend: {
+          schedule: {
+            id: "s-retry-zero-cap-after-spend",
+            events: [
+              { action: "admit" as const, identity: "alice" },
+              { action: "settle" as const, identity: "alice", ok: false },
+              { action: "retry" as const, identity: "alice" },
+            ],
+          },
+          code: "malformed-schedule-event" as const,
+        },
+        retryExceedsCapAfterSpend: {
+          schedule: {
+            id: "s-retry-over-cap",
+            events: [
+              { action: "admit" as const, identity: "alice" },
+              { action: "settle" as const, identity: "alice", ok: false },
+              { action: "retry" as const, identity: "alice" },
+              { action: "settle" as const, identity: "alice", ok: false },
+              { action: "retry" as const, identity: "alice" },
+            ],
+          },
+          code: "malformed-schedule-event" as const,
+        },
         breachingSchedule: {
           schedule: {
             id: "s-breach",
@@ -843,7 +1307,15 @@ it.effect(
           },
           code: "schedule-invariant-violation" as const,
         },
-      };
+      } satisfies Readonly<
+        Record<
+          string,
+          {
+            readonly schedule: C.RevertCostFaultSchedule;
+            readonly code: C.AdversarialRevertCostViolationCode;
+          }
+        >
+      >;
 
       const scVerdict = yield* exhaustive({
         axes: {
@@ -852,27 +1324,47 @@ it.effect(
         prop: ({ name }) =>
           Effect.sync(() => {
             const spec = badScheduleCases[name];
-            const input =
-              name === "breachingSchedule"
-                ? {
-                    ...SOUND_INPUT,
-                    identities: ["alice"],
-                    caps: {
-                      maxDailyCostPerIdentity: "100",
-                      globalDailyBudget: "500",
-                      maxGlobalDailyDrain: "500",
-                    },
-                    settlement: {
-                      ...BASE_SETTLEMENT,
-                      perIdentityOnRevert: "reset-to-zero",
-                      maxConcurrentInFlight: 1,
-                    },
-                    schedules: [spec.schedule],
-                  }
-                : {
-                    ...SOUND_INPUT,
-                    schedules: [spec.schedule],
-                  };
+            let input: C.AdversarialRevertCostInput = {
+              ...SOUND_INPUT,
+              schedules: [spec.schedule],
+            };
+            if (name === "breachingSchedule") {
+              input = {
+                ...SOUND_INPUT,
+                identities: ["alice"],
+                caps: {
+                  maxDailyCostPerIdentity: "100",
+                  globalDailyBudget: "500",
+                  maxGlobalDailyDrain: "500",
+                },
+                settlement: {
+                  ...BASE_SETTLEMENT,
+                  perIdentityOnRevert: "reset-to-zero",
+                  maxConcurrentInFlight: 1,
+                },
+                schedules: [spec.schedule],
+              };
+            } else if (
+              name === "retryZeroCap" ||
+              name === "retryZeroCapAfterSpend"
+            ) {
+              input = {
+                ...SOUND_INPUT,
+                limits: { maxRetriesPerIdentity: 0 },
+                schedules: [spec.schedule],
+              };
+            } else if (name === "retryExceedsCapAfterSpend") {
+              input = {
+                ...SOUND_INPUT,
+                caps: {
+                  maxDailyCostPerIdentity: "500",
+                  globalDailyBudget: "500",
+                  maxGlobalDailyDrain: "500",
+                },
+                limits: { maxRetriesPerIdentity: 1 },
+                schedules: [spec.schedule],
+              };
+            }
             const res = C.evaluateAdversarialRevertCostSeam(input);
             assertValidVerdict(res);
             assert.isFalse(res.accepted, name);
@@ -903,6 +1395,48 @@ it.effect(
             ...BASE_PRICING,
             workerRevertCost: String(1n << 128n),
           },
+        }),
+        JSON.stringify({
+          ...SOUND_INPUT,
+          pricing: {
+            ...BASE_PRICING,
+            workerRevertCost: `1${Str.repeat(40)("0")}`,
+          },
+        }),
+        JSON.stringify({
+          ...SOUND_INPUT,
+          identities: Arr.makeBy(
+            C.MAX_REVERT_COST_RAW_IDENTITIES + 1,
+            (i) => `raw_id_${String(i)}`
+          ),
+        }),
+        JSON.stringify({
+          ...SOUND_INPUT,
+          schedules: Arr.makeBy(C.MAX_REVERT_COST_RAW_SCHEDULES + 1, (i) => ({
+            id: `raw_s_${String(i)}`,
+            events: [{ action: "admit", identity: "alice" }],
+          })),
+        }),
+        JSON.stringify({
+          ...SOUND_INPUT,
+          schedules: [
+            {
+              id: "raw-too-many-events",
+              events: Arr.makeBy(C.MAX_REVERT_COST_SCHEDULE_EVENTS + 1, () => ({
+                action: "admit",
+                identity: "alice",
+              })),
+            },
+          ],
+        }),
+        JSON.stringify({
+          ...SOUND_INPUT,
+          sources: Arr.makeBy(C.MAX_REVERT_COST_SOURCE_SPECS + 1, (i) => ({
+            path: `src/f_${String(i)}.rs`,
+            target: "rust",
+            symbol: "guard",
+            role: "settle-revert",
+          })),
         }),
         JSON.stringify({
           ...SOUND_INPUT,
@@ -937,6 +1471,44 @@ it.effect(
         assert.isFalse(res.accepted);
         assert.include(codesOf(res), "invalid-input");
       }
+
+      const rawSourceBoundCases = {
+        tooManySources: Arr.makeBy(C.MAX_REVERT_COST_SOURCES + 1, (i) => ({
+          path: `src/f_${String(i)}.rs`,
+          content: "fn guard() {}",
+        })),
+        oversizedSourceContent: [
+          {
+            path: "src/big.rs",
+            content: Str.repeat(C.MAX_REVERT_COST_SOURCE_CHARS + 1)("a"),
+          },
+        ],
+        oversizedSourcePath: [
+          {
+            path: `src/${Str.repeat(C.MAX_REVERT_COST_SOURCE_PATH_LENGTH)("p")}.rs`,
+            content: "fn guard() {}",
+          },
+        ],
+      };
+      const rawSourceVerdict = yield* exhaustive({
+        axes: { name: Rec.keys(rawSourceBoundCases) },
+        prop: ({ name }) =>
+          Effect.sync(() => {
+            const res = C.evaluateAdversarialRevertCostSeamWithSources({
+              input: SOUND_INPUT,
+              sources: rawSourceBoundCases[name],
+            });
+            assertValidVerdict(res);
+            assert.isFalse(res.accepted, name);
+            assert.include(codesOf(res), "invalid-input", name);
+            assert.isNull(res.sourcesDigest, name);
+          }),
+      });
+      assert.strictEqual(
+        rawSourceVerdict._tag,
+        "Passed",
+        JSON.stringify(rawSourceVerdict)
+      );
 
       const loneSurrogate = C.evaluateAdversarialRevertCostSeam({
         ...SOUND_INPUT,
@@ -1086,6 +1658,56 @@ it.effect(
         ["duplicate-identity", "duplicate-schedule", "duplicate-source-spec"]
       );
 
+      const dupSourceInput: C.AdversarialRevertCostInput = {
+        ...SOUND_INPUT,
+        sources: [
+          {
+            path: "src/a.ts",
+            target: "ts",
+            symbol: "guard",
+            role: "settle-revert",
+          },
+        ],
+      };
+      const dupSourcePermVerdict = yield* exhaustive({
+        axes: {
+          secondContent: ["", null] as const,
+        },
+        prop: ({ secondContent }) =>
+          Effect.sync(() => {
+            const pairA: ReadonlyArray<C.AdversarialRevertCostSource> = [
+              { path: "src/a.ts", content: "guard();" },
+              { path: "src/a.ts", content: secondContent },
+            ];
+            const pairB: ReadonlyArray<C.AdversarialRevertCostSource> = [
+              { path: "src/a.ts", content: secondContent },
+              { path: "src/a.ts", content: "guard();" },
+            ];
+            const ra = C.evaluateAdversarialRevertCostSeamWithSources({
+              input: dupSourceInput,
+              sources: pairA,
+            });
+            const rb = C.evaluateAdversarialRevertCostSeamWithSources({
+              input: dupSourceInput,
+              sources: pairB,
+            });
+            assertValidVerdict(ra);
+            assertValidVerdict(rb);
+            assert.isFalse(ra.accepted);
+            assert.isFalse(rb.accepted);
+            assert.include(codesOf(ra), "invalid-input");
+            assert.notInclude(codesOf(ra), "unwired-guard-symbol");
+            assert.isNotNull(ra.sourcesDigest);
+            assert.strictEqual(ra.sourcesDigest, rb.sourcesDigest);
+            assert.strictEqual(ra.verdictDigest, rb.verdictDigest);
+          }),
+      });
+      assert.strictEqual(
+        dupSourcePermVerdict._tag,
+        "Passed",
+        JSON.stringify(dupSourcePermVerdict)
+      );
+
       const utf16Verdict = yield* exhaustive({
         axes: {
           prefix: ["\u{1f600}", "\u{1d11e}"],
@@ -1094,19 +1716,40 @@ it.effect(
         prop: ({ prefix, trail }) =>
           Effect.sync(() => {
             const otherTrail = trail === 0xd800 ? 0xd801 : 0xd800;
+            const c1 = `guard(); // ${prefix}${String.fromCharCode(trail)}`;
+            const c2 = `guard(); // ${prefix}${String.fromCharCode(otherTrail)}`;
             const d1 = C.computeAdversarialRevertCostSourcesDigest([
               {
-                path: "src/a.rs",
-                content: `${prefix}${String.fromCharCode(trail)}`,
+                path: "src/a.ts",
+                content: c1,
               },
             ]);
             const d2 = C.computeAdversarialRevertCostSourcesDigest([
               {
-                path: "src/a.rs",
-                content: `${prefix}${String.fromCharCode(otherTrail)}`,
+                path: "src/a.ts",
+                content: c2,
               },
             ]);
             assert.notStrictEqual(d1, d2);
+
+            const r1 = C.evaluateAdversarialRevertCostSeamWithSources({
+              input: dupSourceInput,
+              sources: [{ path: "src/a.ts", content: c1 }],
+            });
+            const r2 = C.evaluateAdversarialRevertCostSeamWithSources({
+              input: dupSourceInput,
+              sources: [{ path: "src/a.ts", content: c2 }],
+            });
+            assertValidVerdict(r1);
+            assertValidVerdict(r2);
+            assert.isFalse(r1.accepted);
+            assert.isFalse(r2.accepted);
+            assert.include(codesOf(r1), "invalid-input");
+            assert.include(codesOf(r2), "invalid-input");
+            assert.strictEqual(r1.sourcesDigest, d1);
+            assert.strictEqual(r2.sourcesDigest, d2);
+            assert.notStrictEqual(r1.sourcesDigest, r2.sourcesDigest);
+            assert.notStrictEqual(r1.verdictDigest, r2.verdictDigest);
           }),
       });
       assert.strictEqual(
@@ -1114,6 +1757,14 @@ it.effect(
         "Passed",
         JSON.stringify(utf16Verdict)
       );
+
+      const malformedPathRes = C.evaluateAdversarialRevertCostSeamWithSources({
+        input: dupSourceInput,
+        sources: [{ path: "src/bad\ud800.ts", content: "guard();" }],
+      });
+      assertValidVerdict(malformedPathRes);
+      assert.isFalse(malformedPathRes.accepted);
+      assert.include(codesOf(malformedPathRes), "invalid-input");
     })
 );
 
@@ -1140,6 +1791,48 @@ it.effect(
         tsRegexFollowedByCode: {
           target: "ts" as const,
           content: 'const r = /"/; const s = "a"; debit_revert();',
+          expected: true,
+        },
+        tsAsiDebuggerRegex: {
+          target: "ts" as const,
+          content: 'function f() {\n  debugger\n  /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiBreakRegex: {
+          target: "ts" as const,
+          content: 'while (true) {\n  break\n  /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiContinueRegex: {
+          target: "ts" as const,
+          content: 'while (true) {\n  continue\n  /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiBreakLabelRegex: {
+          target: "ts" as const,
+          content:
+            'outer: while (true) {\n  break outer\n  /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsAsiContinueLabelBlockCommentNewline: {
+          target: "ts" as const,
+          content:
+            'outer: while (true) {\n  continue outer /*\n*/ /debit_revert/.test("x")\n}',
+          expected: false,
+        },
+        tsDivisionAcrossNewline: {
+          target: "ts" as const,
+          content: "const x = a\n/ b + debit_revert() / c;",
+          expected: true,
+        },
+        tsPropertyDebuggerDivision: {
+          target: "ts" as const,
+          content: "const x = obj.debugger / b + debit_revert() / c;",
+          expected: true,
+        },
+        tsLineCommentBackslashNotSpliced: {
+          target: "ts" as const,
+          content: "// comment \\\ndebit_revert();",
           expected: true,
         },
         tsCrlfContinuationString: {
@@ -1183,6 +1876,26 @@ it.effect(
           content: "const char *s = 'debit_revert';",
           expected: false,
         },
+        ffiLineCommentSpliceLf: {
+          target: "ffi" as const,
+          content: "// comment \\\ndebit_revert();",
+          expected: false,
+        },
+        ffiLineCommentSpliceCrlf: {
+          target: "ffi" as const,
+          content: "// comment \\\r\ndebit_revert();",
+          expected: false,
+        },
+        ffiLineCommentDoubleBackslashSplice: {
+          target: "ffi" as const,
+          content: "// comment \\\\\ndebit_revert();",
+          expected: false,
+        },
+        ffiLineCommentNoSplice: {
+          target: "ffi" as const,
+          content: "// comment\ndebit_revert();",
+          expected: true,
+        },
       };
 
       const verdict = yield* exhaustive({
@@ -1214,6 +1927,42 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+      const dedupedScan = C.evaluateAdversarialRevertCostSeamWithSources({
+        input: {
+          ...SOUND_INPUT,
+          sources: [
+            {
+              path: "src/dup.ts",
+              target: "ts",
+              symbol: "missing_guard",
+              role: "settle-revert",
+            },
+            {
+              path: "src/dup.ts",
+              target: "ts",
+              symbol: "missing_guard",
+              role: "settle-revert",
+            },
+            {
+              path: "src/dup.ts",
+              target: "ts",
+              symbol: "present_guard",
+              role: "admit",
+            },
+          ],
+        },
+        sources: [{ path: "src/dup.ts", content: "present_guard();" }],
+      });
+      assertValidVerdict(dedupedScan);
+      assert.isFalse(dedupedScan.accepted);
+      assert.strictEqual(
+        Arr.filter(
+          dedupedScan.violations,
+          (v) => v.code === "unwired-guard-symbol"
+        ).length,
+        1
+      );
 
       const missing = C.evaluateAdversarialRevertCostSeamWithSources({
         input: {

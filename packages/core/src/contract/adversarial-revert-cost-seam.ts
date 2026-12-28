@@ -39,6 +39,13 @@ export const MAX_REVERT_COST_SCHEDULE_EVENTS = 512;
 export const MAX_REVERT_COST_RETRIES = 8;
 export const MAX_REVERT_COST_SYMBOL_LENGTH = 512;
 export const MAX_REVERT_COST_DUPLICATE_DIAGNOSTICS = 64;
+export const MAX_REVERT_COST_TOTAL_DIAGNOSTICS = 64;
+export const MAX_REVERT_COST_RAW_IDENTITIES = 256;
+export const MAX_REVERT_COST_RAW_SCHEDULES = 64;
+export const MAX_REVERT_COST_SOURCE_SPECS = 64;
+export const MAX_REVERT_COST_SOURCES = 64;
+export const MAX_REVERT_COST_SOURCE_CHARS = 1_048_576;
+export const MAX_REVERT_COST_SOURCE_PATH_LENGTH = 1024;
 
 export const DEFAULT_REVERT_COST_LIMITS = {
   maxIdentities: 8,
@@ -52,6 +59,7 @@ export const DEFAULT_REVERT_COST_LIMITS = {
 } as const;
 
 const MAX_U128 = (1n << 128n) - 1n;
+const MAX_U128_DIGITS = 39;
 const UINT_RE = /^(?:0|[1-9]\d*)$/u;
 const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
 
@@ -68,11 +76,20 @@ const StrictPos = Pos.check(
 
 export const RevertCostUnsignedAmount = NB.check(
   S.makeFilter((s: string) => {
+    if (s.length > MAX_U128_DIGITS) return "amount exceeds u128 maximum";
     if (!UINT_RE.test(s)) return "amount must be a canonical unsigned integer";
     return BigInt(s) <= MAX_U128 || "amount exceeds u128 maximum";
   })
 );
 export type RevertCostUnsignedAmount = typeof RevertCostUnsignedAmount.Type;
+
+export const RevertCostObservedAmount = NB.check(
+  S.makeFilter(
+    (s: string) =>
+      UINT_RE.test(s) || "observed amount must be a canonical unsigned integer"
+  )
+);
+export type RevertCostObservedAmount = typeof RevertCostObservedAmount.Type;
 
 const RevertCostSymbol = NB.check(
   S.makeFilter(
@@ -235,21 +252,33 @@ export type RevertCostScheduleEvent = typeof RevertCostScheduleEvent.Type;
 
 export const RevertCostFaultSchedule = St({
   id: NB,
-  events: S.NonEmptyArray(RevertCostScheduleEvent),
+  events: S.NonEmptyArray(RevertCostScheduleEvent).check(
+    S.isMaxLength(MAX_REVERT_COST_SCHEDULE_EVENTS)
+  ),
 });
 export type RevertCostFaultSchedule = typeof RevertCostFaultSchedule.Type;
 
 export const AdversarialRevertCostInput = St({
   schemaVersion: L(ADVERSARIAL_REVERT_COST_SCHEMA_VERSION),
   seamId: NB,
-  identities: S.NonEmptyArray(NB),
+  identities: S.NonEmptyArray(NB).check(
+    S.isMaxLength(MAX_REVERT_COST_RAW_IDENTITIES)
+  ),
   epochs: Opt(StrictPos),
   pricing: RevertCostPricing,
   caps: AdversarialRevertCostCaps,
   settlement: RevertSettlementPolicy,
   limits: Opt(AdversarialRevertCostLimits),
-  schedules: Opt(A(RevertCostFaultSchedule)),
-  sources: Opt(A(AdversarialRevertCostSourceSpec)),
+  schedules: Opt(
+    A(RevertCostFaultSchedule).check(
+      S.isMaxLength(MAX_REVERT_COST_RAW_SCHEDULES)
+    )
+  ),
+  sources: Opt(
+    A(AdversarialRevertCostSourceSpec).check(
+      S.isMaxLength(MAX_REVERT_COST_SOURCE_SPECS)
+    )
+  ),
 });
 export type AdversarialRevertCostInput = typeof AdversarialRevertCostInput.Type;
 
@@ -268,6 +297,7 @@ export const AdversarialRevertCostViolationCode = Lit([
   "vacuous-pricing",
   "state-limit-exceeded",
   "step-limit-exceeded",
+  "accounting-overflow",
   "per-identity-revert-cap-reset",
   "per-identity-revert-refund",
   "per-identity-revert-undercharged",
@@ -295,12 +325,12 @@ export const RevertCostWitnessStep = St({
   ok: Opt(B),
   epoch: StrictNat,
   inFlightTotal: StrictNat,
-  actualWorkerSpent: RevertCostUnsignedAmount,
-  trackedGlobalSpent: RevertCostUnsignedAmount,
-  globalReserved: RevertCostUnsignedAmount,
-  identityActualCost: Opt(RevertCostUnsignedAmount),
-  identityTrackedSpent: Opt(RevertCostUnsignedAmount),
-  identityReserved: Opt(RevertCostUnsignedAmount),
+  actualWorkerSpent: RevertCostObservedAmount,
+  trackedGlobalSpent: RevertCostObservedAmount,
+  globalReserved: RevertCostObservedAmount,
+  identityActualCost: Opt(RevertCostObservedAmount),
+  identityTrackedSpent: Opt(RevertCostObservedAmount),
+  identityReserved: Opt(RevertCostObservedAmount),
 });
 export type RevertCostWitnessStep = typeof RevertCostWitnessStep.Type;
 
@@ -309,7 +339,7 @@ export const AdversarialRevertCostFinding = St({
   schedule: NB,
   identity: Opt(NB),
   epoch: Opt(StrictNat),
-  observedCost: Opt(RevertCostUnsignedAmount),
+  observedCost: Opt(RevertCostObservedAmount),
   limitCost: Opt(RevertCostUnsignedAmount),
   message: NB,
 });
@@ -322,8 +352,8 @@ export const AdversarialRevertCostTotals = St({
   exploredStates: StrictNat,
   exploredTransitions: StrictNat,
   schedulesChecked: StrictNat,
-  maxObservedIdentityCost: RevertCostUnsignedAmount,
-  maxObservedGlobalDrain: RevertCostUnsignedAmount,
+  maxObservedIdentityCost: RevertCostObservedAmount,
+  maxObservedGlobalDrain: RevertCostObservedAmount,
   maxObservedInFlight: StrictNat,
 });
 export type AdversarialRevertCostTotals =
@@ -340,7 +370,9 @@ export const AdversarialRevertCostVerdict = St({
   totals: AdversarialRevertCostTotals,
   shortestCounterexample: S.NullOr(A(RevertCostWitnessStep)),
   counterexampleTruncated: B,
-  violations: A(AdversarialRevertCostFinding),
+  violations: A(AdversarialRevertCostFinding).check(
+    S.isMaxLength(MAX_REVERT_COST_TOTAL_DIAGNOSTICS)
+  ),
   verdictDigest: H,
 }).check(
   S.makeFilter((v) =>
@@ -352,6 +384,66 @@ export const AdversarialRevertCostVerdict = St({
 export type AdversarialRevertCostVerdict =
   typeof AdversarialRevertCostVerdict.Type;
 
+const checkRawInputBounds = (raw: unknown): string | null => {
+  if (!isPlainRecord(raw)) return null;
+  if (
+    Arr.isArray(raw["identities"]) &&
+    raw["identities"].length > MAX_REVERT_COST_RAW_IDENTITIES
+  ) {
+    return `Identities length ${String(raw["identities"].length)} exceeds raw cap ${String(MAX_REVERT_COST_RAW_IDENTITIES)}`;
+  }
+  if (Arr.isArray(raw["schedules"])) {
+    if (raw["schedules"].length > MAX_REVERT_COST_RAW_SCHEDULES) {
+      return `Schedules length ${String(raw["schedules"].length)} exceeds raw cap ${String(MAX_REVERT_COST_RAW_SCHEDULES)}`;
+    }
+    for (let i = 0; i < raw["schedules"].length; i += 1) {
+      const sc: unknown = raw["schedules"][i];
+      if (
+        isPlainRecord(sc) &&
+        Arr.isArray(sc["events"]) &&
+        sc["events"].length > MAX_REVERT_COST_SCHEDULE_EVENTS
+      ) {
+        return `Schedule ${String(i)} events length ${String(sc["events"].length)} exceeds cap ${String(MAX_REVERT_COST_SCHEDULE_EVENTS)}`;
+      }
+    }
+  }
+  if (
+    Arr.isArray(raw["sources"]) &&
+    raw["sources"].length > MAX_REVERT_COST_SOURCE_SPECS
+  ) {
+    return `Source specs length ${String(raw["sources"].length)} exceeds raw cap ${String(MAX_REVERT_COST_SOURCE_SPECS)}`;
+  }
+  return null;
+};
+
+const checkRawSourcesBounds = (
+  sources: ReadonlyArray<AdversarialRevertCostSource>
+): string | null => {
+  if (!Arr.isArray(sources)) return "Sources must be an array";
+  if (sources.length > MAX_REVERT_COST_SOURCES) {
+    return `Sources count ${String(sources.length)} exceeds raw cap ${String(MAX_REVERT_COST_SOURCES)}`;
+  }
+  for (let i = 0; i < sources.length; i += 1) {
+    const s: unknown = sources[i];
+    if (!isPlainRecord(s)) return `Source entry ${String(i)} must be an object`;
+    if (typeof s["path"] !== "string")
+      return `Source entry ${String(i)} path must be a string`;
+    if (s["path"].length > MAX_REVERT_COST_SOURCE_PATH_LENGTH) {
+      return `Source entry ${String(i)} path length exceeds cap ${String(MAX_REVERT_COST_SOURCE_PATH_LENGTH)}`;
+    }
+    if (s["content"] !== null && typeof s["content"] !== "string") {
+      return `Source entry ${String(i)} content must be a string or null`;
+    }
+    if (
+      typeof s["content"] === "string" &&
+      s["content"].length > MAX_REVERT_COST_SOURCE_CHARS
+    ) {
+      return `Source entry ${String(i)} content length ${String(s["content"].length)} exceeds cap ${String(MAX_REVERT_COST_SOURCE_CHARS)}`;
+    }
+  }
+  return null;
+};
+
 export const decodeAdversarialRevertCostInput = decodeStrict(
   AdversarialRevertCostInput
 );
@@ -361,6 +453,9 @@ export const decodeAdversarialRevertCostInputJson = (
 ): Result.Result<AdversarialRevertCostInput, string> => {
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
+  const boundsErr = checkRawInputBounds(parsed.success);
+  if (boundsErr !== null)
+    return Result.fail(`Invalid adversarial-revert-cost input: ${boundsErr}`);
   return Result.mapError(
     decodeAdversarialRevertCostInput(parsed.success),
     (e) => `Invalid adversarial-revert-cost input: ${e.message}`
@@ -568,7 +663,11 @@ const buildVerdict = (body: {
   const seamId = isNonBlankWellFormed(body.seamId) ? body.seamId : "<input>";
   const checkedIdentities = sortStrings(Arr.dedupe(body.checkedIdentities));
   const checkedSchedules = sortStrings(Arr.dedupe(body.checkedSchedules));
-  const violations = kit.sortBy(body.violations, findingSortKey);
+  const sortedViolations = kit.sortBy(body.violations, findingSortKey);
+  const violations =
+    sortedViolations.length > MAX_REVERT_COST_TOTAL_DIAGNOSTICS
+      ? Arr.take(MAX_REVERT_COST_TOTAL_DIAGNOSTICS)(sortedViolations)
+      : sortedViolations;
   const accepted = violations.length === 0;
   const sealed = {
     schemaVersion: ADVERSARIAL_REVERT_COST_SCHEMA_VERSION,
@@ -647,6 +746,9 @@ const TS_REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([
   "else",
   "do",
   "default",
+  "debugger",
+  "break",
+  "continue",
 ]);
 
 const TS_CONTROL_HEADER_KEYWORDS: ReadonlySet<string> = new Set([
@@ -665,6 +767,9 @@ const isAsciiHex = (ch: string | undefined): boolean =>
     (ch >= "a" && ch <= "f") ||
     (ch >= "A" && ch <= "F"));
 
+const isTsLineTerminator = (ch: string | undefined): boolean =>
+  ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
+
 const isLexWhitespace = (ch: string | undefined): boolean =>
   ch === " " ||
   ch === "\t" ||
@@ -673,7 +778,9 @@ const isLexWhitespace = (ch: string | undefined): boolean =>
   ch === "\v" ||
   ch === "\f" ||
   ch === "\u00a0" ||
-  ch === "\ufeff";
+  ch === "\ufeff" ||
+  ch === "\u2028" ||
+  ch === "\u2029";
 
 const hasTrailingUnicodeEscape = (s: string, pos: number): boolean => {
   if (pos >= 6 && s[pos - 6] === "\\" && s[pos - 5] === "u") {
@@ -773,12 +880,15 @@ const stripCommentsAndStrings = (
   const isRustLike = target === "rust" || target === "solana";
   const isTs = target === "ts";
   const isWasm = target === "wasm";
+  const isFfi = target === "ffi";
   const templateBraceDepths: Array<number> = [];
   const parenStack: Array<boolean> = [];
   let inTemplate = false;
   let regexAllowed = true;
   let prevWasDot = false;
   let lastKeyword = "";
+  let pendingLabelStmt = false;
+  let asiAfterLabel = false;
   let i = 0;
 
   const pushBlank = (ch: string | undefined): void => {
@@ -807,6 +917,8 @@ const stripCommentsAndStrings = (
         regexAllowed = false;
         prevWasDot = false;
         lastKeyword = "";
+        pendingLabelStmt = false;
+        asiAfterLabel = false;
         continue;
       }
       if (ch === "$" && content[i + 1] === "{") {
@@ -818,6 +930,8 @@ const stripCommentsAndStrings = (
         regexAllowed = true;
         prevWasDot = false;
         lastKeyword = "";
+        pendingLabelStmt = false;
+        asiAfterLabel = false;
         continue;
       }
       pushBlank(ch);
@@ -838,6 +952,8 @@ const stripCommentsAndStrings = (
         regexAllowed = true;
         prevWasDot = false;
         lastKeyword = "";
+        pendingLabelStmt = false;
+        asiAfterLabel = false;
         continue;
       }
       if (ch === "}") {
@@ -850,6 +966,8 @@ const stripCommentsAndStrings = (
           regexAllowed = true;
           prevWasDot = false;
           lastKeyword = "";
+          pendingLabelStmt = false;
+          asiAfterLabel = false;
           continue;
         }
         templateBraceDepths.pop();
@@ -864,11 +982,34 @@ const stripCommentsAndStrings = (
       (ch === "/" && next === "/") ||
       (isWasm && ch === ";" && next === ";")
     ) {
+      const isSlashLineComment = ch === "/" && next === "/";
       pushBlank(ch);
       pushBlank(next);
       i += 2;
-      while (i < n && content[i] !== "\n" && content[i] !== "\r") {
-        pushBlank(content[i]);
+      while (i < n) {
+        const c = content[i];
+        if (
+          isFfi &&
+          isSlashLineComment &&
+          c === "\\" &&
+          (content[i + 1] === "\n" ||
+            (content[i + 1] === "\r" && content[i + 2] === "\n"))
+        ) {
+          pushBlank(c);
+          if (content[i + 1] === "\r" && content[i + 2] === "\n") {
+            pushBlank("\r");
+            pushBlank("\n");
+            i += 3;
+          } else {
+            pushBlank("\n");
+            i += 2;
+          }
+          continue;
+        }
+        if (c === "\n" || c === "\r" || (isTs && isTsLineTerminator(c))) {
+          break;
+        }
+        pushBlank(c);
         i += 1;
       }
       continue;
@@ -891,6 +1032,13 @@ const stripCommentsAndStrings = (
           pushBlank(content[i + 1]);
           i += 2;
         } else {
+          if (isTs && isTsLineTerminator(content[i])) {
+            pendingLabelStmt = false;
+            if (asiAfterLabel) {
+              regexAllowed = true;
+              asiAfterLabel = false;
+            }
+          }
           pushBlank(content[i]);
           i += 1;
         }
@@ -953,6 +1101,8 @@ const stripCommentsAndStrings = (
       regexAllowed = false;
       prevWasDot = false;
       lastKeyword = "";
+      pendingLabelStmt = false;
+      asiAfterLabel = false;
       continue;
     }
 
@@ -1047,6 +1197,8 @@ const stripCommentsAndStrings = (
       regexAllowed = false;
       prevWasDot = false;
       lastKeyword = "";
+      pendingLabelStmt = false;
+      asiAfterLabel = false;
       continue;
     }
 
@@ -1120,12 +1272,21 @@ const stripCommentsAndStrings = (
         regexAllowed = false;
         prevWasDot = false;
         lastKeyword = "";
+        pendingLabelStmt = false;
+        asiAfterLabel = false;
         continue;
       }
     }
 
     if (isTs) {
       if (isLexWhitespace(ch)) {
+        if (isTsLineTerminator(ch)) {
+          pendingLabelStmt = false;
+          if (asiAfterLabel) {
+            regexAllowed = true;
+            asiAfterLabel = false;
+          }
+        }
         if (ch !== undefined) out.push(ch);
         i += 1;
         continue;
@@ -1142,13 +1303,26 @@ const stripCommentsAndStrings = (
           i += cpLen;
         }
         const word = Str.slice(start, i)(content);
-        regexAllowed = !prevWasDot && TS_REGEX_PRECEDING_KEYWORDS.has(word);
-        if (prevWasDot) lastKeyword = "";
-        else if (lastKeyword === "for" && word === "await") lastKeyword = "for";
-        else lastKeyword = word;
+        if (!prevWasDot && pendingLabelStmt) {
+          pendingLabelStmt = false;
+          asiAfterLabel = true;
+          regexAllowed = false;
+          lastKeyword = "";
+        } else {
+          pendingLabelStmt =
+            !prevWasDot && (word === "break" || word === "continue");
+          asiAfterLabel = false;
+          regexAllowed = !prevWasDot && TS_REGEX_PRECEDING_KEYWORDS.has(word);
+          if (prevWasDot) lastKeyword = "";
+          else if (lastKeyword === "for" && word === "await")
+            lastKeyword = "for";
+          else lastKeyword = word;
+        }
         prevWasDot = false;
         continue;
       }
+      pendingLabelStmt = false;
+      asiAfterLabel = false;
       if (ch === "(") {
         parenStack.push(TS_CONTROL_HEADER_KEYWORDS.has(lastKeyword));
         regexAllowed = true;
@@ -1227,12 +1401,10 @@ const stripCommentsAndStrings = (
   return Arr.join("")(out);
 };
 
-const containsSymbol = (
-  content: string,
-  symbol: string,
-  target: AdversarialRevertCostTargetKind
+const containsSymbolInStripped = (
+  stripped: string,
+  symbol: string
 ): boolean => {
-  const stripped = stripCommentsAndStrings(content, target);
   const startsIdent = isIdentChar(firstCodePoint(symbol));
   const endsIdent = isIdentChar(lastCodePoint(symbol));
   let offset = 0;
@@ -1329,7 +1501,6 @@ interface ModelConfig {
 }
 
 const bigMax = (a: bigint, b: bigint): bigint => (a >= b ? a : b);
-const bigMin = (a: bigint, b: bigint): bigint => (a <= b ? a : b);
 
 const initialMachineState = (idCount: number): MachineState => ({
   epoch: 0,
@@ -1371,8 +1542,7 @@ const canonicalStateKey = (state: MachineState): string => {
 };
 
 const admitCheckCost = (
-  cfg: ModelConfig,
-  allowSuccess: boolean
+  cfg: ModelConfig
 ): { readonly idCost: bigint; readonly globalCost: bigint } => {
   const { settlement, pricing } = cfg;
   if (settlement.reservationMode === "reserve-before-submit") {
@@ -1383,27 +1553,29 @@ const admitCheckCost = (
   }
   if (settlement.reservationMode === "debit-on-settle") {
     return {
-      idCost: allowSuccess
-        ? bigMax(pricing.identityRevertCharge, pricing.identitySuccessCharge)
-        : pricing.identityRevertCharge,
-      globalCost: allowSuccess
-        ? bigMax(pricing.workerRevertCost, pricing.workerSuccessCost)
-        : pricing.workerRevertCost,
+      idCost: bigMax(
+        pricing.identityRevertCharge,
+        pricing.identitySuccessCharge
+      ),
+      globalCost: bigMax(pricing.workerRevertCost, pricing.workerSuccessCost),
     };
   }
   return { idCost: 0n, globalCost: 0n };
 };
 
+const canRetry = (cfg: ModelConfig, id: IdentityState): boolean =>
+  id.actualCost > 0n && id.retries < cfg.limits.maxRetriesPerIdentity;
+
 const canAdmit = (
   cfg: ModelConfig,
   state: MachineState,
   idIdx: number,
-  allowSuccess: boolean,
   isRetry: boolean
 ): boolean => {
   const { settlement, caps, limits } = cfg;
   const id = state.identities[idIdx];
   if (id === undefined) return false;
+  if (isRetry && !canRetry(cfg, id)) return false;
   if (
     state.inFlightTxs.length >= settlement.maxConcurrentInFlight ||
     state.inFlightTxs.length >= limits.maxInFlight
@@ -1421,7 +1593,7 @@ const canAdmit = (
     id.trackedSpent,
     isRetry
   );
-  const checks = admitCheckCost(cfg, allowSuccess);
+  const checks = admitCheckCost(cfg);
   if (settlement.perIdentityCapEnforcedOnAdmit) {
     if (settlement.reservationMode === "reserve-before-submit") {
       if (
@@ -1612,6 +1784,91 @@ const checkInvariant = (
     const id = state.identities[idx];
     const name = cfg.identityIds[idx];
     if (id === undefined || name === undefined) continue;
+    if (id.actualCost > MAX_U128) {
+      return {
+        code: "accounting-overflow",
+        identity: name,
+        epoch: state.epoch,
+        observedCost: id.actualCost,
+        limitCost: MAX_U128,
+        message: `Identity ${name} actual daily cost ${String(id.actualCost)} overflowed u128 maximum in epoch ${String(state.epoch)}`,
+      };
+    }
+    if (id.trackedSpent > MAX_U128) {
+      return {
+        code: "accounting-overflow",
+        identity: name,
+        epoch: state.epoch,
+        observedCost: id.trackedSpent,
+        limitCost: MAX_U128,
+        message: `Identity ${name} tracked spend ${String(id.trackedSpent)} overflowed u128 maximum in epoch ${String(state.epoch)}`,
+      };
+    }
+    if (id.reserved > MAX_U128) {
+      return {
+        code: "accounting-overflow",
+        identity: name,
+        epoch: state.epoch,
+        observedCost: id.reserved,
+        limitCost: MAX_U128,
+        message: `Identity ${name} reserved balance ${String(id.reserved)} overflowed u128 maximum in epoch ${String(state.epoch)}`,
+      };
+    }
+    if (id.trackedSpent + id.reserved > MAX_U128) {
+      return {
+        code: "accounting-overflow",
+        identity: name,
+        epoch: state.epoch,
+        observedCost: id.trackedSpent + id.reserved,
+        limitCost: MAX_U128,
+        message: `Identity ${name} tracked spend plus reservation ${String(id.trackedSpent + id.reserved)} overflowed u128 maximum in epoch ${String(state.epoch)}`,
+      };
+    }
+  }
+  if (state.actualWorkerSpent > MAX_U128) {
+    return {
+      code: "accounting-overflow",
+      identity: undefined,
+      epoch: state.epoch,
+      observedCost: state.actualWorkerSpent,
+      limitCost: MAX_U128,
+      message: `Global actual worker spend ${String(state.actualWorkerSpent)} overflowed u128 maximum in epoch ${String(state.epoch)}`,
+    };
+  }
+  if (state.trackedGlobalSpent > MAX_U128) {
+    return {
+      code: "accounting-overflow",
+      identity: undefined,
+      epoch: state.epoch,
+      observedCost: state.trackedGlobalSpent,
+      limitCost: MAX_U128,
+      message: `Global tracked spend ${String(state.trackedGlobalSpent)} overflowed u128 maximum in epoch ${String(state.epoch)}`,
+    };
+  }
+  if (state.globalReserved > MAX_U128) {
+    return {
+      code: "accounting-overflow",
+      identity: undefined,
+      epoch: state.epoch,
+      observedCost: state.globalReserved,
+      limitCost: MAX_U128,
+      message: `Global reserved balance ${String(state.globalReserved)} overflowed u128 maximum in epoch ${String(state.epoch)}`,
+    };
+  }
+  if (state.trackedGlobalSpent + state.globalReserved > MAX_U128) {
+    return {
+      code: "accounting-overflow",
+      identity: undefined,
+      epoch: state.epoch,
+      observedCost: state.trackedGlobalSpent + state.globalReserved,
+      limitCost: MAX_U128,
+      message: `Global tracked spend plus reservation ${String(state.trackedGlobalSpent + state.globalReserved)} overflowed u128 maximum in epoch ${String(state.epoch)}`,
+    };
+  }
+  for (let idx = 0; idx < state.identities.length; idx += 1) {
+    const id = state.identities[idx];
+    const name = cfg.identityIds[idx];
+    if (id === undefined || name === undefined) continue;
     if (id.actualCost > cfg.caps.maxDailyCostPerIdentity) {
       return {
         code: "per-identity-daily-cost-exceeded",
@@ -1646,8 +1903,7 @@ const checkInvariant = (
   return null;
 };
 
-const fmtAmount = (n: bigint): RevertCostUnsignedAmount =>
-  String(bigMin(n, MAX_U128));
+const fmtAmount = (n: bigint): RevertCostObservedAmount => String(n);
 
 const makeWitnessStep = (
   step: number,
@@ -1682,15 +1938,14 @@ const makeWitnessStep = (
 const verifyWitnessReplay = (
   cfg: ModelConfig,
   actions: ReadonlyArray<ConcreteAction>,
-  expected: BreachInfo,
-  allowSuccess: boolean
+  expected: BreachInfo
 ): boolean => {
   let state = initialMachineState(cfg.identityIds.length);
   for (const act of actions) {
     if (act.action === "admit" || act.action === "retry") {
       if (act.idIdx === undefined) return false;
       const isRetry = act.action === "retry";
-      if (!canAdmit(cfg, state, act.idIdx, allowSuccess, isRetry)) return false;
+      if (!canAdmit(cfg, state, act.idIdx, isRetry)) return false;
       state = applyAdmit(cfg, state, act.idIdx, isRetry);
     } else if (act.action === "settle") {
       if (act.txIdx === undefined || act.ok === undefined) return false;
@@ -1712,6 +1967,7 @@ const verifyWitnessReplay = (
   return (
     actual !== null &&
     actual.code === expected.code &&
+    actual.identity === expected.identity &&
     actual.observedCost === expected.observedCost &&
     actual.limitCost === expected.limitCost &&
     actual.epoch === expected.epoch
@@ -1771,7 +2027,11 @@ const buildWitnessFromNodes = (
   return { actions, steps, truncated };
 };
 
-const runModelBfs = (cfg: ModelConfig, allowSuccess: boolean): BfsResult => {
+const runModelBfs = (
+  cfg: ModelConfig,
+  allowSuccess: boolean,
+  maxDepthCap?: number
+): BfsResult => {
   const root = initialMachineState(cfg.identityIds.length);
   const nodes: Array<BfsNode> = [
     { state: root, depth: 0, parent: -1, action: null },
@@ -1802,6 +2062,7 @@ const runModelBfs = (cfg: ModelConfig, allowSuccess: boolean): BfsResult => {
     const parentIdx = head;
     head += 1;
     if (current === undefined) break;
+    if (maxDepthCap !== undefined && current.depth >= maxDepthCap) continue;
     const st = current.state;
 
     const candidates: Array<{
@@ -1810,7 +2071,7 @@ const runModelBfs = (cfg: ModelConfig, allowSuccess: boolean): BfsResult => {
     }> = [];
 
     for (let idIdx = 0; idIdx < cfg.identityIds.length; idIdx += 1) {
-      if (canAdmit(cfg, st, idIdx, allowSuccess, false)) {
+      if (canAdmit(cfg, st, idIdx, false)) {
         candidates.push({
           act: {
             action: "admit",
@@ -1859,13 +2120,7 @@ const runModelBfs = (cfg: ModelConfig, allowSuccess: boolean): BfsResult => {
     }
 
     for (let idIdx = 0; idIdx < cfg.identityIds.length; idIdx += 1) {
-      const id = st.identities[idIdx];
-      if (
-        id !== undefined &&
-        id.actualCost > 0n &&
-        id.retries < cfg.limits.maxRetriesPerIdentity &&
-        canAdmit(cfg, st, idIdx, allowSuccess, true)
-      ) {
+      if (canAdmit(cfg, st, idIdx, true)) {
         candidates.push({
           act: {
             action: "retry",
@@ -1923,12 +2178,7 @@ const runModelBfs = (cfg: ModelConfig, allowSuccess: boolean): BfsResult => {
           action: cand.act,
         });
         const built = buildWitnessFromNodes(nodes, leafIdx, cfg);
-        const replayOk = verifyWitnessReplay(
-          cfg,
-          built.actions,
-          breach,
-          allowSuccess
-        );
+        const replayOk = verifyWitnessReplay(cfg, built.actions, breach);
         return {
           exploredStates: visited.size,
           exploredTransitions,
@@ -2135,7 +2385,25 @@ const replaySchedule = (
         };
       }
       const isRetry = ev.action === "retry";
-      if (!canAdmit(cfg, state, idIdx, true, isRetry)) {
+      const idState = state.identities[idIdx];
+      if (isRetry && (idState === undefined || !canRetry(cfg, idState))) {
+        violations.push({
+          code: "malformed-schedule-event",
+          schedule: schedule.id,
+          identity: ev.identity,
+          message: `Retry event ${String(i)} in schedule ${schedule.id} for ${ev.identity} requires prior spend and available retry budget`,
+        });
+        return {
+          stepsExecuted,
+          maxObservedIdentityCost,
+          maxObservedGlobalDrain,
+          maxObservedInFlight,
+          breach: null,
+          witnessSteps: null,
+          witnessTruncated: false,
+        };
+      }
+      if (!canAdmit(cfg, state, idIdx, isRetry)) {
         continue;
       }
       state = applyAdmit(cfg, state, idIdx, isRetry);
@@ -2242,6 +2510,74 @@ const replaySchedule = (
   };
 };
 
+const validateSuppliedSources = (
+  sources: ReadonlyArray<AdversarialRevertCostSource>,
+  violations: Array<AdversarialRevertCostFinding>
+): boolean => {
+  let ok = true;
+  let malformedPathCount = 0;
+  const malformedContentPaths = new Set<string>();
+  let malformedContentAnonCount = 0;
+  const seenPaths = new Set<string>();
+  const duplicatePaths = new Set<string>();
+
+  for (const s of sources) {
+    if (!s.path.isWellFormed()) {
+      malformedPathCount += 1;
+      ok = false;
+    } else {
+      if (seenPaths.has(s.path)) duplicatePaths.add(s.path);
+      seenPaths.add(s.path);
+    }
+    if (s.content !== null && !s.content.isWellFormed()) {
+      ok = false;
+      if (isNonBlankWellFormed(s.path)) {
+        malformedContentPaths.add(s.path);
+      } else {
+        malformedContentAnonCount += 1;
+      }
+    }
+  }
+
+  if (malformedPathCount > 0) {
+    violations.push({
+      code: "invalid-input",
+      schedule: "<sources>",
+      message: "Supplied source path contains malformed UTF-16",
+    });
+  }
+  for (const pathName of Arr.take(MAX_REVERT_COST_DUPLICATE_DIAGNOSTICS)(
+    sortStrings(Arr.fromIterable(malformedContentPaths))
+  )) {
+    violations.push({
+      code: "invalid-input",
+      schedule: "<sources>",
+      message: `Supplied source content for ${pathName} contains malformed UTF-16`,
+    });
+  }
+  if (malformedContentAnonCount > 0) {
+    violations.push({
+      code: "invalid-input",
+      schedule: "<sources>",
+      message: "Supplied source content contains malformed UTF-16",
+    });
+  }
+  if (duplicatePaths.size > 0) {
+    ok = false;
+    for (const dup of Arr.take(MAX_REVERT_COST_DUPLICATE_DIAGNOSTICS)(
+      sortStrings(Arr.fromIterable(duplicatePaths))
+    )) {
+      const label = isNonBlankWellFormed(dup) ? dup : "<path>";
+      violations.push({
+        code: "invalid-input",
+        schedule: "<sources>",
+        message: `Duplicate source path ${label} provided in sources`,
+      });
+    }
+  }
+  return ok;
+};
+
 const verifySources = (
   specs: ReadonlyArray<AdversarialRevertCostSourceSpec>,
   sources: ReadonlyArray<AdversarialRevertCostSource>,
@@ -2250,7 +2586,12 @@ const verifySources = (
   const sourceMap = new Map(
     Arr.map(sources, (s) => [s.path, s.content] as const)
   );
+  const strippedCache = new Map<string, string>();
+  const checkedSpecs = new Set<string>();
   for (const spec of specs) {
+    const specKey = canonicalSourceSpecKey(spec);
+    if (checkedSpecs.has(specKey)) continue;
+    checkedSpecs.add(specKey);
     const content = sourceMap.get(spec.path) ?? null;
     if (content === null) {
       violations.push({
@@ -2260,7 +2601,13 @@ const verifySources = (
       });
       continue;
     }
-    if (!containsSymbol(content, spec.symbol, spec.target)) {
+    const cacheKey = `${spec.target}\0${spec.path}`;
+    let stripped = strippedCache.get(cacheKey);
+    if (stripped === undefined) {
+      stripped = stripCommentsAndStrings(content, spec.target);
+      strippedCache.set(cacheKey, stripped);
+    }
+    if (!containsSymbolInStripped(stripped, spec.symbol)) {
       violations.push({
         code: "unwired-guard-symbol",
         schedule: "<sources>",
@@ -2285,52 +2632,64 @@ const checkStructuralPolicy = (
     return;
   }
 
-  if (pricing.workerRevertCost > 0n) {
-    if (settlement.perIdentityOnRevert === "reset-to-zero") {
-      violations.push({
-        code: "per-identity-revert-cap-reset",
-        schedule: "<policy>",
-        observedCost: "0",
-        limitCost: String(pricing.workerRevertCost),
-        message:
-          "settle(ok: false) resets per-identity daily cap spend to zero while worker pays revert cost",
-      });
-    } else if (settlement.perIdentityOnRevert === "refund") {
-      violations.push({
-        code: "per-identity-revert-refund",
-        schedule: "<policy>",
-        observedCost: "0",
-        limitCost: String(pricing.workerRevertCost),
-        message:
-          "settle(ok: false) refunds per-identity daily cap spend while worker pays revert cost",
-      });
-    } else if (pricing.identityRevertCharge < pricing.workerRevertCost) {
-      violations.push({
-        code: "per-identity-revert-undercharged",
-        schedule: "<policy>",
-        observedCost: String(pricing.identityRevertCharge),
-        limitCost: String(pricing.workerRevertCost),
-        message: `Per-identity revert charge ${String(pricing.identityRevertCharge)} is below worker revert cost ${String(pricing.workerRevertCost)}`,
-      });
-    }
+  const maxWorkerCost = bigMax(
+    pricing.workerRevertCost,
+    pricing.workerSuccessCost
+  );
 
-    if (settlement.globalOnRevert !== "charge") {
-      violations.push({
-        code: "global-revert-undercharged",
-        schedule: "<policy>",
-        observedCost: "0",
-        limitCost: String(pricing.workerRevertCost),
-        message: `settle(ok: false) uses globalOnRevert=${settlement.globalOnRevert} while worker pays revert cost`,
-      });
-    }
+  if (settlement.perIdentityOnRevert === "reset-to-zero") {
+    violations.push({
+      code: "per-identity-revert-cap-reset",
+      schedule: "<policy>",
+      observedCost: "0",
+      limitCost: String(
+        pricing.workerRevertCost > 0n ? pricing.workerRevertCost : maxWorkerCost
+      ),
+      message:
+        "settle(ok: false) resets per-identity daily cap spend to zero, erasing previously accumulated spend",
+    });
+  } else if (settlement.perIdentityOnRevert === "refund") {
+    violations.push({
+      code: "per-identity-revert-refund",
+      schedule: "<policy>",
+      observedCost: "0",
+      limitCost: String(
+        pricing.workerRevertCost > 0n ? pricing.workerRevertCost : maxWorkerCost
+      ),
+      message:
+        "settle(ok: false) refunds per-identity daily cap spend, erasing previously accumulated spend",
+    });
+  } else if (pricing.identityRevertCharge < pricing.workerRevertCost) {
+    violations.push({
+      code: "per-identity-revert-undercharged",
+      schedule: "<policy>",
+      observedCost: String(pricing.identityRevertCharge),
+      limitCost: String(pricing.workerRevertCost),
+      message: `Per-identity revert charge ${String(pricing.identityRevertCharge)} is below worker revert cost ${String(pricing.workerRevertCost)}`,
+    });
+  }
 
-    if (settlement.retryAccounting !== "accumulate") {
-      violations.push({
-        code: "retry-accounting-loss",
-        schedule: "<policy>",
-        message: `Retry accounting mode ${settlement.retryAccounting} drops prior debit accounting after reverts`,
-      });
-    }
+  if (
+    settlement.globalOnRevert === "refund" ||
+    (pricing.workerRevertCost > 0n && settlement.globalOnRevert !== "charge")
+  ) {
+    violations.push({
+      code: "global-revert-undercharged",
+      schedule: "<policy>",
+      observedCost: "0",
+      limitCost: String(
+        pricing.workerRevertCost > 0n ? pricing.workerRevertCost : maxWorkerCost
+      ),
+      message: `settle(ok: false) uses globalOnRevert=${settlement.globalOnRevert} without preserving global spend accounting`,
+    });
+  }
+
+  if (settlement.retryAccounting !== "accumulate") {
+    violations.push({
+      code: "retry-accounting-loss",
+      schedule: "<policy>",
+      message: `Retry accounting mode ${settlement.retryAccounting} drops prior debit accounting on retries`,
+    });
   }
 
   if (
@@ -2345,10 +2704,6 @@ const checkStructuralPolicy = (
     });
   }
 
-  const maxWorkerCost = bigMax(
-    pricing.workerRevertCost,
-    pricing.workerSuccessCost
-  );
   if (
     (settlement.reservationMode !== "reserve-before-submit" &&
       settlement.maxConcurrentInFlight > 1) ||
@@ -2480,8 +2835,11 @@ const evaluateDecoded = (
     });
   }
 
-  if (sources !== undefined && sortedSourceSpecs.length > 0) {
-    verifySources(sortedSourceSpecs, sources, violations);
+  if (sources !== undefined) {
+    const suppliedSourcesValid = validateSuppliedSources(sources, violations);
+    if (suppliedSourcesValid && sortedSourceSpecs.length > 0) {
+      verifySources(sortedSourceSpecs, sources, violations);
+    }
   }
 
   if (uniqueIds.length > limits.maxIdentities) {
@@ -2567,6 +2925,59 @@ const evaluateDecoded = (
     }
   };
 
+  const recordBfsResult = (
+    scheduleName: "adversary-100pct-revert" | "adversary-mixed-fault",
+    res: BfsResult
+  ): number | null => {
+    exploredStates += res.exploredStates;
+    exploredTransitions += res.exploredTransitions;
+    maxObservedIdentityCost = bigMax(
+      maxObservedIdentityCost,
+      res.maxObservedIdentityCost
+    );
+    maxObservedGlobalDrain = bigMax(
+      maxObservedGlobalDrain,
+      res.maxObservedGlobalDrain
+    );
+    maxObservedInFlight = Math.max(
+      maxObservedInFlight,
+      res.maxObservedInFlight
+    );
+    if (res.limitCode !== null) {
+      violations.push({
+        code: res.limitCode,
+        schedule: scheduleName,
+        message: `${scheduleName} BFS exceeded ${res.limitCode === "state-limit-exceeded" ? `maxStates (${String(limits.maxStates)})` : `maxSteps (${String(limits.maxSteps)})`} without completing proof`,
+      });
+      return null;
+    }
+    if (res.breach !== null) {
+      violations.push({
+        code: res.breach.code,
+        schedule: scheduleName,
+        ...(res.breach.identity === undefined
+          ? {}
+          : { identity: res.breach.identity }),
+        epoch: res.breach.epoch,
+        observedCost: fmtAmount(res.breach.observedCost),
+        limitCost: fmtAmount(res.breach.limitCost),
+        message: res.breach.message,
+      });
+      if (!res.witnessReplayOk) {
+        violations.push({
+          code: "witness-replay-mismatch",
+          schedule: scheduleName,
+          message: `Reconstructed ${scheduleName} witness failed deterministic replay check`,
+        });
+      }
+      const fullLen =
+        res.witnessActions?.length ?? res.witnessSteps?.length ?? 0;
+      recordCandidateWitness(res.witnessSteps, res.witnessTruncated, fullLen);
+      return fullLen;
+    }
+    return null;
+  };
+
   const canRunBfs =
     uniqueIds.length <= limits.maxIdentities &&
     epochs <= limits.maxEpochs &&
@@ -2576,99 +2987,16 @@ const evaluateDecoded = (
   if (canRunBfs) {
     checkedSchedules.push("adversary-100pct-revert");
     const revRes = runModelBfs(cfg, false);
-    exploredStates += revRes.exploredStates;
-    exploredTransitions += revRes.exploredTransitions;
-    maxObservedIdentityCost = bigMax(
-      maxObservedIdentityCost,
-      revRes.maxObservedIdentityCost
-    );
-    maxObservedGlobalDrain = bigMax(
-      maxObservedGlobalDrain,
-      revRes.maxObservedGlobalDrain
-    );
-    maxObservedInFlight = Math.max(
-      maxObservedInFlight,
-      revRes.maxObservedInFlight
-    );
-    if (revRes.limitCode !== null) {
-      violations.push({
-        code: revRes.limitCode,
-        schedule: "adversary-100pct-revert",
-        message: `100% revert adversary BFS exceeded ${revRes.limitCode === "state-limit-exceeded" ? `maxStates (${String(limits.maxStates)})` : `maxSteps (${String(limits.maxSteps)})`} without completing proof`,
-      });
-    } else if (revRes.breach !== null) {
-      violations.push({
-        code: revRes.breach.code,
-        schedule: "adversary-100pct-revert",
-        ...(revRes.breach.identity === undefined
-          ? {}
-          : { identity: revRes.breach.identity }),
-        epoch: revRes.breach.epoch,
-        observedCost: fmtAmount(revRes.breach.observedCost),
-        limitCost: fmtAmount(revRes.breach.limitCost),
-        message: revRes.breach.message,
-      });
-      if (!revRes.witnessReplayOk) {
-        violations.push({
-          code: "witness-replay-mismatch",
-          schedule: "adversary-100pct-revert",
-          message:
-            "Reconstructed 100% revert adversary witness failed deterministic replay check",
-        });
-      }
-      recordCandidateWitness(
-        revRes.witnessSteps,
-        revRes.witnessTruncated,
-        revRes.witnessActions?.length ?? revRes.witnessSteps?.length ?? 0
-      );
-    } else {
-      checkedSchedules.push("adversary-mixed-fault");
-      const mixedRes = runModelBfs(cfg, true);
-      exploredStates += mixedRes.exploredStates;
-      exploredTransitions += mixedRes.exploredTransitions;
-      maxObservedIdentityCost = bigMax(
-        maxObservedIdentityCost,
-        mixedRes.maxObservedIdentityCost
-      );
-      maxObservedGlobalDrain = bigMax(
-        maxObservedGlobalDrain,
-        mixedRes.maxObservedGlobalDrain
-      );
-      maxObservedInFlight = Math.max(
-        maxObservedInFlight,
-        mixedRes.maxObservedInFlight
-      );
-      if (mixedRes.limitCode !== null) {
-        violations.push({
-          code: mixedRes.limitCode,
-          schedule: "adversary-mixed-fault",
-          message: `Mixed fault BFS exceeded ${mixedRes.limitCode === "state-limit-exceeded" ? `maxStates (${String(limits.maxStates)})` : `maxSteps (${String(limits.maxSteps)})`} without completing proof`,
-        });
-      } else if (mixedRes.breach !== null) {
-        violations.push({
-          code: mixedRes.breach.code,
-          schedule: "adversary-mixed-fault",
-          ...(mixedRes.breach.identity === undefined
-            ? {}
-            : { identity: mixedRes.breach.identity }),
-          epoch: mixedRes.breach.epoch,
-          observedCost: fmtAmount(mixedRes.breach.observedCost),
-          limitCost: fmtAmount(mixedRes.breach.limitCost),
-          message: mixedRes.breach.message,
-        });
-        if (!mixedRes.witnessReplayOk) {
-          violations.push({
-            code: "witness-replay-mismatch",
-            schedule: "adversary-mixed-fault",
-            message:
-              "Reconstructed mixed fault witness failed deterministic replay check",
-          });
-        }
-        recordCandidateWitness(
-          mixedRes.witnessSteps,
-          mixedRes.witnessTruncated,
-          mixedRes.witnessActions?.length ?? mixedRes.witnessSteps?.length ?? 0
-        );
+    const revWitnessLen = recordBfsResult("adversary-100pct-revert", revRes);
+    if (revRes.limitCode === null) {
+      if (revWitnessLen === null) {
+        checkedSchedules.push("adversary-mixed-fault");
+        const mixedRes = runModelBfs(cfg, true);
+        recordBfsResult("adversary-mixed-fault", mixedRes);
+      } else if (revWitnessLen > 2) {
+        checkedSchedules.push("adversary-mixed-fault");
+        const mixedRes = runModelBfs(cfg, true, revWitnessLen - 1);
+        recordBfsResult("adversary-mixed-fault", mixedRes);
       }
     }
   }
@@ -2699,7 +3027,10 @@ const evaluateDecoded = (
     );
     if (scRes.breach !== null) {
       violations.push({
-        code: "schedule-invariant-violation",
+        code:
+          scRes.breach.code === "accounting-overflow"
+            ? "accounting-overflow"
+            : "schedule-invariant-violation",
         schedule: sc.id,
         ...(scRes.breach.identity === undefined
           ? {}
@@ -2717,9 +3048,6 @@ const evaluateDecoded = (
     }
   }
 
-  const safeCapObservedId = bigMin(maxObservedIdentityCost, MAX_U128);
-  const safeCapObservedGlobal = bigMin(maxObservedGlobalDrain, MAX_U128);
-
   return buildVerdict({
     seamId: input.seamId,
     inputDigest,
@@ -2732,8 +3060,8 @@ const evaluateDecoded = (
       exploredStates,
       exploredTransitions,
       schedulesChecked: checkedSchedules.length,
-      maxObservedIdentityCost: String(safeCapObservedId),
-      maxObservedGlobalDrain: String(safeCapObservedGlobal),
+      maxObservedIdentityCost: fmtAmount(maxObservedIdentityCost),
+      maxObservedGlobalDrain: fmtAmount(maxObservedGlobalDrain),
       maxObservedInFlight,
     },
     shortestCounterexample,
@@ -2752,6 +3080,12 @@ const extractSeamId = (raw: unknown): string =>
 export const evaluateAdversarialRevertCostSeam = (
   raw: unknown
 ): AdversarialRevertCostVerdict => {
+  const boundsErr = checkRawInputBounds(raw);
+  if (boundsErr !== null)
+    return refuseWithSeamId(
+      `Invalid adversarial-revert-cost input: ${boundsErr}`,
+      extractSeamId(raw)
+    );
   const decoded = decodeAdversarialRevertCostInput(raw);
   if (Result.isFailure(decoded))
     return refuseWithSeamId(
@@ -2765,6 +3099,18 @@ export const evaluateAdversarialRevertCostSeamWithSources = (input: {
   readonly input: unknown;
   readonly sources: ReadonlyArray<AdversarialRevertCostSource>;
 }): AdversarialRevertCostVerdict => {
+  const boundsErr = checkRawInputBounds(input.input);
+  if (boundsErr !== null)
+    return refuseWithSeamId(
+      `Invalid adversarial-revert-cost input: ${boundsErr}`,
+      extractSeamId(input.input)
+    );
+  const sourcesBoundsErr = checkRawSourcesBounds(input.sources);
+  if (sourcesBoundsErr !== null)
+    return refuseWithSeamId(
+      `Invalid adversarial-revert-cost sources: ${sourcesBoundsErr}`,
+      extractSeamId(input.input)
+    );
   const decoded = decodeAdversarialRevertCostInput(input.input);
   if (Result.isFailure(decoded))
     return refuseWithSeamId(

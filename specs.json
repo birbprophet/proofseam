@@ -23790,8 +23790,14 @@
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "      checkedSchedules.push(\"adversary-mixed-fault\");\n      const mixedRes = runModelBfs(cfg, true);",
-          "replace": "      checkedSchedules.push(\"adversary-mixed-fault\");\n      const mixedRes = runModelBfs(cfg, false);",
+          "find": "        checkedSchedules.push(\"adversary-mixed-fault\");\n        const mixedRes = runModelBfs(cfg, true);",
+          "replace": "        checkedSchedules.push(\"adversary-mixed-fault\");\n        const mixedRes = runModelBfs(cfg, false);",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      } else if (revWitnessLen > 2) {\n        checkedSchedules.push(\"adversary-mixed-fault\");\n        const mixedRes = runModelBfs(cfg, true, revWitnessLen - 1);",
+          "replace": "      } else if (false) {\n        checkedSchedules.push(\"adversary-mixed-fault\");\n        const mixedRes = runModelBfs(cfg, true, revWitnessLen - 1);",
           "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
         },
         {
@@ -23802,32 +23808,32 @@
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "    if (settlement.perIdentityOnRevert === \"reset-to-zero\") {",
-          "replace": "    if (false) {",
+          "find": "  if (settlement.perIdentityOnRevert === \"reset-to-zero\") {",
+          "replace": "  if (pricing.workerRevertCost > 0n && settlement.perIdentityOnRevert === \"reset-to-zero\") {",
           "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "    } else if (settlement.perIdentityOnRevert === \"refund\") {\n      violations.push({\n        code: \"per-identity-revert-refund\",",
-          "replace": "    } else if (false) {\n      violations.push({\n        code: \"per-identity-revert-refund\",",
+          "find": "  } else if (settlement.perIdentityOnRevert === \"refund\") {\n    violations.push({\n      code: \"per-identity-revert-refund\",",
+          "replace": "  } else if (pricing.workerRevertCost > 0n && settlement.perIdentityOnRevert === \"refund\") {\n    violations.push({\n      code: \"per-identity-revert-refund\",",
           "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "    } else if (pricing.identityRevertCharge < pricing.workerRevertCost) {",
-          "replace": "    } else if (false) {",
+          "find": "  } else if (pricing.identityRevertCharge < pricing.workerRevertCost) {",
+          "replace": "  } else if (false) {",
           "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "    if (settlement.globalOnRevert !== \"charge\") {",
-          "replace": "    if (false) {",
+          "find": "  if (\n    settlement.globalOnRevert === \"refund\" ||\n    (pricing.workerRevertCost > 0n && settlement.globalOnRevert !== \"charge\")\n  ) {",
+          "replace": "  if (pricing.workerRevertCost > 0n && settlement.globalOnRevert !== \"charge\") {",
           "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "    if (settlement.retryAccounting !== \"accumulate\") {",
-          "replace": "    if (false) {",
+          "find": "  if (settlement.retryAccounting !== \"accumulate\") {",
+          "replace": "  if (pricing.workerRevertCost > 0n && settlement.retryAccounting !== \"accumulate\") {",
           "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
         },
         {
@@ -23862,8 +23868,14 @@
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
-          "find": "    for (const dup of Arr.take(MAX_REVERT_COST_DUPLICATE_DIAGNOSTICS)(\n      sortStrings(Arr.fromIterable(dupes))\n    )) {",
-          "replace": "    for (const dup of sortStrings(Arr.fromIterable(dupes))) {",
+          "find": "    if (s[\"path\"].length > MAX_REVERT_COST_SOURCE_PATH_LENGTH) {",
+          "replace": "    if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  const violations =\n    sortedViolations.length > MAX_REVERT_COST_TOTAL_DIAGNOSTICS\n      ? Arr.take(MAX_REVERT_COST_TOTAL_DIAGNOSTICS)(sortedViolations)\n      : sortedViolations;",
+          "replace": "  const violations = sortedViolations;",
           "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
         },
         {
@@ -23876,6 +23888,24 @@
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
           "find": "    if (isTs && ch === \"/\" && regexAllowed) {",
           "replace": "    if (false) {",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  \"debugger\",\n  \"break\",\n  \"continue\",",
+          "replace": "",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "        if (!prevWasDot && pendingLabelStmt) {",
+          "replace": "        if (false) {",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "          isFfi &&\n          isSlashLineComment &&\n          c === \"\\\\\" &&",
+          "replace": "          false &&\n          isSlashLineComment &&\n          c === \"\\\\\" &&",
           "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
         },
         {
@@ -23894,6 +23924,66 @@
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
           "find": "    if (idIdx === undefined) {\n      violations.push({\n        code: \"unknown-schedule-identity\",",
           "replace": "    if (false && idIdx === undefined) {\n      violations.push({\n        code: \"unknown-schedule-identity\",",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      if (isRetry && (idState === undefined || !canRetry(cfg, idState))) {",
+          "replace": "      if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (id.trackedSpent + id.reserved > MAX_U128) {",
+          "replace": "    if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "const fmtAmount = (n: bigint): RevertCostObservedAmount => String(n);",
+          "replace": "const fmtAmount = (n: bigint): RevertCostObservedAmount => String(n > MAX_U128 ? MAX_U128 : n);",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      idCost: bigMax(\n        pricing.identityRevertCharge,\n        pricing.identitySuccessCharge\n      ),",
+          "replace": "      idCost: pricing.identityRevertCharge,",
+          "killedBy": "accepts sound revert-cost accounting under 100% revert and mixed schedules"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (duplicatePaths.size > 0) {",
+          "replace": "  if (false) {",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (s.content !== null && !s.content.isWellFormed()) {",
+          "replace": "    if (false) {",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (!s.path.isWellFormed()) {",
+          "replace": "    if (false) {",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (checkedSpecs.has(specKey)) continue;",
+          "replace": "    if (false) continue;",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (sources.length > MAX_REVERT_COST_SOURCES) {",
+          "replace": "  if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (\n      typeof s[\"content\"] === \"string\" &&\n      s[\"content\"].length > MAX_REVERT_COST_SOURCE_CHARS\n    ) {",
+          "replace": "    if (false) {",
           "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
         },
         {
