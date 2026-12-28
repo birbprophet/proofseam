@@ -546,7 +546,7 @@ fn probe(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
         return Ok(Probe::Miss(Memo::Skip));
     }
     hit(Event::EvalShared);
-    if !fits_inline(core.heap.terms.get(term)) {
+    if !fits_inline(&core.heap.terms.get(term)) {
         return probe_far(core, term, scope);
     }
     let (heap, recall) = (&mut core.heap, &mut core.caches.recall);

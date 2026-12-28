@@ -1077,8 +1077,7 @@ impl<'a> Heap<'a> {
     #[inline]
     fn usable(&self, term: TermId, scope: &Scope) -> Result<Term, Code> {
         self.live(scope)?;
-        let info = self.terms.known(term).ok_or(Fail::Invalid)?;
-        Ok(*info)
+        Ok(self.terms.known(term).ok_or(Fail::Invalid)?)
     }
 
     #[must_use]

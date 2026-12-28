@@ -860,7 +860,7 @@ fn walk_inner<'a>(
         if memo_on {
             let (heap, _, cache) = host.parts();
             match heap.cell(domain) {
-                Cell::Pi { term, .. } if !inline(heap.terms.get(term)) => cache.far_domains.note(),
+                Cell::Pi { term, .. } if !inline(&heap.terms.get(term)) => cache.far_domains.note(),
                 Cell::Pi { .. } | Cell::PiOf(_) => cache.inline_touches.note(),
                 _ => {}
             }

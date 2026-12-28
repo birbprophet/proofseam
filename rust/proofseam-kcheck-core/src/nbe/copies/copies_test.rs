@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::super::table::{Kept, Paged, hash2, index, pair, ranks, split};
-use super::super::term::{Node, Term, TermId};
+use super::super::term::{Base, Node, Term, TermId};
 use super::{COPIED, Copies, DEPTH, FAR, LAMBDA, PI, PROJECTIONS, VARIABLE};
 use crate::level::{LevelId, NameId};
 
@@ -243,10 +243,10 @@ fn build_random_terms(state: &mut u64) -> Vec<Term> {
     terms
 }
 
-fn first_of(copies: &mut Copies, terms: &[Term], tid: TermId) -> TermId {
+fn first_of(copies: &mut Copies, terms: &Base, tid: TermId) -> TermId {
     terms
-        .get(index(tid.0))
-        .map_or(tid, |info| copies.first_known(terms, tid, info))
+        .get(tid.0)
+        .map_or(tid, |info| copies.first_known(terms, tid, &info))
 }
 
 type Renaming = BTreeMap<u32, u32>;
@@ -319,9 +319,10 @@ const RANGES: [Range<usize>; 9] = [
 ];
 
 #[test]
-fn copies_matches_reference_across_batches_and_distant_dags() {
+fn copies_matches_reference_across_batches_and_distant_dags() -> Result<(), &'static str> {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     let terms = build_random_terms(&mut state);
+    let packed = Base::for_test(&terms).ok_or("unpackable terms")?;
     let mut fast = Copies::default();
     let mut ref_copies = ReferenceCopies::default();
     fast.fit(terms.len());
@@ -330,7 +331,7 @@ fn copies_matches_reference_across_batches_and_distant_dags() {
     let mut distant_hits = [0_usize; 2];
     for (mode, kept) in [Kept::Latest, Kept::Every].into_iter().enumerate() {
         for range in RANGES {
-            fast.note(&terms, range.clone(), kept);
+            fast.note(&packed, range.clone(), kept);
             ref_copies.note(&terms, range.clone(), kept);
             for id in 0..u32::try_from(terms.len()).unwrap_or(0) {
                 let tid = TermId(id);
@@ -339,7 +340,7 @@ fn copies_matches_reference_across_batches_and_distant_dags() {
                     ref_copies.copied(tid),
                     "copied {id} {range:?} {kept:?}"
                 );
-                let got = first_of(&mut fast, &terms, tid);
+                let got = first_of(&mut fast, &packed, tid);
                 let expected = ref_copies.first(&terms, tid);
                 assert_eq!(got, expected, "first {id} {range:?} {kept:?}");
                 if got != tid {
@@ -354,7 +355,7 @@ fn copies_matches_reference_across_batches_and_distant_dags() {
             for _ in 0..300 {
                 let id = next_rand(&mut state, terms.len());
                 let tid = TermId(id);
-                let got = first_of(&mut fast, &terms, tid);
+                let got = first_of(&mut fast, &packed, tid);
                 let expected = ref_copies.first(&terms, tid);
                 assert_eq!(got, expected, "repeat {id} {range:?} {kept:?}");
             }
@@ -363,22 +364,24 @@ fn copies_matches_reference_across_batches_and_distant_dags() {
     let [latest, every] = matched;
     assert!(latest > 0 && every > latest, "{latest} {every}");
     assert!(distant_hits.iter().all(|&hits| hits > 0));
+    Ok(())
 }
 
 #[test]
-fn every_copy_is_an_order_preserving_renaming_of_its_first() {
+fn every_copy_is_an_order_preserving_renaming_of_its_first() -> Result<(), &'static str> {
     let mut copies = Copies::default();
     let mut found = 0_usize;
     for seed in 1..=12_u64 {
         let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let terms = build_random_terms(&mut state);
+        let packed = Base::for_test(&terms).ok_or("unpackable terms")?;
         let mut known = BTreeMap::new();
         copies.fit(terms.len());
         for range in RANGES {
             for kept in [Kept::Latest, Kept::Every] {
-                copies.note(&terms, range.clone(), kept);
+                copies.note(&packed, range.clone(), kept);
                 for id in (0..u32::try_from(terms.len()).unwrap_or(0)).map(TermId) {
-                    let first = first_of(&mut copies, &terms, id);
+                    let first = first_of(&mut copies, &packed, id);
                     if first != id {
                         assert!(
                             renaming(&terms, id, first, &mut known).is_some(),
@@ -391,6 +394,7 @@ fn every_copy_is_an_order_preserving_renaming_of_its_first() {
         }
     }
     assert!(found > 1_000, "{found}");
+    Ok(())
 }
 
 #[test]
@@ -431,27 +435,27 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
     terms.note_copies(2..3, Kept::Every);
 
     let base_lam = TermId(1);
-    let base_lam_info = *source.base().get(1).ok_or("missing base lambda")?;
+    let base_lam_info = source.base().get(1).ok_or("missing base lambda")?;
     assert_eq!(terms.first_copy(base_lam, &base_lam_info), base_lam);
 
     let scratch_lam = terms
         .make(&levels, Node::Lam(TermId(0), TermId(0)))
         .map_err(|_| "failed to allocate scratch lambda")?;
     assert_eq!(scratch_lam, TermId(SCRATCH));
-    let scratch_lam_info = *terms.known(scratch_lam).ok_or("missing scratch lambda")?;
+    let scratch_lam_info = terms.known(scratch_lam).ok_or("missing scratch lambda")?;
     assert_eq!(
         terms.first_copy(scratch_lam, &scratch_lam_info),
         scratch_lam
     );
 
     let mut direct = Copies::default();
-    direct.note(source.base().all(), 2..3, Kept::Every);
+    direct.note(source.base(), 2..3, Kept::Every);
     assert_eq!(
-        direct.first_known(source.base().all(), base_lam, &base_lam_info),
+        direct.first_known(source.base(), base_lam, &base_lam_info),
         base_lam
     );
     assert_eq!(
-        direct.first_known(source.base().all(), scratch_lam, &scratch_lam_info),
+        direct.first_known(source.base(), scratch_lam, &scratch_lam_info),
         scratch_lam
     );
     assert_eq!(direct.far.get(scratch_lam.0), None);
@@ -461,10 +465,10 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
         .make(&levels, Node::BVar(0))
         .map_err(|_| "failed to allocate reused scratch bvar")?;
     assert_eq!(reused_bvar, TermId(SCRATCH));
-    let reused_info = *terms.known(reused_bvar).ok_or("missing reused bvar")?;
+    let reused_info = terms.known(reused_bvar).ok_or("missing reused bvar")?;
     assert_eq!(terms.first_copy(reused_bvar, &reused_info), reused_bvar);
     assert_eq!(
-        direct.first_known(source.base().all(), reused_bvar, &reused_info),
+        direct.first_known(source.base(), reused_bvar, &reused_info),
         reused_bvar
     );
     assert_eq!(direct.far.get(reused_bvar.0), None);
@@ -532,7 +536,7 @@ fn adversarial_hash_collisions_stay_bounded_and_sound() {
 }
 
 #[test]
-fn outline_table_retained_bytes_match_budget_after_clear() {
+fn outline_table_retained_bytes_match_budget_after_clear() -> Result<(), &'static str> {
     use super::super::source::Source;
     use super::super::table::OutlineTable;
     use super::super::term::{Spare, Terms};
@@ -559,7 +563,8 @@ fn outline_table_retained_bytes_match_budget_after_clear() {
         ));
     }
     let mut copies = Copies::default();
-    copies.note(&proj_terms, 0..proj_terms.len(), Kept::Every);
+    let packed = Base::for_test(&proj_terms).ok_or("unpackable projections")?;
+    copies.note(&packed, 0..packed.len(), Kept::Every);
     copies.fit(proj_terms.len());
     assert!(
         copies.slots.retained_bytes() <= 41_472,
@@ -592,6 +597,7 @@ fn outline_table_retained_bytes_match_budget_after_clear() {
     let spare = terms.retire();
     assert_eq!(spare.copies().slots.retained_bytes(), 0);
     assert_eq!(spare.copies().near.capacity(), 0);
+    Ok(())
 }
 
 #[test]

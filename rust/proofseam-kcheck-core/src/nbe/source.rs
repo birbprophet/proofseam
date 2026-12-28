@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::fail::{Code, Fail};
 use super::table::{Interner, hash1, hash2, index, pair};
-use super::term::{Base, Measured, Meta, Node, SCRATCH, Term, TermId, admit};
+use super::term::{Base, Measured, Meta, Node, SCRATCH, TermId, admit};
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{LevelArena, LevelId};
 use crate::limits::payload_limit;
@@ -106,9 +106,17 @@ impl Source {
         let at = self.exported(id).ok_or(Fail::Invalid)?;
         let next = self.admit(self.export_len())?;
         let len = u32::try_from(self.base.len()).map_err(|_| Fail::Nodes)?;
-        self.exports
-            .get_or_insert_with(|| (0..len).map(TermId).collect())
-            .push(at);
+        if let Some(exports) = &mut self.exports {
+            exports.try_reserve(1).map_err(|_| Fail::Nodes)?;
+            exports.push(at);
+        } else {
+            let mut exports = Vec::new();
+            let room = self.base.len().saturating_add(1);
+            exports.try_reserve(room).map_err(|_| Fail::Nodes)?;
+            exports.extend((0..len).map(TermId));
+            exports.push(at);
+            self.exports = Some(exports);
+        }
         Ok(next)
     }
 
@@ -153,13 +161,23 @@ impl Source {
     pub fn export_is_closed(&self, id: ExportId) -> bool {
         self.exported(id.0)
             .and_then(|at| self.base.get(at.0))
-            .is_some_and(Term::closed)
+            .is_some_and(|term| term.closed())
+    }
+
+    #[inline]
+    fn reserve(&mut self, more: usize) -> Result<(), Code> {
+        self.base.reserve(more).ok_or(Fail::Nodes)?;
+        if let Some(exports) = &mut self.exports {
+            exports.try_reserve(more).map_err(|_| Fail::Nodes)?;
+        }
+        Ok(())
     }
 
     #[inline]
     pub(super) fn append(&mut self, term: Measured) -> Result<TermId, Code> {
         self.admit(self.export_len())?;
         let id = self.admit(self.base.len())?;
+        self.reserve(1)?;
         self.base.push(&term).ok_or(Fail::Invalid)?;
         if let Some(exports) = &mut self.exports {
             exports.push(TermId(id));
@@ -180,6 +198,7 @@ impl Source {
     }
 
     fn keep(&mut self, node: Node) -> Option<ExportId> {
+        self.reserve(1).ok()?;
         let base = &mut self.base;
         let known = match node {
             Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
@@ -203,48 +222,30 @@ impl Source {
         self.keep(Node::App(self.exported(function.0)?, self.exported(arg.0)?))
     }
 
-    #[inline(never)]
-    fn bind(&mut self, base: &mut Base, found: Binding) -> Option<()> {
-        base.refer(found.ty)?;
-        base.refer(found.body)?;
-        let (domain, inner) = (base.measured(found.ty)?, base.measured(found.body)?);
-        let (ty, body) = (TermId(found.ty), TermId(found.body));
-        let node = if found.is_forall {
-            Node::Pi(ty, body)
-        } else {
-            Node::Lam(ty, body)
-        };
-        base.push(&self.meta.join(node, &domain, &inner, true).ok()?)
-    }
-
     #[inline]
     pub fn append_run(&mut self, most: usize, records: &mut impl Records) -> Option<usize> {
         let most = most.min(self.room());
         if self.exports.is_some() {
             return self.append_mapped(most, records);
         }
-        let mut base = core::mem::take(&mut self.base);
+        let (base, meta) = (&mut self.base, &mut self.meta);
         let mut count = 0_usize;
-        let mut whole = Some(());
         while count < most {
             if count.is_multiple_of(GATHERED) {
+                base.reserve(GATHERED)?;
                 base.gather(records.ahead(GATHERED));
             }
             let at = base.len();
-            whole = if let Some((f, x)) = records.application(at) {
-                base.apply(&mut self.meta, f, x)
-            } else if let Some(binding) = records.binding(at) {
-                self.bind(&mut base, binding)
+            if let Some((f, x)) = records.application(at) {
+                base.apply(meta, f, x)?;
+            } else if let Some(found) = records.binding(at) {
+                base.bind(meta, found.is_forall, found.ty, found.body)?;
             } else {
-                break;
-            };
-            if whole.is_none() {
                 break;
             }
             count = count.wrapping_add(1);
         }
-        self.base = base;
-        whole.map(|()| count)
+        Some(count)
     }
 
     #[inline(never)]

@@ -513,7 +513,7 @@ impl Heap<'_> {
         frame: &Scope,
         buf: &'b mut [u32; DENSE_CAP],
     ) -> Option<&'b [u32]> {
-        let refs = self.captured_dense(term, self.terms.get(term))?;
+        let refs = self.captured_dense(term, &self.terms.get(term))?;
         let mut count = 0;
         for idx in refs {
             *buf.get_mut(count)? = self.same(scope, frame, idx)?;
@@ -819,15 +819,15 @@ fn probe(
         }
         *matched = ctx
             .heap
-            .warmed(left.0, li, left.1, right.1, ctx.level, ctx.evictions);
+            .warmed(left.0, &li, left.1, right.1, ctx.level, ctx.evictions);
         return matched.map(|_| true);
     }
     if !li.closed() || !ri.closed() {
         return None;
     }
     let (lv, rv) = (
-        closed_val(ctx, left.0, li, left.1.root())?,
-        closed_val(ctx, right.0, ri, right.1.root())?,
+        closed_val(ctx, left.0, &li, left.1.root())?,
+        closed_val(ctx, right.0, &ri, right.1.root())?,
     );
     if large && lv == rv {
         return Some(true);

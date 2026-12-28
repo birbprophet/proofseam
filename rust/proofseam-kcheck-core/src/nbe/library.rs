@@ -10,7 +10,7 @@ use super::constant::{Constant, Inductive, Kind, Native, Proof, Recursor};
 use super::fail::{Code, Fail, Res};
 use super::source::Source;
 use super::table::{index, stacked};
-use super::term::{Node, Term, TermId};
+use super::term::{Node, TermId};
 use super::words::{WORDS, Word};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
@@ -323,8 +323,7 @@ impl Draft<'_> {
         if self.meter.spent() {
             return ABSENT;
         }
-        let found = self.source.base().get(at.0);
-        found.map_or(ABSENT, |term| term.node)
+        self.source.base().node(at.0).unwrap_or(ABSENT)
     }
 
     pub(super) const fn affordable(&self) -> Res<()> {
@@ -417,7 +416,11 @@ impl Draft<'_> {
     ) -> Proof {
         let cacheable = self.visible == self.library.constants.len()
             && self.own.constants.is_empty()
-            && self.source.base().get(ty.0).is_some_and(Term::closed);
+            && self
+                .source
+                .base()
+                .get(ty.0)
+                .is_some_and(|term| term.closed());
         if cacheable
             && let Some(&(proof, cost)) = domains.get(&ty).or_else(|| self.library.domains.get(&ty))
             && self.meter.steps.saturating_add(cost) <= self.meter.ceiling

@@ -667,7 +667,7 @@ mod range_model {
                 model.push((used, 0, wide));
             }
             for (at, (used, uses, wide)) in (0..).zip(&model) {
-                let term = source.base().get(at).copied().unwrap_or(INVALID);
+                let term = source.base().get(at).unwrap_or(INVALID);
                 let range = used.last().map_or(0, |last| last + 1);
                 far += u32::from(range > 31);
                 assert_eq!(source.base().range(at, &term), range);

@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::table::{FarMap, Kept, OutlineTable, index, pair, ranks, split};
-use super::term::{Node, Term, TermId};
+use super::term::{Base, Node, Term, TermId};
 
 const FAR: u32 = 1 << 31;
 const LAMBDA: u64 = 1 << 63;
@@ -51,7 +51,7 @@ impl Copies {
     }
 
     #[inline]
-    pub fn first_known(&mut self, terms: &[Term], term: TermId, info: &Term) -> TermId {
+    pub fn first_known(&mut self, terms: &Base, term: TermId, info: &Term) -> TermId {
         if let Some(entry) = self.close(term) {
             let first = split(entry).1 & !COPIED;
             return TermId(if first == VARIABLE { term.0 } else { first });
@@ -66,7 +66,7 @@ impl Copies {
     }
 
     #[inline(never)]
-    fn enter(&mut self, terms: &[Term], id: u32, info: &Term) -> u32 {
+    fn enter(&mut self, terms: &Base, id: u32, info: &Term) -> u32 {
         if index(id) < self.start {
             self.distant::<false>(terms, id, info, DEPTH)
         } else {
@@ -74,13 +74,7 @@ impl Copies {
         }
     }
 
-    fn distant<const NEAR: bool>(
-        &mut self,
-        terms: &[Term],
-        id: u32,
-        info: &Term,
-        depth: u32,
-    ) -> u32 {
+    fn distant<const NEAR: bool>(&mut self, terms: &Base, id: u32, info: &Term, depth: u32) -> u32 {
         let Some(depth) = depth.checked_sub(1) else {
             return self.far.get(id).unwrap_or(id);
         };
@@ -92,15 +86,14 @@ impl Copies {
             return id;
         };
         let other = if parts.single { parts.lhs } else { parts.rhs };
-        let (Some(lhs), Some(rhs)) = (terms.get(index(parts.lhs.0)), terms.get(index(other.0)))
-        else {
+        let (Some(lhs), Some(rhs)) = (terms.get(parts.lhs.0), terms.get(other.0)) else {
             return id;
         };
-        let first = self.distant_child::<NEAR>(terms, parts.lhs, lhs, depth);
+        let first = self.distant_child::<NEAR>(terms, parts.lhs, &lhs, depth);
         let second = if parts.single {
             0
         } else {
-            self.distant_child::<NEAR>(terms, parts.rhs, rhs, depth)
+            self.distant_child::<NEAR>(terms, parts.rhs, &rhs, depth)
         };
         let (head, tail) = parts.outline(info.mask, (first, lhs.mask), (second, rhs.mask));
         let Some(first) = self.slots.probe(id, head, tail) else {
@@ -113,7 +106,7 @@ impl Copies {
     #[inline]
     fn distant_child<const NEAR: bool>(
         &mut self,
-        terms: &[Term],
+        terms: &Base,
         at: TermId,
         term: &Term,
         depth: u32,
@@ -131,31 +124,31 @@ impl Copies {
     }
 
     #[inline]
-    fn child(&mut self, terms: &[Term], near: &[u64], start: u32, at: TermId) -> (u32, u32) {
+    fn child(&mut self, terms: &Base, near: &[u64], start: u32, at: TermId) -> (u32, u32) {
         if let Some(&entry) = near.get(index(at.0.wrapping_sub(start))) {
             let (mask, first) = split(entry);
             return (first & !COPIED, mask);
         }
-        let Some(term) = terms.get(index(at.0)) else {
+        let Some(term) = terms.get(at.0) else {
             return (at.0, FAR);
         };
-        let first = self.distant_child::<false>(terms, at, term, DEPTH);
+        let first = self.distant_child::<false>(terms, at, &term, DEPTH);
         (first, term.mask)
     }
 
     #[inline(never)]
-    pub fn note(&mut self, terms: &[Term], range: Range<usize>, kept: Kept) {
+    pub fn note(&mut self, terms: &Base, range: Range<usize>, kept: Kept) {
         (self.enabled, self.start) = (true, range.start);
         self.near.clear();
         self.far.clear();
         self.slots.reset(range.len(), kept);
-        let own = terms.get(range).unwrap_or_default();
-        self.near.reserve(own.len());
         let Ok(start) = u32::try_from(self.start) else {
             return;
         };
+        self.near.reserve(range.len().min(terms.len()));
         let mut near = core::mem::take(&mut self.near);
-        for (id, term) in (start..).zip(own) {
+        for (id, term) in terms.rows(range) {
+            let term = &term;
             let entry = match Parts::of(term) {
                 _ if matches!(term.node, Node::BVar(_)) => VARIABLE,
                 Some(parts) if !skippable(term) => {

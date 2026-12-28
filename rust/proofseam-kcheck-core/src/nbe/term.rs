@@ -1,11 +1,14 @@
 mod level_params;
+mod packed;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
-use core::ops::Range;
+use core::ops::{Deref, Range};
 
 use self::level_params::{LevelCache, Resolved};
+pub use self::packed::Base;
+use self::packed::PackedTerm;
 use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::layer::Layer;
@@ -96,48 +99,32 @@ const INVALID: Term = Term {
     shape: 0,
 };
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct View(Term);
+
+impl Deref for View {
+    type Target = Term;
+
+    #[inline]
+    fn deref(&self) -> &Term {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct Base {
-    terms: Vec<Term>,
+struct Ranges {
     far: Vec<u32>,
     marks: Vec<(u64, u32)>,
 }
 
-impl Base {
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.terms.len()
-    }
-
-    #[must_use]
-    pub fn all(&self) -> &[Term] {
-        &self.terms
-    }
-
-    #[must_use]
+impl Ranges {
     #[inline]
-    pub fn get(&self, at: u32) -> Option<&Term> {
-        self.terms.get(index(at))
-    }
-
-    #[must_use]
-    #[inline]
-    pub fn range(&self, at: u32, term: &Term) -> u32 {
-        if term.uses_far() {
+    fn of(&self, at: u32, mask: u32) -> u32 {
+        if mask & FAR != 0 {
             self.reach(at)
         } else {
-            u32::BITS.wrapping_sub(term.mask.leading_zeros())
+            u32::BITS.wrapping_sub(mask.leading_zeros())
         }
-    }
-
-    #[must_use]
-    pub fn measured(&self, at: u32) -> Option<Measured> {
-        let &term = self.get(at)?;
-        Some(Measured {
-            term,
-            range: self.range(at, &term),
-            level: 0,
-        })
     }
 
     #[inline(never)]
@@ -145,81 +132,92 @@ impl Base {
         let mark = self.marks.get(index(at.wrapping_shr(6)));
         let far = mark.and_then(|&(marks, start)| {
             let own = 1_u64.wrapping_shl(at);
+            if marks & own == 0 {
+                return None;
+            }
             let before = (marks & own.wrapping_sub(1)).count_ones();
             self.far.get(index(start.wrapping_add(before)))
         });
         far.copied().unwrap_or(u32::MAX)
     }
 
-    fn mark(&mut self, range: u32) -> Option<()> {
-        let at = self.terms.len();
+    #[inline]
+    fn reserve(&mut self, len: usize, more: usize) -> Option<()> {
+        self.far.try_reserve(more).ok()?;
+        let blocks = len.saturating_add(more).wrapping_shr(6).saturating_add(1);
+        let missing = blocks.saturating_sub(self.marks.len());
+        self.marks.try_reserve(missing).ok()
+    }
+
+    fn mark(&mut self, at: usize, range: u32) -> Option<()> {
+        let own = 1_u64.wrapping_shl(u32::try_from(at).ok()?);
         let start = u32::try_from(self.far.len()).ok()?;
         let block = at.wrapping_shr(6);
         if self.marks.len() <= block {
             self.marks.resize(block.saturating_add(1), (0, start));
         }
-        self.marks.get_mut(block)?.0 |= 1_u64.wrapping_shl(u32::try_from(at).ok()?);
+        self.marks.get_mut(block)?.0 |= own;
         self.far.push(range);
         Some(())
     }
 
-    #[inline]
-    pub(super) fn gather(&self, ahead: &[[u32; 2]]) {
-        let mut seen = 0;
-        for at in ahead.as_flattened() {
-            seen |= self.get(at & !SCRATCH).map_or(0, |term| term.shape);
-        }
-        core::hint::black_box(seen);
-    }
-
-    #[inline]
-    pub(super) fn refer(&mut self, at: u32) -> Option<()> {
-        self.terms.get_mut(index(at))?.refer();
-        Some(())
-    }
-
     fn clear(&mut self) {
-        self.terms.clear();
         self.far.clear();
         self.marks.clear();
     }
+}
 
-    pub(super) fn push(&mut self, made: &Measured) -> Option<()> {
+#[derive(Clone, Debug, Default)]
+struct ScratchBase {
+    terms: Vec<Term>,
+    ranges: Ranges,
+}
+
+impl ScratchBase {
+    const fn len(&self) -> usize {
+        self.terms.len()
+    }
+
+    #[inline]
+    fn get(&self, at: u32) -> Option<&Term> {
+        self.terms.get(index(at))
+    }
+
+    fn measured(&self, at: u32) -> Option<Measured> {
+        let &term = self.get(at)?;
+        Some(Measured {
+            term,
+            range: self.ranges.of(at, term.mask),
+            level: 0,
+        })
+    }
+
+    fn push(&mut self, made: &Measured) -> Option<()> {
         if made.term.uses_far() {
-            self.mark(made.range)?;
+            self.ranges.mark(self.terms.len(), made.range)?;
         }
         self.terms.push(made.term);
         Some(())
     }
 
-    #[inline]
-    pub(super) fn apply(&mut self, meta: &mut Meta<'_>, f: u32, x: u32) -> Option<()> {
-        let function = self.terms.get_mut(index(f))?;
-        function.refer();
-        let (mask, shape) = (function.mask, function.shape & !FLAGS);
-        let arg = self.terms.get_mut(index(x))?;
-        arg.refer();
-        let (mask, other) = (mask | arg.mask, arg.shape & !FLAGS);
-        let shape = if (shape ^ other) <= SIZE_MAX || other <= SIZE_MAX {
-            grown(shape, other & SIZE_MAX)
-        } else {
-            let params = meta.union(shape.wrapping_shr(SIZE_BITS), other.wrapping_shr(SIZE_BITS));
-            grown(
-                params.ok()?.wrapping_shl(SIZE_BITS) | shape & SIZE_MAX,
-                other & SIZE_MAX,
-            )
-        };
-        if mask & FAR != 0 {
-            let range = |at| Some(self.range(at, self.get(at)?));
-            let range = range(f)?.max(range(x)?);
-            self.mark(range)?;
+    fn clear(&mut self) {
+        self.terms.clear();
+        self.ranges.clear();
+    }
+}
+
+#[cfg(test)]
+impl Base {
+    pub(super) fn for_test(terms: &[Term]) -> Option<Self> {
+        let mut base = Self::default();
+        for &term in terms {
+            base.push(&Measured {
+                term,
+                range: u32::MAX,
+                level: 0,
+            })?;
         }
-        self.terms.push(Term {
-            node: Node::App(TermId(f), TermId(x)),
-            mask,
-            shape,
-        });
-        Some(())
+        Some(base)
     }
 }
 
@@ -262,11 +260,6 @@ impl Term {
     #[must_use]
     pub const fn uses_bound(&self) -> bool {
         self.mask & 1 != 0
-    }
-
-    #[inline]
-    const fn refer(&mut self) {
-        self.shape |= SEEN | (self.shape & SEEN).wrapping_shl(1);
     }
 }
 
@@ -670,7 +663,7 @@ impl<'a> Meta<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct Spare {
     copies: Copies,
-    scratch: Base,
+    scratch: ScratchBase,
     levels: Vec<u32>,
     known_scratch: Interner,
     fresh_nats: Vec<Nat>,
@@ -687,10 +680,10 @@ impl Spare {
 #[derive(Clone, Debug)]
 pub struct Terms<'a> {
     source: &'a Source,
-    base: &'a [Term],
+    base: &'a [PackedTerm],
     copies: Copies,
     meta: Meta<'a>,
-    scratch: Base,
+    scratch: ScratchBase,
     levels: Vec<u32>,
     known_scratch: Interner,
     fresh_nats: Vec<Nat>,
@@ -704,7 +697,7 @@ impl<'a> Terms<'a> {
     pub fn new(source: &'a Source, max_scratch: u32, caches: bool, spare: Spare) -> Self {
         let mut made = Self {
             source,
-            base: source.base().all(),
+            base: source.base().words(),
             copies: spare.copies,
             meta: Meta::over(source.meta(), caches),
             scratch: spare.scratch,
@@ -751,16 +744,16 @@ impl<'a> Terms<'a> {
         if !term.is_base() || info.closed() || info.uses_far() {
             return term;
         }
-        self.copies.first_known(self.base, term, info)
+        self.copies.first_known(self.source.base(), term, info)
     }
 
     #[inline]
-    pub(super) fn shared(&self, term: TermId, info: &Term) -> bool {
+    pub(super) fn shared(&self, term: TermId, info: impl Deref<Target = Term> + Copy) -> bool {
         info.shared() || self.copies.copied(term)
     }
 
     pub fn note_copies(&mut self, range: Range<usize>, kept: Kept) {
-        self.copies.note(self.base, range, kept);
+        self.copies.note(self.source.base(), range, kept);
     }
 
     pub fn clear_scratch(&mut self) {
@@ -778,11 +771,11 @@ impl<'a> Terms<'a> {
     }
 
     #[inline]
-    pub(super) fn known(&self, id: TermId) -> Option<&Term> {
-        if let Some(found) = self.base.get(index(id.0)) {
-            return Some(found);
+    pub(super) fn known(&self, id: TermId) -> Option<Term> {
+        if let Some(&word) = self.base.get(index(id.0)) {
+            return self.source.base().open(id.0, word);
         }
-        self.scratch.get(id.0 ^ SCRATCH)
+        self.scratch.get(id.0 ^ SCRATCH).copied()
     }
 
     #[inline]
@@ -792,11 +785,14 @@ impl<'a> Terms<'a> {
     }
 
     #[inline]
-    pub(super) fn range(&self, id: TermId, term: &Term) -> u32 {
+    pub(super) fn range(&self, id: TermId, term: impl Deref<Target = Term> + Copy) -> u32 {
+        if !term.uses_far() {
+            return u32::BITS.wrapping_sub(term.mask.leading_zeros());
+        }
         if id.is_base() {
-            self.source.base().range(id.0, term)
+            self.source.base().range(id.0, &term)
         } else {
-            self.scratch.range(id.0 ^ SCRATCH, term)
+            self.scratch.ranges.reach(id.0 ^ SCRATCH)
         }
     }
 
@@ -805,21 +801,36 @@ impl<'a> Terms<'a> {
     }
 
     #[inline]
-    pub(super) fn get(&self, id: TermId) -> &Term {
-        if let Some(found) = self.base.get(index(id.0)) {
-            return found;
-        }
-        if let Some(at) = id.scratch_index()
-            && let Some(found) = self.scratch.terms.get(at)
-        {
-            return found;
-        }
-        &INVALID
+    pub(super) fn get(&self, id: TermId) -> View {
+        let Some(&word) = self.base.get(index(id.0)) else {
+            return View(self.made(id));
+        };
+        let base = self.source.base();
+        let (mask, shape) = base
+            .facts_of(id.0, word)
+            .unwrap_or((INVALID.mask, INVALID.shape));
+        View(Term {
+            node: base.node_of(id.0, word).unwrap_or(INVALID.node),
+            mask,
+            shape,
+        })
+    }
+
+    #[inline]
+    fn made(&self, id: TermId) -> Term {
+        let found = id.scratch_index().and_then(|at| self.scratch.terms.get(at));
+        found.copied().unwrap_or(INVALID)
     }
 
     #[inline]
     pub(super) fn node(&self, id: TermId) -> Node {
-        self.get(id).node
+        self.base.get(index(id.0)).map_or_else(
+            || self.made(id).node,
+            |&word| {
+                let base = self.source.base();
+                base.node_of(id.0, word).unwrap_or(INVALID.node)
+            },
+        )
     }
 
     #[inline]
@@ -844,7 +855,7 @@ impl<'a> Terms<'a> {
     #[must_use]
     pub fn params_declared(&self, id: TermId, declared: &[NameId]) -> bool {
         self.known(id)
-            .is_some_and(|term| self.meta.params_declared(term, declared))
+            .is_some_and(|term| self.meta.params_declared(&term, declared))
     }
 
     pub fn level_list(&mut self, levels: &[LevelId]) -> Result<u32, Code> {
@@ -926,7 +937,7 @@ impl<'a> Terms<'a> {
     }
 }
 
-fn find(base: &Base, scratch: &Base, levels: &[u32], id: TermId) -> Option<Measured> {
+fn find(base: &Base, scratch: &ScratchBase, levels: &[u32], id: TermId) -> Option<Measured> {
     base.measured(id.0).or_else(|| {
         let at = id.scratch_index()?;
         Some(Measured {

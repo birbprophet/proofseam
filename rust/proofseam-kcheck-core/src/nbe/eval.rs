@@ -137,7 +137,7 @@ impl Core<'_> {
             return self.eval_app(f, x, scope);
         }
         hit(Event::EvalShared);
-        if !shared::fits_inline(self.heap.terms.get(term)) {
+        if !shared::fits_inline(&self.heap.terms.get(term)) {
             return shared::eval_far_app(self, term, f, x, scope);
         }
         let mut key = Key::EMPTY;
@@ -164,7 +164,7 @@ impl Core<'_> {
 
     #[inline]
     pub(super) fn leaf(&self, term: TermId, scope: &Scope) -> Val {
-        self.leaf_of(self.heap.terms.get(term), term, scope)
+        self.leaf_of(&self.heap.terms.get(term), term, scope)
     }
 
     #[inline]
@@ -188,7 +188,7 @@ impl Core<'_> {
                 let own = self.heap.terms.get(last);
                 let mut arg = match own.node {
                     Node::BVar(idx) if live => self.heap.read(scope, idx),
-                    _ => self.leaf_of(own, last, scope),
+                    _ => self.leaf_of(&own, last, scope),
                 };
                 if arg == Val::NONE {
                     arg = if own.closed() {
@@ -206,7 +206,7 @@ impl Core<'_> {
                 }
             };
             let redex = matches!(info.node, Node::BVar(_));
-            let mut value = self.leaf_of(info, head, scope);
+            let mut value = self.leaf_of(&info, head, scope);
             if value == Val::NONE {
                 value = self.eval_branch(head, scope)?;
             }
