@@ -10,7 +10,10 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { canonicalJson } from "./receipt.ts";
-import { parseStrictJson } from "./strict-json.ts";
+import {
+  DEFAULT_STRICT_JSON_MAX_DEPTH,
+  parseStrictJson,
+} from "./strict-json.ts";
 import {
   digestOf,
   Sha256Digest as H,
@@ -41,35 +44,177 @@ const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 const { Boolean: B, Union: U, Record: R } = S;
 const { keysSorted, sortBy, uniqueBy } = kit;
 
+const MAX_JSON_DEPTH = DEFAULT_STRICT_JSON_MAX_DEPTH;
+
 const FORBIDDEN_OBJECT_KEYS = new Set([
   "__proto__",
   "constructor",
   "prototype",
 ]);
 
-const hasForbiddenKey = (value: unknown, skipJobMapKeys = false): boolean => {
-  if (typeof value !== "object" || value === null) return false;
-  if (Arr.isArray(value))
-    return Arr.some(value, (item) => hasForbiddenKey(item, skipJobMapKeys));
-  for (const key of Object.getOwnPropertyNames(value)) {
-    if (FORBIDDEN_OBJECT_KEYS.has(key)) return true;
-    const desc = Object.getOwnPropertyDescriptor(value, key);
-    if (desc === undefined) continue;
-    if (
-      skipJobMapKeys &&
-      key === "jobMaxPermissions" &&
-      typeof desc.value === "object" &&
-      desc.value !== null &&
-      !Arr.isArray(desc.value)
-    ) {
-      for (const jobKey of Object.getOwnPropertyNames(desc.value)) {
-        const jobDesc = Object.getOwnPropertyDescriptor(desc.value, jobKey);
-        if (jobDesc !== undefined && hasForbiddenKey(jobDesc.value))
-          return true;
+const graphLimitError = (
+  value: unknown,
+  label = "ContractLockManifest",
+  maxDepth = MAX_JSON_DEPTH
+): string | undefined => {
+  if (typeof value !== "object" || value === null) return undefined;
+  const active = new Set<object>();
+  const heights = new Map<object, number>();
+  type Node = {
+    readonly value: object;
+    maxChildHeight: number;
+  };
+  type Frame =
+    | {
+        readonly kind: "enter";
+        readonly value: unknown;
+        readonly depth: number;
+        readonly parent: Node | undefined;
+      }
+    | {
+        readonly kind: "exit";
+        readonly node: Node;
+        readonly parent: Node | undefined;
+      };
+  const stack: Array<Frame> = [
+    { kind: "enter", value, depth: 0, parent: undefined },
+  ];
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (frame === undefined) break;
+    if (frame.kind === "exit") {
+      active.delete(frame.node.value);
+      heights.set(frame.node.value, frame.node.maxChildHeight);
+      if (frame.parent !== undefined) {
+        const candidate = frame.node.maxChildHeight + 1;
+        if (candidate > frame.parent.maxChildHeight)
+          frame.parent.maxChildHeight = candidate;
       }
       continue;
     }
-    if (hasForbiddenKey(desc.value)) return true;
+    const { value: current, depth, parent } = frame;
+    if (typeof current !== "object" || current === null) continue;
+    if (depth > maxDepth)
+      return `${label} exceeds maximum nesting depth of ${String(maxDepth)}`;
+    if (active.has(current)) return `${label} contains circular reference`;
+    const knownHeight = heights.get(current);
+    if (knownHeight !== undefined) {
+      if (depth + knownHeight > maxDepth)
+        return `${label} exceeds maximum nesting depth of ${String(maxDepth)}`;
+      if (parent !== undefined) {
+        const candidate = knownHeight + 1;
+        if (candidate > parent.maxChildHeight)
+          parent.maxChildHeight = candidate;
+      }
+      continue;
+    }
+    if (Object.getOwnPropertySymbols(current).length > 0)
+      return `${label} contains unsupported symbol property`;
+    active.add(current);
+    const node: Node = { value: current, maxChildHeight: 0 };
+    stack.push({ kind: "exit", node, parent });
+    for (const key of Object.getOwnPropertyNames(current)) {
+      const desc = Object.getOwnPropertyDescriptor(current, key);
+      if (
+        desc !== undefined &&
+        typeof desc.value === "object" &&
+        desc.value !== null
+      ) {
+        stack.push({
+          kind: "enter",
+          value: desc.value,
+          depth: depth + 1,
+          parent: node,
+        });
+      }
+    }
+  }
+  return undefined;
+};
+
+const isUnknownObj = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Arr.isArray(v);
+
+const hasForbiddenKey = (
+  value: unknown,
+  initialSkipJobMapKeys = false
+): boolean => {
+  if (typeof value !== "object" || value === null) return false;
+  const active = new Set<object>();
+  const visitedNormal = new Set<object>();
+  const visitedSkipJob = new Set<object>();
+  type Frame =
+    | {
+        readonly kind: "enter";
+        readonly val: unknown;
+        readonly depth: number;
+        readonly skipJobMapKeys: boolean;
+      }
+    | { readonly kind: "exit"; readonly val: object };
+  const stack: Array<Frame> = [
+    {
+      kind: "enter",
+      val: value,
+      depth: 0,
+      skipJobMapKeys: initialSkipJobMapKeys,
+    },
+  ];
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (frame === undefined) break;
+    if (frame.kind === "exit") {
+      active.delete(frame.val);
+      continue;
+    }
+    const { val, depth, skipJobMapKeys } = frame;
+    if (typeof val !== "object" || val === null) continue;
+    if (depth > MAX_JSON_DEPTH || active.has(val)) return true;
+    const visited = skipJobMapKeys ? visitedSkipJob : visitedNormal;
+    if (visited.has(val)) continue;
+    visited.add(val);
+    active.add(val);
+    stack.push({ kind: "exit", val });
+    const isArr = Arr.isArray(val);
+    for (const key of Object.getOwnPropertyNames(val)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) return true;
+      const desc = Object.getOwnPropertyDescriptor(val, key);
+      if (desc === undefined) continue;
+      if (
+        !isArr &&
+        skipJobMapKeys &&
+        key === "jobMaxPermissions" &&
+        isUnknownObj(desc.value)
+      ) {
+        const jobMap = desc.value;
+        if (depth + 1 > MAX_JSON_DEPTH || active.has(jobMap)) return true;
+        active.add(jobMap);
+        stack.push({ kind: "exit", val: jobMap });
+        for (const jobKey of Object.getOwnPropertyNames(jobMap)) {
+          const jobDesc = Object.getOwnPropertyDescriptor(jobMap, jobKey);
+          if (
+            jobDesc !== undefined &&
+            typeof jobDesc.value === "object" &&
+            jobDesc.value !== null
+          ) {
+            stack.push({
+              kind: "enter",
+              val: jobDesc.value,
+              depth: depth + 2,
+              skipJobMapKeys: false,
+            });
+          }
+        }
+        continue;
+      }
+      if (typeof desc.value === "object" && desc.value !== null) {
+        stack.push({
+          kind: "enter",
+          val: desc.value,
+          depth: depth + 1,
+          skipJobMapKeys: isArr ? skipJobMapKeys : false,
+        });
+      }
+    }
   }
   return false;
 };
@@ -129,90 +274,170 @@ const manifestSizeExceeded = (
     used += n;
     return used > maxBytes;
   };
-  const visit = (v: unknown): boolean => {
-    if (v === null || typeof v === "boolean") return add(v === false ? 5 : 4);
-    if (typeof v === "number")
-      return add(Number.isFinite(v) ? String(v).length : 9);
+  type Frame =
+    | { readonly kind: "enter"; readonly v: unknown; readonly depth: number }
+    | { readonly kind: "raw"; readonly bytes: number }
+    | { readonly kind: "key"; readonly key: string; readonly comma: boolean }
+    | { readonly kind: "exit"; readonly v: object };
+  const stack: Array<Frame> = [{ kind: "enter", v: value, depth: 0 }];
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (frame === undefined) break;
+    if (frame.kind === "exit") {
+      active.delete(frame.v);
+      continue;
+    }
+    if (frame.kind === "raw") {
+      if (add(frame.bytes)) return true;
+      continue;
+    }
+    if (frame.kind === "key") {
+      if (frame.comma && add(1)) return true;
+      if (frame.key.length + 3 > maxBytes - used) return true;
+      if (add(Buffer.byteLength(canonicalJson(frame.key), "utf8") + 1))
+        return true;
+      continue;
+    }
+    const { v, depth } = frame;
+    if (v === null || typeof v === "boolean") {
+      if (add(v === false ? 5 : 4)) return true;
+      continue;
+    }
+    if (typeof v === "number") {
+      if (add(Number.isFinite(v) ? String(v).length : 9)) return true;
+      continue;
+    }
     if (typeof v === "string") {
       if (v.length + 2 > maxBytes - used) return true;
-      return add(Buffer.byteLength(canonicalJson(v), "utf8"));
+      if (add(Buffer.byteLength(canonicalJson(v), "utf8"))) return true;
+      continue;
     }
-    if (typeof v !== "object") return add(9);
-    if (active.has(v)) return true;
+    if (typeof v !== "object") {
+      if (add(9)) return true;
+      continue;
+    }
+    if (depth > MAX_JSON_DEPTH || active.has(v)) return true;
     active.add(v);
+    stack.push({ kind: "exit", v });
     if (Arr.isArray(v)) {
-      if (add(2)) {
-        active.delete(v);
-        return true;
-      }
-      for (let i = 0; i < v.length; i += 1) {
-        if (i > 0 && add(1)) {
-          active.delete(v);
-          return true;
-        }
+      if (add(2)) return true;
+      if (v.length > maxBytes - used) return true;
+      for (let i = v.length - 1; i >= 0; i -= 1) {
         const item = v[i];
-        if (item !== undefined && visit(item)) {
-          active.delete(v);
-          return true;
+        if (item !== undefined) {
+          stack.push({ kind: "enter", v: item, depth: depth + 1 });
+        } else {
+          stack.push({ kind: "raw", bytes: 9 });
         }
-        if (item === undefined && add(9)) {
-          active.delete(v);
-          return true;
-        }
+        if (i > 0) stack.push({ kind: "raw", bytes: 1 });
       }
-      active.delete(v);
-      return false;
+      continue;
     }
-    if (add(2)) {
-      active.delete(v);
-      return true;
-    }
+    if (add(2)) return true;
     const keys = isUnknownObj(v) ? Rec.keys(v) : [];
-    let wrote = false;
+    const entries: Array<{ readonly key: string; readonly value: unknown }> =
+      [];
     for (const key of keys) {
       const desc = Object.getOwnPropertyDescriptor(v, key);
       if (desc === undefined || desc.value === undefined) continue;
-      if (wrote && add(1)) {
-        active.delete(v);
-        return true;
-      }
-      wrote = true;
-      if (key.length + 3 > maxBytes - used) {
-        active.delete(v);
-        return true;
-      }
-      if (add(Buffer.byteLength(canonicalJson(key), "utf8") + 1)) {
-        active.delete(v);
-        return true;
-      }
-      if (visit(desc.value)) {
-        active.delete(v);
-        return true;
-      }
+      entries.push({ key, value: desc.value });
     }
-    active.delete(v);
-    return false;
-  };
-  return visit(value);
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i];
+      if (entry === undefined) continue;
+      stack.push({ kind: "enter", v: entry.value, depth: depth + 1 });
+      stack.push({ kind: "key", key: entry.key, comma: i > 0 });
+    }
+  }
+  return false;
 };
 
 const canonicalizeKeys = (value: unknown): unknown => {
   if (typeof value !== "object" || value === null) return value;
-  if (Arr.isArray(value)) return Arr.map(value, canonicalizeKeys);
-  if (!isUnknownObj(value)) return value;
-  const out: Record<string, unknown> = {};
-  const keys = Arr.sort(Rec.keys(value), Order.String);
-  for (const key of keys) {
-    const desc = Object.getOwnPropertyDescriptor(value, key);
-    if (desc === undefined) continue;
-    Object.defineProperty(out, key, {
-      value: canonicalizeKeys(desc.value),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  const active = new Set<object>();
+  type Frame =
+    | {
+        readonly kind: "enter";
+        readonly source: unknown;
+        readonly depth: number;
+        readonly assign: (val: unknown) => void;
+      }
+    | { readonly kind: "exit"; readonly source: object };
+  let rootResult: unknown = value;
+  const stack: Array<Frame> = [
+    {
+      kind: "enter",
+      source: value,
+      depth: 0,
+      assign: (val) => {
+        rootResult = val;
+      },
+    },
+  ];
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (frame === undefined) break;
+    if (frame.kind === "exit") {
+      active.delete(frame.source);
+      continue;
+    }
+    const { source, depth, assign } = frame;
+    if (typeof source !== "object" || source === null) {
+      assign(source);
+      continue;
+    }
+    if (depth > MAX_JSON_DEPTH || active.has(source)) {
+      assign(source);
+      continue;
+    }
+    if (Arr.isArray(source)) {
+      const out: Array<unknown> = Array.from({ length: source.length });
+      assign(out);
+      active.add(source);
+      stack.push({ kind: "exit", source });
+      for (let i = source.length - 1; i >= 0; i -= 1) {
+        const idx = i;
+        stack.push({
+          kind: "enter",
+          source: source[idx],
+          depth: depth + 1,
+          assign: (val) => {
+            out[idx] = val;
+          },
+        });
+      }
+      continue;
+    }
+    if (!isUnknownObj(source)) {
+      assign(source);
+      continue;
+    }
+    const out: Record<string, unknown> = {};
+    assign(out);
+    active.add(source);
+    stack.push({ kind: "exit", source });
+    const keys = Arr.sort(Rec.keys(source), Order.String);
+    for (let i = keys.length - 1; i >= 0; i -= 1) {
+      const key = keys[i];
+      if (key === undefined) continue;
+      const desc = Object.getOwnPropertyDescriptor(source, key);
+      if (desc === undefined) continue;
+      stack.push({
+        kind: "enter",
+        source: desc.value,
+        depth: depth + 1,
+        assign: (val) => {
+          Object.defineProperty(out, key, {
+            value: val,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        },
+      });
+    }
   }
-  return out;
+  return rootResult;
 };
 
 const manifestTooLargeMessage = (label = "ContractLockManifest"): string =>
@@ -767,9 +992,6 @@ const buildContractVerdict = (input: {
     verdictDigest,
   };
 };
-
-const isUnknownObj = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === "object" && v !== null && !Arr.isArray(v);
 
 export const duplicateGovernanceFindings = (
   rawManifest: unknown
@@ -1358,6 +1580,23 @@ export const diffContractLockManifests = (input: {
   readonly head: ContractLockManifest;
 }): ContractLockVerdict => {
   const violations: Array<ContractLockFinding> = [];
+  const baseGraphError = graphLimitError(
+    input.base,
+    "Base ContractLockManifest"
+  );
+  if (baseGraphError !== undefined) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<base-manifest>",
+          message: baseGraphError,
+        },
+      ],
+    });
+  }
   if (hasForbiddenManifestKey(input.base)) {
     return buildContractVerdict({
       checkedWorkflows: [],
@@ -1408,6 +1647,24 @@ export const diffContractLockManifests = (input: {
           code: "invalid-manifest",
           target: "<base-manifest>",
           message: `Invalid base ContractLockManifest: ${baseDec.failure.message}`,
+        },
+      ],
+    });
+  }
+  const headGraphError = graphLimitError(
+    input.head,
+    "Head ContractLockManifest"
+  );
+  if (headGraphError !== undefined) {
+    return buildContractVerdict({
+      baseManifestDigest: baseDec.success.manifestDigest,
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<head-manifest>",
+          message: headGraphError,
         },
       ],
     });
@@ -1718,6 +1975,20 @@ export const diffContractLockManifests = (input: {
 export const evaluateContractLock = (
   input: ContractLockGateInput
 ): ContractLockVerdict => {
+  const inputGraphError = graphLimitError(input, "ContractLockGateInput");
+  if (inputGraphError !== undefined) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<manifest>",
+          message: inputGraphError,
+        },
+      ],
+    });
+  }
   if (hasForbiddenGateInputKey(input)) {
     return buildContractVerdict({
       checkedWorkflows: [],
@@ -2007,20 +2278,29 @@ export const evaluateContractLock = (
   });
 };
 
+const manifestPrecheckError = (value: unknown): string | undefined => {
+  const graphError = graphLimitError(value);
+  if (graphError !== undefined) return graphError;
+  if (hasForbiddenManifestKey(value))
+    return "ContractLockManifest contains forbidden key";
+  if (manifestSizeExceeded(value)) return manifestTooLargeMessage();
+  const govFindings = governanceEntryValidationFindings(value, "<manifest>");
+  if (govFindings.length > 0) {
+    return Arr.join(
+      Arr.map(govFindings, (f) => `${f.target}: ${f.message}`),
+      "; "
+    );
+  }
+  return undefined;
+};
+
 const CanonicalContractLockManifest = S.Unknown.check(
-  S.makeFilter(
-    (v: unknown) =>
-      !hasForbiddenManifestKey(v) ||
-      "ContractLockManifest contains forbidden key"
-  ),
-  S.makeFilter(
-    (v: unknown) => !manifestSizeExceeded(v) || manifestTooLargeMessage()
-  )
+  S.makeFilter((v: unknown) => manifestPrecheckError(v))
 ).pipe(S.decodeTo(ContractLockManifest));
 
 export const decodeContractLockManifest = (input: unknown) =>
   S.decodeUnknownResult(CanonicalContractLockManifest)(
-    hasForbiddenManifestKey(input) || manifestSizeExceeded(input)
+    manifestPrecheckError(input) !== undefined
       ? input
       : canonicalizeKeys(input),
     strict
@@ -2031,8 +2311,6 @@ const decodeManifestChecked = (
 ): Result.Result<ContractLockManifest, string> => {
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
-  if (hasForbiddenManifestKey(parsed.success))
-    return Result.fail("ContractLockManifest contains forbidden key");
   const decoded = decodeContractLockManifest(parsed.success);
   return Result.isFailure(decoded)
     ? Result.fail(decoded.failure.message)
@@ -2059,6 +2337,23 @@ export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {
           code: "invalid-manifest",
           target: "<input>",
           message: parsed.failure.message,
+        },
+      ],
+    });
+  }
+  const inputGraphError = graphLimitError(
+    parsed.success,
+    "Contract-lock gate input"
+  );
+  if (inputGraphError !== undefined) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<input>",
+          message: inputGraphError,
         },
       ],
     });
