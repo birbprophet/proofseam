@@ -1550,13 +1550,16 @@ impl Memo {
         if !self.enabled || key == EMPTY {
             return false;
         }
-        if self.len.wrapping_mul(2) >= self.slots.len()
-            && !self.try_grow_with(reserve_slots, reserve_high)
-        {
-            return self.update_existing(key, value);
-        }
         let (hi, lo) = split(value);
-        if hi != 0 && self.high.len() < self.slots.len() && !self.try_grow_high(reserve_high_grow) {
+        if self.len.wrapping_mul(2) >= self.slots.len() {
+            let need_high = hi != 0 || !self.high.is_empty();
+            if !self.try_grow_with(need_high, reserve_slots, reserve_high, reserve_high_grow) {
+                return self.update_existing(key, value);
+            }
+        } else if hi != 0
+            && self.high.len() < self.slots.len()
+            && !self.try_grow_high(reserve_high_grow)
+        {
             return false;
         }
         let high = if self.high.is_empty() {
@@ -1618,12 +1621,23 @@ impl Memo {
     #[cold]
     fn try_grow_with(
         &mut self,
+        need_high: bool,
         reserve_slots: impl FnOnce(&mut Vec<MemoSlot>, usize) -> bool,
         reserve_high: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+        reserve_high_grow: impl FnOnce(&mut Vec<u32>, usize) -> bool,
     ) -> bool {
         if self.len >= self.limit {
+            if self.slots.is_empty() {
+                return false;
+            }
+            if need_high
+                && self.high.len() < self.slots.len()
+                && !self.try_grow_high(reserve_high_grow)
+            {
+                return false;
+            }
             self.clear();
-            return !self.slots.is_empty();
+            return true;
         }
         let size = if self.slots.is_empty() {
             START
@@ -1642,8 +1656,13 @@ impl Memo {
             return false;
         }
         next_slots.resize(size, MemoSlot::EMPTY);
-        let next_high = if self.high.is_empty() {
+        let next_high = if !need_high {
             Vec::new()
+        } else if self.high.is_empty() {
+            let Some(fresh) = try_vec_with(size, 0, reserve_high_grow) else {
+                return false;
+            };
+            fresh
         } else {
             let Some(fresh) = try_vec_with(size, 0, reserve_high) else {
                 return false;
@@ -2227,5 +2246,59 @@ mod tests {
 
         let boxed = try_box(123_u32);
         assert_eq!(boxed.as_deref(), Some(&[123_u32]));
+    }
+
+    #[test]
+    fn memo_first_high_word_oom_preserves_entries_at_and_below_cap() {
+        use super::START;
+
+        let mut capped = Memo::new(32, true);
+        for key in 1..=32_u64 {
+            assert!(capped.try_set(key, pair(0, u32::try_from(key).unwrap_or(0))));
+        }
+        assert_eq!(capped.slots.len(), START);
+        assert_eq!(capped.high.len(), 0);
+        assert_eq!(capped.held(), 32);
+        assert!(!capped.try_set_with(
+            1,
+            pair(1, 1),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |_, _| false,
+        ));
+        assert_eq!(capped.slots.len(), START);
+        assert_eq!(capped.high.len(), 0);
+        assert_eq!(capped.held(), 32);
+        for key in 1..=32_u64 {
+            assert_eq!(
+                capped.get(key),
+                Some(pair(0, u32::try_from(key).unwrap_or(0)))
+            );
+        }
+
+        let mut growing = Memo::new(1 << 10, true);
+        for key in 1..=32_u64 {
+            assert!(growing.try_set(key, pair(0, u32::try_from(key).unwrap_or(0))));
+        }
+        assert_eq!(growing.slots.len(), START);
+        assert_eq!(growing.high.len(), 0);
+        assert_eq!(growing.held(), 32);
+        assert!(!growing.try_set_with(
+            33,
+            pair(1, 33),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |_, _| false,
+        ));
+        assert_eq!(growing.slots.len(), START);
+        assert_eq!(growing.high.len(), 0);
+        assert_eq!(growing.held(), 32);
+        assert_eq!(growing.get(33), None);
+        for key in 1..=32_u64 {
+            assert_eq!(
+                growing.get(key),
+                Some(pair(0, u32::try_from(key).unwrap_or(0)))
+            );
+        }
     }
 }
