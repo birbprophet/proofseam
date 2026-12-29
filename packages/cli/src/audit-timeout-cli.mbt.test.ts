@@ -1,11 +1,21 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
 import { runCli as runRealizeCli } from "@proofseam/core/realize/cli";
+import * as A from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { runCheck } from "./cli-check.ts";
+import {
+  getActiveAuditTimeoutMs,
+  VerifyStepLimit,
+  verifyModulesIsolated,
+  withActiveAuditTimeoutMs,
+} from "./cli-shared.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
 import { runCli } from "./index.ts";
 import { callMcpTool } from "./mcp.ts";
@@ -141,6 +151,216 @@ it.live(
           "pass",
           JSON.stringify(secondCrate?.issues)
         );
+
+        const advisoryTimeout = yield* runRealizeCli([
+          "audit",
+          "crates/valid_b",
+          "--cwd",
+          dir,
+          "--audit-timeout-ms",
+          "1",
+        ]);
+        assert.notStrictEqual(advisoryTimeout.exitCode, 0);
+
+        putFile(dir)("ref.txt", "ref-content\n");
+        putFile(dir)("port.txt", "port-content\n");
+        const refDig = C.sha256Digest("ref-content\n");
+        const portDig = C.sha256Digest("port-content\n");
+        const validReceipt = C.sealTraceDiffReceipt({
+          schemaVersion: C.TRACE_DIFF_SCHEMA_VERSION,
+          seamId: "seam-ok",
+          referenceEntrypoint: "ref.txt",
+          referenceDigest: refDig,
+          portEntrypoint: "port.txt",
+          portDigest: portDig,
+          ticksChecked: 1,
+          expectedMinTicks: 1,
+          tolerance: { mode: "exact" },
+          verdict: "equivalent",
+          firstDivergence: null,
+          minimalPrefix: [],
+        });
+        putFile(dir)("receipt-ok.json", `${C.encodeTraceJson(validReceipt)}\n`);
+        putFile(dir)(
+          "manifest.json",
+          JSON.stringify({
+            schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
+            seams: [
+              {
+                seamId: "seam-ok",
+                referenceEntrypoint: "ref.txt",
+                portEntrypoint: "port.txt",
+                minTicks: 1,
+                tolerance: { mode: "exact" },
+              },
+            ],
+          })
+        );
+        const taIsolated = yield* runRealizeCli([
+          "trace-audit",
+          "--manifest",
+          "manifest.json",
+          "receipt-missing.json",
+          "receipt-ok.json",
+          "--cwd",
+          dir,
+          "--audit-timeout-ms",
+          "5000",
+        ]);
+        assert.strictEqual(taIsolated.exitCode, 1);
+        assert.isDefined(taIsolated.traceAudit);
+        assert.isFalse(taIsolated.traceAudit.ok);
+        assert.isTrue(taIsolated.traceAudit.passedSeams.includes("seam-ok"));
+        assert.isTrue(
+          A.some(taIsolated.traceAudit.refusals, (r) =>
+            Str.includes("receipt-missing.json")(r.message)
+          )
+        );
+
+        const taManyReceipts = Array.from(
+          { length: 80 },
+          () => "receipt-ok.json"
+        );
+        putFile(dir)(
+          "manifest-heavy.json",
+          JSON.stringify({
+            schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
+            seams: Array.from({ length: 20 }, (_, i) => ({
+              seamId: i === 0 ? "seam-ok" : `seam-${String(i)}`,
+              referenceEntrypoint: "ref.txt",
+              portEntrypoint: "port.txt",
+              minTicks: 1,
+              tolerance: { mode: "exact" },
+            })),
+          })
+        );
+        const taTimeout = yield* runRealizeCli([
+          "trace-audit",
+          "--manifest",
+          "manifest-heavy.json",
+          ...taManyReceipts,
+          "--cwd",
+          dir,
+          "--audit-timeout-ms",
+          "1",
+        ]);
+        assert.strictEqual(taTimeout.exitCode, 1);
+        assert.isDefined(taTimeout.traceAudit);
+        assert.isFalse(taTimeout.traceAudit.ok);
+        assert.isTrue(
+          A.some(taTimeout.traceAudit.refusals, (r) =>
+            Str.includes("TIMEOUT")(r.message)
+          ),
+          JSON.stringify(taTimeout.traceAudit.refusals)
+        );
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+it.live(
+  "verifyModulesIsolated runs subsequent Lean roots after first failure and runCheck propagates auditTimeoutMs",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        putFile(dir)(
+          "lean/lakefile.toml",
+          'name = "demo"\n[[lean_lib]]\nname = "BadMod"\n[[lean_lib]]\nname = "SecondMod"\n'
+        );
+        putFile(dir)("lean/BadMod.lean", "theorem bad : False := by sorry\n");
+        putFile(dir)("lean/SecondMod.lean", "theorem ok : True := trivial\n");
+        const isolated = yield* verifyModulesIsolated({
+          config: { projectDir: `${dir}/lean`, workspaceDir: dir },
+          requests: [
+            {
+              moduleName: "BadMod",
+              specHash: "unpinned",
+              sourcePath: "lean/BadMod.lean",
+            },
+            {
+              moduleName: "SecondMod",
+              specHash: "unpinned",
+              sourcePath: "lean/SecondMod.lean",
+            },
+          ],
+        }).pipe(Effect.provideService(VerifyStepLimit, 2_000));
+        assert.strictEqual(isolated.length, 2);
+        assert.strictEqual(isolated[0]?.moduleName, "BadMod");
+        assert.isFalse(isolated[0]?.ok ?? true);
+        assert.strictEqual(isolated[1]?.moduleName, "SecondMod");
+        assert.isTrue(
+          isolated[1]?.ok === true || isolated[1]?.errorMessage !== undefined
+        );
+
+        putFile(dir)(
+          "binding.json",
+          JSON.stringify({
+            schemaVersion: "anti-theater-binding/1",
+            moduleName: "Mod",
+            artifactPath: "artifact.json",
+            target: "f",
+            theorem: "t",
+            entry: "main",
+            seed: 1,
+          })
+        );
+        const antiRes = yield* Effect.result(
+          runCli([
+            "verify",
+            "Mod",
+            "--cwd",
+            dir,
+            "--anti-theater",
+            "binding.json",
+            "--audit-timeout-ms",
+            "1",
+          ])
+        );
+        assert.isTrue(
+          Result.isFailure(antiRes) || antiRes.success.exitCode === 2
+        );
+
+        const observed = yield* Effect.promise(() =>
+          withActiveAuditTimeoutMs({
+            ms: 1234,
+            fn: () => Promise.resolve(getActiveAuditTimeoutMs()),
+          })
+        );
+        assert.strictEqual(observed, 1234);
+        assert.strictEqual(getActiveAuditTimeoutMs(), undefined);
+
+        putFile(dir)(
+          "proofseam.json",
+          JSON.stringify({
+            version: 1,
+            mode: "gate",
+            realize: {
+              check: "verify",
+              crates: [
+                { path: "crates/missing_a", request: "reqs/a.json" },
+                { path: "crates/missing_b", request: "reqs/b.json" },
+              ],
+            },
+          })
+        );
+        const checkReport = yield* runCheck({
+          cwd: dir,
+          auditTimeoutMs: 2_000,
+        });
+        assert.isFalse(checkReport.ok);
+        const realizeTier = Option.getOrUndefined(
+          A.findFirst(checkReport.tiers, (t) => t.tier === "realize")
+        );
+        assert.isDefined(realizeTier);
+        const reports = realizeTier.report;
+        assert.isTrue(A.isArray(reports));
+        if (A.isArray(reports)) {
+          assert.strictEqual(reports.length, 3);
+          assert.isDefined(reports[1]);
+          assert.isDefined(reports[2]);
+        }
+        assert.isTrue(Str.includes("missing_a")(realizeTier.summary));
+        assert.isTrue(Str.includes("missing_b")(realizeTier.summary));
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   60_000

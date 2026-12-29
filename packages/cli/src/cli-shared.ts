@@ -11,6 +11,7 @@ import * as Cause from "effect/Cause";
 import type { CliError } from "effect/cli";
 import * as Ctx from "effect/Context";
 import * as E from "effect/Effect";
+import * as Exit from "effect/Exit";
 import type { FileSystem } from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type { Path } from "effect/Path";
@@ -345,23 +346,79 @@ export const VerifyStepLimit = Ctx.Reference<number>(
   "@proofseam/cli/VerifyStepLimit",
   { defaultValue: () => 60_000 }
 );
-export const verifyModules = (i: {
+let activeAuditTimeoutMs: number | undefined;
+export const withActiveAuditTimeoutMs = async <X>(i: {
+  readonly ms: number | undefined;
+  readonly fn: () => Promise<X>;
+}): Promise<X> => {
+  const prev = activeAuditTimeoutMs;
+  activeAuditTimeoutMs = i.ms;
+  try {
+    return await i.fn();
+  } finally {
+    activeAuditTimeoutMs = prev;
+  }
+};
+export const getActiveAuditTimeoutMs = (): number | undefined =>
+  activeAuditTimeoutMs;
+
+export type ModuleVerifyEntry =
+  | {
+      readonly moduleName: string;
+      readonly ok: true;
+      readonly receipt: C.VerificationReceipt;
+      readonly errorMessage?: undefined;
+    }
+  | {
+      readonly moduleName: string;
+      readonly ok: false;
+      readonly receipt?: undefined;
+      readonly errorMessage: string;
+    };
+
+export const verifyModulesIsolated = (i: {
   readonly config: V.Lean4VerifierConfig;
   readonly requests: ReadonlyArray<V.VerifyRequest>;
-}) =>
+}): E.Effect<ReadonlyArray<ModuleVerifyEntry>, never, CliServices> =>
   E.gen(function* () {
     const timeoutMs = yield* VerifyStepLimit;
-    const svc = yield* Layer.build(
+    const buildSvc = Layer.build(
       V.makeLean4VerifierLayer({
         driverCache: DRIVER_CACHE,
         timeoutMs,
         ...i.config,
       })
     );
-    const backend = Ctx.get(svc, V.VerifierBackend);
-    return yield* E.forEach(i.requests, (r) => backend.verifyModule(r), {
-      concurrency: 1,
-    });
+    const built = yield* E.exit(buildSvc);
+    if (Exit.isFailure(built)) {
+      const msg = errorMessage(built.cause);
+      return A.map(i.requests, (r): ModuleVerifyEntry => ({
+        moduleName: r.moduleName,
+        ok: false,
+        errorMessage: msg,
+      }));
+    }
+    const backend = Ctx.get(built.value, V.VerifierBackend);
+    return yield* E.forEach(
+      i.requests,
+      (r) =>
+        E.exit(backend.verifyModule(r)).pipe(
+          E.map((ex): ModuleVerifyEntry =>
+            Exit.isSuccess(ex)
+              ? {
+                  moduleName: r.moduleName,
+                  ok: true,
+                  receipt: ex.value,
+                }
+              : {
+                  moduleName: r.moduleName,
+                  ok: false,
+                  errorMessage: errorMessage(ex.cause),
+                }
+          )
+        ),
+      { concurrency: 1 }
+    );
   }).pipe(E.scoped);
 
 const VerifyRefusalError = S.Struct({

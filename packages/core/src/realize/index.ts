@@ -237,6 +237,7 @@ export {
 export {
   auditTraceSeamCoverage,
   auditTraceSeamCoverageIsolated,
+  auditTraceSeamCoverageIsolatedWithConfig,
   decodeTraceDiffReceiptWithCoverage,
   decodeTraceSeamCoverageManifest,
   formatTraceAuditMarkdown,

@@ -19,7 +19,7 @@ import {
   parseAuditTimeoutMs,
   truncateDiagnosticTail,
 } from "./audit-diagnostics.ts";
-import { runIsolatedControl } from "./audit-runner.ts";
+import { runIsolatedControl, runIsolatedControls } from "./audit-runner.ts";
 import {
   auditRustCrate,
   CrateAuditReport,
@@ -40,12 +40,13 @@ import {
   VerifiedToolchainProvenance,
 } from "./rust-toolchain.ts";
 import {
-  auditTraceSeamCoverage,
+  auditTraceSeamCoverageIsolatedWithConfig,
   decodeTraceSeamCoverageManifest,
   formatTraceAuditMarkdown,
   formatTraceAuditText,
   formatTraceDiffMarkdown,
   formatTraceDiffText,
+  type TraceSeamAuditRefusal,
   type TraceSeamAuditResult,
 } from "./trace-audit.ts";
 import {
@@ -539,11 +540,11 @@ const auditCmd = (set: SetRes) =>
             )
           )
         );
-        const crates = yield* E.forEach(
+        const crateResults = yield* E.forEach(
           planned,
           (t) =>
             E.gen(function* () {
-              let report: CrateAuditReport | undefined;
+              let candidateReport: CrateAuditReport | undefined;
               const ctrl = yield* runIsolatedControl(
                 {
                   id: t.dir,
@@ -560,7 +561,7 @@ const auditCmd = (set: SetRes) =>
                       allowlist: t.allowlist,
                     }).pipe(
                       E.map((r) => {
-                        report = r;
+                        candidateReport = r;
                         return {
                           status:
                             r.verdict === "pass"
@@ -586,39 +587,45 @@ const auditCmd = (set: SetRes) =>
                   maxTimeoutRetries: 0,
                 }
               );
-              if (report !== undefined) return report;
-              const rejectedReport: CrateAuditReport = {
-                crate: t.dir,
-                crateName: null,
-                edition: null,
-                verdict: "rejected",
-                options: {
-                  trimWorkspace:
-                    cfg.trimWorkspace || t.entry?.trimWorkspace === true,
-                  excludeCfgTest:
-                    cfg.excludeCfgTest || t.entry?.excludeCfgTest === true,
-                  maxFileBytes: t.entry?.maxFileBytes ?? 262_144,
-                  maxFiles: 0,
-                  maxTotalBytes: 0,
-                  maxDepth: 0,
-                  allowlist: t.allowlist,
-                },
-                workspaceRoot: null,
-                workspaceTrimmed: false,
-                memberPaths: [],
-                fileCount: 0,
-                crateSourceHash: null,
-                allowlistDigest: "",
-                functions: [],
-                targetFunctions: [],
-                excludedFunctions: [],
-                issues: [ctrl.errorTail],
-                diagnostics: [],
-              };
-              return rejectedReport;
+              const infraOrTimeout =
+                ctrl.status === "TIMEOUT" || ctrl.status === "INFRA_ERROR";
+              const report = infraOrTimeout ? undefined : candidateReport;
+              const resolved: CrateAuditReport =
+                report ??
+                ({
+                  crate: t.dir,
+                  crateName: null,
+                  edition: null,
+                  verdict: "rejected",
+                  options: {
+                    trimWorkspace:
+                      cfg.trimWorkspace || t.entry?.trimWorkspace === true,
+                    excludeCfgTest:
+                      cfg.excludeCfgTest || t.entry?.excludeCfgTest === true,
+                    maxFileBytes: t.entry?.maxFileBytes ?? 262_144,
+                    maxFiles: 0,
+                    maxTotalBytes: 0,
+                    maxDepth: 0,
+                    allowlist: t.allowlist,
+                  },
+                  workspaceRoot: null,
+                  workspaceTrimmed: false,
+                  memberPaths: [],
+                  fileCount: 0,
+                  crateSourceHash: null,
+                  allowlistDigest: "",
+                  functions: [],
+                  targetFunctions: [],
+                  excludedFunctions: [],
+                  issues: [ctrl.errorTail],
+                  diagnostics: [],
+                } satisfies CrateAuditReport);
+              return { report: resolved, infraOrTimeout };
             }),
           { concurrency: 1 }
         );
+        const crates = A.map(crateResults, (x) => x.report);
+        const hasInfraOrTimeout = A.some(crateResults, (x) => x.infraOrTimeout);
         const ok = A.every(crates, (c) => c.verdict === "pass");
         const s: CrateAuditSummary = {
           tool: "proofseam-realize",
@@ -636,7 +643,10 @@ const auditCmd = (set: SetRes) =>
           auditMd,
           auditTxt
         );
-        set({ output, exitCode: s.blocking ? 2 : 0, audit: s });
+        let exitCode: 0 | 1 | 2 = 0;
+        if (s.blocking) exitCode = 2;
+        else if (hasInfraOrTimeout) exitCode = 1;
+        set({ output, exitCode, audit: s });
       })
   );
 
@@ -876,7 +886,9 @@ const traceAuditCmd = (set: SetRes) =>
     (cfg) =>
       E.gen(function* () {
         yield* chkFmt(cfg);
-        yield* useRes(parseAuditTimeoutMs(ov(cfg.auditTimeoutMs)));
+        const auditTimeoutMs = yield* useRes(
+          parseAuditTimeoutMs(ov(cfg.auditTimeoutMs))
+        );
         const cwd = path.resolve(ov(cfg.cwd) ?? ".");
         const text = yield* readText(
           path.resolve(cwd, cfg.manifest),
@@ -891,30 +903,92 @@ const traceAuditCmd = (set: SetRes) =>
             "config",
             `Invalid trace seam manifest ${cfg.manifest}: ${man.failure}`
           );
-        const receipts = yield* E.forEach(
-          cfg.receipts,
-          (p) =>
-            readText(path.resolve(cwd, p), "Receipt").pipe(
-              E.map((t) =>
-                Res.getOrElse(
-                  Res.map(C.parseStrictJson(t), C.reviveTraceJson),
-                  () => null
-                )
-              )
-            ),
-          { concurrency: 1 }
-        );
+        const timeoutCfg = {
+          ...(auditTimeoutMs === undefined
+            ? {}
+            : { timeoutMs: auditTimeoutMs }),
+          maxTimeoutRetries: 0 as const,
+        };
+        const receiptEntries: Array<{
+          readonly path: string;
+          readonly value: unknown;
+        }> = [];
+        const receiptRefusals: Array<TraceSeamAuditRefusal> = [];
+        if (cfg.receipts.length > 0) {
+          const parsedMap = new Map<string, unknown>();
+          const receiptBatch = yield* runIsolatedControls(
+            A.map(cfg.receipts, (p, idx) => ({
+              id: `receipt:${String(idx)}:${p}`,
+              run: () =>
+                readText(path.resolve(cwd, p), "Receipt").pipe(
+                  E.map((t) => {
+                    const parsed = Res.map(
+                      C.parseStrictJson(t),
+                      C.reviveTraceJson
+                    );
+                    if (Res.isFailure(parsed)) {
+                      return {
+                        status: "FAIL" as const,
+                        exitCode: 1,
+                        stderr: `Receipt parse error (${p}): ${parsed.failure.message}`,
+                      };
+                    }
+                    parsedMap.set(
+                      `receipt:${String(idx)}:${p}`,
+                      parsed.success
+                    );
+                    return {
+                      status: "PASS" as const,
+                      exitCode: 0,
+                    };
+                  }),
+                  E.catch((e) =>
+                    E.succeed({
+                      status: "INFRA_ERROR" as const,
+                      exitCode: null,
+                      stderr: e.message,
+                    })
+                  )
+                ),
+            })),
+            timeoutCfg
+          );
+          for (const ctrl of receiptBatch.controls) {
+            if (ctrl.status === "PASS" && parsedMap.has(ctrl.id)) {
+              receiptEntries.push({
+                path: ctrl.id,
+                value: parsedMap.get(ctrl.id),
+              });
+            } else {
+              receiptRefusals.push({
+                seamId: "*",
+                reason: "malformed-receipt",
+                message:
+                  ctrl.errorTail !== ""
+                    ? `${ctrl.id}: ${ctrl.errorTail}`
+                    : `${ctrl.id}: ${ctrl.status}`,
+              });
+            }
+          }
+        }
         const live = new Map<string, string>();
         for (const s of man.success.seams)
           for (const ent of [s.referenceEntrypoint, s.portEntrypoint]) {
             const d = hashEntrypointFile(cwd, ent);
             if (O.isSome(d)) live.set(ent, d.value);
           }
-        const report = auditTraceSeamCoverage(
-          man.success.seams,
-          receipts,
-          live
-        );
+        const isolated = yield* auditTraceSeamCoverageIsolatedWithConfig({
+          requirements: man.success.seams,
+          receipts: A.map(receiptEntries, (e) => e.value),
+          live,
+          timeoutConfig: timeoutCfg,
+        });
+        const mergedRefusals = [...isolated.audit.refusals, ...receiptRefusals];
+        const report: TraceSeamAuditResult = {
+          ...isolated.audit,
+          ok: isolated.audit.ok && receiptRefusals.length === 0,
+          refusals: mergedRefusals,
+        };
         const output = fmtT(
           report,
           cfg.json,

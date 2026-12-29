@@ -26,6 +26,7 @@ import {
 } from "../contract/index.ts";
 import { truncateDiagnosticTail } from "./audit-diagnostics.ts";
 import {
+  type AuditTimeoutConfig,
   type ControlBatchReport,
   runIsolatedControls,
 } from "./audit-runner.ts";
@@ -554,6 +555,126 @@ export interface TraceSeamAuditIsolatedResult {
   readonly controls: ControlBatchReport;
 }
 
+export const auditTraceSeamCoverageIsolatedWithConfig = (input: {
+  readonly requirements: ReadonlyArray<TraceSeamCoverageRequirement>;
+  readonly receipts: ReadonlyArray<unknown>;
+  readonly live: ReadonlyMap<string, string>;
+  readonly timeoutConfig?: AuditTimeoutConfig | undefined;
+}): E.Effect<TraceSeamAuditIsolatedResult> =>
+  E.gen(function* () {
+    const uniqueReqs = A.dedupeWith(
+      input.requirements,
+      (a, b) => a.seamId === b.seamId
+    );
+    const baseCfg: AuditTimeoutConfig = {
+      ...input.timeoutConfig,
+      maxTimeoutRetries: 0,
+    };
+    if (uniqueReqs.length === 0) {
+      let emptyAudit: TraceSeamAuditResult | undefined;
+      const controls = yield* runIsolatedControls(
+        [
+          {
+            id: "*",
+            run: () =>
+              E.sync(() => {
+                const a = auditImpl(
+                  input.requirements,
+                  input.receipts,
+                  input.live
+                );
+                emptyAudit = a;
+                return {
+                  status: a.ok ? ("PASS" as const) : ("FAIL" as const),
+                  exitCode: a.ok ? 0 : 1,
+                  stderr: A.join(
+                    A.map(a.refusals, (r) => `${r.reason}: ${r.message}`),
+                    "\n"
+                  ),
+                };
+              }),
+          },
+        ],
+        baseCfg
+      );
+      const audit: TraceSeamAuditResult = emptyAudit ?? {
+        schemaVersion: VER,
+        ok: false,
+        seamsChecked: 0,
+        passedSeams: [],
+        refusals: A.map(controls.controls, (c) =>
+          rf(c.id, "malformed-receipt", c.errorTail)
+        ),
+      };
+      return { audit, controls };
+    }
+    const perSeamPassed = new Set<string>();
+    const perSeamRefusals: Array<TraceSeamAuditRefusal> = [];
+    const seenRefusals = new Set<string>();
+    const addRefusal = (r: TraceSeamAuditRefusal) => {
+      const k = `${r.seamId}\0${r.reason}\0${r.message}`;
+      if (seenRefusals.has(k)) return;
+      seenRefusals.add(k);
+      perSeamRefusals.push(r);
+    };
+    const controls = yield* runIsolatedControls(
+      A.map(uniqueReqs, (req) => ({
+        id: req.seamId,
+        run: () =>
+          E.sync(() => {
+            const single = auditImpl(
+              input.requirements,
+              input.receipts,
+              input.live
+            );
+            const seamRefusals = A.filter(
+              single.refusals,
+              (r) => r.seamId === req.seamId || r.seamId === "*"
+            );
+            for (const r of seamRefusals) addRefusal(r);
+            const passed =
+              A.contains(single.passedSeams, req.seamId) &&
+              seamRefusals.length === 0;
+            if (passed) perSeamPassed.add(req.seamId);
+            return {
+              status: passed ? ("PASS" as const) : ("FAIL" as const),
+              exitCode: passed ? 0 : 1,
+              stderr: A.join(
+                A.map(seamRefusals, (r) => `${r.reason}: ${r.message}`),
+                "\n"
+              ),
+            };
+          }),
+      })),
+      baseCfg
+    );
+    for (const c of controls.controls) {
+      if (c.status === "TIMEOUT" || c.status === "INFRA_ERROR") {
+        perSeamPassed.delete(c.id);
+        addRefusal(
+          rf(
+            c.id,
+            "malformed-receipt",
+            c.errorTail !== "" ? c.errorTail : `control ${c.status}`
+          )
+        );
+      }
+    }
+    const passedSeams = A.filter(
+      A.map(uniqueReqs, (r) => r.seamId),
+      (id) => perSeamPassed.has(id)
+    );
+    const sortedRefusals = A.sort(perSeamRefusals, byRefusalOrder);
+    const audit: TraceSeamAuditResult = {
+      schemaVersion: VER,
+      ok: controls.ok && sortedRefusals.length === 0,
+      seamsChecked: input.requirements.length,
+      passedSeams,
+      refusals: sortedRefusals,
+    };
+    return { audit, controls };
+  });
+
 export const auditTraceSeamCoverageIsolated: {
   (
     receipts: ReadonlyArray<unknown>,
@@ -573,37 +694,10 @@ export const auditTraceSeamCoverageIsolated: {
     receipts: ReadonlyArray<unknown>,
     live: ReadonlyMap<string, string>
   ): E.Effect<TraceSeamAuditIsolatedResult> =>
-    E.gen(function* () {
-      const audit = auditImpl(requirements, receipts, live);
-      const uniqueReqs = A.dedupeWith(
-        requirements,
-        (a, b) => a.seamId === b.seamId
-      );
-      const controls = yield* runIsolatedControls(
-        A.map(uniqueReqs, (req) => ({
-          id: req.seamId,
-          run: () =>
-            E.sync(() => {
-              const seamRefusals = A.filter(
-                audit.refusals,
-                (r) => r.seamId === req.seamId || r.seamId === "*"
-              );
-              const passed =
-                A.contains(audit.passedSeams, req.seamId) &&
-                seamRefusals.length === 0;
-              return {
-                status: passed ? ("PASS" as const) : ("FAIL" as const),
-                exitCode: passed ? 0 : 1,
-                stderr: A.join(
-                  A.map(seamRefusals, (r) => `${r.reason}: ${r.message}`),
-                  "\n"
-                ),
-              };
-            }),
-        })),
-        { maxTimeoutRetries: 0 }
-      );
-      return { audit, controls };
+    auditTraceSeamCoverageIsolatedWithConfig({
+      requirements,
+      receipts,
+      live,
     })
 );
 

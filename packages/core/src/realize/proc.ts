@@ -234,6 +234,8 @@ export class ProcExecError extends S.TaggedError<
   timedOut: S.optionalKey(S.Boolean),
   timeoutKind: S.optionalKey(S.Literals(["none", "stalled", "hard_ceiling"])),
   progressEvents: S.optionalKey(S.Int),
+  partialStdout: S.optionalKey(S.String),
+  partialStderr: S.optionalKey(S.String),
 }) {}
 
 export class UnstartedError extends S.TaggedError<
@@ -282,7 +284,8 @@ const readStream = (
   s: Stream.Stream<Uint8Array, PE.PlatformError>,
   label: "stdout" | "stderr",
   cmd: string,
-  onProgress?: (bytes: number) => E.Effect<void>
+  onProgress?: (bytes: number) => E.Effect<void>,
+  onText?: (chunk: string) => void
 ) =>
   E.suspend(() => {
     let total = 0;
@@ -301,6 +304,9 @@ const readStream = (
         return onProgress !== undefined ? onProgress(c.byteLength) : E.void;
       }),
       Stream.decodeText(),
+      Stream.tap((text) =>
+        onText === undefined ? E.void : E.sync(() => onText(text))
+      ),
       Stream.mkString
     );
   });
@@ -562,7 +568,11 @@ export const relaunchUnstarted = <A, R>(
 
 const spawnProc = (
   i: ProcInput,
-  run: { readonly staged: Def.Deferred<void>; pin?: StagePin }
+  run: {
+    readonly staged: Def.Deferred<void>;
+    pin?: StagePin;
+    readonly partial?: { stdout: string; stderr: string };
+  }
 ) =>
   E.gen(function* () {
     const env = procEnv(i.envMode, i.env);
@@ -689,12 +699,31 @@ const spawnProc = (
               E.andThen(E.suspend(() => Def.succeed(reported, text)))
             );
           });
+    const partial = run.partial;
     const [stdout, stderr, status] = yield* E.all(
       [
-        readStream(h.stdout, "stdout", i.cmd, i.onProgress),
-        readStream(h.stderr, "stderr", i.cmd, i.onProgress).pipe(
-          E.tap((text) => Def.succeed(printed, text))
+        readStream(
+          h.stdout,
+          "stdout",
+          i.cmd,
+          i.onProgress,
+          partial === undefined
+            ? undefined
+            : (t) => {
+                partial.stdout += t;
+              }
         ),
+        readStream(
+          h.stderr,
+          "stderr",
+          i.cmd,
+          i.onProgress,
+          partial === undefined
+            ? undefined
+            : (t) => {
+                partial.stderr += t;
+              }
+        ).pipe(E.tap((text) => Def.succeed(printed, text))),
         h.exitStatus.pipe(mapErr),
         report,
         fill,
@@ -722,30 +751,58 @@ const nanosToMs = (delta: bigint): number =>
 export const launchProc = (i: ProcInput) =>
   E.gen(function* () {
     const ms = i.timeoutMs ?? 90_000;
+    if (
+      i.stallTimeoutMs !== undefined &&
+      i.maxTimeoutMs !== undefined &&
+      i.stallTimeoutMs > i.maxTimeoutMs
+    )
+      return yield* ProcExecError.make({
+        message: `Invalid maxTimeoutMs: ${String(i.maxTimeoutMs)} must be >= stallTimeoutMs ${String(i.stallTimeoutMs)}`,
+      });
     const useWatchdog =
       i.stallTimeoutMs !== undefined || i.maxTimeoutMs !== undefined;
     const staged = Def.makeUnsafe<void>();
+    const partial = { stdout: "", stderr: "" };
     if (!useWatchdog) {
+      if (!Number.isFinite(ms) || ms <= 0)
+        return yield* ProcExecError.make({
+          message: `Invalid timeoutMs: ${String(ms)}`,
+        });
       const expired = Def.await(staged).pipe(
         E.timeoutOption(STAGE_LIMIT_MS),
         E.andThen(E.sleep(ms)),
         E.andThen(
-          E.fail(
+          E.failSync(() =>
             ProcExecError.make({
               message: `Command timed out after ${String(ms)}ms: ${i.cmd}`,
               timedOut: true,
               timeoutKind: "hard_ceiling",
+              ...(partial.stdout !== ""
+                ? { partialStdout: partial.stdout }
+                : {}),
+              ...(partial.stderr !== ""
+                ? { partialStderr: partial.stderr }
+                : {}),
             })
           )
         )
       );
       return yield* E.raceFirst(
-        relaunchUnstarted(spawnProc(i, { staged })),
+        relaunchUnstarted(spawnProc(i, { staged, partial })),
         expired
       );
     }
-    const stallMs = i.stallTimeoutMs ?? ms;
-    const maxMs = Math.max(stallMs, i.maxTimeoutMs ?? ms);
+    const maxMs = i.maxTimeoutMs ?? ms;
+    const stallMs = Math.min(i.stallTimeoutMs ?? ms, maxMs);
+    if (
+      !Number.isFinite(maxMs) ||
+      maxMs <= 0 ||
+      !Number.isFinite(stallMs) ||
+      stallMs <= 0
+    )
+      return yield* ProcExecError.make({
+        message: `Invalid timeout limits: stallTimeoutMs=${String(i.stallTimeoutMs)} maxTimeoutMs=${String(maxMs)}`,
+      });
     const pollMs = Num.clamp(
       Math.floor(i.pollIntervalMs ?? Math.min(stallMs, maxMs, 25)),
       { minimum: 1, maximum: 250 }
@@ -778,6 +835,12 @@ export const launchProc = (i: ProcInput) =>
               timedOut: true,
               timeoutKind: "hard_ceiling",
               progressEvents,
+              ...(partial.stdout !== ""
+                ? { partialStdout: partial.stdout }
+                : {}),
+              ...(partial.stderr !== ""
+                ? { partialStderr: partial.stderr }
+                : {}),
             });
           if (idle >= stallMs)
             return yield* ProcExecError.make({
@@ -785,6 +848,12 @@ export const launchProc = (i: ProcInput) =>
               timedOut: true,
               timeoutKind: "stalled",
               progressEvents,
+              ...(partial.stdout !== ""
+                ? { partialStdout: partial.stdout }
+                : {}),
+              ...(partial.stderr !== ""
+                ? { partialStderr: partial.stderr }
+                : {}),
             });
           const wait = Math.max(
             1,
@@ -798,7 +867,7 @@ export const launchProc = (i: ProcInput) =>
     });
     const res = yield* E.raceFirst(
       relaunchUnstarted(
-        spawnProc({ ...i, onProgress: recordProgress }, { staged })
+        spawnProc({ ...i, onProgress: recordProgress }, { staged, partial })
       ),
       expired
     );
@@ -819,13 +888,12 @@ export const runProcAsync = (
 export const runProcSafe = (i: ProcInput): E.Effect<ProcResult> =>
   runProcAsync(i).pipe(
     E.catch((e) => {
-      const timedOut =
-        e.timedOut === true ||
-        Str.includes("timed out")(Str.toLowerCase(e.message));
+      const timedOut = e.timedOut === true;
+      const partialErr = e.partialStderr ?? "";
       return E.succeed({
         code: 1,
-        stdout: "",
-        stderr: e.message,
+        stdout: e.partialStdout ?? "",
+        stderr: partialErr !== "" ? `${e.message}\n${partialErr}` : e.message,
         timedOut,
         timeoutKind:
           e.timeoutKind ??

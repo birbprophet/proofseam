@@ -2,7 +2,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as A from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as E from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { dual } from "effect/Function";
 import * as Num from "effect/Number";
 import * as O from "effect/Option";
@@ -872,15 +874,19 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
               };
             }),
             E.catch((e) => {
-              const timedOut =
-                e.timedOut === true ||
-                S.includes("timed out")(S.toLowerCase(e.message));
+              const timedOut = e.timedOut === true;
+              const partialOut = e.partialStdout ?? "";
+              const partialErr = e.partialStderr ?? "";
+              capturedStdout = partialOut;
+              capturedStderr =
+                partialErr !== "" ? `${e.message}\n${partialErr}` : e.message;
               return E.succeed({
                 status: timedOut
                   ? ("TIMEOUT" as const)
                   : ("INFRA_ERROR" as const),
                 exitCode: null,
-                stderr: e.message,
+                stdout: partialOut,
+                stderr: capturedStderr,
                 timedOut,
                 timeoutKind:
                   e.timeoutKind ??
@@ -907,7 +913,7 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
         ? ` [failing: ${String(diag.failingTests.failedCount)}]`
         : "";
     const detail = receipt.timedOut
-      ? `timed out (${receipt.timeoutKind}) after ${String(receipt.attempts)} attempt(s): ${receipt.errorTail}`
+      ? `timed out (${receipt.timeoutKind}) after ${String(receipt.attempts)} attempt(s): ${diag.diagnostic.text}`
       : `exited ${String(receipt.exitCode ?? 1)}${summary}: ${diag.diagnostic.text}`;
     return yield* err("command", `${o.label} command ${detail}`);
   }
@@ -932,10 +938,31 @@ export const runTraceDiffCommands = E.fn("Realize.runTraceDiffCommands")(
         maxTimeoutMs: o.maxTimeoutMs,
         maxTimeoutRetries: o.maxTimeoutRetries,
       });
-    const [ref, port] = yield* E.all(
-      [side(o.reference, "reference"), side(o.port, "port")],
+    const [refEx, portEx] = yield* E.all(
+      [E.exit(side(o.reference, "reference")), E.exit(side(o.port, "port"))],
       { concurrency: 2 }
     );
+    if (Exit.isFailure(refEx) || Exit.isFailure(portEx)) {
+      const readFail = (
+        ex: Exit.Exit<TraceSideSteps, TraceDiffError>
+      ):
+        | { readonly code: TraceDiffError["code"]; readonly message: string }
+        | undefined => {
+        if (Exit.isSuccess(ex)) return undefined;
+        const sq = Cause.squash(ex.cause);
+        if (T.is(TraceDiffError)(sq))
+          return { code: sq.code, message: sq.message };
+        return { code: "command", message: errMsg(sq) };
+      };
+      const rf = readFail(refEx);
+      const pf = readFail(portEx);
+      const msgs = A.filter(
+        [rf?.message ?? "", pf?.message ?? ""],
+        S.isNonEmpty
+      );
+      return yield* err(rf?.code ?? pf?.code ?? "command", A.join(msgs, "\n"));
+    }
+    const [ref, port] = [refEx.value, portEx.value];
     return diffImpl(ref.steps, port.steps, {
       ...o,
       reference: ref.entry,

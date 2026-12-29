@@ -113,18 +113,16 @@ const sliceUtf8Suffix = (buf: Buffer, maxBytes: number): Buffer => {
   let start = buf.byteLength - maxBytes;
   while (start < buf.byteLength && isUtf8Continuation(buf[start] ?? 0))
     start += 1;
-  if (start >= buf.byteLength && buf.byteLength > 0) {
-    let back = buf.byteLength - 1;
-    while (back > 0 && isUtf8Continuation(buf[back] ?? 0)) back -= 1;
-    return buf.subarray(back);
-  }
-  return buf.subarray(start);
+  return start >= buf.byteLength ? Buffer.alloc(0) : buf.subarray(start);
 };
 
 const clampBudget = (v: number | undefined, fallback: number): number => {
   if (v === undefined || !Number.isFinite(v)) return fallback;
   return Math.max(0, Math.floor(v));
 };
+
+const formatTruncatedMarker = (bytes: number): string =>
+  `[... truncated ${String(bytes)} bytes ...]`;
 
 export const truncateDiagnosticTail: {
   (options: TruncateDiagnosticOptions): (text: string) => TruncatedDiagnostic;
@@ -143,6 +141,16 @@ export const truncateDiagnosticTail: {
     const buf = Buffer.from(text, "utf8");
     const totalBytes = buf.byteLength;
     const maxBytes = headCap + tailCap;
+    if (maxBytes <= 0)
+      return {
+        text: "",
+        truncated: totalBytes > 0,
+        totalBytes,
+        keptBytes: 0,
+        truncatedBytes: totalBytes,
+        headBytes: 0,
+        tailBytes: 0,
+      };
     if (totalBytes <= maxBytes)
       return {
         text,
@@ -153,18 +161,51 @@ export const truncateDiagnosticTail: {
         headBytes: totalBytes,
         tailBytes: 0,
       };
-    if (maxBytes === 0)
+    const reserveMarker = formatTruncatedMarker(totalBytes);
+    const markerBytes = Buffer.byteLength(reserveMarker, "utf8");
+    if (markerBytes > maxBytes) {
+      const headBuf = sliceUtf8Prefix(buf, headCap);
+      const tailBuf = sliceUtf8Suffix(
+        buf.subarray(headBuf.byteLength),
+        tailCap
+      );
+      const keptBytes = headBuf.byteLength + tailBuf.byteLength;
+      const truncatedBytes = Math.max(0, totalBytes - keptBytes);
+      const headText = decodeStrictUtf8(headBuf);
+      const tailText = decodeStrictUtf8(tailBuf);
       return {
-        text: `[... truncated ${String(totalBytes)} bytes ...]`,
-        truncated: true,
+        text: `${headText}${tailText}`,
+        truncated: truncatedBytes > 0,
         totalBytes,
-        keptBytes: 0,
-        truncatedBytes: totalBytes,
-        headBytes: 0,
-        tailBytes: 0,
+        keptBytes,
+        truncatedBytes,
+        headBytes: headBuf.byteLength,
+        tailBytes: tailBuf.byteLength,
       };
-    const headBuf = sliceUtf8Prefix(buf, headCap);
-    const tailBuf = sliceUtf8Suffix(buf.subarray(headBuf.byteLength), tailCap);
+    }
+    let effHeadCap = 0;
+    let effTailCap = 0;
+    if (headCap === 0) {
+      const avail = maxBytes - markerBytes - 1;
+      effTailCap = avail > 0 ? Math.min(tailCap, avail) : 0;
+    } else if (tailCap === 0) {
+      const avail = maxBytes - markerBytes - 1;
+      effHeadCap = avail > 0 ? Math.min(headCap, avail) : 0;
+    } else {
+      const availBoth = maxBytes - markerBytes - 2;
+      if (availBoth >= 2) {
+        effTailCap = Math.min(tailCap, availBoth - 1);
+        effHeadCap = Math.min(headCap, availBoth - effTailCap);
+      } else {
+        const availOne = maxBytes - markerBytes - 1;
+        effTailCap = availOne > 0 ? Math.min(tailCap, availOne) : 0;
+      }
+    }
+    const headBuf = sliceUtf8Prefix(buf, effHeadCap);
+    const tailBuf = sliceUtf8Suffix(
+      buf.subarray(headBuf.byteLength),
+      effTailCap
+    );
     const keptBytes = headBuf.byteLength + tailBuf.byteLength;
     const truncatedBytes = Math.max(0, totalBytes - keptBytes);
     if (truncatedBytes === 0)
@@ -177,13 +218,14 @@ export const truncateDiagnosticTail: {
         headBytes: totalBytes,
         tailBytes: 0,
       };
-    const marker = `[... truncated ${String(truncatedBytes)} bytes ...]`;
+    const marker = formatTruncatedMarker(truncatedBytes);
     const headText = decodeStrictUtf8(headBuf);
     const tailText = decodeStrictUtf8(tailBuf);
-    const combined =
-      headText.length === 0
-        ? `${marker}\n${tailText}`
-        : `${headText}\n${marker}\n${tailText}`;
+    let combined = marker;
+    if (headText.length > 0 && tailText.length > 0)
+      combined = `${headText}\n${marker}\n${tailText}`;
+    else if (headText.length > 0) combined = `${headText}\n${marker}`;
+    else if (tailText.length > 0) combined = `${marker}\n${tailText}`;
     return {
       text: combined,
       truncated: true,
@@ -223,9 +265,12 @@ export type FailingTestSummary = typeof FailingTestSummary.Type;
 
 const capLine = (raw: string): string => {
   const clean = Str.trim(Str.replaceAll("\r", "")(raw));
-  return clean.length <= MAX_FAILING_TEST_LINE_CHARS
-    ? clean
-    : `${Str.slice(0, MAX_FAILING_TEST_LINE_CHARS - 3)(clean)}...`;
+  if (clean.length <= MAX_FAILING_TEST_LINE_CHARS) return clean;
+  let end = MAX_FAILING_TEST_LINE_CHARS - 3;
+  const code =
+    end > 0 ? O.getOrElse(Str.charCodeAt(end - 1)(clean), () => 0) : 0;
+  if (Num.between({ minimum: 0xd800, maximum: 0xdbff })(code)) end -= 1;
+  return `${Str.slice(0, end)(clean)}...`;
 };
 
 const stripAnsi = (raw: string): string => {
@@ -269,6 +314,7 @@ const CARGO_COUNT_RE =
   /^test result:\s+FAILED\.\s+\d+\s+passed;\s+(\d+)\s+failed\b/u;
 const CARGO_ERR_RE = /^(error(?:\[E\d+\])?:\s+.+)$/u;
 const CARGO_PANIC_RE = /^thread\s+'([^']+)'\s+panicked at\s+(.+)$/u;
+const LEAN_PREFIX_ERR_RE = /^error:\s+([^\s:]+\.lean:\d+:\d+):\s+(.+)$/u;
 const LEAN_ERR_RE = /^([^\s:][^:]*:\d+:\d+):\s+error:\s+(.+)$/u;
 const TAP_FAIL_RE = /^not ok(?:\s+\d+)?\s*(?:-\s*)?(.*)$/u;
 const GENERIC_ERR_RE =
@@ -280,12 +326,15 @@ export const extractFailingTests: {
 } = Fn.dual(2, (output: string, maxItems: number): FailingTestSummary => {
   const cap = Math.max(0, Math.floor(maxItems));
   const rawLines = Str.split("\n")(stripAnsi(output));
-  const found: Array<FailingTestItem> = [];
+  const primary: Array<FailingTestItem> = [];
+  const suiteHeaders: Array<FailingTestItem> = [];
+  const genericErrs: Array<FailingTestItem> = [];
   const seen = new Set<string>();
+  let hasNamedCase = false;
   let explicitFailedCount: number | undefined;
   let inCargoFailures = false;
 
-  const push = (item: FailingTestItem) => {
+  const pushTo = (target: Array<FailingTestItem>, item: FailingTestItem) => {
     const normalized: FailingTestItem = {
       framework: item.framework,
       name: capLine(item.name),
@@ -294,8 +343,9 @@ export const extractFailingTests: {
     const key = `${normalized.framework}\0${normalized.name}\0${normalized.headline}`;
     if (seen.has(key)) return;
     seen.add(key);
-    found.push(normalized);
+    target.push(normalized);
   };
+  const push = (item: FailingTestItem) => pushTo(primary, item);
 
   for (const rawLine of rawLines) {
     const line = capLine(rawLine);
@@ -331,6 +381,7 @@ export const extractFailingTests: {
     }
     const cargoTest = CARGO_TEST_RE.exec(line);
     if (cargoTest !== null) {
+      hasNamedCase = true;
       const name = cargoTest[1] ?? "";
       push({ framework: "cargo", name, headline: line });
       continue;
@@ -342,6 +393,7 @@ export const extractFailingTests: {
         Str.startsWith("    ")(rawLine) &&
         !Str.includes(" ")(trimmed)
       ) {
+        hasNamedCase = true;
         push({
           framework: "cargo",
           name: trimmed,
@@ -360,6 +412,24 @@ export const extractFailingTests: {
       });
       continue;
     }
+    const leanPrefixErr = LEAN_PREFIX_ERR_RE.exec(line);
+    if (leanPrefixErr !== null) {
+      push({
+        framework: "lean",
+        name: leanPrefixErr[1] ?? "lean",
+        headline: leanPrefixErr[2] ?? line,
+      });
+      continue;
+    }
+    const leanErr = LEAN_ERR_RE.exec(line);
+    if (leanErr !== null) {
+      push({
+        framework: "lean",
+        name: leanErr[1] ?? "lean",
+        headline: leanErr[2] ?? line,
+      });
+      continue;
+    }
     const cargoErr = CARGO_ERR_RE.exec(line);
     if (cargoErr !== null) {
       const closeBracket = O.getOrElse(Str.indexOf("]")(line), () => -1);
@@ -373,24 +443,16 @@ export const extractFailingTests: {
       });
       continue;
     }
-    const leanErr = LEAN_ERR_RE.exec(line);
-    if (leanErr !== null) {
-      push({
-        framework: "lean",
-        name: leanErr[1] ?? "lean",
-        headline: leanErr[2] ?? line,
-      });
-      continue;
-    }
     const tapFail = TAP_FAIL_RE.exec(line);
     if (tapFail !== null) {
+      hasNamedCase = true;
       const name = tapFail[1] && tapFail[1] !== "" ? tapFail[1] : line;
       push({ framework: "tap", name, headline: line });
       continue;
     }
     const vitestSuite = VITEST_SUITE_RE.exec(line);
     if (vitestSuite !== null) {
-      push({
+      pushTo(suiteHeaders, {
         framework: "vitest",
         name: vitestSuite[1] ?? line,
         headline: line,
@@ -399,6 +461,7 @@ export const extractFailingTests: {
     }
     const vitestCase = VITEST_CASE_RE.exec(line);
     if (vitestCase !== null) {
+      hasNamedCase = true;
       push({
         framework: "vitest",
         name: vitestCase[1] ?? line,
@@ -408,6 +471,7 @@ export const extractFailingTests: {
     }
     const jestCase = JEST_CASE_RE.exec(line);
     if (jestCase !== null) {
+      hasNamedCase = true;
       push({
         framework: "jest",
         name: jestCase[1] ?? line,
@@ -417,7 +481,7 @@ export const extractFailingTests: {
     }
     const genericErr = GENERIC_ERR_RE.exec(line);
     if (genericErr !== null) {
-      push({
+      pushTo(genericErrs, {
         framework: "generic",
         name: genericErr[1] ?? "Error",
         headline: line,
@@ -425,6 +489,9 @@ export const extractFailingTests: {
     }
   }
 
+  const found = hasNamedCase
+    ? primary
+    : [...primary, ...suiteHeaders, ...genericErrs];
   const sorted = A.sort(found, byFailingItem);
   const kept = A.take(sorted, cap);
   return {
@@ -453,10 +520,32 @@ export const buildDiagnosticEnvelope = (input: {
   let combined = stdout;
   if (stderr !== "" && stdout !== "") combined = `${stderr}\n${stdout}`;
   else if (stderr !== "") combined = stderr;
-  const diagnostic = truncateDiagnosticTail(combined, {
-    headBytes: input.headBytes,
-    tailBytes: input.tailBytes,
-  });
+  const diagnostic =
+    stderr !== "" && stdout !== ""
+      ? (() => {
+          const stderrDiag = truncateDiagnosticTail(stderr, {
+            headBytes: input.headBytes,
+            tailBytes: input.tailBytes,
+          });
+          const stdoutDiag = truncateDiagnosticTail(stdout, {
+            headBytes: 0,
+            tailBytes: input.tailBytes,
+          });
+          return {
+            text: `stderr:\n${stderrDiag.text}\nstdout:\n${stdoutDiag.text}`,
+            truncated: stderrDiag.truncated || stdoutDiag.truncated,
+            totalBytes: stderrDiag.totalBytes + stdoutDiag.totalBytes,
+            keptBytes: stderrDiag.keptBytes + stdoutDiag.keptBytes,
+            truncatedBytes:
+              stderrDiag.truncatedBytes + stdoutDiag.truncatedBytes,
+            headBytes: stderrDiag.headBytes + stdoutDiag.headBytes,
+            tailBytes: stderrDiag.tailBytes + stdoutDiag.tailBytes,
+          };
+        })()
+      : truncateDiagnosticTail(combined, {
+          headBytes: input.headBytes,
+          tailBytes: input.tailBytes,
+        });
   const tailSource = stderr !== "" ? stderr : stdout;
   const errorTail = truncateDiagnosticTail(tailSource, {
     headBytes: 0,

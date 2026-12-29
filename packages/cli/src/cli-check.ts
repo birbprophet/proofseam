@@ -214,17 +214,25 @@ const runRealize = (
       const verified = yield* E.forEach(
         cfg.crates,
         (crate) =>
-          E.flatMap(verifyArgs(cwd, crate), (args) =>
-            Rl.runCli([...args, "--cwd", cwd, "--config", file])
+          E.exit(
+            E.flatMap(verifyArgs(cwd, crate), (args) =>
+              Rl.runCli([...args, "--cwd", cwd, "--config", file])
+            )
           ).pipe(
-            E.catch((e) =>
-              E.succeed({
-                output: `verify: ${crate.path} error: ${e.message}`,
+            E.map((ex) => {
+              if (Exit.isSuccess(ex)) return ex.value;
+              const msg = Sh.errorMessage(ex.cause);
+              return {
+                output: `verify: ${crate.path} error: ${msg}`,
                 exitCode: 1 as const,
                 audit: undefined,
-                verify: undefined,
-              })
-            )
+                verify: {
+                  crate: crate.path,
+                  ok: false,
+                  error: msg,
+                },
+              };
+            })
           ),
         { concurrency: 1 }
       );
@@ -278,11 +286,12 @@ const runLeanRoot = (
   const assayActive = checkEmitters || assayTargets.length > 0;
   const samples = opts.samples ?? cfg?.verifier?.assaySamples;
   if (assayActive) {
-    const config = { projectDir, workspaceDir: cwd };
     return runTier(
       "verifier",
       2,
       E.gen(function* () {
+        const timeoutMs = yield* Sh.VerifyStepLimit;
+        const config = { projectDir, workspaceDir: cwd, timeoutMs };
         type AssayModuleEntry =
           | {
               readonly moduleName: string;
@@ -473,21 +482,27 @@ const runLeanRoot = (
   return runTier(
     "verifier",
     2,
-    Sh.verifyModules({ config: { projectDir, workspaceDir: cwd }, requests }),
-    (res) =>
-      out(
+    Sh.verifyModulesIsolated({
+      config: { projectDir, workspaceDir: cwd },
+      requests,
+    }),
+    (res) => {
+      const ok = res.length > 0 && A.every(res, (r) => r.ok);
+      return out(
         "verifier",
-        true,
-        0,
+        ok,
+        ok ? 0 : 2,
         A.join(
-          A.map(
-            res,
-            (r) => `${r.moduleName}: ${r.theoremCount} theorems, ${r.specHash}`
+          A.map(res, (r) =>
+            r.ok
+              ? `${r.moduleName}: ${r.receipt.theoremCount} theorems, ${r.receipt.specHash}`
+              : `${r.moduleName}: FAIL | ${r.errorMessage}`
           ),
           "\n"
         ),
         res
-      )
+      );
+    }
   );
 };
 
@@ -720,10 +735,17 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
   if (plan.formal) yield* execTier("formal", runFormal(cwd, rootSpecs));
   if (loaded?.config.witness !== undefined)
     yield* execTier("witness", runWitness(cwd, loaded.file, loaded.config));
+  const effectiveAuditTimeoutMs =
+    input.auditTimeoutMs ?? Sh.getActiveAuditTimeoutMs();
   if (loaded?.config.realize !== undefined)
     yield* execTier(
       "realize",
-      runRealize(cwd, loaded.file, loaded.config.realize, input.auditTimeoutMs)
+      runRealize(
+        cwd,
+        loaded.file,
+        loaded.config.realize,
+        effectiveAuditTimeoutMs
+      )
     );
   if (plan.verifier) {
     const verifierEff = runVerifier(cwd, cfg, leanRoots, {
@@ -742,12 +764,12 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     );
     yield* execTier(
       "verifier",
-      input.auditTimeoutMs === undefined
+      effectiveAuditTimeoutMs === undefined
         ? verifierEff
         : E.provideService(
             verifierEff,
             Sh.VerifyStepLimit,
-            input.auditTimeoutMs
+            effectiveAuditTimeoutMs
           )
     );
   }

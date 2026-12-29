@@ -394,17 +394,25 @@ export const executeVerify = (
     if (mode._tag === "Show") {
       const { theorems } = mode;
       const ex = yield* E.exit(
-        V.inspectStatements({
-          config: { ...config, zeroCache: true },
-          request: {
-            moduleName: mod,
-            sourcePath,
-            ...(theorems.length === 0
-              ? { includeImports: true }
-              : { theorems }),
-            ...(pin === undefined ? {} : { specHash: pin }),
-          },
-        })
+        withLimit(
+          V.inspectStatements({
+            config: {
+              ...config,
+              zeroCache: true,
+              ...(auditTimeoutMs === undefined
+                ? {}
+                : { timeoutMs: auditTimeoutMs }),
+            },
+            request: {
+              moduleName: mod,
+              sourcePath,
+              ...(theorems.length === 0
+                ? { includeImports: true }
+                : { theorems }),
+              ...(pin === undefined ? {} : { specHash: pin }),
+            },
+          })
+        )
       );
       if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
       return {
@@ -422,15 +430,17 @@ export const executeVerify = (
       return vf(`${mod} invalid spec hash pin: ${pin ?? ""}`);
     if (mode._tag === "AntiTheater") {
       const minted = yield* E.result(
-        E.flatMap(
-          readBinding({ cwd, file: mode.bindingPath, moduleName: mod }),
-          (binding) =>
-            mintEvidence({
-              cwd,
-              projectDir: config.projectDir,
-              specHash: specPin.success,
-              binding,
-            })
+        withLimit(
+          E.flatMap(
+            readBinding({ cwd, file: mode.bindingPath, moduleName: mod }),
+            (binding) =>
+              mintEvidence({
+                cwd,
+                projectDir: config.projectDir,
+                specHash: specPin.success,
+                binding,
+              })
+          )
         )
       );
       if (R.isFailure(minted)) return vf(minted.failure.message);
@@ -521,14 +531,20 @@ export const executeVerify = (
       if (baseStatementsPath !== undefined) {
         const stmtEx = yield* E.exit(
           V.inspectStatements({
-            config: { ...config, zeroCache: true },
+            config: {
+              ...config,
+              zeroCache: true,
+              ...(auditTimeoutMs === undefined
+                ? {}
+                : { timeoutMs: auditTimeoutMs }),
+            },
             request: {
               moduleName: mod,
               sourcePath,
               specHash: rec.specHash,
               includeImports: true,
             },
-          })
+          }).pipe(withLimit)
         );
         if (Exit.isFailure(stmtEx)) return vf(Sh.errorMessage(stmtEx.cause));
         headStatements = stmtEx.value;

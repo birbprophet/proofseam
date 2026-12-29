@@ -581,6 +581,7 @@ const withKnown = async <
 const flagVal = (rest: ReadonlyArray<string>, name: string) => {
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i] ?? "";
+    if (a === "--") break;
     if (a === name) return rest[i + 1];
     if (T.startsWith(`${name}=`)(a)) return T.slice(name.length + 1)(a);
   }
@@ -599,12 +600,23 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
     }) &&
     Exit.isSuccess(E.runSyncExit(Sh.validateCliTokens(av)));
   if (wantsTui) {
+    const tuiTimeout = Sh.parseAuditTimeoutMs(
+      flagVal(rest, "--audit-timeout-ms")
+    );
+    if (R.isFailure(tuiTimeout)) {
+      process.stderr.write(`${cmd}: ${tuiTimeout.failure}\n`);
+      return 1;
+    }
     const host = await import("./tui-host.ts");
-    return host.launchTui({
-      watch: cmd === "watch",
-      cwd: flagVal(rest, "--cwd") ?? ".",
-      config: flagVal(rest, "--config"),
-      cacheDir: flagVal(rest, "--cache-dir"),
+    return Sh.withActiveAuditTimeoutMs({
+      ms: tuiTimeout.success,
+      fn: () =>
+        host.launchTui({
+          watch: cmd === "watch",
+          cwd: flagVal(rest, "--cwd") ?? ".",
+          config: flagVal(rest, "--config"),
+          cacheDir: flagVal(rest, "--cache-dir"),
+        }),
     });
   }
   if (cmd === "formal")

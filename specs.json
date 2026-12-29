@@ -27116,8 +27116,8 @@
         },
         {
           "file": "packages/core/src/realize/cli.ts",
-          "find": "              if (report !== undefined) return report;\n              const rejectedReport: CrateAuditReport = {",
-          "replace": "              if (report !== undefined) return report;\n              return yield* fail(\"audit\", ctrl.errorTail);\n              const rejectedReport: CrateAuditReport = {",
+          "find": "              const report = infraOrTimeout ? undefined : candidateReport;\n              const resolved: CrateAuditReport =",
+          "replace": "              const report = infraOrTimeout ? undefined : candidateReport;\n              if (report === undefined) return yield* fail(\"audit\", ctrl.errorTail);\n              const resolved: CrateAuditReport =",
           "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
         },
         {

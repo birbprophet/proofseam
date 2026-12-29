@@ -17,6 +17,7 @@ import {
   type Sha256Digest,
   sha256Digest,
 } from "../contract/index.ts";
+import { decodeStrictUtf8 } from "../strict-utf8.ts";
 import {
   buildDiagnosticEnvelope,
   DEFAULT_AUDIT_TIMEOUT_MS,
@@ -284,12 +285,31 @@ export const runWithProgressWatchdog = <T, Err, R>(input: {
     const progressEvents = yield* Ref.get(progressCountRef);
     const durationMs = nanosToMs(endNanos - startNanos);
     const lastProgressMs = nanosToMs(lastNanos - startNanos);
+    const idleMs = nanosToMs(endNanos - lastNanos);
 
     if (raced._tag === "timeout" && raced.timeoutKind !== "none")
       return {
         value: null,
         timedOut: true,
         timeoutKind: raced.timeoutKind,
+        durationMs,
+        lastProgressMs,
+        progressEvents,
+      };
+    if (durationMs > input.maxTimeoutMs)
+      return {
+        value: null,
+        timedOut: true,
+        timeoutKind: "hard_ceiling" as const,
+        durationMs,
+        lastProgressMs,
+        progressEvents,
+      };
+    if (idleMs > input.stallTimeoutMs)
+      return {
+        value: null,
+        timedOut: true,
+        timeoutKind: "stalled" as const,
         durationMs,
         lastProgressMs,
         progressEvents,
@@ -345,6 +365,144 @@ const makeInfraReceipt = (
   };
 };
 
+const describeKind = (raw: unknown): string => {
+  if (raw === null) return "null";
+  if (A.isArray(raw)) return "array";
+  return typeof raw;
+};
+
+const safeStringify = (raw: unknown): string => {
+  if (typeof raw === "string") return raw;
+  return Res.getOrElse(
+    Res.try(() => encodeTraceJson(raw)),
+    () => describeKind(raw)
+  );
+};
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !A.isArray(v);
+
+const parseStatusField = (
+  raw: unknown
+): Res.Result<AuditControlStatus | undefined, string> => {
+  if (raw === undefined) return Res.succeed(undefined);
+  if (S.is(AuditControlStatus)(raw)) return Res.succeed(raw);
+  return Res.fail(`Invalid control status: ${safeStringify(raw)}`);
+};
+
+const parseTimeoutKindField = (
+  raw: unknown
+): Res.Result<TimeoutKind | undefined, string> => {
+  if (raw === undefined) return Res.succeed(undefined);
+  if (S.is(TimeoutKind)(raw)) return Res.succeed(raw);
+  return Res.fail(`Invalid control timeoutKind: ${safeStringify(raw)}`);
+};
+
+const decodeTextField = (
+  val: unknown,
+  field: string
+): Res.Result<string | undefined, string> => {
+  if (val === undefined) return Res.succeed(undefined);
+  if (typeof val === "string") return Res.succeed(val);
+  if (val instanceof Uint8Array) {
+    return Res.try({
+      try: () => decodeStrictUtf8(val),
+      catch: () => `Invalid UTF-8 in control ${field}`,
+    });
+  }
+  return Res.fail(`Invalid control ${field}: expected string or Uint8Array`);
+};
+
+interface ValidatedControlResult {
+  readonly status: AuditControlStatus | undefined;
+  readonly exitCode: number | null;
+  readonly stdout: string | undefined;
+  readonly stderr: string | undefined;
+  readonly timedOut: boolean | undefined;
+  readonly timeoutKind: TimeoutKind | undefined;
+  readonly message: string | undefined;
+}
+
+const validateControlRunResult = (
+  raw: unknown
+): Res.Result<ValidatedControlResult, string> => {
+  if (!isPlainObject(raw))
+    return Res.fail(
+      `Invalid control result: expected plain object, got ${describeKind(raw)}`
+    );
+  const statusRes = parseStatusField(raw["status"]);
+  if (Res.isFailure(statusRes)) return Res.fail(statusRes.failure);
+  const status = statusRes.success;
+
+  const rawExit = raw["exitCode"];
+  if (
+    rawExit !== undefined &&
+    rawExit !== null &&
+    (typeof rawExit !== "number" || !Number.isSafeInteger(rawExit))
+  )
+    return Res.fail(`Invalid control exitCode: ${safeStringify(rawExit)}`);
+  if (rawExit === undefined && status === undefined)
+    return Res.fail("Invalid control result: missing both status and exitCode");
+  const exitCode: number | null = rawExit ?? null;
+
+  const stdoutRes = decodeTextField(raw["stdout"], "stdout");
+  if (Res.isFailure(stdoutRes)) return Res.fail(stdoutRes.failure);
+  const stderrRes = decodeTextField(raw["stderr"], "stderr");
+  if (Res.isFailure(stderrRes)) return Res.fail(stderrRes.failure);
+
+  const rawMsg = raw["message"];
+  if (rawMsg !== undefined && typeof rawMsg !== "string")
+    return Res.fail("Invalid control message: expected string");
+
+  const rawTimedOut = raw["timedOut"];
+  if (rawTimedOut !== undefined && typeof rawTimedOut !== "boolean")
+    return Res.fail("Invalid control timedOut: expected boolean");
+
+  const timeoutKindRes = parseTimeoutKindField(raw["timeoutKind"]);
+  if (Res.isFailure(timeoutKindRes)) return Res.fail(timeoutKindRes.failure);
+
+  return Res.succeed({
+    status,
+    exitCode,
+    stdout: stdoutRes.success,
+    stderr: stderrRes.success,
+    timedOut: rawTimedOut,
+    timeoutKind: timeoutKindRes.success,
+    message: rawMsg,
+  });
+};
+
+const isPassingReceipt = (c: ControlExecutionReceipt): boolean =>
+  c.status === "PASS" &&
+  !c.timedOut &&
+  (c.exitCode === null || c.exitCode === 0);
+
+const makeInfraAttempt = (
+  attempt: 1 | 2,
+  message: string,
+  durationMs: number,
+  cfg: ResolvedAuditTimeoutConfig
+): ControlAttemptRecord => {
+  const env = buildDiagnosticEnvelope({
+    stderr: message,
+    headBytes: cfg.diagnosticHeadBytes,
+    tailBytes: cfg.diagnosticTailBytes,
+  });
+  return {
+    attempt,
+    status: "INFRA_ERROR",
+    exitCode: null,
+    timedOut: false,
+    timeoutKind: "none",
+    durationMs,
+    lastProgressMs: 0,
+    progressEvents: 0,
+    errorTail: env.errorTail,
+    diagnostic: env.diagnostic,
+    failingTests: env.failingTests,
+  };
+};
+
 const runSingleAttempt = (
   spec: AuditControlSpec,
   attempt: 1 | 2,
@@ -353,99 +511,131 @@ const runSingleAttempt = (
   E.gen(function* () {
     const startNanos = yield* Clock.monotonicTimeNanos;
     const ex = yield* E.exit(
-      runWithProgressWatchdog({
-        stallTimeoutMs: cfg.stallTimeoutMs,
-        maxTimeoutMs: cfg.maxTimeoutMs,
-        pollIntervalMs: cfg.pollIntervalMs,
-        work: (wctx) => spec.run({ attempt, ...wctx }),
+      E.gen(function* () {
+        if (!isPlainObject(spec) || typeof spec["run"] !== "function")
+          return yield* E.die(
+            new Error("Invalid control spec: missing run function")
+          );
+        const w = yield* runWithProgressWatchdog({
+          stallTimeoutMs: cfg.stallTimeoutMs,
+          maxTimeoutMs: cfg.maxTimeoutMs,
+          pollIntervalMs: cfg.pollIntervalMs,
+          work: (wctx) => spec.run({ attempt, ...wctx }),
+        });
+        if (w.timedOut) {
+          const kind: TimeoutKind =
+            w.timeoutKind === "none" ? "stalled" : w.timeoutKind;
+          const limit =
+            kind === "hard_ceiling" ? cfg.maxTimeoutMs : cfg.stallTimeoutMs;
+          const msg = `TIMEOUT (${kind}): control ${spec.id} exceeded ${String(limit)}ms on attempt ${String(attempt)}`;
+          const env = buildDiagnosticEnvelope({
+            stderr: msg,
+            headBytes: cfg.diagnosticHeadBytes,
+            tailBytes: cfg.diagnosticTailBytes,
+          });
+          return {
+            attempt,
+            status: "TIMEOUT" as const,
+            exitCode: null,
+            timedOut: true,
+            timeoutKind: kind,
+            durationMs: w.durationMs,
+            lastProgressMs: w.lastProgressMs,
+            progressEvents: w.progressEvents,
+            errorTail: env.errorTail,
+            diagnostic: env.diagnostic,
+            failingTests: env.failingTests,
+          };
+        }
+        const validated = validateControlRunResult(w.value);
+        if (Res.isFailure(validated))
+          return makeInfraAttempt(
+            attempt,
+            validated.failure,
+            w.durationMs,
+            cfg
+          );
+        const res = validated.success;
+        const timedOut =
+          res.timedOut === true ||
+          res.status === "TIMEOUT" ||
+          (res.timeoutKind !== undefined && res.timeoutKind !== "none");
+        const hasNonZeroExit = res.exitCode !== null && res.exitCode !== 0;
+        const contradictoryPass =
+          res.status === "PASS" && (hasNonZeroExit || timedOut);
+        if (contradictoryPass) {
+          const msg = `Contradictory control result: status PASS with exitCode=${res.exitCode === null ? "null" : String(res.exitCode)} timedOut=${String(timedOut)}`;
+          const env = buildDiagnosticEnvelope({
+            stdout: res.stdout,
+            stderr:
+              res.stderr !== undefined && res.stderr !== ""
+                ? `${msg}\n${res.stderr}`
+                : msg,
+            headBytes: cfg.diagnosticHeadBytes,
+            tailBytes: cfg.diagnosticTailBytes,
+          });
+          let contraKind: TimeoutKind = "none";
+          if (timedOut) {
+            contraKind =
+              res.timeoutKind !== undefined && res.timeoutKind !== "none"
+                ? res.timeoutKind
+                : "stalled";
+          }
+          return {
+            attempt,
+            status: "INFRA_ERROR" as const,
+            exitCode: res.exitCode,
+            timedOut,
+            timeoutKind: contraKind,
+            durationMs: w.durationMs,
+            lastProgressMs: w.lastProgressMs,
+            progressEvents: w.progressEvents,
+            errorTail: env.errorTail,
+            diagnostic: env.diagnostic,
+            failingTests: env.failingTests,
+          };
+        }
+        let status: AuditControlStatus = res.exitCode === 0 ? "PASS" : "FAIL";
+        if (res.status !== undefined) status = res.status;
+        else if (timedOut) status = "TIMEOUT";
+        let kind: TimeoutKind = "none";
+        if (timedOut)
+          kind =
+            res.timeoutKind !== undefined && res.timeoutKind !== "none"
+              ? res.timeoutKind
+              : "stalled";
+        const stderrText =
+          res.stderr !== undefined && res.stderr !== ""
+            ? res.stderr
+            : (res.message ?? "");
+        const env = buildDiagnosticEnvelope({
+          stdout: res.stdout,
+          stderr: stderrText,
+          headBytes: cfg.diagnosticHeadBytes,
+          tailBytes: cfg.diagnosticTailBytes,
+        });
+        return {
+          attempt,
+          status,
+          exitCode: res.exitCode,
+          timedOut,
+          timeoutKind: kind,
+          durationMs: w.durationMs,
+          lastProgressMs: w.lastProgressMs,
+          progressEvents: w.progressEvents,
+          errorTail: env.errorTail,
+          diagnostic: env.diagnostic,
+          failingTests: env.failingTests,
+        };
       })
     );
     const endNanos = yield* Clock.monotonicTimeNanos;
     const fallbackDuration = nanosToMs(endNanos - startNanos);
-
     if (Exit.isFailure(ex)) {
       const msg = Str.trim(Cause.pretty(ex.cause));
-      const env = buildDiagnosticEnvelope({
-        stderr: msg,
-        headBytes: cfg.diagnosticHeadBytes,
-        tailBytes: cfg.diagnosticTailBytes,
-      });
-      return {
-        attempt,
-        status: "INFRA_ERROR",
-        exitCode: null,
-        timedOut: false,
-        timeoutKind: "none",
-        durationMs: fallbackDuration,
-        lastProgressMs: 0,
-        progressEvents: 0,
-        errorTail: env.errorTail,
-        diagnostic: env.diagnostic,
-        failingTests: env.failingTests,
-      };
+      return makeInfraAttempt(attempt, msg, fallbackDuration, cfg);
     }
-
-    const w = ex.value;
-    if (w.timedOut || w.value === null) {
-      const kind: TimeoutKind =
-        w.timeoutKind === "none" ? "stalled" : w.timeoutKind;
-      const limit =
-        kind === "hard_ceiling" ? cfg.maxTimeoutMs : cfg.stallTimeoutMs;
-      const msg = `TIMEOUT (${kind}): control ${spec.id} exceeded ${String(limit)}ms on attempt ${String(attempt)}`;
-      const env = buildDiagnosticEnvelope({
-        stderr: msg,
-        headBytes: cfg.diagnosticHeadBytes,
-        tailBytes: cfg.diagnosticTailBytes,
-      });
-      return {
-        attempt,
-        status: "TIMEOUT",
-        exitCode: null,
-        timedOut: true,
-        timeoutKind: kind,
-        durationMs: w.durationMs,
-        lastProgressMs: w.lastProgressMs,
-        progressEvents: w.progressEvents,
-        errorTail: env.errorTail,
-        diagnostic: env.diagnostic,
-        failingTests: env.failingTests,
-      };
-    }
-
-    const res = w.value;
-    const timedOut = res.timedOut === true || res.status === "TIMEOUT";
-    let status: AuditControlStatus = res.exitCode === 0 ? "PASS" : "FAIL";
-    if (res.status !== undefined) status = res.status;
-    else if (timedOut) status = "TIMEOUT";
-    let kind: TimeoutKind = "none";
-    if (timedOut)
-      kind =
-        res.timeoutKind !== undefined && res.timeoutKind !== "none"
-          ? res.timeoutKind
-          : "stalled";
-    const stderrText =
-      res.stderr !== undefined && res.stderr !== ""
-        ? res.stderr
-        : (res.message ?? "");
-    const env = buildDiagnosticEnvelope({
-      stdout: res.stdout,
-      stderr: stderrText,
-      headBytes: cfg.diagnosticHeadBytes,
-      tailBytes: cfg.diagnosticTailBytes,
-    });
-    return {
-      attempt,
-      status,
-      exitCode: res.exitCode,
-      timedOut,
-      timeoutKind: kind,
-      durationMs: w.durationMs,
-      lastProgressMs: w.lastProgressMs,
-      progressEvents: w.progressEvents,
-      errorTail: env.errorTail,
-      diagnostic: env.diagnostic,
-      failingTests: env.failingTests,
-    };
+    return ex.value;
   });
 
 export const runIsolatedControl: {
@@ -565,39 +755,66 @@ export const runIsolatedControls: {
         1,
         config.diagnosticTailBytes ?? DEFAULT_DIAGNOSTIC_TAIL_BYTES
       );
-      const seen = new Set<string>();
-      const results: Array<ControlExecutionReceipt> = [];
-
+      const idCounts = new Map<string, number>();
+      let emptyCount = 0;
+      const validSpecs: Array<{
+        readonly id: string;
+        readonly spec: AuditControlSpec;
+      }> = [];
       for (const spec of controls) {
-        if (spec.id === "" || Str.trim(spec.id) === "") {
-          results.push(
-            makeInfraReceipt(
-              "<empty-id>",
-              "Control id must be non-empty",
-              headBytes,
-              tailBytes
-            )
-          );
+        const idEx = yield* E.exit(E.sync(() => spec.id));
+        if (Exit.isFailure(idEx) || typeof idEx.value !== "string") {
+          emptyCount += 1;
           continue;
         }
-        if (seen.has(spec.id)) {
-          results.push(
-            makeInfraReceipt(
-              spec.id,
-              `Duplicate control id: ${spec.id}`,
-              headBytes,
-              tailBytes
-            )
-          );
+        const id = idEx.value;
+        if (id === "" || Str.trim(id) === "") {
+          emptyCount += 1;
           continue;
         }
-        seen.add(spec.id);
+        idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+        validSpecs.push({ id, spec });
+      }
+
+      const results: Array<ControlExecutionReceipt> = [];
+      if (emptyCount > 0) {
+        results.push(
+          makeInfraReceipt(
+            "<empty-id>",
+            `Control id must be non-empty (count=${String(emptyCount)})`,
+            headBytes,
+            tailBytes
+          )
+        );
+      }
+
+      const dupIds = A.sort(
+        A.filter(
+          A.fromIterable(idCounts.keys()),
+          (id) => (idCounts.get(id) ?? 0) > 1
+        ),
+        Order.String
+      );
+      for (const dupId of dupIds) {
+        const count = idCounts.get(dupId) ?? 0;
+        results.push(
+          makeInfraReceipt(
+            dupId,
+            `Duplicate control id: ${dupId} (count=${String(count)})`,
+            headBytes,
+            tailBytes
+          )
+        );
+      }
+
+      for (const { id, spec } of validSpecs) {
+        if ((idCounts.get(id) ?? 0) > 1) continue;
         const receipt = yield* runIsolatedControl(spec, config);
         results.push(receipt);
       }
 
       const sorted = A.sort(results, byControlId);
-      const passed = A.filter(sorted, (c) => c.status === "PASS").length;
+      const passed = A.filter(sorted, isPassingReceipt).length;
       const failed = A.filter(sorted, (c) => c.status === "FAIL").length;
       const timedOut = A.filter(sorted, (c) => c.status === "TIMEOUT").length;
       const infraErrors = A.filter(

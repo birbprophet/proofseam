@@ -19,6 +19,7 @@ import {
   runIsolatedControl,
   runIsolatedControls,
   runTraceCommand,
+  runTraceDiffCommands,
   runWithProgressWatchdog,
   truncateDiagnosticTail,
   validateAuditTimeoutMs,
@@ -154,7 +155,7 @@ it.effect(
         gen: (t) => ({
           noiseLen: t.int(200, 1200),
           headBytes: t.int(0, 80),
-          tailBytes: t.int(40, 200),
+          tailBytes: t.int(60, 200),
           withUtf8: t.int(0, 1) === 1,
         }),
         prop: ({ noiseLen, headBytes, tailBytes, withUtf8 }) =>
@@ -163,6 +164,10 @@ it.effect(
             const sentinel = "FINAL_BOOM_ERR";
             const input = `${Str.repeat(noiseLen)("startup:")}${fill}\n${sentinel}`;
             const res = truncateDiagnosticTail(input, { headBytes, tailBytes });
+            assert.isAtMost(
+              Buffer.byteLength(res.text, "utf8"),
+              headBytes + tailBytes
+            );
             assert.isTrue(Str.includes(sentinel)(res.text));
             assert.isFalse(Str.includes("\uFFFD")(res.text));
             assert.strictEqual(res.headBytes + res.tailBytes, res.keptBytes);
@@ -191,7 +196,33 @@ it.effect(
       });
       assert.isTrue(zeroBoth.truncated);
       assert.strictEqual(zeroBoth.truncatedBytes, 6);
-      assert.strictEqual(zeroBoth.text, "[... truncated 6 bytes ...]");
+      assert.strictEqual(zeroBoth.text, "");
+      assert.strictEqual(Buffer.byteLength(zeroBoth.text, "utf8"), 0);
+
+      const negBudget = truncateDiagnosticTail("abcdef", {
+        headBytes: -5,
+        tailBytes: -3,
+      });
+      assert.isTrue(negBudget.truncated);
+      assert.strictEqual(negBudget.text, "");
+
+      for (const ch of ["é", "中", "😀"] as const) {
+        const oneByte = truncateDiagnosticTail(ch, {
+          headBytes: 0,
+          tailBytes: 1,
+        });
+        assert.isAtMost(Buffer.byteLength(oneByte.text, "utf8"), 1, ch);
+        assert.strictEqual(oneByte.tailBytes, 0, ch);
+        assert.strictEqual(oneByte.text, "", ch);
+      }
+
+      const markerInBudget = truncateDiagnosticTail(Str.repeat(200)("z"), {
+        headBytes: 10,
+        tailBytes: 50,
+      });
+      assert.isTrue(markerInBudget.truncated);
+      assert.isAtMost(Buffer.byteLength(markerInBudget.text, "utf8"), 60);
+      assert.isTrue(Str.includes("truncated")(markerInBudget.text));
 
       const short = truncateDiagnosticTail("tiny", {
         headBytes: 10,
@@ -225,17 +256,49 @@ it.effect(
       assert.strictEqual(s1.failedCount, 2);
       assert.isFalse(s1.truncated);
       const frameworks = new Set(A.map(s1.items, (i) => i.framework));
-      for (const fw of [
-        "vitest",
-        "jest",
-        "cargo",
-        "lean",
-        "tap",
-        "generic",
-      ] as const)
+      for (const fw of ["vitest", "jest", "cargo", "lean", "tap"] as const)
         assert.isTrue(frameworks.has(fw), fw);
       assert.isTrue(A.some(s1.items, (i) => i.name === "math::secondary_case"));
       assert.isTrue(A.some(s1.items, (i) => i.name === "error[E0308]"));
+
+      const genericOnly = extractFailingTests(
+        "AssertionError: expected 1 to equal 2",
+        32
+      );
+      assert.strictEqual(genericOnly.items[0]?.framework, "generic");
+
+      const leanPrefix = extractFailingTests("error: Main.lean:1:2: oops", 32);
+      assert.strictEqual(leanPrefix.items.length, 1);
+      assert.strictEqual(leanPrefix.items[0]?.framework, "lean");
+      assert.strictEqual(leanPrefix.items[0]?.name, "Main.lean:1:2");
+
+      const jestDedup = extractFailingTests(
+        "FAIL a.test.ts\n● foo\nAssertionError: bad",
+        32
+      );
+      assert.strictEqual(jestDedup.failedCount, 1);
+      assert.strictEqual(jestDedup.totalDetected, 1);
+      assert.strictEqual(jestDedup.items[0]?.framework, "jest");
+      assert.strictEqual(jestDedup.items[0]?.name, "foo");
+
+      const surrogateInput = `${Str.repeat(236)("a")}😀tail`;
+      const surrogateParsed = extractFailingTests(
+        `error: ${surrogateInput}`,
+        32
+      );
+      const hl = surrogateParsed.items[0]?.headline ?? "";
+      assert.isFalse(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u.test(hl), hl);
+
+      const separateTail = buildDiagnosticEnvelope({
+        stdout: Str.repeat(5000)("o"),
+        stderr: `${Str.repeat(580)("e")}\nAssertionError: END`,
+      });
+      assert.isTrue(
+        Str.includes("AssertionError: END")(separateTail.diagnostic.text)
+      );
+      assert.isTrue(
+        Str.includes("AssertionError: END")(separateTail.errorTail)
+      );
 
       const capped = extractFailingTests(A.join(sample, "\n"), 3);
       assert.isTrue(capped.truncated);
@@ -253,21 +316,11 @@ it.effect(
       assert.strictEqual(env.failingTests.failedCount, 1);
 
       const rev = extractFailingTests(
-        A.join(
-          [
-            "not ok 1 - alpha",
-            "AssertionError: boom",
-            "FAIL b.test.ts",
-          ].reverse(),
-          "\n"
-        ),
+        A.join(["not ok 1 - alpha", "not ok 2 - beta"].reverse(), "\n"),
         32
       );
       const fwd = extractFailingTests(
-        A.join(
-          ["not ok 1 - alpha", "AssertionError: boom", "FAIL b.test.ts"],
-          "\n"
-        ),
+        A.join(["not ok 1 - alpha", "not ok 2 - beta"], "\n"),
         32
       );
       assert.deepStrictEqual(rev, fwd);
@@ -509,7 +562,122 @@ it.effect(
       });
       assert.isFalse(dup.ok);
       assert.strictEqual(dup.infraErrors, 1);
-      assert.strictEqual(dup.passed, 1);
+      assert.strictEqual(dup.passed, 0);
+
+      let dupPassRan = 0;
+      let dupFailRan = 0;
+      const dupPass = {
+        id: "dup",
+        run: () => {
+          dupPassRan += 1;
+          return Effect.succeed({ status: "PASS" as const, exitCode: 0 });
+        },
+      };
+      const dupFail = {
+        id: "dup",
+        run: () => {
+          dupFailRan += 1;
+          return Effect.succeed({ status: "FAIL" as const, exitCode: 1 });
+        },
+      };
+      const dupFwd = yield* runIsolatedControls([dupPass, dupFail], {
+        timeoutMs: 500,
+      });
+      const dupRev = yield* runIsolatedControls([dupFail, dupPass], {
+        timeoutMs: 500,
+      });
+      assert.strictEqual(dupPassRan, 0);
+      assert.strictEqual(dupFailRan, 0);
+      assert.strictEqual(dupFwd.passed, dupRev.passed);
+      assert.deepStrictEqual(dupFwd.controls, dupRev.controls);
+      assert.strictEqual(dupFwd.verdictDigest, dupRev.verdictDigest);
+      assert.isTrue(
+        Str.includes("count=2")(dupFwd.controls[0]?.errorTail ?? "")
+      );
+
+      const contradictory = yield* runIsolatedControls(
+        [
+          {
+            id: "contra",
+            run: () =>
+              Effect.succeed({
+                status: "PASS" as const,
+                exitCode: 1,
+                timedOut: true,
+              }),
+          },
+        ],
+        { timeoutMs: 500, maxTimeoutRetries: 1 }
+      );
+      assert.isFalse(contradictory.ok);
+      assert.strictEqual(contradictory.passed, 0);
+      assert.strictEqual(contradictory.infraErrors, 1);
+      assert.strictEqual(contradictory.controls[0]?.status, "INFRA_ERROR");
+      assert.strictEqual(contradictory.controls[0]?.attempts, 1);
+      assert.isFalse(contradictory.controls[0]?.retriedOnTimeout);
+
+      const withBadPayload = (payload: unknown) => {
+        const spec = {
+          id: "first-bad",
+          run: () => Effect.succeed({ status: "PASS" as const, exitCode: 0 }),
+        };
+        Object.defineProperty(spec, "run", {
+          value: () => Effect.succeed(payload),
+          enumerable: true,
+        });
+        return spec;
+      };
+      for (const badVal of [
+        undefined,
+        null,
+        { exitCode: 1, stderr: 42 },
+      ] as ReadonlyArray<unknown>) {
+        let secondRan = false;
+        const mal = yield* runIsolatedControls(
+          [
+            withBadPayload(badVal),
+            {
+              id: "second-ok",
+              run: () => {
+                secondRan = true;
+                return Effect.succeed({ status: "PASS" as const, exitCode: 0 });
+              },
+            },
+          ],
+          { timeoutMs: 500, maxTimeoutRetries: 1 }
+        );
+        assert.isTrue(secondRan);
+        assert.isFalse(mal.ok);
+        const c1 = A.findFirst(mal.controls, (c) => c.id === "first-bad");
+        const c2 = A.findFirst(mal.controls, (c) => c.id === "second-ok");
+        assert.strictEqual(
+          c1._tag === "Some" ? c1.value.status : "",
+          "INFRA_ERROR"
+        );
+        assert.strictEqual(c1._tag === "Some" ? c1.value.attempts : 0, 1);
+        assert.isFalse(c1._tag === "Some" ? c1.value.retriedOnTimeout : true);
+        assert.strictEqual(c2._tag === "Some" ? c2.value.status : "", "PASS");
+      }
+    })
+);
+
+it.live(
+  "watchdog rechecks monotonic deadline after synchronous blocking work",
+  () =>
+    Effect.gen(function* () {
+      const outcome = yield* runWithProgressWatchdog({
+        stallTimeoutMs: 10,
+        maxTimeoutMs: 20,
+        pollIntervalMs: 5,
+        work: () =>
+          Effect.sync(() => {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 75);
+            return "late";
+          }),
+      });
+      assert.isTrue(outcome.timedOut);
+      assert.strictEqual(outcome.timeoutKind, "hard_ceiling");
+      assert.strictEqual(outcome.value, null);
     })
 );
 
@@ -518,6 +686,85 @@ it.live(
   () =>
     withTempDir((dir) =>
       Effect.gen(function* () {
+        const badLimits = yield* runProcSafe({
+          cmd: process.execPath,
+          args: ["-e", "setTimeout(() => {}, 350)"],
+          cwd: dir,
+          stallTimeoutMs: 500,
+          maxTimeoutMs: 100,
+        });
+        assert.notStrictEqual(badLimits.code, 0);
+        assert.isFalse(badLimits.timedOut === true);
+        assert.isTrue(Str.includes("maxTimeoutMs")(badLimits.stderr));
+
+        const partialOut = yield* runProcSafe({
+          cmd: process.execPath,
+          args: [
+            "-e",
+            'process.stdout.write("PARTIAL_OUT_562\\n");process.stderr.write("PARTIAL_ERR_562\\n");setInterval(() => {}, 1000)',
+          ],
+          cwd: dir,
+          timeoutMs: 250,
+          stallTimeoutMs: 150,
+          maxTimeoutMs: 250,
+          pollIntervalMs: 20,
+        });
+        assert.isTrue(partialOut.timedOut === true);
+        assert.isTrue(
+          Str.includes("PARTIAL_OUT_562")(partialOut.stdout),
+          partialOut.stdout
+        );
+        assert.isTrue(
+          Str.includes("PARTIAL_ERR_562")(partialOut.stderr),
+          partialOut.stderr
+        );
+
+        const missingTimedOut = yield* Effect.result(
+          runTraceCommand({
+            cwd: dir,
+            label: "missing",
+            command: "'/missing timed out'",
+            auditTimeoutMs: 500,
+            maxTimeoutRetries: 1,
+          })
+        );
+        assert.isTrue(Result.isFailure(missingTimedOut));
+        if (Result.isFailure(missingTimedOut)) {
+          assert.isFalse(
+            Str.includes("timed out (")(missingTimedOut.failure.message),
+            missingTimedOut.failure.message
+          );
+          assert.isFalse(
+            Str.includes("attempt(s)")(missingTimedOut.failure.message),
+            missingTimedOut.failure.message
+          );
+        }
+
+        const bothFail = yield* Effect.result(
+          runTraceDiffCommands({
+            cwd: dir,
+            seamId: "both-fail",
+            tolerance: { mode: "exact" },
+            reference: {
+              command: `${process.execPath} -e 'process.stderr.write("REF_SIDE_562\\n");process.exit(1)'`,
+            },
+            port: {
+              command: `${process.execPath} -e 'setTimeout(() => { process.stderr.write("PORT_SIDE_562\\n"); process.exit(1); }, 150)'`,
+            },
+          })
+        );
+        assert.isTrue(Result.isFailure(bothFail));
+        if (Result.isFailure(bothFail)) {
+          assert.isTrue(
+            Str.includes("REF_SIDE_562")(bothFail.failure.message),
+            bothFail.failure.message
+          );
+          assert.isTrue(
+            Str.includes("PORT_SIDE_562")(bothFail.failure.message),
+            bothFail.failure.message
+          );
+        }
+
         const stalled = yield* runProcSafe({
           cmd: process.execPath,
           args: ["-e", "setInterval(() => {}, 1000)"],
