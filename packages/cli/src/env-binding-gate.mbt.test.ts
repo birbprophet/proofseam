@@ -13,12 +13,14 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
+import * as CliContract from "./contract.ts";
 import { runCli } from "./index.ts";
 
 const RT_API: C.WorkerRuntimeBinding = {
   name: "API_ORIGIN",
   kind: "env",
   necessity: "required",
+  unsetBehavior: "fail-closed",
   symbol: "API_ORIGIN",
   sourcePath: "src/worker.ts",
 };
@@ -38,6 +40,7 @@ const RT_SIGNING: C.WorkerRuntimeBinding = {
   name: "SIGNING_KEY",
   kind: "secret",
   necessity: "required",
+  unsetBehavior: "fail-closed",
   symbol: "SIGNING_KEY",
   sourcePath: "src/worker.ts",
 };
@@ -353,6 +356,30 @@ it.effect(
         );
         const usage = yield* runCli(["help"]);
         assert.include(usage.output, "|env-binding");
+        assert.strictEqual(
+          CliContract.evaluateEnvBindingSeam,
+          C.evaluateEnvBindingSeam
+        );
+        assert.strictEqual(
+          CliContract.evaluateEnvBindingSeamJson,
+          C.evaluateEnvBindingSeamJson
+        );
+        assert.strictEqual(
+          CliContract.evaluateEnvBindingSeamWithSources,
+          C.evaluateEnvBindingSeamWithSources
+        );
+        assert.strictEqual(
+          CliContract.isTruthyDefaultExpression,
+          C.isTruthyDefaultExpression
+        );
+        assert.strictEqual(
+          CliContract.refuseEnvBindingSeam,
+          C.refuseEnvBindingSeam
+        );
+        assert.strictEqual(
+          CliContract.ENV_BINDING_SCHEMA_VERSION,
+          C.ENV_BINDING_SCHEMA_VERSION
+        );
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   60_000

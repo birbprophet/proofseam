@@ -572,26 +572,35 @@ const refuseWithSeamId = (message: string, seamId: string): EnvBindingVerdict =>
 export const refuseEnvBindingSeam = (message: string): EnvBindingVerdict =>
   refuseWithSeamId(message, "<input>");
 
-const TRUTHY_LITERAL_RE =
-  /^(?:true|"true"|'true'|1|"1"|'1'|"on"|'on'|"yes"|'yes'|"enabled"|'enabled'|"allow"|'allow'|"all"|'all')$/iu;
+const ENV_REF_SRC = "(?:process\\.)?env\\.[A-Za-z_][A-Za-z0-9_]*";
+const ENABLE_LITERAL_SRC =
+  "(?:true|1|\"(?:true|1|on|yes|enabled)\"|'(?:true|1|on|yes|enabled)')";
+const FALSY_LITERAL_SRC = "(?:false|0|\"\"|'')";
+const DEFAULT_OFF_FALLBACK_SRC =
+  "(?:false|0|\"\"|''|\"false\"|'false'|\"0\"|'0')";
 
-const TRUTHY_FALLBACK_RE =
-  /(?:\?\?|\|\|)\s*(?:true|"true"|'true'|1|"1"|'1'|"on"|'on'|"yes"|'yes'|"enabled"|'enabled')(?:\s|$|[);,])/iu;
-
-const NEGATED_FALSE_RE =
-  /!==?\s*(?:"false"|'false'|"0"|'0'|false)(?:\s|$|[);,&|])/iu;
-
-const UNDEFINED_ENABLED_RE =
-  /(?:===\s*undefined\s*\|\||undefined\s*\?\s*(?:true|"true"|'true'|1|"1"|'1'))/iu;
+const SAFE_FALSY_LITERAL_RE = new RegExp(`^${FALSY_LITERAL_SRC}$`, "u");
+const SAFE_STRICT_EQ_ENABLE_RE = new RegExp(
+  `^${ENV_REF_SRC}[ \\t]*===[ \\t]*${ENABLE_LITERAL_SRC}$`,
+  "u"
+);
+const SAFE_FALLBACK_STRICT_EQ_RE = new RegExp(
+  `^\\([ \\t]*${ENV_REF_SRC}[ \\t]*(?:\\?\\?|\\|\\|)[ \\t]*${DEFAULT_OFF_FALLBACK_SRC}[ \\t]*\\)[ \\t]*===[ \\t]*${ENABLE_LITERAL_SRC}$`,
+  "u"
+);
+const SAFE_FALSY_FALLBACK_RE = new RegExp(
+  `^${ENV_REF_SRC}[ \\t]*(?:\\?\\?|\\|\\|)[ \\t]*${FALSY_LITERAL_SRC}$`,
+  "u"
+);
 
 export const isTruthyDefaultExpression = (expr: string): boolean => {
   const trimmed = Str.trim(expr);
   if (trimmed === "") return true;
-  if (TRUTHY_LITERAL_RE.test(trimmed)) return true;
-  if (TRUTHY_FALLBACK_RE.test(trimmed)) return true;
-  if (NEGATED_FALSE_RE.test(trimmed)) return true;
-  if (UNDEFINED_ENABLED_RE.test(trimmed)) return true;
-  return false;
+  if (SAFE_FALSY_LITERAL_RE.test(trimmed)) return false;
+  if (SAFE_STRICT_EQ_ENABLE_RE.test(trimmed)) return false;
+  if (SAFE_FALLBACK_STRICT_EQ_RE.test(trimmed)) return false;
+  if (SAFE_FALSY_FALLBACK_RE.test(trimmed)) return false;
+  return true;
 };
 
 const isShellPath = (filePath: string): boolean =>
@@ -674,18 +683,527 @@ const containsStandaloneSymbol = (
   return re.test(stripped);
 };
 
-const findShellUnsetNames = (stripped: string): ReadonlySet<string> => {
-  const found = new Set<string>();
-  const re = /(?<![A-Za-z0-9_$])unset(?:\s+-[A-Za-z]+)*\s+([^;&|\n]+)/gu;
-  for (const match of Str.matchAll(re)(stripped)) {
-    const tail = match[1] ?? "";
-    for (const token of Str.split(/\s+/u)(Str.trim(tail))) {
-      if (token !== "" && BINDING_NAME_RE.test(token)) {
-        found.add(token);
+const SHELL_GLOB_RE = /[*?[\]]/u;
+const EVAL_STRIP_KEYWORD_RE =
+  /(?<![A-Za-z0-9_$])(?:unset|env)(?![A-Za-z0-9_$])/u;
+const MAX_SHELL_SCAN_QUEUE = 256;
+
+interface ShellToken {
+  readonly value: string;
+  readonly quoted: boolean;
+  readonly dynamic: boolean;
+  readonly assignment: boolean;
+}
+
+interface ShellStripScan {
+  readonly strippedNames: ReadonlySet<string>;
+  readonly unresolvedReasons: ReadonlyArray<string>;
+}
+
+const isShellSeparator = (ch: string): boolean =>
+  ch === "\n" ||
+  ch === ";" ||
+  ch === "&" ||
+  ch === "|" ||
+  ch === "(" ||
+  ch === ")" ||
+  ch === "{" ||
+  ch === "}";
+
+const isShellSpace = (ch: string): boolean =>
+  ch === " " || ch === "\t" || ch === "\r";
+
+const skipLineContinuation = (content: string, idx: number): number => {
+  if (content[idx] !== "\\") return idx;
+  if (content[idx + 1] === "\n") return idx + 2;
+  if (content[idx + 1] === "\r" && content[idx + 2] === "\n") return idx + 3;
+  return idx;
+};
+
+const extractCommandSubstitution = (
+  content: string,
+  startIdx: number
+): { readonly body: string; readonly endIdx: number } => {
+  let depth = 1;
+  let i = startIdx;
+  const n = content.length;
+  while (i < n && depth > 0) {
+    const cont = skipLineContinuation(content, i);
+    if (cont !== i) {
+      i = cont;
+      continue;
+    }
+    const ch = content[i];
+    if (ch === "'") {
+      i += 1;
+      while (i < n && content[i] !== "'") i += 1;
+      if (i < n) i += 1;
+      continue;
+    }
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "$" && content[i + 1] === "(") {
+      depth += 1;
+      i += 2;
+      continue;
+    }
+    if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return { body: Str.slice(startIdx, i)(content), endIdx: i + 1 };
+      }
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return { body: Str.slice(startIdx)(content), endIdx: n };
+};
+
+const extractBacktickSubstitution = (
+  content: string,
+  startIdx: number
+): { readonly body: string; readonly endIdx: number } => {
+  let i = startIdx;
+  const n = content.length;
+  while (i < n) {
+    const ch = content[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      return { body: Str.slice(startIdx, i)(content), endIdx: i + 1 };
+    }
+    i += 1;
+  }
+  return { body: Str.slice(startIdx)(content), endIdx: n };
+};
+
+const tokenizeShellCommands = (
+  content: string
+): {
+  readonly commands: ReadonlyArray<ReadonlyArray<ShellToken>>;
+  readonly nestedBodies: ReadonlyArray<string>;
+} => {
+  const commands: Array<Array<ShellToken>> = [];
+  const nestedBodies: Array<string> = [];
+  let current: Array<ShellToken> = [];
+  const flushCommand = (): void => {
+    if (current.length > 0) {
+      commands.push(current);
+      current = [];
+    }
+  };
+  const n = content.length;
+  let i = 0;
+  while (i < n) {
+    const cont = skipLineContinuation(content, i);
+    if (cont !== i) {
+      i = cont;
+      continue;
+    }
+    const ch = content[i] ?? "";
+    if (isShellSpace(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === "#") {
+      while (i < n && content[i] !== "\n") i += 1;
+      continue;
+    }
+    if (isShellSeparator(ch)) {
+      flushCommand();
+      i += 1;
+      continue;
+    }
+    let value = "";
+    let quoted = false;
+    let dynamic = false;
+    let assignment = false;
+    let sawQuoteBeforeEq = false;
+    let wordStarted = false;
+    while (i < n) {
+      const innerCont = skipLineContinuation(content, i);
+      if (innerCont !== i) {
+        i = innerCont;
+        continue;
+      }
+      const cur = content[i] ?? "";
+      if (isShellSpace(cur) || isShellSeparator(cur)) break;
+      if (cur === "#" && !wordStarted) break;
+      if (cur === "'") {
+        if (!assignment) sawQuoteBeforeEq = true;
+        quoted = true;
+        wordStarted = true;
+        i += 1;
+        while (i < n && content[i] !== "'") {
+          value += content[i] ?? "";
+          i += 1;
+        }
+        if (i < n) i += 1;
+        continue;
+      }
+      if (cur === '"') {
+        if (!assignment) sawQuoteBeforeEq = true;
+        quoted = true;
+        wordStarted = true;
+        i += 1;
+        while (i < n) {
+          const dqCont = skipLineContinuation(content, i);
+          if (dqCont !== i) {
+            i = dqCont;
+            continue;
+          }
+          const dc = content[i] ?? "";
+          if (dc === '"') {
+            i += 1;
+            break;
+          }
+          if (dc === "\\" && i + 1 < n) {
+            const next = content[i + 1] ?? "";
+            if (next === '"' || next === "\\" || next === "$" || next === "`") {
+              value += next;
+              i += 2;
+              continue;
+            }
+          }
+          if (dc === "$" && content[i + 1] === "(") {
+            dynamic = true;
+            const sub = extractCommandSubstitution(content, i + 2);
+            nestedBodies.push(sub.body);
+            value += Str.slice(i, sub.endIdx)(content);
+            i = sub.endIdx;
+            continue;
+          }
+          if (dc === "`") {
+            dynamic = true;
+            const sub = extractBacktickSubstitution(content, i + 1);
+            nestedBodies.push(sub.body);
+            value += Str.slice(i, sub.endIdx)(content);
+            i = sub.endIdx;
+            continue;
+          }
+          if (dc === "$") {
+            dynamic = true;
+          }
+          value += dc;
+          i += 1;
+        }
+        continue;
+      }
+      if (cur === "\\" && i + 1 < n) {
+        if (!assignment) sawQuoteBeforeEq = true;
+        wordStarted = true;
+        value += content[i + 1] ?? "";
+        i += 2;
+        continue;
+      }
+      if (cur === "$" && content[i + 1] === "(") {
+        wordStarted = true;
+        dynamic = true;
+        const sub = extractCommandSubstitution(content, i + 2);
+        nestedBodies.push(sub.body);
+        value += Str.slice(i, sub.endIdx)(content);
+        i = sub.endIdx;
+        continue;
+      }
+      if (cur === "`") {
+        wordStarted = true;
+        dynamic = true;
+        const sub = extractBacktickSubstitution(content, i + 1);
+        nestedBodies.push(sub.body);
+        value += Str.slice(i, sub.endIdx)(content);
+        i = sub.endIdx;
+        continue;
+      }
+      if (cur === "$") {
+        dynamic = true;
+      }
+      if (cur === "=" && !assignment && !sawQuoteBeforeEq && wordStarted) {
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/u.test(value)) {
+          assignment = true;
+        }
+      }
+      wordStarted = true;
+      value += cur;
+      i += 1;
+    }
+    if (wordStarted) {
+      current.push({ value, quoted, dynamic, assignment });
+    }
+  }
+  flushCommand();
+  return { commands, nestedBodies };
+};
+
+const isEnvCommandName = (name: string): boolean =>
+  name === "env" || name === "/usr/bin/env" || name === "/bin/env";
+
+const scanShellEnvStrips = (
+  content: string,
+  declaredNames: ReadonlyArray<string>
+): ShellStripScan => {
+  const strippedNames = new Set<string>();
+  const unresolvedReasons: Array<string> = [];
+  const queue: Array<string> = [content];
+  let processed = 0;
+
+  while (queue.length > 0) {
+    processed += 1;
+    if (processed > MAX_SHELL_SCAN_QUEUE) {
+      unresolvedReasons.push(
+        "shell command nesting exceeded scanner queue limit"
+      );
+      break;
+    }
+    const text = queue.shift();
+    if (text === undefined) continue;
+    const { commands, nestedBodies } = tokenizeShellCommands(text);
+    for (const body of nestedBodies) {
+      queue.push(body);
+    }
+
+    for (const cmd of commands) {
+      let idx = 0;
+      while (idx < cmd.length) {
+        const tok = cmd[idx];
+        if (tok === undefined) break;
+        if (tok.assignment) {
+          idx += 1;
+          continue;
+        }
+        break;
+      }
+
+      while (idx < cmd.length) {
+        const head = cmd[idx];
+        if (head === undefined) break;
+
+        if (
+          head.value === "command" ||
+          head.value === "builtin" ||
+          head.value === "exec"
+        ) {
+          idx += 1;
+          while (idx < cmd.length) {
+            const flag = cmd[idx];
+            if (flag === undefined) break;
+            if (flag.value === "--") {
+              idx += 1;
+              break;
+            }
+            if (head.value === "exec" && flag.value === "-a") {
+              idx += 2;
+              continue;
+            }
+            if (/^-[A-Za-z]+$/u.test(flag.value)) {
+              idx += 1;
+              continue;
+            }
+            break;
+          }
+          continue;
+        }
+
+        if (head.value === "unset") {
+          idx += 1;
+          let stopFlags = false;
+          while (idx < cmd.length) {
+            const arg = cmd[idx];
+            if (arg === undefined) break;
+            if (!stopFlags && arg.value === "--") {
+              stopFlags = true;
+              idx += 1;
+              continue;
+            }
+            if (!stopFlags && /^-[vf]+$/u.test(arg.value)) {
+              idx += 1;
+              continue;
+            }
+            if (arg.dynamic || (!arg.quoted && SHELL_GLOB_RE.test(arg.value))) {
+              unresolvedReasons.push(`dynamic unset target: ${arg.value}`);
+            } else if (BINDING_NAME_RE.test(arg.value)) {
+              strippedNames.add(arg.value);
+            } else if (!stopFlags && Str.startsWith("-")(arg.value)) {
+              unresolvedReasons.push(`unresolved unset option: ${arg.value}`);
+            }
+            idx += 1;
+          }
+          break;
+        }
+
+        if (isEnvCommandName(head.value)) {
+          idx += 1;
+          let stopFlags = false;
+          let ignoreEnv = false;
+          const envUnsets = new Set<string>();
+          const reSupplied = new Set<string>();
+          while (idx < cmd.length) {
+            const arg = cmd[idx];
+            if (arg === undefined) break;
+            if (!stopFlags && arg.value === "--") {
+              stopFlags = true;
+              idx += 1;
+              continue;
+            }
+            if (
+              !stopFlags &&
+              (arg.value === "-i" ||
+                arg.value === "--ignore-environment" ||
+                arg.value === "-")
+            ) {
+              ignoreEnv = true;
+              idx += 1;
+              continue;
+            }
+            if (!stopFlags && (arg.value === "-u" || arg.value === "--unset")) {
+              idx += 1;
+              const target = cmd[idx];
+              if (target === undefined) {
+                unresolvedReasons.push("env -u missing operand");
+                break;
+              }
+              if (target.dynamic || !BINDING_NAME_RE.test(target.value)) {
+                unresolvedReasons.push(
+                  `unresolved env -u target: ${target.value}`
+                );
+              } else {
+                envUnsets.add(target.value);
+              }
+              idx += 1;
+              continue;
+            }
+            if (!stopFlags && Str.startsWith("--unset=")(arg.value)) {
+              const target = Str.slice(8)(arg.value);
+              if (arg.dynamic || !BINDING_NAME_RE.test(target)) {
+                unresolvedReasons.push(
+                  `unresolved env --unset target: ${arg.value}`
+                );
+              } else {
+                envUnsets.add(target);
+              }
+              idx += 1;
+              continue;
+            }
+            if (
+              !stopFlags &&
+              Str.startsWith("-u")(arg.value) &&
+              arg.value.length > 2
+            ) {
+              const target = Str.slice(2)(arg.value);
+              if (arg.dynamic || !BINDING_NAME_RE.test(target)) {
+                unresolvedReasons.push(
+                  `unresolved env -u target: ${arg.value}`
+                );
+              } else {
+                envUnsets.add(target);
+              }
+              idx += 1;
+              continue;
+            }
+            if (
+              !stopFlags &&
+              (arg.value === "-S" ||
+                Str.startsWith("--split-string")(arg.value))
+            ) {
+              unresolvedReasons.push(
+                `unresolved env split-string flag: ${arg.value}`
+              );
+              idx += 1;
+              continue;
+            }
+            if (!stopFlags && (arg.value === "-C" || arg.value === "--chdir")) {
+              idx += 2;
+              continue;
+            }
+            if (!stopFlags && /^-[A-Za-z]+$/u.test(arg.value)) {
+              if (Str.includes("i")(arg.value)) ignoreEnv = true;
+              if (Str.includes("u")(arg.value)) {
+                idx += 1;
+                const target = cmd[idx];
+                if (target === undefined) {
+                  unresolvedReasons.push("env -u missing operand");
+                  break;
+                }
+                if (target.dynamic || !BINDING_NAME_RE.test(target.value)) {
+                  unresolvedReasons.push(
+                    `unresolved env -u target: ${target.value}`
+                  );
+                } else {
+                  envUnsets.add(target.value);
+                }
+              }
+              idx += 1;
+              continue;
+            }
+            if (
+              !stopFlags &&
+              Str.startsWith("-")(arg.value) &&
+              arg.value.length > 1
+            ) {
+              if (arg.dynamic) {
+                unresolvedReasons.push(`dynamic env option: ${arg.value}`);
+              }
+              idx += 1;
+              continue;
+            }
+            if (arg.assignment) {
+              const eq = Option.getOrElse(
+                Str.indexOf("=")(arg.value),
+                () => -1
+              );
+              if (eq > 0) {
+                const assigned = Str.slice(0, eq)(arg.value);
+                reSupplied.add(assigned);
+              }
+              idx += 1;
+              continue;
+            }
+            break;
+          }
+          for (const name of envUnsets) {
+            strippedNames.add(name);
+          }
+          if (ignoreEnv) {
+            if (declaredNames.length === 0) {
+              unresolvedReasons.push("env -i with no declared bindings");
+            }
+            for (const name of declaredNames) {
+              if (!reSupplied.has(name)) {
+                strippedNames.add(name);
+              }
+            }
+          }
+          if (idx < cmd.length) {
+            continue;
+          }
+          break;
+        }
+
+        if (head.value === "eval") {
+          const rest = cmd.slice(idx + 1);
+          const joined = Arr.join(
+            Arr.map(rest, (t) => t.value),
+            " "
+          );
+          if (
+            Arr.some(rest, (t) => t.dynamic) ||
+            EVAL_STRIP_KEYWORD_RE.test(joined)
+          ) {
+            unresolvedReasons.push(`unresolved eval stripping: ${joined}`);
+          }
+          break;
+        }
+
+        break;
       }
     }
   }
-  return found;
+
+  return { strippedNames, unresolvedReasons };
 };
 
 const registerCaseAndName = (input: {
@@ -729,16 +1247,11 @@ const checkDefaultOff = (
   binding: WorkerRuntimeBinding,
   violations: Array<EnvBindingFinding>
 ): { readonly checked: boolean; readonly satisfied: boolean } => {
-  const explicitDefaultOff = binding.defaultOffRequired === true;
   const optional = binding.necessity === "optional";
-  const declaresUnset =
-    binding.defaultOffWhenUnset !== undefined ||
-    binding.unsetBehavior !== undefined ||
-    binding.defaultExpression !== undefined;
-  const needsCheck = explicitDefaultOff || optional || declaresUnset;
-  if (!needsCheck) {
-    return { checked: false, satisfied: false };
-  }
+  const requiresDefaultOff =
+    optional ||
+    binding.defaultOffRequired === true ||
+    binding.unsetBehavior === "default-off";
   let ok = true;
 
   if (
@@ -787,11 +1300,11 @@ const checkDefaultOff = (
       layer: "worker-runtime",
       binding: binding.name,
       expectedKind: binding.kind,
-      message: `Binding ${binding.name} has truthy or default-on expression: ${binding.defaultExpression}`,
+      message: `Binding ${binding.name} has truthy or unverified default expression: ${binding.defaultExpression}`,
     });
   }
 
-  if (optional || explicitDefaultOff) {
+  if (requiresDefaultOff) {
     if (binding.defaultOffWhenUnset === undefined) {
       ok = false;
       violations.push({
@@ -826,6 +1339,25 @@ const checkDefaultOff = (
         message: `Binding ${binding.name} must use unsetBehavior="default-off" instead of ${binding.unsetBehavior}`,
       });
     }
+    if (binding.defaultExpression === undefined) {
+      ok = false;
+      violations.push({
+        code: "default-off-missing",
+        layer: "worker-runtime",
+        binding: binding.name,
+        expectedKind: binding.kind,
+        message: `Binding ${binding.name} must explicitly declare a proven default-off defaultExpression`,
+      });
+    }
+  } else if (binding.unsetBehavior === undefined) {
+    ok = false;
+    violations.push({
+      code: "default-off-missing",
+      layer: "worker-runtime",
+      binding: binding.name,
+      expectedKind: binding.kind,
+      message: `Required binding ${binding.name} must explicitly declare unsetBehavior ("fail-closed" or "default-off")`,
+    });
   }
 
   return { checked: true, satisfied: ok };
@@ -871,8 +1403,14 @@ const verifySources = (
   sources: ReadonlyArray<EnvBindingSource>,
   violations: Array<EnvBindingFinding>
 ): void => {
+  const sortedSources = kit.sortBy(sources, (s) =>
+    canonicalJson([
+      s.path,
+      s.content === null ? null : digestSourceContent(s.content),
+    ])
+  );
   const sourceMap = new Map<string, string | null>();
-  for (const s of sources) {
+  for (const s of sortedSources) {
     if (!sourceMap.has(s.path)) {
       sourceMap.set(s.path, s.content);
     } else if (sourceMap.get(s.path) !== s.content) {
@@ -886,12 +1424,18 @@ const verifySources = (
     }
   }
 
-  const strippedCache = new Map<string, string>();
-  const getStripped = (filePath: string): string | null => {
+  const getRawValid = (filePath: string): string | null => {
     const content = sourceMap.get(filePath);
     if (content === undefined || content === null) return null;
     if (!content.isWellFormed() || Str.includes("\0")(content)) return null;
     if (content.length > MAX_ENV_BINDING_SOURCE_CHARS) return null;
+    return content;
+  };
+
+  const strippedCache = new Map<string, string>();
+  const getStripped = (filePath: string): string | null => {
+    const content = getRawValid(filePath);
+    if (content === null) return null;
     const cached = strippedCache.get(filePath);
     if (cached !== undefined) return cached;
     const stripped = stripSourceCommentsAndStrings(content, filePath);
@@ -948,8 +1492,8 @@ const verifySources = (
   );
   for (const w of input.deployWrappers) {
     if (w.sourcePath === undefined) continue;
-    const stripped = getStripped(w.sourcePath);
-    if (stripped === null) {
+    const rawContent = getRawValid(w.sourcePath);
+    if (rawContent === null) {
       violations.push({
         code: "unresolved-source",
         layer: "deploy-wrapper",
@@ -960,17 +1504,26 @@ const verifySources = (
       continue;
     }
     if (isShellPath(w.sourcePath)) {
-      const shellUnsets = findShellUnsetNames(stripped);
+      const scan = scanShellEnvStrips(rawContent, declaredNames);
       for (const name of declaredNames) {
-        if (shellUnsets.has(name)) {
+        if (scan.strippedNames.has(name)) {
           violations.push({
             code: "wrapper-silent-strip",
             layer: "deploy-wrapper",
             binding: name,
             wrapperId: w.wrapperId,
-            message: `Wrapper script ${w.sourcePath} explicitly unsets binding ${name}`,
+            message: `Wrapper script ${w.sourcePath} strips or unsets binding ${name}`,
           });
         }
+      }
+      for (const reason of sortStrings(Arr.dedupe(scan.unresolvedReasons))) {
+        violations.push({
+          code: "wrapper-silent-strip",
+          layer: "deploy-wrapper",
+          binding: w.wrapperId,
+          wrapperId: w.wrapperId,
+          message: `Wrapper script ${w.sourcePath} contains unresolved env stripping: ${reason}`,
+        });
       }
     }
   }
@@ -1008,10 +1561,12 @@ const evaluateDecoded = (
     });
   }
 
+  const sortedRuntime = kit.sortBy(input.runtimeBindings, (b) =>
+    canonicalJson([b.name, canonicalJson(canonicalRuntimeBinding(b))])
+  );
   const runtimeMap = new Map<string, WorkerRuntimeBinding>();
-  let defaultOffChecked = 0;
-  let defaultOffSatisfied = 0;
-  for (const b of input.runtimeBindings) {
+  const runtimeSatisfied = new Map<string, boolean>();
+  for (const b of sortedRuntime) {
     const valid = registerCaseAndName({
       layer: "worker-runtime",
       name: b.name,
@@ -1019,6 +1574,7 @@ const evaluateDecoded = (
       violations,
     });
     if (!valid) continue;
+    const defaultOff = checkDefaultOff(b, violations);
     if (runtimeMap.has(b.name)) {
       violations.push({
         code: "duplicate-binding",
@@ -1026,16 +1582,26 @@ const evaluateDecoded = (
         binding: b.name,
         message: `Duplicate binding ${b.name} in worker-runtime`,
       });
+      runtimeSatisfied.set(
+        b.name,
+        (runtimeSatisfied.get(b.name) ?? false) && defaultOff.satisfied
+      );
       continue;
     }
     runtimeMap.set(b.name, b);
-    const defaultOff = checkDefaultOff(b, violations);
-    if (defaultOff.checked) defaultOffChecked += 1;
-    if (defaultOff.satisfied) defaultOffSatisfied += 1;
+    runtimeSatisfied.set(b.name, defaultOff.satisfied);
+  }
+  const defaultOffChecked = runtimeMap.size;
+  let defaultOffSatisfied = 0;
+  for (const ok of runtimeSatisfied.values()) {
+    if (ok) defaultOffSatisfied += 1;
   }
 
+  const sortedStack = kit.sortBy(input.stackBindings, (b) =>
+    canonicalJson([b.name, canonicalJson(canonicalStackBinding(b))])
+  );
   const stackMap = new Map<string, StackIacBinding>();
-  for (const b of input.stackBindings) {
+  for (const b of sortedStack) {
     const valid = registerCaseAndName({
       layer: "stack-iac",
       name: b.name,
@@ -1043,6 +1609,15 @@ const evaluateDecoded = (
       violations,
     });
     if (!valid) continue;
+    if (b.source === "unset") {
+      violations.push({
+        code: "missing-in-stack-iac",
+        layer: "stack-iac",
+        binding: b.name,
+        expectedKind: b.kind,
+        message: `Binding ${b.name} is declared with source="unset" in stack-iac`,
+      });
+    }
     if (stackMap.has(b.name)) {
       violations.push({
         code: "duplicate-binding",
@@ -1053,19 +1628,13 @@ const evaluateDecoded = (
       continue;
     }
     stackMap.set(b.name, b);
-    if (b.source === "unset") {
-      violations.push({
-        code: "missing-in-stack-iac",
-        layer: "stack-iac",
-        binding: b.name,
-        expectedKind: b.kind,
-        message: `Binding ${b.name} is declared with source="unset" in stack-iac`,
-      });
-    }
   }
 
+  const sortedGrants = kit.sortBy(input.secretGrants, (g) =>
+    canonicalJson([g.name, canonicalJson(canonicalSecretGrant(g))])
+  );
   const secretGrantMap = new Map<string, SecretGrantEntry>();
-  for (const g of input.secretGrants) {
+  for (const g of sortedGrants) {
     const valid = registerCaseAndName({
       layer: "secret-grant",
       name: g.name,
@@ -1085,6 +1654,9 @@ const evaluateDecoded = (
     secretGrantMap.set(g.name, g);
   }
 
+  const sortedWrappers = kit.sortBy(input.deployWrappers, (w) =>
+    canonicalJson([w.wrapperId, canonicalJson(canonicalWrapper(w))])
+  );
   const wrapperMap = new Map<
     string,
     {
@@ -1096,7 +1668,7 @@ const evaluateDecoded = (
     }
   >();
   const allWrapperNames = new Set<string>();
-  for (const w of input.deployWrappers) {
+  for (const w of sortedWrappers) {
     if (wrapperMap.has(w.wrapperId)) {
       violations.push({
         code: "duplicate-wrapper",
@@ -1107,8 +1679,11 @@ const evaluateDecoded = (
       });
       continue;
     }
+    const sortedWrapperBindings = kit.sortBy(w.bindings, (wb) =>
+      canonicalJson([wb.name, canonicalJson(canonicalWrapperBinding(wb))])
+    );
     const bindings = new Map<string, DeployWrapperBinding>();
-    for (const wb of w.bindings) {
+    for (const wb of sortedWrapperBindings) {
       const valid = registerCaseAndName({
         layer: "deploy-wrapper",
         name: wb.name,
@@ -1133,7 +1708,7 @@ const evaluateDecoded = (
     const allowlist = checkWrapperNameList({
       wrapperId: w.wrapperId,
       listName: "allowlist",
-      names: w.allowlist,
+      names: w.allowlist === undefined ? undefined : sortStrings(w.allowlist),
       lowerOwners,
       allWrapperNames,
       violations,
@@ -1141,7 +1716,7 @@ const evaluateDecoded = (
     const denylist = checkWrapperNameList({
       wrapperId: w.wrapperId,
       listName: "denylist",
-      names: w.denylist,
+      names: w.denylist === undefined ? undefined : sortStrings(w.denylist),
       lowerOwners,
       allWrapperNames,
       violations,
@@ -1149,7 +1724,7 @@ const evaluateDecoded = (
     const unsetNames = checkWrapperNameList({
       wrapperId: w.wrapperId,
       listName: "unsetNames",
-      names: w.unsetNames,
+      names: w.unsetNames === undefined ? undefined : sortStrings(w.unsetNames),
       lowerOwners,
       allWrapperNames,
       violations,

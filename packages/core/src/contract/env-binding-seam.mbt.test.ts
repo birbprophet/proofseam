@@ -9,14 +9,22 @@ import * as Str from "effect/String";
 const SAFE_DEFAULT_EXPRS = [
   'env.FLAG === "true"',
   'env.FLAG === "1"',
-  'env.FLAG ?? "false"',
+  "env.FLAG === true",
+  'process.env.FLAG === "true"',
+  '(env.FLAG ?? "false") === "true"',
+  '(env.FLAG ?? "0") === "1"',
+  '(env.FLAG || "false") === "true"',
+  '(env.FLAG ?? "") === "true"',
+  "(env.FLAG ?? false) === true",
   "env.FLAG ?? false",
-  'env.FLAG ?? "0"',
   'env.FLAG ?? ""',
+  "env.FLAG ?? 0",
+  "env.FLAG || false",
+  'env.FLAG || ""',
   "false",
-  '"false"',
-  '"0"',
   "0",
+  '""',
+  "''",
 ] as const;
 
 const TRUTHY_DEFAULT_EXPRS = [
@@ -31,16 +39,29 @@ const TRUTHY_DEFAULT_EXPRS = [
   '"enabled"',
   '"allow"',
   '"all"',
+  '"false"',
+  '"0"',
+  'Boolean(env.FLAG ?? "false")',
+  'Boolean(env.FLAG || "false")',
+  'Boolean(env.FLAG ?? "0")',
+  "Boolean(env.FLAG)",
+  'env.FLAG ?? "false"',
+  'env.FLAG ?? "0"',
   "env.FLAG ?? true",
   'env.FLAG ?? "true"',
   "env.FLAG ?? '1'",
   "env.FLAG || true",
+  'env.FLAG || "1"',
   'env.FLAG || "yes"',
   'env.FLAG !== "false"',
   "env.FLAG != '0'",
   "env.FLAG !== false",
+  'env.FLAG == "true"',
+  'env.FLAG === "false"',
   "env.FLAG === undefined || env.FLAG",
   "env.FLAG === undefined ? true : false",
+  "isEnabled(env.FLAG)",
+  'env.FLAG === "true" || true',
   "   ",
 ] as const;
 
@@ -87,6 +108,7 @@ const baseValidInput = (): C.EnvBindingInput => ({
       name: "SIGNING_KEY",
       kind: "secret",
       necessity: "required",
+      unsetBehavior: "fail-closed",
       symbol: "SIGNING_KEY",
       sourcePath: "src/worker.ts",
     },
@@ -229,6 +251,7 @@ it.effect(
             readonly name: string;
             readonly kind: C.EnvBindingKind;
             readonly optional: boolean;
+            readonly requiredDefaultOff: boolean;
             readonly expr: string;
             readonly mode: "passthrough" | "allowlist";
           }> = [];
@@ -237,6 +260,7 @@ it.effect(
               name: `ENV_VAR_${String(i)}`,
               kind: "env",
               optional: i < optionalCount,
+              requiredDefaultOff: t.int(0, 1) === 1,
               expr: t.pick(SAFE_DEFAULT_EXPRS) ?? "false",
               mode: t.int(0, 1) === 0 ? "passthrough" : "allowlist",
             });
@@ -246,6 +270,7 @@ it.effect(
               name: `SECRET_VAR_${String(i)}`,
               kind: "secret",
               optional: envCount + i < optionalCount,
+              requiredDefaultOff: t.int(0, 1) === 1,
               expr: t.pick(SAFE_DEFAULT_EXPRS) ?? "false",
               mode: t.int(0, 1) === 0 ? "passthrough" : "allowlist",
             });
@@ -273,21 +298,24 @@ it.effect(
           Effect.sync(() => {
             const runtimeBindings: Array<C.WorkerRuntimeBinding> = Arr.map(
               entries,
-              (e) =>
-                e.optional
-                  ? {
-                      name: e.name,
-                      kind: e.kind,
-                      necessity: "optional",
-                      defaultOffWhenUnset: true,
-                      unsetBehavior: "default-off",
-                      defaultExpression: e.expr,
-                    }
-                  : {
-                      name: e.name,
-                      kind: e.kind,
-                      necessity: "required",
-                    }
+              (e): C.WorkerRuntimeBinding => {
+                if (e.optional || e.requiredDefaultOff) {
+                  return {
+                    name: e.name,
+                    kind: e.kind,
+                    necessity: e.optional ? "optional" : "required",
+                    defaultOffWhenUnset: true,
+                    unsetBehavior: "default-off",
+                    defaultExpression: e.expr,
+                  };
+                }
+                return {
+                  name: e.name,
+                  kind: e.kind,
+                  necessity: "required",
+                  unsetBehavior: "fail-closed",
+                };
+              }
             );
             const stackBindings: Array<C.StackIacBinding> = Arr.map(
               entries,
@@ -363,9 +391,8 @@ it.effect(
             assert.strictEqual(v1.totals.deployWrappers, wrapperModes.length);
             assert.strictEqual(v1.totals.secretGrants, secretGrants.length);
             assert.strictEqual(v1.totals.checkedBindings, entries.length);
-            const optionalTotal = Arr.filter(entries, (e) => e.optional).length;
-            assert.strictEqual(v1.totals.defaultOffChecked, optionalTotal);
-            assert.strictEqual(v1.totals.defaultOffSatisfied, optionalTotal);
+            assert.strictEqual(v1.totals.defaultOffChecked, entries.length);
+            assert.strictEqual(v1.totals.defaultOffSatisfied, entries.length);
             const jsonRound = C.evaluateEnvBindingSeamJson(
               C.canonicalJson(input)
             );
@@ -412,13 +439,16 @@ const FAULT_CASES = [
   "nonSecretGrantedAsSecret",
   "defaultOffMissingFlag",
   "defaultOffMissingBehavior",
+  "defaultOffMissingExpr",
   "defaultOffRequiredMissing",
+  "requiredMissingUnsetBehavior",
   "defaultOffFalse",
   "defaultOnBehavior",
   "optionalFailClosed",
   "ambiguousBehavior",
   "unsetBehaviorValue",
   "truthyDefaultExpr",
+  "booleanFalseFallbackExpr",
 ] as const;
 
 type FaultCase = (typeof FAULT_CASES)[number];
@@ -460,13 +490,16 @@ const EXPECTED_FAULT_CODE: Readonly<
   nonSecretGrantedAsSecret: "non-secret-granted-as-secret",
   defaultOffMissingFlag: "default-off-missing",
   defaultOffMissingBehavior: "default-off-missing",
+  defaultOffMissingExpr: "default-off-missing",
   defaultOffRequiredMissing: "default-off-missing",
+  requiredMissingUnsetBehavior: "default-off-missing",
   defaultOffFalse: "default-off-violated",
   defaultOnBehavior: "default-off-violated",
   optionalFailClosed: "default-off-violated",
   ambiguousBehavior: "ambiguous-unset-behavior",
   unsetBehaviorValue: "ambiguous-unset-behavior",
   truthyDefaultExpr: "truthy-default-expression",
+  booleanFalseFallbackExpr: "truthy-default-expression",
 };
 
 const mutateFault = (
@@ -697,6 +730,7 @@ const mutateFault = (
             kind: rt1.kind,
             necessity: "optional",
             unsetBehavior: "default-off",
+            defaultExpression: 'env.ENABLE_HEDGING === "true"',
           },
           rt2,
           rt3,
@@ -712,6 +746,23 @@ const mutateFault = (
             kind: rt1.kind,
             necessity: "optional",
             defaultOffWhenUnset: true,
+            defaultExpression: 'env.ENABLE_HEDGING === "true"',
+          },
+          rt2,
+          rt3,
+        ],
+      };
+    case "defaultOffMissingExpr":
+      return {
+        ...base,
+        runtimeBindings: [
+          rt0,
+          {
+            name: rt1.name,
+            kind: rt1.kind,
+            necessity: "optional",
+            defaultOffWhenUnset: true,
+            unsetBehavior: "default-off",
           },
           rt2,
           rt3,
@@ -721,6 +772,20 @@ const mutateFault = (
       return {
         ...base,
         runtimeBindings: [{ ...rt0, defaultOffRequired: true }, rt1, rt2, rt3],
+      };
+    case "requiredMissingUnsetBehavior":
+      return {
+        ...base,
+        runtimeBindings: [
+          {
+            name: rt0.name,
+            kind: rt0.kind,
+            necessity: "required",
+          },
+          rt1,
+          rt2,
+          rt3,
+        ],
       };
     case "defaultOffFalse":
       return {
@@ -773,6 +838,19 @@ const mutateFault = (
         runtimeBindings: [
           rt0,
           { ...rt1, defaultExpression: 'env.ENABLE_HEDGING !== "false"' },
+          rt2,
+          rt3,
+        ],
+      };
+    case "booleanFalseFallbackExpr":
+      return {
+        ...base,
+        runtimeBindings: [
+          rt0,
+          {
+            ...rt1,
+            defaultExpression: 'Boolean(env.ENABLE_HEDGING ?? "false")',
+          },
           rt2,
           rt3,
         ],
@@ -849,7 +927,31 @@ const SOURCE_FAULTS = [
   "substringOnlySymbol",
   "shellUnset",
   "shellUnsetFlag",
+  "shellUnsetFuncFlag",
+  "shellUnsetDoubleDash",
+  "shellUnsetQuoted",
+  "shellUnsetSingleQuoted",
+  "shellUnsetContinuation",
+  "shellUnsetSplitWord",
+  "shellUnsetDynamic",
+  "shellUnsetAfterPrefix",
+  "shellUnsetAfterSep",
+  "shellEnvUnset",
+  "shellEnvUnsetEquals",
+  "shellEnvUnsetLong",
+  "shellEnvUnsetCompact",
+  "shellEnvUnsetDynamic",
+  "shellEnvIgnore",
+  "shellEnvIgnoreLong",
+  "shellEnvIgnoreDash",
+  "shellEnvIgnorePartialResupply",
+  "shellEnvIgnoreFullResupply",
+  "shellEnvSplitString",
+  "shellEvalUnset",
+  "shellCmdSubstUnset",
   "shellCommentedUnset",
+  "shellEchoUnset",
+  "shellPrintfUnset",
   "missingWrapperSource",
 ] as const;
 
@@ -948,10 +1050,154 @@ it.effect(
                   "#!/usr/bin/env bash\nunset -v SIGNING_KEY\n"
                 );
                 break;
+              case "shellUnsetFuncFlag":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nunset -f API_ORIGIN\n"
+                );
+                break;
+              case "shellUnsetDoubleDash":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nunset -- ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellUnsetQuoted":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nunset "ENABLE_HEDGING"\n'
+                );
+                break;
+              case "shellUnsetSingleQuoted":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nunset 'API_ORIGIN'\n"
+                );
+                break;
+              case "shellUnsetContinuation":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nunset \\\n  ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellUnsetSplitWord":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nunset ENABLE_\\\nHEDGING\n"
+                );
+                break;
+              case "shellUnsetDynamic":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nunset "${TARGET}"\n'
+                );
+                break;
+              case "shellUnsetAfterPrefix":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nFOO=bar unset ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellUnsetAfterSep":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\necho ok && unset ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellEnvUnset":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nenv -u API_ORIGIN deploy\n"
+                );
+                break;
+              case "shellEnvUnsetEquals":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nenv --unset=API_ORIGIN deploy\n"
+                );
+                break;
+              case "shellEnvUnsetLong":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nenv --unset API_ORIGIN deploy\n"
+                );
+                break;
+              case "shellEnvUnsetCompact":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nenv -uAPI_ORIGIN deploy\n"
+                );
+                break;
+              case "shellEnvUnsetDynamic":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nenv -u "$TARGET" deploy\n'
+                );
+                break;
+              case "shellEnvIgnore":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nenv -i deploy\n"
+                );
+                break;
+              case "shellEnvIgnoreLong":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nenv --ignore-environment deploy\n"
+                );
+                break;
+              case "shellEnvIgnoreDash":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nenv - deploy\n"
+                );
+                break;
+              case "shellEnvIgnorePartialResupply":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nenv -i API_ORIGIN="$API_ORIGIN" deploy\n'
+                );
+                break;
+              case "shellEnvIgnoreFullResupply":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nenv -i API_ORIGIN="$API_ORIGIN" ENABLE_HEDGING="$ENABLE_HEDGING" SIGNING_KEY="$SIGNING_KEY" SHADOW_SECRET="$SHADOW_SECRET" deploy\n'
+                );
+                break;
+              case "shellEnvSplitString":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nenv -S "deploy"\n'
+                );
+                break;
+              case "shellEvalUnset":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\neval "unset API_ORIGIN"\n'
+                );
+                break;
+              case "shellCmdSubstUnset":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nout="$(unset ENABLE_HEDGING)"\n'
+                );
+                break;
               case "shellCommentedUnset":
                 replace(
                   "scripts/deploy.sh",
                   "#!/usr/bin/env bash\n# unset ENABLE_HEDGING\necho ok\n"
+                );
+                break;
+              case "shellEchoUnset":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\necho unset ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellPrintfUnset":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nprintf "unset %s" ENABLE_HEDGING\n'
                 );
                 break;
               case "missingWrapperSource":
@@ -963,7 +1209,13 @@ it.effect(
               sources,
             });
             assert.isNotNull(res.sourcesDigest, fault);
-            if (fault === "valid" || fault === "shellCommentedUnset") {
+            if (
+              fault === "valid" ||
+              fault === "shellCommentedUnset" ||
+              fault === "shellEchoUnset" ||
+              fault === "shellPrintfUnset" ||
+              fault === "shellEnvIgnoreFullResupply"
+            ) {
               assert.isTrue(
                 res.accepted,
                 `${fault}: ${JSON.stringify(res.violations)}`
@@ -971,8 +1223,45 @@ it.effect(
               return;
             }
             assert.isFalse(res.accepted, fault);
-            if (fault === "shellUnset" || fault === "shellUnsetFlag") {
+            if (
+              fault === "shellUnset" ||
+              fault === "shellUnsetFlag" ||
+              fault === "shellUnsetFuncFlag" ||
+              fault === "shellUnsetDoubleDash" ||
+              fault === "shellUnsetQuoted" ||
+              fault === "shellUnsetSingleQuoted" ||
+              fault === "shellUnsetContinuation" ||
+              fault === "shellUnsetSplitWord" ||
+              fault === "shellUnsetDynamic" ||
+              fault === "shellUnsetAfterPrefix" ||
+              fault === "shellUnsetAfterSep" ||
+              fault === "shellEnvUnset" ||
+              fault === "shellEnvUnsetEquals" ||
+              fault === "shellEnvUnsetLong" ||
+              fault === "shellEnvUnsetCompact" ||
+              fault === "shellEnvUnsetDynamic" ||
+              fault === "shellEnvIgnore" ||
+              fault === "shellEnvIgnoreLong" ||
+              fault === "shellEnvIgnoreDash" ||
+              fault === "shellEnvIgnorePartialResupply" ||
+              fault === "shellEnvSplitString" ||
+              fault === "shellEvalUnset" ||
+              fault === "shellCmdSubstUnset"
+            ) {
               assert.isTrue(hasCode(res, "wrapper-silent-strip"), fault);
+              if (fault === "shellEnvIgnorePartialResupply") {
+                const stripped = Arr.map(
+                  Arr.filter(
+                    res.violations,
+                    (v) => v.code === "wrapper-silent-strip"
+                  ),
+                  (v) => v.binding
+                );
+                assert.notInclude(stripped, "API_ORIGIN");
+                assert.include(stripped, "ENABLE_HEDGING");
+                assert.include(stripped, "SIGNING_KEY");
+                assert.include(stripped, "SHADOW_SECRET");
+              }
             } else if (
               fault === "missingSource" ||
               fault === "conflictingSource" ||
@@ -1178,5 +1467,119 @@ it.effect(
           )
         )
       );
+    })
+);
+
+it.effect(
+  "produces order-invariant verdict digests, violations, and totals on rejected manifests with duplicates",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x0554_0002,
+        runs: 60,
+        gen: (t) => ({ permSeed: t.int(1, 50_000) }),
+        prop: ({ permSeed }) =>
+          Effect.sync(() => {
+            const base = baseValidInput();
+            const [rt0, rt1, rt2, rt3] = base.runtimeBindings;
+            const [st0, st1, st2, st3] = base.stackBindings;
+            const [w0, w1] = base.deployWrappers;
+            const [g0, g1] = base.secretGrants;
+            if (
+              !rt0 ||
+              !rt1 ||
+              !rt2 ||
+              !rt3 ||
+              !st0 ||
+              !st1 ||
+              !st2 ||
+              !st3 ||
+              !w0 ||
+              !w1 ||
+              !g0 ||
+              !g1
+            )
+              return;
+            const badRt1: C.WorkerRuntimeBinding = {
+              ...rt1,
+              defaultExpression: 'Boolean(env.ENABLE_HEDGING ?? "false")',
+            };
+            const badRt0: C.WorkerRuntimeBinding = {
+              name: rt0.name,
+              kind: "secret",
+              necessity: "required",
+            };
+            const badSt0: C.StackIacBinding = {
+              ...st0,
+              kind: "secret",
+              source: "unset",
+            };
+            const badG1: C.SecretGrantEntry = {
+              ...g1,
+              status: "denied",
+            };
+            const dupInput: C.EnvBindingInput = {
+              ...base,
+              runtimeBindings: [rt0, badRt0, rt1, badRt1, rt2, rt3],
+              stackBindings: [st0, badSt0, st1, st2, st3],
+              deployWrappers: [
+                w0,
+                { ...w1, wrapperId: w0.wrapperId, denylist: ["API_ORIGIN"] },
+                w1,
+              ],
+              secretGrants: [g0, g1, badG1],
+            };
+            let cursor = permSeed;
+            const pickIdx = (max: number) => {
+              cursor = (cursor * 1664525 + 1013904223) >>> 0;
+              return cursor % (max + 1);
+            };
+            const permuted: C.EnvBindingInput = {
+              ...dupInput,
+              runtimeBindings: shuffleWith(dupInput.runtimeBindings, pickIdx),
+              stackBindings: shuffleWith(dupInput.stackBindings, pickIdx),
+              deployWrappers: shuffleWith(dupInput.deployWrappers, pickIdx),
+              secretGrants: shuffleWith(dupInput.secretGrants, pickIdx),
+            };
+            const v1 = C.evaluateEnvBindingSeam(dupInput);
+            const v2 = C.evaluateEnvBindingSeam(permuted);
+            assert.isFalse(v1.accepted);
+            assert.isTrue(hasCode(v1, "duplicate-binding"));
+            assert.isTrue(hasCode(v1, "truthy-default-expression"));
+            assert.isTrue(hasCode(v1, "default-off-missing"));
+            assert.isTrue(hasCode(v1, "missing-in-stack-iac"));
+            assert.strictEqual(v1.totals.defaultOffChecked, 4);
+            assert.strictEqual(v1.totals.defaultOffSatisfied, 2);
+            assert.deepStrictEqual(v2, v1);
+            assert.strictEqual(v2.inputDigest, v1.inputDigest);
+            assert.strictEqual(v2.verdictDigest, v1.verdictDigest);
+            const s1 = C.evaluateEnvBindingSeamWithSources({
+              input: dupInput,
+              sources: [
+                ...baseValidSources(),
+                { path: "src/worker.ts", content: "export const alt = 1;\n" },
+              ],
+            });
+            const s2 = C.evaluateEnvBindingSeamWithSources({
+              input: permuted,
+              sources: [
+                { path: "src/worker.ts", content: "export const alt = 1;\n" },
+                ...[...baseValidSources()].reverse(),
+              ],
+            });
+            assert.deepStrictEqual(s2, s1);
+            assert.strictEqual(s2.verdictDigest, s1.verdictDigest);
+            assert.strictEqual(s2.sourcesDigest, s1.sourcesDigest);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isFunction(C.evaluateEnvBindingSeam);
+      assert.isFunction(C.evaluateEnvBindingSeamJson);
+      assert.isFunction(C.evaluateEnvBindingSeamWithSources);
+      assert.isFunction(C.decodeEnvBindingInput);
+      assert.isFunction(C.decodeEnvBindingInputJson);
+      assert.isFunction(C.isTruthyDefaultExpression);
+      assert.isFunction(C.refuseEnvBindingSeam);
+      assert.isFunction(C.envBindingSourcePaths);
     })
 );

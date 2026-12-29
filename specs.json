@@ -25024,7 +25024,8 @@
     },
     "packages/core/src/contract/env-binding-seam.mbt.test.ts": {
       "covers": [
-        "packages/core/src/contract/env-binding-seam.ts"
+        "packages/core/src/contract/env-binding-seam.ts",
+        "packages/core/src/contract/index.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -25258,8 +25259,8 @@
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (binding.unsetBehavior === undefined) {",
-          "replace": "if (false) {",
+          "find": "    if (binding.unsetBehavior === undefined) {\n      ok = false;",
+          "replace": "    if (false) {\n      ok = false;",
           "killedBy": "exhaustively detects every single-layer omission, silent strip, kind drift, grant drift, and default-off fault"
         },
         {
@@ -25270,38 +25271,56 @@
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "if (binding.defaultExpression === undefined) {\n      ok = false;\n      violations.push({\n        code: \"default-off-missing\",",
+          "replace": "if (false) {\n      ok = false;\n      violations.push({\n        code: \"default-off-missing\",",
+          "killedBy": "exhaustively detects every single-layer omission, silent strip, kind drift, grant drift, and default-off fault"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "} else if (binding.unsetBehavior === undefined) {\n    ok = false;\n    violations.push({\n      code: \"default-off-missing\",",
+          "replace": "} else if (false) {\n    ok = false;\n    violations.push({\n      code: \"default-off-missing\",",
+          "killedBy": "exhaustively detects every single-layer omission, silent strip, kind drift, grant drift, and default-off fault"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
           "find": "if (trimmed === \"\") return true;",
           "replace": "if (trimmed === \"\") return false;",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (TRUTHY_LITERAL_RE.test(trimmed)) return true;",
-          "replace": "if (false) return true;",
+          "find": "if (SAFE_FALSY_LITERAL_RE.test(trimmed)) return false;",
+          "replace": "if (false) return false;",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (TRUTHY_FALLBACK_RE.test(trimmed)) return true;",
-          "replace": "if (false) return true;",
+          "find": "if (SAFE_STRICT_EQ_ENABLE_RE.test(trimmed)) return false;",
+          "replace": "if (false) return false;",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (NEGATED_FALSE_RE.test(trimmed)) return true;",
-          "replace": "if (false) return true;",
+          "find": "if (SAFE_FALLBACK_STRICT_EQ_RE.test(trimmed)) return false;",
+          "replace": "if (false) return false;",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (UNDEFINED_ENABLED_RE.test(trimmed)) return true;",
-          "replace": "if (false) return true;",
+          "find": "if (SAFE_FALSY_FALLBACK_RE.test(trimmed)) return false;",
+          "replace": "if (false) return false;",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (shell && ch === \"#\") {",
-          "replace": "if (false) {",
+          "find": "if (SAFE_FALSY_FALLBACK_RE.test(trimmed)) return false;\n  return true;\n};",
+          "replace": "if (SAFE_FALSY_FALLBACK_RE.test(trimmed)) return false;\n  return false;\n};",
+          "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "    if (ch === \"#\") {\n      while (i < n && content[i] !== \"\\n\") i += 1;\n      continue;\n    }",
+          "replace": "    if (ch === \"#\") {\n      i += 1;\n      continue;\n    }",
           "killedBy": "verifies source files, active guard symbols, and shell unset directives fail-closed"
         },
         {
@@ -25348,9 +25367,57 @@
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (shellUnsets.has(name)) {",
+          "find": "if (scan.strippedNames.has(name)) {",
           "replace": "if (false) {",
           "killedBy": "verifies source files, active guard symbols, and shell unset directives fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "for (const reason of sortStrings(Arr.dedupe(scan.unresolvedReasons))) {",
+          "replace": "for (const reason of ([] as ReadonlyArray<string>)) {",
+          "killedBy": "verifies source files, active guard symbols, and shell unset directives fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "if (ignoreEnv) {\n            if (declaredNames.length === 0) {",
+          "replace": "if (false) {\n            if (declaredNames.length === 0) {",
+          "killedBy": "verifies source files, active guard symbols, and shell unset directives fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "if (!reSupplied.has(name)) {\n                strippedNames.add(name);\n              }",
+          "replace": "if (false) {\n                strippedNames.add(name);\n              }",
+          "killedBy": "verifies source files, active guard symbols, and shell unset directives fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "if (head.value === \"eval\") {",
+          "replace": "if (false) {",
+          "killedBy": "verifies source files, active guard symbols, and shell unset directives fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "const skipLineContinuation = (content: string, idx: number): number => {\n  if (content[idx] !== \"\\\\\") return idx;",
+          "replace": "const skipLineContinuation = (content: string, idx: number): number => {\n  if (true) return idx;",
+          "killedBy": "verifies source files, active guard symbols, and shell unset directives fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "  const sortedStack = kit.sortBy(input.stackBindings, (b) =>\n    canonicalJson([b.name, canonicalJson(canonicalStackBinding(b))])\n  );",
+          "replace": "  const sortedStack = input.stackBindings;",
+          "killedBy": "produces order-invariant verdict digests, violations, and totals on rejected manifests with duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "runtimeSatisfied.set(\n        b.name,\n        (runtimeSatisfied.get(b.name) ?? false) && defaultOff.satisfied\n      );",
+          "replace": "runtimeSatisfied.set(b.name, runtimeSatisfied.get(b.name) ?? false);",
+          "killedBy": "produces order-invariant verdict digests, violations, and totals on rejected manifests with duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "const sortedRuntime = kit.sortBy(input.runtimeBindings, (b) =>\n    canonicalJson([b.name, canonicalJson(canonicalRuntimeBinding(b))])\n  );",
+          "replace": "const sortedRuntime = input.runtimeBindings;",
+          "killedBy": "produces order-invariant verdict digests, violations, and totals on rejected manifests with duplicates"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
@@ -25366,8 +25433,8 @@
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "const checkedWrappers = sortStrings(Arr.dedupe(body.checkedWrappers));",
-          "replace": "const checkedWrappers = Arr.dedupe(body.checkedWrappers);",
+          "find": "  const sortedWrappers = kit.sortBy(input.deployWrappers, (w) =>\n    canonicalJson([w.wrapperId, canonicalJson(canonicalWrapper(w))])\n  );",
+          "replace": "  const sortedWrappers = input.deployWrappers;",
           "killedBy": "accepts arbitrary valid 4-layer matrices and preserves order-invariant digests and totals"
         }
       ]
@@ -25376,6 +25443,7 @@
       "covers": [
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/contract.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/consumer-harness.fake.ts"
