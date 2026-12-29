@@ -44,11 +44,12 @@ export interface PolicyFieldReadReport {
 
 type Deps = ReadonlySet<string>;
 type Fn = { readonly _tag: "Fn"; readonly node: JsNode; readonly scope: Scope };
-type Obj = {
+interface Obj {
   readonly _tag: "Obj";
   readonly props: Map<string, Val>;
-  rest: Val;
-};
+  readonly rest: Array<Val>;
+  readonly scope: Scope;
+}
 type Ref = { readonly _tag: "Policy"; readonly depth: number } | Fn | Obj;
 interface Val {
   readonly deps: Deps;
@@ -59,7 +60,6 @@ interface Scope {
   readonly cells: Map<string, Val>;
   readonly parent?: Scope | undefined;
 }
-type Reads = ReadonlyMap<string, number>;
 type Write = (name: string, val: Val) => void;
 
 const MAX_STEPS = 1_000_000;
@@ -69,7 +69,9 @@ const EMPTY: Val = { deps: NONE, refs: [] };
 const UNDEFINED: Val = { ...EMPTY, key: "undefined" };
 const words = (raw: string): ReadonlySet<string> =>
   new Set(Str.split(" ")(raw));
-const FALSY = words("undefined boolean:false number:0 string: ?falsy");
+const FALSY = words(
+  "undefined object:null boolean:false number:0 string: bigint:0"
+);
 const MUTATORS = words("push unshift add clear delete pop set shift splice");
 const TRANSPARENT = words(
   "ChainExpression ParenthesizedExpression TSAsExpression TSNonNullExpression TSSatisfiesExpression"
@@ -99,6 +101,7 @@ const lineOf = (node: JsNode): number =>
 const union = (...sets: ReadonlyArray<Deps>): Deps =>
   new Set(A.flatMap(sets, (set) => [...set]));
 const opaque = (deps: Deps): Val => ({ deps, refs: [] });
+const refer = (ref: Ref): Val => ({ deps: NONE, refs: [ref] });
 const taint = (val: Val, deps: Deps): Val => ({
   ...val,
   deps: union(val.deps, deps),
@@ -112,11 +115,7 @@ const joinAll = (vals: ReadonlyArray<Val>): Val => ({
 });
 const literal = (value: unknown): Val => ({
   ...EMPTY,
-  ...(typeof value === "string" ||
-  typeof value === "number" ||
-  typeof value === "boolean"
-    ? { key: `${typeof value}:${String(value)}` }
-    : {}),
+  key: `${typeof value}:${String(value)}`,
 });
 const truthOf = (val: Val): boolean | undefined =>
   val.key === undefined ? undefined : !FALSY.has(val.key);
@@ -129,10 +128,11 @@ const interpret = (
   input: PolicyFieldReadInput,
   program: JsNode,
   report: (code: PolicyFieldReadCode, node: JsNode, subject: string) => void
-): { readonly line: number; readonly live: Deps; readonly reads: Reads } => {
-  const { evaluator, parameter, policyPath } = input;
-  const declared = new Set(input.declaredFields);
-  const reads = new Map<string, number>();
+): ReadonlyArray<string> => {
+  const { declaredFields, evaluator, parameter, policyPath } = input;
+  const fields = A.sort(A.dedupe(declaredFields), Order.String);
+  const declared = new Set(fields);
+  const reads = new Map<string, JsNode>();
   const live = new Set<string>();
   const active = new Set<unknown>();
   let steps = 0;
@@ -158,20 +158,19 @@ const interpret = (
       if (ref._tag === "Fn") return EMPTY;
       if (ref._tag === "Obj") {
         const known = key === undefined ? undefined : ref.props.get(key);
-        if (known !== undefined && ref.rest === EMPTY) return known;
-        return joinAll([
-          known ?? ref.rest,
-          ref.rest,
-          ...(key === undefined ? ref.props.values() : []),
-        ]);
+        if (known !== undefined && ref.rest.length === 0) return known;
+        const open = known ? [known] : [...ref.props.values()];
+        const parts = key === undefined || known ? open : [];
+        return { ...joinAll([...parts, ...ref.rest]), key: undefined };
       }
       if (key === undefined) report("dynamic-policy-key", node, evaluator);
       else if (ref.depth < policyPath.length)
         return key === policyPath[ref.depth]
-          ? { ...EMPTY, refs: [{ _tag: "Policy", depth: ref.depth + 1 }] }
+          ? refer({ _tag: "Policy", depth: ref.depth + 1 })
           : EMPTY;
       else if (declared.has(key)) {
-        reads.set(key, Math.min(reads.get(key) ?? Infinity, lineOf(node)));
+        const first = reads.get(key) ?? node;
+        reads.set(key, lineOf(node) < lineOf(first) ? node : first);
         return opaque(new Set([key]));
       } else report("undeclared-policy-field", node, key);
       return EMPTY;
@@ -189,7 +188,8 @@ const interpret = (
         if (ref._tag === "Fn") fns.push(ref);
         else if (ref._tag === "Policy")
           report("policy-escape", node, evaluator);
-        else for (const part of [ref.rest, ...ref.props.values()]) visit(part);
+        else
+          for (const part of [...ref.rest, ...ref.props.values()]) visit(part);
       }
     };
     visit(root);
@@ -211,6 +211,12 @@ const interpret = (
     const parts = scope === frame.scope ? [next] : [lookup(name), next];
     scope?.cells.set(name, joinAll(parts));
   };
+  const makeObj = (): Obj => ({
+    _tag: "Obj",
+    props: new Map(),
+    rest: [],
+    scope: frame.scope,
+  });
   const nameOf = (node: JsNode): string => String(node["name"]);
   const keyOf = (node: JsNode, slot: string): string | undefined => {
     const key = at(node, slot);
@@ -220,8 +226,9 @@ const interpret = (
     return known === undefined ? undefined : Str.replace(/^\w+:/u, "")(known);
   };
   const setProp = (obj: Obj, key: string | undefined, val: Val): void => {
-    if (key === undefined) obj.rest = joinAll([obj.rest, val]);
-    else obj.props.set(key, joinAll([obj.props.get(key) ?? val, val]));
+    const old = key === undefined ? undefined : obj.props.get(key);
+    if (key === undefined) obj.rest.push(val);
+    else obj.props.set(key, old === undefined ? val : joinAll([old, val]));
   };
   const partKey = (part: JsNode, index: number): string | undefined =>
     jsKind(part) === "Property" ? keyOf(part, "key") : String(index);
@@ -230,13 +237,19 @@ const interpret = (
       case "Identifier":
         write(nameOf(pattern), val);
         return;
-      case "MemberExpression":
-        for (const ref of evaluate(at(pattern, "object")).refs)
+      case "MemberExpression": {
+        const { refs } = evaluate(at(pattern, "object"));
+        const key = keyOf(pattern, "property");
+        for (const ref of refs) {
           if (ref._tag === "Policy")
             report("policy-mutation", pattern, evaluator);
-          else if (ref._tag === "Obj")
-            setProp(ref, keyOf(pattern, "property"), taint(val, pcOf()));
+          if (ref._tag !== "Obj") continue;
+          const isStrong = refs.length === 1 && ref.scope === frame.scope;
+          if (isStrong) ref.props.delete(key ?? "");
+          setProp(ref, key, taint(val, pcOf()));
+        }
         return;
+      }
       case "AssignmentPattern": {
         const parts = [val, evaluate(at(pattern, "right"))];
         bind(at(pattern, "left"), joinAll(parts), write);
@@ -251,13 +264,8 @@ const interpret = (
       case "ArrayPattern":
       case "ObjectPattern":
         for (const [index, part] of partsOf(pattern))
-          bind(
-            part,
-            jsKind(part) === "RestElement"
-              ? val
-              : member(val, partKey(part, index), part),
-            write
-          );
+          if (jsKind(part) === "RestElement") bind(part, val, write);
+          else bind(part, member(val, partKey(part, index), part), write);
         return;
       case "<none>":
         return;
@@ -291,15 +299,26 @@ const interpret = (
     const results = branch(deps, () =>
       A.map(fns, (fn) => flatten(invoke(fn, pick), node))
     );
-    const obj: Obj = { _tag: "Obj", props: new Map(), rest: EMPTY };
-    return { deps: union(deps, ...results), refs: [obj] };
+    return { deps: union(deps, ...results), refs: [makeObj()] };
+  };
+  const evaluateMember = (node: JsNode) => {
+    const receiver = evaluate(at(node, "object"));
+    const key = keyOf(node, "property");
+    const isIndexed = node["computed"] === true;
+    const index = isIndexed ? evaluate(at(node, "property")).deps : NONE;
+    return { key, receiver, val: taint(member(receiver, key, node), index) };
   };
   const evaluateCall = (node: JsNode): Val => {
     const callee = at(node, "callee");
     const isMember = jsKind(callee) === "MemberExpression";
-    const receiver = evaluate(isMember ? at(callee, "object") : callee);
-    const key = isMember ? keyOf(callee, "property") : undefined;
-    const target = isMember ? member(receiver, key, callee) : receiver;
+    const plain = isMember ? EMPTY : evaluate(callee);
+    const {
+      key,
+      receiver,
+      val: target,
+    } = isMember
+      ? evaluateMember(callee)
+      : { key: undefined, receiver: plain, val: plain };
     const nodes = list(node, "arguments");
     const args = A.map(nodes, evaluate);
     const fns = A.filter(target.refs, (ref) => ref._tag === "Fn");
@@ -313,8 +332,7 @@ const interpret = (
     }
     const targets = MUTATORS.has(key ?? "") ? receiver.refs : [];
     for (const ref of targets)
-      if (ref._tag === "Obj")
-        ref.rest = taint(joinAll([ref.rest, ...args]), pcOf());
+      if (ref._tag === "Obj") ref.rest.push(taint(joinAll(args), pcOf()));
     return external(node, joinAll([receiver, ...args]));
   };
   const evaluateLogical = (node: JsNode): Val => {
@@ -325,17 +343,16 @@ const interpret = (
       return joinAll([left, branch(left.deps, right)]);
     if (left.key !== undefined) return truthOf(left) === isOr ? left : right();
     const other = branch(left.deps, right);
-    const key = isOr ? "?truthy" : "?falsy";
-    const isFixed = truthOf(other) === isOr;
-    return { ...joinAll([left, other]), key: isFixed ? key : undefined };
+    const isFixed = other.key === `boolean:${String(isOr)}`;
+    return isFixed ? other : joinAll([left, other]);
   };
   const evaluateBinary = (node: JsNode): Val => {
     const sides = A.map(["left", "right"], (side) => evaluate(at(node, side)));
-    const keys = A.map(sides, (side) => side.key ?? "?");
+    const [left, right] = A.map(sides, (side) => side.key);
     const operator = node["operator"];
     const isEquality = operator === "===" || operator === "!==";
-    if (isEquality && !A.some(keys, Str.startsWith("?")))
-      return literal((keys[0] === keys[1]) === (operator === "==="));
+    if (isEquality && left !== undefined && right !== undefined)
+      return literal((left === right) === (operator === "==="));
     return opaque(
       operator === "+"
         ? flatten(joinAll(sides), node)
@@ -352,14 +369,14 @@ const interpret = (
     return next;
   };
   const evaluateObject = (node: JsNode): Val => {
-    const obj: Obj = { _tag: "Obj", props: new Map(), rest: EMPTY };
+    const obj = makeObj();
     for (const [index, part] of partsOf(node)) {
       const isSpread = jsKind(part) === "SpreadElement";
       const value = jsKind(part) === "Property" ? at(part, "value") : part;
       const key = isSpread ? undefined : partKey(part, index);
       setProp(obj, key, evaluate(value));
     }
-    return { ...EMPTY, refs: [obj] };
+    return refer(obj);
   };
   const evaluateChoice = (node: JsNode): Val => {
     const test = evaluate(at(node, "test"));
@@ -373,13 +390,10 @@ const interpret = (
     frame.ended &&= ended;
     return settle([left, right]);
   };
-  const functionOf = (node: JsNode): Val => ({
-    ...EMPTY,
-    refs: [{ _tag: "Fn", node, scope: frame.scope }],
-  });
+  const functionOf = (node: JsNode): Val =>
+    refer({ _tag: "Fn", node, scope: frame.scope });
   const evaluateKind = (node: JsNode): Val => {
     const operand = at(node, "argument");
-    const parts = () => A.map(list(node, "expressions"), evaluate);
     if (INERT.has(jsKind(node))) return UNDEFINED;
     switch (jsKind(node)) {
       case "BlockStatement":
@@ -415,28 +429,25 @@ const interpret = (
       case "FunctionExpression":
         return functionOf(node);
       case "TemplateLiteral":
-        return opaque(flatten(joinAll(parts()), node));
+        for (const part of list(node, "expressions"))
+          flatten(evaluate(part), part);
+        return EMPTY;
       case "ArrayExpression":
       case "ObjectExpression":
         return evaluateObject(node);
-      case "MemberExpression": {
-        const object = evaluate(at(node, "object"));
-        return member(object, keyOf(node, "property"), node);
-      }
+      case "MemberExpression":
+        return evaluateMember(node).val;
       case "CallExpression":
       case "NewExpression":
         return evaluateCall(node);
       case "SpreadElement":
         return opaque(flatten(evaluate(operand), node));
-      case "UnaryExpression":
-      case "UpdateExpression": {
+      case "UnaryExpression": {
         const val = evaluate(operand);
-        const operator = String(node["operator"]);
-        if (operator === "void") return UNDEFINED;
-        if (operator === "!" && val.key !== undefined)
+        if (node["operator"] === "void") return UNDEFINED;
+        if (node["operator"] === "!" && val.key !== undefined)
           return literal(truthOf(val) === false);
-        if (A.contains(["delete", "++", "--"], operator))
-          bind(operand, opaque(val.deps), assign);
+        if (node["operator"] === "delete") bind(operand, EMPTY, assign);
         return opaque(val.deps);
       }
       case "BinaryExpression":
@@ -448,8 +459,6 @@ const interpret = (
         return evaluateChoice(node);
       case "AssignmentExpression":
         return evaluateAssignment(node);
-      case "SequenceExpression":
-        return parts().at(-1) ?? EMPTY;
       default:
         report("unhandled-syntax", node, jsKind(node));
         return EMPTY;
@@ -507,19 +516,21 @@ const interpret = (
       Str.startsWith("Export")(jsKind(node)) ? at(node, "declaration") : node
     )
   );
-  const [entry] = lookup(evaluator).refs;
+  const [entry, ...others] = lookup(evaluator).refs;
   const node = entry?._tag === "Fn" ? entry.node : program;
-  const line = lineOf(node);
-  if (entry?._tag !== "Fn" || list(node, "params")[parameter] === undefined) {
-    report("evaluator-not-found", node, evaluator);
-    return { line, live, reads };
+  const isKnown = list(node, "params")[parameter] !== undefined;
+  if (entry?._tag === "Fn" && others.length === 0 && isKnown) {
+    const policy = refer({ _tag: "Policy", depth: 0 });
+    const args = (index: number) => (index === parameter ? policy : EMPTY);
+    for (const dep of flatten(invoke(entry, args), node)) live.add(dep);
+  } else report("evaluator-not-found", node, evaluator);
+  const deadFields = A.filter(fields, (field) => !live.has(field));
+  for (const field of deadFields) {
+    const isRead = reads.has(field);
+    const code = isRead ? "dead-policy-field" : "unread-policy-field";
+    report(code, reads.get(field) ?? node, field);
   }
-  const policy: Val = { ...EMPTY, refs: [{ _tag: "Policy", depth: 0 }] };
-  const verdict = invoke(entry, (index) =>
-    index === parameter ? policy : EMPTY
-  );
-  for (const dep of flatten(verdict, node)) live.add(dep);
-  return { line, live, reads };
+  return deadFields;
 };
 
 export const analyzePolicyFieldReads = (
@@ -531,8 +542,8 @@ export const analyzePolicyFieldReads = (
     const rank = Str.padStart(9, "0")(String(line));
     found.set(A.join([rank, code, subject], "\0"), { code, line, subject });
   };
-  const fields = A.sort(A.dedupe(declaredFields), Order.String);
-  if (fields.length === 0 || fields.length !== declaredFields.length)
+  const count = A.dedupe(declaredFields).length;
+  if (count === 0 || count !== declaredFields.length)
     push("invalid-declared-fields", 1, A.join(declaredFields, ","));
   const parsed = parseJsSync({ filename, source });
   for (const { message, pos = 0 } of parsed.errors) {
@@ -547,19 +558,12 @@ export const analyzePolicyFieldReads = (
   });
   for (const node of unhandled)
     push("unhandled-syntax", node.line ?? 1, node.kind);
-  const { line, live, reads } =
+  const deadFields =
     found.size > 0
-      ? { line: 1, live: NONE, reads: new Map<string, number>() }
+      ? A.sort(A.dedupe(declaredFields), Order.String)
       : interpret(input, program, (code, node, subject) => {
           push(code, lineOf(node), subject);
         });
-  const deadFields = A.filter(fields, (field) => !live.has(field));
-  for (const field of deadFields)
-    push(
-      reads.has(field) ? "dead-policy-field" : "unread-policy-field",
-      reads.get(field) ?? line,
-      field
-    );
   return {
     accepted: found.size === 0,
     deadFields,

@@ -58,9 +58,18 @@ const LIVE = {
   thrown: (f) => `if (policy.${f} < 0) throw new Error("negative");`,
   ternary: (f, i) =>
     `const e${i} = policy.${f} ? 1 : 2; if (e${i} > input.n) return "e";`,
-  message: (f) => "if (input.bad) return `limit ${policy." + f + "}`;",
+  indexed: (f, i) =>
+    `const r${i} = { a: 1, b: 2 }; if (r${i}[policy.${f}] < 2) return "r";`,
+  fallback: (f, i) =>
+    `const y${i} = (p) => p.${f} || 10; if (input.n > y${i}(policy)) return "y";`,
+  replacedProperty: (f, i) =>
+    `const x${i} = { a: 1 }; x${i}.a = policy.${f}; if (x${i}.a) return "x";`,
 } satisfies Readonly<Record<string, Snippet>>;
 const DEAD = {
+  message: (f) => "if (input.bad) return `limit ${policy." + f + "}`;",
+  overwrittenProperty: (f, i) =>
+    `const x${i} = { a: policy.${f} }; x${i}.a = input.n; if (x${i}.a) return "x";`,
+  trueDisjunct: (f) => `if (policy.${f} || true) input.f();`,
   statement: (f) => `policy.${f};`,
   logged: (f) => `console.log(policy.${f});`,
   unusedAlias: (f, i) => `const u${i} = policy.${f};`,
@@ -70,7 +79,6 @@ const DEAD = {
     `const g${i} = (a, b) => b; if (g${i}(policy.${f}, input.n)) return "g";`,
   discardedCall: (f, i) => `const r${i} = (a) => a > 1; r${i}(policy.${f});`,
   voided: (f) => `if (void policy.${f}) return "void";`,
-  sequenced: (f) => `if ((policy.${f}, input.n)) return "sequence";`,
   falseConjunct: (f) => `if (policy.${f} && false) return "never";`,
   overwritten: (f, i) =>
     `let y${i} = policy.${f}; y${i} = input.n; if (y${i}) return "y";`,
@@ -154,6 +162,8 @@ const HOSTILE: ReadonlyArray<readonly [string, PolicyFieldReadCode, string]> = [
   ["undeclared", "undeclared-policy-field", "if (policy.omega) return 1;"],
   ["try", "unhandled-syntax", "try { input.f(); } catch { return 1; }"],
   ["switch", "unhandled-syntax", "switch (input.n) { default: return 1; }"],
+  ["sequence", "unhandled-syntax", "if ((policy.alpha, input.n)) return 1;"],
+  ["update", "unhandled-syntax", "let x = 0; x++;"],
   ["var", "unhandled-syntax", "{ var x = input.n; }"],
   ["this", "unhandled-syntax", "if (this.alpha) return 1;"],
   ["argument spread", "unhandled-syntax", "((a) => a)(...input.xs);"],
@@ -184,6 +194,11 @@ const REAL: ReadonlyArray<RealEvaluator> = [
       [
         "ks.length < p.minDistinctKernels",
         "p.minDistinctKernels && false",
+        ["minDistinctKernels"],
+      ],
+      [
+        "ks.length < p.minDistinctKernels",
+        "ks.length < 2",
         ["minDistinctKernels"],
       ],
     ],
@@ -394,6 +409,13 @@ describe("policy field read detector MBT", () => {
           codesOf(source, { declaredFields: ["alpha", "alpha"] }),
           "invalid-declared-fields"
         );
+        assert.include(
+          codesOf(
+            `${source}\nconst lax = (policy, input) => 1; const either = input ? evaluate : lax;`,
+            { evaluator: "either" }
+          ),
+          "evaluator-not-found"
+        );
         for (const override of [{ evaluator: "missing" }, { parameter: 2 }])
           assert.include(codesOf(source, override), "evaluator-not-found");
         assert.include(
@@ -405,10 +427,7 @@ describe("policy field read detector MBT", () => {
             `${Str.replace("export ", "")(source)}\nconst idle = () => { with (idle) idle(); };`,
             { filename: "evaluator.cjs" }
           ).diagnostics,
-          [
-            { code: "unread-policy-field", line: 1, subject: "alpha" },
-            { code: "unhandled-syntax", line: 5, subject: "WithStatement" },
-          ]
+          [{ code: "unhandled-syntax", line: 5, subject: "WithStatement" }]
         );
       }),
     TIMEOUT

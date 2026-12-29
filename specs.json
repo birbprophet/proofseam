@@ -27751,8 +27751,8 @@
         },
         {
           "file": "packages/core/src/witness/policy-field-read.ts",
-          "find": "fields.length === 0 || fields.length !== declaredFields.length",
-          "replace": "fields.length !== declaredFields.length",
+          "find": "count === 0 || count !== declaredFields.length",
+          "replace": "count !== declaredFields.length",
           "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
         },
         {
@@ -27793,20 +27793,44 @@
         },
         {
           "file": "packages/core/src/witness/policy-field-read.ts",
-          "find": "const isFixed = truthOf(other) === isOr;",
+          "find": "const isFixed = other.key === `boolean:${String(isOr)}`;",
           "replace": "const isFixed = false;",
           "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
         },
         {
           "file": "packages/core/src/witness/policy-field-read.ts",
-          "find": "if (operator === \"void\") return UNDEFINED;",
+          "find": "          flatten(evaluate(part), part);\n        return EMPTY;",
+          "replace": "          return opaque(flatten(evaluate(part), part));\n        return EMPTY;",
+          "killedBy": "policy field read detector MBT passes real contract evaluators and rejects dead policy fields planted in their source"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (isStrong) ref.props.delete(key ?? \"\");",
           "replace": "",
           "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
         },
         {
           "file": "packages/core/src/witness/policy-field-read.ts",
-          "find": "reads.has(field) ? \"dead-policy-field\" : \"unread-policy-field\"",
-          "replace": "\"unread-policy-field\"",
+          "find": "others.length === 0 && isKnown",
+          "replace": "isKnown",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "val: taint(member(receiver, key, node), index)",
+          "replace": "val: member(receiver, key, node)",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (node[\"operator\"] === \"void\") return UNDEFINED;",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "const isRead = reads.has(field);",
+          "replace": "const isRead = false;",
           "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
         },
         {
