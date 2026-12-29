@@ -461,5 +461,19 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:51a33a1078658dd8cdd9d4aaec3aa11b885c1dfc8e2d7783367cc3cf206fa917"
+  "governanceFiles": [
+    {
+      "path": "AGENTS.md",
+      "sha256": "d0667bdd885ed33585c1ec742ee4883500f6193a0eb04438c907965969b53cb2"
+    },
+    {
+      "path": "SECURITY.md",
+      "sha256": "d3c814235978bbd6541fdcf151aa0db03c8c5428d367fd51f41be0485db395da"
+    },
+    {
+      "path": "skills/proofseam/SKILL.md",
+      "sha256": "7f732f4d2205b378532879d43b34108c0a7487fc00e136ca0eea2d32c4594ef7"
+    }
+  ],
+  "manifestDigest": "sha256:fe44b222e2b6b7ccacf2208be179e325a1baa2c8d2d78db524595198ae4646ba"
 }

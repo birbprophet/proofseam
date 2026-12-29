@@ -36,6 +36,17 @@ const REAL: Raw = {
   tasks: read(LOCK_SOURCES.tasks),
 };
 const MANIFEST = settled(C.decodeContractLockManifestJson(read(LOCK_PATH)));
+const GOVERNANCE_STATUSES = Rec.fromEntries(
+  Arr.map(MANIFEST.governanceFiles ?? [], (entry) => [
+    entry.path,
+    {
+      status: "present" as const,
+      sha256: C.computeGovernanceSha256(
+        fs.readFileSync(path.join(ROOT, entry.path))
+      ),
+    },
+  ])
+);
 const INVARIANTS = [
   "check:guard/contract-lock",
   "check:guard/semguard",
@@ -467,6 +478,9 @@ const lock = (
     ...(baseManifest === undefined ? {} : { baseManifest }),
     workflows: { [LOCK_SOURCES.workflow]: raw.workflow },
     observedInvariants: settled(observeLock({ raw, manifest })),
+    ...(manifest.governanceFiles === undefined
+      ? {}
+      : { governanceFileStatuses: GOVERNANCE_STATUSES }),
   });
 const brokenBy = (verdict: C.ContractLockVerdict) =>
   Arr.dedupe(
@@ -840,6 +854,9 @@ const remake = (
     C.makeContractLockManifest({
       workflows: MANIFEST.workflows,
       invariants: MANIFEST.invariants,
+      ...(MANIFEST.governanceFiles === undefined
+        ? {}
+        : { governanceFiles: MANIFEST.governanceFiles }),
       ...edit,
     })
   );
@@ -1062,6 +1079,14 @@ it.effect(
                   "tasks",
                 ] as const)
                   put(LOCK_SOURCES[kind], raw[kind]);
+                for (const entry of MANIFEST.governanceFiles ?? []) {
+                  const target = path.join(root, entry.path);
+                  fs.mkdirSync(path.dirname(target), { recursive: true });
+                  fs.writeFileSync(
+                    target,
+                    fs.readFileSync(path.join(ROOT, entry.path))
+                  );
+                }
                 if (rewrite !== "none")
                   yield* Effect.result(
                     writeLock({
