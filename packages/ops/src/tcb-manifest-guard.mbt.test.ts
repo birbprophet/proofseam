@@ -1287,6 +1287,14 @@ it.effect(
         const lineDrift = checkTcbManifest(tmp);
         assert.strictEqual(lineDrift.exitCode, 1);
         assert.match(lineDrift.text, /line count 3 exceeds maxLines 2/u);
+        assert.match(lineDrift.text, /\+1 lines/u);
+        assert.match(lineDrift.text, /never raise maxLines silently/u);
+        assert.match(lineDrift.text, /\*_test\.rs/u);
+        assert.match(lineDrift.text, /Tier-1 Astra TCB review/u);
+        assert.match(
+          lineDrift.text,
+          /commit the .*tcb\.manifest\.json maxLines update separately/u
+        );
 
         const parsed = expectSuccess(parseTcbManifest(cleanManifest));
         const entry = expectSome(Arr.head(parsed.files));
