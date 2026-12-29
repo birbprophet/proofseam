@@ -1,10 +1,11 @@
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { casesOf, it } from "../split-suite.fake.ts";
 import { runDriverBatch } from "./driver-batch.fake.ts";
 
 const TIMEOUT = 120_000;
@@ -58,55 +59,72 @@ const HOSTILE_KEYS = [
   "undetermined",
   "moduleSystem",
 ] as const satisfies ReadonlyArray<keyof typeof HOSTILE>;
+const ALL_CASES = ["specs", "moduleSpec", ...HOSTILE_KEYS] as const;
+const KEPT_CASES = casesOf(ALL_CASES);
 
 it.live(
   "allows Classical.choice in uncompiled specifications and in no executable definition",
   () =>
     Effect.gen(function* () {
-      const [specs, moduleSpec, ...outcomes] = yield* runDriverBatch(
-        Arr.map(
-          [
-            SPECS,
-            `module\npublic ${PICK}`,
-            ...Arr.map(HOSTILE_KEYS, (key) => HOSTILE[key]),
-          ],
-          (text) => ({ text: `${text}${FACT}`, audit: true })
-        )
+      const textFor = (name: (typeof ALL_CASES)[number]): string => {
+        if (name === "specs") return SPECS;
+        if (name === "moduleSpec") return `module\npublic ${PICK}`;
+        return HOSTILE[name];
+      };
+      const raw = yield* runDriverBatch(
+        Arr.map(KEPT_CASES, (name) => ({
+          text: `${textFor(name)}${FACT}`,
+          audit: true,
+        }))
       );
-      assert.isTrue(
-        moduleSpec !== undefined && Result.isSuccess(moduleSpec),
-        JSON.stringify(moduleSpec)
+      const byCase = new Map(
+        Arr.map(KEPT_CASES, (name, i) => [name, raw[i]] as const)
       );
-      const rows = yield* Effect.fromResult(
-        specs ?? Result.fail("missing specification outcome")
-      );
-      const choice = new Map(
-        Arr.map(
-          Arr.fromIterable(
-            Str.matchAll(rows, /^n:DEFMETA:([^:]+):.*:([01])$/gmu)
-          ),
-          ([, name = "", flag]) => [name, flag === "1"] as const
-        )
-      );
-      for (const name of SPEC_NAMES) assert.isTrue(choice.get(name), name);
-      assert.isFalse(choice.get("bump"));
+      if (byCase.has("moduleSpec")) {
+        const moduleSpec = byCase.get("moduleSpec");
+        assert.isTrue(
+          moduleSpec !== undefined && Result.isSuccess(moduleSpec),
+          JSON.stringify(moduleSpec)
+        );
+      }
+      if (byCase.has("specs")) {
+        const rows = yield* Effect.fromResult(
+          byCase.get("specs") ?? Result.fail("missing specification outcome")
+        );
+        const choice = new Map(
+          Arr.map(
+            Arr.fromIterable(
+              Str.matchAll(rows, /^n:DEFMETA:([^:]+):.*:([01])$/gmu)
+            ),
+            ([, name = "", flag]) => [name, flag === "1"] as const
+          )
+        );
+        for (const name of SPEC_NAMES) assert.isTrue(choice.get(name), name);
+        assert.isFalse(choice.get("bump"));
+      }
+      const keptHostile = Arr.filter(HOSTILE_KEYS, (k) => byCase.has(k));
+      if (!Arr.isReadonlyArrayNonEmpty(keptHostile)) return;
+      const checkHostile = (key: (typeof HOSTILE_KEYS)[number] | undefined) =>
+        Effect.sync(() => {
+          const outcome = key === undefined ? undefined : byCase.get(key);
+          assert.isTrue(
+            outcome !== undefined && Result.isFailure(outcome),
+            key
+          );
+          if (outcome === undefined || Result.isSuccess(outcome)) return;
+          assert.match(
+            outcome.failure,
+            /definition-choice \S+: \S*ghost\S* depends on Classical\.choice$/u,
+            key
+          );
+        });
+      if (keptHostile.length === 1) {
+        yield* checkHostile(keptHostile[0]);
+        return;
+      }
       const verdict = yield* exhaustive({
-        axes: { index: Arr.range(0, HOSTILE_KEYS.length - 1) },
-        prop: ({ index }) =>
-          Effect.sync(() => {
-            const outcome = outcomes[index];
-            const key = HOSTILE_KEYS[index];
-            assert.isTrue(
-              outcome !== undefined && Result.isFailure(outcome),
-              key
-            );
-            if (outcome === undefined || Result.isSuccess(outcome)) return;
-            assert.match(
-              outcome.failure,
-              /definition-choice \S+: \S*ghost\S* depends on Classical\.choice$/u,
-              key
-            );
-          }),
+        axes: { index: Arr.range(0, keptHostile.length - 1) },
+        prop: ({ index }) => checkHostile(keptHostile[index]),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),

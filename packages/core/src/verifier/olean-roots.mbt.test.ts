@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
 import { exhaustive } from "../exhaustive.fake.ts";
@@ -20,6 +21,7 @@ const digestIn = (message: string) =>
 const ROOTS = ["Dep", "Aeneas"] as const;
 const PLACES = ["one", "two", "gone"] as const;
 const SANDBOXES = ["strict", "off"] as const;
+const DECLARED = [true, false] as const;
 
 it.live(
   "loads an external root only when it is allowed, unambiguous, present, and sandboxed",
@@ -28,66 +30,111 @@ it.live(
       deps: ["honest", "aeneas"],
       run: (root, cache) =>
         Effect.gen(function* () {
+          const setup = new Map(
+            Arr.map(ROOTS, (name) => {
+              const dir = project({
+                root,
+                name,
+                files: {
+                  Main: `import ${name}\ntheorem Main.ok : 1 = 1 := rfl\n`,
+                },
+              });
+              const first = path.join(
+                root,
+                "deps",
+                name === "Aeneas" ? "aeneas" : "honest"
+              );
+              const copy = `${first}-copy`;
+              fs.cpSync(first, copy, { recursive: true });
+              return [name, { dir, first, copy }] as const;
+            })
+          );
+          const cases = Arr.flatMap(ROOTS, (name) =>
+            Arr.flatMap(DECLARED, (declared) =>
+              Arr.flatMap(PLACES, (place) =>
+                Arr.map(SANDBOXES, (sandbox) => ({
+                  name,
+                  declared,
+                  place,
+                  sandbox,
+                }))
+              )
+            )
+          );
+          const expected = (
+            name: (typeof ROOTS)[number],
+            declared: boolean,
+            place: (typeof PLACES)[number],
+            sandbox: (typeof SANDBOXES)[number]
+          ) => {
+            if (place === "gone") return /does not exist/;
+            if (!declared) return new RegExp(`Unaudited import: ${name}`, "u");
+            if (sandbox === "off") return /external olean reuse/;
+            return place === "two" ? /Ambiguous/ : /Unpinned/;
+          };
+          const runs = new Map(
+            yield* Effect.forEach(
+              cases,
+              ({ name, declared, place, sandbox }) =>
+                Effect.gen(function* () {
+                  const label = `${name} ${String(declared)} ${place} ${sandbox}`;
+                  const entry = setup.get(name);
+                  if (entry === undefined) return yield* Effect.die(label);
+                  const { dir, first, copy } = entry;
+                  const leanPaths = {
+                    one: [first],
+                    two: [first, copy],
+                    gone: [`${first}-gone`],
+                  }[place];
+                  const run = (sha256?: C.Sha256Digest) =>
+                    audit({
+                      dir,
+                      cache,
+                      sandboxMode: sandbox,
+                      config: {
+                        leanPaths,
+                        ...(declared
+                          ? { leanDeps: [{ root: name, sha256 }] }
+                          : {}),
+                      },
+                    });
+                  const firstResult = yield* run();
+                  const message = refused({
+                    result: firstResult,
+                    code:
+                      sandbox === "off" && place !== "gone" && declared
+                        ? "sandbox-unavailable"
+                        : "unaudited-import",
+                    message: expected(name, declared, place, sandbox),
+                    label,
+                  });
+                  const secondResult = /Unpinned/u.test(message)
+                    ? yield* run(digestIn(message))
+                    : undefined;
+                  return [label, { message, secondResult }] as const;
+                }),
+              {
+                concurrency:
+                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 3 : 4,
+              }
+            )
+          );
           const verdict = yield* exhaustive({
             axes: {
               name: ROOTS,
-              declared: [true, false] as const,
+              declared: DECLARED,
               place: PLACES,
               sandbox: SANDBOXES,
             },
             prop: ({ name, declared, place, sandbox }) =>
               Effect.gen(function* () {
                 const label = `${name} ${String(declared)} ${place} ${sandbox}`;
-                const dir = project({
-                  root,
-                  name,
-                  files: {
-                    Main: `import ${name}\ntheorem Main.ok : 1 = 1 := rfl\n`,
-                  },
-                });
-                const first = path.join(
-                  root,
-                  "deps",
-                  name === "Aeneas" ? "aeneas" : "honest"
-                );
-                const copy = `${first}-copy`;
-                fs.cpSync(first, copy, { recursive: true });
-                const leanPaths = {
-                  one: [first],
-                  two: [first, copy],
-                  gone: [`${first}-gone`],
-                }[place];
-                const run = (sha256?: C.Sha256Digest) =>
-                  audit({
-                    dir,
-                    cache,
-                    sandboxMode: sandbox,
-                    config: {
-                      leanPaths,
-                      ...(declared
-                        ? { leanDeps: [{ root: name, sha256 }] }
-                        : {}),
-                    },
-                  });
-                const expected = () => {
-                  if (place === "gone") return /does not exist/;
-                  if (!declared)
-                    return new RegExp(`Unaudited import: ${name}`, "u");
-                  if (sandbox === "off") return /external olean reuse/;
-                  return place === "two" ? /Ambiguous/ : /Unpinned/;
-                };
-                const message = refused({
-                  result: yield* run(),
-                  code:
-                    sandbox === "off" && place !== "gone" && declared
-                      ? "sandbox-unavailable"
-                      : "unaudited-import",
-                  message: expected(),
-                  label,
-                });
-                if (!/Unpinned/u.test(message)) return;
+                const entry = runs.get(label);
+                assert.isDefined(entry, label);
+                if (!/Unpinned/u.test(entry.message)) return;
+                assert.isDefined(entry.secondResult, label);
                 const receipt = yield* accepted({
-                  result: yield* run(digestIn(message)),
+                  result: entry.secondResult,
                   label,
                 });
                 assert.strictEqual(

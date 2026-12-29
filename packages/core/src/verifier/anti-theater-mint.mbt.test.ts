@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
@@ -14,9 +14,19 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { casesOf, it } from "../split-suite.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
 
 const DRIVER_CACHE = V.makeLeanDriverCache();
+const MINT_CASES = [
+  "accepted",
+  "stale",
+  "isolated",
+  "foreign",
+  "missing",
+  "inert",
+] as const;
+const KEPT_CASES = casesOf(MINT_CASES);
 
 const source = (
   yes: string,
@@ -105,22 +115,33 @@ it.live(
               ),
               Effect.result
             );
-          const [accepted, stale, isolated, foreign, missing, inert] =
-            yield* Effect.all(
-              [
-                mint({}),
-                mint({ artifactPath: drifted }),
-                mint({ target: "isolated", theorem: "isolated_spec" }),
-                mint({ specHash }),
-                mint({ artifactPath: put("empty.txt", "") }),
-                mint({ entry: "isolated" }),
-              ],
-              { concurrency: 3 }
-            );
-          assert.isTrue(Result.isFailure(foreign));
-          assert.isTrue(Result.isFailure(missing));
-          assert.isTrue(Result.isFailure(inert));
-          for (const refused of [stale, isolated]) {
+          const empty = put("empty.txt", "");
+          const patches: Record<
+            (typeof MINT_CASES)[number],
+            Partial<M.AntiTheaterMintInput>
+          > = {
+            accepted: {},
+            stale: { artifactPath: drifted },
+            isolated: { target: "isolated", theorem: "isolated_spec" },
+            foreign: { specHash },
+            missing: { artifactPath: empty },
+            inert: { entry: "isolated" },
+          };
+          const outcomes = new Map(
+            yield* Effect.forEach(
+              KEPT_CASES,
+              (name) =>
+                Effect.map(mint(patches[name]), (res) => [name, res] as const),
+              { concurrency: 4 }
+            )
+          );
+          for (const failCase of ["foreign", "missing", "inert"] as const) {
+            const res = outcomes.get(failCase);
+            if (res !== undefined) assert.isTrue(Result.isFailure(res));
+          }
+          for (const refusedCase of ["stale", "isolated"] as const) {
+            const refused = outcomes.get(refusedCase);
+            if (refused === undefined) continue;
             const value = yield* Effect.fromResult(refused);
             assert.isUndefined(value.minted);
             assert.deepStrictEqual(
@@ -128,6 +149,8 @@ it.live(
               ["callgraph-binding"]
             );
           }
+          const accepted = outcomes.get("accepted");
+          if (accepted === undefined) return;
           const good = yield* Effect.fromResult(accepted);
           assert.deepStrictEqual(good.verdict.refusals, []);
           assert.deepStrictEqual(good.emitters, [

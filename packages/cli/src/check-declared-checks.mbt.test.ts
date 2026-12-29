@@ -713,7 +713,7 @@ it.live(
               diffs: [
                 {
                   seam: "slow",
-                  refCmd: "sleep 5",
+                  refCmd: `${JSON.stringify(process.execPath)} -e "setTimeout(()=>{},5000)"`,
                   portTrace: "traces/port.jsonl",
                 },
               ],

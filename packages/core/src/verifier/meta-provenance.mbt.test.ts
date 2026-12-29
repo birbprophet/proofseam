@@ -1,12 +1,13 @@
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { it } from "../split-suite.fake.ts";
 import {
   accepted,
   audit,
@@ -110,17 +111,23 @@ it.live(
       deps: ["honest", "swapped"],
       run: (root, cache) =>
         Effect.gen(function* () {
+          const dirs = new Map(
+            Arr.map(SHAPES, (shape) => [
+              shape,
+              project({
+                root,
+                name: shape,
+                files: { Main: `import Dep\n${BODIES[shape]}\n` },
+              }),
+            ])
+          );
           const attempt = (
             shape: (typeof SHAPES)[number],
             dep: Dep,
             pin: Omit<V.LeanDependency, "root">
           ) =>
             audit({
-              dir: project({
-                root,
-                name: shape,
-                files: { Main: `import Dep\n${BODIES[shape]}\n` },
-              }),
+              dir: dirs.get(shape) ?? root,
               cache,
               expectedAxioms: ["Main.gift"],
               config: {
@@ -168,7 +175,10 @@ it.live(
                   });
                   return [label, receipt] as const;
                 }),
-              { concurrency: 3 }
+              {
+                concurrency:
+                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 3 : 4,
+              }
             )
           );
           const verdict = yield* exhaustive({

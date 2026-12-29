@@ -1,12 +1,13 @@
 import * as path from "node:path";
 
 import { assert } from "@effect/vitest";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
-import { it } from "../../core/src/split-suite.fake.ts";
+import { casesOf, it } from "../../core/src/split-suite.fake.ts";
 import * as LeanServices from "../../core/src/verifier/lean-services.fake.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
 import {
@@ -38,6 +39,8 @@ const REFUSALS = [
   },
   { why: "empty module", args: ["Empty"], says: "audited 0 theorems" },
 ] as const;
+const REFUSAL_PARTS = ["immutability", "assay-leaky", "assay-fact"] as const;
+const KEPT_PARTS = casesOf(REFUSAL_PARTS);
 
 it.live(
   "every verify refusal is one JSON document under --json and text otherwise",
@@ -45,25 +48,84 @@ it.live(
     withConsumer((dir) =>
       Effect.gen(function* () {
         const root = "formal/lean";
-        putFile(dir)(
-          `${root}/lakefile.toml`,
-          'name = "demo"\n\n[[lean_lib]]\nname = "Fact"\n'
+        const plantFact = (target: string) => {
+          putFile(target)(
+            `${root}/lakefile.toml`,
+            'name = "demo"\n\n[[lean_lib]]\nname = "Fact"\n'
+          );
+          putFile(target)(`${root}/Fact.lean`, "theorem fact : 1 = 1 := rfl\n");
+          putFile(target)(`${root}/Empty.lean`, "def one : Nat := 1\n");
+        };
+        plantFact(dir);
+        const refusalPairs = Arr.flatMap(REFUSALS, (refusal) =>
+          Arr.map([false, true] as const, (json) => ({ refusal, json }))
         );
-        putFile(dir)(`${root}/Fact.lean`, "theorem fact : 1 = 1 := rfl\n");
-        putFile(dir)(`${root}/Empty.lean`, "def one : Nat := 1\n");
+        const secondKinds = ["none", "good", "bad"] as const;
+        const [refusalEntries, rootEntries] = yield* Effect.all(
+          [
+            Effect.forEach(
+              refusalPairs,
+              ({ refusal, json }) =>
+                Effect.map(
+                  runCli([
+                    "verify",
+                    ...refusal.args,
+                    "--project",
+                    root,
+                    "--cwd",
+                    dir,
+                    ...(json ? ["--json"] : []),
+                  ]),
+                  (result) =>
+                    [`${refusal.why}:${String(json)}`, result] as const
+                ),
+              { concurrency: 4 }
+            ),
+            Effect.forEach(
+              secondKinds,
+              (second) =>
+                withConsumer((rootDir) =>
+                  Effect.gen(function* () {
+                    plantFact(rootDir);
+                    const extra = "proofs/lean";
+                    putFile(rootDir)(
+                      `${extra}/lakefile.toml`,
+                      'name = "more"\n\n[[lean_lib]]\nname = "More"\n'
+                    );
+                    putFile(rootDir)(
+                      `${extra}/More.lean`,
+                      second === "bad"
+                        ? "theorem more : 1 = 2 := by sorry\n"
+                        : "theorem more : 2 = 2 := rfl\n"
+                    );
+                    putFile(rootDir)(
+                      "proofseam.json",
+                      JSON.stringify({
+                        version: 1,
+                        verifier: {
+                          leanRoots: second === "none" ? [root] : [root, extra],
+                        },
+                      })
+                    );
+                    return [
+                      second,
+                      yield* runCli(["check", "--cwd", rootDir]),
+                    ] as const;
+                  })
+                ),
+              { concurrency: 3 }
+            ),
+          ],
+          { concurrency: 2 }
+        );
+        const refusalMap = new Map(refusalEntries);
+        const rootMap = new Map(rootEntries);
         const verdict = yield* exhaustive({
           axes: { refusal: REFUSALS, json: [false, true] },
           prop: ({ refusal, json }) =>
             Effect.gen(function* () {
-              const result = yield* runCli([
-                "verify",
-                ...refusal.args,
-                "--project",
-                root,
-                "--cwd",
-                dir,
-                ...(json ? ["--json"] : []),
-              ]);
+              const result = refusalMap.get(`${refusal.why}:${String(json)}`);
+              assert.isDefined(result, refusal.why);
               assert.strictEqual(result.exitCode, 2, refusal.why);
               if (!json) {
                 assert.match(result.output, /^verify: /u, refusal.why);
@@ -80,30 +142,11 @@ it.live(
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
         const roots = yield* exhaustive({
-          axes: { second: ["none", "good", "bad"] as const },
+          axes: { second: secondKinds },
           prop: ({ second }) =>
-            Effect.gen(function* () {
-              const extra = "proofs/lean";
-              putFile(dir)(
-                `${extra}/lakefile.toml`,
-                'name = "more"\n\n[[lean_lib]]\nname = "More"\n'
-              );
-              putFile(dir)(
-                `${extra}/More.lean`,
-                second === "bad"
-                  ? "theorem more : 1 = 2 := by sorry\n"
-                  : "theorem more : 2 = 2 := rfl\n"
-              );
-              putFile(dir)(
-                "proofseam.json",
-                JSON.stringify({
-                  version: 1,
-                  verifier: {
-                    leanRoots: second === "none" ? [root] : [root, extra],
-                  },
-                })
-              );
-              const result = yield* runCli(["check", "--cwd", dir]);
+            Effect.sync(() => {
+              const result = rootMap.get(second);
+              assert.isDefined(result, second);
               assert.strictEqual(
                 result.exitCode,
                 second === "bad" ? 2 : 0,
@@ -145,7 +188,6 @@ it.live(
     withConsumer((dir) =>
       Effect.gen(function* () {
         const put = putFile(dir);
-        const file = (name: string) => path.join(dir, name);
         put(
           "lean/Leaky.lean",
           "def leaky (flag : Bool) : Nat := if flag then 1 else 2\n\ntheorem leaky_pos (flag : Bool) : leaky flag > 0 := by\n  cases flag <;> decide\n"
@@ -154,71 +196,142 @@ it.live(
           "lean/Fact.lean",
           "theorem fact : 1 = 1 := rfl\n\ntheorem more : 2 = 2 := rfl\n"
         );
-        const verify = (moduleName: string, flags: ReadonlyArray<string>) =>
-          runCli(["verify", moduleName, "--cwd", dir, "--json", ...flags]);
+        const verifyIn = (
+          cwd: string,
+          moduleName: string,
+          flags: ReadonlyArray<string>
+        ) => runCli(["verify", moduleName, "--cwd", cwd, "--json", ...flags]);
         const refused = (output: string, says: string) =>
           Effect.map(S.decodeEffect(Contract)(output), ({ error }) => {
             assert.include(error.message, says);
           });
-        const base = yield* verify("Fact", []);
-        const shown = yield* verify("Fact", ["--show"]);
-        const [receipt] = yield* S.decodeEffect(
-          S.fromJsonString(S.Array(S.Unknown))
-        )(base.output);
-        put("base.json", JSON.stringify(receipt));
-        put("statements.json", shown.output);
-        const flags = [
-          "--base-receipt",
-          file("base.json"),
-          "--base-statements",
-          file("statements.json"),
-        ];
-        const kept = yield* verify("Fact", flags);
-        assert.strictEqual(kept.exitCode, 0, kept.output);
-        put("lean/Fact.lean", "theorem fact : 1 = 1 := rfl\n");
-        const drifts = yield* exhaustive({
-          axes: { drift: DRIFTS },
-          prop: ({ drift }) =>
-            Effect.gen(function* () {
-              const [args, says] = {
-                deleted: [flags, "[theorem-deleted]"] as const,
-                "missing receipt": [
-                  ["--base-receipt", file("absent.json")],
-                  "[missing-receipt]",
-                ] as const,
-                "missing statements": [
-                  [
+        const runImmutability = Arr.contains(KEPT_PARTS, "immutability");
+        const assayModules = Arr.flatMap(
+          [
+            ["assay-leaky", "Leaky"],
+            ["assay-fact", "Fact"],
+          ] as const,
+          ([part, mod]) => (Arr.contains(KEPT_PARTS, part) ? [mod] : [])
+        );
+        const immutability = runImmutability
+          ? Effect.gen(function* () {
+              const [base, shown] = yield* Effect.all(
+                [verifyIn(dir, "Fact", []), verifyIn(dir, "Fact", ["--show"])],
+                { concurrency: 2 }
+              );
+              const [receipt] = yield* S.decodeEffect(
+                S.fromJsonString(S.Array(S.Unknown))
+              )(base.output);
+              const baseJson = JSON.stringify(receipt);
+              put("base.json", baseJson);
+              put("statements.json", shown.output);
+              const keptFlags = [
+                "--base-receipt",
+                path.join(dir, "base.json"),
+                "--base-statements",
+                path.join(dir, "statements.json"),
+              ];
+              return yield* withConsumer((driftDir) =>
+                Effect.gen(function* () {
+                  const putDrift = putFile(driftDir);
+                  putDrift("lean/Fact.lean", "theorem fact : 1 = 1 := rfl\n");
+                  putDrift("base.json", baseJson);
+                  putDrift("statements.json", shown.output);
+                  const dFile = (name: string) => path.join(driftDir, name);
+                  const dFlags = [
                     "--base-receipt",
-                    file("base.json"),
+                    dFile("base.json"),
                     "--base-statements",
-                    file("absent.json"),
-                  ],
-                  "[missing-receipt]",
-                ] as const,
-                "malformed pin": [
-                  [...flags, "--patch-digest", "bad"],
-                  "patch",
-                ] as const,
-              }[drift];
-              const result = yield* verify("Fact", args);
-              assert.strictEqual(result.exitCode, 2, drift);
-              yield* refused(result.output, says);
-              const verdict = yield* S.decodeEffect(
-                S.fromJsonString(VerifyImmutabilityRefusal)
-              )(result.output, { onExcessProperty: "error" });
-              assert.isAbove(verdict.violations.length, 0, drift);
-            }),
-        });
-        assert.strictEqual(drifts._tag, "Passed", JSON.stringify(drifts));
-        const assays = yield* exhaustive({
-          axes: { moduleName: ["Leaky", "Fact"] as const },
-          prop: ({ moduleName }) =>
+                    dFile("statements.json"),
+                  ];
+                  const driftArgs = {
+                    deleted: [dFlags, "[theorem-deleted]"] as const,
+                    "missing receipt": [
+                      ["--base-receipt", dFile("absent.json")],
+                      "[missing-receipt]",
+                    ] as const,
+                    "missing statements": [
+                      [
+                        "--base-receipt",
+                        dFile("base.json"),
+                        "--base-statements",
+                        dFile("absent.json"),
+                      ],
+                      "[missing-receipt]",
+                    ] as const,
+                    "malformed pin": [
+                      [...dFlags, "--patch-digest", "bad"],
+                      "patch",
+                    ] as const,
+                  };
+                  const [kept, driftEntries] = yield* Effect.all(
+                    [
+                      verifyIn(dir, "Fact", keptFlags),
+                      Effect.forEach(
+                        DRIFTS,
+                        (drift) =>
+                          Effect.map(
+                            verifyIn(driftDir, "Fact", driftArgs[drift][0]),
+                            (result) =>
+                              [drift, result, driftArgs[drift][1]] as const
+                          ),
+                        { concurrency: 4 }
+                      ),
+                    ],
+                    { concurrency: 2 }
+                  );
+                  assert.strictEqual(kept.exitCode, 0, kept.output);
+                  const driftMap = new Map(
+                    Arr.map(
+                      driftEntries,
+                      ([drift, result, says]) =>
+                        [drift, { result, says }] as const
+                    )
+                  );
+                  const drifts = yield* exhaustive({
+                    axes: { drift: DRIFTS },
+                    prop: ({ drift }) =>
+                      Effect.gen(function* () {
+                        const entry = driftMap.get(drift);
+                        assert.isDefined(entry, drift);
+                        const { result, says } = entry;
+                        assert.strictEqual(result.exitCode, 2, drift);
+                        yield* refused(result.output, says);
+                        const verdict = yield* S.decodeEffect(
+                          S.fromJsonString(VerifyImmutabilityRefusal)
+                        )(result.output, { onExcessProperty: "error" });
+                        assert.isAbove(verdict.violations.length, 0, drift);
+                      }),
+                  });
+                  assert.strictEqual(
+                    drifts._tag,
+                    "Passed",
+                    JSON.stringify(drifts)
+                  );
+                })
+              );
+            })
+          : Effect.void;
+        const assays = Effect.gen(function* () {
+          if (!Arr.isReadonlyArrayNonEmpty(assayModules)) return;
+          const assayEntries = yield* Effect.forEach(
+            assayModules,
+            (moduleName) =>
+              Effect.map(
+                verifyIn(dir, moduleName, [
+                  "--check-emitters",
+                  "--assay-samples",
+                  "20",
+                ]),
+                (result) => [moduleName, result] as const
+              ),
+            { concurrency: 2 }
+          );
+          const assayMap = new Map(assayEntries);
+          const checkAssay = (moduleName: "Leaky" | "Fact") =>
             Effect.gen(function* () {
-              const result = yield* verify(moduleName, [
-                "--check-emitters",
-                "--assay-samples",
-                "20",
-              ]);
+              const result = assayMap.get(moduleName);
+              assert.isDefined(result, moduleName);
               assert.strictEqual(result.exitCode, 2, result.output);
               yield* refused(
                 result.output,
@@ -231,9 +344,18 @@ it.live(
                 report.assay.length,
                 moduleName === "Leaky" ? 1 : 0
               );
-            }),
+            });
+          if (assayModules.length === 1) {
+            yield* checkAssay(assayModules[0]);
+            return;
+          }
+          const verdict = yield* exhaustive({
+            axes: { moduleName: assayModules },
+            prop: ({ moduleName }) => checkAssay(moduleName),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         });
-        assert.strictEqual(assays._tag, "Passed", JSON.stringify(assays));
+        yield* Effect.all([immutability, assays], { concurrency: 2 });
       })
     ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
