@@ -54,6 +54,41 @@ const concrete = (p: Program, x: number) => {
 };
 
 const type = { kind: "scalar", scalar: "i64" } as const;
+const SIG_PARAMS = [
+  { name: "x", type },
+  { name: "result", type },
+] as const;
+const SIG_CACHE = new Map<
+  string,
+  Parameters<typeof validateTypedConformanceVector>[0]["signature"]
+>();
+const signatureFor = (
+  lhs: string,
+  op: RustPrecondition["op"],
+  rhs: number | "x"
+) => {
+  const key = `${lhs}:${op}:${String(rhs)}`;
+  const cached = SIG_CACHE.get(key);
+  if (cached !== undefined) return cached;
+  const sig = {
+    rustPath: "branch",
+    leanName: "Branch",
+    params: SIG_PARAMS,
+    returnType: type,
+    preconditions: [
+      {
+        lhs,
+        op,
+        rhs:
+          rhs === "x"
+            ? { kind: "param" as const, name: rhs }
+            : { kind: "int" as const, value: String(rhs) },
+      },
+    ],
+  };
+  SIG_CACHE.set(key, sig);
+  return sig;
+};
 const predicate = (
   x: number,
   result: bigint,
@@ -61,36 +96,25 @@ const predicate = (
   op: RustPrecondition["op"],
   rhs: number | "x"
 ) => {
+  const expectedJson = JSON.stringify(String(result));
   const checked = validateTypedConformanceVector({
-    signature: {
-      rustPath: "branch",
-      leanName: "Branch",
-      params: [
-        { name: "x", type },
-        { name: "result", type },
-      ],
-      returnType: type,
-      preconditions: [
-        {
-          lhs,
-          op,
-          rhs:
-            rhs === "x"
-              ? { kind: "param", name: rhs }
-              : { kind: "int", value: String(rhs) },
-        },
-      ],
-    },
+    signature: signatureFor(lhs, op, rhs),
     vector: {
       caseId: "grid",
       inputJson: JSON.stringify({ x: String(x), result: String(result) }),
-      expectedJson: JSON.stringify(String(result)),
+      expectedJson,
     },
   });
   if (Result.isSuccess(checked)) return true;
   assert.include(checked.failure, "grid: precondition violated (");
   return false;
 };
+
+const EXPECTED_FULL = Arr.map(grid, (_, tick) => ({
+  tick,
+  state: { holds: true },
+}));
+const EXPECTED_PARTIAL = Arr.dropRight(EXPECTED_FULL, 1);
 
 const lower = (p: Program, x: number) => {
   const test = (op: RustPrecondition["op"], n: number) =>
@@ -160,7 +184,7 @@ const check = (p: Program, seed: number) => {
     });
     const spec = sha256Digest(obligation);
     const receipt = diffTrace(
-      Arr.map(steps, ({ tick }) => ({ tick, state: { holds: true } })),
+      partial ? EXPECTED_PARTIAL : EXPECTED_FULL,
       steps,
       {
         seamId: "branch",

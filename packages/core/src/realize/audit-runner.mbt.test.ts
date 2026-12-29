@@ -43,6 +43,174 @@ const withTempDir = <X>(fn: (dir: string) => Effect.Effect<X, unknown>) =>
   );
 
 it.effect(
+  "runIsolatedControl retries at most once on timeout only and fails closed",
+  () =>
+    Effect.gen(function* () {
+      let seenPass = 0;
+      const recovered = yield* runIsolatedControl(
+        {
+          id: "timeout-then-pass",
+          run: () => {
+            seenPass += 1;
+            if (seenPass === 1)
+              return Effect.succeed({
+                status: "TIMEOUT" as const,
+                exitCode: null,
+                timedOut: true,
+                timeoutKind: "stalled" as const,
+                stderr: "slow attempt 1",
+              });
+            return Effect.succeed({
+              status: "PASS" as const,
+              exitCode: 0,
+              stdout: "ok",
+            });
+          },
+        },
+        { timeoutMs: 500, maxTimeoutRetries: 1 }
+      );
+      assert.strictEqual(recovered.status, "PASS");
+      assert.strictEqual(recovered.attempts, 2);
+      assert.isTrue(recovered.retriedOnTimeout);
+      assert.strictEqual(seenPass, 2);
+
+      let seenTimeout = 0;
+      const stillTimedOut = yield* runIsolatedControl(
+        {
+          id: "timeout-then-timeout",
+          run: () => {
+            seenTimeout += 1;
+            return Effect.succeed({
+              status: "TIMEOUT" as const,
+              exitCode: null,
+              timedOut: true,
+              timeoutKind: "hard_ceiling" as const,
+              stderr: `still stuck ${String(seenTimeout)}`,
+            });
+          },
+        },
+        { timeoutMs: 500, maxTimeoutRetries: 1 }
+      );
+      assert.strictEqual(stillTimedOut.status, "TIMEOUT");
+      assert.strictEqual(stillTimedOut.attempts, 2);
+      assert.isTrue(stillTimedOut.retriedOnTimeout);
+      assert.strictEqual(seenTimeout, 2);
+
+      let seenNoRetry = 0;
+      const noRetry = yield* runIsolatedControl(
+        {
+          id: "timeout-no-retry",
+          run: () => {
+            seenNoRetry += 1;
+            return Effect.succeed({
+              status: "TIMEOUT" as const,
+              exitCode: null,
+              timedOut: true,
+              stderr: "stuck",
+            });
+          },
+        },
+        { timeoutMs: 500, maxTimeoutRetries: 0 }
+      );
+      assert.strictEqual(noRetry.status, "TIMEOUT");
+      assert.strictEqual(noRetry.attempts, 1);
+      assert.isFalse(noRetry.retriedOnTimeout);
+      assert.strictEqual(seenNoRetry, 1);
+
+      let seenFail = 0;
+      const semanticFail = yield* runIsolatedControl(
+        {
+          id: "semantic-fail",
+          run: () => {
+            seenFail += 1;
+            return Effect.succeed({
+              status: "FAIL" as const,
+              exitCode: 1,
+              stderr: "AssertionError: bad math",
+            });
+          },
+        },
+        { timeoutMs: 500, maxTimeoutRetries: 1 }
+      );
+      assert.strictEqual(semanticFail.status, "FAIL");
+      assert.strictEqual(semanticFail.attempts, 1);
+      assert.isFalse(semanticFail.retriedOnTimeout);
+      assert.strictEqual(seenFail, 1);
+
+      const badCfg = yield* runIsolatedControl(
+        {
+          id: "bad-cfg",
+          run: () => Effect.succeed({ exitCode: 0 }),
+        },
+        { timeoutMs: 0 }
+      );
+      assert.strictEqual(badCfg.status, "INFRA_ERROR");
+    })
+);
+
+it.effect(
+  "progress watchdog distinguishes stalled timeout from active progress and enforces hard ceiling",
+  () =>
+    Effect.gen(function* () {
+      const stalledFiber = yield* Effect.forkChild(
+        runWithProgressWatchdog({
+          stallTimeoutMs: 100,
+          maxTimeoutMs: 400,
+          pollIntervalMs: 25,
+          work: () => Effect.never,
+        })
+      );
+      yield* TestClock.adjust("150 millis");
+      const stalled = yield* Fiber.join(stalledFiber);
+      assert.isTrue(stalled.timedOut);
+      assert.strictEqual(stalled.timeoutKind, "stalled");
+      assert.strictEqual(stalled.value, null);
+
+      const progressOkFiber = yield* Effect.forkChild(
+        runWithProgressWatchdog({
+          stallTimeoutMs: 100,
+          maxTimeoutMs: 400,
+          pollIntervalMs: 20,
+          work: (ctx) =>
+            Effect.gen(function* () {
+              yield* Effect.sleep("60 millis");
+              yield* ctx.reportProgress({ bytes: 16 });
+              yield* Effect.sleep("60 millis");
+              yield* ctx.reportProgress({ bytes: 16 });
+              yield* Effect.sleep("60 millis");
+              return "recovered";
+            }),
+        })
+      );
+      for (let i = 0; i < 12; i += 1) yield* TestClock.adjust("25 millis");
+      const progressOk = yield* Fiber.join(progressOkFiber);
+      assert.isFalse(progressOk.timedOut);
+      assert.strictEqual(progressOk.timeoutKind, "none");
+      assert.strictEqual(progressOk.value, "recovered");
+      assert.strictEqual(progressOk.progressEvents, 2);
+
+      const hardFiber = yield* Effect.forkChild(
+        runWithProgressWatchdog({
+          stallTimeoutMs: 100,
+          maxTimeoutMs: 220,
+          pollIntervalMs: 20,
+          work: (ctx) =>
+            Effect.forever(
+              Effect.sleep("40 millis").pipe(
+                Effect.andThen(ctx.reportProgress({ bytes: 8 }))
+              )
+            ),
+        })
+      );
+      for (let i = 0; i < 15; i += 1) yield* TestClock.adjust("25 millis");
+      const hard = yield* Fiber.join(hardFiber);
+      assert.isTrue(hard.timedOut);
+      assert.strictEqual(hard.timeoutKind, "hard_ceiling");
+      assert.isAbove(hard.progressEvents, 0);
+    })
+);
+
+it.effect(
   "parseAuditTimeoutMs, validateAuditTimeoutMs, and extractUniqueAuditTimeoutFlag fail closed",
   () =>
     Effect.gen(function* () {
@@ -331,174 +499,6 @@ it.effect(
 );
 
 it.effect(
-  "progress watchdog distinguishes stalled timeout from active progress and enforces hard ceiling",
-  () =>
-    Effect.gen(function* () {
-      const stalledFiber = yield* Effect.forkChild(
-        runWithProgressWatchdog({
-          stallTimeoutMs: 100,
-          maxTimeoutMs: 400,
-          pollIntervalMs: 25,
-          work: () => Effect.never,
-        })
-      );
-      yield* TestClock.adjust("150 millis");
-      const stalled = yield* Fiber.join(stalledFiber);
-      assert.isTrue(stalled.timedOut);
-      assert.strictEqual(stalled.timeoutKind, "stalled");
-      assert.strictEqual(stalled.value, null);
-
-      const progressOkFiber = yield* Effect.forkChild(
-        runWithProgressWatchdog({
-          stallTimeoutMs: 100,
-          maxTimeoutMs: 400,
-          pollIntervalMs: 20,
-          work: (ctx) =>
-            Effect.gen(function* () {
-              yield* Effect.sleep("60 millis");
-              yield* ctx.reportProgress({ bytes: 16 });
-              yield* Effect.sleep("60 millis");
-              yield* ctx.reportProgress({ bytes: 16 });
-              yield* Effect.sleep("60 millis");
-              return "recovered";
-            }),
-        })
-      );
-      for (let i = 0; i < 12; i += 1) yield* TestClock.adjust("25 millis");
-      const progressOk = yield* Fiber.join(progressOkFiber);
-      assert.isFalse(progressOk.timedOut);
-      assert.strictEqual(progressOk.timeoutKind, "none");
-      assert.strictEqual(progressOk.value, "recovered");
-      assert.strictEqual(progressOk.progressEvents, 2);
-
-      const hardFiber = yield* Effect.forkChild(
-        runWithProgressWatchdog({
-          stallTimeoutMs: 100,
-          maxTimeoutMs: 220,
-          pollIntervalMs: 20,
-          work: (ctx) =>
-            Effect.forever(
-              Effect.sleep("40 millis").pipe(
-                Effect.andThen(ctx.reportProgress({ bytes: 8 }))
-              )
-            ),
-        })
-      );
-      for (let i = 0; i < 15; i += 1) yield* TestClock.adjust("25 millis");
-      const hard = yield* Fiber.join(hardFiber);
-      assert.isTrue(hard.timedOut);
-      assert.strictEqual(hard.timeoutKind, "hard_ceiling");
-      assert.isAbove(hard.progressEvents, 0);
-    })
-);
-
-it.effect(
-  "runIsolatedControl retries at most once on timeout only and fails closed",
-  () =>
-    Effect.gen(function* () {
-      let seenPass = 0;
-      const recovered = yield* runIsolatedControl(
-        {
-          id: "timeout-then-pass",
-          run: () => {
-            seenPass += 1;
-            if (seenPass === 1)
-              return Effect.succeed({
-                status: "TIMEOUT" as const,
-                exitCode: null,
-                timedOut: true,
-                timeoutKind: "stalled" as const,
-                stderr: "slow attempt 1",
-              });
-            return Effect.succeed({
-              status: "PASS" as const,
-              exitCode: 0,
-              stdout: "ok",
-            });
-          },
-        },
-        { timeoutMs: 500, maxTimeoutRetries: 1 }
-      );
-      assert.strictEqual(recovered.status, "PASS");
-      assert.strictEqual(recovered.attempts, 2);
-      assert.isTrue(recovered.retriedOnTimeout);
-      assert.strictEqual(seenPass, 2);
-
-      let seenTimeout = 0;
-      const stillTimedOut = yield* runIsolatedControl(
-        {
-          id: "timeout-then-timeout",
-          run: () => {
-            seenTimeout += 1;
-            return Effect.succeed({
-              status: "TIMEOUT" as const,
-              exitCode: null,
-              timedOut: true,
-              timeoutKind: "hard_ceiling" as const,
-              stderr: `still stuck ${String(seenTimeout)}`,
-            });
-          },
-        },
-        { timeoutMs: 500, maxTimeoutRetries: 1 }
-      );
-      assert.strictEqual(stillTimedOut.status, "TIMEOUT");
-      assert.strictEqual(stillTimedOut.attempts, 2);
-      assert.isTrue(stillTimedOut.retriedOnTimeout);
-      assert.strictEqual(seenTimeout, 2);
-
-      let seenNoRetry = 0;
-      const noRetry = yield* runIsolatedControl(
-        {
-          id: "timeout-no-retry",
-          run: () => {
-            seenNoRetry += 1;
-            return Effect.succeed({
-              status: "TIMEOUT" as const,
-              exitCode: null,
-              timedOut: true,
-              stderr: "stuck",
-            });
-          },
-        },
-        { timeoutMs: 500, maxTimeoutRetries: 0 }
-      );
-      assert.strictEqual(noRetry.status, "TIMEOUT");
-      assert.strictEqual(noRetry.attempts, 1);
-      assert.isFalse(noRetry.retriedOnTimeout);
-      assert.strictEqual(seenNoRetry, 1);
-
-      let seenFail = 0;
-      const semanticFail = yield* runIsolatedControl(
-        {
-          id: "semantic-fail",
-          run: () => {
-            seenFail += 1;
-            return Effect.succeed({
-              status: "FAIL" as const,
-              exitCode: 1,
-              stderr: "AssertionError: bad math",
-            });
-          },
-        },
-        { timeoutMs: 500, maxTimeoutRetries: 1 }
-      );
-      assert.strictEqual(semanticFail.status, "FAIL");
-      assert.strictEqual(semanticFail.attempts, 1);
-      assert.isFalse(semanticFail.retriedOnTimeout);
-      assert.strictEqual(seenFail, 1);
-
-      const badCfg = yield* runIsolatedControl(
-        {
-          id: "bad-cfg",
-          run: () => Effect.succeed({ exitCode: 0 }),
-        },
-        { timeoutMs: 0 }
-      );
-      assert.strictEqual(badCfg.status, "INFRA_ERROR");
-    })
-);
-
-it.effect(
   "runIsolatedControls isolates failures with zero cascade skips and order-invariant verdict digests",
   () =>
     Effect.gen(function* () {
@@ -665,53 +665,82 @@ it.effect(
 );
 
 it.live(
-  "watchdog rechecks monotonic deadline after synchronous blocking work",
-  () =>
-    Effect.gen(function* () {
-      const outcome = yield* runWithProgressWatchdog({
-        stallTimeoutMs: 10,
-        maxTimeoutMs: 20,
-        pollIntervalMs: 5,
-        work: () =>
-          Effect.sync(() => {
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 75);
-            return "late";
-          }),
-      });
-      assert.isTrue(outcome.timedOut);
-      assert.strictEqual(outcome.timeoutKind, "hard_ceiling");
-      assert.strictEqual(outcome.value, null);
-    })
-);
-
-it.live(
   "runProcSafe and runTraceCommand enforce watchdog teardown, tail-preserving errors, and trace-audit isolation",
   () =>
     withTempDir((dir) =>
       Effect.gen(function* () {
-        const badLimits = yield* runProcSafe({
-          cmd: process.execPath,
-          args: ["-e", "setTimeout(() => {}, 350)"],
-          cwd: dir,
-          stallTimeoutMs: 500,
-          maxTimeoutMs: 100,
-        });
+        const {
+          badLimits,
+          partialOut,
+          missingTimedOut,
+          bothFail,
+          stalled,
+          noisyErr,
+        } = yield* Effect.all(
+          {
+            badLimits: runProcSafe({
+              cmd: "/bin/sh",
+              args: ["-c", "sleep 0.35"],
+              cwd: dir,
+              stallTimeoutMs: 500,
+              maxTimeoutMs: 100,
+            }),
+            partialOut: runProcSafe({
+              cmd: "/bin/sh",
+              args: [
+                "-c",
+                'printf "PARTIAL_OUT_562\\n"; printf "PARTIAL_ERR_562\\n" >&2; while :; do :; done',
+              ],
+              cwd: dir,
+              timeoutMs: 250,
+              stallTimeoutMs: 150,
+              maxTimeoutMs: 250,
+              pollIntervalMs: 20,
+            }),
+            missingTimedOut: Effect.result(
+              runTraceCommand({
+                cwd: dir,
+                label: "missing",
+                command: "'/missing timed out'",
+                auditTimeoutMs: 500,
+                maxTimeoutRetries: 1,
+              })
+            ),
+            bothFail: Effect.result(
+              runTraceDiffCommands({
+                cwd: dir,
+                seamId: "both-fail",
+                tolerance: { mode: "exact" },
+                reference: {
+                  command: `/bin/sh -c 'printf "REF_SIDE_562\\n" >&2; exit 1'`,
+                },
+                port: {
+                  command: `/bin/sh -c 'sleep 0.15; printf "PORT_SIDE_562\\n" >&2; exit 1'`,
+                },
+              })
+            ),
+            stalled: runProcSafe({
+              cmd: "/bin/sh",
+              args: ["-c", "while :; do :; done"],
+              cwd: dir,
+              timeoutMs: 2_000,
+              stallTimeoutMs: 120,
+              maxTimeoutMs: 1_500,
+              pollIntervalMs: 20,
+            }),
+            noisyErr: Effect.result(
+              runTraceCommand({
+                cwd: dir,
+                label: "noisy",
+                command: `/bin/sh -c 's=startup-noise-; s=$s$s$s$s$s$s$s$s$s$s; s=$s$s$s$s$s$s$s$s$s$s; printf "%s%s%s%s%s%s\\nAssertionError: TAIL_SENTINEL_562\\n" "$s" "$s" "$s" "$s" "$s" "$s" >&2; exit 1'`,
+              })
+            ),
+          },
+          { concurrency: 6 }
+        );
         assert.notStrictEqual(badLimits.code, 0);
         assert.isFalse(badLimits.timedOut === true);
         assert.isTrue(Str.includes("maxTimeoutMs")(badLimits.stderr));
-
-        const partialOut = yield* runProcSafe({
-          cmd: process.execPath,
-          args: [
-            "-e",
-            'process.stdout.write("PARTIAL_OUT_562\\n");process.stderr.write("PARTIAL_ERR_562\\n");setInterval(() => {}, 1000)',
-          ],
-          cwd: dir,
-          timeoutMs: 250,
-          stallTimeoutMs: 150,
-          maxTimeoutMs: 250,
-          pollIntervalMs: 20,
-        });
         assert.isTrue(partialOut.timedOut === true);
         assert.isTrue(
           Str.includes("PARTIAL_OUT_562")(partialOut.stdout),
@@ -720,16 +749,6 @@ it.live(
         assert.isTrue(
           Str.includes("PARTIAL_ERR_562")(partialOut.stderr),
           partialOut.stderr
-        );
-
-        const missingTimedOut = yield* Effect.result(
-          runTraceCommand({
-            cwd: dir,
-            label: "missing",
-            command: "'/missing timed out'",
-            auditTimeoutMs: 500,
-            maxTimeoutRetries: 1,
-          })
         );
         assert.isTrue(Result.isFailure(missingTimedOut));
         if (Result.isFailure(missingTimedOut)) {
@@ -742,20 +761,6 @@ it.live(
             missingTimedOut.failure.message
           );
         }
-
-        const bothFail = yield* Effect.result(
-          runTraceDiffCommands({
-            cwd: dir,
-            seamId: "both-fail",
-            tolerance: { mode: "exact" },
-            reference: {
-              command: `${process.execPath} -e 'process.stderr.write("REF_SIDE_562\\n");process.exit(1)'`,
-            },
-            port: {
-              command: `${process.execPath} -e 'setTimeout(() => { process.stderr.write("PORT_SIDE_562\\n"); process.exit(1); }, 150)'`,
-            },
-          })
-        );
         assert.isTrue(Result.isFailure(bothFail));
         if (Result.isFailure(bothFail)) {
           assert.isTrue(
@@ -767,26 +772,8 @@ it.live(
             bothFail.failure.message
           );
         }
-
-        const stalled = yield* runProcSafe({
-          cmd: process.execPath,
-          args: ["-e", "setInterval(() => {}, 1000)"],
-          cwd: dir,
-          timeoutMs: 2_000,
-          stallTimeoutMs: 120,
-          maxTimeoutMs: 1_500,
-          pollIntervalMs: 20,
-        });
         assert.isTrue(stalled.timedOut === true);
         assert.strictEqual(stalled.timeoutKind, "stalled");
-
-        const noisyErr = yield* Effect.result(
-          runTraceCommand({
-            cwd: dir,
-            label: "noisy",
-            command: `${process.execPath} -e 'process.stderr.write("startup-noise-".repeat(600)+"\\nAssertionError: TAIL_SENTINEL_562\\n");process.exit(1)'`,
-          })
-        );
         assert.isTrue(Result.isFailure(noisyErr));
         if (Result.isFailure(noisyErr)) {
           assert.isTrue(
@@ -873,191 +860,6 @@ it.live(
           iso1.controls.verdictDigest,
           iso2.controls.verdictDigest
         );
-      })
-    ),
-  30_000
-);
-
-it.effect(
-  "buildDiagnosticEnvelope enforces strict total UTF-8 byte budget across all stream and budget combinations",
-  () =>
-    Effect.gen(function* () {
-      const tiny = buildDiagnosticEnvelope({
-        stdout: "x",
-        stderr: "y",
-        headBytes: 0,
-        tailBytes: 1,
-      });
-      assert.isAtMost(Buffer.byteLength(tiny.diagnostic.text, "utf8"), 1);
-
-      const zero = buildDiagnosticEnvelope({
-        stdout: "x",
-        stderr: "y",
-        headBytes: 0,
-        tailBytes: 0,
-      });
-      assert.strictEqual(zero.diagnostic.text, "");
-      assert.strictEqual(Buffer.byteLength(zero.diagnostic.text, "utf8"), 0);
-      assert.strictEqual(zero.errorTail, "");
-
-      const budgets = [0, 1, 5, 16, 20, 64, 512] as const;
-      const samples = [
-        { stdout: "", stderr: "y" },
-        { stdout: "x", stderr: "" },
-        { stdout: "x", stderr: "y" },
-        {
-          stdout: Str.repeat(40)("stdout-line-"),
-          stderr: Str.repeat(40)("stderr-ERR-"),
-        },
-        {
-          stdout: Str.repeat(20)("🚀αβγ"),
-          stderr: Str.repeat(20)("🔥日本語"),
-        },
-      ] as const;
-      const checked = yield* exhaustive({
-        axes: {
-          head: [0, 4, 16, -3] as const,
-          tail: budgets,
-          sample: samples,
-        },
-        prop: ({ head, tail, sample }) =>
-          Effect.sync(() => {
-            const cap = Math.max(0, head) + Math.max(0, tail);
-            const env = buildDiagnosticEnvelope({
-              stdout: sample.stdout,
-              stderr: sample.stderr,
-              headBytes: head,
-              tailBytes: tail,
-            });
-            const actualBytes = Buffer.byteLength(env.diagnostic.text, "utf8");
-            assert.isAtMost(
-              actualBytes,
-              cap,
-              `head=${String(head)} tail=${String(tail)} cap=${String(cap)} actual=${String(actualBytes)} text=${JSON.stringify(env.diagnostic.text)}`
-            );
-            assert.isAtMost(
-              Buffer.byteLength(env.errorTail, "utf8"),
-              Math.max(0, tail)
-            );
-          }),
-      });
-      assert.strictEqual(checked._tag, "Passed");
-    })
-);
-
-it.live(
-  "watchdog completion enforces exact nanosecond >= boundary and runTraceCommand preserves partial output under either watchdog",
-  () =>
-    withTempDir((dir) =>
-      Effect.gen(function* () {
-        const baseClock = yield* Clock.Clock;
-        let offset = 0n;
-        const fakeClock: Clock.Clock = {
-          currentTimeMillisUnsafe: () => baseClock.currentTimeMillisUnsafe(),
-          currentTimeMillis: baseClock.currentTimeMillis,
-          currentTimeNanosUnsafe: () => baseClock.currentTimeNanosUnsafe(),
-          currentTimeNanos: baseClock.currentTimeNanos,
-          monotonicTimeNanos: Effect.sync(() => offset),
-          monotonicTimeNanosUnsafe: () => offset,
-          sleep: (d) => baseClock.sleep(d),
-        };
-        const exactBoundary = yield* runWithProgressWatchdog({
-          stallTimeoutMs: 500,
-          maxTimeoutMs: 20,
-          pollIntervalMs: 250,
-          work: () =>
-            Effect.sync(() => {
-              offset = 20_000_000n;
-              return "ok";
-            }),
-        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
-        assert.isTrue(exactBoundary.timedOut);
-        assert.strictEqual(exactBoundary.timeoutKind, "hard_ceiling");
-        assert.strictEqual(exactBoundary.value, null);
-
-        offset = 0n;
-        const subMsOver = yield* runWithProgressWatchdog({
-          stallTimeoutMs: 500,
-          maxTimeoutMs: 20,
-          pollIntervalMs: 250,
-          work: () =>
-            Effect.sync(() => {
-              offset = 20_150_000n;
-              return "ok";
-            }),
-        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
-        assert.isTrue(subMsOver.timedOut);
-        assert.strictEqual(subMsOver.timeoutKind, "hard_ceiling");
-
-        offset = 0n;
-        const stallBoundary = yield* runWithProgressWatchdog({
-          stallTimeoutMs: 20,
-          maxTimeoutMs: 500,
-          pollIntervalMs: 250,
-          work: () =>
-            Effect.sync(() => {
-              offset = 20_000_000n;
-              return "ok";
-            }),
-        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
-        assert.isTrue(stallBoundary.timedOut);
-        assert.strictEqual(stallBoundary.timeoutKind, "stalled");
-
-        const blocked = yield* runWithProgressWatchdog({
-          stallTimeoutMs: 500,
-          maxTimeoutMs: 20,
-          pollIntervalMs: 250,
-          work: () =>
-            Effect.sync(() => {
-              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 21);
-              return "done";
-            }),
-        });
-        assert.isTrue(blocked.timedOut);
-        assert.strictEqual(blocked.timeoutKind, "hard_ceiling");
-
-        const loadAwarePartial = yield* Effect.result(
-          runTraceCommand({
-            cwd: dir,
-            label: "partial-load",
-            command:
-              "/bin/sh -c 'echo PARTIAL_ERR >&2; echo PARTIAL_OUT; while :; do :; done'",
-            auditTimeoutMs: 500,
-            maxTimeoutRetries: 0,
-          })
-        );
-        assert.isTrue(Result.isFailure(loadAwarePartial));
-        if (Result.isFailure(loadAwarePartial)) {
-          assert.isTrue(
-            Str.includes("PARTIAL_ERR")(loadAwarePartial.failure.message),
-            loadAwarePartial.failure.message
-          );
-          assert.isTrue(
-            Str.includes("PARTIAL_OUT")(loadAwarePartial.failure.message),
-            loadAwarePartial.failure.message
-          );
-        }
-
-        const innerPartial = yield* Effect.result(
-          runTraceCommand({
-            cwd: dir,
-            label: "partial-inner",
-            command:
-              "/bin/sh -c 'echo PARTIAL_ERR >&2; echo PARTIAL_OUT; while :; do :; done'",
-            timeoutMs: 500,
-          })
-        );
-        assert.isTrue(Result.isFailure(innerPartial));
-        if (Result.isFailure(innerPartial)) {
-          assert.isTrue(
-            Str.includes("PARTIAL_ERR")(innerPartial.failure.message),
-            innerPartial.failure.message
-          );
-          assert.isTrue(
-            Str.includes("PARTIAL_OUT")(innerPartial.failure.message),
-            innerPartial.failure.message
-          );
-        }
       })
     ),
   30_000
@@ -1231,4 +1033,213 @@ it.effect(
         ctrlBad?.errorTail
       );
     })
+);
+
+it.effect(
+  "buildDiagnosticEnvelope enforces strict total UTF-8 byte budget across all stream and budget combinations",
+  () =>
+    Effect.gen(function* () {
+      const tiny = buildDiagnosticEnvelope({
+        stdout: "x",
+        stderr: "y",
+        headBytes: 0,
+        tailBytes: 1,
+      });
+      assert.isAtMost(Buffer.byteLength(tiny.diagnostic.text, "utf8"), 1);
+
+      const zero = buildDiagnosticEnvelope({
+        stdout: "x",
+        stderr: "y",
+        headBytes: 0,
+        tailBytes: 0,
+      });
+      assert.strictEqual(zero.diagnostic.text, "");
+      assert.strictEqual(Buffer.byteLength(zero.diagnostic.text, "utf8"), 0);
+      assert.strictEqual(zero.errorTail, "");
+
+      const budgets = [0, 1, 5, 16, 20, 64, 512] as const;
+      const samples = [
+        { stdout: "", stderr: "y" },
+        { stdout: "x", stderr: "" },
+        { stdout: "x", stderr: "y" },
+        {
+          stdout: Str.repeat(40)("stdout-line-"),
+          stderr: Str.repeat(40)("stderr-ERR-"),
+        },
+        {
+          stdout: Str.repeat(20)("🚀αβγ"),
+          stderr: Str.repeat(20)("🔥日本語"),
+        },
+      ] as const;
+      const checked = yield* exhaustive({
+        axes: {
+          head: [0, 4, 16, -3] as const,
+          tail: budgets,
+          sample: samples,
+        },
+        prop: ({ head, tail, sample }) =>
+          Effect.sync(() => {
+            const cap = Math.max(0, head) + Math.max(0, tail);
+            const env = buildDiagnosticEnvelope({
+              stdout: sample.stdout,
+              stderr: sample.stderr,
+              headBytes: head,
+              tailBytes: tail,
+            });
+            const actualBytes = Buffer.byteLength(env.diagnostic.text, "utf8");
+            assert.isAtMost(
+              actualBytes,
+              cap,
+              `head=${String(head)} tail=${String(tail)} cap=${String(cap)} actual=${String(actualBytes)} text=${JSON.stringify(env.diagnostic.text)}`
+            );
+            assert.isAtMost(
+              Buffer.byteLength(env.errorTail, "utf8"),
+              Math.max(0, tail)
+            );
+          }),
+      });
+      assert.strictEqual(checked._tag, "Passed");
+    })
+);
+
+it.live(
+  "watchdog rechecks monotonic deadline after synchronous blocking work",
+  () =>
+    Effect.gen(function* () {
+      const outcome = yield* runWithProgressWatchdog({
+        stallTimeoutMs: 10,
+        maxTimeoutMs: 20,
+        pollIntervalMs: 5,
+        work: () =>
+          Effect.sync(() => {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 75);
+            return "late";
+          }),
+      });
+      assert.isTrue(outcome.timedOut);
+      assert.strictEqual(outcome.timeoutKind, "hard_ceiling");
+      assert.strictEqual(outcome.value, null);
+    })
+);
+
+it.live(
+  "watchdog completion enforces exact nanosecond >= boundary and runTraceCommand preserves partial output under either watchdog",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        let offset = 0n;
+        const fakeClock: Clock.Clock = {
+          currentTimeMillisUnsafe: () => baseClock.currentTimeMillisUnsafe(),
+          currentTimeMillis: baseClock.currentTimeMillis,
+          currentTimeNanosUnsafe: () => baseClock.currentTimeNanosUnsafe(),
+          currentTimeNanos: baseClock.currentTimeNanos,
+          monotonicTimeNanos: Effect.sync(() => offset),
+          monotonicTimeNanosUnsafe: () => offset,
+          sleep: (d) => baseClock.sleep(d),
+        };
+        const exactBoundary = yield* runWithProgressWatchdog({
+          stallTimeoutMs: 500,
+          maxTimeoutMs: 20,
+          pollIntervalMs: 250,
+          work: () =>
+            Effect.sync(() => {
+              offset = 20_000_000n;
+              return "ok";
+            }),
+        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
+        assert.isTrue(exactBoundary.timedOut);
+        assert.strictEqual(exactBoundary.timeoutKind, "hard_ceiling");
+        assert.strictEqual(exactBoundary.value, null);
+
+        offset = 0n;
+        const subMsOver = yield* runWithProgressWatchdog({
+          stallTimeoutMs: 500,
+          maxTimeoutMs: 20,
+          pollIntervalMs: 250,
+          work: () =>
+            Effect.sync(() => {
+              offset = 20_150_000n;
+              return "ok";
+            }),
+        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
+        assert.isTrue(subMsOver.timedOut);
+        assert.strictEqual(subMsOver.timeoutKind, "hard_ceiling");
+
+        offset = 0n;
+        const stallBoundary = yield* runWithProgressWatchdog({
+          stallTimeoutMs: 20,
+          maxTimeoutMs: 500,
+          pollIntervalMs: 250,
+          work: () =>
+            Effect.sync(() => {
+              offset = 20_000_000n;
+              return "ok";
+            }),
+        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
+        assert.isTrue(stallBoundary.timedOut);
+        assert.strictEqual(stallBoundary.timeoutKind, "stalled");
+
+        const blocked = yield* runWithProgressWatchdog({
+          stallTimeoutMs: 500,
+          maxTimeoutMs: 20,
+          pollIntervalMs: 250,
+          work: () =>
+            Effect.sync(() => {
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 21);
+              return "done";
+            }),
+        });
+        assert.isTrue(blocked.timedOut);
+        assert.strictEqual(blocked.timeoutKind, "hard_ceiling");
+
+        const { loadAwarePartial, innerPartial } = yield* Effect.all(
+          {
+            loadAwarePartial: Effect.result(
+              runTraceCommand({
+                cwd: dir,
+                label: "partial-load",
+                command:
+                  "/bin/sh -c 'echo PARTIAL_ERR >&2; echo PARTIAL_OUT; while :; do :; done'",
+                auditTimeoutMs: 500,
+                maxTimeoutRetries: 0,
+              })
+            ),
+            innerPartial: Effect.result(
+              runTraceCommand({
+                cwd: dir,
+                label: "partial-inner",
+                command:
+                  "/bin/sh -c 'echo PARTIAL_ERR >&2; echo PARTIAL_OUT; while :; do :; done'",
+                timeoutMs: 500,
+              })
+            ),
+          },
+          { concurrency: 2 }
+        );
+        assert.isTrue(Result.isFailure(loadAwarePartial));
+        if (Result.isFailure(loadAwarePartial)) {
+          assert.isTrue(
+            Str.includes("PARTIAL_ERR")(loadAwarePartial.failure.message),
+            loadAwarePartial.failure.message
+          );
+          assert.isTrue(
+            Str.includes("PARTIAL_OUT")(loadAwarePartial.failure.message),
+            loadAwarePartial.failure.message
+          );
+        }
+        assert.isTrue(Result.isFailure(innerPartial));
+        if (Result.isFailure(innerPartial)) {
+          assert.isTrue(
+            Str.includes("PARTIAL_ERR")(innerPartial.failure.message),
+            innerPartial.failure.message
+          );
+          assert.isTrue(
+            Str.includes("PARTIAL_OUT")(innerPartial.failure.message),
+            innerPartial.failure.message
+          );
+        }
+      })
+    ),
+  30_000
 );
