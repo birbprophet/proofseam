@@ -73,6 +73,7 @@ const LEAN_PROOF_DECL_KINDS: ReadonlySet<string> = new Set([
   "theorem",
   "lemma",
 ]);
+const LEAN_IDENT_CHAR_RE = /[\p{L}\p{M}\p{N}_'!?]/u;
 const LEAN_NON_PROOF_DECL_KINDS: ReadonlySet<string> = new Set([
   "axiom",
   "def",
@@ -90,7 +91,6 @@ const LEAN_NON_PROOF_DECL_KINDS: ReadonlySet<string> = new Set([
   "universe",
   "universes",
   "import",
-  "set_option",
   "attribute",
   "deriving",
   "syntax",
@@ -1023,26 +1023,88 @@ const evaluateConstraint = (
   }
 };
 
-const normalizeWs = (s: string): string =>
-  Str.trim(Str.replace(/\s+/gu, " ")(s));
+const normalizeWs = (s: string): string => {
+  const out: Array<string> = [];
+  let quote: string | null = null;
+  let pendingSpace = false;
+  let emitted = false;
+  let prevIdent = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i] ?? "";
+    if (quote !== null) {
+      out.push(ch);
+      if (ch === "\\" && i + 1 < s.length) {
+        out.push(s[i + 1] ?? "");
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+        prevIdent = false;
+      }
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      if (emitted) pendingSpace = true;
+      prevIdent = false;
+      continue;
+    }
+    if (pendingSpace) {
+      out.push(" ");
+      pendingSpace = false;
+    }
+    emitted = true;
+    out.push(ch);
+    if (ch === '"' || (ch === "'" && !prevIdent)) {
+      quote = ch;
+      prevIdent = false;
+    } else {
+      prevIdent = LEAN_IDENT_CHAR_RE.test(ch);
+    }
+  }
+  return Arr.join(out, "");
+};
 
 const stripBalancedOuterParens = (raw: string): string => {
   let s = normalizeWs(raw);
   while (s.length >= 2 && s[0] === "(" && s[s.length - 1] === ")") {
     let depth = 0;
     let wrapped = true;
+    let quote: string | null = null;
+    let prevIdent = false;
     for (let i = 0; i < s.length - 1; i += 1) {
-      const ch = s[i];
-      if (ch === "(") depth += 1;
-      else if (ch === ")") {
+      const ch = s[i] ?? "";
+      if (quote !== null) {
+        if (ch === "\\" && i + 1 < s.length) {
+          i += 1;
+          continue;
+        }
+        if (ch === quote) {
+          quote = null;
+          prevIdent = false;
+        }
+        continue;
+      }
+      if (ch === '"' || (ch === "'" && !prevIdent)) {
+        quote = ch;
+        prevIdent = false;
+        continue;
+      }
+      if (ch === "(") {
+        depth += 1;
+        prevIdent = false;
+      } else if (ch === ")") {
         depth -= 1;
+        prevIdent = false;
         if (depth === 0) {
           wrapped = false;
           break;
         }
+      } else {
+        prevIdent = LEAN_IDENT_CHAR_RE.test(ch);
       }
     }
-    if (!wrapped) break;
+    if (!wrapped || quote !== null) break;
     s = normalizeWs(Str.slice(1, s.length - 1)(s));
   }
   return s;
@@ -1087,17 +1149,42 @@ const splitCommaRespectingQuotes = (
   return parts;
 };
 
+const parseQuotedStringScalar = (
+  token: string,
+  quote: '"' | "'"
+): string | null => {
+  const out: Array<string> = [];
+  for (let i = 1; i < token.length; i += 1) {
+    const ch = token[i] ?? "";
+    if (ch === "\\") {
+      if (i + 1 >= token.length) return null;
+      const esc = token[i + 1] ?? "";
+      if (esc === quote) out.push(quote);
+      else if (esc === "\\") out.push("\\");
+      else if (esc === "n") out.push("\n");
+      else if (esc === "t") out.push("\t");
+      else if (esc === "r") out.push("\r");
+      else return null;
+      i += 1;
+      continue;
+    }
+    if (ch === quote) {
+      if (Str.trim(Str.slice(i + 1)(token)).length > 0) return null;
+      const decoded = Arr.join(out, "");
+      return isNonBlankWellFormed(decoded) ? decoded : null;
+    }
+    out.push(ch);
+  }
+  return null;
+};
+
 const parseScalarToken = (raw: string): HostParameterValue | null => {
   const token = stripBalancedOuterParens(raw);
   if (token.length === 0) return null;
-  if (
-    token.length >= 2 &&
-    ((token[0] === '"' && token[token.length - 1] === '"') ||
-      (token[0] === "'" && token[token.length - 1] === "'"))
-  ) {
-    const inner = Str.slice(1, token.length - 1)(token);
-    if (!isNonBlankWellFormed(inner)) return null;
-    return { kind: "string", value: inner };
+  if (token[0] === '"' || token[0] === "'") {
+    const decoded = parseQuotedStringScalar(token, token[0]);
+    if (decoded === null) return null;
+    return { kind: "string", value: decoded };
   }
   if (token === "true") return { kind: "boolean", value: true };
   if (token === "false") return { kind: "boolean", value: false };
@@ -1730,10 +1817,53 @@ const verifyRefinementTarget = (
   return intact;
 };
 
+const isHexDigit = (ch: string): boolean => /^[0-9A-Fa-f]$/u.test(ch);
+
+const tryConsumeLeanCharLiteral = (content: string, start: number): number => {
+  const n = content.length;
+  if (start + 2 >= n || content[start] !== "'") return -1;
+  const first = content[start + 1];
+  if (first === undefined || first === "\n" || first === "\r" || first === "'")
+    return -1;
+  if (first === "\\") {
+    const esc = content[start + 2];
+    if (esc === undefined) return -1;
+    if (
+      esc === "\\" ||
+      esc === '"' ||
+      esc === "'" ||
+      esc === "n" ||
+      esc === "t" ||
+      esc === "r" ||
+      esc === "0"
+    ) {
+      return start + 3 < n && content[start + 3] === "'" ? start + 4 : -1;
+    }
+    let hexLen = 0;
+    if (esc === "x") hexLen = 2;
+    else if (esc === "u") hexLen = 4;
+    else if (esc === "U") hexLen = 8;
+    else return -1;
+    const endHex = start + 3 + hexLen;
+    if (endHex >= n) return -1;
+    for (let k = start + 3; k < endHex; k += 1) {
+      const h = content[k];
+      if (h === undefined || !isHexDigit(h)) return -1;
+    }
+    return content[endHex] === "'" ? endHex + 1 : -1;
+  }
+  const cpOpt = Str.codePointAt(start + 1)(content);
+  if (Option.isNone(cpOpt)) return -1;
+  const step = cpOpt.value > 0xffff ? 2 : 1;
+  const closeIdx = start + 1 + step;
+  return closeIdx < n && content[closeIdx] === "'" ? closeIdx + 1 : -1;
+};
+
 const stripLeanCommentsAndStrings = (content: string): string => {
   const out: Array<string> = [];
   const n = content.length;
   let blockDepth = 0;
+  let prevWasIdentChar = false;
   let i = 0;
   while (i < n) {
     const ch = content[i];
@@ -1751,11 +1881,13 @@ const stripLeanCommentsAndStrings = (content: string): string => {
         out.push(ch === "\n" ? "\n" : " ");
         i += 1;
       }
+      prevWasIdentChar = false;
       continue;
     }
     if (ch === "/" && next === "-") {
       blockDepth = 1;
       out.push(" ", " ");
+      prevWasIdentChar = false;
       i += 2;
       continue;
     }
@@ -1764,7 +1896,17 @@ const stripLeanCommentsAndStrings = (content: string): string => {
         out.push(" ");
         i += 1;
       }
+      prevWasIdentChar = false;
       continue;
+    }
+    if (ch === "'" && !prevWasIdentChar) {
+      const charEnd = tryConsumeLeanCharLiteral(content, i);
+      if (charEnd !== -1) {
+        for (let k = i; k < charEnd; k += 1) out.push(" ");
+        prevWasIdentChar = false;
+        i = charEnd;
+        continue;
+      }
     }
     if (ch === '"') {
       out.push(" ");
@@ -1783,18 +1925,98 @@ const stripLeanCommentsAndStrings = (content: string): string => {
         out.push(content[i] === "\n" ? "\n" : " ");
         i += 1;
       }
+      prevWasIdentChar = false;
       continue;
     }
-    out.push(ch ?? "");
-    i += 1;
+    const cpOpt = Str.codePointAt(i)(content);
+    if (Option.isNone(cpOpt)) {
+      i += 1;
+      prevWasIdentChar = false;
+      continue;
+    }
+    const cp = cpOpt.value;
+    const step = cp > 0xffff ? 2 : 1;
+    const chStr = String.fromCodePoint(cp);
+    out.push(chStr);
+    prevWasIdentChar = LEAN_IDENT_CHAR_RE.test(chStr);
+    i += step;
   }
   return Arr.join(out, "");
 };
 
 interface LeanProofDecl {
   readonly qualifiedName: string;
+  readonly hasProof: boolean;
   readonly hasSorry: boolean;
 }
+
+const hasLeanProofBody = (body: string): boolean => {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let seenBar = false;
+  const n = body.length;
+  let i = 0;
+  while (i < n) {
+    const ch = body[i];
+    const next = body[i + 1];
+    if (ch === "(") {
+      parenDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth > 0) parenDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "[") {
+      bracketDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "]") {
+      if (bracketDepth > 0) bracketDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "}") {
+      if (braceDepth > 0) braceDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      if (ch === ":" && next === "=") {
+        const tail = Str.trim(Str.slice(i + 2)(body));
+        return tail.length > 0 && tail !== "by";
+      }
+      if (ch === "|") {
+        if (next === "|" || next === ">") {
+          i += 2;
+          continue;
+        }
+        if (i > 0 && body[i - 1] === "<") {
+          i += 1;
+          continue;
+        }
+        seenBar = true;
+        i += 1;
+        continue;
+      }
+      if (seenBar && ch === "=" && next === ">") {
+        const tail = Str.trim(Str.slice(i + 2)(body));
+        return tail.length > 0 && tail !== "by";
+      }
+    }
+    i += 1;
+  }
+  return false;
+};
 
 const stripLeanAttributesAndModifiers = (line: string): string => {
   let rest = Str.trimStart(line);
@@ -1879,9 +2101,12 @@ const parseLeanProofDeclarations = (
     const nlOpt = Str.indexOf("\n")(Str.slice(offset)(sanitized));
     const lineEnd = Option.isNone(nlOpt) ? totalLen : offset + nlOpt.value;
     const rawLine = Str.slice(offset, lineEnd)(sanitized);
-    const stripped = stripLeanAttributesAndModifiers(rawLine);
+    const isAtCol0 = rawLine.length > 0 && !/^\s/u.test(rawLine);
+    const stripped = isAtCol0 ? stripLeanAttributesAndModifiers(rawLine) : "";
     const strippedStart = rawLine.length - stripped.length;
-    const kwMatch = /^([A-Za-z_]+)(?![\p{L}\p{M}\p{N}_'!?.])/u.exec(stripped);
+    const kwMatch = isAtCol0
+      ? /^([A-Za-z_]+)(?![\p{L}\p{M}\p{N}_'!?.])/u.exec(stripped)
+      : null;
     if (kwMatch !== null) {
       const kw = kwMatch[1] ?? "";
       const afterKwRaw = Str.slice(kw.length)(stripped);
@@ -1896,6 +2121,7 @@ const parseLeanProofDeclarations = (
           const body = Str.slice(pending.bodyStart, offset)(sanitized);
           finalized.push({
             qualifiedName: pending.qualifiedName,
+            hasProof: hasLeanProofBody(body),
             hasSorry: LEAN_SORRY_RE.test(body),
           });
           pending = null;
@@ -1942,6 +2168,7 @@ const parseLeanProofDeclarations = (
     const body = Str.slice(pending.bodyStart, totalLen)(sanitized);
     finalized.push({
       qualifiedName: pending.qualifiedName,
+      hasProof: hasLeanProofBody(body),
       hasSorry: LEAN_SORRY_RE.test(body),
     });
   }
@@ -2008,6 +2235,14 @@ const verifySources = (
         theorem,
         subject: sourcePath,
         message: `Lean theorem declaration ${theorem} in ${sourcePath} uses sorry/admit in its proof body`,
+      });
+    }
+    if (Arr.some(matching, (d) => !d.hasProof)) {
+      violations.push({
+        code: "unwired-theorem-symbol",
+        theorem,
+        subject: sourcePath,
+        message: `Lean theorem declaration ${theorem} in ${sourcePath} has no proof body`,
       });
     }
   };

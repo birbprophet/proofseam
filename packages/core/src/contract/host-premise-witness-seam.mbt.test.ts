@@ -1879,6 +1879,76 @@ describe("HostPremiseWitnessSeam", () => {
             "namespace Next.Inv\ntheorem solvent : True := by trivial\ntheorem sober : True := by trivial\ntheorem book_inv : True := by trivial\nend Next.Inv\n",
             [],
           ],
+          [
+            "setOptionInProofHidesSorryRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False := by\n  set_option pp.all true in\n    sorry\n",
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "col0SetOptionInHidesSorryRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False := by\nset_option pp.all true in\n  sorry\n",
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "indentedDeclDoesNotEndProofRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False := by\n  def helper := 1\n  sorry\n",
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "col0SetOptionValidAccepted",
+            "theorem Next.Inv.solvent : True := by trivial\nset_option pp.all true in\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by trivial\n",
+            [],
+          ],
+          [
+            "prooflessTheoremRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "emptyAssignProofRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False :=\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "emptyByProofRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False := by\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "prooflessWithLetInTypeRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : (let x := 1; x = 1)\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "charLitDoubleQuoteHidesSorryRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False := by\n  let c := '\"'\n  sorry\n",
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "charLitEscapesHideSorryRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False := by\n  let a := '\\''\n  let b := '\\\\'\n  let c := '\\n'\n  let d := '\\x22'\n  let e := '\\u0022'\n  let f := '\"'\n  sorry\n",
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "primeIdentifierAccepted",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by\n  let x' := 1\n  let y' := x'\n  trivial\n",
+            [],
+          ],
+          [
+            "equationCompilerProofAccepted",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : Nat → True\n  | 0 => trivial\n  | _ => trivial\n",
+            [],
+          ],
+          [
+            "equationCompilerEmptyArmRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : Nat → True\n  | _ =>\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "booleanOrInTypeNoProofRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : a || b\n",
+            ["unwired-theorem-symbol"],
+          ],
         ] as const;
 
         for (const [label, invContent, expected] of leanCases) {
@@ -1891,6 +1961,24 @@ describe("HostPremiseWitnessSeam", () => {
           });
           assert.strictEqual(res.accepted, expected.length === 0, label);
           assert.sameMembers(codesOf(res), [...expected], label);
+          if (label === "axiomRejected") {
+            assert.isTrue(
+              Arr.some(res.violations, (v) =>
+                Str.includes("not found outside comments and strings")(
+                  v.message
+                )
+              ),
+              label
+            );
+          }
+          if (label === "prooflessTheoremRejected") {
+            assert.isTrue(
+              Arr.some(res.violations, (v) =>
+                Str.includes("has no proof body")(v.message)
+              ),
+              label
+            );
+          }
         }
 
         const dupSourcesAB = C.evaluateHostPremiseWitnessSeamWithSources({
@@ -2153,6 +2241,176 @@ describe("HostPremiseWitnessSeam", () => {
                     constraint,
                     assumedExpression,
                     witnessFixtureId,
+                  },
+                ],
+                completenessPremises: VALID_THEOREM.completenessPremises,
+                ...(VALID_THEOREM.target === undefined
+                  ? {}
+                  : { target: VALID_THEOREM.target }),
+              },
+            ],
+          });
+          assert.strictEqual(res.accepted, ok, label);
+          if (!ok)
+            assert.sameMembers(codesOf(res), ["malformed-constraint"], label);
+        }
+
+        const quoteCases = [
+          [
+            "doubleSpaceStringRejected",
+            "a b",
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: "a b" },
+            },
+            'runtime.cluster == "a  b"',
+            false,
+          ],
+          [
+            "adjacentQuotedLiteralsRejected",
+            'a" "b',
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: 'a" "b' },
+            },
+            'runtime.cluster == "a" "b"',
+            false,
+          ],
+          [
+            "singleSpaceStringAccepted",
+            "a b",
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: "a b" },
+            },
+            'runtime.cluster == "a b"',
+            true,
+          ],
+          [
+            "escapedQuotesStringAccepted",
+            'a" "b',
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: 'a" "b' },
+            },
+            'runtime.cluster == "a\\" \\"b"',
+            true,
+          ],
+          [
+            "parenWrappedDoubleSpaceRejected",
+            "a b",
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: "a b" },
+            },
+            'runtime.cluster == ("a  b")',
+            false,
+          ],
+          [
+            "escapedTabStringAccepted",
+            "a\tb",
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: "a\tb" },
+            },
+            'runtime.cluster == "a\\tb"',
+            true,
+          ],
+          [
+            "invalidEscapeRejected",
+            "a\\z",
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: "a\\z" },
+            },
+            'runtime.cluster == "a\\z"',
+            false,
+          ],
+          [
+            "oneOfDoubleSpaceRejected",
+            "a b",
+            {
+              kind: "one-of" as const,
+              values: [
+                { kind: "string" as const, value: "a b" },
+                { kind: "string" as const, value: "c" },
+              ],
+            },
+            'runtime.cluster in {"a  b", "c"}',
+            false,
+          ],
+          [
+            "oneOfAdjacentQuotedRejected",
+            'a" "b',
+            {
+              kind: "one-of" as const,
+              values: [
+                { kind: "string" as const, value: 'a" "b' },
+                { kind: "string" as const, value: "c" },
+              ],
+            },
+            'runtime.cluster in {"a" "b", "c"}',
+            false,
+          ],
+          [
+            "quotedParensAccepted",
+            "a) (b",
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: "a) (b" },
+            },
+            'runtime.cluster == ("a) (b")',
+            true,
+          ],
+          [
+            "outerParensWithQuotedStringAccepted",
+            "a b",
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: "a b" },
+            },
+            '(runtime.cluster == "a b")',
+            true,
+          ],
+          [
+            "escapedBackslashBeforeCloseAccepted",
+            "a\\",
+            {
+              kind: "eq" as const,
+              expected: { kind: "string" as const, value: "a\\" },
+            },
+            'runtime.cluster == "a\\\\"',
+            true,
+          ],
+        ] as const;
+
+        for (const [
+          label,
+          recorded,
+          constraint,
+          assumedExpression,
+          ok,
+        ] of quoteCases) {
+          const res = C.evaluateHostPremiseWitnessSeam({
+            ...VALID_INPUT,
+            fixtures: [
+              ...VALID_INPUT.fixtures,
+              {
+                ...CLUSTER_FIXTURE,
+                fixtureId: "fx_quote_case",
+                recordedValue: { kind: "string", value: recorded },
+              },
+            ],
+            theorems: [
+              {
+                theorem: VALID_THEOREM.theorem,
+                hostPremises: [
+                  {
+                    premiseId: "p_quote",
+                    parameter: "runtime.cluster",
+                    constraint,
+                    assumedExpression,
+                    witnessFixtureId: "fx_quote_case",
                   },
                 ],
                 completenessPremises: VALID_THEOREM.completenessPremises,
