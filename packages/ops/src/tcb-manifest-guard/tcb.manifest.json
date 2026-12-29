@@ -577,7 +577,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/eval/level_dag.rs",
       "language": "rust",
-      "maxLines": 233,
+      "maxLines": 283,
       "markers": {}
     },
     {
@@ -723,7 +723,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/table.rs",
       "language": "rust",
-      "maxLines": 2360,
+      "maxLines": 2394,
       "markers": {}
     },
     {

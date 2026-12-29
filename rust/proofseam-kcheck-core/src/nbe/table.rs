@@ -1087,11 +1087,11 @@ impl FarMap {
         let mut at = index(hash_id(term)) & mask;
         loop {
             let (stored, first_plus_one) = split(slots.get(at).copied().unwrap_or(0));
-            if stored == term && first_plus_one != 0 {
-                return Ok(first_plus_one.wrapping_sub(1));
-            }
             if first_plus_one == 0 {
                 return Err(at);
+            }
+            if stored == term {
+                return Ok(first_plus_one.wrapping_sub(1));
             }
             at = at.wrapping_add(1) & mask;
         }
@@ -1539,6 +1539,37 @@ impl Memo {
                 return Some(pair(hi, slot.value));
             }
             at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn find(&self, key: u64) -> Option<u32> {
+        if self.len == 0 {
+            return None;
+        }
+        let mask = self.slots.len().wrapping_sub(1);
+        let mut at = index(hash1(key)) & mask;
+        loop {
+            let slot = self.slots.get(at)?;
+            if slot.stamp != self.stamp {
+                return None;
+            }
+            if slot.key == key {
+                return Some(slot.value);
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+    }
+
+    #[inline]
+    pub fn keep(&mut self, key: u64, value: u32) {
+        let room = self.len.wrapping_mul(2) < self.slots.len();
+        if !room || !self.high.is_empty() || !self.enabled || key == EMPTY {
+            return self.set(key, pair(0, value));
+        }
+        if place(&mut self.slots, &mut [], self.stamp, key, value, 0) {
+            self.len = self.len.wrapping_add(1);
         }
     }
 
@@ -2358,3 +2389,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod memo_words_test;

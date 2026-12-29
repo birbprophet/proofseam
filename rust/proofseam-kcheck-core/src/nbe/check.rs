@@ -8,7 +8,7 @@ use super::constant::{FIT_SIZE, TelCache, TelHost, expect_val_entry};
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
-use super::table::{index, pair, split};
+use super::table::{index, pair};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
 use super::value::{Cell, Heap, Scope, Shape, Val};
@@ -418,8 +418,8 @@ impl<'a> TelHost<'a> for Core<'a> {
     fn tel_rooted_get(&self, term: TermId, root: u32) -> Val {
         self.caches
             .rooted
-            .get(pair(term.0, root))
-            .map_or(Val::NONE, |known| Val(split(known).1))
+            .find(pair(term.0, root))
+            .map_or(Val::NONE, Val)
     }
     fn tel_type_get(&self, val: Val) -> Val {
         self.caches.get(Side::Type, val)

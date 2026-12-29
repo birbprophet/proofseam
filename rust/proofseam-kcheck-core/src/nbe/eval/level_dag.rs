@@ -1,13 +1,65 @@
 use alloc::collections::BTreeMap;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use super::super::fail::{Fail, Res};
-use super::super::table::{Memo, pair, split};
+use super::super::table::{Memo, pair};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
 const LEVEL_LOCAL_THRESHOLD: usize = 1 << 16;
 const PARAM_MAP_THRESHOLD: usize = 16;
+
+const HELD: usize = 16;
+
+struct Stack<T> {
+    held: [T; HELD],
+    count: usize,
+    rest: Vec<T>,
+}
+
+impl<T: Copy> Stack<T> {
+    #[inline]
+    const fn new(blank: T) -> Self {
+        Self {
+            held: [blank; HELD],
+            count: 0,
+            rest: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, value: T) -> Res<()> {
+        if let Some(slot) = self.held.get_mut(self.count) {
+            *slot = value;
+            self.count = self.count.wrapping_add(1);
+            return Ok(());
+        }
+        self.spill(value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn spill(&mut self, value: T) -> Res<()> {
+        self.spill_with(value, |rest| rest.try_reserve(1).is_ok())
+    }
+
+    fn spill_with(&mut self, value: T, reserve: impl FnOnce(&mut Vec<T>) -> bool) -> Res<()> {
+        if !reserve(&mut self.rest) {
+            return Err(Fail::Nodes.into());
+        }
+        self.rest.push(value);
+        Ok(())
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        if let Some(value) = self.rest.pop() {
+            return Some(value);
+        }
+        let at = self.count.checked_sub(1)?;
+        self.count = at;
+        self.held.get(at).copied()
+    }
+}
 
 #[derive(Clone, Copy)]
 enum LevelStep {
@@ -47,7 +99,7 @@ fn cache_level(
     root: u32,
     value: LevelId,
 ) {
-    cache.set(pair(cur.0, root), pair(0, value.0));
+    cache.keep(pair(cur.0, root), value.0);
     if let Some(map) = local {
         map.insert(cur, value);
     }
@@ -69,7 +121,7 @@ pub(super) fn subst(
         return Err(Fail::Nodes.into());
     }
     if names.is_empty() {
-        cache.set(pair(level.0, root), pair(0, level.0));
+        cache.keep(pair(level.0, root), level.0);
         return Ok(level);
     }
     subst_level_cached(levels, cache, level, root, names, args)
@@ -89,9 +141,9 @@ fn subst_level_cached(
         Level::Zero => Some(level),
         Level::Param(name) => Some(subst_param_name(name, names, args, level)),
         Level::Succ(inner) => cache
-            .get(pair(inner.0, root))
+            .find(pair(inner.0, root))
             .map(|entry| {
-                let next = LevelId(split(entry).1);
+                let next = LevelId(entry);
                 if next == inner {
                     Ok(level)
                 } else {
@@ -101,10 +153,10 @@ fn subst_level_cached(
             .transpose()?,
         Level::Max(lhs, rhs) | Level::IMax(lhs, rhs) => {
             if let (Some(a_entry), Some(b_entry)) =
-                (cache.get(pair(lhs.0, root)), cache.get(pair(rhs.0, root)))
+                (cache.find(pair(lhs.0, root)), cache.find(pair(rhs.0, root)))
             {
-                let a = LevelId(split(a_entry).1);
-                let b = LevelId(split(b_entry).1);
+                let a = LevelId(a_entry);
+                let b = LevelId(b_entry);
                 Some(if (a, b) == (lhs, rhs) {
                     level
                 } else if matches!(node, Level::Max(..)) {
@@ -118,12 +170,13 @@ fn subst_level_cached(
         }
     };
     if let Some(value) = quick {
-        cache.set(key, pair(0, value.0));
+        cache.keep(key, value.0);
         return Ok(value);
     }
     subst_level_dag(levels, cache, level, root, names, args)
 }
 
+#[inline(never)]
 fn subst_level_dag(
     levels: &mut LevelArena,
     cache: &mut Memo,
@@ -132,8 +185,9 @@ fn subst_level_dag(
     names: &[NameId],
     args: &[LevelId],
 ) -> Res<LevelId> {
-    let mut work = vec![LevelStep::Visit(level)];
-    let mut values: Vec<LevelId> = Vec::new();
+    let mut work = Stack::new(LevelStep::Visit(level));
+    let mut values = Stack::new(level);
+    work.push(LevelStep::Visit(level))?;
     let mut local: Option<BTreeMap<LevelId, LevelId>> = None;
     let mut bindings = None;
     let mut visited = 0_usize;
@@ -143,13 +197,9 @@ fn subst_level_dag(
                 if let Some(known) = local
                     .as_ref()
                     .and_then(|map| map.get(&cur).copied())
-                    .or_else(|| {
-                        cache
-                            .get(pair(cur.0, root))
-                            .map(|entry| LevelId(split(entry).1))
-                    })
+                    .or_else(|| cache.find(pair(cur.0, root)).map(LevelId))
                 {
-                    values.push(known);
+                    values.push(known)?;
                     continue;
                 }
                 visited = visited.saturating_add(1);
@@ -160,7 +210,7 @@ fn subst_level_dag(
                 match node {
                     Level::Zero => {
                         cache_level(cache, local.as_mut(), cur, root, cur);
-                        values.push(cur);
+                        values.push(cur)?;
                     }
                     Level::Param(name) => {
                         let value = if names.len() <= PARAM_MAP_THRESHOLD {
@@ -173,21 +223,21 @@ fn subst_level_dag(
                                 .unwrap_or(cur)
                         };
                         cache_level(cache, local.as_mut(), cur, root, value);
-                        values.push(value);
+                        values.push(value)?;
                     }
                     Level::Succ(inner) => {
-                        work.push(LevelStep::Succ(cur));
-                        work.push(LevelStep::Visit(inner));
+                        work.push(LevelStep::Succ(cur))?;
+                        work.push(LevelStep::Visit(inner))?;
                     }
                     Level::Max(lhs, rhs) => {
-                        work.push(LevelStep::Max(cur));
-                        work.push(LevelStep::Visit(lhs));
-                        work.push(LevelStep::Visit(rhs));
+                        work.push(LevelStep::Max(cur))?;
+                        work.push(LevelStep::Visit(lhs))?;
+                        work.push(LevelStep::Visit(rhs))?;
                     }
                     Level::IMax(lhs, rhs) => {
-                        work.push(LevelStep::IMax(cur));
-                        work.push(LevelStep::Visit(lhs));
-                        work.push(LevelStep::Visit(rhs));
+                        work.push(LevelStep::IMax(cur))?;
+                        work.push(LevelStep::Visit(lhs))?;
+                        work.push(LevelStep::Visit(rhs))?;
                     }
                 }
             }
@@ -202,7 +252,7 @@ fn subst_level_dag(
                     levels.succ(next).ok_or(Fail::Nodes)?
                 };
                 cache_level(cache, local.as_mut(), cur, root, value);
-                values.push(value);
+                values.push(value)?;
             }
             LevelStep::Max(cur) | LevelStep::IMax(cur) => {
                 let is_max = matches!(step, LevelStep::Max(_));
@@ -221,7 +271,7 @@ fn subst_level_dag(
                     levels.mk_imax(a, b).ok_or(Fail::Nodes)?
                 };
                 cache_level(cache, local.as_mut(), cur, root, value);
-                values.push(value);
+                values.push(value)?;
             }
         }
     }

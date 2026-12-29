@@ -17,7 +17,6 @@ const ID_LIMIT: u32 = (1 << 31) - 1;
 const NEAR: u32 = 31;
 const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
-const FEW: u32 = 1 << 14;
 pub(super) const EPOCH: usize = 1 << 19;
 const RETAIN: usize = 1 << 21;
 pub(super) const DEEP: u32 = 128;
@@ -44,6 +43,8 @@ const KIND_LAM0: u32 = 8;
 const KIND_PI0: u32 = 9;
 const KIND_THUNK0: u32 = 10;
 const KIND_APP_STEP: u32 = 11;
+const KIND_ROOT: u32 = 12;
+const LANE: usize = 32;
 pub(super) const FLAT_APP_LIMIT: usize = 64;
 pub(super) const SHORT_APP: usize = 7;
 
@@ -269,6 +270,16 @@ fn hash_app_n(head: Val, args: &[Val]) -> u32 {
         state = mix(state, u64::from(a.0));
     }
     hash1(state)
+}
+
+#[inline]
+fn lane_at(lane: &[Val; LANE], bits: u32) -> Val {
+    let at = LANE
+        .wrapping_sub(1)
+        .wrapping_sub(index(bits.trailing_zeros()));
+    lane.get(at & LANE.wrapping_sub(1))
+        .copied()
+        .unwrap_or(Val::NONE)
 }
 
 #[inline]
@@ -505,6 +516,7 @@ mod heap_reserve_probe {
         KnownRoots,
         KnownContexts,
         OutArgs,
+        Lane,
         Skips,
         EtaLocals,
     }
@@ -541,6 +553,18 @@ fn reset_sentinel<T>(buf: &mut Vec<T>, sentinel: T, keep: usize) {
     if buf.capacity() > 0 || buf.try_reserve_exact(1).is_ok() {
         buf.push(sentinel);
     }
+}
+
+fn reset_lane(vars: &mut Vec<Val>) -> bool {
+    #[cfg(test)]
+    if heap_reserve_probe::take(heap_reserve_probe::Target::Lane) {
+        return false;
+    }
+    if vars.capacity() < LANE && vars.try_reserve_exact(LANE).is_err() {
+        return false;
+    }
+    vars.resize(LANE, Val::NONE);
+    true
 }
 
 impl<'a> Heap<'a> {
@@ -655,6 +679,9 @@ impl<'a> Heap<'a> {
         try_shrink_to(&mut self.vars, 1 << 16);
         self.cached_chain = None;
         reset_sentinel(&mut self.roots, (0, 0), 1);
+        if !reset_lane(&mut self.vars) {
+            self.roots.clear();
+        }
         self.known_roots.clear();
         reset_sentinel(
             &mut self.contexts,
@@ -755,6 +782,17 @@ impl<'a> Heap<'a> {
         }
         self.roots.push((params, levels));
         Ok(id)
+    }
+
+    #[inline]
+    pub(super) fn known_root(&self, params: u32, levels: u32) -> Option<u32> {
+        let hash = hash_tagged_pair(KIND_ROOT, params, levels);
+        self.cell_l1.get(hash, KIND_ROOT, params, levels)
+    }
+
+    pub(super) fn note_root(&mut self, params: u32, levels: u32, root: u32) {
+        let hash = hash_tagged_pair(KIND_ROOT, params, levels);
+        self.cell_l1.set(hash, KIND_ROOT, params, levels, root);
     }
 
     pub fn scope(&self, root: u32) -> Result<Scope, Code> {
@@ -1538,12 +1576,14 @@ impl<'a> Heap<'a> {
     }
 
     #[must_use]
+    #[inline]
     pub const fn vars_len(&self) -> usize {
-        self.vars.len()
+        self.vars.len().wrapping_sub(LANE)
     }
 
     #[inline]
     pub fn truncate_vars(&mut self, len: usize) {
+        let len = len.wrapping_add(LANE);
         self.vars.truncate(len);
         if let Some((start, count, _)) = self.cached_chain
             && start.saturating_add(index(count)) > len
@@ -1560,7 +1600,7 @@ impl<'a> Heap<'a> {
     #[inline]
     fn live(&self, scope: &Scope) -> Result<(), Code> {
         let rooted = index(scope.root) < self.roots.len();
-        let linked = scope.context == UNKNOWN || index(scope.context) < self.contexts.len();
+        let linked = index(scope.context.wrapping_add(1)) <= self.contexts.len();
         if self.current(scope) && rooted && linked {
             Ok(())
         } else {
@@ -2685,6 +2725,23 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
+    fn lane(&self, scope: &Scope) -> Option<&[Val; LANE]> {
+        self.vars.get(..scope.top)?.last_chunk()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn short_lane(&self, scope: &Scope) -> [Val; LANE] {
+        let mut lane = [Val::NONE; LANE];
+        let mut at = scope.top;
+        for slot in lane.iter_mut().rev() {
+            at = at.wrapping_sub(1);
+            *slot = self.vars.get(at).copied().unwrap_or(Val::NONE);
+        }
+        lane
+    }
+
+    #[inline]
     fn gather_near(&self, info: &Term, scope: &Scope, out: &mut [u32; 32]) -> (usize, u64) {
         let root = if info.params() == 0 { 0 } else { scope.root };
         let mask = info.mask & !FAR;
@@ -2697,13 +2754,15 @@ impl<'a> Heap<'a> {
         let [own, words @ ..] = out;
         *own = root;
         let mut local = mask & bound;
-        let top = scope.top.wrapping_sub(1);
+        let mut short = None;
+        let lane = self
+            .lane(scope)
+            .unwrap_or_else(|| short.insert(self.short_lane(scope)));
         let mut words = words.iter_mut();
         while local != 0
             && let Some(word) = words.next()
         {
-            let at = top.wrapping_sub(index(local.trailing_zeros()));
-            let value = self.vars.get(at).copied().unwrap_or(Val::NONE);
+            let value = lane_at(lane, local);
             *word = value.0;
             state = step(state, value.0);
             local &= local.wrapping_sub(1);
@@ -2779,6 +2838,19 @@ impl<'a> Heap<'a> {
         self.close_with_info(shape, term, &info, first, scope)
     }
 
+    #[inline]
+    pub(super) fn close_of(
+        &mut self,
+        shape: Shape,
+        term: TermId,
+        info: &Term,
+        scope: &Scope,
+    ) -> Result<Val, Code> {
+        self.live(scope)?;
+        let first = self.terms.first_copy(term, info);
+        self.close_with_info(shape, term, info, first, scope)
+    }
+
     fn close_with_info(
         &mut self,
         shape: Shape,
@@ -2790,24 +2862,24 @@ impl<'a> Heap<'a> {
         if self.pool.is_empty() {
             return Err(Fail::Nodes.into());
         }
-        let range = self.terms.range(term, info);
         let level = self.terms.level(term);
-        if !info.uses_far() && info.mask == 0 {
+        if info.mask == 0 {
             let root = if info.params() == 0 { 0 } else { scope.root };
             return self.intern_close0(shape, first, root, level);
-        }
-        if is_deep(range) {
-            let chain = self.chain(range, scope)?;
-            let root = if info.params() == 0 { 0 } else { scope.root };
-            let wanted = [root, chain];
-            let state = pair(root, chain);
-            return self.intern_close_span(shape, first, &wanted, state, level, true);
         }
         if !info.uses_far() {
             let mut stack = [0_u32; 32];
             let (used, state) = self.gather_near(info, scope, &mut stack);
             let wanted = stack.get(..used).ok_or(Fail::Invalid)?;
             return self.intern_close_span(shape, first, wanted, state, level, false);
+        }
+        let range = self.terms.range(term, info);
+        if is_deep(range) {
+            let chain = self.chain(range, scope)?;
+            let root = if info.params() == 0 { 0 } else { scope.root };
+            let wanted = [root, chain];
+            let state = pair(root, chain);
+            return self.intern_close_span(shape, first, &wanted, state, level, true);
         }
         let (used, state) = self.gather_far(info, range, scope)?;
         let buffer = core::mem::take(&mut self.buffer);
@@ -3039,7 +3111,8 @@ impl<'a> Heap<'a> {
     #[inline]
     fn fill(&self, info: &Term, first: TermId, scope: &Scope, key: &mut Key) -> bool {
         let mask = info.mask;
-        if mask & FAR != 0 || mask >= FEW && index(mask.count_ones()) > WIDE.saturating_sub(2) {
+        let captures = index(mask.count_ones());
+        if mask & FAR != 0 || captures > WIDE.saturating_sub(2) {
             return false;
         }
         let root = if info.params() == 0 { 0 } else { scope.root };
@@ -3053,26 +3126,26 @@ impl<'a> Heap<'a> {
             1_u32.wrapping_shl(scope.count).wrapping_sub(1)
         };
         let mut local = mask & bound;
-        let top = scope.top.wrapping_sub(1);
         let mut words = words.iter_mut();
-        while local != 0 {
-            let Some(word) = words.next() else {
+        if local != 0 {
+            let Some(lane) = self.lane(scope) else {
                 return false;
             };
-            let at = top.wrapping_sub(index(local.trailing_zeros()));
-            let Some(&Val(value)) = self.vars.get(at) else {
-                return false;
-            };
-            *word = value;
-            state = step(state, value);
-            local &= local.wrapping_sub(1);
+            while local != 0
+                && let Some(word) = words.next()
+            {
+                let Val(value) = lane_at(lane, local);
+                *word = value;
+                state = step(state, value);
+                local &= local.wrapping_sub(1);
+            }
         }
         let outer = mask & !bound;
         if outer != 0 && !self.fill_outer(outer.wrapping_shr(scope.count), scope, words, &mut state)
         {
             return false;
         }
-        key.used = index(mask.count_ones()).wrapping_add(2);
+        key.used = captures.wrapping_add(2);
         key.hash = hash1(state);
         true
     }
@@ -5023,3 +5096,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod keys_test;
