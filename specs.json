@@ -26843,6 +26843,172 @@
           "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
         }
       ]
+    },
+    "packages/core/src/contract/targeted-mutation.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/targeted-mutation.ts",
+        "packages/core/src/contract/fault-strength-diff.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) out.add(key);",
+          "replace": "if (FORBIDDEN_KEYS.has(key) && key !== \"__proto__\") out.add(key);",
+          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  const out: Record<string, unknown> = {};\n  const keys = Arr.sort(Rec.keys(value), Order.String);",
+          "replace": "  const out: Record<string, unknown> = {};\n  const keys = Rec.keys(value);",
+          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (duplicateMutantIds.has(entry.id)) continue;",
+          "replace": "if (false && duplicateMutantIds.has(entry.id)) continue;",
+          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (input.mutants.length === 0) {",
+          "replace": "if (input.mutants.length < 0) {",
+          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  const found = findJsTargets(programNode, symbol);\n  if (found.matches.length === 0)\n    return makeFailedApply(\n      entry,\n      lang,\n      found.nonFunctionHits > 0 ? \"target-not-function\" : \"target-missing\",",
+          "replace": "  const found = findJsTargets(programNode, symbol);\n  if (found.matches.length === 0)\n    return makeFailedApply(\n      entry,\n      lang,\n      \"target-missing\",",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (found.matches.length > 1)\n      return makeFailedApply(\n        entry,\n        lang,\n        \"target-ambiguous\",",
+          "replace": "if (found.matches.length > 10)\n      return makeFailedApply(\n        entry,\n        lang,\n        \"target-ambiguous\",",
+          "killedBy": "supports comment/string-aware Rust mutations and preserves suffixes"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (edits.length > 1)\n      return Result.fail([",
+          "replace": "if (edits.length > 10)\n      return Result.fail([",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (occurrence >= edits.length)\n    return Result.fail([",
+          "replace": "if (occurrence > edits.length + 10)\n    return Result.fail([",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (numericsMatch(fromNorm, toNorm))\n        return makeFailedApply(",
+          "replace": "if (false && numericsMatch(fromNorm, toNorm))\n        return makeFailedApply(",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (a.kind === \"bigint\" || b.kind === \"bigint\")\n    return a.kind === b.kind && a.intValue === b.intValue;",
+          "replace": "if (a.kind === \"bigint\" || b.kind === \"bigint\")\n    return a.intValue === b.intValue;",
+          "killedBy": "applies mutateFnBody, flipGuard, replaceNumericLiteral, and findReplace across TS formatting refactors"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (observation.timedOut === true) {",
+          "replace": "  if (false && observation.timedOut === true) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (observation.exitCode === 0) {",
+          "replace": "  if (false && observation.exitCode === 0) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (invOk && errOk) {",
+          "replace": "  if (invOk || errOk) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (distinctInvs.length >= 2) {",
+          "replace": "if (distinctInvs.length >= 10) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "      if (probe.errors.length > 0 || probeBody.length !== 1)",
+          "replace": "      if (probe.errors.length > 10 || probeBody.length !== 10)",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "    base.fault.expectedInvariantId !== undefined &&\n    head.fault.expectedInvariantId !== base.fault.expectedInvariantId",
+          "replace": "    false",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/realize/trace-negative-control.ts",
+          "find": "  if (hasExpectedInvariantId && !isAttributionToken(rawInv)) return undefined;",
+          "replace": "  if (false) return undefined;",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/realize/trace-negative-control.ts",
+          "find": "    if (!invMatched) return false;",
+          "replace": "    if (false && !invMatched) return false;",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        }
+      ]
+    },
+    "packages/cli/src/targeted-mutation-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "    if (mode.gate === \"targeted-mutation\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateTargetedMutationJson(raw.success)\n          : evaluateTargetedMutationOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "    if (mode.gate === \"targeted-mutation\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateTargetedMutationJson(raw.success)\n          : evaluateTargetedMutationOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"targeted-mutation\": new Set([\"cwd\"]),",
+          "replace": "\"targeted-mutation\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"targeted-mutation\",\n",
+          "replace": "",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate targeted-mutation [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|targeted-mutation",
+          "replace": "",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseTargetedMutationWithCode({\n        message: outcome.message,\n        code: \"oversized-input\",\n      });",
+          "replace": "    if (false && outcome._tag === \"oversized\")\n      return C.refuseTargetedMutationWithCode({\n        message: outcome.message,\n        code: \"oversized-input\",\n      });",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        }
+      ]
     }
   }
 }
