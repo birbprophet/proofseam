@@ -103,6 +103,7 @@ const DEFAULT_RUN_SECONDS = 0.7;
 const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["apps/web/src/deploy-preflight.mbt.test.ts", 0.26],
   ["packages/cli/src/adversarial-revert-cost-gate.mbt.test.ts", 1.17],
+  ["packages/cli/src/analyze-rust.mbt.test.ts", 0.5],
   ["packages/cli/src/analyze-scope.mbt.test.ts", 0.96],
   ["packages/cli/src/base-statements-2.mbt.test.ts", 33.63],
   ["packages/cli/src/base-statements.mbt.test.ts", 25.16],
@@ -358,6 +359,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/witness/obligation-tautology-8.mbt.test.ts", 0.77],
   ["packages/core/src/witness/obligation-tautology-9.mbt.test.ts", 1.11],
   ["packages/core/src/witness/obligation-tautology.mbt.test.ts", 0.68],
+  ["packages/core/src/witness/rust-std-analyze.mbt.test.ts", 0.35],
   ["packages/core/src/witness/symlink-confinement.mbt.test.ts", 0.45],
   ["packages/core/src/witness/witness-staging.mbt.test.ts", 2.5],
   ["packages/core/src/witness/zero-magic-constant-2.mbt.test.ts", 0.99],

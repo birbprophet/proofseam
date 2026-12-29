@@ -26137,6 +26137,178 @@
           "killedBy": "verifies declared cache source builders on disk under --cwd with strict UTF-8, size cap, and symlink checks"
         }
       ]
+    },
+    "packages/core/src/witness/rust-std-analyze.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/rust-std-analyze.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "        if (source[i] === \"/\" && source[i + 1] === \"*\") {\n          depth += 1;\n          step(2);",
+          "replace": "        if (source[i] === \"/\" && source[i + 1] === \"*\") {\n          depth = 1;\n          step(2);",
+          "killedBy": "ignores hazards inside comments and string/raw-string/char literals and fails closed on unclosed constructs"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "      if (depth > 0) return fail(startLine, startCol, \"Unclosed block comment\");",
+          "replace": "      if (false) return fail(startLine, startCol, \"Unclosed block comment\");",
+          "killedBy": "ignores hazards inside comments and string/raw-string/char literals and fails closed on unclosed constructs"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "          if (source[i + 1 + h] !== \"#\") {\n            matched = false;\n            break;\n          }",
+          "replace": "          if (false) {\n            matched = false;\n            break;\n          }",
+          "killedBy": "ignores hazards inside comments and string/raw-string/char literals and fails closed on unclosed constructs"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "        if (HASH_CTORS.has(last)) {",
+          "replace": "        if (false) {",
+          "killedBy": "detects HashMap and HashSet nondeterminism accurately while permitting BTreeMap, BTreeSet, lookups, and sorted keys"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "            isRandomStateToken(tokens, pathHit.end + 2, closeArgs - 1, ctx)",
+          "replace": "            false",
+          "killedBy": "detects HashMap and HashSet nondeterminism accurately while permitting BTreeMap, BTreeSet, lookups, and sorted keys"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "        if (!isCollectedIntoSortedVar(tokens, i, endIdx)) {",
+          "replace": "        if (true) {",
+          "killedBy": "detects HashMap and HashSet nondeterminism accurately while permitting BTreeMap, BTreeSet, lookups, and sorted keys"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "        if (hasSerialize) {",
+          "replace": "        if (false) {",
+          "killedBy": "detects HashMap and HashSet nondeterminism accurately while permitting BTreeMap, BTreeSet, lookups, and sorted keys"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "      if (isWallClock || isOsRng) {",
+          "replace": "      if (false) {",
+          "killedBy": "detects wall-clock and OS RNG nondeterminism while permitting Duration and seeded PRNGs"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "      tokens[i + 1]?.text === \"partial_cmp\" &&",
+          "replace": "      false &&",
+          "killedBy": "detects float equality, partial_cmp().unwrap(), and NaN/INFINITY hazards while permitting integer equality and total_cmp/to_bits"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "        (classifyFloatExpr(lhs, floatVars, ctx) ||\n          classifyFloatExpr(rhs, floatVars, ctx))",
+          "replace": "        false",
+          "killedBy": "detects float equality, partial_cmp().unwrap(), and NaN/INFINITY hazards while permitting integer equality and total_cmp/to_bits"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "        if (NON_FLOAT_METHODS.has(fnTok.text)) return false;",
+          "replace": "        if (NON_FLOAT_METHODS.has(fnTok.text)) return true;",
+          "killedBy": "detects float equality, partial_cmp().unwrap(), and NaN/INFINITY hazards while permitting integer equality and total_cmp/to_bits"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "      if (\n        (prevSeg === \"f64\" || prevSeg === \"f32\") &&\n        FLOAT_HAZARD_CONSTS.has(last)\n      ) {",
+          "replace": "      if (false) {",
+          "killedBy": "detects float equality, partial_cmp().unwrap(), and NaN/INFINITY hazards while permitting integer equality and total_cmp/to_bits"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "      if (next?.kind === \"ident\" && next.text === \"mut\") {",
+          "replace": "      if (false) {",
+          "killedBy": "detects cross-module mutable global state while permitting immutable statics and &'static mut lifetimes"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "          if (isInteriorMutTokens(tokens, nameIdx + 2, endIdx - 1, ctx)) {",
+          "replace": "          if (false) {",
+          "killedBy": "detects cross-module mutable global state while permitting immutable statics and &'static mut lifetimes"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "            if (isInteriorMutTokens(tokens, nmIdx + 2, endStmt - 1, ctx)) {",
+          "replace": "            if (false) {",
+          "killedBy": "detects cross-module mutable global state while permitting immutable statics and &'static mut lifetimes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  if (\n    (i.lang === \"rust\" || i.lang === \"auto\") &&\n    Str.endsWith(\".rs\")(i.filename)\n  ) {",
+          "replace": "  if (false) {",
+          "killedBy": "produces deterministic canonical findings and gates collectDiagnostics on lang rust or auto"
+        }
+      ]
+    },
+    "packages/cli/src/analyze-rust.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/rust-std-analyze.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/mcp.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "export const skipDirsForLang = (lang: AnalyzeLang): ReadonlySet<string> =>\n  lang === \"ts\" ? TS_SKIP_DIRS : RUST_SKIP_DIRS;",
+          "replace": "export const skipDirsForLang = (_lang: AnalyzeLang): ReadonlySet<string> =>\n  TS_SKIP_DIRS;",
+          "killedBy": "routes --lang ts, rust, auto, and default consistently across CLI, witness, and MCP while skipping target/"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "  if (lang === \"rust\") return RUST_SRC_RE;",
+          "replace": "  if (lang === \"rust\") return TS_SRC_RE;",
+          "killedBy": "routes --lang ts, rust, auto, and default consistently across CLI, witness, and MCP while skipping target/"
+        },
+        {
+          "file": "packages/core/src/witness/rust-std-analyze.ts",
+          "find": "  if (lang === \"auto\") return AUTO_SRC_RE;",
+          "replace": "  if (lang === \"auto\") return TS_SRC_RE;",
+          "killedBy": "routes --lang ts, rust, auto, and default consistently across CLI, witness, and MCP while skipping target/"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "              ...(lang === undefined ? {} : { lang }),\n",
+          "replace": "",
+          "killedBy": "routes --lang ts, rust, auto, and default consistently across CLI, witness, and MCP while skipping target/"
+        },
+        {
+          "file": "packages/cli/src/mcp.ts",
+          "find": "        lang: o.lang,\n",
+          "replace": "",
+          "killedBy": "routes --lang ts, rust, auto, and default consistently across CLI, witness, and MCP while skipping target/"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "        ...(langOpt === undefined ? {} : { lang: langOpt }),\n",
+          "replace": "",
+          "killedBy": "routes --lang ts, rust, auto, and default consistently across CLI, witness, and MCP while skipping target/"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "        if (Option.isSome(cfg.lang)) return yield* fail(\"--lang needs analyze\");",
+          "replace": "        if (false) return yield* fail(\"--lang needs analyze\");",
+          "killedBy": "routes --lang ts, rust, auto, and default consistently across CLI, witness, and MCP while skipping target/"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    if (refusals.length > 0) return done(fmt(refusals), 2);",
+          "replace": "    if (false) return done(fmt(refusals), 2);",
+          "killedBy": "enforces symlink confinement, baseline ratcheting, and fail-closed refusal on unclosed Rust tokens"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    fs0.length === 0 || (operation === \"preview\" && refusals.length === 0)",
+          "replace": "    fs0.length === 0 || operation === \"preview\"",
+          "killedBy": "enforces symlink confinement, baseline ratcheting, and fail-closed refusal on unclosed Rust tokens"
+        }
+      ]
     }
   }
 }

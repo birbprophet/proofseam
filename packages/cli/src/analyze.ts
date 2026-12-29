@@ -28,11 +28,10 @@ import {
 import { readConfig } from "./config.ts";
 
 export { AnalyzeFix, applyTextEdits, planSourceFixes };
+export const AnalyzeLang = W.AnalyzeLang;
+export type AnalyzeLang = W.AnalyzeLang;
 
 const BASE = "proofseam-baseline.json";
-const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
-const SKIP_RE = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/u;
-const SRC_RE = /\.(?:lean|[cm]?[jt]sx?)$/u;
 const JS_RE = /\.[cm]?[jt]sx?$/u;
 const StrArr = S.Array(S.String);
 
@@ -88,6 +87,7 @@ export const AnalyzeReport = S.Struct({
   tool: S.Literal("proofseam"),
   command: S.Literal("analyze"),
   mode: AnalyzeMode,
+  lang: S.optionalKey(W.AnalyzeLang),
   ok: S.Boolean,
   preview: S.Boolean,
   fix: S.Boolean,
@@ -112,6 +112,7 @@ export class AnalyzeCliError extends S.TaggedError<
 export interface AnalyzeOptions {
   readonly cwd: string;
   readonly config?: string | undefined;
+  readonly lang?: W.AnalyzeLang | undefined;
   readonly preview?: boolean | undefined;
   readonly fix?: boolean | undefined;
   readonly dryRun?: boolean | undefined;
@@ -210,8 +211,12 @@ const resolveScope = E.fnUntraced(function* (
 const collectFiles = E.fnUntraced(function* (
   root: string,
   scope: C.SourceScope,
-  mathPaths: ReadonlyArray<string> | undefined
+  mathPaths: ReadonlyArray<string> | undefined,
+  lang: W.AnalyzeLang
 ) {
+  const SRC_RE = W.sourceReForLang(lang);
+  const skipDirs = W.skipDirsForLang(lang);
+  const skipRe = W.skipReForLang(lang);
   const pre = T.endsWith(path.sep)(root) ? root : `${root}${path.sep}`;
   const escapes = (real: string) => real !== root && !T.startsWith(pre)(real);
   const files: Array<{ readonly rel: string; readonly sym: boolean }> = [];
@@ -251,7 +256,7 @@ const collectFiles = E.fnUntraced(function* (
       )
     );
     for (const ent of ents) {
-      if (SKIP_DIRS.has(ent.name)) continue;
+      if (skipDirs.has(ent.name)) continue;
       const next = rel === "" ? ent.name : path.join(rel, ent.name);
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(full, next, viaSym);
@@ -282,7 +287,7 @@ const collectFiles = E.fnUntraced(function* (
         } else if (
           st?.isFile() &&
           isCandidate(ent.name, next) &&
-          !SKIP_RE.test(next)
+          !skipRe.test(next)
         )
           add(next, full, true);
         else if (st !== undefined && escapes(fs.realpathSync.native(full)))
@@ -290,7 +295,7 @@ const collectFiles = E.fnUntraced(function* (
       } else if (
         ent.isFile() &&
         isCandidate(ent.name, next) &&
-        !SKIP_RE.test(next)
+        !skipRe.test(next)
       )
         add(next, full, viaSym);
     }
@@ -423,6 +428,12 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   { readonly report: AnalyzeReport; readonly exitCode: number },
   AnalyzeCliError
 > {
+  if (opts.lang !== undefined && !S.is(W.AnalyzeLang)(opts.lang))
+    return yield* fail(
+      "usage",
+      `Invalid --lang: ${String(opts.lang)} (expected ts, rust, or auto)`
+    );
+  const lang: W.AnalyzeLang = opts.lang ?? "ts";
   const { operation, mode, preview, fix, dryRun } =
     yield* resolveAnalyzeCliMode(opts);
   const rawCwd = path.resolve(opts.cwd);
@@ -435,7 +446,8 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   const { files, mathAliases } = yield* collectFiles(
     root,
     scope,
-    math.mathPaths
+    math.mathPaths,
+    lang
   );
   if (
     W.needsRustAnalyzer({
@@ -528,6 +540,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
         source,
         filename: f.rel,
         parsed: parsedFor(f.rel, source),
+        lang,
         ...math,
       });
     }),
@@ -549,6 +562,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       tool: "proofseam" as const,
       command: "analyze" as const,
       mode,
+      ...(opts.lang === undefined ? {} : { lang }),
       preview,
       fix,
       dryRun,
