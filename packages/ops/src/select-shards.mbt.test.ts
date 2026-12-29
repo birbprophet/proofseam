@@ -272,8 +272,12 @@ const FAIL_CLOSED_PATHS = [
   "packages/cli/package.json",
   "packages/core/package.json",
   "packages/ops/package.json",
-  "packages/ops/src/kcheck-self-check.ts",
-  "packages/ops/src/driver-catch-guard/scan.ts",
+  "packages/ops/src/unknown-guard.ts",
+  "packages/ops/src/tcb-manifest-guard/unknown.json",
+  "packages/ops/src/tcb-manifest-guard/custom.spec.json",
+  "packages/ops/src/driver-catch-guard/notes.txt",
+  "packages/ops/src/eager-import-guard/notes.json",
+  "packages/ops/src/kcheck-optimize-gate/notes.json",
   "packages/core/src/exhaustive.fake.ts",
   "lean/lake-manifest.json",
   "lean/lakefile.toml",
@@ -395,6 +399,36 @@ const EXACT_ROUTES = [
     "packages/ops/src/fixtures/lake/upstream/upstream.lean",
     ["packages", "core-mbt"],
   ],
+  ["packages/ops/src/tcb-manifest-guard.ts", ["packages"]],
+  ["packages/ops/src/tcb-manifest-guard/tcb.manifest.json", ["packages"]],
+  ["packages/ops/src/tcb-manifest-guard/check.ts", ["packages"]],
+  ["packages/ops/src/tcb-manifest-guard/scan.ts", ["packages"]],
+  ["packages/ops/src/tcb-manifest-guard/schema.ts", ["packages"]],
+  ["packages/ops/src/eager-import-guard.ts", ["packages"]],
+  ["packages/ops/src/eager-import-guard/analyze.ts", ["packages"]],
+  ["packages/ops/src/eager-import-guard/check.ts", ["packages"]],
+  ["packages/ops/src/eager-import-guard/debt.ts", ["packages"]],
+  ["packages/ops/src/eager-import-guard/policy.ts", ["packages"]],
+  ["packages/ops/src/eager-import-guard/syntax.ts", ["packages"]],
+  ["packages/ops/src/kcheck-alloc-guard.ts", ["packages"]],
+  ["packages/ops/src/driver-catch-guard.ts", ["core-mbt"]],
+  ["packages/ops/src/driver-catch-guard/scan.ts", ["core-mbt"]],
+  ["packages/ops/src/driver-catch-guard/source.ts", ["core-mbt"]],
+  ["packages/ops/src/kcheck-self-check.ts", ["lean", "packages", "core-mbt"]],
+  [
+    "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+    ["lean", "packages", "core-mbt"],
+  ],
+  [
+    "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+    ["lean", "packages", "core-mbt"],
+  ],
+  [
+    "packages/ops/src/kcheck-optimize-gate/realize.ts",
+    ["lean", "packages", "core-mbt"],
+  ],
+  ["packages/ops/src/workflow-lock.ts", ["packages", "core-mbt"]],
+  ["packages/ops/src/workflow-observer.ts", ["packages", "core-mbt"]],
   ["packages/core/src/realize/rust-guard.ts", ["packages"]],
   ["packages/core/src/realize/vectors.mbt.test.ts", ["packages"]],
   ["packages/core/src/witness/core.ts", ["packages", "core-mbt"]],
@@ -406,6 +440,11 @@ const EXACT_ROUTES = [
 const SCOPED_FORMAL_FILES = [
   "apps/web/src/deploy-checks.ts",
   "packages/ops/src/kcheck-realize.mbt.test.ts",
+  "packages/ops/src/tcb-manifest-guard/tcb.manifest.json",
+  "packages/ops/src/tcb-manifest-guard/check.ts",
+  "packages/ops/src/eager-import-guard/check.ts",
+  "packages/ops/src/driver-catch-guard/scan.ts",
+  "packages/ops/src/kcheck-optimize-gate/realize.ts",
   "packages/core/src/realize/index.ts",
   "packages/core/src/witness/repro.ts",
   "packages/core/src/witness/witness-staging.mbt.test.ts",
@@ -2233,6 +2272,170 @@ it.effect(
         },
       });
       assert.isUndefined(kcheckCoreFallback.coreFiles);
+
+      const tcbPlusRustFiles = [
+        "packages/ops/src/tcb-manifest-guard/tcb.manifest.json",
+        "rust/proofseam-kcheck-core/src/nbe/natural.rs",
+      ];
+      const tcbPlusRustPlan = selectPlan({
+        files: tcbPlusRustFiles,
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual([...tcbPlusRustPlan.ids], [...ALL_SHARDS]);
+      assert.isFalse(tcbPlusRustPlan.fullFormal);
+      assert.deepStrictEqual(tcbPlusRustPlan.coreFiles, [
+        "packages/ops/src/kcheck-realize.mbt.test.ts",
+      ]);
+      assert.deepStrictEqual(
+        tcbPlusRustPlan.dogfoodModules,
+        expectedKcheckMods
+      );
+      const tcbPlusRustOut = buildSelectOutput({
+        ...tcbPlusRustPlan,
+        suites: SUITES,
+        changed: tcbPlusRustFiles,
+        coreCandidates,
+        leanModules,
+      });
+      assertScopedFormalShards(
+        tcbPlusRustOut,
+        tcbPlusRustFiles,
+        "tcb.manifest.json + rust/proofseam-kcheck-core/*"
+      );
+
+      const tcbCheckPlan = selectPlan({
+        files: ["packages/ops/src/tcb-manifest-guard/check.ts"],
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual([...tcbCheckPlan.ids], ["formal", "packages"]);
+      assert.isFalse(tcbCheckPlan.fullFormal);
+      assert.isUndefined(tcbCheckPlan.coreFiles);
+      assert.deepStrictEqual(tcbCheckPlan.dogfoodModules, []);
+      const syntheticDeps = new Map(dependents);
+      syntheticDeps.set(
+        "packages/ops/src/tcb-manifest-guard/check.ts",
+        new Set([
+          ...(dependents.get("packages/ops/src/tcb-manifest-guard/check.ts") ??
+            []),
+          "packages/ops/src/step-limit.mbt.test.ts",
+        ])
+      );
+      const tcbImportedByCore = selectPlan({
+        files: ["packages/ops/src/tcb-manifest-guard/check.ts"],
+        triggers,
+        context: { ...ctx, dependents: syntheticDeps },
+      });
+      assert.deepStrictEqual(
+        [...tcbImportedByCore.ids],
+        ["formal", "packages", "core-mbt"]
+      );
+      assert.isFalse(tcbImportedByCore.fullFormal);
+      assert.deepStrictEqual(tcbImportedByCore.coreFiles, [
+        "packages/ops/src/step-limit.mbt.test.ts",
+      ]);
+      assert.deepStrictEqual(tcbImportedByCore.dogfoodModules, []);
+
+      const driverCatchCases = [
+        [
+          "packages/ops/src/driver-catch-guard.ts",
+          ["packages/ops/src/driver-catch-guard.mbt.test.ts"],
+        ],
+        [
+          "packages/ops/src/driver-catch-guard/source.ts",
+          ["packages/ops/src/driver-catch-guard.mbt.test.ts"],
+        ],
+        [
+          "packages/ops/src/driver-catch-guard/scan.ts",
+          [
+            "packages/ops/src/driver-catch-guard.mbt.test.ts",
+            "packages/ops/src/driver-keywords.mbt.test.ts",
+          ],
+        ],
+      ] as const;
+      for (const [file, wantCore] of driverCatchCases) {
+        const plan = selectPlan({ files: [file], triggers, context: ctx });
+        assert.deepStrictEqual([...plan.ids], ["formal", "core-mbt"], file);
+        assert.isFalse(plan.fullFormal, file);
+        assert.deepStrictEqual(plan.coreFiles, [...wantCore], file);
+        assert.deepStrictEqual(plan.dogfoodModules, [], file);
+      }
+      const driverCatchFallback = selectPlan({
+        files: ["packages/ops/src/driver-catch-guard.ts"],
+        triggers,
+        context: {
+          ...ctx,
+          coreCandidates: Arr.filter(
+            coreCandidates,
+            (file) => file !== "packages/ops/src/driver-catch-guard.mbt.test.ts"
+          ),
+        },
+      });
+      assert.isUndefined(driverCatchFallback.coreFiles);
+
+      const kcheckGateFiles = [
+        ["packages/ops/src/kcheck-self-check.ts", false],
+        ["packages/ops/src/kcheck-optimize-gate/boundaries.ts", true],
+        ["packages/ops/src/kcheck-optimize-gate/llbc.ts", true],
+        ["packages/ops/src/kcheck-optimize-gate/realize.ts", true],
+      ] as const;
+      for (const [file, hasFormal] of kcheckGateFiles) {
+        const plan = selectPlan({ files: [file], triggers, context: ctx });
+        assert.deepStrictEqual(
+          [...plan.ids],
+          hasFormal
+            ? ["formal", "lean", "packages", "core-mbt"]
+            : ["lean", "packages", "core-mbt"],
+          file
+        );
+        assert.isFalse(plan.fullFormal, file);
+        assert.deepStrictEqual(
+          plan.coreFiles,
+          ["packages/ops/src/kcheck-realize.mbt.test.ts"],
+          file
+        );
+        assert.deepStrictEqual(plan.dogfoodModules, [], file);
+      }
+      const kcheckSelfCheckFallback = selectPlan({
+        files: ["packages/ops/src/kcheck-self-check.ts"],
+        triggers,
+        context: {
+          ...ctx,
+          coreCandidates: Arr.filter(
+            coreCandidates,
+            (file) => file !== "packages/ops/src/kcheck-realize.mbt.test.ts"
+          ),
+        },
+      });
+      assert.isUndefined(kcheckSelfCheckFallback.coreFiles);
+
+      for (const file of [
+        "packages/ops/src/workflow-lock.ts",
+        "packages/ops/src/workflow-observer.ts",
+      ]) {
+        const plan = selectPlan({ files: [file], triggers, context: ctx });
+        assert.deepStrictEqual(
+          [...plan.ids],
+          ["formal", "packages", "core-mbt"],
+          file
+        );
+        assert.isFalse(plan.fullFormal, file);
+        assert.deepStrictEqual(plan.coreFiles, [], file);
+        assert.deepStrictEqual(plan.dogfoodModules, [], file);
+      }
+
+      const opsFiles = Arr.filter(
+        [...files],
+        (file) =>
+          Str.startsWith("packages/ops/src/")(file) &&
+          file !== "packages/ops/src/select-shards.ts"
+      );
+      assert.isAbove(opsFiles.length, 0);
+      for (const opsFile of opsFiles) {
+        const plan = selectPlan({ files: [opsFile], triggers, context: ctx });
+        assert.isFalse(plan.fullFormal, opsFile);
+      }
 
       assert.isTrue(
         Result.isSuccess(

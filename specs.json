@@ -1426,6 +1426,24 @@
           "find": "if (below(f, \"rust/proofseam-kcheck/vectors\")) add(\"core-mbt\");",
           "replace": "if (false) add(\"core-mbt\");",
           "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/tcb-manifest-guard/tcb.manifest.json\" ||",
+          "replace": "false ||",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (f === \"packages/ops/src/driver-catch-guard.ts\")\n          coreRoots.add(\"packages/ops/src/driver-catch-guard.mbt.test.ts\");",
+          "replace": "if (false)\n          coreRoots.add(\"packages/ops/src/driver-catch-guard.mbt.test.ts\");",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!fromClosure) add(\"lean\");",
+          "replace": "if (false) add(\"lean\");",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
         }
       ]
     },
@@ -1665,6 +1683,18 @@
           "file": "packages/ops/src/select-shards.ts",
           "find": "    if (link !== undefined) symlinks.add(link);\n",
           "replace": ""
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (event === \"push\") git([\"merge-base\", \"--is-ancestor\", base, \"HEAD\"]);",
+          "replace": "if (false) git([\"merge-base\", \"--is-ancestor\", base, \"HEAD\"]);",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "(event === \"pull_request\" || event === \"push\") &&",
+          "replace": "(event === \"pull_request\" || event === \"push\" || event === \"schedule\") &&",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
         }
       ]
     },
