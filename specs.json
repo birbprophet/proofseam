@@ -1444,6 +1444,12 @@
           "find": "if (!fromClosure) add(\"lean\");",
           "replace": "if (false) add(\"lean\");",
           "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/kcheck-bench.ts\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
         }
       ]
     },

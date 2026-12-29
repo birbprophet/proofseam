@@ -1653,7 +1653,10 @@ const routeFiles = (
       add("lean");
       return true;
     }
-    if (f === "packages/ops/src/arena-kcheck.ts") {
+    if (
+      f === "packages/ops/src/arena-kcheck.ts" ||
+      f === "packages/ops/src/kcheck-bench.ts"
+    ) {
       add("packages");
       return true;
     }
