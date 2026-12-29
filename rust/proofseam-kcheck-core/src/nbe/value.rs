@@ -7,7 +7,7 @@ use super::recall::{Key, WIDE, WarmBinders};
 use super::source::Source;
 use super::table::{
     CompactInterner, PairL1, PairMap, TaggedPairL1, hash_pair, hash_tagged_pair, hash_triple,
-    hash1, hash2, index, pair,
+    hash1, hash2, index, pair, try_shrink_to,
 };
 use super::tally::{Event, hit};
 use super::term::{self, Term, TermId, Terms};
@@ -502,6 +502,9 @@ mod heap_reserve_probe {
         Joined,
         Roots,
         Contexts,
+        KnownRoots,
+        KnownContexts,
+        OutArgs,
         Skips,
         EtaLocals,
     }
@@ -530,6 +533,14 @@ mod heap_reserve_probe {
 #[inline(never)]
 const fn void() -> &'static Slot {
     &VOID
+}
+
+fn reset_sentinel<T>(buf: &mut Vec<T>, sentinel: T, keep: usize) {
+    buf.clear();
+    try_shrink_to(buf, keep);
+    if buf.capacity() > 0 || buf.try_reserve_exact(1).is_ok() {
+        buf.push(sentinel);
+    }
 }
 
 impl<'a> Heap<'a> {
@@ -633,34 +644,31 @@ impl<'a> Heap<'a> {
         self.terms.clear_scratch();
         self.warm_binders = WarmBinders::default();
         self.skips.clear();
-        self.slots.clear();
-        self.slots.shrink_to(RETAIN);
+        reset_sentinel(&mut self.slots, VOID, RETAIN);
         self.known.clear::<KNOWN_MOST_KEPT>();
         self.app1_l1.clear();
         self.cell_l1.clear();
-        self.pool.clear();
-        self.pool.shrink_to(RETAIN << 1);
+        reset_sentinel(&mut self.pool, 0, RETAIN << 1);
         self.args.clear();
-        self.args.shrink_to(RETAIN << 1);
+        try_shrink_to(&mut self.args, RETAIN << 1);
         self.vars.clear();
-        self.vars.shrink_to(1 << 16);
+        try_shrink_to(&mut self.vars, 1 << 16);
         self.cached_chain = None;
-        self.roots.clear();
+        reset_sentinel(&mut self.roots, (0, 0), 1);
         self.known_roots.clear();
-        self.slots.push(VOID);
-        self.pool.push(0);
-        self.roots.push((0, 0));
-        self.contexts.clear();
-        self.contexts.shrink_to(1 << 16);
+        reset_sentinel(
+            &mut self.contexts,
+            Context {
+                parent: 0,
+                jump: 0,
+                depth: 0,
+                value: Val::NONE,
+                level: 0,
+            },
+            1 << 16,
+        );
         self.known_contexts.clear();
         self.anchor_contexts = 0;
-        self.contexts.push(Context {
-            parent: 0,
-            jump: 0,
-            depth: 0,
-            value: Val::NONE,
-            level: 0,
-        });
     }
 
     #[must_use]
@@ -723,18 +731,29 @@ impl<'a> Heap<'a> {
         if !self.terms.has_levels(levels) {
             return Err(Fail::Invalid.into());
         }
+        if self.roots.is_empty() {
+            return Err(Fail::Nodes.into());
+        }
         let at = match self.known_roots.seek(params, levels) {
             Ok(id) => return Ok(id),
             Err(at) => at,
         };
         let id = u32::try_from(self.roots.len()).map_err(|_| Fail::Nodes)?;
-        push_one(
-            &mut self.roots,
-            (params, levels),
+        if self.roots.len() == self.roots.capacity() {
             #[cfg(test)]
-            heap_reserve_probe::Target::Roots,
-        )?;
-        self.known_roots.put(at, params, levels, id);
+            if heap_reserve_probe::take(heap_reserve_probe::Target::Roots) {
+                return Err(Fail::Nodes.into());
+            }
+            grow_vec(&mut self.roots, 1)?;
+        }
+        #[cfg(test)]
+        if heap_reserve_probe::take(heap_reserve_probe::Target::KnownRoots) {
+            return Err(Fail::Nodes.into());
+        }
+        if !self.known_roots.try_put(at, params, levels, id) {
+            return Err(Fail::Nodes.into());
+        }
+        self.roots.push((params, levels));
         Ok(id)
     }
 
@@ -750,7 +769,7 @@ impl<'a> Heap<'a> {
 
     #[inline]
     fn can_push_slot(&self, level: u32) -> Result<u32, Code> {
-        if self.slots.len() >= self.max_nodes() || level >= ID_LIMIT {
+        if self.slots.is_empty() || self.slots.len() >= self.max_nodes() || level >= ID_LIMIT {
             return Err(Self::refused(level));
         }
         u32::try_from(self.slots.len()).map_err(|_| Fail::Nodes.into())
@@ -861,15 +880,37 @@ impl<'a> Heap<'a> {
         }
     }
 
-    pub fn extend_args(&self, mut at: Val, out: &mut Vec<Val>) {
+    pub fn extend_args(&self, mut at: Val, out: &mut Vec<Val>) -> Result<(), Code> {
+        let need = self.app_arity(at);
+        if need > out.capacity().wrapping_sub(out.len()) {
+            #[cfg(test)]
+            if heap_reserve_probe::take(heap_reserve_probe::Target::OutArgs) {
+                return Err(Fail::Nodes.into());
+            }
+            grow_vec(out, need)?;
+        }
         while let Cell::AppStep { prev, arg, .. } = self.cell(at) {
             out.push(arg);
             at = prev;
         }
         out.extend_from_slice(self.args(at));
+        Ok(())
     }
 
-    fn extend_args_from(&self, mut at: Val, mut skip: usize, out: &mut Vec<Val>) {
+    fn extend_args_from(
+        &self,
+        mut at: Val,
+        mut skip: usize,
+        out: &mut Vec<Val>,
+    ) -> Result<(), Code> {
+        let need = self.app_arity(at).saturating_sub(skip);
+        if need > out.capacity().wrapping_sub(out.len()) {
+            #[cfg(test)]
+            if heap_reserve_probe::take(heap_reserve_probe::Target::OutArgs) {
+                return Err(Fail::Nodes.into());
+            }
+            grow_vec(out, need)?;
+        }
         while let Cell::AppStep { prev, arg, .. } = self.cell(at) {
             if skip == 0 {
                 out.push(arg);
@@ -881,6 +922,7 @@ impl<'a> Heap<'a> {
         if let Some(slice) = self.args(at).get(skip..) {
             out.extend_from_slice(slice);
         }
+        Ok(())
     }
 
     #[must_use]
@@ -919,20 +961,32 @@ impl<'a> Heap<'a> {
         mut cur: Val,
         out: &mut Vec<Val>,
         cached: impl Fn(Val) -> Val,
-    ) -> (Val, Val, usize) {
+    ) -> Result<(Val, Val, usize), Code> {
+        let orig = out.len();
         let mut walked = 0_usize;
         while walked < 8
             && let Cell::AppStep { prev, arg, .. } = self.cell(cur)
         {
+            if out.len() == out.capacity() {
+                #[cfg(test)]
+                if heap_reserve_probe::take(heap_reserve_probe::Target::OutArgs) {
+                    out.truncate(orig);
+                    return Err(Fail::Nodes.into());
+                }
+                if let Err(err) = grow_vec(out, 1) {
+                    out.truncate(orig);
+                    return Err(err);
+                }
+            }
             walked = walked.wrapping_add(1);
             out.push(arg);
             let known = cached(prev);
             if known != Val::NONE {
-                return (prev, known, walked);
+                return Ok((prev, known, walked));
             }
             cur = prev;
         }
-        (cur, Val::NONE, walked)
+        Ok((cur, Val::NONE, walked))
     }
 
     #[must_use]
@@ -1106,7 +1160,7 @@ impl<'a> Heap<'a> {
         let skip = own_len.wrapping_sub(count);
         let result = (|| {
             reserve_joined(&mut first, count)?;
-            self.extend_args_from(at, skip, &mut first);
+            self.extend_args_from(at, skip, &mut first)?;
             self.apply(head, &first)
         })();
         self.joined = first;
@@ -1677,7 +1731,7 @@ impl<'a> Heap<'a> {
             {
                 return Err(Fail::Nodes.into());
             }
-            let base_id = if new_slots > 0 {
+            let (base_id, rehashed) = if new_slots > 0 {
                 let total = self
                     .contexts
                     .len()
@@ -1694,14 +1748,22 @@ impl<'a> Heap<'a> {
                     }
                     grow_vec(&mut self.contexts, new_slots)?;
                 }
-                base_id
+                #[cfg(test)]
+                if heap_reserve_probe::take(heap_reserve_probe::Target::KnownContexts) {
+                    return Err(Fail::Nodes.into());
+                }
+                let Some(rehashed) = self.known_contexts.try_reserve_for(new_slots) else {
+                    return Err(Fail::Nodes.into());
+                };
+                (base_id, rehashed)
             } else {
-                0
+                (0, false)
             };
             reserve_vars(&mut self.vars, need)?;
-            let context = self.commit_link_plan(first, true, base_id);
+            let context = self.commit_link_plan(first, !rehashed, base_id)?;
             let second_id = base_id.wrapping_add(u32::from(first_is_new));
-            let frame_context = self.commit_link_plan(second, !first_is_new, second_id);
+            let frame_context =
+                self.commit_link_plan(second, !rehashed && !first_is_new, second_id)?;
             (context, frame_context)
         };
         let mut inner = *scope;
@@ -1882,7 +1944,7 @@ impl<'a> Heap<'a> {
         }
     }
 
-    fn commit_link_plan(&mut self, plan: LinkPlan, fresh_at: bool, id: u32) -> u32 {
+    fn commit_link_plan(&mut self, plan: LinkPlan, fresh_at: bool, id: u32) -> Result<u32, Code> {
         match plan {
             LinkPlan::Existing(existing) => {
                 if self
@@ -1892,21 +1954,23 @@ impl<'a> Heap<'a> {
                 {
                     self.mark_mandatory(existing);
                 }
-                existing
+                Ok(existing)
             }
             LinkPlan::New { at, ctx } => {
                 let at = if fresh_at {
                     at
                 } else {
                     match self.known_contexts.seek(ctx.parent, ctx.value.0) {
-                        Ok(existing) => return existing,
+                        Ok(existing) => return Ok(existing),
                         Err(slot) => slot,
                     }
                 };
+                if !self.known_contexts.try_put(at, ctx.parent, ctx.value.0, id) {
+                    return Err(Fail::Nodes.into());
+                }
                 self.mark_mandatory(ctx.parent);
                 self.contexts.push(ctx);
-                self.known_contexts.put(at, ctx.parent, ctx.value.0, id);
-                id
+                Ok(id)
             }
         }
     }
@@ -2003,9 +2067,15 @@ impl<'a> Heap<'a> {
                     }
                     grow_vec(&mut self.contexts, 1)?;
                 }
+                #[cfg(test)]
+                if heap_reserve_probe::take(heap_reserve_probe::Target::KnownContexts) {
+                    return Err(Fail::Nodes.into());
+                }
+                if !self.known_contexts.try_put(at, parent, value.0, id) {
+                    return Err(Fail::Nodes.into());
+                }
                 self.mark_mandatory(parent);
                 self.contexts.push(next_ctx);
-                self.known_contexts.put(at, parent, value.0, id);
                 Ok(id)
             }
         }
@@ -3466,7 +3536,7 @@ mod tests {
         for width in 0..=args.len() {
             let at = heap.apply(root, args.get(..width).unwrap_or_default())?;
             let mut spine = Vec::new();
-            heap.extend_args(at, &mut spine);
+            heap.extend_args(at, &mut spine)?;
             assert_eq!(spine.len(), width);
             for past in 0..width.saturating_add(3) {
                 let wanted = spine.get(past).copied();
@@ -4303,7 +4373,7 @@ mod tests {
             }
             assert_eq!(heap.head(direct), func);
             let mut collected = Vec::new();
-            heap.extend_args(direct, &mut collected);
+            heap.extend_args(direct, &mut collected)?;
             assert_eq!(collected.as_slice(), args.as_slice());
             assert_eq!(heap.app_arity(direct), args.len());
             if arity <= FLAT_APP_LIMIT {
@@ -4822,6 +4892,73 @@ mod tests {
         assert_eq!(spine.locals.len(), 1);
 
         check_eta_spine_slots_oom(&mut heap, h, a, b);
+        Ok(())
+    }
+
+    #[test]
+    fn pair_map_and_out_args_oom_fail_atomically() -> Result<(), Code> {
+        use super::heap_reserve_probe::Target;
+        const STEP_ARGS: usize = super::FLAT_APP_LIMIT.saturating_add(4);
+
+        let source = Source::new(NODES);
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let h = heap.make(Cell::Sort(LevelId(0)))?;
+        let a = heap.local(1, h)?;
+        let b = heap.local(2, h)?;
+        let base_scope = Scope::empty();
+
+        expect_oom(&mut heap, Target::KnownRoots, |hp| hp.root(11, 0));
+        assert!(heap.known_roots.seek(11, 0).is_err());
+        assert!(heap.root(11, 0)? > 0);
+
+        expect_oom(&mut heap, Target::KnownContexts, |hp| hp.link(0, a));
+        assert!(heap.known_contexts.seek(0, a.0).is_err());
+        let linked = heap.link(0, a)?;
+        assert!(linked > 0);
+
+        let anchor = heap.extend_chain(0, &[b])?.ok_or(Fail::Nodes)?;
+        let mut frame = base_scope;
+        let outer = heap.deepen(&base_scope, a)?;
+        assert!(
+            heap.contexts
+                .get(index(anchor))
+                .is_some_and(|ctx| ctx.is_anchor())
+        );
+        let mandatory_before = heap.mandatory_contexts();
+        expect_oom(&mut heap, Target::KnownContexts, |hp| {
+            hp.deepen_pair(&outer, &mut frame, b)
+        });
+        assert_eq!(heap.mandatory_contexts(), mandatory_before);
+        assert!(
+            heap.contexts
+                .get(index(anchor))
+                .is_some_and(|ctx| ctx.is_anchor())
+        );
+        assert!(heap.known_contexts.seek(outer.context, b.0).is_err());
+
+        let args = [a; STEP_ARGS];
+        let app = heap.apply(h, &args)?;
+        let mut out = Vec::new();
+        super::heap_reserve_probe::set_fail_next(Some(Target::OutArgs));
+        assert_eq!(heap.extend_args(app, &mut out), Err(Fail::Nodes.into()));
+        assert!(!super::heap_reserve_probe::take(Target::OutArgs));
+        assert_eq!(out.as_slice(), &[]);
+        heap.extend_args(app, &mut out)?;
+        assert_eq!(out.len(), args.len());
+
+        let mut peeled = Vec::new();
+        assert!(peeled.try_reserve_exact(1).is_ok());
+        peeled.push(h);
+        super::heap_reserve_probe::set_fail_next(Some(Target::OutArgs));
+        assert_eq!(
+            heap.peel_app_steps_chunk(app, &mut peeled, |_| Val::NONE),
+            Err(Fail::Nodes.into())
+        );
+        assert!(!super::heap_reserve_probe::take(Target::OutArgs));
+        assert_eq!(peeled.as_slice(), &[h]);
+        let (_, _, walked) = heap.peel_app_steps_chunk(app, &mut peeled, |_| Val::NONE)?;
+        assert!(walked > 0);
+        assert_eq!(peeled.len(), 1_usize.saturating_add(walked));
         Ok(())
     }
 }

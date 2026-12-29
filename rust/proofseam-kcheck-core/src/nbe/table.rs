@@ -502,25 +502,13 @@ impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
     }
 
     #[inline]
-    pub fn put(&mut self, at: usize, a: u32, b: u32, id: u32) {
-        self.len = self.len.saturating_add(1);
-        if self.len <= map_room(self.slots.len(), PAIR_LARGE) {
-            if let Some(slot) = self.slots.get_mut(at) {
-                *slot = PairSlot {
-                    a,
-                    b,
-                    id,
-                    stamp: self.stamp,
-                };
-            }
-        } else {
-            self.grow(a, b, id);
-        }
+    pub fn try_put(&mut self, at: usize, a: u32, b: u32, id: u32) -> bool {
+        self.try_put_inner(at, a, b, id, |size| try_vec(size, PairSlot::EMPTY))
     }
 
     #[inline]
-    pub fn try_put(&mut self, at: usize, a: u32, b: u32, id: u32) -> bool {
-        self.try_put_inner(at, a, b, id, |size| try_vec(size, PairSlot::EMPTY))
+    pub fn try_reserve_for(&mut self, extra: usize) -> Option<bool> {
+        self.try_reserve_for_inner(extra, |size| try_vec(size, PairSlot::EMPTY))
     }
 
     #[cfg(test)]
@@ -533,6 +521,21 @@ impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
         try_alloc: impl FnOnce(usize) -> bool,
     ) -> bool {
         self.try_put_inner(at, a, b, id, |size| {
+            if try_alloc(size) {
+                try_vec(size, PairSlot::EMPTY)
+            } else {
+                None
+            }
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn try_reserve_for_with(
+        &mut self,
+        extra: usize,
+        try_alloc: impl FnOnce(usize) -> bool,
+    ) -> Option<bool> {
+        self.try_reserve_for_inner(extra, |size| {
             if try_alloc(size) {
                 try_vec(size, PairSlot::EMPTY)
             } else {
@@ -575,23 +578,47 @@ impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
     }
 
     #[cold]
-    fn grow(&mut self, a: u32, b: u32, id: u32) {
-        let size = self.slots.len().wrapping_mul(2).max(START);
-        let old = core::mem::replace(&mut self.slots, vec![PairSlot::EMPTY; size]);
-        self.len = 0;
+    fn try_reserve_for_inner(
+        &mut self,
+        extra: usize,
+        alloc: impl FnOnce(usize) -> Option<Vec<PairSlot>>,
+    ) -> Option<bool> {
+        let need = self.len.checked_add(extra)?;
+        if need <= map_room(self.slots.len(), PAIR_LARGE) {
+            return Some(false);
+        }
+        let mut size = self.slots.len().max(START);
+        while need > map_room(size, PAIR_LARGE) {
+            size = size.checked_mul(2)?;
+        }
+        self.rehash_into(size, alloc).then_some(true)
+    }
+
+    #[cold]
+    fn rehash_into(
+        &mut self,
+        size: usize,
+        alloc: impl FnOnce(usize) -> Option<Vec<PairSlot>>,
+    ) -> bool {
+        if !size.is_power_of_two() || size <= self.slots.len() {
+            return false;
+        }
+        let Some(fresh) = alloc(size) else {
+            return false;
+        };
+        if fresh.len() != size {
+            return false;
+        }
+        let old = core::mem::replace(&mut self.slots, fresh);
+        let mut count = 0_usize;
         for slot in old {
             if slot.stamp == self.stamp {
                 self.place(slot);
-                self.len = self.len.saturating_add(1);
+                count = count.saturating_add(1);
             }
         }
-        self.place(PairSlot {
-            a,
-            b,
-            id,
-            stamp: self.stamp,
-        });
-        self.len = self.len.saturating_add(1);
+        self.len = count;
+        true
     }
 
     #[cold]
@@ -610,22 +637,8 @@ impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
             };
             next
         };
-        if !size.is_power_of_two() || size <= self.slots.len() {
+        if !self.rehash_into(size, alloc) {
             return false;
-        }
-        let Some(fresh) = alloc(size) else {
-            return false;
-        };
-        if fresh.len() != size {
-            return false;
-        }
-        let old = core::mem::replace(&mut self.slots, fresh);
-        let mut count = 0_usize;
-        for slot in old {
-            if slot.stamp == self.stamp {
-                self.place(slot);
-                count = count.saturating_add(1);
-            }
         }
         self.place(PairSlot {
             a,
@@ -633,7 +646,7 @@ impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
             id,
             stamp: self.stamp,
         });
-        self.len = count.saturating_add(1);
+        self.len = self.len.saturating_add(1);
         true
     }
 
@@ -742,20 +755,21 @@ pub(super) fn try_box<T>(value: T) -> Option<alloc::boxed::Box<[T; 1]>> {
     out.into_boxed_slice().try_into().ok()
 }
 
-pub(super) fn try_shrink_to_fit_with<T>(
+pub(super) fn try_shrink_to_with<T>(
     buf: &mut Vec<T>,
+    min_capacity: usize,
     reserve: impl FnOnce(&mut Vec<T>, usize) -> bool,
 ) {
-    let len = buf.len();
-    if buf.capacity() <= len {
+    let target = buf.len().max(min_capacity);
+    if buf.capacity() <= target {
         return;
     }
-    if len == 0 {
+    if target == 0 {
         *buf = Vec::new();
         return;
     }
     let mut fresh = Vec::new();
-    if reserve(&mut fresh, len) && fresh.capacity() == len {
+    if reserve(&mut fresh, target) && fresh.capacity() == target {
         fresh.append(buf);
         *buf = fresh;
     }
@@ -763,8 +777,24 @@ pub(super) fn try_shrink_to_fit_with<T>(
 
 #[cold]
 #[inline(never)]
+pub(super) fn try_shrink_to<T>(buf: &mut Vec<T>, min_capacity: usize) {
+    try_shrink_to_with(buf, min_capacity, |fresh, len| {
+        fresh.try_reserve_exact(len).is_ok()
+    });
+}
+
+#[cfg(test)]
+pub(super) fn try_shrink_to_fit_with<T>(
+    buf: &mut Vec<T>,
+    reserve: impl FnOnce(&mut Vec<T>, usize) -> bool,
+) {
+    try_shrink_to_with(buf, 0, reserve);
+}
+
+#[cold]
+#[inline(never)]
 pub(super) fn try_shrink_to_fit<T>(buf: &mut Vec<T>) {
-    try_shrink_to_fit_with(buf, |fresh, len| fresh.try_reserve_exact(len).is_ok());
+    try_shrink_to(buf, 0);
 }
 
 #[cold]
@@ -1262,13 +1292,11 @@ impl Paged {
     pub fn reset_bounded(&mut self) {
         self.clear();
         let max_pages = PAGE.wrapping_shl(12);
-        if self.pages.capacity() > max_pages {
-            self.pages.shrink_to(max_pages);
-        }
+        try_shrink_to(&mut self.pages, max_pages);
         let max_places = 1 << 13;
         if self.places.capacity() > max_places {
             self.places.truncate(max_places);
-            self.places.shrink_to(max_places);
+            try_shrink_to(&mut self.places, max_places);
         }
     }
 }
@@ -1983,7 +2011,7 @@ mod tests {
                 let got_pair = pair_map.seek(a, b);
                 assert_eq!(got_pair.ok(), pair_model.get(&(a, b)).copied());
                 if let Err(at) = got_pair {
-                    pair_map.put(at, a, b, id);
+                    assert!(pair_map.try_put(at, a, b, id));
                     pair_model.insert((a, b), id);
                 }
 
@@ -2246,6 +2274,34 @@ mod tests {
 
         let boxed = try_box(123_u32);
         assert_eq!(boxed.as_deref(), Some(&[123_u32]));
+
+        let mut capped_buf: Vec<u32> = Vec::new();
+        assert!(capped_buf.try_reserve_exact(64).is_ok());
+        capped_buf.extend_from_slice(&[5, 6]);
+        super::try_shrink_to_with(&mut capped_buf, 16, |_, _| false);
+        assert_eq!(capped_buf.as_slice(), &[5, 6]);
+        assert_eq!(capped_buf.capacity(), 64);
+        super::try_shrink_to_with(&mut capped_buf, 16, |fresh, len| {
+            fresh.try_reserve_exact(len).is_ok()
+        });
+        assert_eq!(capped_buf.as_slice(), &[5, 6]);
+        assert_eq!(capped_buf.capacity(), 16);
+
+        let mut pairs: super::PairMap<64> = super::PairMap::new();
+        assert!(!pairs.try_put_with(0, 1, 2, 10, |_| false));
+        assert_eq!(pairs.len(), 0);
+        assert_eq!(pairs.try_reserve_for_with(2, |_| false), None);
+        assert_eq!(pairs.len(), 0);
+        assert_eq!(pairs.try_reserve_for_with(2, |_| true), Some(true));
+        assert_eq!(pairs.try_reserve_for_with(2, |_| false), Some(false));
+        let at1 = pairs.seek(1, 2).err().unwrap_or(usize::MAX);
+        assert!(at1 < usize::MAX);
+        assert!(pairs.try_put_with(at1, 1, 2, 10, |_| false));
+        let at2 = pairs.seek(3, 4).err().unwrap_or(usize::MAX);
+        assert!(at2 < usize::MAX);
+        assert!(pairs.try_put_with(at2, 3, 4, 20, |_| false));
+        assert_eq!(pairs.seek(1, 2), Ok(10));
+        assert_eq!(pairs.seek(3, 4), Ok(20));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use super::table::{FarMap, Kept, OutlineTable, index, pair, ranks, split};
+use super::table::{FarMap, Kept, OutlineTable, index, pair, ranks, split, try_shrink_to};
 use super::term::{Node, Term, TermId};
 
 const FAR: u32 = 1 << 31;
@@ -33,7 +33,7 @@ impl Copies {
     pub fn fit(&mut self, _terms: usize) {
         (self.enabled, self.start) = (false, 0);
         self.near.clear();
-        self.near.shrink_to(1 << 17);
+        try_shrink_to(&mut self.near, 1 << 17);
         self.far.empty();
         self.slots.clear();
     }

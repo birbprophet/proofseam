@@ -50,7 +50,7 @@ fn format_val(core: &Core<'_>, val: Val, out: &mut String) {
             out.push('(');
             format_val(core, core.heap.head(val), out);
             let mut args = Vec::new();
-            core.heap.extend_args(val, &mut args);
+            assert!(core.heap.extend_args(val, &mut args).is_ok());
             for arg in args.into_iter().rev() {
                 out.push(' ');
                 format_val(core, arg, out);
