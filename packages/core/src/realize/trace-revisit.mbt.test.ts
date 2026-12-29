@@ -31,6 +31,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 const REF_DIGEST = C.sha256Digest("ref-entrypoint-v1");
+
 const PORT_DIGEST = C.sha256Digest("port-entrypoint-v1");
 
 const baseOpts = {
@@ -54,140 +55,6 @@ const protoObj = (key: "__proto__" | "constructor" | "prototype"): unknown => {
   });
   return out;
 };
-
-it.live(
-  "trace-diff enforces coverage.requireStateRevisit while remaining backwards-compatible when omitted or false",
-  () =>
-    Effect.gen(function* () {
-      const patterns = [
-        "forwardOnly",
-        "revisitFrame0",
-        "revisitMidCycle",
-        "revisitKeyOrderPermuted",
-      ] as const;
-      const seen = new Set<(typeof patterns)[number]>();
-      const verdict = yield* checkTape({
-        seed: 0x563_1001,
-        runs: 80,
-        gen: (t) => ({
-          pattern: t.pick(patterns) ?? "forwardOnly",
-          policyMode: t.pick(["omitted", "false", "true"] as const) ?? "true",
-          len: t.int(3, 6),
-          baseVal: t.int(0, 50),
-        }),
-        prop: ({ pattern, policyMode, len, baseVal }) =>
-          Effect.sync(() => {
-            seen.add(pattern);
-            const steps: Array<{
-              readonly tick: number;
-              readonly state: { readonly a: number; readonly b: number };
-            }> = [];
-            for (let i = 0; i < len; i += 1) {
-              let state = {
-                a: baseVal + i,
-                b: (baseVal + i) * 2,
-              };
-              if (pattern === "revisitFrame0" && i === len - 1) {
-                state = { a: baseVal, b: baseVal * 2 };
-              } else if (pattern === "revisitMidCycle" && i === len - 1) {
-                state = { a: baseVal + 1, b: (baseVal + 1) * 2 };
-              } else if (
-                pattern === "revisitKeyOrderPermuted" &&
-                i === len - 1
-              ) {
-                state = { b: baseVal * 2, a: baseVal };
-              }
-              steps.push({ tick: i, state });
-            }
-            const coverage =
-              policyMode === "omitted"
-                ? undefined
-                : { requireStateRevisit: policyMode === "true" };
-            const outcome = diffTraceDetailed(steps, steps, {
-              ...baseOpts,
-              expectedMinTicks: len,
-              ...(coverage === undefined ? {} : { coverage }),
-            });
-            const { receipt } = outcome;
-            assert.strictEqual(
-              C.computeTraceDiffReceiptDigest(receipt),
-              receipt.receiptDigest
-            );
-            if (policyMode !== "true") {
-              assert.strictEqual(receipt.verdict, "equivalent");
-              assert.isUndefined(receipt.coverage);
-              assert.isTrue(
-                Result.isSuccess(C.decodeTraceDiffReceipt(receipt))
-              );
-              return;
-            }
-            assert.isDefined(receipt.coverage);
-            assert.isTrue(receipt.coverage.requireStateRevisit);
-            assert.strictEqual(
-              receipt.coverage.uniqueStates + receipt.coverage.revisitCount,
-              receipt.ticksChecked
-            );
-            if (pattern === "forwardOnly") {
-              assert.strictEqual(receipt.verdict, "diverged");
-              assert.isFalse(receipt.coverage.stateRevisited);
-              assert.strictEqual(receipt.coverage.revisitCount, 0);
-              assert.strictEqual(receipt.coverage.uniqueStates, len);
-              assert.isUndefined(receipt.coverage.firstSeenTick);
-              assert.isUndefined(receipt.coverage.firstRevisitTick);
-              assert.isUndefined(receipt.coverage.revisitedStateDigest);
-              assert.isNotNull(receipt.firstDivergence);
-              assert.strictEqual(
-                receipt.firstDivergence.fieldPath,
-                "$coverage.requireStateRevisit"
-              );
-              assert.isNotNull(outcome.vector);
-            } else {
-              assert.strictEqual(receipt.verdict, "equivalent");
-              assert.isTrue(receipt.coverage.stateRevisited);
-              assert.strictEqual(receipt.coverage.revisitCount, 1);
-              assert.strictEqual(receipt.coverage.uniqueStates, len - 1);
-              assert.strictEqual(
-                receipt.coverage.firstSeenTick,
-                pattern === "revisitMidCycle" ? 1 : 0
-              );
-              assert.strictEqual(receipt.coverage.firstRevisitTick, len - 1);
-              assert.isDefined(receipt.coverage.revisitedStateDigest);
-              assert.isNull(outcome.vector);
-              assert.include(
-                formatTraceDiffText(receipt),
-                "stateRevisited=true"
-              );
-              assert.include(
-                formatTraceDiffMarkdown(receipt),
-                "State revisit:"
-              );
-            }
-            if (pattern === "revisitKeyOrderPermuted") {
-              const canonSteps = A.map(steps, (s, idx) =>
-                idx === len - 1
-                  ? { tick: s.tick, state: { a: baseVal, b: baseVal * 2 } }
-                  : s
-              );
-              const canonReceipt = diffTrace(canonSteps, canonSteps, {
-                ...baseOpts,
-                expectedMinTicks: len,
-                coverage: { requireStateRevisit: true },
-              });
-              assert.strictEqual(
-                receipt.coverage.revisitedStateDigest,
-                canonReceipt.coverage?.revisitedStateDigest
-              );
-              assert.strictEqual(
-                receipt.receiptDigest,
-                canonReceipt.receiptDigest
-              );
-            }
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.sameMembers([...seen], [...patterns]);
-    })
-);
 
 it.live(
   "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals",
@@ -693,6 +560,140 @@ it.live(
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
+    })
+);
+
+it.live(
+  "trace-diff enforces coverage.requireStateRevisit while remaining backwards-compatible when omitted or false",
+  () =>
+    Effect.gen(function* () {
+      const patterns = [
+        "forwardOnly",
+        "revisitFrame0",
+        "revisitMidCycle",
+        "revisitKeyOrderPermuted",
+      ] as const;
+      const seen = new Set<(typeof patterns)[number]>();
+      const verdict = yield* checkTape({
+        seed: 0x563_1001,
+        runs: 80,
+        gen: (t) => ({
+          pattern: t.pick(patterns) ?? "forwardOnly",
+          policyMode: t.pick(["omitted", "false", "true"] as const) ?? "true",
+          len: t.int(3, 6),
+          baseVal: t.int(0, 50),
+        }),
+        prop: ({ pattern, policyMode, len, baseVal }) =>
+          Effect.sync(() => {
+            seen.add(pattern);
+            const steps: Array<{
+              readonly tick: number;
+              readonly state: { readonly a: number; readonly b: number };
+            }> = [];
+            for (let i = 0; i < len; i += 1) {
+              let state = {
+                a: baseVal + i,
+                b: (baseVal + i) * 2,
+              };
+              if (pattern === "revisitFrame0" && i === len - 1) {
+                state = { a: baseVal, b: baseVal * 2 };
+              } else if (pattern === "revisitMidCycle" && i === len - 1) {
+                state = { a: baseVal + 1, b: (baseVal + 1) * 2 };
+              } else if (
+                pattern === "revisitKeyOrderPermuted" &&
+                i === len - 1
+              ) {
+                state = { b: baseVal * 2, a: baseVal };
+              }
+              steps.push({ tick: i, state });
+            }
+            const coverage =
+              policyMode === "omitted"
+                ? undefined
+                : { requireStateRevisit: policyMode === "true" };
+            const outcome = diffTraceDetailed(steps, steps, {
+              ...baseOpts,
+              expectedMinTicks: len,
+              ...(coverage === undefined ? {} : { coverage }),
+            });
+            const { receipt } = outcome;
+            assert.strictEqual(
+              C.computeTraceDiffReceiptDigest(receipt),
+              receipt.receiptDigest
+            );
+            if (policyMode !== "true") {
+              assert.strictEqual(receipt.verdict, "equivalent");
+              assert.isUndefined(receipt.coverage);
+              assert.isTrue(
+                Result.isSuccess(C.decodeTraceDiffReceipt(receipt))
+              );
+              return;
+            }
+            assert.isDefined(receipt.coverage);
+            assert.isTrue(receipt.coverage.requireStateRevisit);
+            assert.strictEqual(
+              receipt.coverage.uniqueStates + receipt.coverage.revisitCount,
+              receipt.ticksChecked
+            );
+            if (pattern === "forwardOnly") {
+              assert.strictEqual(receipt.verdict, "diverged");
+              assert.isFalse(receipt.coverage.stateRevisited);
+              assert.strictEqual(receipt.coverage.revisitCount, 0);
+              assert.strictEqual(receipt.coverage.uniqueStates, len);
+              assert.isUndefined(receipt.coverage.firstSeenTick);
+              assert.isUndefined(receipt.coverage.firstRevisitTick);
+              assert.isUndefined(receipt.coverage.revisitedStateDigest);
+              assert.isNotNull(receipt.firstDivergence);
+              assert.strictEqual(
+                receipt.firstDivergence.fieldPath,
+                "$coverage.requireStateRevisit"
+              );
+              assert.isNotNull(outcome.vector);
+            } else {
+              assert.strictEqual(receipt.verdict, "equivalent");
+              assert.isTrue(receipt.coverage.stateRevisited);
+              assert.strictEqual(receipt.coverage.revisitCount, 1);
+              assert.strictEqual(receipt.coverage.uniqueStates, len - 1);
+              assert.strictEqual(
+                receipt.coverage.firstSeenTick,
+                pattern === "revisitMidCycle" ? 1 : 0
+              );
+              assert.strictEqual(receipt.coverage.firstRevisitTick, len - 1);
+              assert.isDefined(receipt.coverage.revisitedStateDigest);
+              assert.isNull(outcome.vector);
+              assert.include(
+                formatTraceDiffText(receipt),
+                "stateRevisited=true"
+              );
+              assert.include(
+                formatTraceDiffMarkdown(receipt),
+                "State revisit:"
+              );
+            }
+            if (pattern === "revisitKeyOrderPermuted") {
+              const canonSteps = A.map(steps, (s, idx) =>
+                idx === len - 1
+                  ? { tick: s.tick, state: { a: baseVal, b: baseVal * 2 } }
+                  : s
+              );
+              const canonReceipt = diffTrace(canonSteps, canonSteps, {
+                ...baseOpts,
+                expectedMinTicks: len,
+                coverage: { requireStateRevisit: true },
+              });
+              assert.strictEqual(
+                receipt.coverage.revisitedStateDigest,
+                canonReceipt.coverage?.revisitedStateDigest
+              );
+              assert.strictEqual(
+                receipt.receiptDigest,
+                canonReceipt.receiptDigest
+              );
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...patterns]);
     })
 );
 

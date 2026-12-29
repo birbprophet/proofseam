@@ -29,7 +29,9 @@ import { RUST_TOOLCHAIN_CHANNEL } from "./rust-guard.ts";
 import { tinyWorkspace } from "./tiny-crate.fake.ts";
 
 const HEX = Arr.fromIterable("0123456789abcdef");
+
 const FORGED_DIGEST = sha256Digest("forged");
+
 const AENEAS = "nightly-2026.11.26-69280e0";
 
 const drawSha = (t: Tape) =>
@@ -62,6 +64,7 @@ const PIN_KINDS = [
   "aeneasPrefix",
   "aeneasBlank",
 ] as const;
+
 type PinKind = (typeof PIN_KINDS)[number];
 
 const ACCEPTED: ReadonlyArray<PinKind> = ["absent", "exact", "aeneasExact"];
@@ -71,6 +74,7 @@ const SHORT_OBSERVED: ReadonlyArray<PinKind> = [
   "fullPinShortObserved",
   "absentShortObserved",
 ];
+
 const UPPER_OBSERVED: ReadonlyArray<PinKind> = [
   "absentUpperObserved",
   "upperPinUpperObserved",
@@ -109,6 +113,163 @@ const pinsOf = (kind: PinKind, sha: string, at: number) => {
       return { aeneasVersion: " " };
   }
 };
+
+const SOURCES = ["none", "flag", "config", "both"] as const;
+
+const SHAPES = ["full", "short", "upper", "blankAeneas"] as const;
+
+const OUTCOME_KINDS = [
+  "sealed",
+  "sealedWithoutVectors",
+  "missingProvenance",
+  "undefinedProvenance",
+  "driftedProvenance",
+  "incoherent",
+  "issuesOnly",
+  "missingDigest",
+  "malformedDigest",
+  "shortCommit",
+  "upperCommit",
+  "zeroVectors",
+  "negativeVectors",
+  "fractionalVectors",
+  "nonFiniteVectors",
+  "missingVectorsDigest",
+  "noneWithCount",
+  "noneWithNegative",
+  "noneWithFraction",
+  "noneWithDigest",
+] as const;
+
+type OutcomeKind = (typeof OUTCOME_KINDS)[number];
+
+type Fields = Readonly<Record<string, unknown>>;
+
+const withoutKey = (key: string) => (record: Fields) =>
+  Rec.filter(record, (_, name) => name !== key);
+
+const outcomeOf = (kind: OutcomeKind, sha: string, at: number): unknown => {
+  const probe = (expected: string) =>
+    verifyToolchainProvenance({
+      leanCommit: "611c117bfaf7",
+      kernelVersion: "leanchecker:test",
+      cargoVersion: "1.98.0",
+      charonVersion: "0.1.328",
+      charonCommit: sha,
+      aeneasVersion: AENEAS,
+      expected: { charonCommit: expected },
+    });
+  const provenance = probe(sha);
+  const digest = sha256Digest(sha);
+  const verified = {
+    _tag: "Verified",
+    crateSourceHash: digest,
+    leanBundleHash: digest,
+    extractionDigest: digest,
+    crateSpecHash: digest,
+    verifiedFunctions: ["pick"],
+    vectorsChecked: at + 1,
+    vectorPolicy: at % 2 === 0 ? "required" : "kernel",
+    vectorsDigest: digest,
+    coverage: {
+      policy: "strict",
+      definedFunctions: ["pick"],
+      provenFunctions: ["pick"],
+      uncoveredFunctions: [],
+      missingProvenFunctions: [],
+    },
+    wasmChecked: false,
+    kernelVersion: "leanchecker:test",
+    leancheckerModules: ["Spec"],
+    toolchainProvenance: provenance,
+  };
+  const claim = (change: Fields) => ({
+    ...verified,
+    toolchainProvenance: { ...provenance, ...change },
+  });
+  const none = { ...verified, vectorPolicy: "none", vectorsChecked: 0 };
+  switch (kind) {
+    case "sealed":
+      return verified;
+    case "sealedWithoutVectors":
+      return withoutKey("vectorsDigest")(none);
+    case "missingProvenance":
+      return withoutKey("toolchainProvenance")(verified);
+    case "undefinedProvenance":
+      return { ...verified, toolchainProvenance: undefined };
+    case "driftedProvenance":
+      return { ...verified, toolchainProvenance: probe(flipAt(sha, at)) };
+    case "incoherent":
+      return claim({ coherent: false });
+    case "issuesOnly":
+      return claim({ issues: ["drift"] });
+    case "missingDigest":
+      return {
+        ...verified,
+        toolchainProvenance: withoutKey("digest")(provenance),
+      };
+    case "malformedDigest":
+      return claim({ digest: "" });
+    case "shortCommit":
+      return claim({ charonCommit: Str.slice(0, 7 + (at % 33))(sha) });
+    case "upperCommit":
+      return claim({ charonCommit: Str.toUpperCase(sha) });
+    case "zeroVectors":
+      return { ...verified, vectorsChecked: 0 };
+    case "negativeVectors":
+      return { ...verified, vectorsChecked: -1 - at };
+    case "fractionalVectors":
+      return { ...verified, vectorsChecked: at + 0.5 };
+    case "nonFiniteVectors":
+      return { ...verified, vectorsChecked: Infinity };
+    case "missingVectorsDigest":
+      return withoutKey("vectorsDigest")(verified);
+    case "noneWithCount":
+      return withoutKey("vectorsDigest")({ ...none, vectorsChecked: at + 1 });
+    case "noneWithNegative":
+      return withoutKey("vectorsDigest")({ ...none, vectorsChecked: -1 - at });
+    case "noneWithFraction":
+      return withoutKey("vectorsDigest")({
+        ...none,
+        vectorsChecked: -0.5 - at,
+      });
+    case "noneWithDigest":
+      return none;
+  }
+};
+
+const RustToolchainFile = Schema.Struct({
+  toolchain: Schema.Struct({
+    channel: Schema.String,
+    targets: Schema.Array(Schema.String),
+  }),
+});
+
+it.effect(
+  "realize runs cargo on the repository Rust channel and that channel installs the wasm32 target",
+  () =>
+    Effect.gen(function* () {
+      const file = path.join(
+        import.meta.dirname,
+        "../../../../rust-toolchain.toml"
+      );
+      const parsed = yield* Effect.fromResult(
+        parseToml(fs.readFileSync(file, "utf8"))
+      );
+      const { toolchain } =
+        yield* Schema.decodeUnknownEffect(RustToolchainFile)(parsed);
+      const verdict = yield* exhaustive({
+        axes: { pin: ["channel", "target"] },
+        prop: ({ pin }) =>
+          Effect.sync(() =>
+            pin === "channel"
+              ? assert.strictEqual(RUST_TOOLCHAIN_CHANNEL, toolchain.channel)
+              : assert.include(toolchain.targets, "wasm32-unknown-unknown")
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
 
 it.effect(
   "Charon and Aeneas pins accept only the exact full commit and version",
@@ -209,8 +370,36 @@ it.effect(
   30_000
 );
 
-const SOURCES = ["none", "flag", "config", "both"] as const;
-const SHAPES = ["full", "short", "upper", "blankAeneas"] as const;
+it.effect(
+  "a Verified outcome decodes only with coherent provenance and matching vector evidence",
+  () =>
+    Effect.gen(function* () {
+      const seen = new Set<OutcomeKind>();
+      const decode = Schema.decodeUnknownResult(CrateVerifyOutcome);
+      const verdict = yield* checkTape({
+        seed: 0xc4a2_5ea1,
+        runs: 500,
+        gen: (t) => ({
+          kind: t.pick(OUTCOME_KINDS) ?? "sealed",
+          sha: drawSha(t),
+          at: t.int(0, 39),
+        }),
+        prop: ({ kind, sha, at }) =>
+          Effect.sync(() => {
+            seen.add(kind);
+            const got = decode(outcomeOf(kind, sha, at));
+            assert.strictEqual(
+              Result.isSuccess(got),
+              kind === "sealed" || kind === "sealedWithoutVectors",
+              JSON.stringify({ kind, sha, at, got })
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...OUTCOME_KINDS]);
+    }),
+  30_000
+);
 
 it.effect(
   "realize verify enforces flag and config pins and refuses disagreement",
@@ -367,187 +556,4 @@ it.effect(
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   30_000
-);
-
-const OUTCOME_KINDS = [
-  "sealed",
-  "sealedWithoutVectors",
-  "missingProvenance",
-  "undefinedProvenance",
-  "driftedProvenance",
-  "incoherent",
-  "issuesOnly",
-  "missingDigest",
-  "malformedDigest",
-  "shortCommit",
-  "upperCommit",
-  "zeroVectors",
-  "negativeVectors",
-  "fractionalVectors",
-  "nonFiniteVectors",
-  "missingVectorsDigest",
-  "noneWithCount",
-  "noneWithNegative",
-  "noneWithFraction",
-  "noneWithDigest",
-] as const;
-type OutcomeKind = (typeof OUTCOME_KINDS)[number];
-
-type Fields = Readonly<Record<string, unknown>>;
-
-const withoutKey = (key: string) => (record: Fields) =>
-  Rec.filter(record, (_, name) => name !== key);
-
-const outcomeOf = (kind: OutcomeKind, sha: string, at: number): unknown => {
-  const probe = (expected: string) =>
-    verifyToolchainProvenance({
-      leanCommit: "611c117bfaf7",
-      kernelVersion: "leanchecker:test",
-      cargoVersion: "1.98.0",
-      charonVersion: "0.1.328",
-      charonCommit: sha,
-      aeneasVersion: AENEAS,
-      expected: { charonCommit: expected },
-    });
-  const provenance = probe(sha);
-  const digest = sha256Digest(sha);
-  const verified = {
-    _tag: "Verified",
-    crateSourceHash: digest,
-    leanBundleHash: digest,
-    extractionDigest: digest,
-    crateSpecHash: digest,
-    verifiedFunctions: ["pick"],
-    vectorsChecked: at + 1,
-    vectorPolicy: at % 2 === 0 ? "required" : "kernel",
-    vectorsDigest: digest,
-    coverage: {
-      policy: "strict",
-      definedFunctions: ["pick"],
-      provenFunctions: ["pick"],
-      uncoveredFunctions: [],
-      missingProvenFunctions: [],
-    },
-    wasmChecked: false,
-    kernelVersion: "leanchecker:test",
-    leancheckerModules: ["Spec"],
-    toolchainProvenance: provenance,
-  };
-  const claim = (change: Fields) => ({
-    ...verified,
-    toolchainProvenance: { ...provenance, ...change },
-  });
-  const none = { ...verified, vectorPolicy: "none", vectorsChecked: 0 };
-  switch (kind) {
-    case "sealed":
-      return verified;
-    case "sealedWithoutVectors":
-      return withoutKey("vectorsDigest")(none);
-    case "missingProvenance":
-      return withoutKey("toolchainProvenance")(verified);
-    case "undefinedProvenance":
-      return { ...verified, toolchainProvenance: undefined };
-    case "driftedProvenance":
-      return { ...verified, toolchainProvenance: probe(flipAt(sha, at)) };
-    case "incoherent":
-      return claim({ coherent: false });
-    case "issuesOnly":
-      return claim({ issues: ["drift"] });
-    case "missingDigest":
-      return {
-        ...verified,
-        toolchainProvenance: withoutKey("digest")(provenance),
-      };
-    case "malformedDigest":
-      return claim({ digest: "" });
-    case "shortCommit":
-      return claim({ charonCommit: Str.slice(0, 7 + (at % 33))(sha) });
-    case "upperCommit":
-      return claim({ charonCommit: Str.toUpperCase(sha) });
-    case "zeroVectors":
-      return { ...verified, vectorsChecked: 0 };
-    case "negativeVectors":
-      return { ...verified, vectorsChecked: -1 - at };
-    case "fractionalVectors":
-      return { ...verified, vectorsChecked: at + 0.5 };
-    case "nonFiniteVectors":
-      return { ...verified, vectorsChecked: Infinity };
-    case "missingVectorsDigest":
-      return withoutKey("vectorsDigest")(verified);
-    case "noneWithCount":
-      return withoutKey("vectorsDigest")({ ...none, vectorsChecked: at + 1 });
-    case "noneWithNegative":
-      return withoutKey("vectorsDigest")({ ...none, vectorsChecked: -1 - at });
-    case "noneWithFraction":
-      return withoutKey("vectorsDigest")({
-        ...none,
-        vectorsChecked: -0.5 - at,
-      });
-    case "noneWithDigest":
-      return none;
-  }
-};
-
-it.effect(
-  "a Verified outcome decodes only with coherent provenance and matching vector evidence",
-  () =>
-    Effect.gen(function* () {
-      const seen = new Set<OutcomeKind>();
-      const decode = Schema.decodeUnknownResult(CrateVerifyOutcome);
-      const verdict = yield* checkTape({
-        seed: 0xc4a2_5ea1,
-        runs: 500,
-        gen: (t) => ({
-          kind: t.pick(OUTCOME_KINDS) ?? "sealed",
-          sha: drawSha(t),
-          at: t.int(0, 39),
-        }),
-        prop: ({ kind, sha, at }) =>
-          Effect.sync(() => {
-            seen.add(kind);
-            const got = decode(outcomeOf(kind, sha, at));
-            assert.strictEqual(
-              Result.isSuccess(got),
-              kind === "sealed" || kind === "sealedWithoutVectors",
-              JSON.stringify({ kind, sha, at, got })
-            );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.sameMembers([...seen], [...OUTCOME_KINDS]);
-    }),
-  30_000
-);
-
-const RustToolchainFile = Schema.Struct({
-  toolchain: Schema.Struct({
-    channel: Schema.String,
-    targets: Schema.Array(Schema.String),
-  }),
-});
-
-it.effect(
-  "realize runs cargo on the repository Rust channel and that channel installs the wasm32 target",
-  () =>
-    Effect.gen(function* () {
-      const file = path.join(
-        import.meta.dirname,
-        "../../../../rust-toolchain.toml"
-      );
-      const parsed = yield* Effect.fromResult(
-        parseToml(fs.readFileSync(file, "utf8"))
-      );
-      const { toolchain } =
-        yield* Schema.decodeUnknownEffect(RustToolchainFile)(parsed);
-      const verdict = yield* exhaustive({
-        axes: { pin: ["channel", "target"] },
-        prop: ({ pin }) =>
-          Effect.sync(() =>
-            pin === "channel"
-              ? assert.strictEqual(RUST_TOOLCHAIN_CHANNEL, toolchain.channel)
-              : assert.include(toolchain.targets, "wasm32-unknown-unknown")
-          ),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    })
 );

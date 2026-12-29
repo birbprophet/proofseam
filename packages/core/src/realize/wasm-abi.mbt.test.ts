@@ -17,7 +17,9 @@ import { exhaustive } from "../exhaustive.fake.ts";
 import { checkTapeRuns, type Tape } from "../tape-replay.fake.ts";
 
 type Bytes = ReadonlyArray<number>;
+
 type Func = Extract<C.WasmExternType, { readonly _tag: "func" }>;
+
 type Section = readonly [id: number, body: Bytes];
 
 const VALUE_CODES = {
@@ -29,7 +31,9 @@ const VALUE_CODES = {
   funcref: 0x70,
   externref: 0x6f,
 } satisfies Record<C.WasmValueType, number>;
+
 const VALUES = Rec.keys(VALUE_CODES);
+
 const CONSTANTS = {
   i32: [0x41, 0x80, 0x80, 0x80, 0x80, 0x78, 0x0b],
   i64: [0x42, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f, 0x0b],
@@ -39,7 +43,9 @@ const CONSTANTS = {
   funcref: [0xd0, 0x70, 0x0b],
   externref: [0xd0, 0x6f, 0x0b],
 } satisfies Record<C.WasmValueType, Bytes>;
+
 const PREAMBLE = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
+
 const KINDS = ["func", "table", "memory", "global"] as const;
 
 const leb = (value: number, padded = false): Bytes => {
@@ -51,19 +57,23 @@ const leb = (value: number, padded = false): Bytes => {
   } while (rest > 0 || (padded && out.length < 5));
   return Arr.map(out, (b, i) => (i === out.length - 1 ? b - 128 : b));
 };
+
 const vec = (items: ReadonlyArray<Bytes>): Bytes => [
   ...leb(items.length),
   ...Arr.flatten(items),
 ];
+
 const text = (value: string): Bytes => {
   const bytes = new TextEncoder().encode(value);
   return [...leb(bytes.length), ...bytes];
 };
+
 const funcBytes = (type: Func): Bytes => [
   0x60,
   ...vec(Arr.map(type.params, (v) => [VALUE_CODES[v]])),
   ...vec(Arr.map(type.results, (v) => [VALUE_CODES[v]])),
 ];
+
 const assemble = (sections: ReadonlyArray<Section>, padded = false) =>
   Uint8Array.from([
     ...PREAMBLE,
@@ -133,11 +143,13 @@ const sectionsOf = (m: Module): ReadonlyArray<Section> => {
 
 const drawTypes = (t: Tape, max: number) =>
   Arr.makeBy(t.int(0, max), () => t.pick(VALUES) ?? "i32");
+
 const drawFunc = (t: Tape): Func => ({
   _tag: "func",
   params: drawTypes(t, 4),
   results: drawTypes(t, 2),
 });
+
 const drawExtern = (t: Tape): C.WasmExternType => {
   const kind = t.pick(KINDS) ?? "func";
   if (kind === "func") return drawFunc(t);
@@ -153,7 +165,9 @@ const drawExtern = (t: Tape): C.WasmExternType => {
     mutable: t.int(0, 1) === 1,
   };
 };
+
 const NAMES = ["", "memory", "m::pick", "\uFEFFpick", "é😀", "a.b", "a"];
+
 const drawModule = (t: Tape): Module => {
   const imports = Arr.makeBy(t.int(1, 4), (i) => ({
     module: t.pick(NAMES) ?? "env",
@@ -166,82 +180,27 @@ const drawModule = (t: Tape): Module => {
   }));
   return { imports, exports };
 };
+
 const bodyless = (m: Module): Module => ({
   imports: m.imports,
   exports: Arr.map(m.exports, (x) =>
     x.type._tag === "func" ? { ...x, type: { ...x.type, results: [] } } : x
   ),
 });
+
 const abiOf = (m: Module): C.WasmAbiSpec => ({
   schemaVersion: C.WASM_ABI_SCHEMA_VERSION,
   ...m,
 });
+
 const descriptor = (type: C.WasmExternType): WebAssembly.ImportExportKind =>
   type._tag === "func" ? "function" : type._tag;
-
-it.effect(
-  "generated modules that match their closed ABI pass and agree with the engine",
-  () =>
-    checkTapeRuns({
-      seed: 0x3320_0001,
-      runs: 200,
-      concurrency: 1,
-      gen: (t) => ({
-        module: bodyless(drawModule(t)),
-        padded: t.int(0, 1) === 1,
-      }),
-      prop: ({ module, padded }) =>
-        Effect.sync(() => {
-          const bytes = assemble(sectionsOf(module), padded);
-          const engine = new WebAssembly.Module(bytes);
-          assert.deepStrictEqual(
-            WebAssembly.Module.imports(engine),
-            Arr.map(module.imports, (x) => ({
-              module: x.module,
-              name: x.name,
-              kind: descriptor(x.type),
-            }))
-          );
-          assert.deepStrictEqual(
-            WebAssembly.Module.exports(engine),
-            Arr.map(module.exports, (x) => ({
-              name: x.name,
-              kind: descriptor(x.type),
-            }))
-          );
-          assert.deepStrictEqual(
-            inspectWasmInterface(bytes),
-            Result.succeed(module)
-          );
-          const abi = abiOf(module);
-          assert.deepStrictEqual(C.decodeWasmAbiSpec(abi), Result.succeed(abi));
-          const verdict = checkWasmAbi({ bytes, abi });
-          assert.deepStrictEqual(verdict, {
-            schemaVersion: C.WASM_ABI_SCHEMA_VERSION,
-            accepted: true,
-            findings: [],
-          });
-          assert.strictEqual(formatWasmAbiFindings(verdict), "");
-          const closed = checkWasmAbi({ bytes });
-          assert.isFalse(closed.accepted);
-          assert.deepStrictEqual(
-            Arr.map(closed.findings, (f) => [f.code, f.symbol]),
-            Arr.map(module.imports, (x) => [
-              "undeclared-import",
-              C.wasmImportSymbol(x),
-            ])
-          );
-          const pure = assemble(sectionsOf({ ...module, imports: [] }));
-          assert.isTrue(checkWasmAbi({ bytes: pure }).accepted);
-        }),
-    }),
-  30_000
-);
 
 const otherValue = (t: Tape, value: C.WasmValueType): C.WasmValueType =>
   VALUES[
     (VALUES.indexOf(value) + t.int(1, VALUES.length - 1)) % VALUES.length
   ] ?? "i32";
+
 const alterValues = (
   t: Tape,
   xs: ReadonlyArray<C.WasmValueType>
@@ -253,6 +212,7 @@ const alterValues = (
   if (choice === 1) return Arr.filter(xs, (_, i) => i !== at);
   return Arr.map(xs, (x, i) => (i === at ? otherValue(t, x) : x));
 };
+
 const alterType = (t: Tape, type: C.WasmExternType): C.WasmExternType => {
   if (type._tag === "func")
     return t.int(0, 1) === 0
@@ -268,6 +228,7 @@ const alterType = (t: Tape, type: C.WasmExternType): C.WasmExternType => {
     ? { ...type, mutable: !type.mutable }
     : { ...type, value: otherValue(t, type.value) };
 };
+
 const alterAt = <T extends { readonly type: C.WasmExternType }>(
   t: Tape,
   xs: ReadonlyArray<T>
@@ -277,6 +238,7 @@ const alterAt = <T extends { readonly type: C.WasmExternType }>(
     i === at ? { ...x, type: alterType(t, x.type) } : x
   );
 };
+
 const dropAt = <T>(t: Tape, xs: ReadonlyArray<T>) => {
   const at = t.int(0, xs.length - 1);
   return Arr.filter(xs, (_, i) => i !== at);
@@ -309,6 +271,7 @@ const PERTURB = {
   Exclude<C.WasmAbiViolationCode, "malformed-binary">,
   (t: Tape, m: Module) => Module
 >;
+
 const VIOLATIONS = Rec.keys(PERTURB);
 
 const weakened =
@@ -316,63 +279,16 @@ const weakened =
   (i: { readonly bytes: Uint8Array; readonly abi: C.WasmAbiSpec }) =>
     Arr.every(checkWasmAbi(i).findings, (f) => f.code === ignored);
 
-it.effect(
-  "every perturbation fails closed and refutes exactly the gate that ignores it",
-  () =>
-    Effect.gen(function* () {
-      const refuted = new Set<C.WasmAbiViolationCode>();
-      const verdict = yield* exhaustive({
-        axes: { code: VIOLATIONS },
-        prop: ({ code }) =>
-          checkTapeRuns({
-            seed: 0x3320_1000 + VIOLATIONS.indexOf(code) * 1000,
-            runs: 60,
-            concurrency: 1,
-            gen: (t) => {
-              const module = drawModule(t);
-              return { module, changed: PERTURB[code](t, module) };
-            },
-            prop: ({ module, changed }) =>
-              Effect.sync(() => {
-                const abi = abiOf(module);
-                const valid = { bytes: assemble(sectionsOf(module)), abi };
-                const broken = { bytes: assemble(sectionsOf(changed)), abi };
-                const got = checkWasmAbi(broken);
-                assert.isFalse(got.accepted);
-                assert.deepStrictEqual(
-                  Arr.map(got.findings, (f) => f.code),
-                  [code]
-                );
-                assert.isTrue(S.is(C.WasmAbiVerdict)(got));
-                assert.isFalse(
-                  S.is(C.WasmAbiVerdict)({ ...got, accepted: true })
-                );
-                assert.isTrue(
-                  Str.startsWith(`${code} `)(formatWasmAbiFindings(got))
-                );
-                assert.isTrue(checkWasmAbi(valid).accepted);
-                for (const ignored of VIOLATIONS) {
-                  const weak = weakened(ignored);
-                  assert.isTrue(weak(valid));
-                  assert.strictEqual(weak(broken), ignored === code);
-                  if (weak(broken)) refuted.add(ignored);
-                }
-              }),
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.sameMembers([...refuted], VIOLATIONS);
-    }),
-  30_000
-);
-
 const FUNC_TYPE: Section = [1, [1, 0x60, 0, 0]];
+
 const global = (type: C.WasmValueType, init: Bytes): Section => [
   6,
   [1, VALUE_CODES[type], 0, ...init],
 ];
+
 const withCode = (code: Bytes) =>
   assemble([FUNC_TYPE, [3, [1, 0]], [7, [1, 1, 0x66, 0, 0]], [10, code]]);
+
 const NEST = Arr.replicate(0x80, 4);
 
 const MALFORMED = {
@@ -461,6 +377,7 @@ const MALFORMED = {
     [8, [0]],
   ]),
 } satisfies Readonly<Record<string, Uint8Array>>;
+
 const ACCEPTED = {
   preamble: assemble([]),
   codeBody: withCode([1, 2, 0, 0x0b]),
@@ -491,7 +408,46 @@ const samplesOf = (
     bytes,
     valid,
   }));
+
 const SAMPLES = [...samplesOf(MALFORMED, false), ...samplesOf(ACCEPTED, true)];
+
+const EMPTY_ABI = {
+  schemaVersion: C.WASM_ABI_SCHEMA_VERSION,
+  imports: [],
+  exports: [],
+};
+
+const MEMORY = { name: "memory", type: { _tag: "memory" } };
+
+const ABIS = {
+  closed: EMPTY_ABI,
+  absent: undefined,
+  notAnObject: "wasm-abi/1",
+  nullAbi: null,
+  noVersion: { imports: [], exports: [] },
+  otherVersion: { ...EMPTY_ABI, schemaVersion: "wasm-abi/2" },
+  noImports: { schemaVersion: C.WASM_ABI_SCHEMA_VERSION, exports: [] },
+  noExports: { schemaVersion: C.WASM_ABI_SCHEMA_VERSION, imports: [] },
+  excessKey: { ...EMPTY_ABI, allowExtra: true },
+  unknownKind: {
+    ...EMPTY_ABI,
+    exports: [{ name: "x", type: { _tag: "tag" } }],
+  },
+  unknownValue: {
+    ...EMPTY_ABI,
+    exports: [
+      { name: "x", type: { _tag: "func", params: ["i31"], results: [] } },
+    ],
+  },
+  repeatedExport: { ...EMPTY_ABI, exports: [MEMORY, MEMORY] },
+  repeatedImport: {
+    ...EMPTY_ABI,
+    imports: [
+      { module: "env", ...MEMORY },
+      { module: "env", ...MEMORY },
+    ],
+  },
+} satisfies Readonly<Record<string, unknown>>;
 
 it.effect(
   "malformed, unsupported, and out-of-bounds binaries fail closed like the engine",
@@ -515,6 +471,30 @@ it.effect(
                 ["malformed-binary"],
                 label
               );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
+it.effect(
+  "realize refuses an open or ambiguous ABI contract before it runs",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { label: Rec.keys(ABIS) },
+        prop: ({ label }) =>
+          Effect.gen(function* () {
+            const outcome = yield* runCrateRustRealization({
+              workspaceRoot: import.meta.dirname,
+              request: {},
+              wasmAbi: ABIS[label],
+            });
+            assert.strictEqual(
+              outcome._tag === "Rejected" ? outcome.stage : undefined,
+              label === "closed" || label === "absent" ? "validate" : "wasm",
+              label
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -564,62 +544,111 @@ it.effect(
   30_000
 );
 
-const EMPTY_ABI = {
-  schemaVersion: C.WASM_ABI_SCHEMA_VERSION,
-  imports: [],
-  exports: [],
-};
-const MEMORY = { name: "memory", type: { _tag: "memory" } };
-const ABIS = {
-  closed: EMPTY_ABI,
-  absent: undefined,
-  notAnObject: "wasm-abi/1",
-  nullAbi: null,
-  noVersion: { imports: [], exports: [] },
-  otherVersion: { ...EMPTY_ABI, schemaVersion: "wasm-abi/2" },
-  noImports: { schemaVersion: C.WASM_ABI_SCHEMA_VERSION, exports: [] },
-  noExports: { schemaVersion: C.WASM_ABI_SCHEMA_VERSION, imports: [] },
-  excessKey: { ...EMPTY_ABI, allowExtra: true },
-  unknownKind: {
-    ...EMPTY_ABI,
-    exports: [{ name: "x", type: { _tag: "tag" } }],
-  },
-  unknownValue: {
-    ...EMPTY_ABI,
-    exports: [
-      { name: "x", type: { _tag: "func", params: ["i31"], results: [] } },
-    ],
-  },
-  repeatedExport: { ...EMPTY_ABI, exports: [MEMORY, MEMORY] },
-  repeatedImport: {
-    ...EMPTY_ABI,
-    imports: [
-      { module: "env", ...MEMORY },
-      { module: "env", ...MEMORY },
-    ],
-  },
-} satisfies Readonly<Record<string, unknown>>;
+it.effect(
+  "generated modules that match their closed ABI pass and agree with the engine",
+  () =>
+    checkTapeRuns({
+      seed: 0x3320_0001,
+      runs: 200,
+      concurrency: 1,
+      gen: (t) => ({
+        module: bodyless(drawModule(t)),
+        padded: t.int(0, 1) === 1,
+      }),
+      prop: ({ module, padded }) =>
+        Effect.sync(() => {
+          const bytes = assemble(sectionsOf(module), padded);
+          const engine = new WebAssembly.Module(bytes);
+          assert.deepStrictEqual(
+            WebAssembly.Module.imports(engine),
+            Arr.map(module.imports, (x) => ({
+              module: x.module,
+              name: x.name,
+              kind: descriptor(x.type),
+            }))
+          );
+          assert.deepStrictEqual(
+            WebAssembly.Module.exports(engine),
+            Arr.map(module.exports, (x) => ({
+              name: x.name,
+              kind: descriptor(x.type),
+            }))
+          );
+          assert.deepStrictEqual(
+            inspectWasmInterface(bytes),
+            Result.succeed(module)
+          );
+          const abi = abiOf(module);
+          assert.deepStrictEqual(C.decodeWasmAbiSpec(abi), Result.succeed(abi));
+          const verdict = checkWasmAbi({ bytes, abi });
+          assert.deepStrictEqual(verdict, {
+            schemaVersion: C.WASM_ABI_SCHEMA_VERSION,
+            accepted: true,
+            findings: [],
+          });
+          assert.strictEqual(formatWasmAbiFindings(verdict), "");
+          const closed = checkWasmAbi({ bytes });
+          assert.isFalse(closed.accepted);
+          assert.deepStrictEqual(
+            Arr.map(closed.findings, (f) => [f.code, f.symbol]),
+            Arr.map(module.imports, (x) => [
+              "undeclared-import",
+              C.wasmImportSymbol(x),
+            ])
+          );
+          const pure = assemble(sectionsOf({ ...module, imports: [] }));
+          assert.isTrue(checkWasmAbi({ bytes: pure }).accepted);
+        }),
+    }),
+  30_000
+);
 
 it.effect(
-  "realize refuses an open or ambiguous ABI contract before it runs",
+  "every perturbation fails closed and refutes exactly the gate that ignores it",
   () =>
     Effect.gen(function* () {
+      const refuted = new Set<C.WasmAbiViolationCode>();
       const verdict = yield* exhaustive({
-        axes: { label: Rec.keys(ABIS) },
-        prop: ({ label }) =>
-          Effect.gen(function* () {
-            const outcome = yield* runCrateRustRealization({
-              workspaceRoot: import.meta.dirname,
-              request: {},
-              wasmAbi: ABIS[label],
-            });
-            assert.strictEqual(
-              outcome._tag === "Rejected" ? outcome.stage : undefined,
-              label === "closed" || label === "absent" ? "validate" : "wasm",
-              label
-            );
+        axes: { code: VIOLATIONS },
+        prop: ({ code }) =>
+          checkTapeRuns({
+            seed: 0x3320_1000 + VIOLATIONS.indexOf(code) * 1000,
+            runs: 60,
+            concurrency: 1,
+            gen: (t) => {
+              const module = drawModule(t);
+              return { module, changed: PERTURB[code](t, module) };
+            },
+            prop: ({ module, changed }) =>
+              Effect.sync(() => {
+                const abi = abiOf(module);
+                const valid = { bytes: assemble(sectionsOf(module)), abi };
+                const broken = { bytes: assemble(sectionsOf(changed)), abi };
+                const got = checkWasmAbi(broken);
+                assert.isFalse(got.accepted);
+                assert.deepStrictEqual(
+                  Arr.map(got.findings, (f) => f.code),
+                  [code]
+                );
+                assert.isTrue(S.is(C.WasmAbiVerdict)(got));
+                assert.isFalse(
+                  S.is(C.WasmAbiVerdict)({ ...got, accepted: true })
+                );
+                assert.isTrue(
+                  Str.startsWith(`${code} `)(formatWasmAbiFindings(got))
+                );
+                assert.isTrue(checkWasmAbi(valid).accepted);
+                for (const ignored of VIOLATIONS) {
+                  const weak = weakened(ignored);
+                  assert.isTrue(weak(valid));
+                  assert.strictEqual(weak(broken), ignored === code);
+                  if (weak(broken)) refuted.add(ignored);
+                }
+              }),
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    })
+      assert.sameMembers([...refuted], VIOLATIONS);
+    }),
+  30_000
 );

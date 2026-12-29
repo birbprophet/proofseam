@@ -168,12 +168,13 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: {
-            profile: PROFILES,
-            abiKind: ["absent", "mismatch"] as const,
-          },
-          prop: ({ profile, abiKind }) =>
+        const abiKinds = ["absent", "mismatch"] as const;
+        const pairs = Arr.flatMap(PROFILES, (profile) =>
+          Arr.map(abiKinds, (abiKind) => ({ profile, abiKind }))
+        );
+        yield* Effect.forEach(
+          pairs,
+          ({ profile, abiKind }) =>
             Effect.acquireUseRelease(
               Effect.sync(() => {
                 const root = fs.realpathSync(
@@ -284,6 +285,14 @@ it.effect(
                   fs.rmSync(shimDir, { recursive: true, force: true });
                 })
             ),
+          { concurrency: 4, discard: true }
+        );
+        const verdict = yield* exhaustive({
+          axes: {
+            profile: PROFILES,
+            abiKind: abiKinds,
+          },
+          prop: () => Effect.void,
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       })
