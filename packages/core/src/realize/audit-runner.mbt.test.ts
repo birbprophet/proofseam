@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -26,8 +27,10 @@ import {
 } from "@proofseam/core/realize";
 import { runProcSafe } from "@proofseam/core/realize/proc";
 import * as A from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 import { TestClock } from "effect/testing";
@@ -873,4 +876,359 @@ it.live(
       })
     ),
   30_000
+);
+
+it.effect(
+  "buildDiagnosticEnvelope enforces strict total UTF-8 byte budget across all stream and budget combinations",
+  () =>
+    Effect.gen(function* () {
+      const tiny = buildDiagnosticEnvelope({
+        stdout: "x",
+        stderr: "y",
+        headBytes: 0,
+        tailBytes: 1,
+      });
+      assert.isAtMost(Buffer.byteLength(tiny.diagnostic.text, "utf8"), 1);
+
+      const zero = buildDiagnosticEnvelope({
+        stdout: "x",
+        stderr: "y",
+        headBytes: 0,
+        tailBytes: 0,
+      });
+      assert.strictEqual(zero.diagnostic.text, "");
+      assert.strictEqual(Buffer.byteLength(zero.diagnostic.text, "utf8"), 0);
+      assert.strictEqual(zero.errorTail, "");
+
+      const budgets = [0, 1, 5, 16, 20, 64, 512] as const;
+      const samples = [
+        { stdout: "", stderr: "y" },
+        { stdout: "x", stderr: "" },
+        { stdout: "x", stderr: "y" },
+        {
+          stdout: Str.repeat(40)("stdout-line-"),
+          stderr: Str.repeat(40)("stderr-ERR-"),
+        },
+        {
+          stdout: Str.repeat(20)("🚀αβγ"),
+          stderr: Str.repeat(20)("🔥日本語"),
+        },
+      ] as const;
+      const checked = yield* exhaustive({
+        axes: {
+          head: [0, 4, 16, -3] as const,
+          tail: budgets,
+          sample: samples,
+        },
+        prop: ({ head, tail, sample }) =>
+          Effect.sync(() => {
+            const cap = Math.max(0, head) + Math.max(0, tail);
+            const env = buildDiagnosticEnvelope({
+              stdout: sample.stdout,
+              stderr: sample.stderr,
+              headBytes: head,
+              tailBytes: tail,
+            });
+            const actualBytes = Buffer.byteLength(env.diagnostic.text, "utf8");
+            assert.isAtMost(
+              actualBytes,
+              cap,
+              `head=${String(head)} tail=${String(tail)} cap=${String(cap)} actual=${String(actualBytes)} text=${JSON.stringify(env.diagnostic.text)}`
+            );
+            assert.isAtMost(
+              Buffer.byteLength(env.errorTail, "utf8"),
+              Math.max(0, tail)
+            );
+          }),
+      });
+      assert.strictEqual(checked._tag, "Passed");
+    })
+);
+
+it.live(
+  "watchdog completion enforces exact nanosecond >= boundary and runTraceCommand preserves partial output under either watchdog",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        let offset = 0n;
+        const fakeClock: Clock.Clock = {
+          currentTimeMillisUnsafe: () => baseClock.currentTimeMillisUnsafe(),
+          currentTimeMillis: baseClock.currentTimeMillis,
+          currentTimeNanosUnsafe: () => baseClock.currentTimeNanosUnsafe(),
+          currentTimeNanos: baseClock.currentTimeNanos,
+          monotonicTimeNanos: Effect.sync(() => offset),
+          monotonicTimeNanosUnsafe: () => offset,
+          sleep: (d) => baseClock.sleep(d),
+        };
+        const exactBoundary = yield* runWithProgressWatchdog({
+          stallTimeoutMs: 500,
+          maxTimeoutMs: 20,
+          pollIntervalMs: 250,
+          work: () =>
+            Effect.sync(() => {
+              offset = 20_000_000n;
+              return "ok";
+            }),
+        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
+        assert.isTrue(exactBoundary.timedOut);
+        assert.strictEqual(exactBoundary.timeoutKind, "hard_ceiling");
+        assert.strictEqual(exactBoundary.value, null);
+
+        offset = 0n;
+        const subMsOver = yield* runWithProgressWatchdog({
+          stallTimeoutMs: 500,
+          maxTimeoutMs: 20,
+          pollIntervalMs: 250,
+          work: () =>
+            Effect.sync(() => {
+              offset = 20_150_000n;
+              return "ok";
+            }),
+        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
+        assert.isTrue(subMsOver.timedOut);
+        assert.strictEqual(subMsOver.timeoutKind, "hard_ceiling");
+
+        offset = 0n;
+        const stallBoundary = yield* runWithProgressWatchdog({
+          stallTimeoutMs: 20,
+          maxTimeoutMs: 500,
+          pollIntervalMs: 250,
+          work: () =>
+            Effect.sync(() => {
+              offset = 20_000_000n;
+              return "ok";
+            }),
+        }).pipe(Effect.provideService(Clock.Clock, fakeClock));
+        assert.isTrue(stallBoundary.timedOut);
+        assert.strictEqual(stallBoundary.timeoutKind, "stalled");
+
+        const blocked = yield* runWithProgressWatchdog({
+          stallTimeoutMs: 500,
+          maxTimeoutMs: 20,
+          pollIntervalMs: 250,
+          work: () =>
+            Effect.sync(() => {
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 21);
+              return "done";
+            }),
+        });
+        assert.isTrue(blocked.timedOut);
+        assert.strictEqual(blocked.timeoutKind, "hard_ceiling");
+
+        const loadAwarePartial = yield* Effect.result(
+          runTraceCommand({
+            cwd: dir,
+            label: "partial-load",
+            command:
+              "/bin/sh -c 'echo PARTIAL_ERR >&2; echo PARTIAL_OUT; while :; do :; done'",
+            auditTimeoutMs: 500,
+            maxTimeoutRetries: 0,
+          })
+        );
+        assert.isTrue(Result.isFailure(loadAwarePartial));
+        if (Result.isFailure(loadAwarePartial)) {
+          assert.isTrue(
+            Str.includes("PARTIAL_ERR")(loadAwarePartial.failure.message),
+            loadAwarePartial.failure.message
+          );
+          assert.isTrue(
+            Str.includes("PARTIAL_OUT")(loadAwarePartial.failure.message),
+            loadAwarePartial.failure.message
+          );
+        }
+
+        const innerPartial = yield* Effect.result(
+          runTraceCommand({
+            cwd: dir,
+            label: "partial-inner",
+            command:
+              "/bin/sh -c 'echo PARTIAL_ERR >&2; echo PARTIAL_OUT; while :; do :; done'",
+            timeoutMs: 500,
+          })
+        );
+        assert.isTrue(Result.isFailure(innerPartial));
+        if (Result.isFailure(innerPartial)) {
+          assert.isTrue(
+            Str.includes("PARTIAL_ERR")(innerPartial.failure.message),
+            innerPartial.failure.message
+          );
+          assert.isTrue(
+            Str.includes("PARTIAL_OUT")(innerPartial.failure.message),
+            innerPartial.failure.message
+          );
+        }
+      })
+    ),
+  30_000
+);
+
+it.effect(
+  "auditTraceSeamCoverageIsolated validates all receipts independently and isolates seam errors without dropping tampered undeclared seams",
+  () =>
+    Effect.gen(function* () {
+      const refDig = C.sha256Digest("ref");
+      const portDig = C.sha256Digest("port");
+      const live = new Map<string, string>([
+        ["r.ts", refDig],
+        ["p.ts", portDig],
+      ]);
+      const reqA = {
+        seamId: "a",
+        referenceEntrypoint: "r.ts",
+        portEntrypoint: "p.ts",
+        minTicks: 1,
+        tolerance: { mode: "exact" as const },
+      };
+      const validA = C.sealTraceDiffReceipt({
+        schemaVersion: C.TRACE_DIFF_SCHEMA_VERSION,
+        seamId: "a",
+        referenceEntrypoint: "r.ts",
+        referenceDigest: refDig,
+        portEntrypoint: "p.ts",
+        portDigest: portDig,
+        ticksChecked: 1,
+        expectedMinTicks: 1,
+        tolerance: { mode: "exact" },
+        verdict: "equivalent",
+        firstDivergence: null,
+        minimalPrefix: [],
+      });
+
+      const tamperedOther = {
+        ...validA,
+        seamId: "other",
+      };
+      const tamperedRes = yield* auditTraceSeamCoverageIsolated(
+        [reqA],
+        [validA, tamperedOther],
+        live
+      );
+      assert.isFalse(tamperedRes.audit.ok);
+      assert.isFalse(tamperedRes.controls.ok);
+      assert.isTrue(tamperedRes.audit.passedSeams.includes("a"));
+      assert.isTrue(
+        A.some(
+          tamperedRes.audit.refusals,
+          (r) => r.seamId === "other" && r.reason === "tampered-digest"
+        ),
+        JSON.stringify(tamperedRes.audit.refusals)
+      );
+
+      const malformedRes = yield* auditTraceSeamCoverageIsolated(
+        [reqA],
+        [{}, validA],
+        live
+      );
+      assert.isFalse(malformedRes.audit.ok);
+      assert.isTrue(malformedRes.audit.passedSeams.includes("a"));
+      assert.isTrue(
+        A.some(
+          malformedRes.audit.refusals,
+          (r) => r.reason === "malformed-receipt"
+        ),
+        JSON.stringify(malformedRes.audit.refusals)
+      );
+
+      const validB = C.sealTraceDiffReceipt({
+        schemaVersion: C.TRACE_DIFF_SCHEMA_VERSION,
+        seamId: "b",
+        referenceEntrypoint: "r.ts",
+        referenceDigest: refDig,
+        portEntrypoint: "p.ts",
+        portDigest: portDig,
+        ticksChecked: 1,
+        expectedMinTicks: 1,
+        tolerance: { mode: "exact" },
+        verdict: "equivalent",
+        firstDivergence: null,
+        minimalPrefix: [],
+      });
+      const throwingReqB = {
+        seamId: "b",
+        referenceEntrypoint: "r.ts",
+        portEntrypoint: "p.ts",
+        get minTicks(): number {
+          throw new Error("broken b");
+        },
+        tolerance: { mode: "exact" as const },
+      };
+      const throwingRes = yield* auditTraceSeamCoverageIsolated(
+        [reqA, throwingReqB],
+        [validA, validB],
+        live
+      );
+      assert.isFalse(throwingRes.audit.ok);
+      assert.isTrue(throwingRes.audit.passedSeams.includes("a"));
+      const ctrlA = Option.getOrUndefined(
+        A.findFirst(throwingRes.controls.controls, (c) => c.id === "a")
+      );
+      const ctrlB = Option.getOrUndefined(
+        A.findFirst(throwingRes.controls.controls, (c) => c.id === "b")
+      );
+      assert.strictEqual(ctrlA?.status, "PASS");
+      assert.strictEqual(ctrlB?.status, "INFRA_ERROR");
+      assert.isTrue(
+        Str.includes("broken b")(ctrlB?.errorTail ?? ""),
+        ctrlB?.errorTail
+      );
+
+      const throwingCovReq = {
+        seamId: "c",
+        referenceEntrypoint: "r.ts",
+        portEntrypoint: "p.ts",
+        minTicks: 1,
+        tolerance: { mode: "exact" as const },
+        get coverage(): { readonly requireStateRevisit: boolean } {
+          throw new Error("broken c");
+        },
+      };
+      const throwingCovRes = yield* auditTraceSeamCoverageIsolated(
+        [reqA, throwingCovReq],
+        [validA],
+        live
+      );
+      assert.isFalse(throwingCovRes.audit.ok);
+      assert.isTrue(throwingCovRes.audit.passedSeams.includes("a"));
+      const ctrlC = Option.getOrUndefined(
+        A.findFirst(throwingCovRes.controls.controls, (c) => c.id === "c")
+      );
+      assert.strictEqual(ctrlC?.status, "INFRA_ERROR");
+      assert.isTrue(
+        Str.includes("broken c")(ctrlC?.errorTail ?? ""),
+        ctrlC?.errorTail
+      );
+
+      const throwingIdReq = {
+        get seamId(): string {
+          throw new Error("broken b id");
+        },
+        referenceEntrypoint: "r.ts",
+        portEntrypoint: "p.ts",
+        minTicks: 1,
+        tolerance: { mode: "exact" as const },
+      };
+      const throwingIdRes = yield* auditTraceSeamCoverageIsolated(
+        [reqA, throwingIdReq],
+        [validA],
+        live
+      );
+      assert.isFalse(throwingIdRes.audit.ok);
+      assert.isTrue(throwingIdRes.audit.passedSeams.includes("a"));
+      const ctrlA2 = Option.getOrUndefined(
+        A.findFirst(throwingIdRes.controls.controls, (c) => c.id === "a")
+      );
+      const ctrlBad = Option.getOrUndefined(
+        A.findFirst(
+          throwingIdRes.controls.controls,
+          (c) => c.id === "req-invalid:1"
+        )
+      );
+      assert.strictEqual(ctrlA2?.status, "PASS");
+      assert.strictEqual(ctrlBad?.status, "INFRA_ERROR");
+      assert.isTrue(
+        Str.includes("broken b id")(ctrlBad?.errorTail ?? ""),
+        ctrlBad?.errorTail
+      );
+    })
 );

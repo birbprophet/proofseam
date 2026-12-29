@@ -28,6 +28,7 @@ import { truncateDiagnosticTail } from "./audit-diagnostics.ts";
 import {
   type AuditTimeoutConfig,
   type ControlBatchReport,
+  mergeControlBatchReports,
   runIsolatedControls,
 } from "./audit-runner.ts";
 import {
@@ -562,93 +563,210 @@ export const auditTraceSeamCoverageIsolatedWithConfig = (input: {
   readonly timeoutConfig?: AuditTimeoutConfig | undefined;
 }): E.Effect<TraceSeamAuditIsolatedResult> =>
   E.gen(function* () {
-    const uniqueReqs = A.dedupeWith(
-      input.requirements,
-      (a, b) => a.seamId === b.seamId
-    );
     const baseCfg: AuditTimeoutConfig = {
       ...input.timeoutConfig,
       maxTimeoutRetries: 0,
     };
-    if (uniqueReqs.length === 0) {
-      let emptyAudit: TraceSeamAuditResult | undefined;
-      const controls = yield* runIsolatedControls(
-        [
-          {
-            id: "*",
-            run: () =>
-              E.sync(() => {
-                const a = auditImpl(
-                  input.requirements,
-                  input.receipts,
-                  input.live
-                );
-                emptyAudit = a;
-                return {
-                  status: a.ok ? ("PASS" as const) : ("FAIL" as const),
-                  exitCode: a.ok ? 0 : 1,
-                  stderr: A.join(
-                    A.map(a.refusals, (r) => `${r.reason}: ${r.message}`),
-                    "\n"
-                  ),
-                };
-              }),
-          },
-        ],
-        baseCfg
-      );
-      const audit: TraceSeamAuditResult = emptyAudit ?? {
-        schemaVersion: VER,
-        ok: false,
-        seamsChecked: 0,
-        passedSeams: [],
-        refusals: A.map(controls.controls, (c) =>
-          rf(c.id, "malformed-receipt", c.errorTail)
-        ),
-      };
-      return { audit, controls };
-    }
     const perSeamPassed = new Set<string>();
-    const perSeamRefusals: Array<TraceSeamAuditRefusal> = [];
+    const allRefusals: Array<TraceSeamAuditRefusal> = [];
     const seenRefusals = new Set<string>();
     const addRefusal = (r: TraceSeamAuditRefusal) => {
       const k = `${r.seamId}\0${r.reason}\0${r.message}`;
       if (seenRefusals.has(k)) return;
       seenRefusals.add(k);
-      perSeamRefusals.push(r);
+      allRefusals.push(r);
     };
-    const controls = yield* runIsolatedControls(
-      A.map(uniqueReqs, (req) => ({
-        id: req.seamId,
-        run: () =>
-          E.sync(() => {
-            const single = auditImpl(
-              input.requirements,
-              input.receipts,
-              input.live
-            );
-            const seamRefusals = A.filter(
-              single.refusals,
-              (r) => r.seamId === req.seamId || r.seamId === "*"
-            );
-            for (const r of seamRefusals) addRefusal(r);
-            const passed =
-              A.contains(single.passedSeams, req.seamId) &&
-              seamRefusals.length === 0;
-            if (passed) perSeamPassed.add(req.seamId);
-            return {
-              status: passed ? ("PASS" as const) : ("FAIL" as const),
-              exitCode: passed ? 0 : 1,
-              stderr: A.join(
-                A.map(seamRefusals, (r) => `${r.reason}: ${r.message}`),
-                "\n"
-              ),
-            };
-          }),
-      })),
-      baseCfg
-    );
-    for (const c of controls.controls) {
+
+    const allocControlId = (base: string, used: Set<string>): string => {
+      let id = base;
+      let suffix = 1;
+      while (used.has(id)) {
+        id = `${base}#${String(suffix)}`;
+        suffix += 1;
+      }
+      used.add(id);
+      return id;
+    };
+
+    const usedControlIds = new Set<string>();
+    const seamCounts = new Map<string, number>();
+    const seamEntries: Array<
+      | {
+          readonly kind: "valid";
+          readonly controlId: string;
+          readonly seamId: string;
+          readonly req: TraceSeamCoverageRequirement;
+        }
+      | {
+          readonly kind: "throwing";
+          readonly controlId: string;
+          readonly req: TraceSeamCoverageRequirement;
+        }
+    > = [];
+    const seenValidSeamIds = new Set<string>();
+    for (let i = 0; i < input.requirements.length; i += 1) {
+      const req = input.requirements[i];
+      if (req === undefined) continue;
+      const idRes = Res.try(() => req.seamId);
+      if (Res.isFailure(idRes) || typeof idRes.success !== "string") {
+        const controlId = allocControlId(
+          `req-invalid:${String(i)}`,
+          usedControlIds
+        );
+        seamEntries.push({ kind: "throwing", controlId, req });
+        continue;
+      }
+      const seamId = idRes.success;
+      seamCounts.set(seamId, (seamCounts.get(seamId) ?? 0) + 1);
+      if (seenValidSeamIds.has(seamId)) continue;
+      seenValidSeamIds.add(seamId);
+      const controlId = allocControlId(seamId, usedControlIds);
+      seamEntries.push({ kind: "valid", controlId, seamId, req });
+    }
+
+    const intactBySeam = new Map<string, Array<TraceDiffReceiptWithCoverage>>();
+    const receiptBatch =
+      input.receipts.length === 0
+        ? undefined
+        : yield* runIsolatedControls(
+            A.map(input.receipts, (raw, idx) => ({
+              id: allocControlId(`receipt:${String(idx)}`, usedControlIds),
+              run: () =>
+                E.sync(() => {
+                  const d = decodeTraceDiffReceiptWithCoverage(raw);
+                  if (Res.isFailure(d)) {
+                    const r = rf(
+                      "*",
+                      "malformed-receipt",
+                      `receipt: ${d.failure}`
+                    );
+                    addRefusal(r);
+                    return {
+                      status: "FAIL" as const,
+                      exitCode: 1,
+                      stderr: `${r.reason}: ${r.message}`,
+                    };
+                  }
+                  const rec = d.success;
+                  if (digestOf(rec) !== rec.receiptDigest) {
+                    const r = rf(
+                      rec.seamId,
+                      "tampered-digest",
+                      "receipt digest does not match its content"
+                    );
+                    addRefusal(r);
+                    return {
+                      status: "FAIL" as const,
+                      exitCode: 1,
+                      stderr: `${r.reason}: ${r.message}`,
+                    };
+                  }
+                  const ps = [...probsOf(rec), ...coverageProblems(rec)];
+                  if (ps.length > 0) {
+                    const r = rf(
+                      rec.seamId,
+                      "inconsistent-receipt",
+                      A.join(ps, "; ")
+                    );
+                    addRefusal(r);
+                    return {
+                      status: "FAIL" as const,
+                      exitCode: 1,
+                      stderr: `${r.reason}: ${r.message}`,
+                    };
+                  }
+                  const bucket = intactBySeam.get(rec.seamId) ?? [];
+                  bucket.push(rec);
+                  intactBySeam.set(rec.seamId, bucket);
+                  return {
+                    status: "PASS" as const,
+                    exitCode: 0,
+                  };
+                }),
+            })),
+            baseCfg
+          );
+
+    if (receiptBatch !== undefined) {
+      for (const c of receiptBatch.controls) {
+        if (c.status === "TIMEOUT" || c.status === "INFRA_ERROR") {
+          addRefusal(
+            rf(
+              c.id,
+              "malformed-receipt",
+              c.errorTail !== "" ? c.errorTail : `control ${c.status}`
+            )
+          );
+        }
+      }
+    }
+
+    const seamBatch = yield* seamEntries.length === 0
+      ? runIsolatedControls(
+          [
+            {
+              id: allocControlId("*", usedControlIds),
+              run: () =>
+                E.sync(() => {
+                  const r = rf(
+                    "*",
+                    "empty-manifest",
+                    "manifest declares no trace seams"
+                  );
+                  addRefusal(r);
+                  return {
+                    status: "FAIL" as const,
+                    exitCode: 1,
+                    stderr: `${r.reason}: ${r.message}`,
+                  };
+                }),
+            },
+          ],
+          baseCfg
+        )
+      : runIsolatedControls(
+          A.map(seamEntries, (entry) => ({
+            id: entry.controlId,
+            run: () =>
+              E.sync(() => {
+                if (entry.kind === "throwing") {
+                  const id = entry.req.seamId;
+                  throw new Error(`Invalid requirement seamId: ${String(id)}`);
+                }
+                const { req, seamId } = entry;
+                const isDup = (seamCounts.get(seamId) ?? 0) > 1;
+                const seamReceipts = intactBySeam.get(seamId) ?? [];
+                const single = auditImpl([req], seamReceipts, input.live);
+                const seamRefusals: Array<TraceSeamAuditRefusal> = isDup
+                  ? [
+                      rf(
+                        seamId,
+                        "duplicate-seam",
+                        "seam declared more than once"
+                      ),
+                      ...single.refusals,
+                    ]
+                  : [...single.refusals];
+                for (const r of seamRefusals) addRefusal(r);
+                const passed =
+                  !isDup &&
+                  A.contains(single.passedSeams, seamId) &&
+                  seamRefusals.length === 0;
+                if (passed) perSeamPassed.add(seamId);
+                return {
+                  status: passed ? ("PASS" as const) : ("FAIL" as const),
+                  exitCode: passed ? 0 : 1,
+                  stderr: A.join(
+                    A.map(seamRefusals, (r) => `${r.reason}: ${r.message}`),
+                    "\n"
+                  ),
+                };
+              }),
+          })),
+          baseCfg
+        );
+
+    for (const c of seamBatch.controls) {
       if (c.status === "TIMEOUT" || c.status === "INFRA_ERROR") {
         perSeamPassed.delete(c.id);
         addRefusal(
@@ -660,11 +778,16 @@ export const auditTraceSeamCoverageIsolatedWithConfig = (input: {
         );
       }
     }
-    const passedSeams = A.filter(
-      A.map(uniqueReqs, (r) => r.seamId),
-      (id) => perSeamPassed.has(id)
-    );
-    const sortedRefusals = A.sort(perSeamRefusals, byRefusalOrder);
+
+    const controls =
+      receiptBatch === undefined
+        ? seamBatch
+        : mergeControlBatchReports([receiptBatch, seamBatch]);
+    const passedSeams: Array<string> = [];
+    for (const e of seamEntries)
+      if (e.kind === "valid" && perSeamPassed.has(e.seamId))
+        passedSeams.push(e.seamId);
+    const sortedRefusals = A.sort(allRefusals, byRefusalOrder);
     const audit: TraceSeamAuditResult = {
       schemaVersion: VER,
       ok: controls.ok && sortedRefusals.length === 0,

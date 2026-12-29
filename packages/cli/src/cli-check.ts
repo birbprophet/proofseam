@@ -735,8 +735,7 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
   if (plan.formal) yield* execTier("formal", runFormal(cwd, rootSpecs));
   if (loaded?.config.witness !== undefined)
     yield* execTier("witness", runWitness(cwd, loaded.file, loaded.config));
-  const effectiveAuditTimeoutMs =
-    input.auditTimeoutMs ?? Sh.getActiveAuditTimeoutMs();
+  const effectiveAuditTimeoutMs = input.auditTimeoutMs;
   if (loaded?.config.realize !== undefined)
     yield* execTier(
       "realize",

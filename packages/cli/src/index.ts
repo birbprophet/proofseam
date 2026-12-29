@@ -608,15 +608,12 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
       return 1;
     }
     const host = await import("./tui-host.ts");
-    return Sh.withActiveAuditTimeoutMs({
-      ms: tuiTimeout.success,
-      fn: () =>
-        host.launchTui({
-          watch: cmd === "watch",
-          cwd: flagVal(rest, "--cwd") ?? ".",
-          config: flagVal(rest, "--config"),
-          cacheDir: flagVal(rest, "--cache-dir"),
-        }),
+    return host.launchTui({
+      watch: cmd === "watch",
+      cwd: flagVal(rest, "--cwd") ?? ".",
+      config: flagVal(rest, "--config"),
+      cacheDir: flagVal(rest, "--cache-dir"),
+      auditTimeoutMs: tuiTimeout.success,
     });
   }
   if (cmd === "formal")

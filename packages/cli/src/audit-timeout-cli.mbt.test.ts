@@ -4,21 +4,19 @@ import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import { runCli as runRealizeCli } from "@proofseam/core/realize/cli";
 import * as A from "effect/Array";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { runCheck } from "./cli-check.ts";
-import {
-  getActiveAuditTimeoutMs,
-  VerifyStepLimit,
-  verifyModulesIsolated,
-  withActiveAuditTimeoutMs,
-} from "./cli-shared.ts";
+import { VerifyStepLimit, verifyModulesIsolated } from "./cli-shared.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
 import { runCli } from "./index.ts";
 import { callMcpTool } from "./mcp.ts";
+import { runTuiCheck } from "./tui-host.ts";
 
 it.live(
   "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed",
@@ -217,6 +215,36 @@ it.live(
           )
         );
 
+        const tamperedCopy = {
+          ...validReceipt,
+          seamId: "other",
+        };
+        putFile(dir)(
+          "receipt-tampered-other.json",
+          `${C.encodeTraceJson(tamperedCopy)}\n`
+        );
+        const taTamperedOther = yield* runRealizeCli([
+          "trace-audit",
+          "--manifest",
+          "manifest.json",
+          "receipt-ok.json",
+          "receipt-tampered-other.json",
+          "--cwd",
+          dir,
+          "--audit-timeout-ms",
+          "5000",
+        ]);
+        assert.strictEqual(taTamperedOther.exitCode, 1);
+        assert.isDefined(taTamperedOther.traceAudit);
+        assert.isFalse(taTamperedOther.traceAudit.ok);
+        assert.isTrue(
+          A.some(
+            taTamperedOther.traceAudit.refusals,
+            (r) => r.seamId === "other" && r.reason === "tampered-digest"
+          ),
+          JSON.stringify(taTamperedOther.traceAudit.refusals)
+        );
+
         const taManyReceipts = Array.from(
           { length: 80 },
           () => "receipt-ok.json"
@@ -292,17 +320,22 @@ it.live(
           isolated[1]?.ok === true || isolated[1]?.errorMessage !== undefined
         );
 
+        putFile(dir)("artifact.json", '{"ok":true}\n');
+        const validBindingJson = JSON.stringify({
+          moduleName: "Mod",
+          target: "f",
+          theorem: "t",
+          entry: "main",
+          seed: 1,
+          artifactPath: "artifact.json",
+        });
+        assert.isTrue(
+          Result.isSuccess(C.decodeAntiTheaterBindingJson(validBindingJson))
+        );
+        putFile(dir)("binding.json", validBindingJson);
         putFile(dir)(
-          "binding.json",
-          JSON.stringify({
-            schemaVersion: "anti-theater-binding/1",
-            moduleName: "Mod",
-            artifactPath: "artifact.json",
-            target: "f",
-            theorem: "t",
-            entry: "main",
-            seed: 1,
-          })
+          "lean/Mod.lean",
+          "def f : Nat := 1\ntheorem t : f = 1 := rfl\ndef main : Nat := f\n"
         );
         const antiRes = yield* Effect.result(
           runCli([
@@ -316,18 +349,71 @@ it.live(
             "1",
           ])
         );
+        const antiOut = Result.isSuccess(antiRes)
+          ? antiRes.success.output
+          : antiRes.failure.message;
+        if (Result.isSuccess(antiRes))
+          assert.strictEqual(antiRes.success.exitCode, 2);
+        assert.isFalse(
+          Str.includes("Invalid anti-theater binding")(antiOut),
+          antiOut
+        );
+        assert.isFalse(
+          Str.includes("committed artifact not found")(antiOut),
+          antiOut
+        );
         assert.isTrue(
-          Result.isFailure(antiRes) || antiRes.success.exitCode === 2
+          Str.includes("timed out")(antiOut) || Str.includes("1ms")(antiOut),
+          antiOut
         );
 
-        const observed = yield* Effect.promise(() =>
-          withActiveAuditTimeoutMs({
-            ms: 1234,
-            fn: () => Promise.resolve(getActiveAuditTimeoutMs()),
+        const aEntered = yield* Deferred.make<void>();
+        const releaseA = yield* Deferred.make<void>();
+        const bDone = yield* Deferred.make<void>();
+        const observedTimeouts = new Map<string, number | undefined>();
+        const makeSpyRunCheck =
+          (label: string): typeof runCheck =>
+          (checkInput) =>
+            Effect.gen(function* () {
+              if (label === "a") {
+                yield* Deferred.succeed(aEntered, undefined);
+                yield* Deferred.await(releaseA);
+              } else {
+                yield* Deferred.await(aEntered);
+                yield* Deferred.succeed(bDone, undefined);
+              }
+              observedTimeouts.set(label, checkInput.auditTimeoutMs);
+              return {
+                tool: "proofseam" as const,
+                command: "check" as const,
+                mode: "gate" as const,
+                config: null,
+                ok: true,
+                ran: [],
+                skipped: [],
+                tiers: [],
+              };
+            });
+        const fiberA = yield* Effect.forkChild(
+          runTuiCheck({
+            cwd: dir,
+            auditTimeoutMs: 11,
+            runCheckFn: makeSpyRunCheck("a"),
           })
         );
-        assert.strictEqual(observed, 1234);
-        assert.strictEqual(getActiveAuditTimeoutMs(), undefined);
+        const fiberB = yield* Effect.forkChild(
+          runTuiCheck({
+            cwd: dir,
+            auditTimeoutMs: 22,
+            runCheckFn: makeSpyRunCheck("b"),
+          })
+        );
+        yield* Deferred.await(bDone);
+        yield* Deferred.succeed(releaseA, undefined);
+        yield* Fiber.join(fiberA);
+        yield* Fiber.join(fiberB);
+        assert.strictEqual(observedTimeouts.get("a"), 11);
+        assert.strictEqual(observedTimeouts.get("b"), 22);
 
         putFile(dir)(
           "proofseam.json",

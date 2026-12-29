@@ -346,21 +346,6 @@ export const VerifyStepLimit = Ctx.Reference<number>(
   "@proofseam/cli/VerifyStepLimit",
   { defaultValue: () => 60_000 }
 );
-let activeAuditTimeoutMs: number | undefined;
-export const withActiveAuditTimeoutMs = async <X>(i: {
-  readonly ms: number | undefined;
-  readonly fn: () => Promise<X>;
-}): Promise<X> => {
-  const prev = activeAuditTimeoutMs;
-  activeAuditTimeoutMs = i.ms;
-  try {
-    return await i.fn();
-  } finally {
-    activeAuditTimeoutMs = prev;
-  }
-};
-export const getActiveAuditTimeoutMs = (): number | undefined =>
-  activeAuditTimeoutMs;
 
 export type ModuleVerifyEntry =
   | {

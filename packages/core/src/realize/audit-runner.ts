@@ -192,6 +192,11 @@ const nanosToMs = (delta: bigint): number => {
   return Number(delta / 1_000_000n);
 };
 
+const msToNanos = (ms: number): bigint =>
+  Number.isSafeInteger(ms)
+    ? BigInt(ms) * 1_000_000n
+    : BigInt(Math.floor(ms * 1_000_000));
+
 export interface WatchdogOutcome<T> {
   readonly value: T | null;
   readonly timedOut: boolean;
@@ -214,6 +219,8 @@ export const runWithProgressWatchdog = <T, Err, R>(input: {
 }): E.Effect<WatchdogOutcome<T>, Err, R> =>
   E.gen(function* () {
     const startNanos = yield* Clock.monotonicTimeNanos;
+    const maxLimitNanos = msToNanos(input.maxTimeoutMs);
+    const stallLimitNanos = msToNanos(input.stallTimeoutMs);
     const lastProgressRef = yield* Ref.make(startNanos);
     const progressCountRef = yield* Ref.make(0);
     const done = yield* Def.make<boolean>();
@@ -245,11 +252,13 @@ export const runWithProgressWatchdog = <T, Err, R>(input: {
         const isDone = yield* Def.isDone(done);
         if (isDone) return yield* E.never;
         const now = yield* Clock.monotonicTimeNanos;
-        const elapsed = nanosToMs(now - startNanos);
-        if (elapsed >= input.maxTimeoutMs) return "hard_ceiling" as const;
+        const elapsedNanos = now - startNanos;
+        if (elapsedNanos >= maxLimitNanos) return "hard_ceiling" as const;
         const last = yield* Ref.get(lastProgressRef);
-        const idle = nanosToMs(now - last);
-        if (idle >= input.stallTimeoutMs) return "stalled" as const;
+        const idleNanos = now - last;
+        if (idleNanos >= stallLimitNanos) return "stalled" as const;
+        const elapsed = nanosToMs(elapsedNanos);
+        const idle = nanosToMs(idleNanos);
         const nextWait = Math.max(
           1,
           Math.min(
@@ -283,9 +292,10 @@ export const runWithProgressWatchdog = <T, Err, R>(input: {
     const endNanos = yield* Clock.monotonicTimeNanos;
     const lastNanos = yield* Ref.get(lastProgressRef);
     const progressEvents = yield* Ref.get(progressCountRef);
-    const durationMs = nanosToMs(endNanos - startNanos);
+    const elapsedNanos = endNanos - startNanos;
+    const idleNanos = endNanos - lastNanos;
+    const durationMs = nanosToMs(elapsedNanos);
     const lastProgressMs = nanosToMs(lastNanos - startNanos);
-    const idleMs = nanosToMs(endNanos - lastNanos);
 
     if (raced._tag === "timeout" && raced.timeoutKind !== "none")
       return {
@@ -296,7 +306,7 @@ export const runWithProgressWatchdog = <T, Err, R>(input: {
         lastProgressMs,
         progressEvents,
       };
-    if (durationMs > input.maxTimeoutMs)
+    if (elapsedNanos >= maxLimitNanos)
       return {
         value: null,
         timedOut: true,
@@ -305,7 +315,7 @@ export const runWithProgressWatchdog = <T, Err, R>(input: {
         lastProgressMs,
         progressEvents,
       };
-    if (idleMs > input.stallTimeoutMs)
+    if (idleNanos >= stallLimitNanos)
       return {
         value: null,
         timedOut: true,
@@ -837,6 +847,33 @@ export const runIsolatedControls: {
       };
     })
 );
+
+export const mergeControlBatchReports = (
+  reports: ReadonlyArray<ControlBatchReport>
+): ControlBatchReport => {
+  const combined = A.flatMap(reports, (r) => r.controls);
+  const sorted = A.sort(combined, byControlId);
+  const passed = A.filter(sorted, isPassingReceipt).length;
+  const failed = A.filter(sorted, (c) => c.status === "FAIL").length;
+  const timedOut = A.filter(sorted, (c) => c.status === "TIMEOUT").length;
+  const infraErrors = A.filter(
+    sorted,
+    (c) => c.status === "INFRA_ERROR"
+  ).length;
+  const retriedCount = A.filter(sorted, (c) => c.retriedOnTimeout).length;
+  const ok = sorted.length > 0 && passed === sorted.length;
+  return {
+    ok,
+    total: sorted.length,
+    passed,
+    failed,
+    timedOut,
+    infraErrors,
+    retriedCount,
+    controls: sorted,
+    verdictDigest: computeVerdictDigest(sorted),
+  };
+};
 
 export const formatControlBatchText = (report: ControlBatchReport): string => {
   const head = `controls: ${report.ok ? "PASS" : "FAIL"} (${String(report.passed)}/${String(report.total)} passed, ${String(report.failed)} failed, ${String(report.timedOut)} timed out, ${String(report.infraErrors)} infra errors, ${String(report.retriedCount)} retried)`;

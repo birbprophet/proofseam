@@ -839,6 +839,15 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
         })
       : baseTimeout);
   const maxTimeoutRetries: 0 | 1 = loadAware ? (o.maxTimeoutRetries ?? 1) : 0;
+  const decodeChunks = (chunks: ReadonlyArray<Uint8Array>): string => {
+    if (chunks.length === 0) return "";
+    const dec = new TextDecoder();
+    let text = "";
+    for (const chunk of chunks) text += dec.decode(chunk, { stream: true });
+    return text + dec.decode();
+  };
+  let attemptOutChunks: Array<Uint8Array> = [];
+  let attemptErrChunks: Array<Uint8Array> = [];
   let capturedStdout = "";
   let capturedStderr = "";
   const receipt = yield* runIsolatedControl(
@@ -846,6 +855,8 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
       id: `${o.label}:trace-cmd`,
       run: (ctx) =>
         E.suspend(() => {
+          attemptOutChunks = [];
+          attemptErrChunks = [];
           capturedStdout = "";
           capturedStderr = "";
           return runProcAsync({
@@ -855,6 +866,12 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
             env,
             identity: "fresh",
             timeoutMs: maxTimeoutMs,
+            onStdoutChunk: (chunk) => {
+              attemptOutChunks.push(chunk.slice());
+            },
+            onStderrChunk: (chunk) => {
+              attemptErrChunks.push(chunk.slice());
+            },
             ...(loadAware
               ? {
                   stallTimeoutMs,
@@ -875,8 +892,14 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
             }),
             E.catch((e) => {
               const timedOut = e.timedOut === true;
-              const partialOut = e.partialStdout ?? "";
-              const partialErr = e.partialStderr ?? "";
+              const partialOut =
+                e.partialStdout !== undefined && e.partialStdout !== ""
+                  ? e.partialStdout
+                  : decodeChunks(attemptOutChunks);
+              const partialErr =
+                e.partialStderr !== undefined && e.partialStderr !== ""
+                  ? e.partialStderr
+                  : decodeChunks(attemptErrChunks);
               capturedStdout = partialOut;
               capturedStderr =
                 partialErr !== "" ? `${e.message}\n${partialErr}` : e.message;
@@ -904,9 +927,18 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
     }
   );
   if (receipt.status !== "PASS") {
+    const partialOut =
+      capturedStdout !== "" ? capturedStdout : decodeChunks(attemptOutChunks);
+    const streamedErr = decodeChunks(attemptErrChunks);
+    let errText = capturedStderr;
+    if (errText === "") {
+      if (streamedErr !== "" && receipt.errorTail !== "")
+        errText = `${receipt.errorTail}\n${streamedErr}`;
+      else errText = streamedErr !== "" ? streamedErr : receipt.errorTail;
+    }
     const diag = buildDiagnosticEnvelope({
-      stdout: capturedStdout,
-      stderr: capturedStderr !== "" ? capturedStderr : receipt.errorTail,
+      stdout: partialOut,
+      stderr: errText,
     });
     const summary =
       diag.failingTests.failedCount > 0

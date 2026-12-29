@@ -258,6 +258,8 @@ export interface ProcInput {
   readonly maxTimeoutMs?: number | undefined;
   readonly pollIntervalMs?: number | undefined;
   readonly onProgress?: ((bytes: number) => E.Effect<void>) | undefined;
+  readonly onStdoutChunk?: ((chunk: Uint8Array) => void) | undefined;
+  readonly onStderrChunk?: ((chunk: Uint8Array) => void) | undefined;
   readonly identity?: "pinned" | "fresh";
 }
 export interface ProcResult {
@@ -285,7 +287,8 @@ const readStream = (
   label: "stdout" | "stderr",
   cmd: string,
   onProgress?: (bytes: number) => E.Effect<void>,
-  onText?: (chunk: string) => void
+  onText?: (chunk: string) => void,
+  onChunk?: (chunk: Uint8Array) => void
 ) =>
   E.suspend(() => {
     let total = 0;
@@ -301,6 +304,7 @@ const readStream = (
               message: `${label} maxBuffer length exceeded: ${cmd}`,
             })
           );
+        if (onChunk !== undefined) onChunk(c);
         return onProgress !== undefined ? onProgress(c.byteLength) : E.void;
       }),
       Stream.decodeText(),
@@ -711,7 +715,8 @@ const spawnProc = (
             ? undefined
             : (t) => {
                 partial.stdout += t;
-              }
+              },
+          i.onStdoutChunk
         ),
         readStream(
           h.stderr,
@@ -722,7 +727,8 @@ const spawnProc = (
             ? undefined
             : (t) => {
                 partial.stderr += t;
-              }
+              },
+          i.onStderrChunk
         ).pipe(E.tap((text) => Def.succeed(printed, text))),
         h.exitStatus.pipe(mapErr),
         report,

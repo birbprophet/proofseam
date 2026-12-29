@@ -517,40 +517,122 @@ export const buildDiagnosticEnvelope = (input: {
 }): DiagnosticEnvelope => {
   const stdout = input.stdout ?? "";
   const stderr = input.stderr ?? "";
+  const headCap = clampBudget(input.headBytes, DEFAULT_DIAGNOSTIC_HEAD_BYTES);
+  const tailCap = clampBudget(input.tailBytes, DEFAULT_DIAGNOSTIC_TAIL_BYTES);
+  const totalBudget = headCap + tailCap;
   let combined = stdout;
   if (stderr !== "" && stdout !== "") combined = `${stderr}\n${stdout}`;
   else if (stderr !== "") combined = stderr;
-  const diagnostic =
-    stderr !== "" && stdout !== ""
-      ? (() => {
-          const stderrDiag = truncateDiagnosticTail(stderr, {
-            headBytes: input.headBytes,
-            tailBytes: input.tailBytes,
-          });
-          const stdoutDiag = truncateDiagnosticTail(stdout, {
-            headBytes: 0,
-            tailBytes: input.tailBytes,
-          });
-          return {
-            text: `stderr:\n${stderrDiag.text}\nstdout:\n${stdoutDiag.text}`,
-            truncated: stderrDiag.truncated || stdoutDiag.truncated,
-            totalBytes: stderrDiag.totalBytes + stdoutDiag.totalBytes,
-            keptBytes: stderrDiag.keptBytes + stdoutDiag.keptBytes,
-            truncatedBytes:
-              stderrDiag.truncatedBytes + stdoutDiag.truncatedBytes,
-            headBytes: stderrDiag.headBytes + stdoutDiag.headBytes,
-            tailBytes: stderrDiag.tailBytes + stdoutDiag.tailBytes,
-          };
-        })()
-      : truncateDiagnosticTail(combined, {
-          headBytes: input.headBytes,
-          tailBytes: input.tailBytes,
+  const errBytes = Buffer.byteLength(stderr, "utf8");
+  const outBytes = Buffer.byteLength(stdout, "utf8");
+  const totalRawBytes = errBytes + outBytes;
+  const diagnostic: TruncatedDiagnostic = (() => {
+    if (totalBudget <= 0)
+      return {
+        text: "",
+        truncated: totalRawBytes > 0,
+        totalBytes: totalRawBytes,
+        keptBytes: 0,
+        truncatedBytes: totalRawBytes,
+        headBytes: 0,
+        tailBytes: 0,
+      };
+    if (stderr === "" || stdout === "")
+      return truncateDiagnosticTail(combined, {
+        headBytes: headCap,
+        tailBytes: tailCap,
+      });
+    const errLabel = "stderr:\n";
+    const outLabel = "\nstdout:\n";
+    const errLabelBytes = Buffer.byteLength(errLabel, "utf8");
+    const outLabelBytes = Buffer.byteLength(outLabel, "utf8");
+    const labelsBytes = errLabelBytes + outLabelBytes;
+    if (labelsBytes + totalRawBytes <= totalBudget)
+      return {
+        text: `${errLabel}${stderr}${outLabel}${stdout}`,
+        truncated: false,
+        totalBytes: totalRawBytes,
+        keptBytes: totalRawBytes,
+        truncatedBytes: 0,
+        headBytes: errBytes,
+        tailBytes: outBytes,
+      };
+    if (labelsBytes < totalBudget) {
+      const contentBudget = totalBudget - labelsBytes;
+      const outShare =
+        errBytes <= contentBudget
+          ? contentBudget - errBytes
+          : Math.min(outBytes, Math.floor(contentBudget / 3));
+      const errShare = Math.min(errBytes, contentBudget - outShare);
+      const effOutShare = Math.min(outBytes, contentBudget - errShare);
+      if (effOutShare > 0 && errShare > 0) {
+        const sHead = Math.min(headCap, Math.floor(errShare / 2));
+        const sTail = errShare - sHead;
+        const stderrDiag = truncateDiagnosticTail(stderr, {
+          headBytes: sHead,
+          tailBytes: sTail,
         });
+        const stdoutDiag = truncateDiagnosticTail(stdout, {
+          headBytes: 0,
+          tailBytes: effOutShare,
+        });
+        const keptBytes = stderrDiag.keptBytes + stdoutDiag.keptBytes;
+        return {
+          text: `${errLabel}${stderrDiag.text}${outLabel}${stdoutDiag.text}`,
+          truncated:
+            stderrDiag.truncated ||
+            stdoutDiag.truncated ||
+            keptBytes < totalRawBytes,
+          totalBytes: totalRawBytes,
+          keptBytes,
+          truncatedBytes: Math.max(0, totalRawBytes - keptBytes),
+          headBytes: stderrDiag.headBytes + stdoutDiag.headBytes,
+          tailBytes: stderrDiag.tailBytes + stdoutDiag.tailBytes,
+        };
+      }
+    }
+    if (errLabelBytes < totalBudget) {
+      const errBudget = totalBudget - errLabelBytes;
+      const sHead = Math.min(headCap, Math.floor(errBudget / 2));
+      const sTail = errBudget - sHead;
+      const stderrDiag = truncateDiagnosticTail(stderr, {
+        headBytes: sHead,
+        tailBytes: sTail,
+      });
+      const keptBytes = stderrDiag.keptBytes;
+      return {
+        text: `${errLabel}${stderrDiag.text}`,
+        truncated: true,
+        totalBytes: totalRawBytes,
+        keptBytes,
+        truncatedBytes: Math.max(0, totalRawBytes - keptBytes),
+        headBytes: stderrDiag.headBytes,
+        tailBytes: stderrDiag.tailBytes,
+      };
+    }
+    const errOnly = truncateDiagnosticTail(stderr, {
+      headBytes: 0,
+      tailBytes: totalBudget,
+    });
+    const keptBytes = errOnly.keptBytes;
+    return {
+      text: errOnly.text,
+      truncated: true,
+      totalBytes: totalRawBytes,
+      keptBytes,
+      truncatedBytes: Math.max(0, totalRawBytes - keptBytes),
+      headBytes: errOnly.headBytes,
+      tailBytes: errOnly.tailBytes,
+    };
+  })();
   const tailSource = stderr !== "" ? stderr : stdout;
-  const errorTail = truncateDiagnosticTail(tailSource, {
-    headBytes: 0,
-    tailBytes: input.tailBytes,
-  }).text;
+  const errorTail =
+    totalBudget <= 0
+      ? ""
+      : truncateDiagnosticTail(tailSource, {
+          headBytes: 0,
+          tailBytes: tailCap,
+        }).text;
   const failingTests = extractFailingTests(
     combined,
     input.maxFailingTests ?? MAX_FAILING_TESTS
