@@ -26846,6 +26846,7 @@
     },
     "packages/core/src/contract/targeted-mutation.mbt.test.ts": {
       "covers": [
+        "packages/core/src/contract/index.ts",
         "packages/core/src/contract/targeted-mutation.ts",
         "packages/core/src/contract/fault-strength-diff.ts",
         "packages/core/src/realize/trace-negative-control.ts"
@@ -26853,20 +26854,20 @@
       "breaks": [
         {
           "file": "packages/core/src/contract/targeted-mutation.ts",
-          "find": "if (FORBIDDEN_KEYS.has(key)) return key;",
-          "replace": "if (FORBIDDEN_KEYS.has(key) && key !== \"__proto__\") return key;",
+          "find": "if (FORBIDDEN_KEYS.has(key)) out.add(key);",
+          "replace": "if (FORBIDDEN_KEYS.has(key) && key !== \"__proto__\") out.add(key);",
           "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
         },
         {
           "file": "packages/core/src/contract/targeted-mutation.ts",
-          "find": "const keys = Arr.sort(Rec.keys(value), Order.String);",
-          "replace": "const keys = Rec.keys(value);",
-          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+          "find": "  const out: Record<string, unknown> = {};\n  const keys = Arr.sort(Rec.keys(value), Order.String);",
+          "replace": "  const out: Record<string, unknown> = {};\n  const keys = Rec.keys(value);",
+          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
         },
         {
           "file": "packages/core/src/contract/targeted-mutation.ts",
-          "find": "if (seenIds.has(entry.id)) {",
-          "replace": "if (false && seenIds.has(entry.id)) {",
+          "find": "if (duplicateMutantIds.has(entry.id)) continue;",
+          "replace": "if (false && duplicateMutantIds.has(entry.id)) continue;",
           "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
         },
         {
@@ -26937,8 +26938,8 @@
         },
         {
           "file": "packages/core/src/contract/targeted-mutation.ts",
-          "find": "  if (reparsed.errors.length > 0)",
-          "replace": "  if (reparsed.errors.length > 10)",
+          "find": "      if (probe.errors.length > 0 || probeBody.length !== 1)",
+          "replace": "      if (probe.errors.length > 10 || probeBody.length !== 10)",
           "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
         },
         {
@@ -26949,8 +26950,8 @@
         },
         {
           "file": "packages/core/src/realize/trace-negative-control.ts",
-          "find": "  if (\n    hasExpectedInvariantId &&\n    rawInv !== undefined &&\n    !isAttributionToken(rawInv)\n  )",
-          "replace": "  if (false)",
+          "find": "  if (hasExpectedInvariantId && !isAttributionToken(rawInv)) return undefined;",
+          "replace": "  if (false) return undefined;",
           "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
         },
         {

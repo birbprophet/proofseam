@@ -303,6 +303,8 @@ export const TargetedMutationViolationCode = Lit([
   "generic-shared-crash",
   "duplicate-observation",
   "unmatched-observation",
+  "mutant-unrun",
+  "duplicate-source-path",
 ]);
 export type TargetedMutationViolationCode =
   typeof TargetedMutationViolationCode.Type;
@@ -383,27 +385,43 @@ const sortedUnique = (xs: Iterable<string>): ReadonlyArray<string> =>
 const findingSortKey = (f: TargetedMutationFinding): string =>
   canonicalJson([f.code, f.target, f.file ?? "", f.message]);
 
-const findForbiddenKeySorted = (
+const collectForbiddenKeys = (
   value: unknown,
+  out: Set<string>,
   depth = 0
-): string | undefined => {
-  if (depth > 64 || value === null || typeof value !== "object")
-    return undefined;
+): void => {
+  if (depth > 64 || value === null || typeof value !== "object") return;
   if (Arr.isArray(value)) {
     for (const item of value) {
-      const hit = findForbiddenKeySorted(item, depth + 1);
-      if (hit !== undefined) return hit;
+      collectForbiddenKeys(item, out, depth + 1);
     }
-    return undefined;
+    return;
   }
-  if (!isPlainRecord(value)) return undefined;
+  if (!isPlainRecord(value)) return;
   const keys = Arr.sort(Rec.keys(value), Order.String);
   for (const key of keys) {
-    if (FORBIDDEN_KEYS.has(key)) return key;
-    const hit = findForbiddenKeySorted(value[key], depth + 1);
-    if (hit !== undefined) return hit;
+    if (FORBIDDEN_KEYS.has(key)) out.add(key);
+    collectForbiddenKeys(value[key], out, depth + 1);
   }
-  return undefined;
+};
+
+const findForbiddenKeysSorted = (value: unknown): ReadonlyArray<string> => {
+  const found = new Set<string>();
+  collectForbiddenKeys(value, found, 0);
+  return sortedUnique(found);
+};
+
+const canonicalizeObjectKeys = (value: unknown, depth = 0): unknown => {
+  if (depth > 64 || value === null || typeof value !== "object") return value;
+  if (Arr.isArray(value))
+    return Arr.map(value, (item) => canonicalizeObjectKeys(item, depth + 1));
+  if (!isPlainRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  const keys = Arr.sort(Rec.keys(value), Order.String);
+  for (const key of keys) {
+    out[key] = canonicalizeObjectKeys(value[key], depth + 1);
+  }
+  return out;
 };
 
 const EMPTY_TOTALS: TargetedMutationTotals = {
@@ -515,8 +533,11 @@ interface NormalizedNumeric {
 const RUST_NUM_SUFFIX_RE =
   /^(.*?)(?:([iu](?:8|16|32|64|128|size)|f(?:32|64)))$/u;
 
+const RUST_INT_SUFFIX_RE = /^(.*?)([iu](?:8|16|32|64|128|size))$/u;
+
 const parseNormalizedNumeric = (
-  input: NumericLiteralInput
+  input: NumericLiteralInput,
+  language?: "typescript" | "javascript" | "rust"
 ): NormalizedNumeric | undefined => {
   if (typeof input === "number") {
     if (!Number.isFinite(input) || Object.is(input, -0)) return undefined;
@@ -538,7 +559,10 @@ const parseNormalizedNumeric = (
   if (!NUMERIC_LITERAL_STR_RE.test(raw)) return undefined;
   const negative = Str.startsWith("-")(raw);
   const unsigned = negative ? Str.slice(1)(raw) : raw;
+  const isJs = language === "javascript" || language === "typescript";
+
   if (Str.endsWith("n")(unsigned)) {
+    if (language === "rust") return undefined;
     const body = Str.replaceAll("_", "")(Str.slice(0, -1)(unsigned));
     try {
       const mag = BigInt(body);
@@ -552,10 +576,11 @@ const parseNormalizedNumeric = (
       return undefined;
     }
   }
-  const rustMatch = RUST_NUM_SUFFIX_RE.exec(unsigned);
-  const suffix = rustMatch?.[2] ?? "";
-  const core = Str.replaceAll("_", "")(rustMatch?.[1] ?? unsigned);
-  if (/^0[xXbBoO]/u.test(core)) {
+
+  if (/^0[xXbBoO]/u.test(unsigned)) {
+    const intMatch = isJs ? null : RUST_INT_SUFFIX_RE.exec(unsigned);
+    const suffix = intMatch?.[2] ?? "";
+    const core = Str.replaceAll("_", "")(intMatch?.[1] ?? unsigned);
     try {
       const mag = BigInt(core);
       return {
@@ -568,6 +593,12 @@ const parseNormalizedNumeric = (
       return undefined;
     }
   }
+
+  const rustMatch = isJs ? null : RUST_NUM_SUFFIX_RE.exec(unsigned);
+  if (isJs && /[iuf]/u.test(Str.replace(/[eE][+-]?[0-9_]+$/u, "")(unsigned)))
+    return undefined;
+  const suffix = rustMatch?.[2] ?? "";
+  const core = Str.replaceAll("_", "")(rustMatch?.[1] ?? unsigned);
   const isFloat =
     Str.includes(".")(core) ||
     Str.includes("e")(core) ||
@@ -605,6 +636,13 @@ const numericsMatch = (a: NormalizedNumeric, b: NormalizedNumeric): boolean => {
   if (fa === undefined || fb === undefined) return false;
   return Object.is(fa, fb) || fa === fb;
 };
+
+const literalMatchesFrom = (
+  lit: NormalizedNumeric,
+  from: NormalizedNumeric
+): boolean =>
+  (from.suffix === "" || lit.suffix === from.suffix) &&
+  numericsMatch(lit, from);
 
 const FLIP_OP = new Map<string, string>([
   ["<", ">="],
@@ -798,6 +836,208 @@ interface JsFnTarget {
   readonly isConciseArrow: boolean;
 }
 
+const resolvedKeyNameOf = (node: JsAstNode): string | undefined => {
+  const key = node["key"];
+  if (node["computed"] === true) {
+    if (
+      isJsNode(key) &&
+      key.type === "StringLiteral" &&
+      typeof key["value"] === "string"
+    )
+      return key["value"];
+    return undefined;
+  }
+  return keyNameOf(key);
+};
+
+const NESTED_JS_SCOPE_NODES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ObjectMethod",
+  "ClassMethod",
+  "ClassPrivateMethod",
+  "StaticBlock",
+]);
+
+const FLIP_OP_PREC: ReadonlyMap<string, number> = new Map([
+  ["||", 1],
+  ["&&", 2],
+  ["==", 3],
+  ["!=", 3],
+  ["===", 3],
+  ["!==", 3],
+  ["<", 4],
+  ["<=", 4],
+  [">", 4],
+  [">=", 4],
+]);
+
+const OP_PREC: ReadonlyMap<string, number> = new Map([
+  ["??", 0],
+  ["||", 1],
+  ["&&", 2],
+  ["|", 2.1],
+  ["^", 2.2],
+  ["&", 2.3],
+  ["==", 3],
+  ["!=", 3],
+  ["===", 3],
+  ["!==", 3],
+  ["<", 4],
+  ["<=", 4],
+  [">", 4],
+  [">=", 4],
+  ["in", 4],
+  ["instanceof", 4],
+  ["<<", 5],
+  [">>", 5],
+  [">>>", 5],
+  ["+", 6],
+  ["-", 6],
+  ["*", 7],
+  ["/", 7],
+  ["%", 7],
+  ["**", 8],
+]);
+
+const needsFlipParens = (
+  parent: JsAstNode | undefined,
+  flippedOp: string
+): boolean => {
+  if (parent === undefined || parent.type === "ParenthesizedExpression")
+    return false;
+  if (
+    parent.type === "UnaryExpression" ||
+    parent.type === "MemberExpression" ||
+    parent.type === "OptionalMemberExpression" ||
+    parent.type === "CallExpression" ||
+    parent.type === "OptionalCallExpression" ||
+    parent.type === "NewExpression" ||
+    parent.type === "AwaitExpression" ||
+    parent.type === "TaggedTemplateExpression"
+  )
+    return true;
+  if (
+    parent.type === "BinaryExpression" ||
+    parent.type === "LogicalExpression"
+  ) {
+    const pOp =
+      typeof parent["operator"] === "string" ? parent["operator"] : "";
+    if (pOp === "??" && (flippedOp === "&&" || flippedOp === "||")) return true;
+    const fPrec = FLIP_OP_PREC.get(flippedOp);
+    const pPrec = OP_PREC.get(pOp);
+    if (fPrec !== undefined && pPrec !== undefined && fPrec < pPrec)
+      return true;
+  }
+  return false;
+};
+
+const jsNodeKeys = (node: JsAstNode): ReadonlyArray<string> =>
+  Arr.map(Rec.toEntries(node), ([k]) => k);
+
+const findNodePath = (
+  root: unknown,
+  target: JsAstNode,
+  path: Array<string | number> = []
+): ReadonlyArray<string | number> | undefined => {
+  if (root === target) return path;
+  if (Arr.isArray(root)) {
+    for (let i = 0; i < root.length; i += 1) {
+      const hit = findNodePath(root[i], target, [...path, i]);
+      if (hit !== undefined) return hit;
+    }
+    return undefined;
+  }
+  if (!isJsNode(root)) return undefined;
+  for (const k of Arr.sort(jsNodeKeys(root), Order.String)) {
+    if (SKIP_JS_KEYS.has(k)) continue;
+    const hit = findNodePath(root[k], target, [...path, k]);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+};
+
+const astMatchesOutsidePath = (
+  orig: unknown,
+  mut: unknown,
+  targetPath: ReadonlyArray<string | number>,
+  depth = 0
+): boolean => {
+  if (depth === targetPath.length) return true;
+  if (orig === mut) return true;
+  if (Arr.isArray(orig) || Arr.isArray(mut)) {
+    if (!Arr.isArray(orig) || !Arr.isArray(mut)) return false;
+    if (orig.length !== mut.length) return false;
+    const nextIdx = targetPath[depth];
+    for (let i = 0; i < orig.length; i += 1) {
+      if (i === nextIdx) {
+        if (!astMatchesOutsidePath(orig[i], mut[i], targetPath, depth + 1))
+          return false;
+      } else if (!astEqual(orig[i], mut[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (isJsNode(orig) && isJsNode(mut)) {
+    if (orig.type !== mut.type) return false;
+    const keysA = Arr.sort(
+      Arr.filter(jsNodeKeys(orig), (k) => !SKIP_JS_KEYS.has(k)),
+      Order.String
+    );
+    const keysB = Arr.sort(
+      Arr.filter(jsNodeKeys(mut), (k) => !SKIP_JS_KEYS.has(k)),
+      Order.String
+    );
+    if (keysA.length !== keysB.length) return false;
+    const nextKey = targetPath[depth];
+    for (let i = 0; i < keysA.length; i += 1) {
+      const k = keysA[i];
+      if (k === undefined || k !== keysB[i]) return false;
+      if (k === nextKey) {
+        if (!astMatchesOutsidePath(orig[k], mut[k], targetPath, depth + 1))
+          return false;
+      } else if (!astEqual(orig[k], mut[k])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return Object.is(orig, mut);
+};
+
+const astEqual = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (Arr.isArray(a) || Arr.isArray(b)) {
+    if (!Arr.isArray(a) || !Arr.isArray(b) || a.length !== b.length)
+      return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!astEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (isJsNode(a) && isJsNode(b)) {
+    if (a.type !== b.type) return false;
+    const keysA = Arr.sort(
+      Arr.filter(jsNodeKeys(a), (k) => !SKIP_JS_KEYS.has(k)),
+      Order.String
+    );
+    const keysB = Arr.sort(
+      Arr.filter(jsNodeKeys(b), (k) => !SKIP_JS_KEYS.has(k)),
+      Order.String
+    );
+    if (keysA.length !== keysB.length) return false;
+    for (let i = 0; i < keysA.length; i += 1) {
+      const k = keysA[i];
+      if (k === undefined || k !== keysB[i]) return false;
+      if (!astEqual(a[k], b[k])) return false;
+    }
+    return true;
+  }
+  return Object.is(a, b);
+};
+
 const findJsTargets = (
   program: JsAstNode,
   symbol: string
@@ -862,14 +1102,14 @@ const findJsTargets = (
       node.type === "ClassPrivateMethod" ||
       node.type === "ObjectMethod"
     ) {
-      const mName = keyNameOf(node["key"]);
+      const mName = resolvedKeyNameOf(node);
       if (nameMatches(owner, mName)) recordFn(node);
       walk(node["body"], owner);
       return;
     }
 
     if (node.type === "ClassProperty" || node.type === "PropertyDefinition") {
-      const pName = keyNameOf(node["key"]);
+      const pName = resolvedKeyNameOf(node);
       const init = unwrapExpr(node["value"]);
       if (nameMatches(owner, pName)) {
         if (isFunctionNode(init)) recordFn(init);
@@ -897,7 +1137,7 @@ const findJsTargets = (
     }
 
     if (node.type === "ObjectProperty") {
-      const pName = keyNameOf(node["key"]);
+      const pName = resolvedKeyNameOf(node);
       const val = unwrapExpr(node["value"]);
       if (nameMatches(owner, pName)) {
         if (isFunctionNode(val)) recordFn(val);
@@ -957,14 +1197,19 @@ const collectJsGuardEdits = (
     return { span, text: `!(${rawText})` };
   };
 
-  const walk = (node: unknown): void => {
+  const walk = (
+    node: unknown,
+    parent: JsAstNode | undefined,
+    isRoot: boolean
+  ): void => {
     if (Arr.isArray(node)) {
-      for (const c of node) walk(c);
+      for (const c of node) walk(c, parent, false);
       return;
     }
     if (!isJsNode(node)) return;
+    if (!isRoot && NESTED_JS_SCOPE_NODES.has(node.type)) return;
     if (SKIP_JS_TYPE_NODES.has(node.type)) {
-      if (node.type === "TSAsExpression") walk(node["expression"]);
+      if (node.type === "TSAsExpression") walk(node["expression"], node, false);
       return;
     }
     if (
@@ -999,16 +1244,24 @@ const collectJsGuardEdits = (
           right.start,
           node["operator"]
         );
-        if (opSpan !== undefined) edits.push({ span: opSpan, text: flipped });
+        if (opSpan !== undefined) {
+          const fullSpan = nodeSpan(node);
+          if (fullSpan !== undefined && needsFlipParens(parent, flipped)) {
+            const inner = `${Str.slice(fullSpan.start, opSpan.start)(source)}${flipped}${Str.slice(opSpan.end, fullSpan.end)(source)}`;
+            edits.push({ span: fullSpan, text: `(${inner})` });
+          } else {
+            edits.push({ span: opSpan, text: flipped });
+          }
+        }
       }
     }
     for (const [k, v] of Rec.toEntries(node)) {
       if (SKIP_JS_KEYS.has(k)) continue;
-      walk(v);
+      walk(v, node, false);
     }
   };
 
-  walk(body);
+  walk(body, undefined, true);
   return Arr.sort(edits, bySpanStart);
 };
 
@@ -1016,23 +1269,43 @@ const collectJsNumericEdits = (
   source: string,
   body: JsAstNode,
   fromNorm: NormalizedNumeric,
-  toRaw: string
+  toRaw: string,
+  language: "typescript" | "javascript"
 ): ReadonlyArray<ReplacementEdit> => {
   const edits: Array<ReplacementEdit> = [];
   const toNegative = Str.startsWith("-")(toRaw);
 
-  const walk = (node: unknown, parentType: string | undefined): void => {
+  const walk = (
+    node: unknown,
+    parentType: string | undefined,
+    isRoot: boolean
+  ): void => {
     if (Arr.isArray(node)) {
-      for (const c of node) walk(c, parentType);
+      for (const c of node) walk(c, parentType, false);
       return;
     }
     if (!isJsNode(node)) return;
+    if (!isRoot && NESTED_JS_SCOPE_NODES.has(node.type)) return;
     if (SKIP_JS_TYPE_NODES.has(node.type)) {
-      if (node.type === "TSAsExpression") walk(node["expression"], node.type);
+      if (node.type === "TSAsExpression")
+        walk(node["expression"], node.type, false);
       return;
     }
-    if (node.type === "ObjectProperty" && node["computed"] !== true) {
-      walk(node["value"], node.type);
+    if (
+      (node.type === "ObjectProperty" ||
+        node.type === "ClassProperty" ||
+        node.type === "PropertyDefinition") &&
+      node["computed"] !== true
+    ) {
+      walk(node["value"], node.type, false);
+      return;
+    }
+    if (
+      (node.type === "ObjectMethod" || node.type === "ClassMethod") &&
+      node["computed"] !== true
+    ) {
+      walk(node["params"], node.type, false);
+      walk(node["body"], node.type, false);
       return;
     }
     if (
@@ -1049,12 +1322,13 @@ const collectJsNumericEdits = (
         const rawText =
           span === undefined ? "" : Str.slice(span.start, span.end)(source);
         const litNorm = parseNormalizedNumeric(
-          Str.replace(/\s+/gu, "")(rawText)
+          Str.replace(/\s+/gu, "")(rawText),
+          language
         );
         if (
           span !== undefined &&
           litNorm !== undefined &&
-          numericsMatch(litNorm, fromNorm)
+          literalMatchesFrom(litNorm, fromNorm)
         ) {
           edits.push({ span, text: toRaw });
         }
@@ -1065,11 +1339,11 @@ const collectJsNumericEdits = (
       const span = nodeSpan(node);
       const rawText =
         span === undefined ? "" : Str.slice(span.start, span.end)(source);
-      const litNorm = parseNormalizedNumeric(rawText);
+      const litNorm = parseNormalizedNumeric(rawText, language);
       if (
         span !== undefined &&
         litNorm !== undefined &&
-        numericsMatch(litNorm, fromNorm)
+        literalMatchesFrom(litNorm, fromNorm)
       ) {
         const needsParens =
           toNegative &&
@@ -1081,11 +1355,11 @@ const collectJsNumericEdits = (
     }
     for (const [k, v] of Rec.toEntries(node)) {
       if (SKIP_JS_KEYS.has(k)) continue;
-      walk(v, node.type);
+      walk(v, node.type, false);
     }
   };
 
-  walk(body, undefined);
+  walk(body, undefined, true);
   return Arr.sort(edits, bySpanStart);
 };
 
@@ -1378,21 +1652,68 @@ interface RustFnTarget {
   readonly bodySpan: ReplacementSpan;
 }
 
-const findMatchingBrace = (
+const findMatchingDelim = (
   code: ReadonlyArray<RustToken>,
-  openIdx: number
+  openIdx: number,
+  open: string,
+  close: string
 ): number => {
   let depth = 0;
   for (let i = openIdx; i < code.length; i += 1) {
     const t = code[i];
     if (t?.kind !== "punct") continue;
-    if (t.text === "{") depth += 1;
-    else if (t.text === "}") {
+    if (t.text === open) depth += 1;
+    else if (t.text === close) {
       depth -= 1;
       if (depth === 0) return i;
     }
   }
   return -1;
+};
+
+const findMatchingBrace = (
+  code: ReadonlyArray<RustToken>,
+  openIdx: number
+): number => findMatchingDelim(code, openIdx, "{", "}");
+
+const skipRustGenericArgs = (
+  code: ReadonlyArray<RustToken>,
+  openIdx: number,
+  end: number
+): number => {
+  let depth = 1;
+  let i = openIdx + 1;
+  while (i < end && depth > 0) {
+    const t = code[i];
+    if (t?.kind === "punct") {
+      if (t.text === "<") depth += 1;
+      else if (t.text === ">") depth -= 1;
+      else if (t.text === ">>") depth = Math.max(0, depth - 2);
+    }
+    i += 1;
+  }
+  return i;
+};
+
+const skipDelimAt = (
+  code: ReadonlyArray<RustToken>,
+  idx: number
+): number | undefined => {
+  const t = code[idx];
+  if (t?.kind !== "punct") return undefined;
+  if (t.text === "(") {
+    const c = findMatchingDelim(code, idx, "(", ")");
+    return c >= idx ? c : undefined;
+  }
+  if (t.text === "[") {
+    const c = findMatchingDelim(code, idx, "[", "]");
+    return c >= idx ? c : undefined;
+  }
+  if (t.text === "{") {
+    const c = findMatchingDelim(code, idx, "{", "}");
+    return c >= idx ? c : undefined;
+  }
+  return undefined;
 };
 
 const findRustTargets = (
@@ -1412,6 +1733,47 @@ const findRustTargets = (
   for (let i = 0; i < code.length; i += 1) {
     const tok = code[i];
     if (tok === undefined) continue;
+    if (
+      tok.kind === "ident" &&
+      tok.text === "macro_rules" &&
+      code[i + 1]?.kind === "punct" &&
+      code[i + 1]?.text === "!"
+    ) {
+      let j = i + 2;
+      if (code[j]?.kind === "ident") j += 1;
+      const closeIdx = skipDelimAt(code, j);
+      if (closeIdx !== undefined) {
+        i = closeIdx;
+        continue;
+      }
+    }
+    if (
+      tok.kind === "ident" &&
+      tok.text === "macro" &&
+      code[i + 1]?.kind === "ident"
+    ) {
+      let j = i + 2;
+      if (code[j]?.kind === "punct" && code[j]?.text === "(") {
+        const pClose = findMatchingDelim(code, j, "(", ")");
+        if (pClose >= j) j = pClose + 1;
+      }
+      const closeIdx = skipDelimAt(code, j);
+      if (closeIdx !== undefined) {
+        i = closeIdx;
+        continue;
+      }
+    }
+    if (
+      tok.kind === "ident" &&
+      code[i + 1]?.kind === "punct" &&
+      code[i + 1]?.text === "!"
+    ) {
+      const closeIdx = skipDelimAt(code, i + 2);
+      if (closeIdx !== undefined) {
+        i = closeIdx;
+        continue;
+      }
+    }
     if (tok.kind === "punct" && tok.text === "{") {
       braceDepth += 1;
       continue;
@@ -1430,13 +1792,7 @@ const findRustTargets = (
     if (tok.kind === "ident" && tok.text === "impl") {
       let j = i + 1;
       if (code[j]?.kind === "punct" && code[j]?.text === "<") {
-        let d = 1;
-        j += 1;
-        while (j < code.length && d > 0) {
-          if (code[j]?.kind === "punct" && code[j]?.text === "<") d += 1;
-          else if (code[j]?.kind === "punct" && code[j]?.text === ">") d -= 1;
-          j += 1;
-        }
+        j = skipRustGenericArgs(code, j, code.length);
       }
       let ownerName: string | undefined;
       while (j < code.length) {
@@ -1448,6 +1804,10 @@ const findRustTargets = (
             pendingImplCloseDepths.push(braceDepth + 1);
           }
           break;
+        }
+        if (cur.kind === "punct" && cur.text === "<") {
+          j = skipRustGenericArgs(code, j, code.length);
+          continue;
         }
         if (cur.kind === "ident" && cur.text === "for") {
           ownerName = undefined;
@@ -1507,6 +1867,7 @@ const findRustTargets = (
       if (!matchesName || !matchesOwner) continue;
       let j = i + 2;
       let parenDepth = 0;
+      let bracketDepth = 0;
       let angleDepth = 0;
       while (j < code.length) {
         const t = code[j];
@@ -1514,11 +1875,37 @@ const findRustTargets = (
         if (t.kind === "punct") {
           if (t.text === "(") parenDepth += 1;
           else if (t.text === ")") parenDepth = Math.max(0, parenDepth - 1);
-          else if (t.text === "<" && parenDepth === 0) angleDepth += 1;
-          else if (t.text === ">" && parenDepth === 0 && angleDepth > 0)
+          else if (t.text === "[") bracketDepth += 1;
+          else if (t.text === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+          else if (t.text === "<" && parenDepth === 0 && bracketDepth === 0)
+            angleDepth += 1;
+          else if (
+            t.text === ">" &&
+            parenDepth === 0 &&
+            bracketDepth === 0 &&
+            angleDepth > 0
+          )
             angleDepth -= 1;
-          else if (t.text === ";" && parenDepth === 0) break;
-          else if (t.text === "{" && parenDepth === 0 && angleDepth === 0) {
+          else if (
+            t.text === ">>" &&
+            parenDepth === 0 &&
+            bracketDepth === 0 &&
+            angleDepth > 0
+          )
+            angleDepth = Math.max(0, angleDepth - 2);
+          else if (
+            t.text === ";" &&
+            parenDepth === 0 &&
+            bracketDepth === 0 &&
+            angleDepth === 0
+          )
+            break;
+          else if (
+            t.text === "{" &&
+            parenDepth === 0 &&
+            bracketDepth === 0 &&
+            angleDepth === 0
+          ) {
             const closeIdx = findMatchingBrace(code, j);
             if (closeIdx > j) {
               const closeTok = code[closeIdx];
@@ -1541,6 +1928,301 @@ const findRustTargets = (
   return { matches, nonFunctionHits };
 };
 
+const RUST_EXPR_START_PUNCT = new Set([
+  "(",
+  "[",
+  "{",
+  ",",
+  ";",
+  "=",
+  "=>",
+  ":",
+  "->",
+  "..",
+  "..=",
+  "==",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "&&",
+  "||",
+  "<<",
+  ">>",
+  "!",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "<<=",
+  ">>=",
+]);
+
+const RUST_EXPR_START_KEYWORDS = new Set([
+  "return",
+  "let",
+  "yield",
+  "break",
+  "match",
+  "if",
+  "while",
+  "in",
+  "else",
+  "move",
+  "loop",
+  "async",
+  "static",
+]);
+
+const isRustExprStartAfter = (prev: RustToken | undefined): boolean =>
+  prev === undefined ||
+  (prev.kind === "punct" && RUST_EXPR_START_PUNCT.has(prev.text)) ||
+  (prev.kind === "ident" && RUST_EXPR_START_KEYWORDS.has(prev.text));
+
+const skipRustNestedClosureBody = (
+  code: ReadonlyArray<RustToken>,
+  startIdx: number,
+  end: number
+): number => {
+  let k = startIdx;
+  if (code[k]?.kind === "punct" && code[k]?.text === "->") {
+    k += 1;
+    let d = 0;
+    while (k < end) {
+      const c = code[k];
+      if (c === undefined) break;
+      if (c.kind === "punct") {
+        if (c.text === "(" || c.text === "[") d += 1;
+        else if (c.text === ")" || c.text === "]") d = Math.max(0, d - 1);
+        else if (c.text === "<") {
+          k = skipRustGenericArgs(code, k, end);
+          continue;
+        } else if (c.text === "{" && d === 0) break;
+      }
+      k += 1;
+    }
+  }
+  if (code[k]?.kind === "punct" && code[k]?.text === "{") {
+    const closeIdx = findMatchingBrace(code, k);
+    return closeIdx >= k && closeIdx < end ? closeIdx : end - 1;
+  }
+  let pDepth = 0;
+  let bDepth = 0;
+  let brDepth = 0;
+  while (k < end) {
+    const c = code[k];
+    if (c === undefined) break;
+    if (c.kind === "punct") {
+      if (c.text === "(") pDepth += 1;
+      else if (c.text === ")") {
+        if (pDepth === 0 && bDepth === 0 && brDepth === 0) return k - 1;
+        pDepth -= 1;
+      } else if (c.text === "[") bDepth += 1;
+      else if (c.text === "]") {
+        if (pDepth === 0 && bDepth === 0 && brDepth === 0) return k - 1;
+        bDepth -= 1;
+      } else if (c.text === "{") brDepth += 1;
+      else if (c.text === "}") {
+        if (pDepth === 0 && bDepth === 0 && brDepth === 0) return k - 1;
+        brDepth -= 1;
+      } else if (
+        (c.text === ";" || c.text === ",") &&
+        pDepth === 0 &&
+        bDepth === 0 &&
+        brDepth === 0
+      ) {
+        return k - 1;
+      }
+    }
+    k += 1;
+  }
+  return end - 1;
+};
+
+const trySkipRustNestedScope = (
+  code: ReadonlyArray<RustToken>,
+  idx: number,
+  bodyStart: number,
+  end: number
+): number | undefined => {
+  const tok = code[idx];
+  if (tok === undefined) return undefined;
+  if (tok.kind === "ident" && tok.text === "fn") {
+    let j = idx + 1;
+    let pDepth = 0;
+    let bDepth = 0;
+    let aDepth = 0;
+    while (j < end) {
+      const c = code[j];
+      if (c === undefined) break;
+      if (c.kind === "punct") {
+        if (c.text === "(") pDepth += 1;
+        else if (c.text === ")") pDepth = Math.max(0, pDepth - 1);
+        else if (c.text === "[") bDepth += 1;
+        else if (c.text === "]") bDepth = Math.max(0, bDepth - 1);
+        else if (c.text === "<" && pDepth === 0 && bDepth === 0) aDepth += 1;
+        else if (c.text === ">" && pDepth === 0 && bDepth === 0 && aDepth > 0)
+          aDepth -= 1;
+        else if (c.text === ">>" && pDepth === 0 && bDepth === 0 && aDepth > 0)
+          aDepth = Math.max(0, aDepth - 2);
+        else if (c.text === ";" && pDepth === 0 && bDepth === 0 && aDepth === 0)
+          return j;
+        else if (
+          c.text === "{" &&
+          pDepth === 0 &&
+          bDepth === 0 &&
+          aDepth === 0
+        ) {
+          const closeIdx = findMatchingBrace(code, j);
+          return closeIdx >= j && closeIdx < end ? closeIdx : end - 1;
+        }
+      }
+      j += 1;
+    }
+    return undefined;
+  }
+
+  const prev = idx > bodyStart ? code[idx - 1] : undefined;
+  if (tok.kind === "punct" && tok.text === "||" && isRustExprStartAfter(prev)) {
+    return skipRustNestedClosureBody(code, idx + 1, end);
+  }
+  if (tok.kind === "punct" && tok.text === "|" && isRustExprStartAfter(prev)) {
+    let j = idx + 1;
+    let pDepth = 0;
+    let bDepth = 0;
+    while (j < end) {
+      const c = code[j];
+      if (c === undefined) break;
+      if (c.kind === "punct") {
+        if (c.text === "(") pDepth += 1;
+        else if (c.text === ")") pDepth = Math.max(0, pDepth - 1);
+        else if (c.text === "[") bDepth += 1;
+        else if (c.text === "]") bDepth = Math.max(0, bDepth - 1);
+        else if (
+          (c.text === "{" || c.text === "}" || c.text === ";") &&
+          pDepth === 0 &&
+          bDepth === 0
+        )
+          return undefined;
+        else if (c.text === "|" && pDepth === 0 && bDepth === 0) {
+          return skipRustNestedClosureBody(code, j + 1, end);
+        }
+      }
+      j += 1;
+    }
+  }
+  return undefined;
+};
+
+const RUST_BINARY_OPS = new Set([
+  "&&",
+  "||",
+  "==",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "<<",
+  ">>",
+  "..",
+  "..=",
+  "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "<<=",
+  ">>=",
+]);
+
+const hasTopLevelLet = (tokens: ReadonlyArray<RustToken>): boolean => {
+  let p = 0;
+  let b = 0;
+  let br = 0;
+  for (const t of tokens) {
+    if (t.kind === "punct") {
+      if (t.text === "(") p += 1;
+      else if (t.text === ")") p = Math.max(0, p - 1);
+      else if (t.text === "[") b += 1;
+      else if (t.text === "]") b = Math.max(0, b - 1);
+      else if (t.text === "{") br += 1;
+      else if (t.text === "}") br = Math.max(0, br - 1);
+    } else if (
+      t.kind === "ident" &&
+      t.text === "let" &&
+      p === 0 &&
+      b === 0 &&
+      br === 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const isTopLevelNegation = (tokens: ReadonlyArray<RustToken>): boolean => {
+  if (tokens.length < 2) return false;
+  const first = tokens[0];
+  if (first?.kind !== "punct" || first.text !== "!") return false;
+  const second = tokens[1];
+  if (second?.kind === "punct" && second.text === "(") {
+    const closeIdx = findMatchingDelim(tokens, 1, "(", ")");
+    return closeIdx === tokens.length - 1;
+  }
+  let p = 0;
+  let b = 0;
+  let br = 0;
+  for (let i = 1; i < tokens.length; i += 1) {
+    const t = tokens[i];
+    if (t === undefined) break;
+    if (t.kind === "punct") {
+      if (t.text === "(") p += 1;
+      else if (t.text === ")") p = Math.max(0, p - 1);
+      else if (t.text === "[") b += 1;
+      else if (t.text === "]") b = Math.max(0, b - 1);
+      else if (t.text === "{") br += 1;
+      else if (t.text === "}") br = Math.max(0, br - 1);
+      else if (p === 0 && b === 0 && br === 0 && RUST_BINARY_OPS.has(t.text))
+        return false;
+    } else if (
+      t.kind === "ident" &&
+      t.text === "as" &&
+      p === 0 &&
+      b === 0 &&
+      br === 0
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const collectRustGuardEdits = (
   source: string,
   code: ReadonlyArray<RustToken>,
@@ -1555,22 +2237,82 @@ const collectRustGuardEdits = (
     const tok = code[i];
     if (tok === undefined) continue;
 
+    const skipped = trySkipRustNestedScope(code, i, start, end);
+    if (skipped !== undefined) {
+      i = skipped;
+      continue;
+    }
+
+    if (tok.kind === "ident" && (tok.text === "if" || tok.text === "while")) {
+      const condStartIdx = i + 1;
+      let j = condStartIdx;
+      let hasOp = false;
+      let paren = 0;
+      let bracket = 0;
+      const condStart = code[j]?.start;
+      let condEnd: number | undefined;
+      while (j < end) {
+        const c = code[j];
+        if (c === undefined) break;
+        if (c.kind === "punct" && c.text === "(") paren += 1;
+        else if (c.kind === "punct" && c.text === ")") paren -= 1;
+        else if (c.kind === "punct" && c.text === "[") bracket += 1;
+        else if (c.kind === "punct" && c.text === "]") bracket -= 1;
+        else if (
+          c.kind === "punct" &&
+          c.text === "{" &&
+          paren === 0 &&
+          bracket === 0
+        )
+          break;
+        else if (c.kind === "punct" && c.text === "<") {
+          const prev = code[j - 1];
+          const isGeneric =
+            prev !== undefined &&
+            ((prev.kind === "punct" && prev.text === "::") ||
+              (prev.kind === "ident" && /^[A-Z]/u.test(prev.text)));
+          if (isGeneric) {
+            j = skipRustGenericArgs(code, j, end);
+            condEnd = code[j - 1]?.end;
+            continue;
+          }
+          hasOp = true;
+        } else if (c.kind === "punct" && FLIP_OP.has(c.text)) hasOp = true;
+        condEnd = c.end;
+        j += 1;
+      }
+      const condTokens = code.slice(condStartIdx, j);
+      if (hasTopLevelLet(condTokens)) {
+        i = j - 1;
+        continue;
+      }
+      if (
+        condStart !== undefined &&
+        condEnd !== undefined &&
+        condEnd > condStart &&
+        (mode === "negate" || (mode === "auto" && !hasOp))
+      ) {
+        const condText = Str.trim(Str.slice(condStart, condEnd)(source));
+        const flippedText = isTopLevelNegation(condTokens)
+          ? Str.trim(Str.slice(1)(condText))
+          : `!(${condText})`;
+        edits.push({
+          span: { start: condStart, end: condEnd },
+          text: flippedText,
+        });
+      }
+      continue;
+    }
+
     if (mode !== "negate" && tok.kind === "punct") {
-      if (tok.text === "<" || tok.text === ">") {
+      if (tok.text === "<") {
         const prev = code[i - 1];
         const isGeneric =
           prev !== undefined &&
           ((prev.kind === "punct" && prev.text === "::") ||
             (prev.kind === "ident" && /^[A-Z]/u.test(prev.text)));
-        if (tok.text === "<" && isGeneric) {
-          let d = 1;
-          i += 1;
-          while (i < end && d > 0) {
-            if (code[i]?.kind === "punct" && code[i]?.text === "<") d += 1;
-            else if (code[i]?.kind === "punct" && code[i]?.text === ">") d -= 1;
-            i += 1;
-          }
-          i -= 1;
+        if (isGeneric) {
+          i = skipRustGenericArgs(code, i, end) - 1;
           continue;
         }
       }
@@ -1583,65 +2325,66 @@ const collectRustGuardEdits = (
         continue;
       }
     }
-
-    if (
-      (mode === "negate" || mode === "auto") &&
-      tok.kind === "ident" &&
-      (tok.text === "if" || tok.text === "while")
-    ) {
-      let j = i + 1;
-      let hasOp = false;
-      let paren = 0;
-      const condStart = code[j]?.start;
-      let condEnd: number | undefined;
-      while (j < end) {
-        const c = code[j];
-        if (c === undefined) break;
-        if (c.kind === "punct" && c.text === "(") paren += 1;
-        else if (c.kind === "punct" && c.text === ")") paren -= 1;
-        else if (c.kind === "punct" && c.text === "{" && paren === 0) break;
-        else if (c.kind === "punct" && c.text === "<") {
-          const prev = code[j - 1];
-          const isGeneric =
-            prev !== undefined &&
-            ((prev.kind === "punct" && prev.text === "::") ||
-              (prev.kind === "ident" && /^[A-Z]/u.test(prev.text)));
-          if (isGeneric) {
-            let d = 1;
-            j += 1;
-            while (j < end && d > 0) {
-              if (code[j]?.kind === "punct" && code[j]?.text === "<") d += 1;
-              else if (code[j]?.kind === "punct" && code[j]?.text === ">")
-                d -= 1;
-              j += 1;
-            }
-            continue;
-          }
-          hasOp = true;
-        } else if (c.kind === "punct" && FLIP_OP.has(c.text)) hasOp = true;
-        condEnd = c.end;
-        j += 1;
-      }
-      if (
-        condStart !== undefined &&
-        condEnd !== undefined &&
-        condEnd > condStart &&
-        (mode === "negate" || !hasOp)
-      ) {
-        const condText = Str.trim(Str.slice(condStart, condEnd)(source));
-        const flippedText = Str.startsWith("!")(condText)
-          ? Str.trim(Str.slice(1)(condText))
-          : `!(${condText})`;
-        edits.push({
-          span: { start: condStart, end: condEnd },
-          text: flippedText,
-        });
-      }
-    }
   }
 
   return Arr.sort(edits, bySpanStart);
 };
+
+const RUST_UNARY_MINUS_PREV_PUNCT = new Set([
+  "(",
+  "[",
+  "{",
+  ",",
+  ";",
+  ":",
+  "=",
+  "=>",
+  "..",
+  "..=",
+  "==",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "&&",
+  "||",
+  "<<",
+  ">>",
+  "!",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "<<=",
+  ">>=",
+]);
+
+const RUST_UNARY_MINUS_PREV_KEYWORDS = new Set([
+  "return",
+  "let",
+  "yield",
+  "break",
+  "match",
+  "if",
+  "while",
+  "in",
+  "else",
+  "move",
+  "loop",
+]);
 
 const collectRustNumericEdits = (
   code: ReadonlyArray<RustToken>,
@@ -1656,39 +2399,32 @@ const collectRustNumericEdits = (
 
   for (let i = start; i < end; i += 1) {
     const tok = code[i];
-    if (tok === undefined || tok.kind !== "number") continue;
-    const prev = code[i - 1];
-    const prevPrev = code[i - 2];
+    if (tok === undefined) continue;
+    const skipped = trySkipRustNestedScope(code, i, start, end);
+    if (skipped !== undefined) {
+      i = skipped;
+      continue;
+    }
+    if (tok.kind !== "number") continue;
+    const prev = i > start ? code[i - 1] : undefined;
+    if (prev !== undefined && prev.kind === "punct" && prev.text === ".")
+      continue;
+    const prevPrev = i - 1 > start ? code[i - 2] : undefined;
     const isUnaryMinus =
       prev !== undefined &&
       prev.kind === "punct" &&
       prev.text === "-" &&
       (prevPrev === undefined ||
         (prevPrev.kind === "punct" &&
-          (prevPrev.text === "(" ||
-            prevPrev.text === "[" ||
-            prevPrev.text === "{" ||
-            prevPrev.text === "," ||
-            prevPrev.text === ";" ||
-            prevPrev.text === "=" ||
-            prevPrev.text === "==" ||
-            prevPrev.text === "!=" ||
-            prevPrev.text === "<" ||
-            prevPrev.text === "<=" ||
-            prevPrev.text === ">" ||
-            prevPrev.text === ">=" ||
-            prevPrev.text === "+" ||
-            prevPrev.text === "-" ||
-            prevPrev.text === "*" ||
-            prevPrev.text === "/")) ||
+          RUST_UNARY_MINUS_PREV_PUNCT.has(prevPrev.text)) ||
         (prevPrev.kind === "ident" &&
-          (prevPrev.text === "return" || prevPrev.text === "let")));
+          RUST_UNARY_MINUS_PREV_KEYWORDS.has(prevPrev.text)));
     const span: ReplacementSpan = isUnaryMinus
       ? { start: prev.start, end: tok.end }
       : { start: tok.start, end: tok.end };
     const fullText = isUnaryMinus ? `-${tok.text}` : tok.text;
-    const litNorm = parseNormalizedNumeric(fullText);
-    if (litNorm !== undefined && numericsMatch(litNorm, fromNorm)) {
+    const litNorm = parseNormalizedNumeric(fullText, "rust");
+    if (litNorm !== undefined && literalMatchesFrom(litNorm, fromNorm)) {
       const replacement =
         toNorm.suffix === "" && litNorm.suffix !== ""
           ? `${toRaw}${litNorm.suffix}`
@@ -1698,6 +2434,202 @@ const collectRustNumericEdits = (
   }
 
   return Arr.sort(edits, bySpanStart);
+};
+
+const RUST_DANGLING_BIN_OPS = new Set([
+  "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "<<=",
+  ">>=",
+  "&&",
+  "||",
+  "==",
+  "!=",
+  "<",
+  "<=",
+  ">=",
+  "+",
+  "/",
+  "%",
+  "^",
+  "<<",
+  "->",
+  "=>",
+  "::",
+]);
+
+const RUST_INVALID_START_OPS = new Set([
+  "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "<<=",
+  ">>=",
+  "==",
+  "!=",
+  "<=",
+  ">=",
+  "+",
+  "/",
+  "%",
+  "->",
+  "=>",
+]);
+
+const validateRustBodyTokens = (
+  bodyCode: ReadonlyArray<RustToken>
+): string | undefined => {
+  const firstTok = bodyCode[0];
+  const lastTok = bodyCode[bodyCode.length - 1];
+  if (
+    bodyCode.length < 2 ||
+    firstTok?.kind !== "punct" ||
+    firstTok.text !== "{" ||
+    lastTok?.kind !== "punct" ||
+    lastTok.text !== "}"
+  ) {
+    return "Rust replacement body must be a single braced block";
+  }
+  if (!checkRustBalancedDelims(bodyCode))
+    return "Rust replacement body has unbalanced delimiters";
+  const closeIdx = findMatchingBrace(bodyCode, 0);
+  if (closeIdx !== bodyCode.length - 1)
+    return "Rust replacement body breaks out of the function block";
+
+  const inner = bodyCode.slice(1, bodyCode.length - 1);
+  for (const t of inner) {
+    if (
+      t.kind === "punct" &&
+      (t.text === "`" || t.text === "$" || t.text === "~")
+    )
+      return `Rust replacement body contains invalid token '${t.text}'`;
+  }
+
+  let stmtStart = true;
+  let afterReturn = false;
+  let p = 0;
+  let b = 0;
+  let br = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    const t = inner[i];
+    if (t === undefined) continue;
+    const next = inner[i + 1];
+    if (stmtStart && t.kind === "punct" && RUST_INVALID_START_OPS.has(t.text)) {
+      return `Rust replacement body starts statement with invalid operator '${t.text}'`;
+    }
+    if (
+      afterReturn &&
+      t.kind === "punct" &&
+      RUST_INVALID_START_OPS.has(t.text)
+    ) {
+      return `Rust replacement body has invalid operator '${t.text}' after return`;
+    }
+    afterReturn = t.kind === "ident" && t.text === "return";
+    if (t.kind === "ident" && t.text === "let" && p === 0 && b === 0) {
+      let j = i + 1;
+      if (inner[j]?.kind === "ident" && inner[j]?.text === "mut") j += 1;
+      const patTok = inner[j];
+      if (
+        patTok === undefined ||
+        (patTok.kind === "punct" &&
+          (patTok.text === "=" || patTok.text === ":" || patTok.text === ";"))
+      )
+        return "Rust let binding is missing a pattern";
+      let seenColon = false;
+      let seenEq = false;
+      let lp = 0;
+      let lb = 0;
+      let lbr = 0;
+      while (j < inner.length) {
+        const c = inner[j];
+        if (c === undefined) break;
+        if (c.kind === "punct") {
+          if (c.text === "(") lp += 1;
+          else if (c.text === ")") lp = Math.max(0, lp - 1);
+          else if (c.text === "[") lb += 1;
+          else if (c.text === "]") lb = Math.max(0, lb - 1);
+          else if (c.text === "{") lbr += 1;
+          else if (c.text === "}") lbr = Math.max(0, lbr - 1);
+          else if (lp === 0 && lb === 0 && lbr === 0) {
+            if (c.text === ":") {
+              const after = inner[j + 1];
+              if (
+                after === undefined ||
+                (after.kind === "punct" &&
+                  (after.text === "=" || after.text === ";"))
+              )
+                return "Rust let binding is missing a type annotation";
+              seenColon = true;
+            } else if (c.text === "=") {
+              const after = inner[j + 1];
+              if (
+                after === undefined ||
+                (after.kind === "punct" && after.text === ";")
+              )
+                return "Rust let binding is missing an initializer expression";
+              seenEq = true;
+            } else if (c.text === ";") {
+              break;
+            }
+          }
+        }
+        j += 1;
+      }
+      if (!seenColon && !seenEq && j >= inner.length)
+        return "Rust let binding is incomplete";
+      stmtStart = false;
+      continue;
+    }
+    if (
+      t.kind === "punct" &&
+      RUST_DANGLING_BIN_OPS.has(t.text) &&
+      (next === undefined ||
+        (next.kind === "punct" &&
+          (next.text === ";" || next.text === ")" || next.text === "]")))
+    ) {
+      return `Rust replacement body has dangling operator '${t.text}'`;
+    }
+    if (t.kind === "punct") {
+      if (t.text === "(") {
+        p += 1;
+        stmtStart = false;
+      } else if (t.text === ")") {
+        p = Math.max(0, p - 1);
+        stmtStart = false;
+      } else if (t.text === "[") {
+        b += 1;
+        stmtStart = false;
+      } else if (t.text === "]") {
+        b = Math.max(0, b - 1);
+        stmtStart = false;
+      } else if (t.text === "{") {
+        br += 1;
+        stmtStart = true;
+      } else if (t.text === "}") {
+        br = Math.max(0, br - 1);
+        stmtStart = false;
+      } else if (t.text === ";") {
+        stmtStart = true;
+      } else {
+        stmtStart = false;
+      }
+    } else {
+      stmtStart = false;
+    }
+  }
+  return undefined;
 };
 
 const selectOccurrence = (
@@ -1898,6 +2830,17 @@ export const applyTargetedMutation = (input: {
         Str.startsWith("{")(trimmed) && Str.endsWith("}")(trimmed)
           ? trimmed
           : `{ ${trimmed} }`;
+      const bodyScan = scanRustTokens(text);
+      if (Result.isFailure(bodyScan))
+        return makeFailedApply(
+          entry,
+          lang,
+          "mutation-parse-error",
+          bodyScan.failure
+        );
+      const bodyErr = validateRustBodyTokens(codeTokensOf(bodyScan.success));
+      if (bodyErr !== undefined)
+        return makeFailedApply(entry, lang, "mutation-parse-error", bodyErr);
       edit = { span: target.bodySpan, text };
     } else if (entry.kind === "flipGuard") {
       const edits = collectRustGuardEdits(
@@ -1920,8 +2863,8 @@ export const applyTargetedMutation = (input: {
         );
       edit = picked.success;
     } else {
-      const fromNorm = parseNormalizedNumeric(entry.from);
-      const toNorm = parseNormalizedNumeric(entry.to);
+      const fromNorm = parseNormalizedNumeric(entry.from, "rust");
+      const toNorm = parseNormalizedNumeric(entry.to, "rust");
       if (fromNorm === undefined || toNorm === undefined)
         return makeFailedApply(
           entry,
@@ -2052,7 +2995,18 @@ export const applyTargetedMutation = (input: {
     );
 
   let edit: ReplacementEdit;
+  const targetBodyPath =
+    entry.kind === "mutateFnBody"
+      ? findNodePath(programNode, target.bodyNode)
+      : undefined;
   if (entry.kind === "mutateFnBody") {
+    if (targetBodyPath === undefined)
+      return makeFailedApply(
+        entry,
+        lang,
+        "source-parse-error",
+        `Unable to locate AST path for body of ${symbol}`
+      );
     const trimmed = Str.trim(entry.body);
     if (trimmed === "")
       return makeFailedApply(
@@ -2065,6 +3019,54 @@ export const applyTargetedMutation = (input: {
       Str.startsWith("{")(trimmed) && Str.endsWith("}")(trimmed);
     const text =
       target.isConciseArrow || isBlockText ? trimmed : `{ ${trimmed} }`;
+    const probeSource = target.isConciseArrow
+      ? `const __proofseam_probe__ = () => ${text};`
+      : `function __proofseam_probe__() ${text}`;
+    try {
+      const probe = parse(probeSource, jsParserOptions(entry.file, lang));
+      const probeBody = probe.program.body;
+      if (probe.errors.length > 0 || probeBody.length !== 1)
+        return makeFailedApply(
+          entry,
+          lang,
+          "mutation-parse-error",
+          `Replacement body for ${entry.id} escapes target function body`
+        );
+      const stmt = probeBody[0];
+      if (target.isConciseArrow) {
+        const decls =
+          stmt !== undefined &&
+          stmt.type === "VariableDeclaration" &&
+          Arr.isArray(stmt.declarations)
+            ? stmt.declarations
+            : [];
+        const firstDecl = decls[0];
+        if (
+          decls.length !== 1 ||
+          firstDecl?.init?.type !== "ArrowFunctionExpression"
+        )
+          return makeFailedApply(
+            entry,
+            lang,
+            "mutation-parse-error",
+            `Replacement body for concise arrow ${entry.id} must be a single expression or block`
+          );
+      } else if (stmt?.type !== "FunctionDeclaration") {
+        return makeFailedApply(
+          entry,
+          lang,
+          "mutation-parse-error",
+          `Replacement body for ${entry.id} must be a single block`
+        );
+      }
+    } catch (err) {
+      return makeFailedApply(
+        entry,
+        lang,
+        "mutation-parse-error",
+        `Replacement body for ${entry.id} failed to parse: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
     edit = { span: bodySpan, text };
   } else if (entry.kind === "flipGuard") {
     const edits = collectJsGuardEdits(
@@ -2081,8 +3083,8 @@ export const applyTargetedMutation = (input: {
       return makeFailedApply(entry, lang, picked.failure[0], picked.failure[1]);
     edit = picked.success;
   } else {
-    const fromNorm = parseNormalizedNumeric(entry.from);
-    const toNorm = parseNormalizedNumeric(entry.to);
+    const fromNorm = parseNormalizedNumeric(entry.from, lang);
+    const toNorm = parseNormalizedNumeric(entry.to, lang);
     if (fromNorm === undefined || toNorm === undefined)
       return makeFailedApply(
         entry,
@@ -2101,7 +3103,8 @@ export const applyTargetedMutation = (input: {
       source,
       target.bodyNode,
       fromNorm,
-      toNorm.raw
+      toNorm.raw,
+      lang
     );
     const picked = selectOccurrence(
       edits,
@@ -2122,21 +3125,34 @@ export const applyTargetedMutation = (input: {
       `Mutation ${entry.id} produced no change`
     );
 
+  let reparsed;
   try {
-    const reparsed = parse(mutatedSource, jsParserOptions(entry.file, lang));
-    if (reparsed.errors.length > 0)
-      return makeFailedApply(
-        entry,
-        lang,
-        "mutation-parse-error",
-        `Mutated source for ${entry.id} has syntax error: ${reparsed.errors[0]?.message ?? "parse error"}`
-      );
+    reparsed = parse(mutatedSource, jsParserOptions(entry.file, lang));
   } catch (err) {
     return makeFailedApply(
       entry,
       lang,
       "mutation-parse-error",
       `Mutated source for ${entry.id} failed to parse: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+  if (reparsed.errors.length > 0)
+    return makeFailedApply(
+      entry,
+      lang,
+      "mutation-parse-error",
+      `Mutated source for ${entry.id} has syntax error: ${reparsed.errors[0]?.message ?? "parse error"}`
+    );
+  if (
+    entry.kind === "mutateFnBody" &&
+    targetBodyPath !== undefined &&
+    !astMatchesOutsidePath(programNode, reparsed.program, targetBodyPath)
+  ) {
+    return makeFailedApply(
+      entry,
+      lang,
+      "mutation-parse-error",
+      `Mutated body for ${entry.id} modified AST structure outside target function body`
     );
   }
 
@@ -2152,15 +3168,20 @@ export const applyTargetedMutation = (input: {
   };
 };
 
-const GENERIC_CRASH_RE =
-  /\b(?:SyntaxError|ReferenceError|TypeError|Cannot find module|Module not found|ENOENT|EACCES|SIGSEGV|SIGABRT|Segmentation fault)\b|error\[E\d{4}\]/u;
+const RUNTIME_CRASH_RE =
+  /\b(?:SyntaxError|ReferenceError|TypeError|RangeError|EvalError|URIError|Cannot find module|Module not found|ENOENT|EACCES|SIGSEGV|SIGABRT|Segmentation fault|panicked at)\b/u;
+const COMPILE_ERROR_RE = /\berror TS\d+\b|error\[E\d+\]/u;
+const GENERIC_CRASH_RE = new RegExp(
+  `${RUNTIME_CRASH_RE.source}|${COMPILE_ERROR_RE.source}`,
+  "u"
+);
 
 const INVARIANT_KV_RE =
-  /(?:invariantId|invariant_id|expectedInvariantId|INVARIANT_ID)\s*[:=]\s*["']?([A-Za-z0-9][A-Za-z0-9_.:/#-]*)["']?(?![A-Za-z0-9_.:/#-])/gu;
+  /(?:^|[^A-Za-z0-9_])(?:invariantId|invariant_id|INVARIANT_ID)\s*[:=]\s*["']?([A-Za-z0-9][A-Za-z0-9_.:/#-]*)["']?(?![A-Za-z0-9_.:/#-])/gu;
 const INVARIANT_BRACKET_RE =
   /\[invariant:\s*([A-Za-z0-9][A-Za-z0-9_.:/#-]*)\]/gu;
 const ERROR_CODE_KV_RE =
-  /(?:errorCode|error_code|expectedErrorCode|ERROR_CODE)\s*[:=]\s*["']?([A-Za-z0-9][A-Za-z0-9_.:/#-]*)["']?(?![A-Za-z0-9_.:/#-])/gu;
+  /(?:^|[^A-Za-z0-9_])(?:errorCode|error_code|ERROR_CODE)\s*[:=]\s*["']?([A-Za-z0-9][A-Za-z0-9_.:/#-]*)["']?(?![A-Za-z0-9_.:/#-])/gu;
 const ERROR_BRACKET_RE =
   /\[error:\s*([A-Za-z0-9][A-Za-z0-9_.:/#-]*)\]|error\[([A-Za-z0-9]+)\]:/gu;
 
@@ -2281,22 +3302,38 @@ export const evaluateKillAttribution = (input: {
       reason: "mutant command exited 0",
     };
   }
-  const hasExpectation =
-    expectedInvariantId !== undefined || expectedErrorCode !== undefined;
-  if (
-    (observation.compileError === true || observation.setupError === true) &&
-    input.expectCompileError !== true
-  ) {
+  if (observation.setupError === true) {
     return {
       ...meta,
       status: "COMPILE_OR_SETUP_ERROR",
       killed: false,
-      reason:
-        observation.compileError === true
-          ? "mutant failed due to compile error instead of invariant kill"
-          : "mutant failed due to setup error instead of invariant kill",
+      reason: "mutant failed due to setup error instead of invariant kill",
     };
   }
+  if (observation.compileError === true && input.expectCompileError !== true) {
+    return {
+      ...meta,
+      status: "COMPILE_OR_SETUP_ERROR",
+      killed: false,
+      reason: "mutant failed due to compile error instead of invariant kill",
+    };
+  }
+  const outputText = observation.output ?? "";
+  const isAllowedCompileError =
+    input.expectCompileError === true &&
+    !RUNTIME_CRASH_RE.test(outputText) &&
+    (observation.compileError === true || COMPILE_ERROR_RE.test(outputText));
+  if (parsed.genericCrash && !isAllowedCompileError) {
+    return {
+      ...meta,
+      status: "WRONG_KILL",
+      killed: false,
+      reason:
+        "mutant exited non-zero from unrelated syntax/compile/runtime crash",
+    };
+  }
+  const hasExpectation =
+    expectedInvariantId !== undefined || expectedErrorCode !== undefined;
   if (!hasExpectation) {
     return {
       ...meta,
@@ -2396,37 +3433,75 @@ const evaluateDecoded = (
     });
   }
 
-  const sourceMap = new Map<string, string | null>();
+  const sourceCounts = new Map<string, number>();
+  const oversizedSourcePaths = new Set<string>();
   for (const s of sources) {
+    sourceCounts.set(s.path, (sourceCounts.get(s.path) ?? 0) + 1);
     if (
       s.content !== null &&
       s.content.length > MAX_TARGETED_MUTATION_SOURCE_CHARS
     ) {
-      violations.push({
-        code: "oversized-input",
-        target: s.path,
-        file: s.path,
-        message: `Source file ${s.path} exceeds ${String(MAX_TARGETED_MUTATION_SOURCE_CHARS)} characters`,
-      });
+      oversizedSourcePaths.add(s.path);
     }
+  }
+  const duplicateSourcePaths = new Set<string>();
+  for (const [p, count] of sourceCounts) {
+    if (count > 1) duplicateSourcePaths.add(p);
+  }
+  for (const dupPath of sortedUnique(duplicateSourcePaths)) {
+    violations.push({
+      code: "duplicate-source-path",
+      target: dupPath,
+      file: dupPath,
+      message: `Duplicate source path: ${dupPath}`,
+    });
+  }
+  for (const bigPath of sortedUnique(oversizedSourcePaths)) {
+    violations.push({
+      code: "oversized-input",
+      target: bigPath,
+      file: bigPath,
+      message: `Source file ${bigPath} exceeds ${String(MAX_TARGETED_MUTATION_SOURCE_CHARS)} characters`,
+    });
+  }
+  const sourceMap = new Map<string, string | null>();
+  for (const s of sources) {
+    if (duplicateSourcePaths.has(s.path)) continue;
     sourceMap.set(s.path, s.content);
   }
 
-  const seenIds = new Set<string>();
+  const mutantIdCounts = new Map<string, number>();
+  for (const m of input.mutants) {
+    mutantIdCounts.set(m.id, (mutantIdCounts.get(m.id) ?? 0) + 1);
+  }
+  const duplicateMutantIds = new Set<string>();
+  for (const [id, count] of mutantIdCounts) {
+    if (count > 1) duplicateMutantIds.add(id);
+  }
+  for (const dupId of sortedUnique(duplicateMutantIds)) {
+    violations.push({
+      code: "duplicate-id",
+      target: dupId,
+      message: `Duplicate mutant id: ${dupId}`,
+    });
+  }
+
   const mutantById = new Map<string, TargetedMutationEntry>();
   const orderedMutants = kit.sortBy(input.mutants, (m) => m.id);
   for (const entry of orderedMutants) {
-    if (seenIds.has(entry.id)) {
-      violations.push({
-        code: "duplicate-id",
-        target: entry.id,
-        file: entry.file,
-        message: `Duplicate mutant id: ${entry.id}`,
-      });
+    if (duplicateMutantIds.has(entry.id)) continue;
+    mutantById.set(entry.id, entry);
+    if (duplicateSourcePaths.has(entry.file)) {
+      mutations.push(
+        makeFailedApply(
+          entry,
+          entry.language ?? resolveLanguage(entry.file) ?? "auto",
+          "duplicate-source-path",
+          `Duplicate source path: ${entry.file}`
+        )
+      );
       continue;
     }
-    seenIds.add(entry.id);
-    mutantById.set(entry.id, entry);
 
     const content = sourceMap.get(entry.file);
     if (content === undefined || content === null) {
@@ -2459,27 +3534,43 @@ const evaluateDecoded = (
     }
   }
 
-  const obsById = new Map<string, MutationKillObservation>();
+  const obsIdCounts = new Map<string, number>();
+  const oversizedObsIds = new Set<string>();
   if (input.observations !== undefined) {
-    for (const obs of kit.sortBy(input.observations, (o) => o.id)) {
+    for (const obs of input.observations) {
+      obsIdCounts.set(obs.id, (obsIdCounts.get(obs.id) ?? 0) + 1);
       if (
         obs.output !== undefined &&
         obs.output.length > MAX_TARGETED_MUTATION_OUTPUT_CHARS
       ) {
-        violations.push({
-          code: "oversized-input",
-          target: obs.id,
-          message: `Observation output for ${obs.id} exceeds ${String(MAX_TARGETED_MUTATION_OUTPUT_CHARS)} characters`,
-        });
+        oversizedObsIds.add(obs.id);
       }
-      if (obsById.has(obs.id)) {
-        violations.push({
-          code: "duplicate-observation",
-          target: obs.id,
-          message: `Duplicate kill observation for mutant id: ${obs.id}`,
-        });
-        continue;
-      }
+    }
+  }
+  const duplicateObsIds = new Set<string>();
+  for (const [id, count] of obsIdCounts) {
+    if (count > 1) duplicateObsIds.add(id);
+  }
+  for (const dupObsId of sortedUnique(duplicateObsIds)) {
+    violations.push({
+      code: "duplicate-observation",
+      target: dupObsId,
+      message: `Duplicate kill observation for mutant id: ${dupObsId}`,
+    });
+  }
+  for (const bigObsId of sortedUnique(oversizedObsIds)) {
+    violations.push({
+      code: "oversized-input",
+      target: bigObsId,
+      message: `Observation output for ${bigObsId} exceeds ${String(MAX_TARGETED_MUTATION_OUTPUT_CHARS)} characters`,
+    });
+  }
+
+  const obsById = new Map<string, MutationKillObservation>();
+  if (input.observations !== undefined) {
+    for (const obs of kit.sortBy(input.observations, (o) => o.id)) {
+      if (duplicateObsIds.has(obs.id)) continue;
+      if (duplicateMutantIds.has(obs.id)) continue;
       if (!mutantById.has(obs.id)) {
         violations.push({
           code: "unmatched-observation",
@@ -2506,6 +3597,24 @@ const evaluateDecoded = (
   >();
 
   for (const [id, entry] of mutantById) {
+    if (duplicateObsIds.has(id)) {
+      unrun += 1;
+      attributions.push({
+        id,
+        status: "UNRUN",
+        killed: false,
+        ...(entry.expectedInvariantId === undefined
+          ? {}
+          : { expectedInvariantId: entry.expectedInvariantId }),
+        ...(entry.expectedErrorCode === undefined
+          ? {}
+          : { expectedErrorCode: entry.expectedErrorCode }),
+        observedInvariantIds: [],
+        observedErrorCodes: [],
+        reason: "duplicate kill observations rejected",
+      });
+      continue;
+    }
     const obs = obsById.get(id);
     if (obs === undefined) {
       unrun += 1;
@@ -2522,6 +3631,12 @@ const evaluateDecoded = (
         observedInvariantIds: [],
         observedErrorCodes: [],
         reason: "no kill observation provided",
+      });
+      violations.push({
+        code: "mutant-unrun",
+        target: id,
+        file: entry.file,
+        message: `No kill observation provided for mutant ${id}`,
       });
       continue;
     }
@@ -2584,22 +3699,27 @@ const evaluateDecoded = (
     }
 
     if (
-      !attr.killed &&
       obs.exitCode !== 0 &&
+      obs.timedOut !== true &&
       entry.expectedInvariantId !== undefined
     ) {
       const sig = normalizeCrashSignature(obs);
       const parsed = parseStructuredKillOutput(obs.output ?? "");
-      let key = "empty-output";
+      const trimmedFull = Str.slice(0, 200)(Str.trim(obs.output ?? ""));
+      let key: string | undefined;
       if (parsed.genericCrash) key = `generic:${sig}`;
-      else if (sig !== "") key = `sig:${sig}`;
-      const list = sharedCrashBuckets.get(key) ?? [];
-      list.push({ id, inv: entry.expectedInvariantId });
-      sharedCrashBuckets.set(key, list);
+      else if (!attr.killed) key = sig !== "" ? `sig:${sig}` : "empty-output";
+      else if (trimmedFull !== "") key = `shared:${trimmedFull}`;
+      if (key !== undefined) {
+        const list = sharedCrashBuckets.get(key) ?? [];
+        list.push({ id, inv: entry.expectedInvariantId });
+        sharedCrashBuckets.set(key, list);
+      }
     }
   }
 
-  for (const [key, entries] of sharedCrashBuckets) {
+  for (const key of sortedUnique(sharedCrashBuckets.keys())) {
+    const entries = sharedCrashBuckets.get(key) ?? [];
     const distinctInvs = sortedUnique(Arr.map(entries, (e) => e.inv));
     if (distinctInvs.length >= 2) {
       const ids = sortedUnique(Arr.map(entries, (e) => e.id));
@@ -2630,7 +3750,6 @@ const evaluateDecoded = (
   });
 };
 
-const decodeInput = S.decodeResult(TargetedMutationInput);
 const decodeUnknownInput = S.decodeUnknownResult(TargetedMutationInput);
 
 export const decodeTargetedMutationInputJson = (
@@ -2642,10 +3761,15 @@ export const decodeTargetedMutationInputJson = (
     );
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
-  const forbidden = findForbiddenKeySorted(parsed.success);
-  if (forbidden !== undefined)
-    return Result.fail(`Disallowed prototype key in input JSON: ${forbidden}`);
-  const decoded = decodeUnknownInput(parsed.success, strict);
+  const forbidden = findForbiddenKeysSorted(parsed.success);
+  if (forbidden.length > 0)
+    return Result.fail(
+      `Disallowed prototype key(s) in input JSON: ${Arr.join(forbidden, ", ")}`
+    );
+  const decoded = decodeUnknownInput(
+    canonicalizeObjectKeys(parsed.success),
+    strict
+  );
   return Result.isFailure(decoded)
     ? Result.fail(`Invalid targeted-mutation input: ${decoded.failure.message}`)
     : Result.succeed(decoded.success);
@@ -2654,13 +3778,13 @@ export const decodeTargetedMutationInputJson = (
 export const evaluateTargetedMutation = (
   raw: TargetedMutationInput
 ): TargetedMutationVerdict => {
-  const forbidden = findForbiddenKeySorted(raw);
-  if (forbidden !== undefined)
+  const forbidden = findForbiddenKeysSorted(raw);
+  if (forbidden.length > 0)
     return refuseTargetedMutationWithCode({
-      message: `Disallowed prototype key in input: ${forbidden}`,
+      message: `Disallowed prototype key(s) in input: ${Arr.join(forbidden, ", ")}`,
       code: "prototype-pollution",
     });
-  const decoded = decodeInput(raw, strict);
+  const decoded = decodeUnknownInput(canonicalizeObjectKeys(raw), strict);
   if (Result.isFailure(decoded))
     return refuseTargetedMutation(decoded.failure.message);
   return evaluateDecoded(decoded.success, decoded.success.sources ?? []);
@@ -2670,13 +3794,16 @@ export const evaluateTargetedMutationWithSources = (input: {
   readonly input: TargetedMutationInput;
   readonly sources: ReadonlyArray<TargetedMutationSource>;
 }): TargetedMutationVerdict => {
-  const forbidden = findForbiddenKeySorted(input.input);
-  if (forbidden !== undefined)
+  const forbidden = findForbiddenKeysSorted(input.input);
+  if (forbidden.length > 0)
     return refuseTargetedMutationWithCode({
-      message: `Disallowed prototype key in input: ${forbidden}`,
+      message: `Disallowed prototype key(s) in input: ${Arr.join(forbidden, ", ")}`,
       code: "prototype-pollution",
     });
-  const decoded = decodeInput(input.input, strict);
+  const decoded = decodeUnknownInput(
+    canonicalizeObjectKeys(input.input),
+    strict
+  );
   if (Result.isFailure(decoded))
     return refuseTargetedMutation(decoded.failure.message);
   return evaluateDecoded(decoded.success, input.sources);
@@ -2693,13 +3820,16 @@ export const evaluateTargetedMutationJson = (
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed))
     return refuseTargetedMutation(parsed.failure.message);
-  const forbidden = findForbiddenKeySorted(parsed.success);
-  if (forbidden !== undefined)
+  const forbidden = findForbiddenKeysSorted(parsed.success);
+  if (forbidden.length > 0)
     return refuseTargetedMutationWithCode({
-      message: `Disallowed prototype key in input JSON: ${forbidden}`,
+      message: `Disallowed prototype key(s) in input JSON: ${Arr.join(forbidden, ", ")}`,
       code: "prototype-pollution",
     });
-  const decoded = decodeUnknownInput(parsed.success, strict);
+  const decoded = decodeUnknownInput(
+    canonicalizeObjectKeys(parsed.success),
+    strict
+  );
   return Result.isFailure(decoded)
     ? refuseTargetedMutation(
         `Invalid targeted-mutation input: ${decoded.failure.message}`

@@ -1,5 +1,7 @@
 import * as Arr from "effect/Array";
 import { dual } from "effect/Function";
+import * as Rec from "effect/Record";
+import * as Str from "effect/String";
 
 import {
   isAttributionToken,
@@ -50,18 +52,8 @@ const normalize = (raw: unknown, refSteps: ReadonlyArray<unknown>) => {
   const hasExpectedErrorCode = "expectedErrorCode" in raw;
   const rawInv = raw["expectedInvariantId"];
   const rawErr = raw["expectedErrorCode"];
-  if (
-    hasExpectedInvariantId &&
-    rawInv !== undefined &&
-    !isAttributionToken(rawInv)
-  )
-    return undefined;
-  if (
-    hasExpectedErrorCode &&
-    rawErr !== undefined &&
-    !isAttributionToken(rawErr)
-  )
-    return undefined;
+  if (hasExpectedInvariantId && !isAttributionToken(rawInv)) return undefined;
+  if (hasExpectedErrorCode && !isAttributionToken(rawErr)) return undefined;
   return {
     referenceSteps:
       arrOf(raw["referenceSteps"]) ??
@@ -69,13 +61,56 @@ const normalize = (raw: unknown, refSteps: ReadonlyArray<unknown>) => {
       arrOf(ref) ??
       refSteps,
     portSteps,
-    hasExpectedInvariantId: hasExpectedInvariantId && rawInv !== undefined,
+    hasExpectedInvariantId,
     expectedInvariantId: typeof rawInv === "string" ? rawInv : undefined,
-    hasExpectedErrorCode: hasExpectedErrorCode && rawErr !== undefined,
+    hasExpectedErrorCode,
     expectedErrorCode: typeof rawErr === "string" ? rawErr : undefined,
     ...(rEntry === undefined ? {} : { reference: rEntry }),
     ...(pEntry === undefined ? {} : { port: pEntry }),
   };
+};
+
+const INVARIANT_FIELD_NAMES = new Set([
+  "invariantId",
+  "invariant_id",
+  "invariant",
+]);
+const ERROR_CODE_FIELD_NAMES = new Set([
+  "errorCode",
+  "error_code",
+  "code",
+  "error",
+]);
+
+const fieldNameOf = (fieldPath: string): string | undefined => {
+  const bracket = /\["([^"]+)"\]$/u.exec(fieldPath);
+  if (bracket?.[1] !== undefined) return bracket[1];
+  const parts = Str.split(".")(fieldPath);
+  const last = parts[parts.length - 1];
+  if (last === undefined || Str.includes("[")(last)) return undefined;
+  return last;
+};
+
+const collectValueEvidence = (
+  value: unknown,
+  invSet: Set<string>,
+  errSet: Set<string>,
+  depth = 0
+): void => {
+  if (depth > 8 || value === null || typeof value !== "object") return;
+  if (Arr.isArray(value)) {
+    for (const item of value)
+      collectValueEvidence(item, invSet, errSet, depth + 1);
+    return;
+  }
+  if (!isRec(value)) return;
+  for (const [k, v] of Rec.toEntries(value)) {
+    if (INVARIANT_FIELD_NAMES.has(k) && isAttributionToken(v)) invSet.add(v);
+    else if (ERROR_CODE_FIELD_NAMES.has(k) && isAttributionToken(v))
+      errSet.add(v);
+    else if (typeof v === "object" && v !== null)
+      collectValueEvidence(v, invSet, errSet, depth + 1);
+  }
 };
 
 const matchesDivergenceExpectation = (
@@ -86,16 +121,26 @@ const matchesDivergenceExpectation = (
   const div = receipt.firstDivergence;
   if (div === null) return false;
   const parsed = parseStructuredKillOutput(div.message);
+  const invSet = new Set<string>(
+    parsed.genericCrash ? [] : parsed.invariantIds
+  );
+  const errSet = new Set<string>(parsed.genericCrash ? [] : parsed.errorCodes);
+  const term = fieldNameOf(div.fieldPath);
+  if (term !== undefined && INVARIANT_FIELD_NAMES.has(term)) {
+    if (isAttributionToken(div.portValue)) invSet.add(div.portValue);
+  }
+  if (term !== undefined && ERROR_CODE_FIELD_NAMES.has(term)) {
+    if (isAttributionToken(div.portValue)) errSet.add(div.portValue);
+  }
+  if (isRec(div.portValue)) {
+    collectValueEvidence(div.portValue, invSet, errSet);
+  }
   if (expectedInvariantId !== undefined) {
-    const invMatched =
-      parsed.invariantIds.includes(expectedInvariantId) ||
-      div.fieldPath === expectedInvariantId;
+    const invMatched = invSet.has(expectedInvariantId);
     if (!invMatched) return false;
   }
   if (expectedErrorCode !== undefined) {
-    const errMatched =
-      parsed.errorCodes.includes(expectedErrorCode) ||
-      div.phase === expectedErrorCode;
+    const errMatched = errSet.has(expectedErrorCode);
     if (!errMatched) return false;
   }
   return true;
