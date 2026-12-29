@@ -958,12 +958,98 @@ const witnessCase = (index: number, entry: WitnessCase) => {
   );
 };
 
+const LEADING_CASES: ReadonlyArray<
+  readonly [index: number, entry: WitnessCase]
+> = [
+  [55, ["mutatesRequest", 0, ["adapter-failure"]]],
+  [2, ["trustsPendingResume", 14, ["spend-while-halted"]]],
+  [46, ["silentTransaction", 1, ["undeclared-transaction"]]],
+];
+const MIDDLE_CASES: ReadonlyArray<
+  readonly [index: number, entry: WitnessCase]
+> = [
+  [5, ["earlyResume", 14, []]],
+  [53, ["hiddenState", 0, ["nondeterministic-adapter"]]],
+  [15, ["resumedBulk", 1, ["undeclared-transaction"]]],
+  [0, ["lateRead", 6, []]],
+  [14, ["staleCheck", 12, ["epoch-conflict"]]],
+  [16, ["lazyRecovery", 13, ["phantom-write"]]],
+  [19, ["secondCrash", 5, ["lost-write"]]],
+  [17, ["inventsOnRecover", 5, ["phantom-write"]]],
+  [49, ["replaysOnRecover", 0, ["recovery-not-idempotent"]]],
+  [50, ["bulkRecover", 1, ["undeclared-transaction"]]],
+  [27, ["globalExternalId", 1, ["unjustified-refusal"]]],
+  [8, ["checksLast", 2, ["expired-delivery"]]],
+  [22, ["noLock", 1, ["torn-state"]]],
+  [20, ["mutatesLater", 0, ["adapter-failure"]]],
+  [23, ["staleCheck", 8, ["over-allocation"]]],
+  [35, ["narrowNonceWindow", 2, ["unjustified-refusal"]]],
+  [10, ["checksLast", 4, ["expired-nonce"]]],
+  [7, ["acceptsStale", 7, ["stale-version-accepted"]]],
+  [13, ["acceptsTwice", 2, ["duplicate-acceptance"]]],
+  [3, ["trustsStaleResume", 16, ["spend-while-halted"]]],
+  [43, ["strandedLock", 1, ["deadlock", "torn-state"]]],
+  [6, ["earlyResume", 15, []]],
+  [12, ["acceptsTwice", 1, ["duplicate-acceptance"]]],
+  [34, ["flickersNewer", 11, ["spend-while-halted"]]],
+  [11, ["checksLast", 7, ["stale-version-accepted"]]],
+  [4, ["withdrawsResume", 6, ["spend-while-halted"]]],
+  [18, ["undoesOnRetry", 5, ["lost-write"]]],
+  [
+    36,
+    [
+      "overwriteSubject",
+      7,
+      ["stale-event-overwrite", "stale-version-accepted"],
+    ],
+  ],
+  [26, ["ignoreIdentity", 1, ["double-spend"]]],
+  [40, ["clockOrdered", 3, ["unjustified-refusal"]]],
+  [31, ["ignoreNonce", 0, ["event-replayed"]]],
+];
+const TRAILING_CASES: ReadonlyArray<
+  readonly [index: number, entry: WitnessCase]
+> = [
+  [38, ["equalEpoch", 3, ["stale-epoch-accepted", "torn-state"]]],
+  [
+    9,
+    ["checksLast", 3, ["epoch-regression", "spend-while-halted", "torn-state"]],
+  ],
+  [1, ["trustsPendingResume", 6, []]],
+  [21, ["noJournal", 0, ["torn-state"]]],
+  [24, ["staleCheck", 9, ["epoch-conflict", "epoch-regression", "torn-state"]]],
+  [25, ["ignoreCap", 8, ["over-allocation"]]],
+  [28, ["conflictingPayload", 0, ["phantom-duplicate"]]],
+  [29, ["ignoreTtl", 2, ["expired-delivery"]]],
+  [30, ["ttlInclusive", 2, ["expired-delivery"]]],
+  [32, ["wideNonceWindow", 4, ["expired-nonce"]]],
+  [33, ["flickersActive", 10, ["spend-while-halted"]]],
+  [
+    37,
+    [
+      "ignoreEpoch",
+      3,
+      ["epoch-regression", "stale-epoch-accepted", "torn-state"],
+    ],
+  ],
+  [39, ["clockOrdered", 0, ["stale-epoch-accepted"]]],
+  [41, ["ignoreHalt", 3, ["spend-while-halted"]]],
+  [42, ["refuseAll", 1, ["unjustified-refusal"]]],
+  [44, ["neverDone", 1, ["step-budget-exceeded"]]],
+  [45, ["countsForever", 5, ["step-budget-exceeded"]]],
+  [47, ["forgetsOnRecover", 1, ["lost-write"]]],
+  [48, ["forgetsOnRecover", 3, ["epoch-regression"]]],
+  [51, ["reportsLost", 1, ["lost-write"]]],
+  [52, ["appliesRefused", 8, ["over-allocation", "phantom-write"]]],
+  [54, ["mutatesInput", 0, ["adapter-failure"]]],
+  [56, ["throws", 0, ["adapter-failure"]]],
+  [57, ["notCloneable", 0, ["adapter-failure"]]],
+  [58, ["malformedStep", 0, ["adapter-failure"]]],
+  [59, ["wrongObservation", 0, ["invalid-observation"]]],
+];
+
 describe("adversarial seam harness", () => {
-  witnessCase(55, ["mutatesRequest", 0, ["adapter-failure"]]);
-
-  witnessCase(2, ["trustsPendingResume", 14, ["spend-while-halted"]]);
-
-  witnessCase(46, ["silentTransaction", 1, ["undeclared-transaction"]]);
+  for (const [index, entry] of LEADING_CASES) witnessCase(index, entry);
 
   it.effect(
     "refuses malformed, vacuous, and unfinished explorations",
@@ -1006,71 +1092,7 @@ describe("adversarial seam harness", () => {
     90_000
   );
 
-  witnessCase(5, ["earlyResume", 14, []]);
-
-  witnessCase(53, ["hiddenState", 0, ["nondeterministic-adapter"]]);
-
-  witnessCase(15, ["resumedBulk", 1, ["undeclared-transaction"]]);
-
-  witnessCase(0, ["lateRead", 6, []]);
-
-  witnessCase(14, ["staleCheck", 12, ["epoch-conflict"]]);
-
-  witnessCase(16, ["lazyRecovery", 13, ["phantom-write"]]);
-
-  witnessCase(19, ["secondCrash", 5, ["lost-write"]]);
-
-  witnessCase(17, ["inventsOnRecover", 5, ["phantom-write"]]);
-
-  witnessCase(49, ["replaysOnRecover", 0, ["recovery-not-idempotent"]]);
-
-  witnessCase(50, ["bulkRecover", 1, ["undeclared-transaction"]]);
-
-  witnessCase(27, ["globalExternalId", 1, ["unjustified-refusal"]]);
-
-  witnessCase(8, ["checksLast", 2, ["expired-delivery"]]);
-
-  witnessCase(22, ["noLock", 1, ["torn-state"]]);
-
-  witnessCase(20, ["mutatesLater", 0, ["adapter-failure"]]);
-
-  witnessCase(23, ["staleCheck", 8, ["over-allocation"]]);
-
-  witnessCase(35, ["narrowNonceWindow", 2, ["unjustified-refusal"]]);
-
-  witnessCase(10, ["checksLast", 4, ["expired-nonce"]]);
-
-  witnessCase(7, ["acceptsStale", 7, ["stale-version-accepted"]]);
-
-  witnessCase(13, ["acceptsTwice", 2, ["duplicate-acceptance"]]);
-
-  witnessCase(3, ["trustsStaleResume", 16, ["spend-while-halted"]]);
-
-  witnessCase(43, ["strandedLock", 1, ["deadlock", "torn-state"]]);
-
-  witnessCase(6, ["earlyResume", 15, []]);
-
-  witnessCase(12, ["acceptsTwice", 1, ["duplicate-acceptance"]]);
-
-  witnessCase(34, ["flickersNewer", 11, ["spend-while-halted"]]);
-
-  witnessCase(11, ["checksLast", 7, ["stale-version-accepted"]]);
-
-  witnessCase(4, ["withdrawsResume", 6, ["spend-while-halted"]]);
-
-  witnessCase(18, ["undoesOnRetry", 5, ["lost-write"]]);
-
-  witnessCase(36, [
-    "overwriteSubject",
-    7,
-    ["stale-event-overwrite", "stale-version-accepted"],
-  ]);
-
-  witnessCase(26, ["ignoreIdentity", 1, ["double-spend"]]);
-
-  witnessCase(40, ["clockOrdered", 3, ["unjustified-refusal"]]);
-
-  witnessCase(31, ["ignoreNonce", 0, ["event-replayed"]]);
+  for (const [index, entry] of MIDDLE_CASES) witnessCase(index, entry);
 
   it.effect(
     "accepts a journaled ledger under every standard scenario with each fault exercised",
@@ -1094,69 +1116,7 @@ describe("adversarial seam harness", () => {
     90_000
   );
 
-  witnessCase(38, ["equalEpoch", 3, ["stale-epoch-accepted", "torn-state"]]);
-
-  witnessCase(9, [
-    "checksLast",
-    3,
-    ["epoch-regression", "spend-while-halted", "torn-state"],
-  ]);
-
-  witnessCase(1, ["trustsPendingResume", 6, []]);
-
-  witnessCase(21, ["noJournal", 0, ["torn-state"]]);
-
-  witnessCase(24, [
-    "staleCheck",
-    9,
-    ["epoch-conflict", "epoch-regression", "torn-state"],
-  ]);
-
-  witnessCase(25, ["ignoreCap", 8, ["over-allocation"]]);
-
-  witnessCase(28, ["conflictingPayload", 0, ["phantom-duplicate"]]);
-
-  witnessCase(29, ["ignoreTtl", 2, ["expired-delivery"]]);
-
-  witnessCase(30, ["ttlInclusive", 2, ["expired-delivery"]]);
-
-  witnessCase(32, ["wideNonceWindow", 4, ["expired-nonce"]]);
-
-  witnessCase(33, ["flickersActive", 10, ["spend-while-halted"]]);
-
-  witnessCase(37, [
-    "ignoreEpoch",
-    3,
-    ["epoch-regression", "stale-epoch-accepted", "torn-state"],
-  ]);
-
-  witnessCase(39, ["clockOrdered", 0, ["stale-epoch-accepted"]]);
-
-  witnessCase(41, ["ignoreHalt", 3, ["spend-while-halted"]]);
-
-  witnessCase(42, ["refuseAll", 1, ["unjustified-refusal"]]);
-
-  witnessCase(44, ["neverDone", 1, ["step-budget-exceeded"]]);
-
-  witnessCase(45, ["countsForever", 5, ["step-budget-exceeded"]]);
-
-  witnessCase(47, ["forgetsOnRecover", 1, ["lost-write"]]);
-
-  witnessCase(48, ["forgetsOnRecover", 3, ["epoch-regression"]]);
-
-  witnessCase(51, ["reportsLost", 1, ["lost-write"]]);
-
-  witnessCase(52, ["appliesRefused", 8, ["over-allocation", "phantom-write"]]);
-
-  witnessCase(54, ["mutatesInput", 0, ["adapter-failure"]]);
-
-  witnessCase(56, ["throws", 0, ["adapter-failure"]]);
-
-  witnessCase(57, ["notCloneable", 0, ["adapter-failure"]]);
-
-  witnessCase(58, ["malformedStep", 0, ["adapter-failure"]]);
-
-  witnessCase(59, ["wrongObservation", 0, ["invalid-observation"]]);
+  for (const [index, entry] of TRAILING_CASES) witnessCase(index, entry);
 
   it.effect(
     "agrees with independent predicates on random small scenarios",
