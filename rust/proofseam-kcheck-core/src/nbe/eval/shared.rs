@@ -22,7 +22,11 @@ const DEEP_MAX_KEY: usize = (1 << 14) + 2;
 
 #[inline]
 pub(super) fn eligible(core: &Core<'_>, term: TermId) -> bool {
-    let info = core.heap.terms.get(term);
+    eligible_as(core, term, core.heap.terms.get(term))
+}
+
+#[inline]
+pub(super) fn eligible_as(core: &Core<'_>, term: TermId, info: &Term) -> bool {
     info.size() > LARGE
         && !info.closed()
         && core.caches.enabled(7)

@@ -823,6 +823,17 @@ impl<'a> Terms<'a> {
     }
 
     #[inline]
+    pub(super) const fn base(&self) -> &'a [Term] {
+        self.base
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn outside(&self, id: TermId) -> Term {
+        *self.get(id)
+    }
+
+    #[inline]
     pub(super) fn levels(&self, id: u32) -> &[LevelId] {
         self.meta.levels(id)
     }
