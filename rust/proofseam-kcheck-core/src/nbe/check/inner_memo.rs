@@ -1245,10 +1245,34 @@ pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, _goa
     }
 }
 
+#[inline]
+pub(super) fn pair_reach(
+    heap: &Heap<'_>,
+    (term, scope, own): (TermId, &Scope, Val),
+    (goal, frame, other): (TermId, &Scope, Val),
+) -> Res<u32> {
+    Ok(reach_from(heap, term, scope, own)?.max(reach_from(heap, goal, frame, other)?))
+}
+
+#[inline]
+pub(super) fn reach_from(heap: &Heap<'_>, term: TermId, scope: &Scope, newest: Val) -> Res<u32> {
+    if newest != Val::NONE && near(heap, term) {
+        Ok(heap.level(newest))
+    } else {
+        heap.reach(term, scope)
+    }
+}
+
+#[inline]
+fn near(heap: &Heap<'_>, term: TermId) -> bool {
+    term.is_base() && !heap.terms.get(term).uses_far()
+}
+
 fn enter_binder<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
     scope: &Scope,
+    newest: &mut Val,
     ty: TermId,
     body: TermId,
 ) -> Res<(LevelId, Scope)> {
@@ -1257,11 +1281,12 @@ fn enter_binder<'a>(
     let (level, domain) = host.op(Op::CheckSort(ty, scope, used))?;
     let (heap, _) = host.parts();
     let local = if used {
-        let depth = heap.reach(term, scope)?.max(heap.level(domain));
+        let depth = reach_from(heap, term, scope, *newest)?.max(heap.level(domain));
         heap.local(depth, domain)?
     } else {
         Val::NONE
     };
+    *newest = local;
     Ok((LevelId(level.0), heap.deepen(scope, local)?))
 }
 
@@ -1287,6 +1312,76 @@ fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Ke
     Ok(Inner::Miss)
 }
 
+#[cold]
+#[inline(never)]
+fn try_grow_push<T>(vec: &mut Vec<T>, item: T) -> bool {
+    if vec.try_reserve(1).is_err() || vec.len() == vec.capacity() {
+        return false;
+    }
+    vec.push(item);
+    true
+}
+
+#[inline]
+fn try_push<T>(vec: &mut Vec<T>, item: T) -> bool {
+    if vec.len() < vec.capacity() {
+        vec.push(item);
+        true
+    } else {
+        try_grow_push(vec, item)
+    }
+}
+
+#[inline]
+fn try_push_res<T>(vec: &mut Vec<T>, item: T) -> Res<()> {
+    if try_push(vec, item) {
+        Ok(())
+    } else {
+        Err(Fail::Nodes.into())
+    }
+}
+
+#[cfg(test)]
+fn try_push_with<T>(
+    vec: &mut Vec<T>,
+    item: T,
+    reserve: impl FnOnce(&mut Vec<T>, usize) -> bool,
+) -> bool {
+    if vec.len() < vec.capacity() || (reserve(vec, 1) && vec.len() < vec.capacity()) {
+        vec.push(item);
+        true
+    } else {
+        false
+    }
+}
+
+fn build_pi_ready_with(
+    levels: &mut LevelArena,
+    domains: &[LevelId],
+    mut level: LevelId,
+    missed: &mut Vec<(usize, Key)>,
+    reserve: impl FnOnce(&mut Vec<(LevelId, Key)>, usize) -> bool,
+) -> Res<(LevelId, Vec<(LevelId, Key)>)> {
+    let mut ready = Vec::new();
+    let can_record = missed.is_empty()
+        || (reserve(&mut ready, missed.len()) && ready.capacity() >= missed.len());
+    if !can_record {
+        missed.clear();
+    }
+    for (idx, &domain) in domains.iter().enumerate().rev() {
+        level = levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
+        if can_record
+            && missed.last().is_some_and(|&(at, _)| at == idx)
+            && let Some((_, key)) = missed.pop()
+            && ready.len() < ready.capacity()
+        {
+            ready.push((level, key));
+        }
+    }
+    Ok((level, ready))
+}
+
+#[inline(never)]
 pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope) -> Res<Val> {
     memoized(host, true, |host, missed| {
         check_body_inner(host, term, scope, missed)
@@ -1323,7 +1418,9 @@ fn probe_body<'a>(
             hit(Event::CheckKnown);
             return Ok(true);
         }
-        FitProbe::Miss(entry) => missed.push(entry),
+        FitProbe::Miss(entry) => {
+            let _ = try_push(missed, entry);
+        }
         FitProbe::Skip => {}
     }
     let mut key = Key::EMPTY;
@@ -1338,6 +1435,7 @@ fn check_body_inner<'a>(
 ) -> Res<Val> {
     let (mut term, mut scope) = (term, *scope);
     let mut binders = 0_usize;
+    let mut newest = Val::NONE;
     let mut hit_tail = false;
     while let Node::Lam(ty, body) = host.node(term) {
         if binders > 0 && probe_body(host, term, &scope, missed)? {
@@ -1345,7 +1443,7 @@ fn check_body_inner<'a>(
             break;
         }
         let _ = host.op(Op::Tick)?;
-        (_, scope) = enter_binder(host, term, &scope, ty, body)?;
+        (_, scope) = enter_binder(host, term, &scope, &mut newest, ty, body)?;
         term = body;
         binders = binders.saturating_add(1);
     }
@@ -1357,6 +1455,7 @@ fn check_body_inner<'a>(
     Ok(if binders == 1 { fixed } else { Val::NONE })
 }
 
+#[inline(never)]
 pub(super) fn check_pi<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
@@ -1365,6 +1464,7 @@ pub(super) fn check_pi<'a>(
     let (mut term, mut scope) = (term, *scope);
     let mut domains = Vec::new();
     let mut missed = Vec::new();
+    let mut newest = Val::NONE;
     let mut tail_level = None;
     while let Node::Pi(ty, body) = host.node(term) {
         if !domains.is_empty() {
@@ -1375,31 +1475,26 @@ pub(super) fn check_pi<'a>(
                     tail_level = Some(LevelId(found.0));
                     break;
                 }
-                Inner::Miss => missed.push((domains.len(), key)),
+                Inner::Miss => {
+                    let _ = try_push(&mut missed, (domains.len(), key));
+                }
                 Inner::Skip => {}
             }
         }
         let _ = host.op(Op::Tick)?;
         let level;
-        (level, scope) = enter_binder(host, term, &scope, ty, body)?;
-        domains.push(level);
+        (level, scope) = enter_binder(host, term, &scope, &mut newest, ty, body)?;
+        try_push_res(&mut domains, level)?;
         term = body;
     }
-    let mut level = match tail_level {
+    let level = match tail_level {
         Some(level) => level,
         None => LevelId(host.op(Op::CheckSort(term, &scope, false))?.0.0),
     };
-    let mut ready = Vec::with_capacity(missed.len());
-    for (idx, &domain) in domains.iter().enumerate().rev() {
-        let (_, levels) = host.parts();
-        level = levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
-        if missed.last().is_some_and(|&(at, _)| at == idx)
-            && let Some((_, key)) = missed.pop()
-        {
-            ready.push((level, key));
-        }
-    }
-    Ok((level, ready))
+    let (_, levels) = host.parts();
+    build_pi_ready_with(levels, &domains, level, &mut missed, |ready, need| {
+        ready.try_reserve_exact(need).is_ok()
+    })
 }
 
 pub(super) fn store_pi<'a>(host: &mut impl Host<'a>, ready: Vec<(LevelId, Key)>) -> Res<()> {
@@ -1415,6 +1510,7 @@ pub(super) fn store_pi<'a>(host: &mut impl Host<'a>, ready: Vec<(LevelId, Key)>)
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn check_let<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
@@ -1434,9 +1530,11 @@ pub(super) fn check_let<'a>(
                         reused = Some((found_ty, found_val));
                         break;
                     }
-                    missed.push(key);
+                    let _ = try_push(&mut missed, key);
                 }
-                Inner::Miss => missed.push(key),
+                Inner::Miss => {
+                    let _ = try_push(&mut missed, key);
+                }
                 Inner::Skip => {}
             }
         }
@@ -1602,13 +1700,13 @@ fn memoized<'a, H: Host<'a>, T>(
 
 pub(super) fn check_against<'a>(
     host: &mut impl Host<'a>,
-    term: TermId,
+    (term, closed): (TermId, Val),
     scope: &Scope,
     expected: Val,
 ) -> Res<()> {
     let start = host.parts().0.vars_len();
     let result = memoized(host, false, |host, missed| {
-        check_against_inner(host, term, scope, expected, missed)
+        check_against_inner(host, (term, closed), scope, expected, missed)
     });
     host.parts().0.truncate_vars(start);
     result
@@ -1616,7 +1714,7 @@ pub(super) fn check_against<'a>(
 
 fn check_against_inner<'a>(
     host: &mut impl Host<'a>,
-    term: TermId,
+    (term, mut closed): (TermId, Val),
     scope: &Scope,
     expected: Val,
     missed: &mut Vec<FitKey>,
@@ -1631,6 +1729,7 @@ fn check_against_inner<'a>(
                 return Err(Fail::Invalid.into());
             };
             let _ = host.op(Op::Tick)?;
+            closed = Val::NONE;
             let (_, own) = host.op(Op::CheckSort(ty, &scope, true))?;
             let domain = host.op(Op::Domain(expected))?.0;
             if host.op(Op::Conv(own, domain))?.0 == Val::NONE {
@@ -1647,6 +1746,8 @@ fn check_against_inner<'a>(
         };
         let mut goal = goal;
         let mut frame = host.parts().0.opened(expected)?;
+        let (mut own_top, mut goal_top) = (closed, expected);
+        closed = Val::NONE;
         while let Node::Lam(ty, body) = host.node(term)
             && let Node::Pi(domain, codomain) = host.node(goal)
         {
@@ -1656,7 +1757,9 @@ fn check_against_inner<'a>(
                         hit(Event::ExpectFits);
                         return Ok(());
                     }
-                    FitProbe::Miss(entry) => missed.push(entry),
+                    FitProbe::Miss(entry) => {
+                        let _ = try_push(missed, entry);
+                    }
                     FitProbe::Skip => {}
                 }
             }
@@ -1666,14 +1769,12 @@ fn check_against_inner<'a>(
             let _ = host.op(Op::Expect(own, domain, &frame))?;
             let (heap, _) = host.parts();
             let local = if used {
-                let level = heap
-                    .reach(term, &scope)?
-                    .max(heap.reach(goal, &frame)?)
-                    .max(heap.level(own));
-                heap.local(level, own)?
+                let level = pair_reach(heap, (term, &scope, own_top), (goal, &frame, goal_top))?;
+                heap.local(level.max(heap.level(own)), own)?
             } else {
                 Val::NONE
             };
+            (own_top, goal_top) = (local, local);
             scope = heap.deepen_pair(&scope, &mut frame, local)?;
             term = body;
             goal = codomain;
@@ -1693,3 +1794,98 @@ fn check_against_inner<'a>(
 #[cfg(test)]
 #[path = "inner_memo_test.rs"]
 mod inner_memo_test;
+
+#[cfg(test)]
+mod alloc_refusal_tests {
+    use alloc::vec::Vec;
+
+    use super::{build_pi_ready_with, try_push_with};
+    use crate::level::{LevelArena, LevelId};
+    use crate::nbe::fail::{Code, Fail};
+    use crate::nbe::recall::Key;
+    use crate::nbe::value::Val;
+
+    #[test]
+    fn try_push_with_refuses_without_mutating_vec() {
+        let mut items: Vec<u32> = Vec::new();
+        assert!(!try_push_with(&mut items, 7, |_, _| false));
+        assert_eq!(items.len(), 0);
+        assert_eq!(items.capacity(), 0);
+        assert!(try_push_with(&mut items, 7, |buf, n| buf
+            .try_reserve_exact(n)
+            .is_ok()));
+        assert_eq!(items.as_slice(), &[7]);
+        assert!(!try_push_with(&mut items, 8, |_, _| false));
+        assert_eq!(items.as_slice(), &[7]);
+        assert!(!try_push_with(&mut items, 9, |_, _| true));
+        assert_eq!(items.as_slice(), &[7]);
+    }
+
+    #[test]
+    fn check_pi_ready_refusal_preserves_level_and_clears_optional_memo() -> Result<(), Code> {
+        let mut levels = LevelArena::new();
+        let zero = levels.zero();
+        let one = levels.succ(zero).ok_or(Fail::Nodes)?;
+        let two = levels.succ(one).ok_or(Fail::Nodes)?;
+        let domains = [one, two, zero];
+        let k0 = Key {
+            cell: Val(11),
+            ..Key::EMPTY
+        };
+        let k2 = Key {
+            cell: Val(22),
+            ..Key::EMPTY
+        };
+        let mut missed_refused = alloc::vec![(0_usize, k0), (2_usize, k2)];
+        let (lvl_refused, ready_refused) =
+            build_pi_ready_with(&mut levels, &domains, one, &mut missed_refused, |_, _| {
+                false
+            })?;
+        assert!(ready_refused.is_empty());
+        assert!(missed_refused.is_empty());
+
+        let mut missed_short = alloc::vec![(0_usize, k0), (2_usize, k2)];
+        let (lvl_short, ready_short) =
+            build_pi_ready_with(&mut levels, &domains, one, &mut missed_short, |buf, _| {
+                buf.try_reserve_exact(1).is_ok()
+            })?;
+        assert_eq!(lvl_short, lvl_refused);
+        assert!(ready_short.is_empty());
+
+        let mut missed_ok = alloc::vec![(0_usize, k0), (2_usize, k2)];
+        let (lvl_ok, ready_ok) =
+            build_pi_ready_with(&mut levels, &domains, one, &mut missed_ok, |buf, n| {
+                buf.try_reserve_exact(n).is_ok()
+            })?;
+        assert_eq!(lvl_ok, lvl_refused);
+        assert_eq!(ready_ok.len(), 2);
+        assert_eq!(ready_ok.first().map(|(_, k)| k.cell), Some(Val(22)));
+        assert_eq!(ready_ok.get(1).map(|(_, k)| k.cell), Some(Val(11)));
+        assert!(missed_ok.is_empty());
+        let inner = levels.mk_imax(two, one).ok_or(Fail::Nodes)?;
+        let expected = LevelId(levels.mk_imax(one, inner).ok_or(Fail::Nodes)?.0);
+        assert_eq!(lvl_ok, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn optional_missed_refusal_keeps_indices_strictly_increasing() {
+        let mut missed: Vec<(usize, Key)> = Vec::new();
+        for idx in 0..8_usize {
+            let allow = idx % 2 == 0;
+            let key = Key {
+                cell: Val(u32::try_from(idx).unwrap_or(0)),
+                ..Key::EMPTY
+            };
+            let _ = try_push_with(&mut missed, (idx, key), |buf, n| {
+                allow && buf.try_reserve_exact(n).is_ok()
+            });
+        }
+        for pair in missed.windows(2) {
+            if let [a, b] = pair {
+                assert!(a.0 < b.0);
+            }
+        }
+        assert!(missed.iter().all(|&(idx, _)| idx < 8));
+    }
+}

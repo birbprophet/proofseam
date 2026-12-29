@@ -1,12 +1,14 @@
+mod fit;
 mod proj_cache;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+pub(super) use self::fit::{Fit, Place, fits_ready};
 pub(super) use self::proj_cache::{PROJ_CACHE_VALS, ProjAnchor, ProjCache, ProjEntry};
 use super::fail::{Fail, Res};
 use super::table::{hash1, index, pair};
-use super::term::{Node, TermId, Terms};
+use super::term::{Node, Term, TermId, Terms};
 use super::value::{Cell, DEEP, Heap, Scope, Val};
 use crate::env::QuotKind;
 use crate::level::{LevelId, NameId};
@@ -169,6 +171,7 @@ impl TelParam {
     pub(super) const BVAR: u8 = 8;
     pub(super) const SMALL_FIT: u8 = 16;
     pub(super) const PI_ZERO_PARAMS: u8 = 32;
+    pub(super) const TINY: u8 = 64;
 
     pub(super) const fn has(self, flag: u8) -> bool {
         self.flags & flag != 0
@@ -211,6 +214,7 @@ pub(super) trait TelHost<'a> {
     fn tel_enabled(&self, bit: u32) -> bool;
     fn tel_fixed_get(&self, term: TermId) -> Val;
     fn tel_fixed_set(&mut self, term: TermId, val: Val);
+    fn tel_rooted_get(&self, term: TermId, root: u32) -> Val;
     fn tel_type_get(&self, val: Val) -> Val;
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)>;
     fn tel_peel_steps(&mut self, cur: Val) -> Res<(Val, Val, usize)>;
@@ -230,7 +234,7 @@ pub(super) trait TelHost<'a> {
 }
 
 #[inline]
-fn resolve_const_tel<'a, H: TelHost<'a>>(
+pub(super) fn resolve_const_tel<'a, H: TelHost<'a>>(
     host: &mut H,
     name: NameId,
     need: usize,
@@ -240,6 +244,15 @@ fn resolve_const_tel<'a, H: TelHost<'a>>(
     {
         return (span.done || need <= index(span.len)).then_some((span, index(span.arity)));
     }
+    build_const_tel(host, name, need)
+}
+
+#[inline(never)]
+fn build_const_tel<'a, H: TelHost<'a>>(
+    host: &mut H,
+    name: NameId,
+    need: usize,
+) -> Option<(TelSpan, usize)> {
     let (ty, arity) = host.tel_lookup(name)?;
     if !ty.is_base() || !matches!(host.tel_heap().terms.node(ty), Node::Pi(..)) {
         return None;
@@ -253,7 +266,7 @@ fn resolve_const_tel<'a, H: TelHost<'a>>(
 }
 
 #[inline]
-fn eval_tel_result<'a, H: TelHost<'a>>(
+pub(super) fn eval_tel_result<'a, H: TelHost<'a>>(
     host: &mut H,
     span: TelSpan,
     consumed: usize,
@@ -285,7 +298,11 @@ fn eval_tel_result<'a, H: TelHost<'a>>(
     host.tel_eval(span.body, scope)
 }
 
-fn eval_tel_domain<'a, H: TelHost<'a>>(host: &mut H, param: TelParam, scope: &Scope) -> Res<Val> {
+pub(super) fn eval_tel_domain<'a, H: TelHost<'a>>(
+    host: &mut H,
+    param: TelParam,
+    scope: &Scope,
+) -> Res<Val> {
     if param.has(TelParam::BVAR) {
         let known = host.tel_heap().peek(scope, param.bvar);
         if known != Val::NONE {
@@ -335,15 +352,19 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
         return Ok(());
     }
     let expected = host.tel_eval(wanted, scope)?;
+    if expected == actual {
+        return Ok(());
+    }
     reconcile_val_entry(host, actual, expected)
 }
 
 #[inline]
-fn expect_tel<'a, H: TelHost<'a>>(
+pub(super) fn expect_tel<'a, H: TelHost<'a>>(
     host: &mut H,
     actual: Val,
     param: TelParam,
     scope: &Scope,
+    root: u32,
 ) -> Res<()> {
     if param.has(TelParam::BVAR) {
         let expected = host.tel_heap().peek(scope, param.bvar);
@@ -357,27 +378,34 @@ fn expect_tel<'a, H: TelHost<'a>>(
         return reconcile_val_entry(host, actual, wanted);
     }
     if param.has(TelParam::CLOSED) {
-        let expected = if param.has(TelParam::ZERO_PARAMS) {
-            let known = host.tel_fixed_get(param.domain);
-            if known == Val::NONE {
-                host.tel_eval(param.domain, scope)?
-            } else {
-                known
-            }
+        let known = if root == 0 || param.has(TelParam::ZERO_PARAMS) {
+            host.tel_fixed_get(param.domain)
         } else {
+            host.tel_rooted_get(param.domain, root)
+        };
+        let expected = if known == Val::NONE {
             host.tel_eval(param.domain, scope)?
+        } else {
+            known
         };
         if expected == actual {
             return Ok(());
         }
         return reconcile_val_entry(host, actual, expected);
     }
-    if param.has(TelParam::SMALL_FIT)
-        && fits_val_entry(host, param.domain, scope, actual, FIT_SIZE)?
-    {
+    let fits = if param.has(TelParam::TINY) {
+        fits_small(host, param.domain, scope, actual)?
+    } else {
+        param.has(TelParam::SMALL_FIT)
+            && fits_mixed_guarded(host, param.domain, scope, actual, FIT_SIZE)?
+    };
+    if fits {
         return Ok(());
     }
     let expected = host.tel_eval(param.domain, scope)?;
+    if expected == actual {
+        return Ok(());
+    }
     reconcile_val_entry(host, actual, expected)
 }
 
@@ -618,6 +646,20 @@ fn fits_small_template(terms: &Terms<'_>, term: TermId, max_size: u32) -> bool {
 }
 
 #[inline]
+pub(super) fn fits_small<'a, H: TelHost<'a>>(
+    host: &mut H,
+    term: TermId,
+    scope: &Scope,
+    actual: Val,
+) -> Res<bool> {
+    match fits_ready(host, term, scope, actual) {
+        Fit::Yes => Ok(true),
+        Fit::No => Ok(false),
+        Fit::Rest(at) => fits_from(host, scope, at),
+    }
+}
+
+#[inline]
 fn fits_val_entry<'a, H: TelHost<'a>>(
     host: &mut H,
     wanted: TermId,
@@ -627,7 +669,7 @@ fn fits_val_entry<'a, H: TelHost<'a>>(
 ) -> Res<bool> {
     let info = host.tel_heap().terms.get(wanted);
     if info.size() <= fit_size {
-        return fits_entry(host, wanted, scope, actual);
+        return fits_small(host, wanted, scope, actual);
     }
     fits_mixed_guarded(host, wanted, scope, actual, fit_size)
 }
@@ -811,13 +853,13 @@ fn fits_mixed_entry<'a, H: TelHost<'a>>(
     }
 }
 
-fn fits_entry<'a, H: TelHost<'a>>(
-    host: &mut H,
-    term: TermId,
-    scope: &Scope,
-    actual: Val,
-) -> Res<bool> {
-    let (mut term, mut actual, mut past) = (term, actual, 0_usize);
+#[inline(never)]
+pub(super) fn fits_from<'a, H: TelHost<'a>>(host: &mut H, scope: &Scope, at: Place) -> Res<bool> {
+    let Place {
+        mut term,
+        mut actual,
+        mut past,
+    } = at;
     loop {
         let known = tel_leaf(host, term, scope);
         if known != Val::NONE {
@@ -840,7 +882,15 @@ fn fits_entry<'a, H: TelHost<'a>>(
             };
             let known = tel_leaf(host, x, scope);
             let same = if known == Val::NONE {
-                fits_entry(host, x, scope, arg)?
+                fits_from(
+                    host,
+                    scope,
+                    Place {
+                        term: x,
+                        actual: arg,
+                        past: 0,
+                    },
+                )?
             } else {
                 known == arg
             };
@@ -883,6 +933,90 @@ fn fits_entry<'a, H: TelHost<'a>>(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn try_grow_push<T>(vec: &mut Vec<T>, item: T) -> Res<()> {
+    if vec.try_reserve(1).is_err() || vec.len() == vec.capacity() {
+        return Err(Fail::Nodes.into());
+    }
+    vec.push(item);
+    Ok(())
+}
+
+#[inline]
+fn try_push<T>(vec: &mut Vec<T>, item: T) -> Res<()> {
+    if vec.len() < vec.capacity() {
+        vec.push(item);
+        Ok(())
+    } else {
+        try_grow_push(vec, item)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn try_grow_push_pair<T>(first: &mut Vec<T>, a: T, second: &mut Vec<T>, b: T) -> bool {
+    if first.len() == first.capacity()
+        && (first.try_reserve(1).is_err() || first.len() == first.capacity())
+    {
+        return false;
+    }
+    if second.len() == second.capacity()
+        && (second.try_reserve(1).is_err() || second.len() == second.capacity())
+    {
+        return false;
+    }
+    first.push(a);
+    second.push(b);
+    true
+}
+
+#[inline]
+fn try_push_pair<T>(first: &mut Vec<T>, a: T, second: &mut Vec<T>, b: T) -> bool {
+    if first.len() < first.capacity() && second.len() < second.capacity() {
+        first.push(a);
+        second.push(b);
+        true
+    } else {
+        try_grow_push_pair(first, a, second, b)
+    }
+}
+
+#[cfg(test)]
+fn try_push_with<T>(
+    vec: &mut Vec<T>,
+    item: T,
+    reserve: impl FnOnce(&mut Vec<T>, usize) -> bool,
+) -> Res<()> {
+    if vec.len() < vec.capacity() || (reserve(vec, 1) && vec.len() < vec.capacity()) {
+        vec.push(item);
+        Ok(())
+    } else {
+        Err(Fail::Nodes.into())
+    }
+}
+
+#[cfg(test)]
+fn try_push_pair_with<T>(
+    first: &mut Vec<T>,
+    a: T,
+    second: &mut Vec<T>,
+    b: T,
+    mut reserve: impl FnMut(&mut Vec<T>, usize) -> bool,
+) -> bool {
+    if first.len() == first.capacity() && (!reserve(first, 1) || first.len() == first.capacity()) {
+        return false;
+    }
+    if second.len() == second.capacity()
+        && (!reserve(second, 1) || second.len() == second.capacity())
+    {
+        return false;
+    }
+    first.push(a);
+    second.push(b);
+    true
+}
+
 pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
     host: &mut H,
     mut value: Val,
@@ -901,7 +1035,7 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
             let arg = host.tel_check_goal(arg, scope, expected, true)?;
             ty = host.tel_codomain(ty, arg)?;
             if want {
-                host.tel_parts().1.push(arg);
+                try_push(host.tel_parts().1, arg)?;
             }
             continue;
         };
@@ -925,7 +1059,7 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
                 val
             };
             if want {
-                host.tel_parts().1.push(found);
+                try_push(host.tel_parts().1, found)?;
             }
             host.tel_parts().0.grow(&mut frame, found)?;
             body = inner;
@@ -954,7 +1088,7 @@ pub(super) fn check_app_tail_entry<'a, H: TelHost<'a>>(
     Ok((ty, if want { value } else { Val::NONE }))
 }
 
-fn const_head_val<'a, H: TelHost<'a>>(
+pub(super) fn const_head_val<'a, H: TelHost<'a>>(
     host: &mut H,
     head: TermId,
     name: NameId,
@@ -1009,15 +1143,15 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
                 let expected = eval_tel_domain(host, param, frame.scope())?;
                 host.tel_check_goal(arg, ctx.scope, expected, used)?
             } else if let Some((value, ty)) = host.tel_ready(anode, arg, ctx.scope) {
-                expect_tel(host, ty, param, frame.scope())?;
+                expect_tel(host, ty, param, frame.scope(), root)?;
                 value
             } else {
                 let (val, ty) = host.tel_check(arg, ctx.scope, used)?;
-                expect_tel(host, ty, param, frame.scope())?;
+                expect_tel(host, ty, param, frame.scope(), root)?;
                 val
             };
             if ctx.want {
-                host.tel_parts().1.push(found);
+                try_push(host.tel_parts().1, found)?;
             }
             if dep || bound {
                 host.tel_parts()
@@ -1208,6 +1342,11 @@ impl TelCache {
         self.pool.get(index(span.start).wrapping_add(at)).copied()
     }
 
+    #[inline]
+    pub(super) fn param_at(&self, at: usize) -> Option<TelParam> {
+        self.pool.get(at).copied()
+    }
+
     #[cfg(test)]
     pub(super) fn ensure(
         &mut self,
@@ -1227,6 +1366,31 @@ impl TelCache {
         need: usize,
         arity: u32,
     ) -> Option<TelSpan> {
+        self.ensure_with_arity_with(
+            terms,
+            name,
+            ty,
+            need,
+            arity,
+            (
+                |pool: &mut Vec<TelParam>, more| pool.try_reserve(more).is_ok(),
+                |slots: &mut Vec<TelSpan>, more| slots.try_reserve_exact(more).is_ok(),
+            ),
+        )
+    }
+
+    fn ensure_with_arity_with(
+        &mut self,
+        terms: &Terms<'_>,
+        name: NameId,
+        ty: TermId,
+        need: usize,
+        arity: u32,
+        (reserve_pool, reserve_slots): (
+            impl FnOnce(&mut Vec<TelParam>, usize) -> bool,
+            impl FnOnce(&mut Vec<TelSpan>, usize) -> bool,
+        ),
+    ) -> Option<TelSpan> {
         if let Some(existing) = self.get(name, ty)
             && (index(existing.len) >= need
                 || existing.done
@@ -1238,39 +1402,69 @@ impl TelCache {
         let limit = need.min(TEL_MAX_PARAMS);
         let start_len = existing.map_or(0, |s| index(s.len));
         let extra = limit.saturating_sub(start_len);
-        let tail_extend = existing
-            .is_some_and(|s| index(s.start).saturating_add(index(s.len)) == self.pool.len());
+        let orig_pool_len = self.pool.len();
+        let tail_extend =
+            existing.is_some_and(|s| index(s.start).saturating_add(index(s.len)) == orig_pool_len);
         let required = if tail_extend { extra } else { limit };
-        if self.pool.len().saturating_add(required) > TEL_CACHE_PARAMS {
+        if orig_pool_len.saturating_add(required) > TEL_CACHE_PARAMS {
             return existing;
         }
+        let copy_range = match existing {
+            Some(_) if tail_extend => None,
+            Some(old) => {
+                let old_start = index(old.start);
+                let old_end = old_start.saturating_add(index(old.len));
+                if old_end > orig_pool_len {
+                    return existing;
+                }
+                Some(old_start..old_end)
+            }
+            None => None,
+        };
         let (start, mut body) = match existing {
             Some(old) if tail_extend => (old.start, old.body),
             Some(old) => {
-                let Ok(new_start) = u32::try_from(self.pool.len()) else {
+                let Ok(new_start) = u32::try_from(orig_pool_len) else {
                     return existing;
                 };
-                let old_start = index(old.start);
-                let old_end = old_start.saturating_add(index(old.len));
-                if old_end > self.pool.len() {
-                    return None;
-                }
-                self.pool.extend_from_within(old_start..old_end);
                 (new_start, old.body)
             }
             None => {
-                let Ok(new_start) = u32::try_from(self.pool.len()) else {
+                let Ok(new_start) = u32::try_from(orig_pool_len) else {
                     return None;
                 };
                 (new_start, ty)
             }
         };
-        let mut count = start_len;
-        let orig_pool_len = self.pool.len();
-        while count < limit
-            && let Some(inner) = self.push_tel_param(terms, body)
+        if self.slots.is_empty()
+            && (!reserve_slots(&mut self.slots, TEL_CACHE_SLOTS)
+                || self.slots.capacity() < TEL_CACHE_SLOTS)
         {
-            body = inner;
+            return existing;
+        }
+        if self.pool.capacity().saturating_sub(orig_pool_len) < required
+            && (!reserve_pool(&mut self.pool, required)
+                || self.pool.capacity().saturating_sub(orig_pool_len) < required)
+        {
+            return existing;
+        }
+        if let Some(range) = copy_range {
+            if self.pool.capacity().saturating_sub(orig_pool_len) < range.len() {
+                return existing;
+            }
+            self.pool.extend_from_within(range);
+        }
+        let mut count = start_len;
+        let mut info = terms.get(body);
+        while count < limit && matches!(info.node, Node::Pi(..)) {
+            if self.pool.len() >= self.pool.capacity() {
+                self.pool.truncate(orig_pool_len);
+                return existing;
+            }
+            let Some((inner, inner_info)) = self.push_tel_param(terms, body, info) else {
+                break;
+            };
+            (body, info) = (inner, inner_info);
             count = count.wrapping_add(1);
         }
         if count == 0 {
@@ -1281,8 +1475,12 @@ impl TelCache {
             self.pool.truncate(orig_pool_len);
             return None;
         };
-        let span = Self::finish_tel_span(terms, name, ty, body, start, len, arity);
+        let span = Self::finish_tel_span(name, ty, (body, info), start, len, arity);
         if self.slots.is_empty() {
+            if self.slots.capacity() < TEL_CACHE_SLOTS {
+                self.pool.truncate(orig_pool_len);
+                return existing;
+            }
             self.slots.resize(TEL_CACHE_SLOTS, TelSpan::EMPTY);
         }
         if let Some(slot) = self.slots.get_mut(Self::slot(name)) {
@@ -1294,11 +1492,19 @@ impl TelCache {
         Some(span)
     }
 
-    fn push_tel_param(&mut self, terms: &Terms<'_>, pi: TermId) -> Option<TermId> {
-        let pi_info = terms.get(pi);
+    #[inline]
+    fn push_tel_param<'t>(
+        &mut self,
+        terms: &'t Terms<'_>,
+        pi: TermId,
+        pi_info: &Term,
+    ) -> Option<(TermId, &'t Term)> {
         let Node::Pi(domain, inner) = pi_info.node else {
             return None;
         };
+        if self.pool.len() == self.pool.capacity() {
+            return None;
+        }
         let dom_info = terms.get(domain);
         let inner_info = terms.get(inner);
         let mut flags = 0_u8;
@@ -1316,6 +1522,9 @@ impl TelCache {
             }
         } else if fits_small_template(terms, domain, FIT_SIZE) {
             flags |= TelParam::SMALL_FIT;
+            if dom_info.size() <= FIT_SIZE {
+                flags |= TelParam::TINY;
+            }
         }
         if pi_info.closed() && pi_info.params() == 0 {
             flags |= TelParam::PI_ZERO_PARAMS;
@@ -1326,19 +1535,17 @@ impl TelCache {
             bvar,
             flags,
         });
-        Some(inner)
+        Some((inner, inner_info))
     }
 
-    fn finish_tel_span(
-        terms: &Terms<'_>,
+    const fn finish_tel_span(
         name: NameId,
         ty: TermId,
-        body: TermId,
+        (body, body_info): (TermId, &Term),
         start: u32,
         len: u32,
         arity: u32,
     ) -> TelSpan {
-        let body_info = terms.get(body);
         let done = !matches!(body_info.node, Node::Pi(..));
         let mut body_flags = 0_u8;
         let mut body_bvar = 0_u32;
@@ -1597,7 +1804,7 @@ fn eval_app_vars<'a, H: ProjHost<'a>>(
             let before = {
                 let (_, args) = host.heap_and_args();
                 let before = args.len();
-                args.push(arg);
+                try_push(args, arg)?;
                 before
             };
             let start = *base.get_or_insert(before);
@@ -1823,9 +2030,9 @@ fn step_cached<'a, H: ProjHost<'a>>(
             } else {
                 Ok(Val::NONE)
             };
-            if let Ok(value) = maybe_val {
-                entry.domains.push(domain);
-                entry.vars.push(value);
+            if let Ok(value) = maybe_val
+                && try_push_pair(&mut entry.domains, domain, &mut entry.vars, value)
+            {
                 entry.body = inner;
                 entry.next = field.wrapping_add(1);
                 if strict && entry.strict_ok == field {
@@ -1839,8 +2046,9 @@ fn step_cached<'a, H: ProjHost<'a>>(
         } else {
             Val::NONE
         };
-        entry.domains.push(domain);
-        entry.vars.push(value);
+        if !try_push_pair(&mut entry.domains, domain, &mut entry.vars, value) {
+            return Err(Fail::Nodes.into());
+        }
         entry.body = inner;
         entry.next = field.wrapping_add(1);
         if strict && entry.strict_ok == field {
@@ -1946,4 +2154,175 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
         let _ = host.tick_op(TickOp::Put(entry));
     }
     result
+}
+
+#[cfg(test)]
+mod alloc_refusal_tests {
+    use alloc::format;
+    use alloc::vec::Vec;
+
+    use super::{TelCache, try_push_pair_with, try_push_with};
+    use crate::nbe::fail::{Code, Fail};
+    use crate::nbe::model::script::{Made, Script, Session, Setup};
+    use crate::nbe::value::Val;
+
+    #[test]
+    fn try_push_and_pair_refuse_atomically_on_oom() {
+        let mut args: Vec<Val> = Vec::new();
+        assert_eq!(
+            try_push_with(&mut args, Val(1), |_, _| false),
+            Err(Code::from(Fail::Nodes))
+        );
+        assert_eq!(args.len(), 0);
+        assert_eq!(
+            try_push_with(&mut args, Val(1), |buf, n| buf.try_reserve_exact(n).is_ok()),
+            Ok(())
+        );
+        assert_eq!(args.as_slice(), &[Val(1)]);
+
+        let mut domains: Vec<Val> = Vec::new();
+        let mut vars: Vec<Val> = Vec::new();
+        let mut calls = 0_usize;
+        assert!(!try_push_pair_with(
+            &mut domains,
+            Val(10),
+            &mut vars,
+            Val(20),
+            |buf, n| {
+                calls = calls.saturating_add(1);
+                calls == 1 && buf.try_reserve_exact(n).is_ok()
+            }
+        ));
+        assert_eq!(domains.len(), 0);
+        assert_eq!(vars.len(), 0);
+
+        let mut domains2: Vec<Val> = Vec::new();
+        let mut vars2: Vec<Val> = Vec::new();
+        assert!(try_push_pair_with(
+            &mut domains2,
+            Val(10),
+            &mut vars2,
+            Val(20),
+            |buf, n| buf.try_reserve_exact(n).is_ok()
+        ));
+        assert_eq!(domains2.as_slice(), &[Val(10)]);
+        assert_eq!(vars2.as_slice(), &[Val(20)]);
+        assert!(!try_push_pair_with(
+            &mut domains2,
+            Val(30),
+            &mut vars2,
+            Val(40),
+            |_, _| false
+        ));
+        assert_eq!(domains2.as_slice(), &[Val(10)]);
+        assert_eq!(vars2.as_slice(), &[Val(20)]);
+    }
+
+    fn assert_tel_cache_empty(cache: &TelCache) {
+        assert_eq!(cache.slots.len(), 0);
+        assert_eq!(cache.pool.len(), 0);
+        assert_eq!(cache.held(), 0);
+        assert_eq!(cache.size(), 0);
+    }
+
+    #[test]
+    fn cold_and_warm_tel_cache_oom_preserves_invariants_and_allows_checks() -> Made<()> {
+        let script = Script::parse(
+            "(axiom A () Type) (axiom a () A) (axiom f () (-> A A)) (axiom g () (-> A A A)) (def result () A (f a))",
+        )?;
+        let mut session = Session::open(&script, Setup::PLAIN).map_err(|e| format!("{e:?}"))?;
+        session.run(&script).map_err(|e| format!("{e:?}"))?;
+        let mut outcome: Made<()> = Ok(());
+        session
+            .checker
+            .inside(&mut session.own.store, |core| {
+                outcome = (|| -> Made<()> {
+                    let f_name = core.names.lookup("f").ok_or("missing f")?;
+                    let g_name = core.names.lookup("g").ok_or("missing g")?;
+                    let f_ty = core.constant(f_name).ok_or("missing f const")?.ty;
+                    let g_ty = core.constant(g_name).ok_or("missing g const")?.ty;
+                    let terms = &core.heap.terms;
+                    let ok_pool = |pool: &mut Vec<_>, n| pool.try_reserve_exact(n).is_ok();
+                    let ok_slots = |slots: &mut Vec<_>, n| slots.try_reserve_exact(n).is_ok();
+
+                    let mut cache = TelCache::new();
+                    assert_eq!(
+                        cache.ensure_with_arity_with(
+                            terms,
+                            f_name,
+                            f_ty,
+                            1,
+                            0,
+                            (ok_pool, |_, _| false),
+                        ),
+                        None
+                    );
+                    assert_tel_cache_empty(&cache);
+                    assert_eq!(
+                        cache.ensure_with_arity_with(
+                            terms,
+                            f_name,
+                            f_ty,
+                            1,
+                            0,
+                            (|_, _| false, ok_slots),
+                        ),
+                        None
+                    );
+                    assert_tel_cache_empty(&cache);
+
+                    let g_one = cache
+                        .ensure_with_arity_with(terms, g_name, g_ty, 1, 0, (ok_pool, ok_slots))
+                        .ok_or("expected initial g span")?;
+                    let pool_before = cache.pool.len();
+                    let held_before = cache.held();
+                    assert_eq!(g_one.len, 1);
+
+                    let g_tail_refused = cache.ensure_with_arity_with(
+                        terms,
+                        g_name,
+                        g_ty,
+                        2,
+                        0,
+                        (|_, _| false, ok_slots),
+                    );
+                    assert_eq!(g_tail_refused, Some(g_one));
+                    assert_eq!(cache.pool.len(), pool_before);
+                    assert_eq!(cache.held(), held_before);
+
+                    let f_ok = cache
+                        .ensure_with_arity_with(terms, f_name, f_ty, 1, 0, (ok_pool, ok_slots))
+                        .ok_or("expected f span")?;
+                    assert_eq!(f_ok.len, 1);
+                    let pool_reloc = cache.pool.len();
+                    let held_reloc = cache.held();
+
+                    let g_reloc_refused = cache.ensure_with_arity_with(
+                        terms,
+                        g_name,
+                        g_ty,
+                        2,
+                        0,
+                        (|_, _| false, ok_slots),
+                    );
+                    assert_eq!(g_reloc_refused, Some(g_one));
+                    assert_eq!(cache.pool.len(), pool_reloc);
+                    assert_eq!(cache.held(), held_reloc);
+
+                    let g_two = cache
+                        .ensure_with_arity_with(terms, g_name, g_ty, 2, 0, (ok_pool, ok_slots))
+                        .ok_or("expected extended g span")?;
+                    assert_eq!(g_two.len, 2);
+                    assert!(cache.param(g_two, 0).is_some());
+                    assert!(cache.param(g_two, 1).is_some());
+                    Ok(())
+                })();
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        outcome?;
+
+        let mut again = Session::open(&script, Setup::PLAIN).map_err(|e| format!("{e:?}"))?;
+        again.run(&script).map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    }
 }

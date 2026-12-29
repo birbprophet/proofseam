@@ -873,7 +873,7 @@ fn budget_monotone_check_against_closed_single_open_and_random_dags() -> Made<()
 fn inner_steps(core: &mut Core<'_>, lam: TermId, scope: &Scope, goal: Option<Val>) -> Res<u64> {
     let before = core.steps;
     if let Some(expected) = goal {
-        inner_memo::check_against(core, lam, scope, expected)?;
+        inner_memo::check_against(core, (lam, Val::NONE), scope, expected)?;
     } else {
         let vars = core.heap.vars_len();
         let result = inner_memo::check_body(core, lam, scope);
@@ -1324,7 +1324,7 @@ fn wide_probe_and_saturation_preserve_heap_and_near_entries() -> Made<()> {
                 let expected = core.eval(pi, &scope)?;
                 let size = core.heap.size();
                 for _ in 0..2 {
-                    inner_memo::check_against(core, lam, &scope, expected)?;
+                    inner_memo::check_against(core, (lam, Val::NONE), &scope, expected)?;
                     let base = core.heap.vars_len();
                     inner_memo::check_body(core, lam, &scope)?;
                     core.heap.truncate_vars(base);
