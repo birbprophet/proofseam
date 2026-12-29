@@ -1,0 +1,213 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "lean/proofseam.lean",
+      "language": "lean",
+      "maxLines": 32,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/antitheater.lean",
+      "language": "lean",
+      "maxLines": 270,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/level.lean",
+      "language": "lean",
+      "maxLines": 204,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/policy.lean",
+      "language": "lean",
+      "maxLines": 107,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/quorum.lean",
+      "language": "lean",
+      "maxLines": 214,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/quorumkcheck.lean",
+      "language": "lean",
+      "maxLines": 75,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/replay.lean",
+      "language": "lean",
+      "maxLines": 101,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/vacuitygate.lean",
+      "language": "lean",
+      "maxLines": 108,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/verdictlattice.lean",
+      "language": "lean",
+      "maxLines": 123,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/zygotepool.lean",
+      "language": "lean",
+      "maxLines": 96,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/anti-theater.ts",
+      "language": "ts",
+      "maxLines": 152,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/policy.ts",
+      "language": "ts",
+      "maxLines": 119,
+      "markers": {
+        "axiom": 3
+      }
+    },
+    {
+      "path": "packages/core/src/contract/quorum.ts",
+      "language": "ts",
+      "maxLines": 194,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt.ts",
+      "language": "ts",
+      "maxLines": 1231,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/realize/rust-guard.ts",
+      "language": "ts",
+      "maxLines": 234,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/staged-exec.ts",
+      "language": "ts",
+      "maxLines": 300,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/anti-theater-evidence.ts",
+      "language": "ts",
+      "maxLines": 251,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/anti-theater-mint.ts",
+      "language": "ts",
+      "maxLines": 230,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/forbidden-decls.ts",
+      "language": "ts",
+      "maxLines": 90,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/lean-driver.ts",
+      "language": "ts",
+      "maxLines": 1850,
+      "markers": {
+        "unsafe": 7,
+        "partial": 26,
+        "@[implemented_by]": 4,
+        "enableInitializersExecution": 3
+      },
+      "embeddedLanguage": "lean"
+    },
+    {
+      "path": "packages/core/src/verifier/module-workers.ts",
+      "language": "ts",
+      "maxLines": 174,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/olean-stage.ts",
+      "language": "ts",
+      "maxLines": 109,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/sandbox.ts",
+      "language": "ts",
+      "maxLines": 937,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/admission.rs",
+      "language": "rust",
+      "maxLines": 6,
+      "markers": {
+        "admit": 1
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/error.rs",
+      "language": "rust",
+      "maxLines": 147,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/lib.rs",
+      "language": "rust",
+      "maxLines": 28,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/limits.rs",
+      "language": "rust",
+      "maxLines": 34,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/identity.rs",
+      "language": "rust",
+      "maxLines": 16,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/layer.rs",
+      "language": "rust",
+      "maxLines": 149,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/mod.rs",
+      "language": "rust",
+      "maxLines": 38,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/tally.rs",
+      "language": "rust",
+      "maxLines": 87,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/words.rs",
+      "language": "rust",
+      "maxLines": 78,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/policy.rs",
+      "language": "rust",
+      "maxLines": 145,
+      "markers": {}
+    }
+  ]
+}

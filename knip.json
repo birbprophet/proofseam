@@ -33,6 +33,7 @@
         "src/eager-import-guard.ts",
         "src/kcheck-alloc-guard.ts",
         "src/specs-anchor-guard.ts",
+        "src/tcb-manifest-guard.ts",
         "src/workflow-hygiene-guard.ts"
       ],
       "project": ["src/**/*.ts"],

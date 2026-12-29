@@ -411,6 +411,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/ops/src/specs-anchors-git.mbt.test.ts", 0.88],
   ["packages/ops/src/specs-anchors.mbt.test.ts", 1.38],
   ["packages/ops/src/step-limit.mbt.test.ts", 3.48],
+  ["packages/ops/src/tcb-manifest-guard.mbt.test.ts", 0.3],
 ]);
 const CORE_RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/src/base-statements.mbt.test.ts", 44.4],
