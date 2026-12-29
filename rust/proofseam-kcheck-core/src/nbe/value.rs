@@ -2285,6 +2285,10 @@ impl<'a> Heap<'a> {
 
     pub fn opened(&self, closure: Val) -> Result<Scope, Code> {
         let (term, env) = self.closure(closure).ok_or(Fail::Invalid)?;
+        if self.pool.is_empty() {
+            return Err(Fail::Nodes.into());
+        }
+        let root = *self.pool.get(index(env)).ok_or(Fail::Nodes)?;
         let info = self.terms.get(term);
         let range = self.terms.range(term, info);
         let deep = is_deep(range);
@@ -2295,7 +2299,7 @@ impl<'a> Heap<'a> {
             env,
             mask: if deep { 0 } else { info.mask },
             extent: range,
-            root: self.pool.get(index(env)).copied().unwrap_or(u32::MAX),
+            root,
             context: if env == 0 { 0 } else { UNKNOWN },
             chain: if deep {
                 self.pool.get(first).copied().unwrap_or(0)
@@ -2783,6 +2787,9 @@ impl<'a> Heap<'a> {
         first: TermId,
         scope: &Scope,
     ) -> Result<Val, Code> {
+        if self.pool.is_empty() {
+            return Err(Fail::Nodes.into());
+        }
         let range = self.terms.range(term, info);
         let level = self.terms.level(term);
         if !info.uses_far() && info.mask == 0 {
@@ -2853,6 +2860,9 @@ impl<'a> Heap<'a> {
             let env = 0;
             self.push_slot(shape.cell(term, env), level, Val::NONE)?
         } else {
+            if self.pool.is_empty() {
+                return Err(Fail::Nodes.into());
+            }
             let env = u32::try_from(self.pool.len()).map_err(|_| Fail::Nodes)?;
             if self.pool.len().saturating_add(1) > self.max_nodes() {
                 return Err(Fail::Nodes.into());
@@ -2913,6 +2923,9 @@ impl<'a> Heap<'a> {
                     level = level.max(self.level(Val(value)));
                 }
             }
+        }
+        if self.pool.is_empty() {
+            return Err(Fail::Nodes.into());
         }
         let env = u32::try_from(self.pool.len()).map_err(|_| Fail::Nodes)?;
         if self.pool.len().saturating_add(wanted.len()) > self.max_nodes() {
@@ -4741,6 +4754,54 @@ mod tests {
         let step65 = heap.app(full64, b)?;
         assert_eq!(heap.app_arity(step65), FLAT_APP_LIMIT.saturating_add(1));
 
+        Ok(())
+    }
+
+    #[test]
+    fn empty_pool_sentinel_fails_closed() -> Result<(), Code> {
+        let mut source = Source::new(NODES);
+        source.intern_levels(&[LevelId(0)]).ok_or(Fail::Nodes)?;
+        let levels = LevelArena::new();
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let sort0 = heap.make(Cell::Sort(LevelId(0)))?;
+        let a = heap.local(1, sort0)?;
+        let root = heap.root(0, 0)?;
+        let scoped = heap.scope(root)?;
+        let sort0_term = heap.terms.make(&levels, Node::Sort(LevelId(0)))?;
+        let bvar0 = heap.terms.make(&levels, Node::BVar(0))?;
+        let lam_closed = heap.terms.make(&levels, Node::Lam(sort0_term, bvar0))?;
+        let empty = heap.close(Shape::Lam, lam_closed, &scoped)?;
+        assert_eq!(heap.closure(empty).map(|(_, env)| env), Some(0));
+        assert_eq!(heap.opened(empty)?.root, 0);
+
+        let mut l2 = LevelArena::new();
+        let pl = l2.param(NameId(0)).ok_or(Fail::Invalid)?;
+        let rooted_term = heap.terms.make(&l2, Node::Sort(pl))?;
+        let rooted_scope = heap.scope(root)?;
+        let near_term = applied(&mut heap, &levels, &[0])?;
+        let near_scope = heap.bind(&scoped, a)?;
+
+        heap.pool = Vec::new();
+        assert_eq!(
+            heap.close(Shape::Lam, rooted_term, &rooted_scope),
+            Err(Fail::Nodes.into())
+        );
+        assert_eq!(
+            heap.close(Shape::Thunk, near_term, &near_scope),
+            Err(Fail::Nodes.into())
+        );
+        assert_eq!(
+            heap.close(Shape::Lam, lam_closed, &scoped),
+            Err(Fail::Nodes.into())
+        );
+        assert_eq!(heap.pool, [0_u32; 0]);
+        assert_eq!(heap.opened(empty).err(), Some(Code::from(Fail::Nodes)));
+
+        heap.pool.push(0);
+        assert_eq!(heap.opened(empty)?.root, 0);
+        let closed_rooted = heap.close(Shape::Lam, rooted_term, &rooted_scope)?;
+        assert_eq!(heap.opened(empty)?.root, 0);
+        assert_eq!(heap.opened(closed_rooted)?.root, root);
         Ok(())
     }
 
