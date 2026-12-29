@@ -354,23 +354,23 @@ const STACK_TEST_LIMITS: Limits = Limits {
     max_nodes: 1 << 21,
 };
 
-fn build_right_nested(depth: usize, open: bool, two_arg: bool) -> Made<(Tables, TermId, TermId)> {
+fn build_right_nested(depth: usize, open: bool, arity: usize) -> Made<(Tables, TermId, TermId)> {
     let mut tables = Tables::new(STACK_TEST_LIMITS, STACK_TEST_LIMITS.max_nodes);
     let empty = tables.intern_levels(&[]).ok_or("empty")?;
     let f_name = tables.intern_name("f").ok_or("f")?;
     let a_name = tables.intern_name("a").ok_or("a")?;
     let f = push(&mut tables, ExportNode::Const(f_name, empty))?;
     let a = push(&mut tables, ExportNode::Const(a_name, empty))?;
-    let head = if two_arg {
-        push(&mut tables, ExportNode::App(f, a))?
-    } else {
-        f
-    };
-    let mut cur = if open {
+    let leaf = if open {
         push(&mut tables, ExportNode::BVar(0))?
     } else {
         a
     };
+    let mut head = f;
+    for _ in 1..arity {
+        head = push(&mut tables, ExportNode::App(head, leaf))?;
+    }
+    let mut cur = leaf;
     for _ in 0..depth {
         cur = push(&mut tables, ExportNode::App(head, cur))?;
     }
@@ -387,9 +387,9 @@ fn run_on_2mib<T: Send + 'static>(work: impl FnOnce() -> Made<T> + Send + 'stati
     handle.join().map_err(|_| String::from("thread panic"))?
 }
 
-fn eval_nested(depth: usize, open: bool, two_arg: bool, switches: Switches) -> Made<Val> {
+fn eval_nested(depth: usize, open: bool, arity: usize, switches: Switches) -> Made<Val> {
     run_on_2mib(move || {
-        let (tables, root, a) = build_right_nested(depth, open, two_arg)?;
+        let (tables, root, a) = build_right_nested(depth, open, arity)?;
         let library = Library::new(Vec::new());
         let mut core = Core::new(&tables, &library, STACK_TEST_LIMITS, switches, true, None);
         let scope = if open {
@@ -410,15 +410,16 @@ fn eval_nested(depth: usize, open: bool, two_arg: bool, switches: Switches) -> M
 
 #[test]
 fn right_nested_apps_fit_within_2mib_stack() -> Made<()> {
-    for (depth, open, two_arg) in [
-        (4_500, false, false),
-        (6_000, true, false),
-        (4_500, false, true),
-        (6_000, true, true),
+    for (depth, open, arity) in [
+        (4_500, false, 1),
+        (4_500, false, 2),
+        (9_000, true, 1),
+        (9_000, true, 2),
+        (8_000, true, 3),
     ] {
-        let all = eval_nested(depth, open, two_arg, Switches::ALL)?;
-        let none = eval_nested(depth, open, two_arg, Switches::NONE)?;
-        assert_eq!(all, none, "depth={depth} open={open} two_arg={two_arg}");
+        let all = eval_nested(depth, open, arity, Switches::ALL)?;
+        let none = eval_nested(depth, open, arity, Switches::NONE)?;
+        assert_eq!(all, none, "depth={depth} open={open} arity={arity}");
     }
     Ok(())
 }

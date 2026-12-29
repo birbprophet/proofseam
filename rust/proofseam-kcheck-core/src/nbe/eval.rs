@@ -65,11 +65,7 @@ impl Core<'_> {
                 self.charge(info.node)?;
                 self.constant_at(name, levels, scope)?
             }
-            Node::App(f, x) => {
-                self.tick()?;
-                hit(Event::EvalApp);
-                self.eval_spine(f, x, scope)?
-            }
+            Node::App(f, x) => self.eval_spine(f, x, scope, true)?,
             _ => self.eval_node(term, scope)?,
         };
         self.store_closed(term, key, value);
@@ -160,8 +156,23 @@ impl Core<'_> {
         result
     }
 
-    #[inline(never)]
+    #[inline]
     fn eval_open_app(
+        &mut self,
+        term: TermId,
+        info: &Term,
+        f: TermId,
+        x: TermId,
+        scope: &Scope,
+    ) -> Res<Val> {
+        if shared::eligible_as(self, term, info) {
+            return self.eval_shared_open_app(term, info, f, x, scope);
+        }
+        self.eval_spine(f, x, scope, true)
+    }
+
+    #[inline(never)]
+    fn eval_shared_open_app(
         &mut self,
         term: TermId,
         info: &Term,
@@ -171,24 +182,21 @@ impl Core<'_> {
     ) -> Res<Val> {
         self.tick()?;
         hit(Event::EvalApp);
-        let mut key = Key::EMPTY;
-        let mut keyed = false;
-        if shared::eligible_as(self, term, info) {
-            hit(Event::EvalShared);
-            if !shared::fits_inline(info) {
-                return shared::eval_far_app(self, term, f, x, scope);
-            }
-            keyed = self.heap.key_near(term, info, scope, &mut key)?;
-            if keyed {
-                let known = self.caches.recall.find(&key).value;
-                if known != Val::NONE {
-                    hit(Event::EvalSharedHit);
-                    return Ok(known);
-                }
-            }
+        hit(Event::EvalShared);
+        if !shared::fits_inline(info) {
+            return shared::eval_far_app(self, term, f, x, scope);
         }
-        let value = self.eval_spine(f, x, scope)?;
-        if keyed && self.caches.enabled(7) {
+        let mut key = Key::EMPTY;
+        if !self.heap.key_near(term, info, scope, &mut key)? {
+            return self.eval_spine(f, x, scope, false);
+        }
+        let known = self.caches.recall.find(&key).value;
+        if known != Val::NONE {
+            hit(Event::EvalSharedHit);
+            return Ok(known);
+        }
+        let value = self.eval_spine(f, x, scope, false)?;
+        if self.caches.enabled(7) {
             let found = Found {
                 value,
                 ty: Val::NONE,
@@ -215,17 +223,115 @@ impl Core<'_> {
         Val::NONE
     }
 
-    #[inline(never)]
-    pub(super) fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
-        self.eval_spine(f, x, scope)
+    #[inline]
+    fn charge_app(&mut self, charge: bool) -> Res<()> {
+        if charge {
+            self.tick()?;
+            hit(Event::EvalApp);
+        }
+        Ok(())
     }
 
     #[inline]
-    fn eval_spine(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
+    pub(super) fn eval_app(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
+        self.eval_spine(f, x, scope, false)
+    }
+
+    #[inline(never)]
+    fn eval_spine(&mut self, f: TermId, x: TermId, scope: &Scope, charge: bool) -> Res<Val> {
+        if !self.heap.current(scope) {
+            return self.stale_spine(f, x, scope, charge);
+        }
+        let terms = self.heap.terms.base();
+        let Some(head_info) = terms.get(index(f.0)) else {
+            return self.outside_spine(f, x, scope, charge);
+        };
+        if let Node::App(f2, x2) = head_info.node
+            && !head_info.closed()
+        {
+            let Some(f2_info) = terms.get(index(f2.0)) else {
+                return self.wide_outside(f2, x2, x, scope, charge);
+            };
+            if let Node::App(_, _) = f2_info.node
+                && !f2_info.closed()
+            {
+                return self.wide_spine(f, x, scope, charge);
+            }
+            return self.pair_spine(f2, x2, x, scope, charge);
+        }
+        self.unary_spine(f, x, scope, charge)
+    }
+
+    #[inline(never)]
+    fn unary_spine(&mut self, f: TermId, x: TermId, scope: &Scope, charge: bool) -> Res<Val> {
+        self.charge_app(charge)?;
         self.enter()?;
-        let result = self.short_spine(f, x, scope);
+        let result = (|| {
+            let terms = self.heap.terms.base();
+            let head_info = terms.get(index(f.0)).ok_or(Fail::Invalid)?;
+            let arg = self.eval_arg(x, scope, terms)?;
+            let (value, redex) = self.eval_head(f, head_info, scope)?;
+            match self.heap.cell(value) {
+                Cell::Lam { .. } if redex => self.spill(value, &[arg], true),
+                Cell::App { .. } | Cell::AppStep { .. } => self.spill(value, &[arg], false),
+                _ => Ok(self.heap.app(value, arg)?),
+            }
+        })();
         self.leave();
         result
+    }
+
+    #[inline(never)]
+    fn pair_spine(
+        &mut self,
+        f2: TermId,
+        x2: TermId,
+        x: TermId,
+        scope: &Scope,
+        charge: bool,
+    ) -> Res<Val> {
+        self.charge_app(charge)?;
+        self.enter()?;
+        let result = (|| {
+            let terms = self.heap.terms.base();
+            let f2_info = terms.get(index(f2.0)).ok_or(Fail::Invalid)?;
+            let first = self.eval_arg(x, scope, terms)?;
+            let second = self.eval_arg(x2, scope, terms)?;
+            let (value, redex) = self.eval_head(f2, f2_info, scope)?;
+            match self.heap.cell(value) {
+                Cell::Lam { .. } if redex => self.spill(value, &[first, second], true),
+                Cell::App { .. } | Cell::AppStep { .. } => {
+                    self.spill(value, &[first, second], false)
+                }
+                _ => Ok(self.heap.apply(value, &[first, second])?),
+            }
+        })();
+        self.leave();
+        result
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn outside_spine(&mut self, f: TermId, x: TermId, scope: &Scope, charge: bool) -> Res<Val> {
+        self.charge_app(charge)?;
+        self.enter()?;
+        let terms = self.heap.terms.base();
+        let result = self
+            .eval_live(x, scope, terms)
+            .and_then(|arg| self.long_spine(&[], Some(arg), f, scope));
+        self.leave();
+        result
+    }
+
+    #[inline]
+    fn eval_arg(&mut self, term: TermId, scope: &Scope, terms: &[Term]) -> Res<Val> {
+        if let Some(info) = terms.get(index(term.0))
+            && let Node::App(f, x) = info.node
+            && !info.closed()
+        {
+            return self.eval_open_app(term, info, f, x, scope);
+        }
+        self.eval_live(term, scope, terms)
     }
 
     #[inline]
@@ -264,92 +370,69 @@ impl Core<'_> {
         }
     }
 
-    #[inline]
-    fn short_spine(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
-        if !self.heap.current(scope) {
-            return self.stale_spine(f, x, scope);
-        }
-        let terms = self.heap.terms.base();
-        let Some(head_info) = terms.get(index(f.0)) else {
-            let arg = self.eval_live(x, scope, terms)?;
-            return self.long_spine(&[], Some(arg), f, scope);
-        };
-        if let Node::App(f2, x2) = head_info.node
-            && !head_info.closed()
-        {
-            let Some(f2_info) = terms.get(index(f2.0)) else {
-                return self.wide_outside(f2, x2, x, scope);
-            };
-            if let Node::App(f3, x3) = f2_info.node
-                && !f2_info.closed()
-            {
-                return self.wide_spine(f3, x3, x2, x, scope);
-            }
-            let first = self.eval_live(x, scope, terms)?;
-            let second = self.eval_live(x2, scope, terms)?;
-            let (value, redex) = self.eval_head(f2, f2_info, scope)?;
-            return match self.heap.cell(value) {
-                Cell::Lam { .. } if redex => self.spill(value, &[first, second], true),
-                Cell::App { .. } | Cell::AppStep { .. } => {
-                    self.spill(value, &[first, second], false)
-                }
-                _ => Ok(self.heap.apply(value, &[first, second])?),
-            };
-        }
-        let arg = self.eval_live(x, scope, terms)?;
-        let (value, redex) = self.eval_head(f, head_info, scope)?;
-        match self.heap.cell(value) {
-            Cell::Lam { .. } if redex => self.spill(value, &[arg], true),
-            Cell::App { .. } | Cell::AppStep { .. } => self.spill(value, &[arg], false),
-            _ => Ok(self.heap.app(value, arg)?),
-        }
-    }
-
     #[cold]
     #[inline(never)]
-    fn wide_outside(&mut self, head: TermId, x2: TermId, x: TermId, scope: &Scope) -> Res<Val> {
-        let terms = self.heap.terms.base();
-        let first = self.eval_live(x, scope, terms)?;
-        let second = self.eval_live(x2, scope, terms)?;
-        self.long_spine(&[first, second], None, head, scope)
-    }
-
-    #[inline(never)]
-    fn wide_spine(
+    fn wide_outside(
         &mut self,
-        f3: TermId,
-        x3: TermId,
+        head: TermId,
         x2: TermId,
         x: TermId,
         scope: &Scope,
+        charge: bool,
     ) -> Res<Val> {
-        let terms = self.heap.terms.base();
-        let mut args = [Val::NONE; SHORT_APP];
-        let first = self.eval_live(x, scope, terms)?;
-        let second = self.eval_live(x2, scope, terms)?;
-        if let Some([s0, s1, ..]) = args.first_chunk_mut::<2>() {
-            *s0 = first;
-            *s1 = second;
-        }
-        let mut count = 2_usize;
-        let (mut head, mut last) = (f3, x3);
-        let info = loop {
-            let arg = self.eval_live(last, scope, terms)?;
-            let Some(slot) = args.get_mut(count) else {
-                return self.long_spine(&args, Some(arg), head, scope);
-            };
-            *slot = arg;
-            count = count.wrapping_add(1);
-            let Some(info) = terms.get(index(head.0)) else {
-                let own = args.get(..count).unwrap_or_default();
-                return self.long_spine(own, None, head, scope);
-            };
-            match info.node {
-                Node::App(f, x) if !info.closed() => (head, last) = (f, x),
-                _ => break info,
+        self.charge_app(charge)?;
+        self.enter()?;
+        let result = (|| {
+            let terms = self.heap.terms.base();
+            let first = self.eval_live(x, scope, terms)?;
+            let second = self.eval_live(x2, scope, terms)?;
+            self.long_spine(&[first, second], None, head, scope)
+        })();
+        self.leave();
+        result
+    }
+
+    #[inline(never)]
+    fn wide_spine(&mut self, f: TermId, x: TermId, scope: &Scope, charge: bool) -> Res<Val> {
+        self.charge_app(charge)?;
+        self.enter()?;
+        let result = (|| {
+            let terms = self.heap.terms.base();
+            let mut args = [Val::NONE; SHORT_APP];
+            let mut count = 0_usize;
+            let (mut head, mut last) = (f, x);
+            loop {
+                let arg = self.eval_live(last, scope, terms)?;
+                let Some(slot) = args.get_mut(count) else {
+                    return self.long_spine(&args, Some(arg), head, scope);
+                };
+                *slot = arg;
+                count = count.wrapping_add(1);
+                let Some(info) = terms.get(index(head.0)) else {
+                    let own = args.get(..count).unwrap_or_default();
+                    return self.long_spine(own, None, head, scope);
+                };
+                match info.node {
+                    Node::App(f, x) if !info.closed() => (head, last) = (f, x),
+                    _ => break,
+                }
             }
-        };
-        let (value, redex) = self.eval_head(head, info, scope)?;
+            self.finish_wide(head, scope, &args, count)
+        })();
+        self.leave();
+        result
+    }
+
+    #[inline(never)]
+    fn finish_wide(
+        &mut self,
+        head: TermId,
+        scope: &Scope,
+        args: &[Val; SHORT_APP],
+        count: usize,
+    ) -> Res<Val> {
+        let info = *self.heap.terms.get(head);
+        let (value, redex) = self.eval_head(head, &info, scope)?;
         match self.heap.cell(value) {
             Cell::Lam { .. } if redex => {
                 self.spill(value, args.get(..count).unwrap_or_default(), true)
@@ -357,7 +440,7 @@ impl Core<'_> {
             Cell::App { .. } | Cell::AppStep { .. } => {
                 self.spill(value, args.get(..count).unwrap_or_default(), false)
             }
-            _ => Ok(self.heap.apply_short(value, &args, count)?),
+            _ => Ok(self.heap.apply_short(value, args, count)?),
         }
     }
 
@@ -392,9 +475,14 @@ impl Core<'_> {
 
     #[cold]
     #[inline(never)]
-    fn stale_spine(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
-        let next = self.any_value(x, scope)?;
-        self.long_spine(&[], Some(next), f, scope)
+    fn stale_spine(&mut self, f: TermId, x: TermId, scope: &Scope, charge: bool) -> Res<Val> {
+        self.charge_app(charge)?;
+        self.enter()?;
+        let result = self
+            .any_value(x, scope)
+            .and_then(|next| self.long_spine(&[], Some(next), f, scope));
+        self.leave();
+        result
     }
 
     #[inline(never)]
