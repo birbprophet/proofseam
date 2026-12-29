@@ -25517,6 +25517,294 @@
           "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
         }
       ]
+    },
+    "packages/core/src/contract/test-receipt-integrity-seam.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/test-receipt-integrity-seam.ts"],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (FORBIDDEN_KEYS.has(name)) return name;",
+          "replace": "if (false) return name;",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (Arr.isArray(files) && files.length > MAX_TEST_RECEIPT_FILES) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "inline.length > MAX_TEST_RECEIPT_SOURCE_CHARS",
+          "replace": "false",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "s.content.length > MAX_TEST_RECEIPT_SOURCE_CHARS",
+          "replace": "false",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "const parsed = parseStrictJson(raw);\n  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);",
+          "replace": "const parsed = Result.try({ try: () => JSON.parse(raw) as unknown, catch: (e) => ({ message: String(e) }) });\n  if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "      files: kit.sortBy(Arr.map(input.files, canonicalFileEntry), (f) =>\n        canonicalJson([f.filePath, canonicalJson(f)])\n      ),",
+          "replace": "      files: Arr.map(input.files, canonicalFileEntry),",
+          "killedBy": "produces order-invariant digests across permutations and handles malformed UTF-16 sources"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (content.isWellFormed()) return sha256Digest(content);",
+          "replace": "if (true) return sha256Digest(content);",
+          "killedBy": "produces order-invariant digests across permutations and handles malformed UTF-16 sources"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "const accepted = capped.length === 0;",
+          "replace": "const accepted = true;",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "      p.minExecutedPassedTests < 1 ||\n      p.minExecutedAssertions < 1 ||\n      p.requireExecutedCountsOnPassed !== true",
+          "replace": "      p.minExecutedPassedTests < 0 ||\n      p.minExecutedAssertions < 1 ||\n      p.requireExecutedCountsOnPassed !== true",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "      p.minExecutedAssertions < 1 ||\n      p.requireExecutedCountsOnPassed !== true",
+          "replace": "      p.minExecutedAssertions < 0 ||\n      p.requireExecutedCountsOnPassed !== true",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "p.requireExecutedCountsOnPassed !== true",
+          "replace": "false",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (input.files.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (seenFiles.has(file.filePath)) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (requiredSet.has(req)) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (seenPaths.has(rec.filePath)) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "sumCounts !== file.totalTests",
+          "replace": "false",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "file.assertionCount !== file.executedAssertions",
+          "replace": "false",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (file.status === \"passed\" && file.failedTests > 0) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "          file.passedTests === 0 &&\n          file.skippedTests > 0 &&",
+          "replace": "          false &&",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "          file.passedTests === 0 &&\n          file.todoTests > 0 &&",
+          "replace": "          false &&",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (file.executedAssertions < minAssertions) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (!seenFiles.has(req)) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "input.files.length > 0 && (sumPassed < 1 || sumAssertions < 1)",
+          "replace": "input.files.length > 0 && false",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "      !Number.isSafeInteger(nextPassed) ||\n      !Number.isSafeInteger(nextFailed) ||",
+          "replace": "      false ||\n      !Number.isSafeInteger(nextFailed) ||",
+          "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (rec.inlineSource !== undefined && rec.inlineSource !== disk) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (sourceMissing) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (scanned !== undefined && scanned.parseErrors.length > 0) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (ctx === \"active\") activeResets.push(hit);\n    else deadBranchResets.push(hit);",
+          "replace": "activeResets.push(hit);",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (!hasResetModules) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (globalUncovered) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (envUncovered) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (hasSpyGlobal && !hasRestoreAllMocks) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (hasMock && !hasRestoreAllMocks && !hasUnmock) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "if (hoistedLines.length > 0 && scanState.hasAnyMock) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "terminated = true;",
+          "replace": "terminated = false;",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "const nextDeferred = hook !== null ? true : insideDeferredFn;",
+          "replace": "const nextDeferred = insideDeferredFn;",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "    (r) => r.kind === \"explicit-global-restore\" && r.target === target",
+          "replace": "    (r) => r.kind === \"explicit-global-restore\"",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "  if (record.sharedWorker === false || record.isolate === true) return false;\n  if (pool !== undefined)\n    return pool.sharedWorker === true || pool.isolate === false;\n  return true;",
+          "replace": "  if (record.sharedWorker === false || record.isolate === true) return false;\n  if (pool !== undefined)\n    return pool.sharedWorker === true || pool.isolate === false;\n  return false;",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        }
+      ]
+    },
+    "packages/cli/src/test-receipt-integrity-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "    if (mode.gate === \"test-receipt-integrity\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)\n          : evaluateTestReceiptIntegrityOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "    if (mode.gate === \"test-receipt-integrity\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)\n          : evaluateTestReceiptIntegrityOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "  \"test-receipt-integrity\": new Set([\"cwd\"]),",
+          "replace": "  \"test-receipt-integrity\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "        mode.cwd === undefined\n          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)\n          : evaluateTestReceiptIntegrityOnDisk({",
+          "replace": "        true\n          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)\n          : evaluateTestReceiptIntegrityOnDisk({",
+          "killedBy": "scans test source files on disk under --cwd with strict UTF-8 and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"test-receipt-integrity\",\n",
+          "replace": "",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate test-receipt-integrity [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|test-receipt-integrity",
+          "replace": "",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseTestReceiptIntegrity(outcome.message);",
+          "replace": "    if (false)\n      return C.refuseTestReceiptIntegrity(outcome.message);",
+          "killedBy": "scans test source files on disk under --cwd with strict UTF-8 and symlink checks"
+        }
+      ]
     }
   }
 }

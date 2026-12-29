@@ -107,6 +107,7 @@ proofseam gate refinement-precondition [INPUT] [--input PATH] [--cwd DIR] [--jso
 proofseam gate adversarial-revert-cost [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate host-premise-witness [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate env-binding [INPUT] [--input PATH] [--cwd DIR] [--json]
+proofseam gate test-receipt-integrity [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
 code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
@@ -133,6 +134,7 @@ proving bounded cumulative daily cost per identity and bounded global daily budg
 host-premise-witness verifies live-chain host/sysvar parameter witnesses with exact rational arithmetic, top-level invariant discharge of completeness premises (without sorry, custom axioms, or cycles), and refinement-target integrity against abstract-state or post-state weakening; --cwd DIR verifies optional Lean source theorem symbols on disk with strict UTF-8 and symlink-free path checks.
 env-binding verifies 1-to-1 coverage across worker runtime bindings, stack/IaC definitions, deploy wrapper scripts, and secret-grant static policy,
 detecting silent wrapper stripping and enforcing explicit default-off behavior when unset; --cwd DIR verifies optional source files, guard symbols, and shell unset directives on disk with strict UTF-8 and symlink-free path checks.
+test-receipt-integrity rejects skipped-only/todo-only/0-assertion "passed" test receipts, weak parser policies, count mismatches, missing required suites, and shared-worker globalThis/process.env/vi.mock mutations lacking active vi.resetModules() and class-matching teardown resets; --cwd DIR scans test source files on disk with strict UTF-8 and symlink-free path checks.
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
@@ -224,6 +226,7 @@ export const GateName = S.Literals([
   "adversarial-revert-cost",
   "host-premise-witness",
   "env-binding",
+  "test-receipt-integrity",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({
