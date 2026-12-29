@@ -1111,6 +1111,8 @@ const evaluateProgram = (
         bindPattern(st, env, p["parameter"], v, how);
         return;
       default:
+        if (!X.isClassifiedObligationNode(p))
+          unresolved.set(p, { kind: "unresolved", offset: X.startOf(p) });
     }
   };
   const isInertValue = (
@@ -2824,6 +2826,10 @@ const evaluateProgram = (
           invalidate,
         });
       default: {
+        if (!X.isClassifiedObligationNode(n)) {
+          unresolved.set(n, { kind: "unresolved", offset: X.startOf(n) });
+          return fresh();
+        }
         const parts = A.map(X.childrenOf(n), (c) => {
           const type = X.typeOf(c);
           return Str.endsWith("Expression")(type) ||
@@ -3285,6 +3291,8 @@ const evaluateProgram = (
         exec(st, env, n["body"]);
         return;
       default:
+        if (!X.isClassifiedObligationNode(n))
+          unresolved.set(n, { kind: "unresolved", offset: X.startOf(n) });
     }
   };
 
@@ -3325,6 +3333,15 @@ export const analyzeObligations = (input: {
   } = input;
   if (parsed.errors.length > 0) return [{ kind: "unresolved", offset: 0 }];
   const program: AstNode = { ...parsed.program };
+  const unhandled = X.findUnhandledObligationNodes(program);
+  if (unhandled.length > 0)
+    return A.sort(
+      A.map(unhandled, (u): ObligationFinding => ({
+        kind: "unresolved",
+        offset: u.start ?? 0,
+      })),
+      Order.mapInput(Order.Number, (f: ObligationFinding) => f.offset)
+    );
   return canTriggerObligation(program)
     ? evaluateProgram(program, source, workLimit, copiesEagerly)
     : [];

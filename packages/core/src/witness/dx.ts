@@ -15,6 +15,13 @@ import * as C from "../contract/index.ts";
 import { readUtf8Strict, unlinkedPath } from "../strict-utf8.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
 import {
+  classifyWithPreset,
+  type JsNode,
+  TS_JS_WALKER_PRESET,
+  type UnhandledAstNode,
+  walkAst,
+} from "./ast-walker.ts";
+import {
   type JsParseResult,
   parseSourceSync,
   resolveJsxFallback,
@@ -325,7 +332,6 @@ const lineForOffset = (starts: ReadonlyArray<number>, offset: number) => {
   }
   return Math.max(1, hi + 1);
 };
-const UNSAFE_TEXT_RE = /\b(?:eval|Function)\b/u;
 const DATE_RE = /\bDate\b/u;
 const MATH_RE = /\bMath\b/u;
 const RANDOM_RE = /\brandom\b/u;
@@ -351,54 +357,80 @@ const mayHaveOblText = (s: string): boolean =>
   DIRECT_OBL_RE.test(s) ||
   (FC_RE.test(s) && (FC_MEMBER_RE.test(s) || Str.includes("[")(s))) ||
   (GEN_RE.test(s) && PROP_RE.test(s));
-const SCAN_SKIP_KEYS = new Set([
-  "loc",
-  "start",
-  "end",
-  "extra",
-  "raw",
-  "range",
-]);
-const scanJsProgram = (
-  root: unknown,
-  onUnsafe: (offset: number) => void
-): boolean => {
+const DX_SCAN_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  handled: [
+    "CallExpression",
+    "ExportDefaultSpecifier",
+    "ExportNamespaceSpecifier",
+    "ExportSpecifier",
+    "Identifier",
+    "ImportDefaultSpecifier",
+    "ImportNamespaceSpecifier",
+    "ImportSpecifier",
+    "Literal",
+    "NewExpression",
+    "TSExternalModuleReference",
+    "TSImportEqualsDeclaration",
+    "TSQualifiedName",
+    "TemplateElement",
+  ],
+  preset: TS_JS_WALKER_PRESET,
+});
+
+export interface JsProgramScanResult {
+  readonly hasNd: boolean;
+  readonly unsafeOffsets: ReadonlyArray<number>;
+  readonly unhandled: ReadonlyArray<UnhandledAstNode<JsNode>>;
+}
+
+export const scanJsProgram = (root: unknown): JsProgramScanResult => {
   const seen = new Set<string>();
-  const walk = (node: unknown): void => {
-    if (A.isArray(node)) {
-      for (let i = 0; i < node.length; i += 1) walk(node[i]);
-      return;
-    }
-    if (!isRec(node)) return;
-    const type = node["type"];
-    if (type === "Identifier" && typeof node["name"] === "string")
-      seen.add(node["name"]);
-    else if (type === "Literal" && typeof node["value"] === "string")
-      seen.add(node["value"]);
-    else if (type === "TemplateElement") {
-      const val = node["value"];
-      if (isRec(val) && typeof val["cooked"] === "string")
-        seen.add(val["cooked"]);
-    } else if (type === "CallExpression") {
-      const raw = memberChain(node["callee"]);
-      const chain = raw ? stripGlobal(raw) : null;
-      if (chain) {
-        const name = A.join(chain, ".");
-        if (name === "eval" || name === "Function")
-          onUnsafe(typeof node["start"] === "number" ? node["start"] : 0);
-      }
-    } else if (type === "NewExpression") {
-      const raw = memberChain(node["callee"]);
-      const chain = raw ? stripGlobal(raw) : null;
-      if (chain && A.join(chain, ".") === "Function")
-        onUnsafe(typeof node["start"] === "number" ? node["start"] : 0);
-    }
-    for (const key in node) {
-      if (!SCAN_SKIP_KEYS.has(key) && Rec.has(node, key)) walk(node[key]);
-    }
+  const unsafeOffsets: Array<number> = [];
+  if (!isRec(root) || A.isArray(root))
+    return { hasNd: false, unsafeOffsets, unhandled: [] };
+  const result = walkAst({
+    adapter: TS_JS_WALKER_PRESET.adapter,
+    classification: DX_SCAN_CLASSIFICATION,
+    handlers: {
+      CallExpression: (node) => {
+        const raw = memberChain(node["callee"]);
+        const chain = raw ? stripGlobal(raw) : null;
+        if (chain) {
+          const name = A.join(chain, ".");
+          if (name === "eval" || name === "Function")
+            unsafeOffsets.push(
+              typeof node["start"] === "number" ? node["start"] : 0
+            );
+        }
+      },
+      Identifier: (node) => {
+        if (typeof node["name"] === "string") seen.add(node["name"]);
+      },
+      Literal: (node) => {
+        if (typeof node["value"] === "string") seen.add(node["value"]);
+      },
+      NewExpression: (node) => {
+        const raw = memberChain(node["callee"]);
+        const chain = raw ? stripGlobal(raw) : null;
+        if (chain && A.join(chain, ".") === "Function")
+          unsafeOffsets.push(
+            typeof node["start"] === "number" ? node["start"] : 0
+          );
+      },
+      TemplateElement: (node) => {
+        const val = node["value"];
+        if (isRec(val) && typeof val["cooked"] === "string")
+          seen.add(val["cooked"]);
+      },
+    },
+    root,
+  });
+  return {
+    hasNd: hasNondeterminismPotential(seen),
+    unsafeOffsets,
+    unhandled: result.unhandled,
   };
-  walk(root);
-  return hasNondeterminismPotential(seen);
 };
 const stripGlobal = (chain: ReadonlyArray<string>) =>
   chain[0] === "globalThis" || chain[0] === "window" || chain[0] === "self"
@@ -544,21 +576,31 @@ export const collectDiagnostics = (
     let cachedStarts: ReadonlyArray<number> | undefined;
     const startsOf = () => (cachedStarts ??= lineOffsets(i.source));
     const hasEscape = Str.includes("\\")(i.source);
-    const mayUnsafe = hasEscape || UNSAFE_TEXT_RE.test(i.source);
     const mayNd = hasEscape || mayHaveNdText(i.source);
     const mayObl =
       parsed.errors.length > 0 || hasEscape || mayHaveOblText(i.source);
-    if (mayUnsafe || mayNd) {
-      const unsafeOffsets: Array<number> = [];
-      const hasNd = scanJsProgram(parsed.program, (start) => {
-        unsafeOffsets.push(start);
-      });
-      if (mayNd && hasNd) recordNd(parsed, startsOf());
-      if (unsafeOffsets.length > 0) {
-        const starts = startsOf();
-        for (const start of unsafeOffsets)
-          record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
+    const scan = scanJsProgram(parsed.program);
+    if (scan.unhandled.length > 0) {
+      const starts = startsOf();
+      for (const u of scan.unhandled) {
+        const line = u.line ?? lineForOffset(starts, u.start ?? 0);
+        const key = `${String(line)}:PROOFSEAM_ANALYZER_REFUSAL:${u.kind}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          code: "PROOFSEAM_ANALYZER_REFUSAL",
+          severity: "error",
+          file: i.filename,
+          line,
+          message: `[unhandled-ast-node]: Unhandled AST node (${u.kind})`,
+        });
       }
+    }
+    if (mayNd && scan.hasNd) recordNd(parsed, startsOf());
+    if (scan.unsafeOffsets.length > 0) {
+      const starts = startsOf();
+      for (const start of scan.unsafeOffsets)
+        record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
     }
     if (mayObl) {
       const obligations = analyzeObligations({
