@@ -37,7 +37,7 @@ const maskRange = (chars: Array<string>, from: number, to: number): void => {
 
 const skipLineComment = (src: string, start: number): number => {
   let i = start + 2;
-  while (i < src.length && !isLineTerminator(src[i])) {
+  while (i < src.length && src[i] !== "\n") {
     i += 1;
   }
   return i;
@@ -91,13 +91,13 @@ const skipQuotedString = (
 
 const skipCharLiteral = (src: string, start: number): number | undefined => {
   const next = src[start + 1];
-  if (next === undefined || isLineTerminator(next)) {
+  if (next === undefined || next === "\n" || next === "\r") {
     return undefined;
   }
   if (next === "\\") {
     let i = start + 2;
     const esc = src[i];
-    if (esc === undefined || isLineTerminator(esc)) {
+    if (esc === undefined || esc === "\n" || esc === "\r") {
       return undefined;
     }
     if (esc === "x" && src[i + 3] === "'") {
@@ -105,7 +105,12 @@ const skipCharLiteral = (src: string, start: number): number | undefined => {
     }
     if (esc === "u" && src[i + 1] === "{") {
       i += 2;
-      while (i < src.length && src[i] !== "}" && !isLineTerminator(src[i])) {
+      while (
+        i < src.length &&
+        src[i] !== "}" &&
+        src[i] !== "\n" &&
+        src[i] !== "\r"
+      ) {
         i += 1;
       }
       return src[i] === "}" && src[i + 1] === "'" ? i + 2 : undefined;
@@ -489,41 +494,310 @@ const readMemberPropertyName = (
     : undefined;
 };
 
+const DYNAMIC_STRING_METHODS: ReadonlySet<string> = new Set([
+  "join",
+  "concat",
+  "replace",
+  "replaceAll",
+  "slice",
+  "substring",
+  "substr",
+  "repeat",
+  "split",
+]);
+
+const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set([
+  "globalThis",
+  "window",
+  "self",
+]);
+
+const EFFECT_NS_ALLOWED_METHODS: ReadonlyMap<
+  string,
+  ReadonlySet<string>
+> = new Map([
+  ["effect/Array", new Set(["join"])],
+  ["effect/String", new Set(["slice", "split"])],
+]);
+
+const collectEffectNamespaceImports = (
+  program: unknown
+): ReadonlyMap<string, string> => {
+  const imports = new Map<string, string>();
+  const shadowed = new Set<string>();
+  if (!isAstNode(program) || !Arr.isArray(program.body)) {
+    return imports;
+  }
+  for (const stmt of program.body) {
+    if (!isAstNode(stmt)) {
+      continue;
+    }
+    if (
+      stmt.type === "ImportDeclaration" &&
+      isAstNode(stmt.source) &&
+      typeof stmt.source.value === "string" &&
+      EFFECT_NS_ALLOWED_METHODS.has(stmt.source.value) &&
+      Arr.isArray(stmt.specifiers)
+    ) {
+      for (const spec of stmt.specifiers) {
+        if (
+          isAstNode(spec) &&
+          spec.type === "ImportNamespaceSpecifier" &&
+          isAstNode(spec.local) &&
+          spec.local.type === "Identifier" &&
+          typeof spec.local.name === "string"
+        ) {
+          imports.set(spec.local.name, stmt.source.value);
+        }
+      }
+    }
+  }
+  const checkPattern = (pattern: unknown): void => {
+    if (!isAstNode(pattern)) {
+      return;
+    }
+    if (pattern.type === "Identifier" && typeof pattern.name === "string") {
+      shadowed.add(pattern.name);
+      return;
+    }
+    if (pattern.type === "AssignmentPattern") {
+      checkPattern(pattern.left);
+      return;
+    }
+    if (pattern.type === "RestElement") {
+      checkPattern(pattern.argument);
+      return;
+    }
+    if (pattern.type === "ArrayPattern" && Arr.isArray(pattern.elements)) {
+      for (const el of pattern.elements) {
+        checkPattern(el);
+      }
+      return;
+    }
+    if (pattern.type === "ObjectPattern" && Arr.isArray(pattern.properties)) {
+      for (const prop of pattern.properties) {
+        if (!isAstNode(prop)) {
+          continue;
+        }
+        if (prop.type === "RestElement") {
+          checkPattern(prop.argument);
+        } else if (prop.type === "ObjectProperty") {
+          checkPattern(prop.value);
+        }
+      }
+    }
+  };
+  const walkShadows = (node: unknown): void => {
+    if (Arr.isArray(node)) {
+      for (const item of node) {
+        walkShadows(item);
+      }
+      return;
+    }
+    if (!isAstNode(node)) {
+      return;
+    }
+    if (node.type === "VariableDeclarator") {
+      checkPattern(node.id);
+    } else if (
+      node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression" ||
+      node.type === "ClassMethod" ||
+      node.type === "ObjectMethod"
+    ) {
+      if (isAstNode(node.id) && node.id.type === "Identifier") {
+        checkPattern(node.id);
+      }
+      if (Arr.isArray(node.params)) {
+        for (const param of node.params) {
+          checkPattern(param);
+        }
+      }
+    } else if (node.type === "ClassDeclaration") {
+      if (isAstNode(node.id) && node.id.type === "Identifier") {
+        checkPattern(node.id);
+      }
+    } else if (node.type === "CatchClause") {
+      checkPattern(node.param);
+    }
+    for (const [key, value] of Rec.toEntries(node)) {
+      if (AST_SKIP_KEYS.has(key)) {
+        continue;
+      }
+      walkShadows(value);
+    }
+  };
+  walkShadows(program);
+  for (const name of shadowed) {
+    imports.delete(name);
+  }
+  return imports;
+};
+
+const unwrapGlobalMember = (node: unknown): unknown => {
+  const unwrapped = unwrapExpression(node);
+  if (
+    isAstNode(unwrapped) &&
+    (unwrapped.type === "MemberExpression" ||
+      unwrapped.type === "OptionalMemberExpression")
+  ) {
+    const obj = unwrapExpression(unwrapped.object);
+    const prop = readMemberPropertyName(unwrapped);
+    if (
+      isAstNode(obj) &&
+      obj.type === "Identifier" &&
+      typeof obj.name === "string" &&
+      GLOBAL_OBJECT_NAMES.has(obj.name) &&
+      prop !== undefined
+    ) {
+      return { type: "Identifier", name: prop };
+    }
+  }
+  return unwrapped;
+};
+
+const isUndefinedExpr = (rawNode: unknown): boolean => {
+  const node = unwrapExpression(rawNode);
+  if (!isAstNode(node)) {
+    return false;
+  }
+  return (
+    (node.type === "Identifier" && node.name === "undefined") ||
+    (node.type === "UnaryExpression" && node.operator === "void")
+  );
+};
+
 const isDynamicStringCall = (
-  node: Record<string, unknown>
+  node: Record<string, unknown>,
+  effectNsImports: ReadonlyMap<string, string>
 ): string | undefined => {
+  if (node.type === "NewExpression") {
+    const callee = unwrapGlobalMember(node.callee);
+    if (isAstNode(callee) && callee.type === "Identifier") {
+      if (callee.name === "TextDecoder") {
+        return "TextDecoder";
+      }
+    }
+    return undefined;
+  }
   if (
     node.type !== "CallExpression" &&
     node.type !== "OptionalCallExpression"
   ) {
     return undefined;
   }
-  const callee = unwrapExpression(node.callee);
+  const callee = unwrapGlobalMember(node.callee);
+  if (!isAstNode(callee)) {
+    return undefined;
+  }
+  if (callee.type === "Identifier") {
+    if (callee.name === "atob") {
+      return "atob";
+    }
+    if (callee.name === "TextDecoder") {
+      return "TextDecoder";
+    }
+    return undefined;
+  }
   if (
-    !isAstNode(callee) ||
-    (callee.type !== "MemberExpression" &&
-      callee.type !== "OptionalMemberExpression")
+    callee.type !== "MemberExpression" &&
+    callee.type !== "OptionalMemberExpression"
   ) {
     return undefined;
   }
-  const obj = unwrapExpression(callee.object);
+  const rawObj = unwrapExpression(callee.object);
+  const obj = unwrapGlobalMember(callee.object);
   const prop = readMemberPropertyName(callee);
-  if (!isAstNode(obj) || obj.type !== "Identifier" || prop === undefined) {
+  if (prop === undefined) {
     return undefined;
   }
-  if (
-    obj.name === "String" &&
-    (prop === "fromCharCode" || prop === "fromCodePoint")
-  ) {
-    return `String.${prop}`;
+  if (isAstNode(obj) && obj.type === "Identifier") {
+    if (
+      obj.name === "String" &&
+      (prop === "fromCharCode" || prop === "fromCodePoint")
+    ) {
+      return `String.${prop}`;
+    }
+    if (obj.name === "Buffer" && prop === "from") {
+      return "Buffer.from";
+    }
+    if (obj.name === "Array" && prop === "from") {
+      return "Array.from";
+    }
+    if (
+      isAstNode(rawObj) &&
+      rawObj.type === "Identifier" &&
+      typeof rawObj.name === "string"
+    ) {
+      const moduleName = effectNsImports.get(rawObj.name);
+      if (moduleName !== undefined) {
+        const allowed = EFFECT_NS_ALLOWED_METHODS.get(moduleName);
+        if (allowed !== undefined && allowed.has(prop)) {
+          if (moduleName === "effect/Array" && prop === "join") {
+            const args = Arr.isArray(node.arguments) ? node.arguments : [];
+            const first =
+              args[0] !== undefined ? unwrapExpression(args[0]) : undefined;
+            if (isAstNode(first) && first.type === "ArrayExpression") {
+              return "Arr.join";
+            }
+          }
+          return undefined;
+        }
+      }
+    }
   }
-  if (obj.name === "Buffer" && prop === "from") {
-    return "Buffer.from";
+  if (
+    (prop === "call" || prop === "apply") &&
+    isAstNode(rawObj) &&
+    (rawObj.type === "MemberExpression" ||
+      rawObj.type === "OptionalMemberExpression")
+  ) {
+    const innerProp = readMemberPropertyName(rawObj);
+    if (innerProp !== undefined && DYNAMIC_STRING_METHODS.has(innerProp)) {
+      return `.${innerProp}.${prop}`;
+    }
+  }
+  if (DYNAMIC_STRING_METHODS.has(prop)) {
+    return `.${prop}`;
   }
   return undefined;
 };
 
-const evalStaticString = (rawNode: unknown): string | undefined => {
+const evalStaticArrayJoin = (
+  arrayNode: Record<string, unknown>,
+  sepNode: unknown,
+  effectNsImports: ReadonlyMap<string, string>
+): string | undefined => {
+  if (!Arr.isArray(arrayNode.elements)) {
+    return undefined;
+  }
+  let sep = ",";
+  if (sepNode !== undefined && !isUndefinedExpr(sepNode)) {
+    const evaluatedSep = evalStaticString(sepNode, effectNsImports);
+    if (evaluatedSep === undefined) {
+      return undefined;
+    }
+    sep = evaluatedSep;
+  }
+  const parts: Array<string> = [];
+  for (const elem of arrayNode.elements) {
+    if (elem === null || !isAstNode(elem) || elem.type === "SpreadElement") {
+      return undefined;
+    }
+    const evaluated = evalStaticString(elem, effectNsImports);
+    if (evaluated === undefined) {
+      return undefined;
+    }
+    parts.push(evaluated);
+  }
+  return Arr.join(parts, sep);
+};
+
+const evalStaticString = (
+  rawNode: unknown,
+  effectNsImports: ReadonlyMap<string, string>
+): string | undefined => {
   const node = unwrapExpression(rawNode);
   if (!isAstNode(node)) {
     return undefined;
@@ -532,25 +806,92 @@ const evalStaticString = (rawNode: unknown): string | undefined => {
     return node.value;
   }
   if (node.type === "TemplateLiteral") {
-    return evalTemplateStatic(node, false);
+    return evalTemplateStatic(node, false, effectNsImports);
   }
   if (node.type === "TaggedTemplateExpression") {
     if (!isStringRawTag(node.tag) || !isAstNode(node.quasi)) {
       return undefined;
     }
-    return evalTemplateStatic(node.quasi, true);
+    return evalTemplateStatic(node.quasi, true, effectNsImports);
   }
   if (node.type === "BinaryExpression" && node.operator === "+") {
-    const left = evalStaticString(node.left);
-    const right = evalStaticString(node.right);
+    const left = evalStaticString(node.left, effectNsImports);
+    const right = evalStaticString(node.right, effectNsImports);
     return left !== undefined && right !== undefined ? left + right : undefined;
+  }
+  if (node.type === "CallExpression") {
+    const callee = unwrapExpression(node.callee);
+    if (
+      isAstNode(callee) &&
+      callee.type === "MemberExpression" &&
+      callee.optional !== true
+    ) {
+      const prop = readMemberPropertyName(callee);
+      const obj = unwrapExpression(callee.object);
+      const args = Arr.isArray(node.arguments) ? node.arguments : [];
+      if (
+        prop === "join" &&
+        isAstNode(obj) &&
+        obj.type === "ArrayExpression" &&
+        args.length <= 1
+      ) {
+        if (
+          args.length === 1 &&
+          isAstNode(args[0]) &&
+          args[0].type === "SpreadElement"
+        ) {
+          return undefined;
+        }
+        return evalStaticArrayJoin(obj, args[0], effectNsImports);
+      }
+      if (
+        prop === "join" &&
+        isAstNode(obj) &&
+        obj.type === "Identifier" &&
+        typeof obj.name === "string" &&
+        effectNsImports.get(obj.name) === "effect/Array" &&
+        args.length === 2
+      ) {
+        const arrArg = unwrapExpression(args[0]);
+        if (isAstNode(arrArg) && arrArg.type === "ArrayExpression") {
+          const sepArg = args[1];
+          if (isAstNode(sepArg) && sepArg.type === "SpreadElement") {
+            return undefined;
+          }
+          const evaluatedSep = evalStaticString(sepArg, effectNsImports);
+          if (evaluatedSep === undefined) {
+            return undefined;
+          }
+          return evalStaticArrayJoin(arrArg, sepArg, effectNsImports);
+        }
+      }
+      if (prop === "concat") {
+        const base = evalStaticString(obj, effectNsImports);
+        if (base === undefined) {
+          return undefined;
+        }
+        let acc = base;
+        for (const arg of args) {
+          if (isAstNode(arg) && arg.type === "SpreadElement") {
+            return undefined;
+          }
+          const part = evalStaticString(arg, effectNsImports);
+          if (part === undefined) {
+            return undefined;
+          }
+          acc += part;
+        }
+        return acc;
+      }
+    }
   }
   return undefined;
 };
 
 const evalTemplateStatic = (
   node: Record<string, unknown>,
-  useRaw: boolean
+  useRaw: boolean,
+  effectNsImports: ReadonlyMap<string, string>
 ): string | undefined => {
   const quasis = Arr.isArray(node.quasis) ? node.quasis : [];
   const expressions = Arr.isArray(node.expressions) ? node.expressions : [];
@@ -558,7 +899,7 @@ const evalTemplateStatic = (
   for (let i = 0; i < quasis.length; i += 1) {
     out += readTemplateQuasi(quasis[i], useRaw);
     if (i < expressions.length) {
-      const value = evalStaticString(expressions[i]);
+      const value = evalStaticString(expressions[i], effectNsImports);
       if (value === undefined) {
         return undefined;
       }
@@ -584,6 +925,7 @@ const flattenPlus = (node: unknown, out: Array<unknown>): void => {
 
 const extractEmbeddedLeanChunks = (program: unknown): ReadonlyArray<string> => {
   const chunks: Array<string> = [];
+  const effectNsImports = collectEffectNamespaceImports(program);
 
   const emitTemplate = (
     node: Record<string, unknown>,
@@ -597,7 +939,7 @@ const extractEmbeddedLeanChunks = (program: unknown): ReadonlyArray<string> => {
       buf += readTemplateQuasi(quasis[i], useRaw);
       if (i < expressions.length) {
         const expr = expressions[i];
-        const evaluated = evalStaticString(expr);
+        const evaluated = evalStaticString(expr, effectNsImports);
         if (evaluated !== undefined) {
           buf += evaluated;
         } else {
@@ -624,7 +966,16 @@ const extractEmbeddedLeanChunks = (program: unknown): ReadonlyArray<string> => {
     if (!isAstNode(node)) {
       return;
     }
-    const dynCall = isDynamicStringCall(node);
+    if (node.type === "CallExpression") {
+      const folded = evalStaticString(node, effectNsImports);
+      if (folded !== undefined) {
+        if (folded.length > 0) {
+          chunks.push(folded);
+        }
+        return;
+      }
+    }
+    const dynCall = isDynamicStringCall(node, effectNsImports);
     if (dynCall !== undefined) {
       throw new Error(
         `dynamic embedded Lean code construction '${dynCall}' is forbidden`
@@ -636,7 +987,7 @@ const extractEmbeddedLeanChunks = (program: unknown): ReadonlyArray<string> => {
       let acc = "";
       let hasAcc = false;
       for (const operand of operands) {
-        const evaluated = evalStaticString(operand);
+        const evaluated = evalStaticString(operand, effectNsImports);
         if (evaluated !== undefined) {
           acc += evaluated;
           hasAcc = true;
@@ -684,14 +1035,26 @@ const extractEmbeddedLeanChunks = (program: unknown): ReadonlyArray<string> => {
   return chunks;
 };
 
-export const countLines = (src: string): number => {
+export const countLines = ({
+  src,
+  language,
+}: {
+  readonly src: string;
+  readonly language?: TcbLanguage | undefined;
+}): number => {
   if (src.length === 0) {
     return 0;
   }
-  const normalized = Str.replaceAll(
+  let normalized = Str.replaceAll(
     "\r",
     "\n"
   )(Str.replaceAll("\r\n", "\n")(src));
+  if (language === "ts") {
+    normalized = Str.replaceAll(
+      "\u2029",
+      "\n"
+    )(Str.replaceAll("\u2028", "\n")(normalized));
+  }
   let count = 0;
   for (let i = 0; i < normalized.length; i += 1) {
     if (normalized[i] === "\n") {

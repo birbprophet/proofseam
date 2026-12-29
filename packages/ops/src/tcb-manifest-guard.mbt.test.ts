@@ -42,8 +42,10 @@ const HOT_NBE_FILES = new Set([
   "rust/proofseam-kcheck-core/src/nbe/value.rs",
   "rust/proofseam-kcheck-core/src/nbe/eval.rs",
   "rust/proofseam-kcheck-core/src/nbe/check.rs",
+  "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
   "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
   "rust/proofseam-kcheck-core/src/nbe/constant.rs",
+  "rust/proofseam-kcheck-core/src/nbe/constant/fit.rs",
   "rust/proofseam-kcheck-core/src/nbe/constant/proj_cache.rs",
 ]);
 
@@ -245,7 +247,7 @@ const weakenedIgnoreMarkerDrift = (
   entry: TcbManifestEntry,
   content: string
 ): ReadonlyArray<string> =>
-  countLines(content) > entry.maxLines
+  countLines({ src: content, language: entry.language }) > entry.maxLines
     ? [`${entry.path}: line count exceeded`]
     : [];
 
@@ -729,10 +731,128 @@ it.effect(
       assert.strictEqual(indirectCounts["@[implemented_by]"], 1);
       assert.strictEqual(indirectCounts.sorry, 1);
 
+      for (const term of ["\u2028", "\u2029", "\r"]) {
+        assert.strictEqual(
+          scanMarkers({
+            src: `// note${term}"\nfn f() { unsafe {} }\n`,
+            language: "rust",
+          }).unsafe,
+          1,
+          `rust line comment must not terminate on ${JSON.stringify(term)}`
+        );
+        assert.strictEqual(
+          scanMarkers({
+            src: `-- note${term}"\ntheorem t : True := by sorry\n`,
+            language: "lean",
+          }).sorry,
+          1,
+          `lean line comment must not terminate on ${JSON.stringify(term)}`
+        );
+      }
+
+      assert.strictEqual(
+        scanMarkers({
+          src: 'export const DRIVER = `def x : Nat := ${["sor", "ry"].join("")}`;\n',
+          language: "ts",
+          embeddedLanguage: "lean",
+        }).sorry,
+        1
+      );
+      assert.strictEqual(
+        scanMarkers({
+          src: 'export const DRIVER = `def x : Nat := ${["sor", "ry"].join()}`;\n',
+          language: "ts",
+          embeddedLanguage: "lean",
+        }).sorry,
+        0
+      );
+      assert.strictEqual(
+        scanMarkers({
+          src: 'export const DRIVER = `def x : Nat := ${["a", "sorry"].join()}`;\n',
+          language: "ts",
+          embeddedLanguage: "lean",
+        }).sorry,
+        1
+      );
+      assert.strictEqual(
+        scanMarkers({
+          src: 'export const DRIVER = `def x : Nat := ${"so".concat("r", "ry")}`;\n',
+          language: "ts",
+          embeddedLanguage: "lean",
+        }).sorry,
+        1
+      );
+      assert.strictEqual(
+        scanMarkers({
+          src: 'export const DRIVER = `def x : Nat := ${["s", ["o", "r"].join("")].join("").concat("ry")}`;\n',
+          language: "ts",
+          embeddedLanguage: "lean",
+        }).sorry,
+        1
+      );
+      assert.strictEqual(
+        scanMarkers({
+          src: 'import * as Arr from "effect/Array";\nexport const DRIVER = `def x : Nat := ${Arr.join(["sor", "ry"], "")}`;\n',
+          language: "ts",
+          embeddedLanguage: "lean",
+        }).sorry,
+        1
+      );
+      assert.strictEqual(
+        scanMarkers({
+          src: 'export const SPLIT = ["sor", "ry"].join("");\n',
+          language: "ts",
+          embeddedLanguage: "lean",
+        }).sorry,
+        1
+      );
+
+      const realManifest = expectSuccess(
+        parseTcbManifest(
+          decodeText(fs.readFileSync(path.join(ROOT, MANIFEST_FILE)))
+        )
+      );
+      const leanDriverEntry = expectSome(
+        Arr.findFirst(
+          realManifest.files,
+          (f) => f.path === "packages/core/src/verifier/lean-driver.ts"
+        )
+      );
+      const leanDriverSource = decodeText(
+        fs.readFileSync(
+          path.join(ROOT, "packages/core/src/verifier/lean-driver.ts")
+        )
+      );
+      const splicedDriver = `${leanDriverSource}\nexport const EVIL = \`def x : Nat := \${["sor", "ry"].join("")}\`;\n`;
+      const splicedProblems = evaluateTcbEntry({
+        entry: { ...leanDriverEntry, maxLines: leanDriverEntry.maxLines + 5 },
+        content: splicedDriver,
+      });
+      assert.isTrue(
+        Arr.some(splicedProblems, (p) => Str.includes(p, "'sorry'")),
+        `expected sorry refusal on spliced lean-driver.ts: ${Arr.join(splicedProblems, "; ")}`
+      );
+
       for (const dynSrc of [
         "export const a = String.fromCharCode(115, 111, 114, 114, 121);\n",
         "export const a = String.fromCodePoint(115, 111, 114, 114, 121);\n",
         'export const a = Buffer.from("c29ycnk=", "base64");\n',
+        'export const a = `def x : Nat := ${["sor", "ry"].join(sep)}`;\n',
+        'export const a = `def x : Nat := ${parts.join("")}`;\n',
+        'import * as Arr from "effect/Array";\nexport const a = `def x : Nat := ${Arr.join(["sor", "ry"], sep)}`;\n',
+        'export const a = `def x : Nat := ${"so".concat(tail)}`;\n',
+        'export const a = `def x : Nat := ${"sorx".replace("x", "ry")}`;\n',
+        'export const a = `def x : Nat := ${"sorx".replaceAll("x", "ry")}`;\n',
+        'export const a = `def x : Nat := ${"xsorry".slice(1)}`;\n',
+        'export const a = `def x : Nat := ${"xsorry".substring(1)}`;\n',
+        'export const a = `def x : Nat := ${"xsorry".substr(1)}`;\n',
+        'export const a = `def x : Nat := ${"sorry".repeat(1)}`;\n',
+        'export const a = `def x : Nat := ${"s,o".split(",")}`;\n',
+        'export const a = `def x : Nat := ${Array.from("sorry")}`;\n',
+        "export const a = `def x : Nat := ${new TextDecoder().decode(bytes)}`;\n",
+        'export const a = `def x : Nat := ${atob("c29ycnk=")}`;\n',
+        'export const a = `def x : Nat := ${globalThis.atob("c29ycnk=")}`;\n',
+        'export const a = `def x : Nat := ${Array.prototype.join.call(["sor", "ry"], "")}`;\n',
       ]) {
         const problems = evaluateTcbEntry({
           entry: {
@@ -757,11 +877,44 @@ it.effect(
   "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics",
   () =>
     Effect.sync(() => {
-      assert.strictEqual(countLines(""), 0);
-      assert.strictEqual(countLines("\n"), 1);
-      assert.strictEqual(countLines("a\nb"), 2);
-      assert.strictEqual(countLines("a\nb\n"), 2);
-      assert.strictEqual(countLines("a\r\nb\r\n"), 2);
+      assert.strictEqual(countLines({ src: "" }), 0);
+      assert.strictEqual(countLines({ src: "\n" }), 1);
+      assert.strictEqual(countLines({ src: "a\nb" }), 2);
+      assert.strictEqual(countLines({ src: "a\nb\n" }), 2);
+      assert.strictEqual(countLines({ src: "a\r\nb\r\n" }), 2);
+      assert.strictEqual(
+        countLines({ src: "let a=0;\u2028let b=1;", language: "ts" }),
+        2
+      );
+      assert.strictEqual(
+        countLines({ src: "let a=0;\u2029let b=1;", language: "ts" }),
+        2
+      );
+      assert.strictEqual(
+        countLines({ src: "let a=0;\u2028", language: "ts" }),
+        1
+      );
+      assert.strictEqual(
+        countLines({ src: "let a=0;\u2028let b=1;", language: "rust" }),
+        1
+      );
+      assert.strictEqual(
+        countLines({ src: "let a=0;\u2029let b=1;", language: "lean" }),
+        1
+      );
+      for (const term of ["\u2028", "\u2029"]) {
+        const tsLineDrift = evaluateTcbEntry({
+          entry: {
+            path: "src/ls.ts",
+            language: "ts",
+            maxLines: 1,
+            markers: {},
+          },
+          content: `let a=0;${term}let b=1;`,
+        });
+        assert.strictEqual(tsLineDrift.length, 1);
+        assert.match(tsLineDrift[0] ?? "", /line count 2 exceeds maxLines 1/u);
+      }
 
       const state = { value: 0x333_1eed };
       for (let trial = 0; trial < 32; trial += 1) {
@@ -776,7 +929,7 @@ it.effect(
             ),
             sep
           ) + trailing;
-        assert.strictEqual(countLines(body), lineCount);
+        assert.strictEqual(countLines({ src: body }), lineCount);
 
         const exact: TcbManifestEntry = {
           path: "lean/t.lean",
@@ -915,6 +1068,42 @@ it.effect(
         );
       }
 
+      const validEntryJson =
+        '{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}';
+      const dupKeyEntryJson =
+        '{"path":"b.ts","path":"c.ts","language":"ts","maxLines":1,"markers":{}}';
+      const dupForward = expectFailure(
+        parseTcbManifest(
+          `{"version":1,"files":[${validEntryJson},${dupKeyEntryJson}]}`
+        )
+      );
+      const dupReverse = expectFailure(
+        parseTcbManifest(
+          `{"version":1,"files":[${dupKeyEntryJson},${validEntryJson}]}`
+        )
+      );
+      assert.deepStrictEqual(dupForward, dupReverse);
+      assert.deepStrictEqual(dupForward, [
+        "manifest JSON invalid: duplicate key 'path'",
+      ]);
+
+      const forbiddenEntryJson =
+        '{"path":"b.ts","language":"ts","maxLines":1,"markers":{},"__proto__":{}}';
+      const forbiddenForward = expectFailure(
+        parseTcbManifest(
+          `{"version":1,"files":[${validEntryJson},${forbiddenEntryJson}]}`
+        )
+      );
+      const forbiddenReverse = expectFailure(
+        parseTcbManifest(
+          `{"version":1,"files":[${forbiddenEntryJson},${validEntryJson}]}`
+        )
+      );
+      assert.deepStrictEqual(forbiddenForward, forbiddenReverse);
+      assert.deepStrictEqual(forbiddenForward, [
+        "manifest JSON invalid: forbidden key '__proto__'",
+      ]);
+
       const baseFiles = [
         {
           path: "lean/a.lean",
@@ -992,6 +1181,29 @@ it.effect(
         assert.strictEqual(checkTcbManifest(tmp).exitCode, 0);
 
         writeFiles(tmp, {
+          "lean/.lake/packages/assay/Assay.lean": "def assayOk : Nat := 0\n",
+        });
+        assert.strictEqual(checkTcbManifest(tmp).exitCode, 0);
+
+        writeFiles(tmp, {
+          "lean/Proofseam/Extra.lean": "def extra : Nat := 0\n",
+        });
+        const extraUnpinned = checkTcbManifest(tmp);
+        assert.strictEqual(extraUnpinned.exitCode, 1);
+        assert.match(
+          extraUnpinned.text,
+          /lean\/Proofseam\/Extra\.lean: unpinned trust-root file/u
+        );
+        fs.rmSync(path.join(tmp, "lean/Proofseam"), {
+          recursive: true,
+          force: true,
+        });
+        fs.rmSync(path.join(tmp, "lean/.lake"), {
+          recursive: true,
+          force: true,
+        });
+
+        writeFiles(tmp, {
           "lean/unpinned.lean": "def x : Nat := 0\n",
         });
         const unpinned = checkTcbManifest(tmp);
@@ -1023,6 +1235,33 @@ it.effect(
         fs.unlinkSync(
           path.join(tmp, "rust/proofseam-kcheck-core/src/nbe/value.rs")
         );
+
+        const hotSubdirManifest = makeManifestText({
+          version: 1,
+          files: [
+            {
+              path: "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
+              language: "rust",
+              maxLines: 1,
+              markers: {},
+            },
+          ],
+        });
+        writeFiles(tmp, {
+          [MANIFEST_FILE]: hotSubdirManifest,
+          "rust/proofseam-kcheck-core/src/nbe/check/apply.rs":
+            "pub fn apply() {}\n",
+        });
+        const hotSubdirLocked = checkTcbManifest(tmp);
+        assert.strictEqual(hotSubdirLocked.exitCode, 1);
+        assert.match(
+          hotSubdirLocked.text,
+          /excluded directory file must not be pinned/u
+        );
+        fs.rmSync(path.join(tmp, "rust/proofseam-kcheck-core/src/nbe/check"), {
+          recursive: true,
+          force: true,
+        });
         writeFiles(tmp, { [MANIFEST_FILE]: cleanManifest });
 
         writeFiles(tmp, {
@@ -1130,6 +1369,18 @@ it.effect(
             /symbolic link is not allowed in trust-root directory/u
           );
           fs.unlinkSync(path.join(tmp, "lean/linked"));
+
+          fs.symlinkSync(
+            path.join(outside, "dir"),
+            path.join(tmp, "lean/.lake")
+          );
+          const symLakeDir = checkTcbManifest(tmp);
+          assert.strictEqual(symLakeDir.exitCode, 1);
+          assert.match(
+            symLakeDir.text,
+            /lean\/\.lake: symbolic link is not allowed in trust-root directory/u
+          );
+          fs.unlinkSync(path.join(tmp, "lean/.lake"));
 
           fs.writeFileSync(path.join(outside, "m.json"), cleanManifest);
           fs.unlinkSync(path.join(tmp, MANIFEST_FILE));

@@ -1,12 +1,8 @@
 {
-  "critical": [
-    "packages/core/src/contract/trajectory.ts"
-  ],
+  "critical": ["packages/core/src/contract/trajectory.ts"],
   "specs": {
     "formal/seam-run.spock": {
-      "covers": [
-        "packages/core/src/contract/trajectory.ts"
-      ],
+      "covers": ["packages/core/src/contract/trajectory.ts"],
       "mode": "gate",
       "minStates": 10,
       "minStatesReason": "bounded model has only 15 reachable distinct states in exact exploration; floor 10 preserves at least two thirds of the exact state space",
@@ -312,9 +308,7 @@
       ]
     },
     "packages/core/src/realize/vectors.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/realize/index.ts"
-      ],
+      "covers": ["packages/core/src/realize/index.ts"],
       "breaks": [
         {
           "file": "packages/core/src/realize/index.ts",
@@ -329,9 +323,7 @@
       ]
     },
     "packages/core/src/contract/anti-theater.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/anti-theater.ts"
-      ],
+      "covers": ["packages/core/src/contract/anti-theater.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/anti-theater.ts",
@@ -381,9 +373,7 @@
       ]
     },
     "packages/core/src/contract/quorum.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/quorum.ts"
-      ],
+      "covers": ["packages/core/src/contract/quorum.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/quorum.ts",
@@ -424,9 +414,7 @@
       ]
     },
     "packages/core/src/contract/transcript.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/transcript.ts"
-      ],
+      "covers": ["packages/core/src/contract/transcript.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/transcript.ts",
@@ -670,9 +658,7 @@
       ]
     },
     "packages/cli/src/cache-hmac.mbt.test.ts": {
-      "covers": [
-        "packages/cli/src/cache.ts"
-      ],
+      "covers": ["packages/cli/src/cache.ts"],
       "breaks": [
         {
           "file": "packages/cli/src/cache.ts",
@@ -1306,9 +1292,7 @@
       ]
     },
     "packages/core/src/realize/sdf-equiv.mbt.test.ts": {
-      "covers": [
-        "rust/proofseam-core/src/sdf.rs"
-      ],
+      "covers": ["rust/proofseam-core/src/sdf.rs"],
       "breaks": [
         {
           "file": "rust/proofseam-core/src/sdf.rs",
@@ -1369,9 +1353,7 @@
       ]
     },
     "packages/ops/src/select-shards.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/select-shards.ts"
-      ],
+      "covers": ["packages/ops/src/select-shards.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -1448,9 +1430,7 @@
       ]
     },
     "packages/ops/src/select-shards-imports.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/select-shards.ts"
-      ],
+      "covers": ["packages/ops/src/select-shards.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -1659,9 +1639,7 @@
       ]
     },
     "packages/ops/src/select-shards-git.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/select-shards.ts"
-      ],
+      "covers": ["packages/ops/src/select-shards.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -1747,9 +1725,7 @@
       ]
     },
     "packages/core/src/verifier/executable-identity.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/sandbox.ts"
-      ],
+      "covers": ["packages/core/src/verifier/sandbox.ts"],
       "breaks": [
         {
           "file": "packages/core/src/verifier/sandbox.ts",
@@ -1784,9 +1760,7 @@
       ]
     },
     "packages/core/src/verifier/executable-toctou.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/sandbox.ts"
-      ],
+      "covers": ["packages/core/src/verifier/sandbox.ts"],
       "breaks": [
         {
           "file": "packages/core/src/verifier/sandbox.ts",
@@ -2203,7 +2177,7 @@
         },
         {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
-          "find": "} else if (lean[i] === \"\u00ab\") {",
+          "find": "} else if (lean[i] === \"«\") {",
           "replace": "} else if (i < 0) {",
           "killedBy": "tracks Lean scopes through every open and close"
         },
@@ -2455,8 +2429,8 @@
         },
         {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
-          "find": "`${inner}\u00bb` : inner;",
-          "replace": "`${inner}\u00ab` : inner;",
+          "find": "`${inner}»` : inner;",
+          "replace": "`${inner}«` : inner;",
           "killedBy": "tracks Lean scopes through every open and close"
         }
       ]
@@ -2537,7 +2511,7 @@
         },
         {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
-          "find": "if (Str.includes(\"\u00ab\")(name)) faults.push(`escaped scope ${word}`);",
+          "find": "if (Str.includes(\"«\")(name)) faults.push(`escaped scope ${word}`);",
           "replace": "",
           "killedBy": "tracks Lean scopes through every open and close"
         }
@@ -3075,9 +3049,7 @@
       ]
     },
     "packages/core/src/verifier/vacuity-abort.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/lean-driver.ts"
-      ],
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -3105,8 +3077,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if i \u2265 ambientCount || needed.any (\u00b7.containsFVar x.fvarId!) then",
-          "replace": "if needed.any (\u00b7.containsFVar x.fvarId!) then",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if needed.any (·.containsFVar x.fvarId!) then",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
@@ -3149,8 +3121,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(\u2190 premiseSets all claims) ++ fieldSets do",
-          "replace": "(\u2190 premiseSets all claims) do",
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims) do",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
@@ -3161,13 +3133,13 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if i \u2265 ambientCount || needed.any (\u00b7.containsFVar x.fvarId!) then",
-          "replace": "if !(\u2190 Meta.isProp xt) || needed.any (\u00b7.containsFVar x.fvarId!) then",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if isIdle then (! \u00b7) <$> isKnownInhabited env cSet q (strict := true) else",
+          "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else",
           "replace": "if isIdle then pure false else",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
@@ -3187,7 +3159,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(! \u00b7) <$> isKnownInhabited env cSet q (strict := true) else",
+          "find": "(! ·) <$> isKnownInhabited env cSet q (strict := true) else",
           "replace": "pure true else",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
@@ -3205,7 +3177,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let isFalse \u2190 literalFalse q",
+          "find": "let isFalse ← literalFalse q",
           "replace": "let isFalse := false",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
@@ -3225,8 +3197,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if i \u2265 ambientCount || needed.any (\u00b7.containsFVar x.fvarId!) then",
-          "replace": "if i \u2265 ambientCount then",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if i ≥ ambientCount then",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
         {
@@ -3249,8 +3221,8 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(\u2190 premiseSets all claims) ++ fieldSets do",
-          "replace": "(\u2190 premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do",
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
@@ -3269,7 +3241,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "while let some next \u2190 Meta.delta? cur do",
+          "find": "while let some next ← Meta.delta? cur do",
           "replace": "while let some next := (none : Option Expr) do",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         },
@@ -3287,7 +3259,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let vac \u2190 goals.anyM (isVacuous env cSet)",
+          "find": "let vac ← goals.anyM (isVacuous env cSet)",
           "replace": "let vac := false",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
@@ -3325,7 +3297,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let wt \u2190 more.foldlM (fun acc w => Meta.mkAppM \\`And #[acc, w]) wt",
+          "find": "let wt ← more.foldlM (fun acc w => Meta.mkAppM \\`And #[acc, w]) wt",
           "replace": "let wt := wt; let _ := more",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
@@ -3527,7 +3499,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "for ctor in v.ctors do types := (\u2190 find ctor).type :: types",
+          "find": "for ctor in v.ctors do types := (← find ctor).type :: types",
           "replace": "for ctor in v.ctors do discard <| find ctor"
         },
         {
@@ -3538,9 +3510,7 @@
       ]
     },
     "packages/ops/src/dogfood-receipt.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/dogfood-receipt.ts"
-      ],
+      "covers": ["packages/ops/src/dogfood-receipt.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/dogfood-receipt.ts",
@@ -3968,7 +3938,7 @@
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
-          "find": "let data \u2190 checkOleanFile ms file",
+          "find": "let data ← checkOleanFile ms file",
           "replace": "let data := base"
         },
         {
@@ -4256,7 +4226,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if !(\u2190 isPropDef di.type) then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
+          "find": "if !(← isPropDef di.type) then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
           "replace": "if false then\n                  oVal := oVal.insert c\n                  setIrreducibleAttribute c",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
@@ -4274,19 +4244,19 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if (\u2190 isTrivialConclusion opaqueVal e1) || (\u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial",
-          "replace": "if \u2190 isTrivialConclusion opaqueVal e1 then return .trivial",
+          "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial",
+          "replace": "if ← isTrivialConclusion opaqueVal e1 then return .trivial",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if applied && (\u2190 args.anyM (survives univ)) then return true",
+          "find": "if applied && (← args.anyM (survives univ)) then return true",
           "replace": "if applied then return true",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let r := e.getArg! 2\n    if \u2190 defEqOpaque opaqueVal l r then return true",
+          "find": "let r := e.getArg! 2\n    if ← defEqOpaque opaqueVal l r then return true",
           "replace": "let r := e.getArg! 2\n    if l == r then return true",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         }
@@ -4309,8 +4279,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if (\u2190 isTrivialConclusion opaqueVal e1) || (\u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed \u2190 reduceOpaque opaqueVal e1",
-          "replace": "if (\u2190 isTrivialConclusion opaqueVal e1) || (\u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed := e1",
+          "find": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed ← reduceOpaque opaqueVal e1",
+          "replace": "if (← isTrivialConclusion opaqueVal e1) || (← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e1)) then return .trivial\n  let eRed := e1",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
@@ -4321,25 +4291,25 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial",
+          "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial",
           "replace": "if false then return .trivial",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "let e \u2190 withHeartbeatCap 400000 (Meta.whnf e)",
-          "replace": "let some e \u2190 tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)\n    | return false",
+          "find": "let e ← withHeartbeatCap 400000 (Meta.whnf e)",
+          "replace": "let some e ← tryCatchRuntimeEx (some <$> withHeartbeatCap 400000 (Meta.whnf e)) (fun _ => pure none)\n    | return false",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \\`Not) e1)) then return .bad",
+          "find": "if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \\`Not) e1)) then return .bad",
           "replace": "if false then return .bad",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 defEqOpaque opaqueVal a b then return true",
+          "find": "if ← defEqOpaque opaqueVal a b then return true",
           "replace": "if a == b then return true",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         }
@@ -4399,14 +4369,12 @@
       ]
     },
     "packages/core/src/verifier/type-def-budget.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/lean-driver.ts"
-      ],
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (\u2190 Meta.whnf b).isSort",
-          "replace": "tryCatchRuntimeEx\n    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (\u2190 Meta.whnf b).isSort)\n    (fun _ => return false)"
+          "find": "withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort",
+          "replace": "tryCatchRuntimeEx\n    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort)\n    (fun _ => return false)"
         }
       ]
     },
@@ -4797,9 +4765,7 @@
       ]
     },
     "packages/core/src/verifier/statement-immutability.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/statement-immutability.ts"
-      ],
+      "covers": ["packages/core/src/verifier/statement-immutability.ts"],
       "breaks": [
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
@@ -5701,7 +5667,7 @@
         },
         {
           "file": "packages/core/src/verifier/types.ts",
-          "find": "(?:_@|\u00ab_@\u00bb)",
+          "find": "(?:_@|«_@»)",
           "replace": "_@",
           "killedBy": "accepts compiler hygiene names in driver rows and still refuses every spoofed delimiter"
         },
@@ -6012,7 +5978,7 @@
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": "(?:true|false)(?![\\p{L}\\p{N}_'!?.\u00ab])",
+          "find": "(?:true|false)(?![\\p{L}\\p{N}_'!?.«])",
           "replace": "(?:true|false)"
         },
         {
@@ -6037,7 +6003,7 @@
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": "/[0-9]+(?![\\p{L}\\p{N}_'!?.\u00ab])/uy",
+          "find": "/[0-9]+(?![\\p{L}\\p{N}_'!?.«])/uy",
           "replace": "/[0-9]+/uy"
         },
         {
@@ -6066,9 +6032,7 @@
       ]
     },
     "packages/core/src/verifier/simp-entry.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/lean-driver.ts"
-      ],
+      "covers": ["packages/core/src/verifier/lean-driver.ts"],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -6107,7 +6071,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "return built.any (sameSimpTheorem (\u2190 getEnv) stored)",
+          "find": "return built.any (sameSimpTheorem (← getEnv) stored)",
           "replace": "return !built.isEmpty"
         }
       ]
@@ -6307,9 +6271,7 @@
       ]
     },
     "packages/ops/src/dogfood-seal.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/dogfood-seal.ts"
-      ],
+      "covers": ["packages/ops/src/dogfood-seal.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/dogfood-seal.ts",
@@ -6552,8 +6514,8 @@
         },
         {
           "file": "packages/ops/src/fixtures/lake/app/fixture/patterns.lean",
-          "find": "Classical.choice \u27e8\u27e80, Nat.zero_le limit\u27e9\u27e9",
-          "replace": "\u27e80, Nat.zero_le limit\u27e9",
+          "find": "Classical.choice ⟨⟨0, Nat.zero_le limit⟩⟩",
+          "replace": "⟨0, Nat.zero_le limit⟩",
           "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
         },
         {
@@ -6773,9 +6735,7 @@
       "timeoutSeconds": 120
     },
     "packages/ops/src/merge-base.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/merge-base.ts"
-      ],
+      "covers": ["packages/ops/src/merge-base.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/merge-base.ts",
@@ -7391,8 +7351,8 @@
         },
         {
           "file": "packages/core/src/realize/rust-crate-lean.ts",
-          "find": ".const want []\u27e9, ti.value",
-          "replace": "ti.type\u27e9, ti.value",
+          "find": ".const want []⟩, ti.value",
+          "replace": "ti.type⟩, ti.value",
           "killedBy": "kernel vector audits restate every vector and pin the exact theorem count and axioms"
         },
         {
@@ -7881,10 +7841,7 @@
       ]
     },
     "packages/cli/src/watch-cache-hmac.mbt.test.ts": {
-      "covers": [
-        "packages/cli/src/tui.ts",
-        "packages/cli/src/cache.ts"
-      ],
+      "covers": ["packages/cli/src/tui.ts", "packages/cli/src/cache.ts"],
       "breaks": [
         {
           "file": "packages/cli/src/tui.ts",
@@ -8346,26 +8303,26 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if t.isAppOfArity \\`And 2 then\n      return (\u2190 conclusionTypes",
-          "replace": "if false then\n      return (\u2190 conclusionTypes",
+          "find": "if t.isAppOfArity \\`And 2 then\n      return (← conclusionTypes",
+          "replace": "if false then\n      return (← conclusionTypes",
           "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "++ (\u2190 conclusionTypes (t.getArg! 1) s!\"{branch}R\" xs places)",
+          "find": "++ (← conclusionTypes (t.getArg! 1) s!\"{branch}R\" xs places)",
           "replace": "",
           "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 isKnownInhabited env cSet xt then continue\n          let some i",
+          "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
           "replace": "let some i",
           "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "if \u2190 isKnownInhabited env cSet xt then continue\n          let some i",
-          "replace": "if !(\u2190 Meta.isProp xt) then continue\n          let some i",
+          "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
+          "replace": "if !(← Meta.isProp xt) then continue\n          let some i",
           "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
         {
@@ -8400,7 +8357,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "      for xs in \u2190 premiseSets all claims do\n        for x in xs do",
+          "find": "      for xs in ← premiseSets all claims do\n        for x in xs do",
           "replace": "      for xs in [all] do\n        for x in xs do",
           "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
         },
@@ -9025,7 +8982,7 @@
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": " ++ axioms.map ((\"AXM\", \u00b7))",
+          "find": " ++ axioms.map ((\"AXM\", ·))",
           "replace": "",
           "killedBy": "reports only the expected axioms that a requested theorem depends on"
         }
@@ -9079,7 +9036,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "option == name && digits.toNat?.any (\u00b7 <= cap)",
+          "find": "option == name && digits.toNat?.any (· <= cap)",
           "replace": "option == name"
         }
       ]
@@ -9097,8 +9054,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "option == name && digits.toNat?.any (\u00b7 <= cap)",
-          "replace": "digits.toNat?.any (\u00b7 <= cap)"
+          "find": "option == name && digits.toNat?.any (· <= cap)",
+          "replace": "digits.toNat?.any (· <= cap)"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
@@ -9420,7 +9377,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "(helpers ++ ind.ctors.map (\u00b7.str \"elim\")).all",
+          "find": "(helpers ++ ind.ctors.map (·.str \"elim\")).all",
           "replace": "helpers.all"
         },
         {
@@ -9646,7 +9603,7 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "return parts.map (\u00b7.1)",
+          "find": "return parts.map (·.1)",
           "replace": "return #[priv]"
         }
       ]
@@ -9819,9 +9776,7 @@
       ]
     },
     "packages/core/src/verifier/module-workers.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/module-workers.ts"
-      ],
+      "covers": ["packages/core/src/verifier/module-workers.ts"],
       "breaks": [
         {
           "file": "packages/core/src/verifier/module-workers.ts",
@@ -10007,7 +9962,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "for ax in \u2190 axiomsOf env memo c do found := found.insert ax",
+          "find": "for ax in ← axiomsOf env memo c do found := found.insert ax",
           "replace": "for ax in ([] : List Name) do found := found.insert ax"
         }
       ],
@@ -15385,7 +15340,7 @@
       "breaks": [
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "(?:^|[^\\p{L}\\p{N}_'!?.\u00bb])[fms]!$/u",
+          "find": "(?:^|[^\\p{L}\\p{N}_'!?.»])[fms]!$/u",
           "replace": "[fms]!$/u",
           "killedBy": "refuses every other way to swallow an exception and every unreadable source"
         },
@@ -15397,13 +15352,13 @@
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "if (UNSUPPORTED.has(token.text) || /[\u03bb\u03a0\u03a3]/u.test(token.text))",
-          "replace": "if (/[\u03bb\u03a0\u03a3]/u.test(token.text))",
+          "find": "if (UNSUPPORTED.has(token.text) || /[λΠΣ]/u.test(token.text))",
+          "replace": "if (/[λΠΣ]/u.test(token.text))",
           "killedBy": "refuses every other way to swallow an exception and every unreadable source"
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "if (UNSUPPORTED.has(token.text) || /[\u03bb\u03a0\u03a3]/u.test(token.text))",
+          "find": "if (UNSUPPORTED.has(token.text) || /[λΠΣ]/u.test(token.text))",
           "replace": "if (UNSUPPORTED.has(token.text))",
           "killedBy": "refuses every other way to swallow an exception and every unreadable source"
         },
@@ -15549,8 +15504,8 @@
         },
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
-          "find": "|:=|::|\u2190",
-          "replace": "|:=|\u2190",
+          "find": "|:=|::|←",
+          "replace": "|:=|←",
           "killedBy": "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler"
         },
         {
@@ -15739,9 +15694,7 @@
       ]
     },
     "packages/ops/src/driver-keywords.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/driver-catch-guard/scan.ts"
-      ],
+      "covers": ["packages/ops/src/driver-catch-guard/scan.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/driver-catch-guard/scan.ts",
@@ -15776,9 +15729,7 @@
       ]
     },
     "packages/core/src/contract/abi-schema-digest.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/abi-schema-digest.ts"
-      ],
+      "covers": ["packages/core/src/contract/abi-schema-digest.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/abi-schema-digest.ts",
@@ -15843,9 +15794,7 @@
       ]
     },
     "packages/core/src/contract/conservation-outflow-seam.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/conservation-outflow-seam.ts"
-      ],
+      "covers": ["packages/core/src/contract/conservation-outflow-seam.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/conservation-outflow-seam.ts",
@@ -16252,9 +16201,7 @@
       ]
     },
     "packages/core/src/contract/solana-tx-envelope.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/solana-tx-envelope.ts"
-      ],
+      "covers": ["packages/core/src/contract/solana-tx-envelope.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/solana-tx-envelope.ts",
@@ -16482,25 +16429,25 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (nanPolicy === \"forbid\")",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (signedZeroPolicy === \"distinct\")",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (!Number.isFinite(fa) || !Number.isFinite(fb))",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right))\n      return {",
           "replace": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right)) return undefined;\n    if (false)\n      return {",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
@@ -16524,25 +16471,25 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (baseRes.success.mode !== \"exact\")",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (!isExactFieldKey(fieldKey))",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`",
           "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`",
           "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
@@ -16566,25 +16513,25 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "    Rec.has(raw, \"signedZeroPolicy\") &&\n    raw[\"signedZeroPolicy\"] !== undefined &&\n    raw[\"signedZeroPolicy\"] !== \"distinct\"",
           "replace": "    false",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "    Rec.has(raw, \"nanPolicy\") &&\n    raw[\"nanPolicy\"] !== undefined &&\n    raw[\"nanPolicy\"] !== \"forbid\"",
           "replace": "    false",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "      (sz === \"equivalent\" ||\n        np === \"bit-identical\" ||\n        np === \"canonical-equal\") &&\n      reason === undefined",
           "replace": "      false",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    hasRelaxReason && policy.signedZeroPolicy === \"equivalent\"\n      ? \"equivalent\"\n      : \"distinct\";",
           "replace": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    policy.signedZeroPolicy === \"equivalent\" ? \"equivalent\" : \"distinct\";",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
@@ -16596,13 +16543,13 @@
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "  return {\n    mode: \"exact\",\n    signedZeroPolicy: \"distinct\",\n    nanPolicy: \"forbid\",\n    infinityPolicy: policy.infinityPolicy ?? \"exact\",\n  };",
           "replace": "  return policy;",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         },
         {
           "file": "packages/core/src/contract/seam-value.ts",
           "find": "if (nanPolicy === \"bit-identical\")",
           "replace": "if (false)",
-          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, \u00b1Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
         }
       ]
     },
@@ -17185,9 +17132,7 @@
       ]
     },
     "packages/core/src/verifier/lean-services.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/verifier/lean-services.fake.ts"
-      ],
+      "covers": ["packages/core/src/verifier/lean-services.fake.ts"],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-services.fake.ts",
@@ -17510,9 +17455,7 @@
       ]
     },
     "packages/core/src/contract/fault-strength-diff.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/fault-strength-diff.ts"
-      ],
+      "covers": ["packages/core/src/contract/fault-strength-diff.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/fault-strength-diff.ts",
@@ -17679,9 +17622,7 @@
       ]
     },
     "packages/core/src/contract/real-entrypoint-audit.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/real-entrypoint-audit.ts"
-      ],
+      "covers": ["packages/core/src/contract/real-entrypoint-audit.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/real-entrypoint-audit.ts",
@@ -17860,9 +17801,7 @@
       ]
     },
     "packages/core/src/contract/revert-persistence-seam.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/revert-persistence-seam.ts"
-      ],
+      "covers": ["packages/core/src/contract/revert-persistence-seam.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/revert-persistence-seam.ts",
@@ -18023,9 +17962,7 @@
       ]
     },
     "packages/core/src/contract/non-interference-seam.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/non-interference-seam.ts"
-      ],
+      "covers": ["packages/core/src/contract/non-interference-seam.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/non-interference-seam.ts",
@@ -18186,9 +18123,7 @@
       ]
     },
     "packages/core/src/contract/seam-manifest-ratchet.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/seam-manifest-ratchet.ts"
-      ],
+      "covers": ["packages/core/src/contract/seam-manifest-ratchet.ts"],
       "breaks": [
         {
           "file": "packages/core/src/contract/seam-manifest-ratchet.ts",
@@ -22711,9 +22646,7 @@
       "timeoutSeconds": 120
     },
     "packages/core/src/contract/refinement-precondition-seam.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/refinement-precondition-seam.ts"
-      ],
+      "covers": ["packages/core/src/contract/refinement-precondition-seam.ts"],
       "timeoutSeconds": 120,
       "breaks": [
         {
@@ -23109,9 +23042,7 @@
       ]
     },
     "packages/core/src/contract/adversarial-revert-cost-seam.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/contract/adversarial-revert-cost-seam.ts"
-      ],
+      "covers": ["packages/core/src/contract/adversarial-revert-cost-seam.ts"],
       "timeoutSeconds": 120,
       "breaks": [
         {
@@ -24541,7 +24472,7 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": "(mods.filter (\u00b7 != targetStr)).mapM",
+          "find": "(mods.filter (· != targetStr)).mapM",
           "replace": "(mods.take 0).mapM"
         }
       ]
@@ -26632,9 +26563,7 @@
       ]
     },
     "packages/core/src/witness/stateful-drift.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/stateful-drift.ts"
-      ],
+      "covers": ["packages/core/src/witness/stateful-drift.ts"],
       "timeoutSeconds": 60,
       "breaks": [
         {

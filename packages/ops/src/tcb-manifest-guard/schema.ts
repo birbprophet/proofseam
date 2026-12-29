@@ -137,7 +137,7 @@ const parseStrictJson = (input: string): Result.Result<JsonValue, string> => {
   };
 
   const fail = (message: string): never => {
-    throw new Error(`${message} at offset ${String(pos)}`);
+    throw new Error(message);
   };
 
   const parseHex4 = (): number => {

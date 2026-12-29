@@ -24,20 +24,21 @@ export const TRUST_ROOT_RULES = [
   {
     dir: "lean",
     ext: ".lean",
-    excludeDirs: ["lean/pbt"] as ReadonlyArray<string>,
+    excludeDirs: ["lean/.lake", "lean/pbt"] as ReadonlyArray<string>,
     excludeFiles: [] as ReadonlyArray<string>,
   },
   {
     dir: "rust/proofseam-kcheck-core/src",
     ext: ".rs",
-    excludeDirs: [] as ReadonlyArray<string>,
+    excludeDirs: [
+      "rust/proofseam-kcheck-core/src/nbe/check",
+      "rust/proofseam-kcheck-core/src/nbe/constant",
+    ] as ReadonlyArray<string>,
     excludeFiles: [
       "rust/proofseam-kcheck-core/src/nbe/value.rs",
       "rust/proofseam-kcheck-core/src/nbe/eval.rs",
       "rust/proofseam-kcheck-core/src/nbe/check.rs",
-      "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
       "rust/proofseam-kcheck-core/src/nbe/constant.rs",
-      "rust/proofseam-kcheck-core/src/nbe/constant/proj_cache.rs",
     ] as ReadonlyArray<string>,
   },
   {
@@ -187,6 +188,16 @@ export const checkTrustRootCoverage = (input: {
         problems.push(`${excluded}: excluded hot-path file must not be pinned`);
       }
     }
+    for (const excludedDir of rule.excludeDirs) {
+      const dirPrefix = `${excludedDir}/`;
+      for (const entry of manifest.files) {
+        if (Str.startsWith(entry.path, dirPrefix)) {
+          problems.push(
+            `${entry.path}: excluded directory file must not be pinned`
+          );
+        }
+      }
+    }
 
     const dirSegments = Str.split("/")(rule.dir);
     let current = rootReal;
@@ -244,10 +255,32 @@ export const checkTrustRootCoverage = (input: {
           );
           continue;
         }
-        if (dirent.isDirectory()) {
-          if (!excludeDirSet.has(rel)) {
-            walk(rel);
+        if (excludeDirSet.has(rel)) {
+          const statResult = Result.try({
+            try: () => fs.lstatSync(path.join(rootReal, rel)),
+            catch: (error) =>
+              error instanceof Error ? error.message : String(error),
+          });
+          if (Result.isFailure(statResult)) {
+            problems.push(
+              `${rel}: unreadable trust-root directory (${statResult.failure})`
+            );
+            continue;
           }
+          if (statResult.success.isSymbolicLink()) {
+            problems.push(
+              `${rel}: symbolic link is not allowed in trust-root directory`
+            );
+            continue;
+          }
+          if (!statResult.success.isDirectory()) {
+            problems.push(`${rel}: trust-root path is not a directory`);
+            continue;
+          }
+          continue;
+        }
+        if (dirent.isDirectory()) {
+          walk(rel);
           continue;
         }
         if (!dirent.isFile() || !Str.endsWith(dirent.name, rule.ext)) {
@@ -285,7 +318,7 @@ export const evaluateTcbEntry = (input: {
     ];
   }
   const problems: Array<string> = [];
-  const actualLines = countLines(content);
+  const actualLines = countLines({ src: content, language: entry.language });
   if (actualLines > entry.maxLines) {
     problems.push(
       `${entry.path}: line count ${String(actualLines)} exceeds maxLines ${String(entry.maxLines)}`
