@@ -550,6 +550,49 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:e780005f592a00b4b88f1f08deb4fa7a93ddb49dfb3081f0d644cd56073c13e3",
   },
+  {
+    suite: "mbt packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:f10a28b45527baa2d41387e98ebf4524174e2b6eff9639783d4c34d07a7f0d67",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/decidable-audit.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:1f36dea064249d5eb916653cc881f68cb4b591aaa95b9289915506f9a23a0640",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/meta-compare.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:2321a9aff82d9a4853a5095267be5ac39b1c8bc3ce8436cd92c3f4b2c1d43812",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/module-graph.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:10fe2ea6f50da5b3d7d5b44cd0b3cdfe50edab1f65e1801bc91e08fa18a2777d",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts",
+    from: 5,
+    to: 10,
+    digest:
+      "sha256:5dee902dfee000d5ba6320c931516fc9c6cfbe4a41984ce7279105f21b81747c",
+  },
+  {
+    suite:
+      "mbt packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:a9546266b8f25928f323bfc7c49a37bb715be2cc013f953cdf36f93e274b99e4",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>

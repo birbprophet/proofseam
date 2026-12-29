@@ -2618,7 +2618,8 @@
         "rust/proofseam-kcheck-core/src/level.rs",
         "rust/proofseam-kcheck-core/src/nat.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
-        "rust/proofseam-kcheck/tests/support/xorshift.rs"
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-arena-2-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2650,36 +2651,6 @@
           "find": "if meta.height > self.max_height",
           "replace": "if false && meta.height > self.max_height",
           "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/level.rs",
-          "find": "|| self.nodes.len() >= usize::try_from(self.max_nodes).ok()?",
-          "replace": "|| (false && self.nodes.len() >= usize::try_from(self.max_nodes).ok()?)",
-          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/nat.rs",
-          "find": "[single] => Self(Repr::Small(*single)),",
-          "replace": "[_] => Self(Repr::Big(limbs)),",
-          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/nat.rs",
-          "find": "while idx < max_len || carry != 0 {",
-          "replace": "while idx < max_len {",
-          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/nat.rs",
-          "find": "if len_ord != Ordering::Equal {\n            return len_ord;",
-          "replace": "if false && len_ord != Ordering::Equal {\n            return len_ord;",
-          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/nat.rs",
-          "find": "if bytes.len() > 1 && bytes.first() == Some(&b'0') {",
-          "replace": "if false && bytes.len() > 1 && bytes.first() == Some(&b'0') {",
-          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
         }
       ]
     },
@@ -2698,7 +2669,8 @@
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -2711,12 +2683,6 @@
           "file": "rust/proofseam-kcheck-core/src/policy.rs",
           "find": "Self::Standard => STANDARD_AXIOMS.iter().all(|name| broader.is_allowed(name)),",
           "replace": "Self::Standard => true,",
-          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
-        },
-        {
-          "file": "rust/proofseam-kcheck-core/src/level.rs",
-          "find": "if self.is_always_zero(rhs) {\n            return Some(self.zero());",
-          "replace": "if false && self.is_always_zero(rhs) {\n            return Some(self.zero());",
           "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
         }
       ]
@@ -2736,7 +2702,8 @@
         "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -5416,7 +5383,8 @@
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
-        "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts"
+        "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
+        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -5442,18 +5410,14 @@
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
-        "packages/core/src/verifier/anti-theater-mint.mbt.test.ts"
+        "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
+        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/anti-theater-mint.ts",
           "find": "bytes.length === 0 ||",
           "replace": "false ||"
-        },
-        {
-          "file": "packages/core/src/verifier/assay-gate.ts",
-          "find": "if (ran.code !== 0 || Str.trim(ran.err) !== \"\")",
-          "replace": "if (false)"
         }
       ],
       "timeoutSeconds": 120
@@ -9520,7 +9484,8 @@
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
-        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts"
+        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-4.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -9528,12 +9493,6 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "    checkGeneratedEntries \"input\" part (full.setExporting false)\n",
           "replace": "",
-          "killedBy": "refuses a pinned olean whose instance entry was forged, in a module audit and alone"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "for (ms, data) in inspected do checkGeneratedEntries ms data vacEnv",
-          "replace": "let _ := inspected",
           "killedBy": "refuses a pinned olean whose instance entry was forged, in a module audit and alone"
         }
       ]
@@ -9546,7 +9505,8 @@
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/decidable-audit.mbt.test.ts",
-        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts"
+        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-4.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -9851,7 +9811,8 @@
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/module-workers.ts",
-        "packages/core/src/verifier/olean-harness.fake.ts"
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/module-graph-2.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -9864,12 +9825,6 @@
           "file": "packages/core/src/verifier/index.ts",
           "find": "driver: (nonce, m) => runD(\"kernel replay\", \"replay\", nonce, [m]),",
           "replace": "driver: (nonce, m) => Effect.succeed(`${nonce}:REPLAYED:${m}\\n`),",
-          "killedBy": "verifies module graphs under a memory cap that one long-lived worker would exceed"
-        },
-        {
-          "file": "packages/core/src/verifier/index.ts",
-          "find": "Effect.mapError(afterModules(args)),",
-          "replace": "",
           "killedBy": "verifies module graphs under a memory cap that one long-lived worker would exceed"
         }
       ],
@@ -10077,19 +10032,14 @@
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
         "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
       ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(mods.filter fun ms => !isMetaModule ms.toName)",
           "replace": "mods",
-          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
-        },
-        {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
-          "find": "if isMetaModule (parseName ms) then return []",
-          "replace": "if false then return []",
           "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
         }
       ],
@@ -10107,7 +10057,8 @@
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
         "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10131,7 +10082,8 @@
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
         "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10155,7 +10107,8 @@
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
         "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -10178,7 +10131,8 @@
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
         "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
-        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -23751,7 +23705,8 @@
         "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -24073,7 +24028,8 @@
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -24106,7 +24062,8 @@
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -24125,7 +24082,8 @@
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
-        "packages/core/src/verifier/decidable-audit.mbt.test.ts"
+        "packages/core/src/verifier/decidable-audit.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-4.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
@@ -27475,6 +27433,156 @@
           "killedBy": "refuses missing, unreadable, oversized, unpinned trust-root, directory, invalid-UTF8, and symlinked TCB files and refutes weakened guard variants"
         }
       ]
+    },
+    "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/anti-theater-mint.ts",
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
+        "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (ran.code !== 0 || Str.trim(ran.err) !== \"\")",
+          "replace": "if (false)"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/decidable-audit-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/decidable-audit.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for (ms, data) in inspected do checkGeneratedEntries ms data vacEnv",
+          "replace": "let _ := inspected",
+          "killedBy": "refuses a pinned olean whose instance entry was forged, in a module audit and alone"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-6.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if isMetaModule (parseName ms) then return []",
+          "replace": "if false then return []",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/module-graph-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/module-graph.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "Effect.mapError(afterModules(args)),",
+          "replace": "",
+          "killedBy": "verifies module graphs under a memory cap that one long-lived worker would exceed"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/kcheck-arena-2-mutants.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/expr.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "|| self.nodes.len() >= usize::try_from(self.max_nodes).ok()?",
+          "replace": "|| (false && self.nodes.len() >= usize::try_from(self.max_nodes).ok()?)",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "[single] => Self(Repr::Small(*single)),",
+          "replace": "[_] => Self(Repr::Big(limbs)),",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "while idx < max_len || carry != 0 {",
+          "replace": "while idx < max_len {",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "if len_ord != Ordering::Equal {\n            return len_ord;",
+          "replace": "if false && len_ord != Ordering::Equal {\n            return len_ord;",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "if bytes.len() > 1 && bytes.first() == Some(&b'0') {",
+          "replace": "if false && bytes.len() > 1 && bytes.first() == Some(&b'0') {",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "if self.is_always_zero(rhs) {\n            return Some(self.zero());",
+          "replace": "if false && self.is_always_zero(rhs) {\n            return Some(self.zero());",
+          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
+        }
+      ],
+      "timeoutSeconds": 120
     }
   }
 }
