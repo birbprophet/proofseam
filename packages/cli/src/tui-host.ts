@@ -25,7 +25,64 @@ export interface LaunchTuiInput {
   readonly cwd: string;
   readonly config?: string | undefined;
   readonly cacheDir?: string | undefined;
+  readonly auditTimeoutMs?: number | undefined;
 }
+
+export interface TuiCheckInput {
+  readonly cwd: string;
+  readonly config?: string | undefined;
+  readonly cacheDir?: string | undefined;
+  readonly auditTimeoutMs?: number | undefined;
+  readonly onTier?:
+    | ((ev: Ch.TierProgressEvent, durationMs: number) => void)
+    | undefined;
+  readonly onExitCode?: ((code: number) => void) | undefined;
+  readonly runCheckFn?: typeof Ch.runCheck | undefined;
+}
+
+export const runTuiCheck = (
+  input: TuiCheckInput
+): E.Effect<Tui.WatchMsg, never, Sh.CliServices> =>
+  E.gen(function* () {
+    const cwd = path.resolve(input.cwd);
+    const clock = yield* Clock.Clock;
+    const started = new Map<Sh.Tier, number>();
+    const durations = new Map<Sh.Tier, number>();
+    const runCheckImpl = input.runCheckFn ?? Ch.runCheck;
+    const ex = yield* E.exit(
+      runCheckImpl({
+        cwd,
+        config: input.config,
+        auditTimeoutMs: input.auditTimeoutMs,
+        onTier: (ev) => {
+          const now = Number(clock.monotonicTimeNanosUnsafe()) / 1e6;
+          let durationMs = 0;
+          if (ev.status === "running") {
+            started.set(ev.tier, now);
+          } else {
+            const t0 = started.get(ev.tier) ?? now;
+            durationMs = Math.max(0, Math.round(now - t0));
+            durations.set(ev.tier, durationMs);
+          }
+          input.onTier?.(ev, durationMs);
+        },
+      })
+    );
+    if (Exit.isFailure(ex)) {
+      input.onExitCode?.(1);
+      return Tui.WatchMsg.FailedRun({
+        message: Sh.errorMessage(ex.cause),
+      });
+    }
+    const snapshot = Tui.buildCheckSnapshot({
+      cwd,
+      cacheDir: input.cacheDir,
+      report: ex.value,
+      durations,
+    });
+    input.onExitCode?.(snapshot.exitCode);
+    return Tui.WatchMsg.CompletedRun({ snapshot });
+  });
 
 const IGNORED = [
   ".git",
@@ -85,54 +142,29 @@ export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
           const ctx = yield* E.context<Sh.CliServices>();
           const svcs = Context.pick(ChildProcessSpawner, FileSystem, Path)(ctx);
           return () =>
-            E.gen(function* () {
-              const clock = yield* Clock.Clock;
-              const started = new Map<Sh.Tier, number>();
-              const durations = new Map<Sh.Tier, number>();
-              const ex = yield* E.exit(
-                Ch.runCheck({
-                  cwd,
-                  config: input.config,
-                  onTier: (ev) => {
-                    const now = Number(clock.monotonicTimeNanosUnsafe()) / 1e6;
-                    let durationMs = 0;
-                    if (ev.status === "running") {
-                      started.set(ev.tier, now);
-                    } else {
-                      const t0 = started.get(ev.tier) ?? now;
-                      durationMs = Math.max(0, Math.round(now - t0));
-                      durations.set(ev.tier, durationMs);
-                    }
-                    Queue.offerUnsafe(
-                      bus,
-                      Tui.WatchMsg.LaneUpdated({
-                        lane: TIER_LANE[ev.tier],
-                        status: laneStatus(ev),
-                        detail:
-                          ev.status === "running"
-                            ? "running..."
-                            : (ev.outcome?.summary ?? "done"),
-                        exitCode: ev.outcome?.exitCode ?? 0,
-                        durationMs,
-                      })
-                    );
-                  },
-                })
-              );
-              if (Exit.isFailure(ex)) {
-                lastExitCode = 1;
-                return Tui.WatchMsg.FailedRun({
-                  message: Sh.errorMessage(ex.cause),
-                });
-              }
-              const snapshot = Tui.buildCheckSnapshot({
-                cwd,
-                cacheDir: input.cacheDir,
-                report: ex.value,
-                durations,
-              });
-              lastExitCode = snapshot.exitCode;
-              return Tui.WatchMsg.CompletedRun({ snapshot });
+            runTuiCheck({
+              cwd,
+              config: input.config,
+              cacheDir: input.cacheDir,
+              auditTimeoutMs: input.auditTimeoutMs,
+              onExitCode: (code) => {
+                lastExitCode = code;
+              },
+              onTier: (ev, durationMs) => {
+                Queue.offerUnsafe(
+                  bus,
+                  Tui.WatchMsg.LaneUpdated({
+                    lane: TIER_LANE[ev.tier],
+                    status: laneStatus(ev),
+                    detail:
+                      ev.status === "running"
+                        ? "running..."
+                        : (ev.outcome?.summary ?? "done"),
+                    exitCode: ev.outcome?.exitCode ?? 0,
+                    durationMs,
+                  })
+                );
+              },
             }).pipe(E.provideContext(svcs));
         })
       );

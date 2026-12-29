@@ -171,7 +171,7 @@ export const packageName = "@proofseam/cli";
 export const USAGE = `proofseam <command> [...args]
 
 Commands:
-  check [--cwd DIR] [--config PATH] [--json] [--tui] [--strict]  run every enabled tier
+  check [--cwd DIR] [--config PATH] [--audit-timeout-ms MS] [--json] [--tui] [--strict]  run every enabled tier
   profile [PATH] [--json] [--strict]         list modeled fragments and scan Rust and JS/TS
   watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]  live watch TUI (non-TTY safe)
   analyze [--cwd DIR] [--lang ts|rust|auto] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]  scan, fix, and ratchet seam diagnostics
@@ -261,6 +261,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
     readonly checkEmitters?: boolean;
     readonly assay?: ReadonlyArray<string>;
     readonly assaySamples?: O.Option<string>;
+    readonly auditTimeoutMs?: O.Option<string>;
   }) =>
     E.gen(function* () {
       const assayTargets = yield* Cmd.parseNameList({
@@ -270,9 +271,15 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
       const samples = yield* Cmd.parseAssaySamples(
         g(c.assaySamples ?? O.none())
       );
+      const timeoutRes = Sh.parseAuditTimeoutMs(
+        g(c.auditTimeoutMs ?? O.none())
+      );
+      if (R.isFailure(timeoutRes))
+        return yield* cf("usage", timeoutRes.failure);
       const check = yield* Ch.runCheck({
         strict,
         samples,
+        auditTimeoutMs: timeoutRes.success,
         cwd: g(c.cwd) ?? ".",
         config: g(c.config),
         checkEmitters: c.checkEmitters,
@@ -288,6 +295,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
   const checkFlags = {
     cwd: optS("cwd"),
     config: optS("config"),
+    auditTimeoutMs: optS("audit-timeout-ms"),
     json: boolF("json"),
   };
   const rootCmd = Command.make("proofseam").pipe(
@@ -342,6 +350,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           assay: Flag.String("assay").pipe(Flag.atLeast(0)),
           checkEmitters: boolF("check-emitters"),
           assaySamples: optS("assay-samples"),
+          auditTimeoutMs: optS("audit-timeout-ms"),
           json: boolF("json"),
         },
         (c) => Cmd.executeVerify(c).pipe(E.tap(tap(st)))
@@ -572,6 +581,7 @@ const withKnown = async <
 const flagVal = (rest: ReadonlyArray<string>, name: string) => {
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i] ?? "";
+    if (a === "--") break;
     if (a === name) return rest[i + 1];
     if (T.startsWith(`${name}=`)(a)) return T.slice(name.length + 1)(a);
   }
@@ -590,12 +600,20 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
     }) &&
     Exit.isSuccess(E.runSyncExit(Sh.validateCliTokens(av)));
   if (wantsTui) {
+    const tuiTimeout = Sh.parseAuditTimeoutMs(
+      flagVal(rest, "--audit-timeout-ms")
+    );
+    if (R.isFailure(tuiTimeout)) {
+      process.stderr.write(`${cmd}: ${tuiTimeout.failure}\n`);
+      return 1;
+    }
     const host = await import("./tui-host.ts");
     return host.launchTui({
       watch: cmd === "watch",
       cwd: flagVal(rest, "--cwd") ?? ".",
       config: flagVal(rest, "--config"),
       cacheDir: flagVal(rest, "--cache-dir"),
+      auditTimeoutMs: tuiTimeout.success,
     });
   }
   if (cmd === "formal")
