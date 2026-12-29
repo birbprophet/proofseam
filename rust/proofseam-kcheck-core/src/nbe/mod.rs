@@ -21,6 +21,8 @@ mod natural;
 mod primitive;
 mod quote;
 mod recall;
+#[cfg(test)]
+mod resource_invariants_test;
 mod source;
 mod state;
 mod table;
