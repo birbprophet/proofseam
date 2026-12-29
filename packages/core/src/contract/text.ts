@@ -326,6 +326,198 @@ const Realize = St({
 const AssayTargetName = NE.check(
   F((s: string) => Str.trim(s) === s || "whitespace in Assay target")
 );
+const hasControlChars = (s: string): boolean => /\p{Cc}/u.test(s);
+const isStrictConfinedPath = (p: string): boolean =>
+  isConfinedPath(p) &&
+  !hasControlChars(p) &&
+  !Arr.some(Str.split("/")(p), (s) => s === "" || s === "." || s === "..");
+const StrictRepoPath = NE.check(
+  F((p: string) => isStrictConfinedPath(p) || "path escapes repo root")
+).pipe(S.brand("StrictRepoPath"));
+const SafeText = NE.check(
+  F(
+    (s: string) =>
+      (!hasControlChars(s) && Str.trim(s) !== "") ||
+      "blank or control character not allowed"
+  )
+);
+const ConfigToken = SafeText.check(
+  F((s: string) => Str.trim(s) === s || "leading or trailing whitespace")
+);
+const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const hasForbiddenConfigKey = (value: unknown, depth = 0): boolean => {
+  if (depth > 64) return true;
+  if (Arr.isArray(value))
+    return Arr.some(value, (item) => hasForbiddenConfigKey(item, depth + 1));
+  if (typeof value !== "object" || value === null) return false;
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) return true;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (
+      descriptor !== undefined &&
+      hasForbiddenConfigKey(descriptor.value, depth + 1)
+    )
+      return true;
+  }
+  return false;
+};
+const AuditTimeoutMs = S.Int.check(
+  S.isBetween({ minimum: 1, maximum: 3_600_000 })
+);
+const TRACE_TOL_INT = /^(?:0|[1-9]\d*)$/u;
+const TRACE_TOL_DEC = /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
+const isValidTraceToleranceSpec = (spec: string): boolean => {
+  const parts = Str.split(":")(spec);
+  if (parts.length === 1) return parts[0] === "exact";
+  if (parts.length === 2 && parts[0] === "abs") {
+    const val = parts[1] ?? "";
+    return TRACE_TOL_DEC.test(val) && Number.isFinite(Number(val));
+  }
+  if (
+    (parts.length === 2 || parts.length === 3) &&
+    parts[0] === "ulp" &&
+    TRACE_TOL_INT.test(parts[1] ?? "") &&
+    Number.isSafeInteger(Number(parts[1] ?? ""))
+  )
+    return parts.length === 2 || parts[2] === "f32" || parts[2] === "f64";
+  return false;
+};
+const TraceToleranceSpec = ConfigToken.check(
+  F(
+    (s: string) =>
+      isValidTraceToleranceSpec(s) || "invalid trace tolerance spec"
+  )
+);
+const TraceSeed = U([S.Finite, SafeText]);
+export const BoundaryGateConfig = St({
+  kind: L("boundary"),
+  input: StrictRepoPath,
+});
+export const SeamManifestGateConfig = St({
+  kind: L("seam-manifest"),
+  manifest: StrictRepoPath,
+  baseManifest: Opt(StrictRepoPath),
+});
+export const ConfiguredGate = U([BoundaryGateConfig, SeamManifestGateConfig]);
+export type ConfiguredGate = typeof ConfiguredGate.Type;
+const configuredGateKey = (g: ConfiguredGate) =>
+  g.kind === "boundary" ? `boundary:${g.input}` : `seam-manifest:${g.manifest}`;
+export const ContractLockCheckConfig = St({
+  manifest: StrictRepoPath,
+  baseManifest: Opt(StrictRepoPath),
+  observed: Opt(StrictRepoPath),
+});
+export type ContractLockCheckConfig = typeof ContractLockCheckConfig.Type;
+export const TraceDiffCheckConfig = St({
+  seam: ConfigToken,
+  refTrace: Opt(StrictRepoPath),
+  portTrace: Opt(StrictRepoPath),
+  refCmd: Opt(SafeText),
+  portCmd: Opt(SafeText),
+  refEntry: Opt(StrictRepoPath),
+  portEntry: Opt(StrictRepoPath),
+  negativeControlTrace: Opt(StrictRepoPath),
+  negativeControlCmd: Opt(SafeText),
+  negativeControlEntry: Opt(StrictRepoPath),
+  tolerance: Opt(TraceToleranceSpec),
+  float32: Opt(B),
+  fieldTolerance: Opt(
+    S.Record(ConfigToken, TraceToleranceSpec).check(
+      F(
+        (r) =>
+          (Rec.keys(r).length > 0 &&
+            Arr.every(
+              Rec.keys(r),
+              (k) => !Str.includes(",")(k) && !Str.includes("=")(k)
+            )) ||
+          "fieldTolerance must be non-empty without ',' or '=' in keys"
+      )
+    )
+  ),
+  minTicks: Opt(Pos),
+  maxTicks: Opt(Pos),
+  seed: Opt(TraceSeed),
+  timeoutMs: Opt(Pos),
+  auditTimeoutMs: Opt(AuditTimeoutMs),
+  requireStateRevisit: Opt(B),
+  outReceipt: Opt(StrictRepoPath),
+  outVector: Opt(StrictRepoPath),
+}).check(
+  F((d) => {
+    if ((d.refTrace === undefined) === (d.refCmd === undefined))
+      return "traceChecks.diffs entry needs exactly one of refTrace or refCmd";
+    if ((d.portTrace === undefined) === (d.portCmd === undefined))
+      return "traceChecks.diffs entry needs exactly one of portTrace or portCmd";
+    if (
+      d.negativeControlTrace !== undefined &&
+      d.negativeControlCmd !== undefined
+    )
+      return "traceChecks.diffs entry allows at most one negative control source";
+    if (
+      d.negativeControlEntry !== undefined &&
+      d.negativeControlTrace === undefined &&
+      d.negativeControlCmd === undefined
+    )
+      return "negativeControlEntry requires negativeControlTrace or negativeControlCmd";
+    if (
+      d.float32 === true &&
+      (d.tolerance === undefined || !Str.startsWith("ulp:")(d.tolerance))
+    )
+      return "float32 requires a ulp tolerance";
+    if (
+      d.minTicks !== undefined &&
+      d.maxTicks !== undefined &&
+      d.minTicks > d.maxTicks
+    )
+      return "minTicks must be <= maxTicks";
+    if (
+      d.outReceipt !== undefined &&
+      d.outVector !== undefined &&
+      d.outReceipt === d.outVector
+    )
+      return "outReceipt and outVector must differ";
+    return true;
+  })
+);
+export type TraceDiffCheckConfig = typeof TraceDiffCheckConfig.Type;
+export const TraceAuditCheckConfig = St({
+  manifest: StrictRepoPath,
+  receipts: Opt(
+    A(StrictRepoPath).check(
+      F((rs) => isUnique(rs) || "duplicate trace audit receipt path")
+    )
+  ),
+  auditTimeoutMs: Opt(AuditTimeoutMs),
+});
+export type TraceAuditCheckConfig = typeof TraceAuditCheckConfig.Type;
+export const TraceChecksConfig = St({
+  diffs: Opt(
+    S.NonEmptyArray(TraceDiffCheckConfig).check(
+      F(
+        (ds) =>
+          isUnique(Arr.map(ds, (d) => d.seam)) ||
+          "duplicate traceChecks.diffs seam"
+      )
+    )
+  ),
+  audits: Opt(
+    S.NonEmptyArray(TraceAuditCheckConfig).check(
+      F(
+        (as) =>
+          isUnique(Arr.map(as, (a) => a.manifest)) ||
+          "duplicate traceChecks.audits manifest"
+      )
+    )
+  ),
+}).check(
+  F(
+    (t) =>
+      t.diffs !== undefined ||
+      t.audits !== undefined ||
+      "traceChecks must declare diffs or audits"
+  )
+);
+export type TraceChecksConfig = typeof TraceChecksConfig.Type;
 export const AntiTheaterBinding = St({
   moduleName: AssayTargetName,
   target: AssayTargetName,
@@ -382,12 +574,33 @@ export const ProofseamConfig = St({
       ),
     })
   ),
+  gates: Opt(
+    S.NonEmptyArray(ConfiguredGate).check(
+      F(
+        (gs) =>
+          isUnique(Arr.map(gs, configuredGateKey)) ||
+          "duplicate gate declaration"
+      )
+    )
+  ),
+  contractLocks: Opt(
+    S.NonEmptyArray(ContractLockCheckConfig).check(
+      F(
+        (ls) =>
+          isUnique(Arr.map(ls, (l) => l.manifest)) ||
+          "duplicate contract lock manifest"
+      )
+    )
+  ),
+  traceChecks: Opt(TraceChecksConfig),
 });
 export type ProofseamConfig = typeof ProofseamConfig.Type;
 export const ProofseamConfigJson = S.fromJsonString(ProofseamConfig);
 export const decodeProofseamConfig = (raw: string) =>
   Result.flatMap(parseStrictJson(raw), (json) =>
-    S.decodeUnknownResult(ProofseamConfig)(json, strict)
+    hasForbiddenConfigKey(json)
+      ? Result.fail(new Error("prototype-polluting key in proofseam.json"))
+      : S.decodeUnknownResult(ProofseamConfig)(json, strict)
   );
 export const AuditSurfaceMetrics = St({
   customDefCount: Nat,

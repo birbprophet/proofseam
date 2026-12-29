@@ -170,7 +170,8 @@ A seam manifest lists each seam's guarantees, entrypoints, negative controls, an
 
 - `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails, and so does one with a library name or root that is not a plain dotted module name such as `My.Module`.
 - `verifier.antiTheater` lists bindings to mint and validate on every run. Each needs `moduleName`, `target`, `theorem`, `entry`, `seed`, and `artifactPath`, a committed file that `entry seed` must reproduce exactly. `verify MODULE --anti-theater BINDING.json` mints one such binding.
-- `check` accepts only the `witness`, `realize`, and `verifier` blocks and refuses any other key. Gates, contract locks, and trace checks run as their own commands beside it.
+- `gates`, `contractLocks`, and `traceChecks` declare `boundary` and `seam-manifest` gates, `lock --check` manifests (with optional `baseManifest` and `observed`), `trace-diff` runs, and `trace-audit` manifests directly in `proofseam.json`. Every path must stay inside the repo root with no traversal, backslashes, control characters, or symlinks. `proofseam check` runs each declared check in isolation and fails closed if any input is missing, escapes the repo, times out, or refuses. `--audit-timeout-ms` propagates to `traceChecks`.
+- `proofseam realize` decodes the same `proofseam.json` schema and accepts all three blocks without error.
 - `witness.mathPaths` also runs the Zero-Magic-Constant gate, as `analyze` does.
 - `realize.check` defaults to `audit`. `verify` runs the audit and then `realize verify` for each crate. `request` is required, and its `crateManifest.crateRoot`, taken relative to `workspace` (default `.`), must be `path`.
 - From an npm install, the first Assay run builds pinned libraries. It needs `git`, network access, and the pinned Lean toolchain.
@@ -200,21 +201,48 @@ One `proofseam.json` for a repository with a Lean 4 specification, a `#![no_std]
       }
     ]
   },
-  "verifier": { "leanRoots": ["formal/lean"], "checkEmitters": true }
+  "verifier": { "leanRoots": ["formal/lean"], "checkEmitters": true },
+  "gates": [
+    { "kind": "boundary", "input": ".proofseam/boundary.json" },
+    {
+      "kind": "seam-manifest",
+      "manifest": ".proofseam/seams.json",
+      "baseManifest": ".proofseam/base-seams.json"
+    }
+  ],
+  "contractLocks": [
+    {
+      "manifest": ".github/contract-lock.json",
+      "baseManifest": ".proofseam/base-lock.json"
+    }
+  ],
+  "traceChecks": {
+    "diffs": [
+      {
+        "seam": "pool",
+        "refCmd": "node tools/ts-trace.ts",
+        "portCmd": "node tools/wasm-trace.ts",
+        "refEntry": "src/pool.ts",
+        "portEntry": "rust/seam/src/lib.rs",
+        "outReceipt": ".proofseam/pool.json"
+      }
+    ],
+    "audits": [
+      {
+        "manifest": "formal/trace-seams.json",
+        "receipts": [".proofseam/pool.json"]
+      }
+    ]
+  }
 }
 ```
 
-`check` runs the configured tiers, and `formal` when `specs.json` exists. The other gates need inputs from the merge base or from a test run, so give each its own CI step:
+`check` runs the configured tiers, `gates`, `contractLocks`, `traceChecks` (`diffs` before `audits`, each isolated), and `formal` when `specs.json` exists. Diff gates that compare against merge-base `specs.json` snapshots stay separate CI steps:
 
 ```sh
 proofseam check --json
-proofseam gate boundary .proofseam/boundary.json --json
 proofseam gate planted-fault .proofseam/planted-fault.json --json
 proofseam gate coverage-drop .proofseam/coverage.json --json
-proofseam gate seam-manifest .proofseam/seams.json --base-manifest .proofseam/base-seams.json --json
-proofseam lock --check --base-manifest .proofseam/base-lock.json --json
-proofseam trace-diff --seam pool --ref-cmd "node tools/ts-trace.ts" --port-cmd "node tools/wasm-trace.ts" --ref-entry src/pool.ts --port-entry rust/seam/src/lib.rs --out-receipt .proofseam/pool.json
-proofseam trace-audit --manifest formal/trace-seams.json .proofseam/pool.json
 ```
 
 Every command exits `0` only on success, so CI needs no wrapper. Test for nonzero, not for `1`: a refusal is `2` everywhere except `trace-diff` and `trace-audit`.

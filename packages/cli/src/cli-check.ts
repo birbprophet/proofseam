@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
@@ -7,6 +8,7 @@ import * as A from "effect/Array";
 import * as Con from "effect/Console";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as O from "effect/Option";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
@@ -14,9 +16,12 @@ import * as T from "effect/String";
 
 import { renderAnalyzeReport, runAnalyzeReport } from "./analyze.ts";
 import { describeMint, mintEvidence } from "./anti-theater.ts";
+import * as B from "./boundary-gate.ts";
 import * as Sh from "./cli-shared.ts";
 import { readConfig } from "./config.ts";
+import { evaluateSeamManifestOnDisk } from "./contract-gates.ts";
 import { formalWithProver } from "./formal-runner.ts";
+import * as Lk from "./lock-command.ts";
 import { outsideVerdict, scanProfile } from "./profile.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
@@ -632,6 +637,449 @@ const withMints = (
               }
       );
 
+const checkOut = (
+  kind: Sh.DeclaredCheckKind,
+  id: string,
+  ok: boolean,
+  exitCode: number,
+  summary: string,
+  report?: unknown
+): Sh.DeclaredCheckOutcome => ({
+  kind,
+  id,
+  ok,
+  exitCode,
+  summary,
+  ...(report === undefined ? {} : { report }),
+});
+const isolateDeclaredCheck = <Err, Env>(
+  kind: Sh.DeclaredCheckKind,
+  id: string,
+  eff: E.Effect<Sh.DeclaredCheckOutcome, Err, Env>
+): E.Effect<Sh.DeclaredCheckOutcome, never, Env> =>
+  E.map(E.exit(eff), (ex) =>
+    Exit.isFailure(ex)
+      ? checkOut(kind, id, false, 1, Sh.errorMessage(ex.cause))
+      : ex.value
+  );
+const requireConfinedFile = E.fnUntraced(function* (
+  cwd: string,
+  rel: string,
+  label: string
+) {
+  const abs = path.resolve(cwd, rel);
+  if (Sh.insideCwd({ cwd, file: abs }) === undefined)
+    return yield* cf("config", `${label} escapes repo root: ${rel}`);
+  const ok = yield* Sh.regularFile({ cwd, rel });
+  if (!ok) return yield* cf("config", `${label} not found: ${rel}`);
+  return abs;
+});
+const verifyOutputPath = (cwd: string, rel: string) => {
+  const abs = path.resolve(cwd, rel);
+  if (Sh.insideCwd({ cwd, file: abs }) === undefined)
+    return E.fail(cf("config", `Output path escapes repo root: ${rel}`));
+  const parts = T.split(path.sep)(path.relative(cwd, abs));
+  let cur = cwd;
+  for (let i = 0; i < parts.length; i += 1) {
+    cur = path.join(cur, parts[i] ?? "");
+    const stRes = R.try({
+      try: () => fs.lstatSync(cur, { throwIfNoEntry: false }),
+      catch: () => `Unable to inspect output path: ${rel}`,
+    });
+    if (R.isFailure(stRes)) return E.fail(cf("io", stRes.failure));
+    const st = stRes.success;
+    if (st === undefined) return E.succeed(abs);
+    if (st.isSymbolicLink())
+      return E.fail(
+        cf("config", `Output path must not traverse a symlink: ${rel}`)
+      );
+    const isLeaf = i === parts.length - 1;
+    if (isLeaf && !st.isFile())
+      return E.fail(cf("config", `Output path is not a regular file: ${rel}`));
+    if (!isLeaf && !st.isDirectory())
+      return E.fail(
+        cf("config", `Output path parent is not a directory: ${rel}`)
+      );
+  }
+  return E.succeed(abs);
+};
+const runBoundaryGateCheck = (cwd: string, rel: string) =>
+  isolateDeclaredCheck(
+    "gate:boundary",
+    rel,
+    E.gen(function* () {
+      const file = yield* requireConfinedFile(cwd, rel, "Boundary gate input");
+      const raw = yield* E.try({
+        try: () => Sh.readUtf8Strict(file),
+        catch: () => cf("io", `Boundary gate input unreadable: ${rel}`),
+      });
+      const parsed = C.parseStrictJson(raw);
+      if (R.isFailure(parsed))
+        return checkOut("gate:boundary", rel, false, 1, parsed.failure.message);
+      const decoded = S.decodeUnknownResult(B.BoundaryGateInput)(
+        parsed.success,
+        Sh.STRICT
+      );
+      if (R.isFailure(decoded))
+        return checkOut(
+          "gate:boundary",
+          rel,
+          false,
+          1,
+          decoded.failure.message
+        );
+      const targetCwd = path.resolve(cwd, decoded.success.cwd);
+      if (
+        targetCwd !== cwd &&
+        Sh.insideCwd({ cwd, file: targetCwd }) === undefined
+      )
+        return checkOut(
+          "gate:boundary",
+          rel,
+          false,
+          1,
+          `Boundary gate cwd escapes repo root: ${decoded.success.cwd}`
+        );
+      const verifiedCwd = Sh.verifyUnlinkedPath({
+        targetPath: targetCwd,
+        kind: "directory",
+        label: "Boundary gate cwd",
+      });
+      if (R.isFailure(verifiedCwd))
+        return checkOut("gate:boundary", rel, false, 1, verifiedCwd.failure);
+      const verdict = B.evaluateBoundaryGate({
+        ...decoded.success,
+        cwd: verifiedCwd.success,
+      });
+      if (R.isFailure(verdict))
+        return checkOut("gate:boundary", rel, false, 1, verdict.failure);
+      const summary = verdict.success.accepted
+        ? `boundary ok (${String(verdict.success.reachable.length)} reachable)`
+        : A.join(
+            A.map(verdict.success.refusals, (r) => `[${r.check}] ${r.reason}`),
+            "; "
+          );
+      return checkOut(
+        "gate:boundary",
+        rel,
+        verdict.success.accepted,
+        verdict.success.accepted ? 0 : 2,
+        summary,
+        verdict.success
+      );
+    })
+  );
+const runSeamManifestGateCheck = (
+  cwd: string,
+  gate: Extract<C.ConfiguredGate, { readonly kind: "seam-manifest" }>
+) =>
+  isolateDeclaredCheck(
+    "gate:seam-manifest",
+    gate.manifest,
+    E.gen(function* () {
+      const file = yield* requireConfinedFile(
+        cwd,
+        gate.manifest,
+        "Seam manifest input"
+      );
+      const baseManifestPath =
+        gate.baseManifest === undefined
+          ? undefined
+          : yield* requireConfinedFile(
+              cwd,
+              gate.baseManifest,
+              "Seam base manifest"
+            );
+      const raw = yield* E.try({
+        try: () => Sh.readUtf8Strict(file),
+        catch: () =>
+          cf("io", `Seam manifest input unreadable: ${gate.manifest}`),
+      });
+      const verdict = evaluateSeamManifestOnDisk({
+        cwd,
+        raw,
+        baseManifestPath,
+      });
+      const summary = verdict.accepted
+        ? "seam-manifest ok"
+        : A.join(
+            A.map(verdict.violations, (v) => `[${v.code}] ${v.message}`),
+            "; "
+          );
+      return checkOut(
+        "gate:seam-manifest",
+        gate.manifest,
+        verdict.accepted,
+        verdict.accepted ? 0 : 2,
+        summary,
+        verdict
+      );
+    })
+  );
+const runContractLockCheck = (cwd: string, lock: C.ContractLockCheckConfig) =>
+  isolateDeclaredCheck(
+    "contract-lock",
+    lock.manifest,
+    E.gen(function* () {
+      const manifestFile = yield* requireConfinedFile(
+        cwd,
+        lock.manifest,
+        "Contract lock manifest"
+      );
+      const baseManifestFile =
+        lock.baseManifest === undefined
+          ? undefined
+          : yield* requireConfinedFile(
+              cwd,
+              lock.baseManifest,
+              "Contract lock base manifest"
+            );
+      const observedFile =
+        lock.observed === undefined
+          ? undefined
+          : yield* requireConfinedFile(
+              cwd,
+              lock.observed,
+              "Contract lock observed invariants"
+            );
+      const result = yield* Lk.executeLock({
+        workflows: [],
+        check: true,
+        update: false,
+        manifest: O.some(manifestFile),
+        baseManifest: O.fromNullishOr(baseManifestFile),
+        observed: O.fromNullishOr(observedFile),
+        cwd: O.some(cwd),
+        script: [],
+        governance: [],
+        replace: [],
+        allowContinueOnError: false,
+        json: true,
+      });
+      const parsed = Sh.decJson(result.output);
+      const report = R.isSuccess(parsed) ? parsed.success : undefined;
+      return checkOut(
+        "contract-lock",
+        lock.manifest,
+        result.exitCode === 0,
+        result.exitCode,
+        result.output,
+        report
+      );
+    })
+  );
+const traceDiffArgs = E.fnUntraced(function* (
+  cwd: string,
+  diff: C.TraceDiffCheckConfig,
+  auditTimeoutMs: number | undefined
+) {
+  const inputPaths: ReadonlyArray<readonly [string | undefined, string]> = [
+    [diff.refTrace, "Reference trace"],
+    [diff.portTrace, "Port trace"],
+    [diff.refEntry, "Reference entrypoint"],
+    [diff.portEntry, "Port entrypoint"],
+    [diff.negativeControlTrace, "Negative control trace"],
+    [diff.negativeControlEntry, "Negative control entrypoint"],
+  ];
+  for (const [rel, label] of inputPaths) {
+    if (rel !== undefined) yield* requireConfinedFile(cwd, rel, label);
+  }
+  if (diff.outReceipt !== undefined)
+    yield* verifyOutputPath(cwd, diff.outReceipt);
+  if (diff.outVector !== undefined)
+    yield* verifyOutputPath(cwd, diff.outVector);
+  const timeoutMs = auditTimeoutMs ?? diff.auditTimeoutMs;
+  const fieldTol =
+    diff.fieldTolerance === undefined
+      ? undefined
+      : A.join(
+          A.map(Rec.toEntries(diff.fieldTolerance), ([k, v]) => `${k}=${v}`),
+          ","
+        );
+  return [
+    "trace-diff",
+    "--cwd",
+    cwd,
+    "--seam",
+    diff.seam,
+    ...(diff.refTrace === undefined ? [] : ["--ref-trace", diff.refTrace]),
+    ...(diff.refCmd === undefined ? [] : ["--ref-cmd", diff.refCmd]),
+    ...(diff.portTrace === undefined ? [] : ["--port-trace", diff.portTrace]),
+    ...(diff.portCmd === undefined ? [] : ["--port-cmd", diff.portCmd]),
+    ...(diff.refEntry === undefined ? [] : ["--ref-entry", diff.refEntry]),
+    ...(diff.portEntry === undefined ? [] : ["--port-entry", diff.portEntry]),
+    ...(diff.negativeControlTrace === undefined
+      ? []
+      : ["--negative-control-trace", diff.negativeControlTrace]),
+    ...(diff.negativeControlCmd === undefined
+      ? []
+      : ["--negative-control-cmd", diff.negativeControlCmd]),
+    ...(diff.negativeControlEntry === undefined
+      ? []
+      : ["--negative-control-entry", diff.negativeControlEntry]),
+    ...(diff.tolerance === undefined ? [] : ["--tolerance", diff.tolerance]),
+    ...(diff.float32 === true ? ["--float32"] : []),
+    ...(fieldTol === undefined ? [] : ["--field-tolerance", fieldTol]),
+    ...(diff.minTicks === undefined
+      ? []
+      : ["--min-ticks", String(diff.minTicks)]),
+    ...(diff.maxTicks === undefined
+      ? []
+      : ["--max-ticks", String(diff.maxTicks)]),
+    ...(diff.seed === undefined ? [] : ["--seed", String(diff.seed)]),
+    ...(diff.timeoutMs === undefined
+      ? []
+      : ["--timeout-ms", String(diff.timeoutMs)]),
+    ...(timeoutMs === undefined
+      ? []
+      : ["--audit-timeout-ms", String(timeoutMs)]),
+    ...(diff.requireStateRevisit === true ? ["--require-state-revisit"] : []),
+    ...(diff.outReceipt === undefined
+      ? []
+      : ["--out-receipt", diff.outReceipt]),
+    ...(diff.outVector === undefined ? [] : ["--out-vector", diff.outVector]),
+  ];
+});
+const runTraceDiffCheck = (
+  cwd: string,
+  diff: C.TraceDiffCheckConfig,
+  auditTimeoutMs: number | undefined
+) =>
+  isolateDeclaredCheck(
+    "trace-diff",
+    diff.seam,
+    E.gen(function* () {
+      const args = yield* traceDiffArgs(cwd, diff, auditTimeoutMs);
+      const Rl = yield* E.promise(() => import("@proofseam/core/realize/cli"));
+      const res = yield* Rl.runCli(args);
+      return checkOut(
+        "trace-diff",
+        diff.seam,
+        res.exitCode === 0,
+        res.exitCode,
+        res.output,
+        res.traceDiff
+      );
+    })
+  );
+const checkTraceAuditEntrypoints = (cwd: string, raw: string) =>
+  E.gen(function* () {
+    const parsed = C.parseStrictJson(raw);
+    if (R.isFailure(parsed) || !Sh.isRec(parsed.success)) return;
+    const seams = parsed.success["seams"];
+    if (!A.isArray(seams)) return;
+    for (const seam of seams) {
+      if (!Sh.isRec(seam)) continue;
+      for (const key of ["referenceEntrypoint", "portEntrypoint"] as const) {
+        const entry = seam[key];
+        if (typeof entry !== "string") continue;
+        const abs = path.resolve(cwd, entry);
+        if (Sh.insideCwd({ cwd, file: abs }) === undefined)
+          return yield* cf(
+            "config",
+            `Trace audit entrypoint escapes repo root: ${entry}`
+          );
+        const inspected = Sh.inspectUnlinkedPath({
+          targetPath: abs,
+          kind: "file",
+          label: `Trace audit entrypoint ${entry}`,
+        });
+        if (R.isFailure(inspected))
+          return yield* cf("config", inspected.failure);
+      }
+    }
+  });
+const runTraceAuditCheck = (
+  cwd: string,
+  audit: C.TraceAuditCheckConfig,
+  auditTimeoutMs: number | undefined
+) =>
+  isolateDeclaredCheck(
+    "trace-audit",
+    audit.manifest,
+    E.gen(function* () {
+      const manifestFile = yield* requireConfinedFile(
+        cwd,
+        audit.manifest,
+        "Trace audit manifest"
+      );
+      const raw = yield* E.try({
+        try: () => Sh.readUtf8Strict(manifestFile),
+        catch: () =>
+          cf("io", `Trace audit manifest unreadable: ${audit.manifest}`),
+      });
+      yield* checkTraceAuditEntrypoints(cwd, raw);
+      const receipts = audit.receipts ?? [];
+      for (const receipt of receipts) {
+        const abs = path.resolve(cwd, receipt);
+        if (Sh.insideCwd({ cwd, file: abs }) === undefined)
+          return yield* cf(
+            "config",
+            `Trace audit receipt escapes repo root: ${receipt}`
+          );
+        const inspected = Sh.inspectUnlinkedPath({
+          targetPath: abs,
+          kind: "file",
+          label: `Trace audit receipt ${receipt}`,
+        });
+        if (R.isFailure(inspected))
+          return yield* cf("config", inspected.failure);
+      }
+      const timeoutMs = auditTimeoutMs ?? audit.auditTimeoutMs;
+      const Rl = yield* E.promise(() => import("@proofseam/core/realize/cli"));
+      const res = yield* Rl.runCli([
+        "trace-audit",
+        "--cwd",
+        cwd,
+        "--manifest",
+        audit.manifest,
+        ...(timeoutMs === undefined
+          ? []
+          : ["--audit-timeout-ms", String(timeoutMs)]),
+        ...receipts,
+      ]);
+      return checkOut(
+        "trace-audit",
+        audit.manifest,
+        res.exitCode === 0,
+        res.exitCode,
+        res.output,
+        res.traceAudit
+      );
+    })
+  );
+const runDeclaredChecks = (
+  cwd: string,
+  cfg: C.ProofseamConfig,
+  auditTimeoutMs: number | undefined
+): E.Effect<ReadonlyArray<Sh.DeclaredCheckOutcome>> =>
+  E.gen(function* () {
+    const gates = yield* E.forEach(
+      cfg.gates ?? [],
+      (gate) =>
+        gate.kind === "boundary"
+          ? runBoundaryGateCheck(cwd, gate.input)
+          : runSeamManifestGateCheck(cwd, gate),
+      { concurrency: 1 }
+    );
+    const locks = yield* E.forEach(
+      cfg.contractLocks ?? [],
+      (lock) => runContractLockCheck(cwd, lock),
+      { concurrency: 1 }
+    );
+    const diffs = yield* E.forEach(
+      cfg.traceChecks?.diffs ?? [],
+      (diff) => runTraceDiffCheck(cwd, diff, auditTimeoutMs),
+      { concurrency: 1 }
+    );
+    const audits = yield* E.forEach(
+      cfg.traceChecks?.audits ?? [],
+      (audit) => runTraceAuditCheck(cwd, audit, auditTimeoutMs),
+      { concurrency: 1 }
+    );
+    return [...gates, ...locks, ...diffs, ...audits];
+  });
+
 export interface TierProgressEvent {
   readonly tier: Sh.Tier;
   readonly status: "running" | "done";
@@ -772,17 +1220,27 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
           )
     );
   }
+  const checks =
+    cfg === undefined
+      ? []
+      : yield* runDeclaredChecks(cwd, cfg, effectiveAuditTimeoutMs);
   if (input.strict)
     for (const d of yield* scanProfile(cwd)) verdicts.push(outsideVerdict(d));
-  if (tiers.length === 0 && verdicts.length === 0)
-    verdicts.push({ kind: "undecided", reason: "missing-evidence" });
+  if (checks.length === 0) {
+    if (tiers.length === 0 && verdicts.length === 0)
+      verdicts.push({ kind: "undecided", reason: "missing-evidence" });
+  }
   return {
     ...(verdicts.length > 0 ? { verdicts } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
     tool: "proofseam",
     command: "check",
     mode: cfg?.mode ?? "advisory",
     config: loaded === undefined ? null : path.relative(cwd, loaded.file),
-    ok: A.every(tiers, (t) => t.ok) && A.every(verdicts, C.gatePasses(true)),
+    ok:
+      A.every(tiers, (t) => t.ok) &&
+      A.every(checks, (c) => c.ok) &&
+      A.every(verdicts, C.gatePasses(true)),
     ran: A.filter(Sh.TIERS, (t) => plan[t]),
     skipped: A.filter(Sh.TIERS, (t) => !plan[t]),
     tiers,
@@ -802,6 +1260,17 @@ export const renderCheck = (r: CheckReport) =>
           : `  ${t.tier}: FAIL (exit ${t.exitCode})\n${A.join(
               A.map(
                 A.filter(T.split("\n")(t.summary), (l) => l !== ""),
+                (l) => `    ${l}`
+              ),
+              "\n"
+            )}`
+      ),
+      ...A.map(r.checks ?? [], (c) =>
+        c.ok
+          ? `  ${c.kind} (${c.id}): PASS`
+          : `  ${c.kind} (${c.id}): FAIL (exit ${c.exitCode})\n${A.join(
+              A.map(
+                A.filter(T.split("\n")(c.summary), (l) => l !== ""),
                 (l) => `    ${l}`
               ),
               "\n"

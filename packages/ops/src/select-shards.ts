@@ -111,6 +111,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/src/cache-hmac.mbt.test.ts", 1.21],
   ["packages/cli/src/cache-scope-key-gate.mbt.test.ts", 1.0],
   ["packages/cli/src/check-config.mbt.test.ts", 1.38],
+  ["packages/cli/src/check-declared-checks.mbt.test.ts", 4.74],
   ["packages/cli/src/check-math-paths.mbt.test.ts", 2.95],
   ["packages/cli/src/cli-modes.mbt.test.ts", 1.46],
   ["packages/cli/src/config-parity-gate.mbt.test.ts", 0.5],

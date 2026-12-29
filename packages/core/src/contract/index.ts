@@ -19,6 +19,15 @@ export { DepNodeId, DepNodeKind, DifferentialSummary } from "./text.ts";
 export { HarnessCheckReport, MAX_CRATE_FILE_BYTES } from "./text.ts";
 export { MerkleCacheKey, MerkleDagError } from "./text.ts";
 export { PROOFSEAM_CONFIG_FILE, ProofseamConfig } from "./text.ts";
+export {
+  BoundaryGateConfig,
+  ConfiguredGate,
+  ContractLockCheckConfig,
+  SeamManifestGateConfig,
+  TraceAuditCheckConfig,
+  TraceChecksConfig,
+  TraceDiffCheckConfig,
+} from "./text.ts";
 export { ProofseamConfigJson, ProofseamDiagnosticCode } from "./text.ts";
 export { ProofseamMode, RepairRecipe, Sha256Digest } from "./text.ts";
 export { TaggedValue, ToolchainPin, VerifierBackendKind } from "./text.ts";

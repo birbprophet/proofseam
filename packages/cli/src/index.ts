@@ -94,6 +94,8 @@ export {
   CHECK_USAGE,
   CheckReport,
   type CliServices,
+  DeclaredCheckKind,
+  DeclaredCheckOutcome,
   GATE_USAGE,
   GateError,
   GateName,
