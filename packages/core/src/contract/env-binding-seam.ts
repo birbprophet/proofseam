@@ -572,7 +572,7 @@ const refuseWithSeamId = (message: string, seamId: string): EnvBindingVerdict =>
 export const refuseEnvBindingSeam = (message: string): EnvBindingVerdict =>
   refuseWithSeamId(message, "<input>");
 
-const ENV_REF_SRC = "(?:process\\.)?env\\.[A-Za-z_][A-Za-z0-9_]*";
+const ENV_REF_SRC = "(?:process\\.)?env\\.([A-Za-z_][A-Za-z0-9_]*)";
 const ENABLE_LITERAL_SRC =
   "(?:true|1|\"(?:true|1|on|yes|enabled)\"|'(?:true|1|on|yes|enabled)')";
 const FALSY_LITERAL_SRC = "(?:false|0|\"\"|'')";
@@ -593,15 +593,38 @@ const SAFE_FALSY_FALLBACK_RE = new RegExp(
   "u"
 );
 
-export const isTruthyDefaultExpression = (expr: string): boolean => {
+const matchesBindingRef = (
+  match: RegExpExecArray | null,
+  bindingName: string | undefined
+): boolean => {
+  if (match === null) return false;
+  if (bindingName === undefined) return true;
+  return match[1] === bindingName;
+};
+
+const isTruthyDefaultExpressionFor = (
+  expr: string,
+  bindingName: string | undefined
+): boolean => {
   const trimmed = Str.trim(expr);
   if (trimmed === "") return true;
   if (SAFE_FALSY_LITERAL_RE.test(trimmed)) return false;
-  if (SAFE_STRICT_EQ_ENABLE_RE.test(trimmed)) return false;
-  if (SAFE_FALLBACK_STRICT_EQ_RE.test(trimmed)) return false;
-  if (SAFE_FALSY_FALLBACK_RE.test(trimmed)) return false;
+  if (matchesBindingRef(SAFE_STRICT_EQ_ENABLE_RE.exec(trimmed), bindingName)) {
+    return false;
+  }
+  if (
+    matchesBindingRef(SAFE_FALLBACK_STRICT_EQ_RE.exec(trimmed), bindingName)
+  ) {
+    return false;
+  }
+  if (matchesBindingRef(SAFE_FALSY_FALLBACK_RE.exec(trimmed), bindingName)) {
+    return false;
+  }
   return true;
 };
+
+export const isTruthyDefaultExpression = (expr: string): boolean =>
+  isTruthyDefaultExpressionFor(expr, undefined);
 
 const isShellPath = (filePath: string): boolean =>
   Str.endsWith(".sh")(filePath) ||
@@ -942,6 +965,25 @@ const tokenizeShellCommands = (
 const isEnvCommandName = (name: string): boolean =>
   name === "env" || name === "/usr/bin/env" || name === "/bin/env";
 
+const SHELL_CONTROL_KEYWORDS = new Set<string>([
+  "if",
+  "then",
+  "elif",
+  "else",
+  "do",
+  "while",
+  "until",
+  "!",
+  "time",
+]);
+
+const envOperandAssignmentName = (value: string): string | null => {
+  const eq = Option.getOrElse(Str.indexOf("=")(value), () => -1);
+  if (eq <= 0) return null;
+  const name = Str.slice(0, eq)(value);
+  return BINDING_NAME_RE.test(name) ? name : null;
+};
+
 const scanShellEnvStrips = (
   content: string,
   declaredNames: ReadonlyArray<string>
@@ -968,25 +1010,28 @@ const scanShellEnvStrips = (
 
     for (const cmd of commands) {
       let idx = 0;
-      while (idx < cmd.length) {
-        const tok = cmd[idx];
-        if (tok === undefined) break;
-        if (tok.assignment) {
-          idx += 1;
-          continue;
-        }
-        break;
-      }
+      let pendingIgnoreEnv = false;
 
       while (idx < cmd.length) {
         const head = cmd[idx];
         if (head === undefined) break;
 
-        if (
-          head.value === "command" ||
-          head.value === "builtin" ||
-          head.value === "exec"
-        ) {
+        if (pendingIgnoreEnv && !isEnvCommandName(head.value)) {
+          if (declaredNames.length === 0) {
+            unresolvedReasons.push("exec -c with no declared bindings");
+          }
+          for (const name of declaredNames) {
+            strippedNames.add(name);
+          }
+          pendingIgnoreEnv = false;
+        }
+
+        if (head.assignment) {
+          idx += 1;
+          continue;
+        }
+
+        if (!head.quoted && head.value === "time") {
           idx += 1;
           while (idx < cmd.length) {
             const flag = cmd[idx];
@@ -995,11 +1040,67 @@ const scanShellEnvStrips = (
               idx += 1;
               break;
             }
-            if (head.value === "exec" && flag.value === "-a") {
+            if (flag.value === "-p") {
+              idx += 1;
+              continue;
+            }
+            break;
+          }
+          continue;
+        }
+
+        if (!head.quoted && SHELL_CONTROL_KEYWORDS.has(head.value)) {
+          idx += 1;
+          continue;
+        }
+
+        if (head.value === "command" || head.value === "builtin") {
+          idx += 1;
+          while (idx < cmd.length) {
+            const flag = cmd[idx];
+            if (flag === undefined) break;
+            if (flag.value === "--") {
+              idx += 1;
+              break;
+            }
+            if (/^-[A-Za-z]+$/u.test(flag.value)) {
+              idx += 1;
+              continue;
+            }
+            break;
+          }
+          continue;
+        }
+
+        if (head.value === "exec") {
+          idx += 1;
+          while (idx < cmd.length) {
+            const flag = cmd[idx];
+            if (flag === undefined) break;
+            if (flag.value === "--") {
+              idx += 1;
+              break;
+            }
+            if (flag.value === "-a") {
               idx += 2;
               continue;
             }
             if (/^-[A-Za-z]+$/u.test(flag.value)) {
+              const aIdx = Option.getOrElse(
+                Str.indexOf("a")(flag.value),
+                () => -1
+              );
+              const flagsBeforeArg =
+                aIdx >= 0
+                  ? Str.slice(1, aIdx)(flag.value)
+                  : Str.slice(1)(flag.value);
+              if (Str.includes("c")(flagsBeforeArg)) {
+                pendingIgnoreEnv = true;
+              }
+              if (aIdx >= 0 && aIdx === flag.value.length - 1) {
+                idx += 2;
+                continue;
+              }
               idx += 1;
               continue;
             }
@@ -1011,6 +1112,8 @@ const scanShellEnvStrips = (
         if (head.value === "unset") {
           idx += 1;
           let stopFlags = false;
+          let sawFunc = false;
+          let sawVar = false;
           while (idx < cmd.length) {
             const arg = cmd[idx];
             if (arg === undefined) break;
@@ -1020,6 +1123,22 @@ const scanShellEnvStrips = (
               continue;
             }
             if (!stopFlags && /^-[vf]+$/u.test(arg.value)) {
+              if (Str.includes("f")(arg.value)) sawFunc = true;
+              if (Str.includes("v")(arg.value)) sawVar = true;
+              idx += 1;
+              continue;
+            }
+            if (!stopFlags && Str.startsWith("-")(arg.value)) {
+              unresolvedReasons.push(`unresolved unset option: ${arg.value}`);
+              idx += 1;
+              continue;
+            }
+            if (arg.dynamic && !stopFlags) {
+              unresolvedReasons.push(`dynamic unset target: ${arg.value}`);
+              idx += 1;
+              continue;
+            }
+            if (sawFunc && !sawVar) {
               idx += 1;
               continue;
             }
@@ -1027,8 +1146,6 @@ const scanShellEnvStrips = (
               unresolvedReasons.push(`dynamic unset target: ${arg.value}`);
             } else if (BINDING_NAME_RE.test(arg.value)) {
               strippedNames.add(arg.value);
-            } else if (!stopFlags && Str.startsWith("-")(arg.value)) {
-              unresolvedReasons.push(`unresolved unset option: ${arg.value}`);
             }
             idx += 1;
           }
@@ -1038,7 +1155,8 @@ const scanShellEnvStrips = (
         if (isEnvCommandName(head.value)) {
           idx += 1;
           let stopFlags = false;
-          let ignoreEnv = false;
+          let ignoreEnv = pendingIgnoreEnv;
+          pendingIgnoreEnv = false;
           const envUnsets = new Set<string>();
           const reSupplied = new Set<string>();
           while (idx < cmd.length) {
@@ -1150,15 +1268,9 @@ const scanShellEnvStrips = (
               idx += 1;
               continue;
             }
-            if (arg.assignment) {
-              const eq = Option.getOrElse(
-                Str.indexOf("=")(arg.value),
-                () => -1
-              );
-              if (eq > 0) {
-                const assigned = Str.slice(0, eq)(arg.value);
-                reSupplied.add(assigned);
-              }
+            const assigned = envOperandAssignmentName(arg.value);
+            if (assigned !== null) {
+              reSupplied.add(assigned);
               idx += 1;
               continue;
             }
@@ -1199,6 +1311,15 @@ const scanShellEnvStrips = (
         }
 
         break;
+      }
+
+      if (pendingIgnoreEnv) {
+        if (declaredNames.length === 0) {
+          unresolvedReasons.push("exec -c with no declared bindings");
+        }
+        for (const name of declaredNames) {
+          strippedNames.add(name);
+        }
       }
     }
   }
@@ -1292,7 +1413,7 @@ const checkDefaultOff = (
 
   if (
     binding.defaultExpression !== undefined &&
-    isTruthyDefaultExpression(binding.defaultExpression)
+    isTruthyDefaultExpressionFor(binding.defaultExpression, binding.name)
   ) {
     ok = false;
     violations.push({

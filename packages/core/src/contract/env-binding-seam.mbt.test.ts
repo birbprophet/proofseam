@@ -256,22 +256,30 @@ it.effect(
             readonly mode: "passthrough" | "allowlist";
           }> = [];
           for (let i = 0; i < envCount; i += 1) {
+            const name = `ENV_VAR_${String(i)}`;
             entries.push({
-              name: `ENV_VAR_${String(i)}`,
+              name,
               kind: "env",
               optional: i < optionalCount,
               requiredDefaultOff: t.int(0, 1) === 1,
-              expr: t.pick(SAFE_DEFAULT_EXPRS) ?? "false",
+              expr: Str.replaceAll(
+                "FLAG",
+                name
+              )(t.pick(SAFE_DEFAULT_EXPRS) ?? "false"),
               mode: t.int(0, 1) === 0 ? "passthrough" : "allowlist",
             });
           }
           for (let i = 0; i < secretCount; i += 1) {
+            const name = `SECRET_VAR_${String(i)}`;
             entries.push({
-              name: `SECRET_VAR_${String(i)}`,
+              name,
               kind: "secret",
               optional: envCount + i < optionalCount,
               requiredDefaultOff: t.int(0, 1) === 1,
-              expr: t.pick(SAFE_DEFAULT_EXPRS) ?? "false",
+              expr: Str.replaceAll(
+                "FLAG",
+                name
+              )(t.pick(SAFE_DEFAULT_EXPRS) ?? "false"),
               mode: t.int(0, 1) === 0 ? "passthrough" : "allowlist",
             });
           }
@@ -449,6 +457,7 @@ const FAULT_CASES = [
   "unsetBehaviorValue",
   "truthyDefaultExpr",
   "booleanFalseFallbackExpr",
+  "mismatchedBindingDefaultExpr",
 ] as const;
 
 type FaultCase = (typeof FAULT_CASES)[number];
@@ -500,6 +509,7 @@ const EXPECTED_FAULT_CODE: Readonly<
   unsetBehaviorValue: "ambiguous-unset-behavior",
   truthyDefaultExpr: "truthy-default-expression",
   booleanFalseFallbackExpr: "truthy-default-expression",
+  mismatchedBindingDefaultExpr: "truthy-default-expression",
 };
 
 const mutateFault = (
@@ -855,6 +865,19 @@ const mutateFault = (
           rt3,
         ],
       };
+    case "mismatchedBindingDefaultExpr":
+      return {
+        ...base,
+        runtimeBindings: [
+          rt0,
+          {
+            ...rt1,
+            defaultExpression: 'env.API_ORIGIN === "true"',
+          },
+          rt2,
+          rt3,
+        ],
+      };
   }
 };
 
@@ -909,6 +932,54 @@ it.effect(
           }),
       });
       assert.strictEqual(safe._tag, "Passed", JSON.stringify(safe));
+      const base = baseValidInput();
+      const [rt0, rt1, rt2, rt3] = base.runtimeBindings;
+      if (!rt0 || !rt1 || !rt2 || !rt3) return;
+      const mismatched = yield* exhaustive({
+        axes: {
+          expr: [
+            'env.OTHER === "true"',
+            'process.env.OTHER === "true"',
+            '(env.OTHER ?? "false") === "true"',
+            '(process.env.OTHER || "0") === "1"',
+            "env.OTHER ?? false",
+            'env.OTHER || ""',
+            'env.enable_hedging === "true"',
+          ] as const,
+        },
+        prop: ({ expr }) =>
+          Effect.sync(() => {
+            const res = C.evaluateEnvBindingSeam({
+              ...base,
+              runtimeBindings: [
+                rt0,
+                { ...rt1, defaultExpression: expr },
+                rt2,
+                rt3,
+              ],
+            });
+            assert.isFalse(res.accepted, expr);
+            assert.isTrue(hasCode(res, "truthy-default-expression"), expr);
+          }),
+      });
+      assert.strictEqual(mismatched._tag, "Passed", JSON.stringify(mismatched));
+      const bareFalsy = yield* exhaustive({
+        axes: { expr: ["false", "0", '""', "''"] as const },
+        prop: ({ expr }) =>
+          Effect.sync(() => {
+            const res = C.evaluateEnvBindingSeam({
+              ...base,
+              runtimeBindings: [
+                rt0,
+                { ...rt1, defaultExpression: expr },
+                rt2,
+                rt3,
+              ],
+            });
+            assert.isTrue(res.accepted, expr);
+          }),
+      });
+      assert.strictEqual(bareFalsy._tag, "Passed", JSON.stringify(bareFalsy));
     })
 );
 
@@ -928,6 +999,9 @@ const SOURCE_FAULTS = [
   "shellUnset",
   "shellUnsetFlag",
   "shellUnsetFuncFlag",
+  "shellUnsetMixedFlags",
+  "shellUnsetDynamicBeforeDash",
+  "shellUnsetFuncAfterDoubleDashDynamic",
   "shellUnsetDoubleDash",
   "shellUnsetQuoted",
   "shellUnsetSingleQuoted",
@@ -936,6 +1010,25 @@ const SOURCE_FAULTS = [
   "shellUnsetDynamic",
   "shellUnsetAfterPrefix",
   "shellUnsetAfterSep",
+  "shellUnsetAfterIf",
+  "shellUnsetAfterThen",
+  "shellUnsetAfterElif",
+  "shellUnsetAfterElse",
+  "shellUnsetAfterWhile",
+  "shellUnsetAfterDo",
+  "shellUnsetAfterUntil",
+  "shellUnsetAfterBang",
+  "shellUnsetAfterTime",
+  "shellUnsetAfterTimeFlag",
+  "shellUnsetAfterThenPrefix",
+  "shellExecClearEnv",
+  "shellExecClearEnvBundled",
+  "shellExecClearEnvWithArg",
+  "shellExecClearEnvArgvFlag",
+  "shellExecArgvNamedC",
+  "shellExecArgvCompactC",
+  "shellExecClearEnvWithEnvResupply",
+  "shellExecClearEnvWithEnvPartial",
   "shellEnvUnset",
   "shellEnvUnsetEquals",
   "shellEnvUnsetLong",
@@ -946,6 +1039,9 @@ const SOURCE_FAULTS = [
   "shellEnvIgnoreDash",
   "shellEnvIgnorePartialResupply",
   "shellEnvIgnoreFullResupply",
+  "shellEnvIgnoreQuotedFullResupply",
+  "shellEnvIgnoreSingleQuotedResupply",
+  "shellEnvIgnoreQuotedPartialResupply",
   "shellEnvSplitString",
   "shellEvalUnset",
   "shellCmdSubstUnset",
@@ -1056,6 +1152,24 @@ it.effect(
                   "#!/usr/bin/env bash\nunset -f API_ORIGIN\n"
                 );
                 break;
+              case "shellUnsetMixedFlags":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nunset -fv API_ORIGIN\n"
+                );
+                break;
+              case "shellUnsetDynamicBeforeDash":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nunset -f "$TARGET" API_ORIGIN\n'
+                );
+                break;
+              case "shellUnsetFuncAfterDoubleDashDynamic":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nunset -f -- "$TARGET"\n'
+                );
+                break;
               case "shellUnsetDoubleDash":
                 replace(
                   "scripts/deploy.sh",
@@ -1102,6 +1216,120 @@ it.effect(
                 replace(
                   "scripts/deploy.sh",
                   "#!/usr/bin/env bash\necho ok && unset ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellUnsetAfterIf":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nif unset ENABLE_HEDGING; then echo ok; fi\n"
+                );
+                break;
+              case "shellUnsetAfterThen":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nif true; then unset ENABLE_HEDGING; fi\n"
+                );
+                break;
+              case "shellUnsetAfterElif":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nif false; then echo a; elif unset ENABLE_HEDGING; then echo b; fi\n"
+                );
+                break;
+              case "shellUnsetAfterElse":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nif false; then echo a; else unset ENABLE_HEDGING; fi\n"
+                );
+                break;
+              case "shellUnsetAfterWhile":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nwhile unset ENABLE_HEDGING; do echo ok; done\n"
+                );
+                break;
+              case "shellUnsetAfterDo":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nwhile true; do unset ENABLE_HEDGING; done\n"
+                );
+                break;
+              case "shellUnsetAfterUntil":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nuntil unset ENABLE_HEDGING; do echo ok; done\n"
+                );
+                break;
+              case "shellUnsetAfterBang":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\n! unset ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellUnsetAfterTime":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\ntime unset ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellUnsetAfterTimeFlag":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\ntime -p unset ENABLE_HEDGING\n"
+                );
+                break;
+              case "shellUnsetAfterThenPrefix":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nif true; then FOO=1 unset ENABLE_HEDGING; fi\n"
+                );
+                break;
+              case "shellExecClearEnv":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nexec -c deploy\n"
+                );
+                break;
+              case "shellExecClearEnvBundled":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nexec -cl deploy\n"
+                );
+                break;
+              case "shellExecClearEnvWithArg":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nexec -c -a custom deploy\n"
+                );
+                break;
+              case "shellExecClearEnvArgvFlag":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nexec -ca custom deploy\n"
+                );
+                break;
+              case "shellExecArgvNamedC":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nexec -a c deploy\n"
+                );
+                break;
+              case "shellExecArgvCompactC":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nexec -ac deploy\n"
+                );
+                break;
+              case "shellExecClearEnvWithEnvResupply":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nexec -c env "API_ORIGIN=$API_ORIGIN" "ENABLE_HEDGING=$ENABLE_HEDGING" "SIGNING_KEY=$SIGNING_KEY" "SHADOW_SECRET=$SHADOW_SECRET" deploy\n'
+                );
+                break;
+              case "shellExecClearEnvWithEnvPartial":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nexec -c env API_ORIGIN="$API_ORIGIN" deploy\n'
                 );
                 break;
               case "shellEnvUnset":
@@ -1164,6 +1392,24 @@ it.effect(
                   '#!/usr/bin/env bash\nenv -i API_ORIGIN="$API_ORIGIN" ENABLE_HEDGING="$ENABLE_HEDGING" SIGNING_KEY="$SIGNING_KEY" SHADOW_SECRET="$SHADOW_SECRET" deploy\n'
                 );
                 break;
+              case "shellEnvIgnoreQuotedFullResupply":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nenv -i "API_ORIGIN=$API_ORIGIN" "ENABLE_HEDGING=$ENABLE_HEDGING" "SIGNING_KEY=$SIGNING_KEY" "SHADOW_SECRET=$SHADOW_SECRET" deploy\n'
+                );
+                break;
+              case "shellEnvIgnoreSingleQuotedResupply":
+                replace(
+                  "scripts/deploy.sh",
+                  "#!/usr/bin/env bash\nenv -i 'API_ORIGIN=1' 'ENABLE_HEDGING=1' 'SIGNING_KEY=1' 'SHADOW_SECRET=1' deploy\n"
+                );
+                break;
+              case "shellEnvIgnoreQuotedPartialResupply":
+                replace(
+                  "scripts/deploy.sh",
+                  '#!/usr/bin/env bash\nenv -i "API_ORIGIN=$API_ORIGIN" deploy\n'
+                );
+                break;
               case "shellEnvSplitString":
                 replace(
                   "scripts/deploy.sh",
@@ -1211,10 +1457,17 @@ it.effect(
             assert.isNotNull(res.sourcesDigest, fault);
             if (
               fault === "valid" ||
+              fault === "shellUnsetFuncFlag" ||
+              fault === "shellUnsetFuncAfterDoubleDashDynamic" ||
+              fault === "shellExecArgvNamedC" ||
+              fault === "shellExecArgvCompactC" ||
+              fault === "shellExecClearEnvWithEnvResupply" ||
               fault === "shellCommentedUnset" ||
               fault === "shellEchoUnset" ||
               fault === "shellPrintfUnset" ||
-              fault === "shellEnvIgnoreFullResupply"
+              fault === "shellEnvIgnoreFullResupply" ||
+              fault === "shellEnvIgnoreQuotedFullResupply" ||
+              fault === "shellEnvIgnoreSingleQuotedResupply"
             ) {
               assert.isTrue(
                 res.accepted,
@@ -1226,7 +1479,8 @@ it.effect(
             if (
               fault === "shellUnset" ||
               fault === "shellUnsetFlag" ||
-              fault === "shellUnsetFuncFlag" ||
+              fault === "shellUnsetMixedFlags" ||
+              fault === "shellUnsetDynamicBeforeDash" ||
               fault === "shellUnsetDoubleDash" ||
               fault === "shellUnsetQuoted" ||
               fault === "shellUnsetSingleQuoted" ||
@@ -1235,6 +1489,22 @@ it.effect(
               fault === "shellUnsetDynamic" ||
               fault === "shellUnsetAfterPrefix" ||
               fault === "shellUnsetAfterSep" ||
+              fault === "shellUnsetAfterIf" ||
+              fault === "shellUnsetAfterThen" ||
+              fault === "shellUnsetAfterElif" ||
+              fault === "shellUnsetAfterElse" ||
+              fault === "shellUnsetAfterWhile" ||
+              fault === "shellUnsetAfterDo" ||
+              fault === "shellUnsetAfterUntil" ||
+              fault === "shellUnsetAfterBang" ||
+              fault === "shellUnsetAfterTime" ||
+              fault === "shellUnsetAfterTimeFlag" ||
+              fault === "shellUnsetAfterThenPrefix" ||
+              fault === "shellExecClearEnv" ||
+              fault === "shellExecClearEnvBundled" ||
+              fault === "shellExecClearEnvWithArg" ||
+              fault === "shellExecClearEnvArgvFlag" ||
+              fault === "shellExecClearEnvWithEnvPartial" ||
               fault === "shellEnvUnset" ||
               fault === "shellEnvUnsetEquals" ||
               fault === "shellEnvUnsetLong" ||
@@ -1244,12 +1514,17 @@ it.effect(
               fault === "shellEnvIgnoreLong" ||
               fault === "shellEnvIgnoreDash" ||
               fault === "shellEnvIgnorePartialResupply" ||
+              fault === "shellEnvIgnoreQuotedPartialResupply" ||
               fault === "shellEnvSplitString" ||
               fault === "shellEvalUnset" ||
               fault === "shellCmdSubstUnset"
             ) {
               assert.isTrue(hasCode(res, "wrapper-silent-strip"), fault);
-              if (fault === "shellEnvIgnorePartialResupply") {
+              if (
+                fault === "shellEnvIgnorePartialResupply" ||
+                fault === "shellEnvIgnoreQuotedPartialResupply" ||
+                fault === "shellExecClearEnvWithEnvPartial"
+              ) {
                 const stripped = Arr.map(
                   Arr.filter(
                     res.violations,
@@ -1258,6 +1533,24 @@ it.effect(
                   (v) => v.binding
                 );
                 assert.notInclude(stripped, "API_ORIGIN");
+                assert.include(stripped, "ENABLE_HEDGING");
+                assert.include(stripped, "SIGNING_KEY");
+                assert.include(stripped, "SHADOW_SECRET");
+              }
+              if (
+                fault === "shellExecClearEnv" ||
+                fault === "shellExecClearEnvBundled" ||
+                fault === "shellExecClearEnvWithArg" ||
+                fault === "shellExecClearEnvArgvFlag"
+              ) {
+                const stripped = Arr.map(
+                  Arr.filter(
+                    res.violations,
+                    (v) => v.code === "wrapper-silent-strip"
+                  ),
+                  (v) => v.binding
+                );
+                assert.include(stripped, "API_ORIGIN");
                 assert.include(stripped, "ENABLE_HEDGING");
                 assert.include(stripped, "SIGNING_KEY");
                 assert.include(stripped, "SHADOW_SECRET");

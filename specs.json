@@ -25247,7 +25247,7 @@
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "binding.defaultExpression !== undefined &&\n    isTruthyDefaultExpression(binding.defaultExpression)",
+          "find": "binding.defaultExpression !== undefined &&\n    isTruthyDefaultExpressionFor(binding.defaultExpression, binding.name)",
           "replace": "false",
           "killedBy": "exhaustively detects every single-layer omission, silent strip, kind drift, grant drift, and default-off fault"
         },
@@ -25295,26 +25295,26 @@
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (SAFE_STRICT_EQ_ENABLE_RE.test(trimmed)) return false;",
-          "replace": "if (false) return false;",
+          "find": "if (matchesBindingRef(SAFE_STRICT_EQ_ENABLE_RE.exec(trimmed), bindingName)) {\n    return false;\n  }",
+          "replace": "if (false) {\n    return false;\n  }",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (SAFE_FALLBACK_STRICT_EQ_RE.test(trimmed)) return false;",
-          "replace": "if (false) return false;",
+          "find": "if (\n    matchesBindingRef(SAFE_FALLBACK_STRICT_EQ_RE.exec(trimmed), bindingName)\n  ) {\n    return false;\n  }",
+          "replace": "if (false) {\n    return false;\n  }",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (SAFE_FALSY_FALLBACK_RE.test(trimmed)) return false;",
-          "replace": "if (false) return false;",
+          "find": "if (matchesBindingRef(SAFE_FALSY_FALLBACK_RE.exec(trimmed), bindingName)) {\n    return false;\n  }",
+          "replace": "if (false) {\n    return false;\n  }",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
-          "find": "if (SAFE_FALSY_FALLBACK_RE.test(trimmed)) return false;\n  return true;\n};",
-          "replace": "if (SAFE_FALSY_FALLBACK_RE.test(trimmed)) return false;\n  return false;\n};",
+          "find": "if (matchesBindingRef(SAFE_FALSY_FALLBACK_RE.exec(trimmed), bindingName)) {\n    return false;\n  }\n  return true;\n};",
+          "replace": "if (matchesBindingRef(SAFE_FALSY_FALLBACK_RE.exec(trimmed), bindingName)) {\n    return false;\n  }\n  return false;\n};",
           "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         },
         {
