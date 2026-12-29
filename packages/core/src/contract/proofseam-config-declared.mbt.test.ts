@@ -4,6 +4,7 @@ import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 const TIMEOUT = 60_000;
@@ -23,6 +24,7 @@ const BAD_PATHS = [
   "a\nb.json",
   "a\u001fb.json",
   "a\u007fb.json",
+  "-flag.json",
 ] as const;
 
 const GOOD_PATHS = [
@@ -425,11 +427,141 @@ it.effect(
           "dup-json-key",
           '{"version":1,"gates":[{"kind":"boundary","input":"a.json"}],"gates":[{"kind":"boundary","input":"b.json"}]}',
         ],
+        [
+          "diff-flag-seam",
+          '{"version":1,"traceChecks":{"diffs":[{"seam":"--help","refTrace":"r.jsonl","portTrace":"p.jsonl"}]}}',
+        ],
+        [
+          "audit-flag-receipt",
+          '{"version":1,"traceChecks":{"audits":[{"manifest":"m.json","receipts":["--help"]}]}}',
+        ],
+        [
+          "audit-empty-receipts",
+          '{"version":1,"traceChecks":{"audits":[{"manifest":"m.json","receipts":[]}]}}',
+        ],
+        [
+          "diff-dup-out-receipt",
+          '{"version":1,"traceChecks":{"diffs":[{"seam":"a","refTrace":"r.jsonl","portTrace":"p.jsonl","outReceipt":"result.json"},{"seam":"b","refTrace":"r2.jsonl","portTrace":"p2.jsonl","outReceipt":"result.json"}]}}',
+        ],
+        [
+          "diff-dup-out-vector",
+          '{"version":1,"traceChecks":{"diffs":[{"seam":"a","refTrace":"r.jsonl","portTrace":"p.jsonl","outVector":"vec.json"},{"seam":"b","refTrace":"r2.jsonl","portTrace":"p2.jsonl","outVector":"vec.json"}]}}',
+        ],
+        [
+          "diff-cross-out-receipt-vector",
+          '{"version":1,"traceChecks":{"diffs":[{"seam":"a","refTrace":"r.jsonl","portTrace":"p.jsonl","outReceipt":"shared.json"},{"seam":"b","refTrace":"r2.jsonl","portTrace":"p2.jsonl","outVector":"shared.json"}]}}',
+        ],
       ];
       for (const [label, raw] of invalidRaws) {
         const res = C.decodeProofseamConfig(raw);
         assert.isTrue(Result.isFailure(res), `${label}: ${raw}`);
       }
+
+      const strictOpts = { onExcessProperty: "error" } as const;
+      assert.isTrue(
+        Result.isFailure(
+          S.decodeResult(C.TraceDiffCheckConfig)(
+            {
+              seam: "s",
+              refTrace: "r.jsonl",
+              portTrace: "p.jsonl",
+              outReceipt: "o.json",
+              outVector: "o.json",
+            },
+            strictOpts
+          )
+        ),
+        "TraceDiffCheckConfig must reject outReceipt === outVector"
+      );
+      const decodeObj = S.decodeUnknownResult(C.ProofseamConfig);
+      const ftCtor: Record<string, string> = {};
+      Object.defineProperty(ftCtor, "constructor", {
+        value: "exact",
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      assert.isTrue(
+        Result.isFailure(
+          decodeObj(
+            {
+              version: 1,
+              traceChecks: {
+                diffs: [
+                  {
+                    seam: "pool",
+                    refTrace: "r.jsonl",
+                    portTrace: "p.jsonl",
+                    fieldTolerance: ftCtor,
+                  },
+                ],
+              },
+            },
+            strictOpts
+          )
+        ),
+        "fieldTolerance constructor key must fail"
+      );
+
+      const gatesWithSymbol: Array<object> = [
+        { kind: "boundary", input: "a.json" },
+      ];
+      Object.defineProperty(gatesWithSymbol, Symbol("extra"), {
+        value: 1,
+        enumerable: true,
+        configurable: true,
+      });
+      assert.isTrue(
+        Result.isFailure(
+          decodeObj({ version: 1, gates: gatesWithSymbol }, strictOpts)
+        ),
+        "gates array with own symbol property must fail"
+      );
+
+      const gatesWithLoop: Array<object> & { loop?: object } = [
+        { kind: "boundary", input: "a.json" },
+      ];
+      gatesWithLoop.loop = gatesWithLoop;
+      assert.isTrue(
+        Result.isFailure(
+          decodeObj({ version: 1, gates: gatesWithLoop }, strictOpts)
+        ),
+        "gates array with circular extra property must fail without throwing"
+      );
+
+      const gatesWithProtoKey: Array<object> = [
+        { kind: "boundary", input: "a.json" },
+      ];
+      Object.defineProperty(gatesWithProtoKey, "prototype", {
+        value: {},
+        enumerable: true,
+        configurable: true,
+      });
+      assert.isTrue(
+        Result.isFailure(
+          decodeObj({ version: 1, gates: gatesWithProtoKey }, strictOpts)
+        ),
+        "gates array with own prototype key must fail"
+      );
+
+      const objCycle = { version: 1 };
+      Object.defineProperty(objCycle, "self", {
+        value: objCycle,
+        enumerable: true,
+        configurable: true,
+      });
+      assert.isTrue(
+        Result.isFailure(decodeObj(objCycle, strictOpts)),
+        "cyclic object must fail without throwing"
+      );
+
+      type Nested = { readonly leaf: number } | { readonly child: Nested };
+      let deep: Nested = { leaf: 1 };
+      for (let i = 0; i < 70; i += 1) deep = { child: deep };
+      assert.isTrue(
+        Result.isFailure(decodeObj({ version: 1, extra: deep }, strictOpts)),
+        "excessive nesting depth must fail without throwing"
+      );
 
       const validTols = [
         "exact",

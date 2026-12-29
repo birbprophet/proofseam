@@ -868,11 +868,16 @@ const runContractLockCheck = (cwd: string, lock: C.ContractLockCheckConfig) =>
       );
     })
   );
+const rejectLeadingDash = (value: string, label: string) =>
+  T.startsWith("-")(value)
+    ? E.fail(cf("config", `${label} must not start with '-': ${value}`))
+    : E.void;
 const traceDiffArgs = E.fnUntraced(function* (
   cwd: string,
   diff: C.TraceDiffCheckConfig,
   auditTimeoutMs: number | undefined
 ) {
+  yield* rejectLeadingDash(diff.seam, "Trace diff seam");
   const inputPaths: ReadonlyArray<readonly [string | undefined, string]> = [
     [diff.refTrace, "Reference trace"],
     [diff.portTrace, "Port trace"],
@@ -882,12 +887,28 @@ const traceDiffArgs = E.fnUntraced(function* (
     [diff.negativeControlEntry, "Negative control entrypoint"],
   ];
   for (const [rel, label] of inputPaths) {
-    if (rel !== undefined) yield* requireConfinedFile(cwd, rel, label);
+    if (rel !== undefined) {
+      yield* rejectLeadingDash(rel, label);
+      yield* requireConfinedFile(cwd, rel, label);
+    }
   }
-  if (diff.outReceipt !== undefined)
+  if (diff.outReceipt !== undefined) {
+    yield* rejectLeadingDash(diff.outReceipt, "Output receipt");
     yield* verifyOutputPath(cwd, diff.outReceipt);
-  if (diff.outVector !== undefined)
+  }
+  if (diff.outVector !== undefined) {
+    yield* rejectLeadingDash(diff.outVector, "Output vector");
     yield* verifyOutputPath(cwd, diff.outVector);
+  }
+  if (diff.refCmd !== undefined)
+    yield* rejectLeadingDash(diff.refCmd, "Reference command");
+  if (diff.portCmd !== undefined)
+    yield* rejectLeadingDash(diff.portCmd, "Port command");
+  if (diff.negativeControlCmd !== undefined)
+    yield* rejectLeadingDash(
+      diff.negativeControlCmd,
+      "Negative control command"
+    );
   const timeoutMs = auditTimeoutMs ?? diff.auditTimeoutMs;
   const fieldTol =
     diff.fieldTolerance === undefined
@@ -898,46 +919,44 @@ const traceDiffArgs = E.fnUntraced(function* (
         );
   return [
     "trace-diff",
-    "--cwd",
-    cwd,
-    "--seam",
-    diff.seam,
-    ...(diff.refTrace === undefined ? [] : ["--ref-trace", diff.refTrace]),
-    ...(diff.refCmd === undefined ? [] : ["--ref-cmd", diff.refCmd]),
-    ...(diff.portTrace === undefined ? [] : ["--port-trace", diff.portTrace]),
-    ...(diff.portCmd === undefined ? [] : ["--port-cmd", diff.portCmd]),
-    ...(diff.refEntry === undefined ? [] : ["--ref-entry", diff.refEntry]),
-    ...(diff.portEntry === undefined ? [] : ["--port-entry", diff.portEntry]),
+    `--cwd=${cwd}`,
+    `--seam=${diff.seam}`,
+    ...(diff.refTrace === undefined ? [] : [`--ref-trace=${diff.refTrace}`]),
+    ...(diff.refCmd === undefined ? [] : [`--ref-cmd=${diff.refCmd}`]),
+    ...(diff.portTrace === undefined ? [] : [`--port-trace=${diff.portTrace}`]),
+    ...(diff.portCmd === undefined ? [] : [`--port-cmd=${diff.portCmd}`]),
+    ...(diff.refEntry === undefined ? [] : [`--ref-entry=${diff.refEntry}`]),
+    ...(diff.portEntry === undefined ? [] : [`--port-entry=${diff.portEntry}`]),
     ...(diff.negativeControlTrace === undefined
       ? []
-      : ["--negative-control-trace", diff.negativeControlTrace]),
+      : [`--negative-control-trace=${diff.negativeControlTrace}`]),
     ...(diff.negativeControlCmd === undefined
       ? []
-      : ["--negative-control-cmd", diff.negativeControlCmd]),
+      : [`--negative-control-cmd=${diff.negativeControlCmd}`]),
     ...(diff.negativeControlEntry === undefined
       ? []
-      : ["--negative-control-entry", diff.negativeControlEntry]),
-    ...(diff.tolerance === undefined ? [] : ["--tolerance", diff.tolerance]),
+      : [`--negative-control-entry=${diff.negativeControlEntry}`]),
+    ...(diff.tolerance === undefined ? [] : [`--tolerance=${diff.tolerance}`]),
     ...(diff.float32 === true ? ["--float32"] : []),
-    ...(fieldTol === undefined ? [] : ["--field-tolerance", fieldTol]),
+    ...(fieldTol === undefined ? [] : [`--field-tolerance=${fieldTol}`]),
     ...(diff.minTicks === undefined
       ? []
-      : ["--min-ticks", String(diff.minTicks)]),
+      : [`--min-ticks=${String(diff.minTicks)}`]),
     ...(diff.maxTicks === undefined
       ? []
-      : ["--max-ticks", String(diff.maxTicks)]),
-    ...(diff.seed === undefined ? [] : ["--seed", String(diff.seed)]),
+      : [`--max-ticks=${String(diff.maxTicks)}`]),
+    ...(diff.seed === undefined ? [] : [`--seed=${String(diff.seed)}`]),
     ...(diff.timeoutMs === undefined
       ? []
-      : ["--timeout-ms", String(diff.timeoutMs)]),
+      : [`--timeout-ms=${String(diff.timeoutMs)}`]),
     ...(timeoutMs === undefined
       ? []
-      : ["--audit-timeout-ms", String(timeoutMs)]),
+      : [`--audit-timeout-ms=${String(timeoutMs)}`]),
     ...(diff.requireStateRevisit === true ? ["--require-state-revisit"] : []),
     ...(diff.outReceipt === undefined
       ? []
-      : ["--out-receipt", diff.outReceipt]),
-    ...(diff.outVector === undefined ? [] : ["--out-vector", diff.outVector]),
+      : [`--out-receipt=${diff.outReceipt}`]),
+    ...(diff.outVector === undefined ? [] : [`--out-vector=${diff.outVector}`]),
   ];
 });
 const runTraceDiffCheck = (
@@ -952,11 +971,39 @@ const runTraceDiffCheck = (
       const args = yield* traceDiffArgs(cwd, diff, auditTimeoutMs);
       const Rl = yield* E.promise(() => import("@proofseam/core/realize/cli"));
       const res = yield* Rl.runCli(args);
+      if (res.exitCode !== 0)
+        return checkOut(
+          "trace-diff",
+          diff.seam,
+          false,
+          res.exitCode,
+          res.output,
+          res.traceDiff
+        );
+      if (res.traceDiff === undefined)
+        return checkOut(
+          "trace-diff",
+          diff.seam,
+          false,
+          1,
+          "trace-diff produced no verdict"
+        );
+      if (res.traceDiff.verdict !== "equivalent")
+        return checkOut(
+          "trace-diff",
+          diff.seam,
+          false,
+          1,
+          res.output === ""
+            ? `trace-diff verdict was ${res.traceDiff.verdict}`
+            : res.output,
+          res.traceDiff
+        );
       return checkOut(
         "trace-diff",
         diff.seam,
-        res.exitCode === 0,
-        res.exitCode,
+        true,
+        0,
         res.output,
         res.traceDiff
       );
@@ -998,6 +1045,7 @@ const runTraceAuditCheck = (
     "trace-audit",
     audit.manifest,
     E.gen(function* () {
+      yield* rejectLeadingDash(audit.manifest, "Trace audit manifest");
       const manifestFile = yield* requireConfinedFile(
         cwd,
         audit.manifest,
@@ -1011,6 +1059,7 @@ const runTraceAuditCheck = (
       yield* checkTraceAuditEntrypoints(cwd, raw);
       const receipts = audit.receipts ?? [];
       for (const receipt of receipts) {
+        yield* rejectLeadingDash(receipt, "Trace audit receipt");
         const abs = path.resolve(cwd, receipt);
         if (Sh.insideCwd({ cwd, file: abs }) === undefined)
           return yield* cf(
@@ -1029,20 +1078,44 @@ const runTraceAuditCheck = (
       const Rl = yield* E.promise(() => import("@proofseam/core/realize/cli"));
       const res = yield* Rl.runCli([
         "trace-audit",
-        "--cwd",
-        cwd,
-        "--manifest",
-        audit.manifest,
+        `--cwd=${cwd}`,
+        `--manifest=${audit.manifest}`,
         ...(timeoutMs === undefined
           ? []
-          : ["--audit-timeout-ms", String(timeoutMs)]),
-        ...receipts,
+          : [`--audit-timeout-ms=${String(timeoutMs)}`]),
+        ...(receipts.length === 0 ? [] : ["--", ...receipts]),
       ]);
+      if (res.exitCode !== 0)
+        return checkOut(
+          "trace-audit",
+          audit.manifest,
+          false,
+          res.exitCode,
+          res.output,
+          res.traceAudit
+        );
+      if (res.traceAudit === undefined)
+        return checkOut(
+          "trace-audit",
+          audit.manifest,
+          false,
+          1,
+          "trace-audit produced no verdict"
+        );
+      if (!res.traceAudit.ok)
+        return checkOut(
+          "trace-audit",
+          audit.manifest,
+          false,
+          1,
+          res.output === "" ? "trace-audit did not pass" : res.output,
+          res.traceAudit
+        );
       return checkOut(
         "trace-audit",
         audit.manifest,
-        res.exitCode === 0,
-        res.exitCode,
+        true,
+        0,
         res.output,
         res.traceAudit
       );
@@ -1067,16 +1140,34 @@ const runDeclaredChecks = (
       (lock) => runContractLockCheck(cwd, lock),
       { concurrency: 1 }
     );
-    const diffs = yield* E.forEach(
-      cfg.traceChecks?.diffs ?? [],
-      (diff) => runTraceDiffCheck(cwd, diff, auditTimeoutMs),
-      { concurrency: 1 }
-    );
-    const audits = yield* E.forEach(
-      cfg.traceChecks?.audits ?? [],
-      (audit) => runTraceAuditCheck(cwd, audit, auditTimeoutMs),
-      { concurrency: 1 }
-    );
+    const failedProducedReceipts = new Set<string>();
+    const diffs: Array<Sh.DeclaredCheckOutcome> = [];
+    for (const diff of cfg.traceChecks?.diffs ?? []) {
+      const outcome = yield* runTraceDiffCheck(cwd, diff, auditTimeoutMs);
+      diffs.push(outcome);
+      if (!outcome.ok && diff.outReceipt !== undefined)
+        failedProducedReceipts.add(path.resolve(cwd, diff.outReceipt));
+    }
+    const audits: Array<Sh.DeclaredCheckOutcome> = [];
+    for (const audit of cfg.traceChecks?.audits ?? []) {
+      const staleReceipts = A.filter(audit.receipts ?? [], (r) =>
+        failedProducedReceipts.has(path.resolve(cwd, r))
+      );
+      if (staleReceipts.length > 0) {
+        audits.push(
+          checkOut(
+            "trace-audit",
+            audit.manifest,
+            false,
+            1,
+            `stale receipt: producer trace-diff failed for ${A.join(staleReceipts, ", ")}`
+          )
+        );
+        continue;
+      }
+      const outcome = yield* runTraceAuditCheck(cwd, audit, auditTimeoutMs);
+      audits.push(outcome);
+    }
     return [...gates, ...locks, ...diffs, ...audits];
   });
 

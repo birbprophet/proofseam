@@ -650,7 +650,6 @@ it.live(
                         audits: [
                           {
                             manifest: "formal/trace-seams.json",
-                            receipts: [],
                           },
                         ],
                       },
@@ -742,6 +741,189 @@ it.live(
             Str.includes("TIMEOUT")(secondCheck.summary),
           secondCheck.summary
         );
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
+  "check rejects flag-like trace check args and empty receipts at config load",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        setupValidRepo(dir);
+        const badConfigs: ReadonlyArray<readonly [string, unknown]> = [
+          [
+            "seam-help",
+            {
+              version: 1,
+              traceChecks: {
+                diffs: [
+                  {
+                    seam: "--help",
+                    refTrace: "traces/ref.jsonl",
+                    portTrace: "traces/port.jsonl",
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            "receipt-help",
+            {
+              version: 1,
+              traceChecks: {
+                audits: [
+                  {
+                    manifest: "formal/trace-seams.json",
+                    receipts: ["--help"],
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            "receipt-empty",
+            {
+              version: 1,
+              traceChecks: {
+                audits: [
+                  {
+                    manifest: "formal/trace-seams.json",
+                    receipts: [],
+                  },
+                ],
+              },
+            },
+          ],
+        ];
+        for (const [label, cfg] of badConfigs) {
+          putFile(dir)("proofseam.json", JSON.stringify(cfg));
+          const res = yield* Effect.result(
+            runCli(["check", "--cwd", dir, "--json"])
+          );
+          if (Result.isFailure(res)) {
+            assert.strictEqual(
+              res.failure.code,
+              "config",
+              `${label}: ${res.failure.message}`
+            );
+          } else {
+            assert.notStrictEqual(
+              res.success.exitCode,
+              0,
+              `${label}: ${res.success.output}`
+            );
+            assert.isTrue(
+              res.success.check === undefined || !res.success.check.ok,
+              `${label}: check unexpectedly passed`
+            );
+          }
+        }
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
+  "check refuses stale receipts when producer trace-diff fails while running unrelated checks",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        setupValidRepo(dir);
+        putFile(dir)(
+          "formal/trace-seams-indep.json",
+          JSON.stringify({
+            schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
+            seams: [
+              {
+                seamId: "indep",
+                referenceEntrypoint: "src/pool.ts",
+                portEntrypoint: "src/app.ts",
+                minTicks: 2,
+                tolerance: { mode: "exact" },
+              },
+            ],
+          })
+        );
+        putFile(dir)(
+          "proofseam.json",
+          JSON.stringify({
+            version: 1,
+            mode: "gate",
+            gates: [{ kind: "boundary", input: ".proofseam/boundary.json" }],
+            traceChecks: {
+              diffs: [
+                {
+                  seam: "pool",
+                  refTrace: "traces/ref.jsonl",
+                  portTrace: "traces/port.jsonl",
+                  refEntry: "src/pool.ts",
+                  portEntry: "src/app.ts",
+                  outReceipt: ".proofseam/pool.json",
+                },
+                {
+                  seam: "indep",
+                  refTrace: "traces/port.jsonl",
+                  portTrace: "traces/port.jsonl",
+                  refEntry: "src/pool.ts",
+                  portEntry: "src/app.ts",
+                  outReceipt: ".proofseam/indep.json",
+                },
+              ],
+              audits: [
+                {
+                  manifest: "formal/trace-seams.json",
+                  receipts: [".proofseam/pool.json"],
+                },
+                {
+                  manifest: "formal/trace-seams-indep.json",
+                  receipts: [".proofseam/indep.json"],
+                },
+              ],
+            },
+          })
+        );
+        const first = yield* runCli(["check", "--cwd", dir, "--json"]);
+        assert.strictEqual(first.exitCode, 0, first.output);
+        assert.isTrue(first.check?.ok);
+        const receiptPath = path.join(dir, ".proofseam/pool.json");
+        assert.isTrue(fs.existsSync(receiptPath));
+        const priorReceipt = fs.readFileSync(receiptPath, "utf8");
+
+        putFile(dir)("traces/ref.jsonl", "not-valid-jsonl\n");
+        const second = yield* runCli(["check", "--cwd", dir, "--json"]);
+        assert.strictEqual(second.exitCode, 2, second.output);
+        assert.strictEqual(fs.readFileSync(receiptPath, "utf8"), priorReceipt);
+        assert.isDefined(second.check);
+        assert.isFalse(second.check.ok);
+        const checks = second.check.checks ?? [];
+        const byKey = (kind: string, id: string) =>
+          Arr.findFirst(checks, (c) => c.kind === kind && c.id === id);
+
+        const boundary = byKey("gate:boundary", ".proofseam/boundary.json");
+        assert.isTrue(boundary._tag === "Some" && boundary.value.ok);
+
+        const poolDiff = byKey("trace-diff", "pool");
+        assert.isTrue(poolDiff._tag === "Some" && !poolDiff.value.ok);
+
+        const poolAudit = byKey("trace-audit", "formal/trace-seams.json");
+        assert.isTrue(poolAudit._tag === "Some" && !poolAudit.value.ok);
+        if (poolAudit._tag === "Some") {
+          assert.include(
+            poolAudit.value.summary,
+            "stale receipt: producer trace-diff failed for .proofseam/pool.json"
+          );
+        }
+
+        const indepDiff = byKey("trace-diff", "indep");
+        assert.isTrue(indepDiff._tag === "Some" && indepDiff.value.ok);
+
+        const indepAudit = byKey(
+          "trace-audit",
+          "formal/trace-seams-indep.json"
+        );
+        assert.isTrue(indepAudit._tag === "Some" && indepAudit.value.ok);
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT

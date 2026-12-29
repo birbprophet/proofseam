@@ -18,7 +18,10 @@ import {
   type SourceScope,
   toSourcePath,
 } from "./source-glob.ts";
-import { parseStrictJson } from "./strict-json.ts";
+import {
+  DEFAULT_STRICT_JSON_MAX_DEPTH,
+  parseStrictJson,
+} from "./strict-json.ts";
 
 declare global {
   interface String {
@@ -332,7 +335,8 @@ const isStrictConfinedPath = (p: string): boolean =>
   !hasControlChars(p) &&
   !Arr.some(Str.split("/")(p), (s) => s === "" || s === "." || s === "..");
 const StrictRepoPath = NE.check(
-  F((p: string) => isStrictConfinedPath(p) || "path escapes repo root")
+  F((p: string) => isStrictConfinedPath(p) || "path escapes repo root"),
+  F((p: string) => !Str.startsWith("-")(p) || "path must not start with '-'")
 ).pipe(S.brand("StrictRepoPath"));
 const SafeText = NE.check(
   F(
@@ -344,22 +348,86 @@ const SafeText = NE.check(
 const ConfigToken = SafeText.check(
   F((s: string) => Str.trim(s) === s || "leading or trailing whitespace")
 );
+const NonFlagToken = ConfigToken.check(
+  F((s: string) => !Str.startsWith("-")(s) || "leading '-' is not allowed")
+);
 const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const hasForbiddenConfigKey = (value: unknown, depth = 0): boolean => {
-  if (depth > 64) return true;
-  if (Arr.isArray(value))
-    return Arr.some(value, (item) => hasForbiddenConfigKey(item, depth + 1));
-  if (typeof value !== "object" || value === null) return false;
-  for (const key of Object.getOwnPropertyNames(value)) {
-    if (FORBIDDEN_PROTO_KEYS.has(key)) return true;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (
-      descriptor !== undefined &&
-      hasForbiddenConfigKey(descriptor.value, depth + 1)
-    )
-      return true;
+const configPrecheckError = (
+  value: unknown,
+  maxDepth = DEFAULT_STRICT_JSON_MAX_DEPTH
+): string | undefined => {
+  if (typeof value !== "object" || value === null) return undefined;
+  const active = new Set<object>();
+  const heights = new Map<object, number>();
+  type Node = {
+    readonly value: object;
+    maxChildHeight: number;
+  };
+  type Frame =
+    | {
+        readonly kind: "enter";
+        readonly value: object;
+        readonly depth: number;
+        readonly parent: Node | undefined;
+      }
+    | {
+        readonly kind: "exit";
+        readonly node: Node;
+        readonly parent: Node | undefined;
+      };
+  const stack: Array<Frame> = [
+    { kind: "enter", value, depth: 0, parent: undefined },
+  ];
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (frame === undefined) break;
+    if (frame.kind === "exit") {
+      active.delete(frame.node.value);
+      heights.set(frame.node.value, frame.node.maxChildHeight);
+      if (frame.parent !== undefined) {
+        const candidate = frame.node.maxChildHeight + 1;
+        if (candidate > frame.parent.maxChildHeight)
+          frame.parent.maxChildHeight = candidate;
+      }
+      continue;
+    }
+    const { value: current, depth, parent } = frame;
+    if (depth > maxDepth)
+      return `proofseam.json exceeds maximum nesting depth of ${String(maxDepth)}`;
+    if (active.has(current))
+      return "proofseam.json contains circular reference";
+    const knownHeight = heights.get(current);
+    if (knownHeight !== undefined) {
+      if (depth + knownHeight > maxDepth)
+        return `proofseam.json exceeds maximum nesting depth of ${String(maxDepth)}`;
+      if (parent !== undefined) {
+        const candidate = knownHeight + 1;
+        if (candidate > parent.maxChildHeight)
+          parent.maxChildHeight = candidate;
+      }
+      continue;
+    }
+    if (Object.getOwnPropertySymbols(current).length > 0)
+      return "proofseam.json contains unsupported symbol property";
+    active.add(current);
+    const node: Node = { value: current, maxChildHeight: 0 };
+    stack.push({ kind: "exit", node, parent });
+    for (const key of Object.getOwnPropertyNames(current)) {
+      if (FORBIDDEN_PROTO_KEYS.has(key))
+        return `prototype-polluting key in proofseam.json: ${key}`;
+      const descriptor = Object.getOwnPropertyDescriptor(current, key);
+      const child: unknown = descriptor?.value;
+      if (typeof child === "object" && child !== null) {
+        stack.push({
+          kind: "enter",
+          value: child,
+          depth: depth + 1,
+          parent: node,
+        });
+      }
+    }
   }
-  return false;
+  return undefined;
 };
 const AuditTimeoutMs = S.Int.check(
   S.isBetween({ minimum: 1, maximum: 3_600_000 })
@@ -409,7 +477,7 @@ export const ContractLockCheckConfig = St({
 });
 export type ContractLockCheckConfig = typeof ContractLockCheckConfig.Type;
 export const TraceDiffCheckConfig = St({
-  seam: ConfigToken,
+  seam: NonFlagToken,
   refTrace: Opt(StrictRepoPath),
   portTrace: Opt(StrictRepoPath),
   refCmd: Opt(SafeText),
@@ -483,7 +551,7 @@ export type TraceDiffCheckConfig = typeof TraceDiffCheckConfig.Type;
 export const TraceAuditCheckConfig = St({
   manifest: StrictRepoPath,
   receipts: Opt(
-    A(StrictRepoPath).check(
+    S.NonEmptyArray(StrictRepoPath).check(
       F((rs) => isUnique(rs) || "duplicate trace audit receipt path")
     )
   ),
@@ -497,7 +565,15 @@ export const TraceChecksConfig = St({
         (ds) =>
           isUnique(Arr.map(ds, (d) => d.seam)) ||
           "duplicate traceChecks.diffs seam"
-      )
+      ),
+      F((ds) => {
+        const outs: Array<string> = [];
+        for (const d of ds) {
+          if (d.outReceipt !== undefined) outs.push(d.outReceipt);
+          if (d.outVector !== undefined) outs.push(d.outVector);
+        }
+        return isUnique(outs) || "duplicate traceChecks.diffs output path";
+      })
     )
   ),
   audits: Opt(
@@ -536,7 +612,7 @@ export const GovernedModule = NE.check(
       "governed module must be a package, repo path, or Rust path, never a relative specifier"
   )
 );
-export const ProofseamConfig = St({
+const ProofseamConfigRaw = St({
   version: L(1),
   mode: ProofseamMode.pipe(
     S.withDecodingDefaultKey(Effect.succeed("advisory" as const))
@@ -594,13 +670,14 @@ export const ProofseamConfig = St({
   ),
   traceChecks: Opt(TraceChecksConfig),
 });
+export const ProofseamConfig = S.Unknown.check(
+  F((v: unknown) => configPrecheckError(v))
+).pipe(S.decodeTo(ProofseamConfigRaw));
 export type ProofseamConfig = typeof ProofseamConfig.Type;
 export const ProofseamConfigJson = S.fromJsonString(ProofseamConfig);
 export const decodeProofseamConfig = (raw: string) =>
   Result.flatMap(parseStrictJson(raw), (json) =>
-    hasForbiddenConfigKey(json)
-      ? Result.fail(new Error("prototype-polluting key in proofseam.json"))
-      : S.decodeUnknownResult(ProofseamConfig)(json, strict)
+    S.decodeResult(ProofseamConfig)(json, strict)
   );
 export const AuditSurfaceMetrics = St({
   customDefCount: Nat,
