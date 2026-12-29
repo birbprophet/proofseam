@@ -716,7 +716,7 @@ const negCtrl = E.fnUntraced(function* (
   primary: typeof Input.Type,
   raw: unknown
 ) {
-  if (hasTopProtoKey(raw))
+  if (W.hasForbiddenProtoKey(raw))
     return yield* err("config", "prototype-polluting key in negativeControl");
   if (primary.kind === "migration") {
     const c = yield* S.decodeUnknownEffect(MigPatch)(raw, STRICT);
@@ -861,6 +861,11 @@ const evalOne = E.fnUntraced(function* (m: typeof Input.Type) {
     baseSolidSpecHash: solid("base"),
     headSolidSpecHash: solid("head"),
   };
+  if (m.kind === "latched-property" && hit?.property === "vacuous-latch-check")
+    return yield* mkV({
+      verdict: "VACUOUS_CHECK",
+      reason: `latched-property check was vacuous for ${m.seamId}`,
+    });
   if (pair.baseSolidSpecHash !== pair.headSolidSpecHash)
     return hit
       ? yield* mkV({ verdict: "BOUNDARY_CHANGE", ...pair, witnesses: [hit] })
@@ -894,6 +899,31 @@ const evalAll = E.fnUntraced(function* (raw: unknown) {
       verdict: "VACUOUS_CHECK",
       reason: `negative control unexpectedly passed for ${m.seamId}`,
     });
+  if (m.kind === "keyed-isolation") {
+    if (
+      cv.verdict !== "IMPL_VIOLATION" ||
+      cv.counterexample.property !== "keyed-isolation-violation"
+    )
+      return yield* err(
+        "config",
+        `invalid negativeControl for ${m.seamId}: expected keyed-isolation-violation, got ${
+          cv.verdict === "IMPL_VIOLATION"
+            ? cv.counterexample.property
+            : cv.verdict
+        }`
+      );
+  } else if (m.kind === "latched-property") {
+    const prop =
+      cv.verdict === "IMPL_VIOLATION" ? cv.counterexample.property : undefined;
+    if (
+      prop !== "latched-projection-drift" &&
+      prop !== "unlatched-without-reset"
+    )
+      return yield* err(
+        "config",
+        `invalid negativeControl for ${m.seamId}: expected latched-projection-drift or unlatched-without-reset, got ${prop ?? cv.verdict}`
+      );
+  }
   return yield* evalOne(m);
 });
 export const statefulDrift = (input: unknown) =>

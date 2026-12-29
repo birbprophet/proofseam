@@ -351,6 +351,29 @@ export const traceDrift = ({
       });
 };
 
+const isJsonArray = (v: S.Json): v is S.JsonArray => A.isArray(v);
+
+const canonicalJsonSignedZero = (v: S.Json): string => {
+  if (isJsonArray(v))
+    return `[${A.join(
+      A.map(v, (item) => canonicalJsonSignedZero(item)),
+      ","
+    )}]`;
+  if (typeof v === "number") {
+    if (Object.is(v, -0)) return "-0";
+    return Number.isFinite(v) ? String(v) : "!non-json";
+  }
+  if (v === null || typeof v !== "object") return C.canonicalJson(v);
+  const keys = A.sort(Rec.keys<string, S.Json | undefined>(v), Order.String);
+  return `{${A.join(
+    A.map(keys, (k) => {
+      const item = v[k];
+      return `${C.canonicalJson(k)}:${item === undefined ? "!non-json" : canonicalJsonSignedZero(item)}`;
+    }),
+    ","
+  )}}`;
+};
+
 const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_EXPR_DEPTH = 8;
 const MAX_JSON_DEPTH = 64;
@@ -576,13 +599,16 @@ export const checkKeyedIsolation = (
       input: spec.initialState,
       observed: initRes.reason,
     });
-  if (initRes.keys.length === 0)
+  if (initRes.keys.length < 2)
     return envelope({
       kind: "counterexample",
       seamId: spec.seamId,
       property: "malformed-key-map",
       input: spec.initialState,
-      observed: "empty key map",
+      observed:
+        initRes.keys.length === 0
+          ? "empty key map"
+          : "key map must contain at least 2 keys",
     });
   let prevMap = initRes.map;
   let prevKeys = initRes.keys;
@@ -620,6 +646,35 @@ export const checkKeyedIsolation = (
           reason: nextRes.reason,
         }
       );
+    if (nextRes.keys.length < 2)
+      return nonEmptyTrace(
+        spec.seamId,
+        "malformed-key-map",
+        spec.initialState,
+        prefix,
+        {
+          step: i,
+          targetKey: tk.key,
+          event: step.event,
+          reason:
+            nextRes.keys.length === 0
+              ? "empty key map"
+              : "key map must contain at least 2 keys",
+        }
+      );
+    if (!Rec.has(prevMap, tk.key) && !Rec.has(nextRes.map, tk.key))
+      return nonEmptyTrace(
+        spec.seamId,
+        "unknown-target-key",
+        spec.initialState,
+        prefix,
+        {
+          step: i,
+          targetKey: tk.key,
+          event: step.event,
+          reason: `targetKey ${tk.key} does not exist in prior or post state map`,
+        }
+      );
     const allKeys = A.sort(
       A.dedupe([...prevKeys, ...nextRes.keys]),
       Order.String
@@ -639,15 +694,17 @@ export const checkKeyedIsolation = (
           ...(afterVal === undefined ? {} : { after: afterVal }),
         });
       } else if (
-        beforeVal !== undefined &&
-        afterVal !== undefined &&
-        C.canonicalJson(beforeVal) !== C.canonicalJson(afterVal)
+        (beforeVal === undefined) !== (afterVal === undefined) ||
+        (beforeVal !== undefined &&
+          afterVal !== undefined &&
+          canonicalJsonSignedZero(beforeVal) !==
+            canonicalJsonSignedZero(afterVal))
       ) {
         mutations.push({
           key,
           change: "modified",
-          before: beforeVal,
-          after: afterVal,
+          ...(beforeVal === undefined ? {} : { before: beforeVal }),
+          ...(afterVal === undefined ? {} : { after: afterVal }),
         });
       }
     }
@@ -802,7 +859,8 @@ const evalStatePredicate = (state: S.Json, pred: StatePredicate): PredEval => {
         ok: true,
         holds:
           res.found &&
-          C.canonicalJson(res.value) === C.canonicalJson(pred.value),
+          canonicalJsonSignedZero(res.value) ===
+            canonicalJsonSignedZero(pred.value),
       };
     }
     case "ne": {
@@ -811,7 +869,8 @@ const evalStatePredicate = (state: S.Json, pred: StatePredicate): PredEval => {
         ok: true,
         holds:
           res.found &&
-          C.canonicalJson(res.value) !== C.canonicalJson(pred.value),
+          canonicalJsonSignedZero(res.value) !==
+            canonicalJsonSignedZero(pred.value),
       };
     }
     case "exists": {
@@ -860,7 +919,11 @@ const evalStateProjection = (
     }
   | { readonly ok: false; readonly reason: string } => {
   if (proj.kind === "root")
-    return { ok: true, value: state, canonical: C.canonicalJson(state) };
+    return {
+      ok: true,
+      value: state,
+      canonical: canonicalJsonSignedZero(state),
+    };
   if (proj.kind === "path") {
     const res = resolveDotPath(state, proj.path);
     if (!res.found)
@@ -871,7 +934,7 @@ const evalStateProjection = (
     return {
       ok: true,
       value: res.value,
-      canonical: C.canonicalJson(res.value),
+      canonical: canonicalJsonSignedZero(res.value),
     };
   }
   const sorted = A.sort(A.dedupe(proj.paths), Order.String);
@@ -882,18 +945,22 @@ const evalStateProjection = (
       return { ok: false, reason: `missing projection ${p}: ${res.reason}` };
     out[p] = res.value;
   }
-  return { ok: true, value: out, canonical: C.canonicalJson(out) };
+  return { ok: true, value: out, canonical: canonicalJsonSignedZero(out) };
 };
 
 const matchesEvent = (event: S.Json, matcher: EventMatcher): boolean => {
   switch (matcher.op) {
     case "eq":
-      return C.canonicalJson(event) === C.canonicalJson(matcher.value);
+      return (
+        canonicalJsonSignedZero(event) ===
+        canonicalJsonSignedZero(matcher.value)
+      );
     case "field": {
       const res = resolveDotPath(event, matcher.path);
       return (
         res.found &&
-        C.canonicalJson(res.value) === C.canonicalJson(matcher.value)
+        canonicalJsonSignedZero(res.value) ===
+          canonicalJsonSignedZero(matcher.value)
       );
     }
     case "and":
@@ -954,6 +1021,7 @@ export const checkLatchedProperty = (
       latchedAtStep: -1,
     };
   }
+  let verifiedPostLatchSteps = 0;
   const prefix: Array<S.Json> = [];
   for (let i = 0; i < spec.steps.length; i += 1) {
     const step = spec.steps[i];
@@ -1064,6 +1132,7 @@ export const checkLatchedProperty = (
             observed: projRes.value,
           }
         );
+      verifiedPostLatchSteps += 1;
     } else if (predRes.holds) {
       const projRes = evalStateProjection(step.state, spec.projection);
       if (!projRes.ok)
@@ -1086,5 +1155,19 @@ export const checkLatchedProperty = (
     }
     prefix.push({ step: i, event: step.event });
   }
+  if (verifiedPostLatchSteps === 0)
+    return nonEmptyTrace(
+      spec.seamId,
+      "vacuous-latch-check",
+      spec.initialState,
+      prefix,
+      {
+        reason:
+          latched === undefined
+            ? "latch predicate never held during the trace"
+            : "zero post-latch non-reset transitions verified the latched projection",
+        verifiedPostLatchSteps,
+      }
+    );
   return undefined;
 };

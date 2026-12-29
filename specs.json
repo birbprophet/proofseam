@@ -26484,7 +26484,7 @@
         },
         {
           "file": "packages/core/src/witness/stateful-drift.ts",
-          "find": "if (initRes.keys.length === 0)",
+          "find": "if (initRes.keys.length < 2)",
           "replace": "if (false)",
           "killedBy": "keyed-isolation fails closed on missing/malformed key maps, prototype pollution, and ambiguous target keys"
         },
@@ -26549,7 +26549,7 @@
       "breaks": [
         {
           "file": "packages/core/src/realize/trace-diff.ts",
-          "find": "if (requireRevisit && div === null && idx >= min && revisitCount === 0) {",
+          "find": "if (requireRevisit && div === null && idx >= min && !bothRevisited) {",
           "replace": "if (false) {",
           "killedBy": "trace-diff enforces coverage.requireStateRevisit while remaining backwards-compatible when omitted or false"
         },
@@ -26591,8 +26591,8 @@
         },
         {
           "file": "packages/core/src/realize/trace-audit.ts",
-          "find": "        ...A.sort(\n          A.dedupeWith(\n            A.flatten(per),\n            (a, b) => a.reason === b.reason && a.message === b.message\n          ),\n          byRefusalOrder\n        )",
-          "replace": "        ...A.dedupeWith(\n          A.flatten(per),\n          (a, b) => a.reason === b.reason && a.message === b.message\n        )",
+          "find": "const sortedRefusals = A.sort(refusals, byRefusalOrder);",
+          "replace": "const sortedRefusals = refusals;",
           "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
         },
         {
@@ -26636,7 +26636,7 @@
         },
         {
           "file": "packages/cli/src/stateful-drift.ts",
-          "find": "  if (hasTopProtoKey(raw))\n    return yield* err(\"config\", \"prototype-polluting key in negativeControl\");",
+          "find": "  if (W.hasForbiddenProtoKey(raw))\n    return yield* err(\"config\", \"prototype-polluting key in negativeControl\");",
           "replace": "  if (false)\n    return yield* err(\"config\", \"prototype-polluting key in negativeControl\");",
           "killedBy": "CLI gate stateful-drift evaluates keyed-isolation and latched-property with negative controls, strict JSON, and known-violations"
         },

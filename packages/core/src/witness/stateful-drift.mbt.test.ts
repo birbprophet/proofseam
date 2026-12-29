@@ -189,6 +189,20 @@ it.live(
                 assert.deepStrictEqual(keys, ["ball0", "ballC"]);
               if (mode === "deleteSibling")
                 assert.deepStrictEqual(keys, ["ballC"]);
+              if (mode === "addSibling" || mode === "deleteSibling") {
+                const expectedChange =
+                  mode === "addSibling" ? "added" : "deleted";
+                assert.isTrue(
+                  A.some(
+                    last.mutatedSiblings,
+                    (m) =>
+                      typeof m === "object" &&
+                      m !== null &&
+                      "change" in m &&
+                      m.change === expectedChange
+                  )
+                );
+              }
             }
           }),
       });
@@ -240,7 +254,7 @@ it.live(
                   kind: "keyed-isolation",
                   seamId: "s",
                   initialState: {},
-                  steps: [{ targetKey: "a", event: {}, state: { a: 1 } }],
+                  steps: [{ targetKey: "a", event: {}, state: { a: 1, b: 2 } }],
                 };
                 break;
               case "initMissingPath":
@@ -711,5 +725,97 @@ it.live(
       });
       assert.isDefined(noResetUnlatch);
       assert.strictEqual(noResetUnlatch.property, "unlatched-without-reset");
+
+      const singleInit = checkKeyedIsolation({
+        kind: "keyed-isolation",
+        seamId: "s",
+        initialState: { a: 1 },
+        steps: [{ targetKey: "a", event: {}, state: { a: 2, b: 3 } }],
+      });
+      assert.isDefined(singleInit);
+      assert.strictEqual(singleInit.property, "malformed-key-map");
+
+      const singleStep = checkKeyedIsolation({
+        kind: "keyed-isolation",
+        seamId: "s",
+        initialState: { a: 1, b: 2 },
+        steps: [{ targetKey: "a", event: {}, state: { a: 2 } }],
+      });
+      assert.isDefined(singleStep);
+      assert.strictEqual(singleStep.property, "malformed-key-map");
+
+      const unknownTarget = checkKeyedIsolation({
+        kind: "keyed-isolation",
+        seamId: "s",
+        initialState: { a: 1, b: 2 },
+        steps: [{ targetKey: "c", event: {}, state: { a: 1, b: 2 } }],
+      });
+      assert.isDefined(unknownTarget);
+      assert.strictEqual(unknownTarget.property, "unknown-target-key");
+
+      const neverLatched = checkLatchedProperty({
+        kind: "latched-property",
+        seamId: "s",
+        predicate: { op: "eq", path: "done", value: true },
+        projection: { kind: "path", path: "tick" },
+        initialState: { done: false, tick: 0 },
+        steps: [
+          { event: "a", state: { done: false, tick: 1 } },
+          { event: "b", state: { done: false, tick: 2 } },
+        ],
+      });
+      assert.isDefined(neverLatched);
+      assert.strictEqual(neverLatched.property, "vacuous-latch-check");
+
+      const finalStepLatch = checkLatchedProperty({
+        kind: "latched-property",
+        seamId: "s",
+        predicate: { op: "eq", path: "done", value: true },
+        projection: { kind: "path", path: "tick" },
+        initialState: { done: false, tick: 0 },
+        steps: [
+          { event: "a", state: { done: false, tick: 1 } },
+          { event: "latch", state: { done: true, tick: 2 } },
+        ],
+      });
+      assert.isDefined(finalStepLatch);
+      assert.strictEqual(finalStepLatch.property, "vacuous-latch-check");
+
+      const keyedSignedZero = checkKeyedIsolation({
+        kind: "keyed-isolation",
+        seamId: "s",
+        initialState: { a: 1, b: 0 },
+        steps: [{ targetKey: "a", event: {}, state: { a: 2, b: -0 } }],
+      });
+      assert.isDefined(keyedSignedZero);
+      assert.strictEqual(keyedSignedZero.property, "keyed-isolation-violation");
+
+      const latchedSignedZero = checkLatchedProperty({
+        kind: "latched-property",
+        seamId: "s",
+        predicate: { op: "eq", path: "done", value: true },
+        projection: { kind: "path", path: "v" },
+        initialState: { done: true, v: 0 },
+        steps: [{ event: "sub", state: { done: true, v: -0 } }],
+      });
+      assert.isDefined(latchedSignedZero);
+      assert.strictEqual(
+        latchedSignedZero.property,
+        "latched-projection-drift"
+      );
+
+      const latchedNegZeroPred = checkLatchedProperty({
+        kind: "latched-property",
+        seamId: "s",
+        predicate: { op: "eq", path: "v", value: -0 },
+        projection: { kind: "path", path: "tag" },
+        initialState: { v: -0, tag: 1 },
+        steps: [{ event: "sub", state: { v: 0, tag: 1 } }],
+      });
+      assert.isDefined(latchedNegZeroPred);
+      assert.strictEqual(
+        latchedNegZeroPred.property,
+        "unlatched-without-reset"
+      );
     })
 );

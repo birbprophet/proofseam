@@ -1,9 +1,10 @@
 import * as A from "effect/Array";
-import { dual } from "effect/Function";
+import * as Fn from "effect/Function";
 import * as Order from "effect/Order";
 import * as R from "effect/Record";
 import * as Res from "effect/Result";
 import * as T from "effect/Schema";
+import type * as SchemaGetter from "effect/SchemaGetter";
 import * as S from "effect/String";
 
 import {
@@ -68,7 +69,7 @@ export const TraceSeamCoverageRequirement = T.Struct({
 export type TraceSeamCoverageRequirement =
   typeof TraceSeamCoverageRequirement.Type;
 
-export const TraceSeamCoverageManifest = T.Struct({
+const TraceSeamCoverageManifestShape = T.Struct({
   schemaVersion: T.Literal(VER),
   coverage: T.optionalKey(TraceCoveragePolicy),
   seams: T.Array(TraceSeamCoverageRequirement),
@@ -81,6 +82,65 @@ export const TraceSeamCoverageManifest = T.Struct({
       }
     }
     return true;
+  })
+);
+
+const materializeManifestCoverage = (
+  manifest: typeof TraceSeamCoverageManifestShape.Type
+) => {
+  if (manifest.coverage?.requireStateRevisit !== true) return manifest;
+  return {
+    ...manifest,
+    seams: A.map(manifest.seams, (seam) => ({
+      ...seam,
+      coverage: { requireStateRevisit: true },
+    })),
+  };
+};
+
+function pipeSelf<X>(this: X): X;
+function pipeSelf<X, B>(this: X, ab: (a: X) => B): B;
+function pipeSelf<X, B, C>(this: X, ab: (a: X) => B, bc: (b: B) => C): C;
+function pipeSelf<X, B, C, D>(
+  this: X,
+  ab: (a: X) => B,
+  bc: (b: B) => C,
+  cd: (c: C) => D
+): D;
+function pipeSelf<X, B, C, D, E>(
+  this: X,
+  ab: (a: X) => B,
+  bc: (b: B) => C,
+  cd: (c: C) => D,
+  de: (d: D) => E
+): E;
+function pipeSelf<X, B, C, D, E, F>(
+  this: X,
+  ab: (a: X) => B,
+  bc: (b: B) => C,
+  cd: (c: C) => D,
+  de: (d: D) => E,
+  ef: (e: E) => F
+): F;
+function pipeSelf(
+  this: unknown,
+  ...fns: ReadonlyArray<(x: unknown) => unknown>
+): unknown {
+  return A.reduce(fns, this, (acc, fn) => fn(acc));
+}
+
+const makeTransformGetter = <Out, In>(
+  transform: (input: In) => Out
+): SchemaGetter.Getter<Out, In> => ({
+  _tag: "Transform",
+  transform,
+  pipe: pipeSelf,
+});
+
+export const TraceSeamCoverageManifest = TraceSeamCoverageManifestShape.pipe(
+  T.decodeTo(TraceSeamCoverageManifestShape, {
+    decode: makeTransformGetter(materializeManifestCoverage),
+    encode: makeTransformGetter((manifest) => manifest),
   })
 );
 export type TraceSeamCoverageManifest = typeof TraceSeamCoverageManifest.Type;
@@ -119,19 +179,7 @@ export const decodeTraceSeamCoverageManifest = (
 ): Res.Result<TraceSeamCoverageManifest, string> => {
   if (hasForbiddenTraceProtoKey(raw))
     return Res.fail("prototype-polluting key in trace seam manifest");
-  return Res.mapBoth(decManRaw(raw, STRICT), {
-    onFailure: (e) => e.message,
-    onSuccess: (manifest) => {
-      if (manifest.coverage?.requireStateRevisit !== true) return manifest;
-      return {
-        ...manifest,
-        seams: A.map(manifest.seams, (seam) => ({
-          ...seam,
-          coverage: { requireStateRevisit: true },
-        })),
-      };
-    },
-  });
+  return Res.mapError(decManRaw(raw, STRICT), (e) => e.message);
 };
 
 const coverageProblems = (
@@ -332,12 +380,10 @@ const auditImpl = (
     }
   }
   const intact: Array<TraceDiffReceiptWithCoverage> = [];
-  for (const [i, raw] of receipts.entries()) {
+  for (const raw of receipts) {
     const d = decodeTraceDiffReceiptWithCoverage(raw);
     if (Res.isFailure(d)) {
-      refusals.push(
-        rf("*", "malformed-receipt", `receipt ${String(i)}: ${d.failure}`)
-      );
+      refusals.push(rf("*", "malformed-receipt", `receipt: ${d.failure}`));
       continue;
     }
     const r = d.success;
@@ -346,7 +392,7 @@ const auditImpl = (
         rf(
           r.seamId,
           "tampered-digest",
-          `receipt ${String(i)} digest does not match its content`
+          "receipt digest does not match its content"
         )
       );
       continue;
@@ -370,21 +416,19 @@ const auditImpl = (
     if (A.some(per, (rs) => rs.length === 0)) passed.push(req.seamId);
     else
       refusals.push(
-        ...A.sort(
-          A.dedupeWith(
-            A.flatten(per),
-            (a, b) => a.reason === b.reason && a.message === b.message
-          ),
-          byRefusalOrder
+        ...A.dedupeWith(
+          A.flatten(per),
+          (a, b) => a.reason === b.reason && a.message === b.message
         )
       );
   }
+  const sortedRefusals = A.sort(refusals, byRefusalOrder);
   return {
     schemaVersion: VER,
-    ok: refusals.length === 0,
+    ok: sortedRefusals.length === 0,
     seamsChecked: reqs.length,
     passedSeams: passed,
-    refusals,
+    refusals: sortedRefusals,
   };
 };
 
@@ -495,7 +539,7 @@ export const formatTraceAuditText = (a: TraceSeamAuditResult): string =>
 export const toleranceAtLeastAsStrict: {
   (required: Tol): (candidate: Tol) => boolean;
   (candidate: Tol, required: Tol): boolean;
-} = dual(2, strictImpl);
+} = Fn.dual(2, strictImpl);
 
 export const auditTraceSeamCoverage: {
   (
@@ -509,4 +553,4 @@ export const auditTraceSeamCoverage: {
     receipts: ReadonlyArray<unknown>,
     live: ReadonlyMap<string, string>
   ): TraceSeamAuditResult;
-} = dual(3, auditImpl);
+} = Fn.dual(3, auditImpl);

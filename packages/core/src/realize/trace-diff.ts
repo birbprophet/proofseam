@@ -5,6 +5,7 @@ import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import { dual } from "effect/Function";
 import * as O from "effect/Option";
+import * as Order from "effect/Order";
 import * as R from "effect/Record";
 import * as Res from "effect/Result";
 import * as T from "effect/Schema";
@@ -12,8 +13,8 @@ import * as S from "effect/String";
 
 import { bunParseJsonlExact } from "../bun-runtime.ts";
 import {
-  decodeTraceJson,
   encodeTraceJson,
+  parseStrictJson,
   reviveTraceJson,
   sealTraceDiffReceipt,
   Sha256Digest,
@@ -370,6 +371,38 @@ const verdictOf = (
   return n < min ? "incomplete" : "equivalent";
 };
 
+const encodeRevisitState = (v: unknown): string => {
+  if (v === undefined) return "U";
+  if (v === null) return "N";
+  if (typeof v === "boolean") return v ? "T" : "F";
+  if (typeof v === "number") {
+    if (Number.isNaN(v)) return "D:NaN";
+    if (!Number.isFinite(v)) return v > 0 ? "D:Inf" : "D:-Inf";
+    return Object.is(v, -0) ? "D:-0" : `D:${String(v)}`;
+  }
+  if (typeof v === "bigint") return `B:${v.toString()}`;
+  if (typeof v === "string") return `S:${encodeTraceJson(v)}`;
+  if (A.isArray(v)) {
+    let out = "A:[";
+    for (let i = 0; i < v.length; i += 1) {
+      if (i > 0) out += ",";
+      out += i in v ? encodeRevisitState(v[i]) : "H";
+    }
+    return `${out}]`;
+  }
+  if (isRec(v)) {
+    const keys = A.sort(R.keys(v), Order.String);
+    let out = "O:{";
+    for (let i = 0; i < keys.length; i += 1) {
+      if (i > 0) out += ",";
+      const k = keys[i] ?? "";
+      out += `${encodeTraceJson(k)}:${encodeRevisitState(v[k])}`;
+    }
+    return `${out}}`;
+  }
+  return `X:${encodeTraceJson(typeof v)}`;
+};
+
 const makeLockstep = (o: TraceDiffOptions) => {
   const tol = o.tolerance ?? EXACT_TOLERANCE;
   const cap = Math.max(1, o.prefixCap ?? DEFAULT_TRACE_PREFIX_CAP);
@@ -384,7 +417,9 @@ const makeLockstep = (o: TraceDiffOptions) => {
   const rW: Array<TraceStep> = [];
   const pW: Array<TraceStep> = [];
   const seenStates = new Map<string, number>();
+  const portSeenStates = new Map<string, number>();
   let revisitCount = 0;
+  let portRevisitCount = 0;
   let firstRevisit: {
     readonly firstSeenTick: number;
     readonly revisitTick: number;
@@ -489,17 +524,26 @@ const makeLockstep = (o: TraceDiffOptions) => {
     if (sl && sl.fields[0]) return fail(r.tick, "state", sl.fields[0], sl);
     const evt = firstD(r.events, p.events, "events", tol);
     if (evt) return fail(r.tick, "events", evt);
-    const stateKey = encodeTraceJson(r.state);
-    const prevSeenTick = seenStates.get(stateKey);
-    if (prevSeenTick !== undefined) {
-      revisitCount += 1;
-      firstRevisit ??= {
-        firstSeenTick: prevSeenTick,
-        revisitTick: r.tick,
-        stateDigest: sha256Digest(stateKey),
-      };
-    } else {
-      seenStates.set(stateKey, r.tick);
+    if (requireRevisit) {
+      const stateKey = encodeRevisitState(r.state);
+      const prevSeenTick = seenStates.get(stateKey);
+      if (prevSeenTick !== undefined) {
+        revisitCount += 1;
+        firstRevisit ??= {
+          firstSeenTick: prevSeenTick,
+          revisitTick: r.tick,
+          stateDigest: sha256Digest(stateKey),
+        };
+      } else {
+        seenStates.set(stateKey, r.tick);
+      }
+      const portStateKey = encodeRevisitState(p.state);
+      const prevPortSeenTick = portSeenStates.get(portStateKey);
+      if (prevPortSeenTick !== undefined) {
+        portRevisitCount += 1;
+      } else {
+        portSeenStates.set(portStateKey, p.tick);
+      }
     }
     prev = r.tick;
     idx += 1;
@@ -518,36 +562,55 @@ const makeLockstep = (o: TraceDiffOptions) => {
         message: `invalid coverage policy: ${invalidCoverage}`,
       };
     }
-    const coverage: TraceCoverageEvidence | undefined = requireRevisit
-      ? {
-          requireStateRevisit: true,
-          stateRevisited: revisitCount > 0,
-          uniqueStates: seenStates.size,
-          revisitCount,
-          ...(firstRevisit === null
-            ? {}
-            : {
-                firstSeenTick: firstRevisit.firstSeenTick,
-                firstRevisitTick: firstRevisit.revisitTick,
-                revisitedStateDigest: firstRevisit.stateDigest,
-              }),
-        }
-      : undefined;
-    if (requireRevisit && div === null && idx >= min && revisitCount === 0) {
+    const bothRevisited = revisitCount > 0 && portRevisitCount > 0;
+    let coverage: TraceCoverageEvidence | undefined;
+    if (requireRevisit) {
+      coverage = bothRevisited
+        ? {
+            requireStateRevisit: true,
+            stateRevisited: true,
+            uniqueStates: seenStates.size,
+            revisitCount,
+            ...(firstRevisit === null
+              ? {}
+              : {
+                  firstSeenTick: firstRevisit.firstSeenTick,
+                  firstRevisitTick: firstRevisit.revisitTick,
+                  revisitedStateDigest: firstRevisit.stateDigest,
+                }),
+          }
+        : {
+            requireStateRevisit: true,
+            stateRevisited: false,
+            uniqueStates:
+              revisitCount === 0 ? seenStates.size : portSeenStates.size,
+            revisitCount: 0,
+          };
+    }
+    if (requireRevisit && div === null && idx >= min && !bothRevisited) {
+      const portOnlyMissing = revisitCount > 0 && portRevisitCount === 0;
       div = {
         tick: prev >= 0 ? prev : 0,
         phase: "state",
         fieldPath: "$coverage.requireStateRevisit",
-        refValue: { requireStateRevisit: true, stateRevisited: true },
+        refValue: portOnlyMissing
+          ? {
+              requireStateRevisit: true,
+              stateRevisited: true,
+              uniqueStates: seenStates.size,
+              revisitCount,
+            }
+          : { requireStateRevisit: true, stateRevisited: true },
         portValue: {
           requireStateRevisit: true,
           stateRevisited: false,
-          uniqueStates: seenStates.size,
+          uniqueStates: portOnlyMissing ? portSeenStates.size : seenStates.size,
           revisitCount: 0,
         },
         minimalPrefixLength: idx,
-        message:
-          "forward-only trace never revisited an earlier canonical state",
+        message: portOnlyMissing
+          ? "port trace never revisited an earlier canonical state"
+          : "forward-only trace never revisited an earlier canonical state",
       };
     }
     const body: TraceDiffReceiptBody & {
@@ -627,17 +690,15 @@ export const parseTraceJsonl = (
           `line ${no}: integer ${lossy.value} exceeds 2^53 and would lose precision; encode it as {"$bigint":"${lossy.value}"}`
         )
       );
-    const p =
-      fast !== undefined
-        ? Res.succeed(reviveTraceJson(fast[i]))
-        : decodeTraceJson(line);
-    if (Res.isFailure(p))
-      return Res.fail(err("parse", `line ${no}: ${p.failure}`));
-    if (!isRec(p.success))
+    const strict = parseStrictJson(line);
+    if (Res.isFailure(strict))
+      return Res.fail(err("parse", `line ${no}: ${strict.failure.message}`));
+    const revived = reviveTraceJson(strict.success);
+    if (!isRec(revived))
       return Res.fail(
         err("parse", `line ${no}: expected one JSON object per line`)
       );
-    out.push(p.success);
+    out.push(revived);
   }
   return Res.succeed(out);
 };

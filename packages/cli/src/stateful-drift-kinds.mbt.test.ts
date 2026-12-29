@@ -131,6 +131,10 @@ const buildInput = (kind: CaseKind, id: number): S.Json => {
             state: { finished: true, finishTick: id, rank: 1 },
           },
           {
+            event: { type: "substep" },
+            state: { finished: true, finishTick: id, rank: 1 },
+          },
+          {
             event: { type: "reset" },
             state: { finished: false, finishTick: null, rank: null },
           },
@@ -349,6 +353,10 @@ it.live(
                 state: { finished: true, finishTick: 7, rank: 1 },
               },
               {
+                event: { type: "substep" },
+                state: { finished: true, finishTick: 7, rank: 1 },
+              },
+              {
                 event: { type: "reset" },
                 state: { finished: false, finishTick: null, rank: null },
               },
@@ -420,6 +428,131 @@ it.live(
           ]).pipe(Effect.provide(NodeServices.layer));
           assert.strictEqual(pinned.exitCode, 0);
           assert.isTrue(pinned.gate?.ok);
+        }
+
+        const vacuousLatchFile = writeRaw(
+          "vacuous-latch.json",
+          JSON.stringify({
+            kind: "latched-property",
+            seamId: "vac-latch",
+            predicate: { op: "eq", path: "done", value: true },
+            projection: { kind: "path", path: "v" },
+            initialState: { done: false, v: 0 },
+            steps: [{ event: "end", state: { done: true, v: 1 } }],
+          })
+        );
+        const vacuousLatchRes = yield* runCli([
+          "gate",
+          "stateful-drift",
+          vacuousLatchFile,
+          "--json",
+        ]).pipe(Effect.provide(NodeServices.layer));
+        assert.strictEqual(vacuousLatchRes.exitCode, 2);
+        assert.isTrue(S.is(C.GateVerdict)(vacuousLatchRes.gate?.verdict));
+        if (S.is(C.GateVerdict)(vacuousLatchRes.gate?.verdict)) {
+          assert.strictEqual(
+            vacuousLatchRes.gate.verdict.verdict,
+            "VACUOUS_CHECK"
+          );
+        }
+
+        const badNegControls: ReadonlyArray<{
+          readonly name: string;
+          readonly raw: string;
+        }> = [
+          {
+            name: "keyed-unknown-target",
+            raw: JSON.stringify({
+              kind: "keyed-isolation",
+              seamId: "s",
+              initialState: { a: 1, b: 2 },
+              steps: [{ targetKey: "a", event: {}, state: { a: 2, b: 2 } }],
+              negativeControl: {
+                step: { targetKey: "c", event: {}, state: { a: 2, b: 2 } },
+              },
+            }),
+          },
+          {
+            name: "keyed-single-key",
+            raw: JSON.stringify({
+              kind: "keyed-isolation",
+              seamId: "s",
+              initialState: { a: 1, b: 2 },
+              steps: [{ targetKey: "a", event: {}, state: { a: 2, b: 2 } }],
+              negativeControl: {
+                initialState: { a: 1 },
+                steps: [{ targetKey: "a", event: {}, state: { a: 2 } }],
+              },
+            }),
+          },
+          {
+            name: "keyed-ctor-target",
+            raw: JSON.stringify({
+              kind: "keyed-isolation",
+              seamId: "s",
+              initialState: { a: 1, b: 2 },
+              steps: [{ targetKey: "a", event: {}, state: { a: 2, b: 2 } }],
+              negativeControl: {
+                step: {
+                  targetKey: "constructor",
+                  event: {},
+                  state: { a: 2, b: 2 },
+                },
+              },
+            }),
+          },
+          {
+            name: "keyed-nested-proto",
+            raw: '{"kind":"keyed-isolation","seamId":"s","initialState":{"a":1,"b":2},"steps":[{"targetKey":"a","event":{},"state":{"a":2,"b":2}}],"negativeControl":{"step":{"targetKey":"a","event":{},"state":{"a":2,"b":2,"__proto__":{"bad":1}}}}}',
+          },
+          {
+            name: "latched-missing-proj",
+            raw: JSON.stringify({
+              kind: "latched-property",
+              seamId: "s",
+              predicate: { op: "eq", path: "done", value: true },
+              projection: { kind: "path", path: "tick" },
+              initialState: { done: true, tick: 1 },
+              steps: [{ event: "sub", state: { done: true, tick: 1 } }],
+              negativeControl: {
+                step: { event: "drop", state: { done: true } },
+              },
+            }),
+          },
+          {
+            name: "latched-vacuous-ctrl",
+            raw: JSON.stringify({
+              kind: "latched-property",
+              seamId: "s",
+              predicate: { op: "eq", path: "done", value: true },
+              projection: { kind: "path", path: "tick" },
+              initialState: { done: true, tick: 1 },
+              steps: [{ event: "sub", state: { done: true, tick: 1 } }],
+              negativeControl: {
+                initialState: { done: false, tick: 0 },
+                steps: [{ event: "end", state: { done: true, tick: 1 } }],
+              },
+            }),
+          },
+          {
+            name: "latched-nested-proto",
+            raw: '{"kind":"latched-property","seamId":"s","predicate":{"op":"eq","path":"done","value":true},"projection":{"kind":"path","path":"tick"},"initialState":{"done":true,"tick":1},"steps":[{"event":"sub","state":{"done":true,"tick":1}}],"negativeControl":{"step":{"event":"bad","state":{"done":true,"tick":1,"constructor":{"x":1}}}}}',
+          },
+        ];
+        for (const item of badNegControls) {
+          const f = writeRaw(`bad-neg-${item.name}.json`, item.raw);
+          const r = yield* runCli(["gate", "stateful-drift", f, "--json"]).pipe(
+            Effect.provide(NodeServices.layer)
+          );
+          assert.strictEqual(r.exitCode, 1, item.name);
+          assert.isTrue(S.is(C.GateVerdict)(r.gate?.verdict), item.name);
+          if (S.is(C.GateVerdict)(r.gate?.verdict)) {
+            assert.strictEqual(
+              r.gate.verdict.verdict,
+              "INFRA_ERROR",
+              item.name
+            );
+          }
         }
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
