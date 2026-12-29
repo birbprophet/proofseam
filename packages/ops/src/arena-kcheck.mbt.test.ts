@@ -1660,7 +1660,12 @@ const isPidAlive = (pid: number): boolean => {
     });
     if (res.status !== 0) return false;
     const procState = Str.trim(res.stdout);
-    if (procState === "" || Str.startsWith("Z")(procState)) return false;
+    if (
+      procState === "" ||
+      Str.startsWith("Z")(procState) ||
+      Str.startsWith("X")(procState)
+    )
+      return false;
     return true;
   } catch {
     return true;
@@ -2208,6 +2213,100 @@ it.effect(
             Str.startsWith("arena-limits-")(entry)
           );
           assert.deepStrictEqual(leftovers, []);
+
+          const emptyCorpusDir = path.join(dir, "empty-corpus");
+          fs.mkdirSync(emptyCorpusDir, { recursive: true });
+          const emptyCorpusRes = spawnSync(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              streamBin,
+              "--bin",
+              streamBin,
+              "--corpus-dir",
+              emptyCorpusDir,
+              "--flags",
+              "steps",
+              "--max-cap",
+              "1",
+            ],
+            {
+              encoding: "utf8",
+              env: {
+                ...process.env,
+                TMPDIR: isolatedTmp,
+                TMP: isolatedTmp,
+                TEMP: isolatedTmp,
+              },
+            }
+          );
+          assert.strictEqual(
+            emptyCorpusRes.status,
+            1,
+            emptyCorpusRes.stdout + emptyCorpusRes.stderr
+          );
+          assert.isTrue(
+            Str.includes("no .ndjson files found")(emptyCorpusRes.stderr),
+            emptyCorpusRes.stderr
+          );
+          const emptyLeftovers = Arr.filter(
+            fs.readdirSync(isolatedTmp),
+            (entry) => Str.startsWith("arena-limits-")(entry)
+          );
+          assert.deepStrictEqual(emptyLeftovers, []);
+
+          const badArchive = path.join(dir, "corrupt-round.tar.gz");
+          fs.writeFileSync(badArchive, "not a gzip archive\n");
+          const emptyCacheDir = path.join(dir, "empty-cache");
+          fs.mkdirSync(emptyCacheDir, { recursive: true });
+          const badArchiveRes = spawnSync(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              streamBin,
+              "--bin",
+              streamBin,
+              "--cache-dir",
+              emptyCacheDir,
+              "--corpus",
+              "round-2026-12",
+              "--round-archive",
+              badArchive,
+              "--flags",
+              "steps",
+              "--max-cap",
+              "1",
+            ],
+            {
+              encoding: "utf8",
+              env: {
+                ...process.env,
+                TMPDIR: isolatedTmp,
+                TMP: isolatedTmp,
+                TEMP: isolatedTmp,
+              },
+            }
+          );
+          assert.strictEqual(
+            badArchiveRes.status,
+            1,
+            badArchiveRes.stdout + badArchiveRes.stderr
+          );
+          assert.isTrue(
+            Str.includes("failed to extract archive")(badArchiveRes.stderr),
+            badArchiveRes.stderr
+          );
+          const archiveLeftovers = Arr.filter(
+            fs.readdirSync(isolatedTmp),
+            (entry) => Str.startsWith("arena-limits-")(entry)
+          );
+          assert.deepStrictEqual(archiveLeftovers, []);
         }),
       (dir) =>
         Effect.sync(() => {

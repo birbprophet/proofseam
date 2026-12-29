@@ -213,6 +213,13 @@ class HashError extends Schema.TaggedError<
   cause: Schema.Unknown,
 }) {}
 
+class CorpusError extends Schema.TaggedError<
+  CorpusError,
+  { readonly brand: unique symbol }
+>()("CorpusError", {
+  message: Schema.String,
+}) {}
+
 const sha256File = (filePath: string): Promise<string> =>
   Effect.runPromise(
     Effect.callback<string, HashError>((resume) => {
@@ -1750,14 +1757,18 @@ const walkFiles = (
   return Arr.sort(collected, Str.Order);
 };
 
-const extractTarArchive = (archivePath: string, targetDir: string): void => {
+const extractTarArchive = (
+  archivePath: string,
+  targetDir: string,
+  onError: (message: string) => never = fail
+): void => {
   mkdirSync(targetDir, { recursive: true });
   const res = spawnSync("tar", ["-xzf", archivePath, "-C", targetDir], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (res.error || res.status !== 0) {
-    return fail(
+    return onError(
       `failed to extract archive ${archivePath}: ${res.error?.message ?? res.stderr}`
     );
   }
@@ -1767,20 +1778,21 @@ const verifyArchiveDigest = async (
   archivePath: string,
   expectedMap: ReadonlyMap<string, string>,
   pinnedSha256: string | undefined,
-  label: string
+  label: string,
+  onError: (message: string) => never = fail
 ): Promise<string> => {
   if (archivePath === "") return "";
   if (!isReadableNonEmptyFile(archivePath))
-    return fail(`corpus archive is missing or empty: ${archivePath}`);
+    return onError(`corpus archive is missing or empty: ${archivePath}`);
   const actual = await sha256File(archivePath);
   if (pinnedSha256 !== undefined && actual !== pinnedSha256) {
-    return fail(
+    return onError(
       `${label} archive sha256 mismatch: expected pinned ${pinnedSha256}, got ${actual}`
     );
   }
   const expectedFromFile = expectedMap.get(basename(archivePath));
   if (expectedFromFile !== undefined && actual !== expectedFromFile) {
-    return fail(
+    return onError(
       `${label} archive sha256 mismatch vs SHA256SUMS: expected ${expectedFromFile}, got ${actual}`
     );
   }
@@ -1977,7 +1989,8 @@ const loadCorpusCases = async (
   name: string,
   pinnedCounts:
     | { readonly total: number; readonly good: number; readonly bad: number }
-    | undefined
+    | undefined,
+  onError: (message: string) => never = fail
 ): Promise<{
   readonly cases: ReadonlyArray<{
     readonly path: string;
@@ -1990,7 +2003,7 @@ const loadCorpusCases = async (
 }> => {
   const files = Arr.filter(walkFiles(corpusDir), Str.endsWith(".ndjson"));
   if (files.length === 0) {
-    return fail(`no .ndjson files found in corpus ${name}: ${corpusDir}`);
+    return onError(`no .ndjson files found in corpus ${name}: ${corpusDir}`);
   }
   const cases: Array<{
     readonly path: string;
@@ -2008,7 +2021,7 @@ const loadCorpusCases = async (
       expected = "reject";
       badCount += 1;
     } else {
-      return fail(
+      return onError(
         `unexpected .ndjson outside good/ or bad/ in corpus ${name}: ${rel}`
       );
     }
@@ -2020,7 +2033,7 @@ const loadCorpusCases = async (
       goodCount !== pinnedCounts.good ||
       badCount !== pinnedCounts.bad)
   ) {
-    return fail(
+    return onError(
       `corpus ${name} count mismatch: expected ${String(pinnedCounts.total)} (${String(pinnedCounts.good)} good, ${String(pinnedCounts.bad)} bad), got ${String(cases.length)} (${String(goodCount)} good, ${String(badCount)} bad)`
     );
   }
@@ -4214,7 +4227,11 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
     process.exitCode = code;
   };
 
-  const work = mkdtempSync(join(tmpdir(), "arena-limits-"));
+  const throwCorpusError = (message: string): never => {
+    throw CorpusError.make({ message });
+  };
+
+  let work: string | undefined;
   try {
     const selectedFiles: Array<string> = [];
 
@@ -4236,7 +4253,8 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
       const loaded = await loadCorpusCases(
         resolvedDir,
         basename(resolvedDir),
-        undefined
+        undefined,
+        throwCorpusError
       );
       for (const item of loaded.cases) {
         if (item.expected === "accept") selectedFiles.push(item.fullPath);
@@ -4282,18 +4300,21 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
             archivePath,
             expectedSums,
             name === "arena" ? PINNED_ARENA_TARBALL_SHA256 : undefined,
-            name
+            name,
+            throwCorpusError
           );
         }
         let dirPath = targetDir;
         if (!hasDir) {
+          work ??= mkdtempSync(join(tmpdir(), "arena-limits-"));
           dirPath = join(work, name);
-          extractTarArchive(archivePath, dirPath);
+          extractTarArchive(archivePath, dirPath, throwCorpusError);
         }
         const loaded = await loadCorpusCases(
           dirPath,
           name,
-          name === "arena" ? PINNED_ARENA_COUNTS : undefined
+          name === "arena" ? PINNED_ARENA_COUNTS : undefined,
+          throwCorpusError
         );
         for (const item of loaded.cases) {
           if (item.expected === "accept") selectedFiles.push(item.fullPath);
@@ -4316,7 +4337,8 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
           const loaded = await loadCorpusCases(
             resolved,
             basename(resolved),
-            undefined
+            undefined,
+            throwCorpusError
           );
           for (const item of loaded.cases) {
             if (item.expected === "accept") selectedFiles.push(item.fullPath);
@@ -4458,8 +4480,16 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
       process.exitCode = 1;
       return;
     }
+  } catch (err) {
+    if (Schema.is(CorpusError)(err)) {
+      exitWithError(err.message);
+      return;
+    }
+    throw err;
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    if (work !== undefined) {
+      rmSync(work, { recursive: true, force: true });
+    }
   }
 };
 
