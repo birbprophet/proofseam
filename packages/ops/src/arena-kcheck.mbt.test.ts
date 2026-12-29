@@ -5,6 +5,7 @@ import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
@@ -1063,7 +1064,7 @@ it.effect(
   TIMEOUT
 );
 
-it.effect(
+it.live(
   "compareLimits streams rows live, enforces bounded --jobs concurrency, reports TIMEOUT/BUDGET/ERROR fail-closed, and stops cleanly on abort",
   () =>
     Effect.gen(function* () {
@@ -1287,6 +1288,7 @@ it.effect(
       assert.deepStrictEqual(probedFiles, ["a.ndjson", "b.ndjson"]);
       assert.strictEqual(abortSummary.failureReason, "interrupted by SIGTERM");
 
+      const runWithServices = Effect.runPromiseWith(yield* Effect.context());
       const lateBudgetSummary = yield* Effect.promise(() =>
         compareLimits({
           files: ["slow-final.ndjson"],
@@ -1295,9 +1297,7 @@ it.effect(
           fileTimeoutMs: 100,
           probe: async ({ side }) => {
             if (side === "cand") {
-              await new Promise<void>((resolveDelay) => {
-                setTimeout(resolveDelay, 200);
-              });
+              await runWithServices(Effect.sleep("200 millis"));
             }
             return { status: "accept", stdoutSha256: "ok" };
           },
@@ -1672,19 +1672,21 @@ const isPidAlive = (pid: number): boolean => {
   }
 };
 
-const waitUntil = async (
+const waitUntil = (
   predicate: () => boolean,
   timeoutMs: number
-): Promise<boolean> => {
-  const deadline = process.hrtime.bigint() + BigInt(timeoutMs) * 1_000_000n;
-  while (process.hrtime.bigint() < deadline) {
-    if (predicate()) return true;
-    await new Promise<void>((r) => {
-      setTimeout(r, 20);
-    });
-  }
-  return predicate();
-};
+): Promise<boolean> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const deadline =
+        (yield* Clock.monotonicTimeNanos) + BigInt(timeoutMs) * 1_000_000n;
+      while ((yield* Clock.monotonicTimeNanos) < deadline) {
+        if (predicate()) return true;
+        yield* Effect.sleep("20 millis");
+      }
+      return predicate();
+    })
+  );
 
 it.effect(
   "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT",
