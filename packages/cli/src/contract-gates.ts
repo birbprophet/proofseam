@@ -909,3 +909,42 @@ export const evaluateAdversarialRevertCostOnDisk = ({
     sources,
   });
 };
+
+const MAX_HOST_PREMISE_SOURCE_BYTES = C.MAX_HOST_PREMISE_SOURCE_CHARS * 4;
+
+export const evaluateHostPremiseWitnessOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.HostPremiseWitnessVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseHostPremiseWitness(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeHostPremiseWitnessInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseHostPremiseWitness(decoded.failure);
+  const sources: Array<C.HostPremiseWitnessSource> = [];
+  for (const file of C.hostPremiseWitnessSourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_HOST_PREMISE_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseHostPremiseWitness(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateHostPremiseWitnessSeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};

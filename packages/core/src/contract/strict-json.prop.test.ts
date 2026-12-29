@@ -503,6 +503,7 @@ const BOUNDARIES = {
       baseSpecsJson: raw,
       headSpecsJson: "{}",
     }),
+  hostPremiseWitness: C.evaluateHostPremiseWitnessSeamJson,
   lockPackageScript: (raw) =>
     failureOf(C.lockPackageScript({ name: "probe", packageJson: raw })),
   nonInterference: C.evaluateNonInterferenceSeamJson,
