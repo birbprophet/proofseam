@@ -1197,19 +1197,15 @@ const collectJsGuardEdits = (
     return { span, text: `!(${rawText})` };
   };
 
-  const walk = (
-    node: unknown,
-    parent: JsAstNode | undefined,
-    isRoot: boolean
-  ): void => {
+  const walk = (node: unknown, parent: JsAstNode | undefined): void => {
     if (Arr.isArray(node)) {
-      for (const c of node) walk(c, parent, false);
+      for (const c of node) walk(c, parent);
       return;
     }
     if (!isJsNode(node)) return;
-    if (!isRoot && NESTED_JS_SCOPE_NODES.has(node.type)) return;
+    if (NESTED_JS_SCOPE_NODES.has(node.type)) return;
     if (SKIP_JS_TYPE_NODES.has(node.type)) {
-      if (node.type === "TSAsExpression") walk(node["expression"], node, false);
+      if (node.type === "TSAsExpression") walk(node["expression"], node);
       return;
     }
     if (
@@ -1257,11 +1253,11 @@ const collectJsGuardEdits = (
     }
     for (const [k, v] of Rec.toEntries(node)) {
       if (SKIP_JS_KEYS.has(k)) continue;
-      walk(v, node, false);
+      walk(v, node);
     }
   };
 
-  walk(body, undefined, true);
+  walk(body, undefined);
   return Arr.sort(edits, bySpanStart);
 };
 
@@ -1275,20 +1271,15 @@ const collectJsNumericEdits = (
   const edits: Array<ReplacementEdit> = [];
   const toNegative = Str.startsWith("-")(toRaw);
 
-  const walk = (
-    node: unknown,
-    parentType: string | undefined,
-    isRoot: boolean
-  ): void => {
+  const walk = (node: unknown, parentType: string | undefined): void => {
     if (Arr.isArray(node)) {
-      for (const c of node) walk(c, parentType, false);
+      for (const c of node) walk(c, parentType);
       return;
     }
     if (!isJsNode(node)) return;
-    if (!isRoot && NESTED_JS_SCOPE_NODES.has(node.type)) return;
+    if (NESTED_JS_SCOPE_NODES.has(node.type)) return;
     if (SKIP_JS_TYPE_NODES.has(node.type)) {
-      if (node.type === "TSAsExpression")
-        walk(node["expression"], node.type, false);
+      if (node.type === "TSAsExpression") walk(node["expression"], node.type);
       return;
     }
     if (
@@ -1297,15 +1288,15 @@ const collectJsNumericEdits = (
         node.type === "PropertyDefinition") &&
       node["computed"] !== true
     ) {
-      walk(node["value"], node.type, false);
+      walk(node["value"], node.type);
       return;
     }
     if (
       (node.type === "ObjectMethod" || node.type === "ClassMethod") &&
       node["computed"] !== true
     ) {
-      walk(node["params"], node.type, false);
-      walk(node["body"], node.type, false);
+      walk(node["params"], node.type);
+      walk(node["body"], node.type);
       return;
     }
     if (
@@ -1355,11 +1346,11 @@ const collectJsNumericEdits = (
     }
     for (const [k, v] of Rec.toEntries(node)) {
       if (SKIP_JS_KEYS.has(k)) continue;
-      walk(v, node.type, false);
+      walk(v, node.type);
     }
   };
 
-  walk(body, undefined, true);
+  walk(body, undefined);
   return Arr.sort(edits, bySpanStart);
 };
 
@@ -2052,6 +2043,55 @@ const skipRustNestedClosureBody = (
   return end - 1;
 };
 
+const RUST_NESTED_ITEM_KEYWORDS = new Set([
+  "mod",
+  "impl",
+  "trait",
+  "struct",
+  "enum",
+  "union",
+  "extern",
+]);
+
+const RUST_NON_MACRO_KEYWORDS = new Set([
+  "if",
+  "while",
+  "match",
+  "return",
+  "else",
+  "in",
+  "yield",
+  "break",
+  "loop",
+  "move",
+  "let",
+  "ref",
+  "mut",
+  "const",
+  "static",
+  "async",
+  "await",
+  "unsafe",
+  "for",
+  "where",
+  "as",
+  "type",
+  "fn",
+  "struct",
+  "enum",
+  "union",
+  "trait",
+  "impl",
+  "mod",
+  "extern",
+  "pub",
+  "use",
+  "crate",
+  "super",
+  "self",
+  "Self",
+]);
+
 const trySkipRustNestedScope = (
   code: ReadonlyArray<RustToken>,
   idx: number,
@@ -2060,6 +2100,25 @@ const trySkipRustNestedScope = (
 ): number | undefined => {
   const tok = code[idx];
   if (tok === undefined) return undefined;
+  if (tok.kind === "ident" && tok.text === "macro_rules") {
+    if (
+      code[idx + 1]?.kind === "punct" &&
+      code[idx + 1]?.text === "!" &&
+      code[idx + 2]?.kind === "ident"
+    ) {
+      const closeIdx = skipDelimAt(code, idx + 3);
+      if (closeIdx !== undefined && closeIdx < end) return closeIdx;
+    }
+  }
+  if (
+    tok.kind === "ident" &&
+    !RUST_NON_MACRO_KEYWORDS.has(tok.text) &&
+    code[idx + 1]?.kind === "punct" &&
+    code[idx + 1]?.text === "!"
+  ) {
+    const closeIdx = skipDelimAt(code, idx + 2);
+    if (closeIdx !== undefined && closeIdx < end) return closeIdx;
+  }
   if (tok.kind === "ident" && tok.text === "fn") {
     let j = idx + 1;
     let pDepth = 0;
@@ -2078,6 +2137,47 @@ const trySkipRustNestedScope = (
           aDepth -= 1;
         else if (c.text === ">>" && pDepth === 0 && bDepth === 0 && aDepth > 0)
           aDepth = Math.max(0, aDepth - 2);
+        else if (c.text === ";" && pDepth === 0 && bDepth === 0 && aDepth === 0)
+          return j;
+        else if (
+          c.text === "{" &&
+          pDepth === 0 &&
+          bDepth === 0 &&
+          aDepth === 0
+        ) {
+          const closeIdx = findMatchingBrace(code, j);
+          return closeIdx >= j && closeIdx < end ? closeIdx : end - 1;
+        }
+      }
+      j += 1;
+    }
+    return undefined;
+  }
+  if (tok.kind === "ident" && RUST_NESTED_ITEM_KEYWORDS.has(tok.text)) {
+    let j = idx + 1;
+    let pDepth = 0;
+    let bDepth = 0;
+    let aDepth = 0;
+    while (j < end) {
+      const c = code[j];
+      if (c === undefined) break;
+      if (c.kind === "punct") {
+        if (c.text === "(") pDepth += 1;
+        else if (c.text === ")") pDepth = Math.max(0, pDepth - 1);
+        else if (c.text === "[") bDepth += 1;
+        else if (c.text === "]") bDepth = Math.max(0, bDepth - 1);
+        else if (c.text === "<" && pDepth === 0 && bDepth === 0) aDepth += 1;
+        else if (c.text === ">" && pDepth === 0 && bDepth === 0 && aDepth > 0)
+          aDepth -= 1;
+        else if (c.text === ">>" && pDepth === 0 && bDepth === 0 && aDepth > 0)
+          aDepth = Math.max(0, aDepth - 2);
+        else if (
+          (c.text === "=" || c.text === "}") &&
+          pDepth === 0 &&
+          bDepth === 0 &&
+          aDepth === 0
+        )
+          return undefined;
         else if (c.text === ";" && pDepth === 0 && bDepth === 0 && aDepth === 0)
           return j;
         else if (
@@ -2223,15 +2323,242 @@ const isTopLevelNegation = (tokens: ReadonlyArray<RustToken>): boolean => {
   return true;
 };
 
+const RUST_LOGIC_LEFT_STOP_PUNCT = new Set([
+  ";",
+  ",",
+  "=>",
+  "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "<<=",
+  ">>=",
+  ":",
+  "..",
+  "..=",
+]);
+
+const RUST_LOGIC_LEFT_STOP_KW = new Set([
+  "if",
+  "while",
+  "match",
+  "return",
+  "let",
+  "else",
+  "in",
+  "yield",
+  "break",
+  "loop",
+  "move",
+]);
+
+const RUST_LOGIC_RIGHT_STOP_PUNCT = new Set([
+  ";",
+  ",",
+  "=>",
+  "=",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+  "<<=",
+  ">>=",
+  "..",
+  "..=",
+]);
+
+const findMatchingOpenDelimBack = (
+  code: ReadonlyArray<RustToken>,
+  closeIdx: number,
+  open: string,
+  close: string,
+  minIdx: number
+): number => {
+  let depth = 0;
+  for (let i = closeIdx; i >= minIdx; i -= 1) {
+    const t = code[i];
+    if (t?.kind !== "punct") continue;
+    if (t.text === close) depth += 1;
+    else if (t.text === open) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+};
+
+const rustLogicalFlipEdit = (
+  source: string,
+  code: ReadonlyArray<RustToken>,
+  opIdx: number,
+  opText: "&&" | "||",
+  flipped: "&&" | "||",
+  minIdx: number,
+  maxIdx: number,
+  inCond: boolean
+): Result.Result<ReplacementEdit, string> => {
+  const opTok = code[opIdx];
+  if (opTok === undefined)
+    return Result.fail("Missing logical operator token for Rust flipGuard");
+
+  let leftStart = opIdx;
+  let hasLeftSame = false;
+  let l = opIdx - 1;
+  while (l >= minIdx) {
+    const c = code[l];
+    if (c === undefined) break;
+    if (c.kind === "punct") {
+      if (c.text === ")") {
+        const o = findMatchingOpenDelimBack(code, l, "(", ")", minIdx);
+        if (o < minIdx)
+          return Result.fail(
+            "Cannot determine left operand boundary for flipGuard"
+          );
+        leftStart = o;
+        l = o - 1;
+        continue;
+      }
+      if (c.text === "]") {
+        const o = findMatchingOpenDelimBack(code, l, "[", "]", minIdx);
+        if (o < minIdx)
+          return Result.fail(
+            "Cannot determine left operand boundary for flipGuard"
+          );
+        leftStart = o;
+        l = o - 1;
+        continue;
+      }
+      if (c.text === "}") {
+        const o = findMatchingOpenDelimBack(code, l, "{", "}", minIdx);
+        if (o < minIdx)
+          return Result.fail(
+            "Cannot determine left operand boundary for flipGuard"
+          );
+        leftStart = o;
+        l = o - 1;
+        continue;
+      }
+      if (c.text === "(" || c.text === "[" || c.text === "{") break;
+      if (RUST_LOGIC_LEFT_STOP_PUNCT.has(c.text)) break;
+      if (opText === "&&" && c.text === "||") break;
+      if (c.text === opText) hasLeftSame = true;
+    } else if (c.kind === "ident" && RUST_LOGIC_LEFT_STOP_KW.has(c.text)) {
+      break;
+    }
+    leftStart = l;
+    l -= 1;
+  }
+
+  let rightEnd = opIdx;
+  let hasRightSame = false;
+  let r = opIdx + 1;
+  while (r < maxIdx) {
+    const c = code[r];
+    if (c === undefined) break;
+    if (c.kind === "punct") {
+      if (c.text === "(" || c.text === "[") {
+        const closeIdx = skipDelimAt(code, r);
+        if (closeIdx === undefined || closeIdx >= maxIdx)
+          return Result.fail(
+            "Cannot determine right operand boundary for flipGuard"
+          );
+        rightEnd = closeIdx;
+        r = closeIdx + 1;
+        continue;
+      }
+      if (c.text === "{") {
+        if (inCond) break;
+        const prev = code[r - 1];
+        const isStructLit =
+          prev !== undefined &&
+          prev.kind === "ident" &&
+          /^[A-Z]/u.test(prev.text);
+        if (!isStructLit) break;
+        const closeIdx = findMatchingBrace(code, r);
+        if (closeIdx < r || closeIdx >= maxIdx)
+          return Result.fail(
+            "Cannot determine right operand boundary for flipGuard"
+          );
+        rightEnd = closeIdx;
+        r = closeIdx + 1;
+        continue;
+      }
+      if (c.text === ")" || c.text === "]" || c.text === "}") break;
+      if (RUST_LOGIC_RIGHT_STOP_PUNCT.has(c.text)) break;
+      if (opText === "&&" && c.text === "||") break;
+      if (c.text === opText) {
+        hasRightSame = true;
+        break;
+      }
+      if (opText === "||" && c.text === "&&") break;
+    }
+    rightEnd = r;
+    r += 1;
+  }
+
+  if (leftStart >= opIdx || rightEnd <= opIdx)
+    return Result.fail(
+      `Cannot cleanly determine operand boundaries for Rust '${opText}' flipGuard`
+    );
+
+  const leftTok = code[leftStart];
+  const rightTok = code[rightEnd];
+  if (leftTok === undefined || rightTok === undefined)
+    return Result.fail(
+      `Cannot cleanly determine operand boundaries for Rust '${opText}' flipGuard`
+    );
+
+  if (opText === "&&" && hasRightSame) {
+    const inner = `${Str.slice(leftTok.start, opTok.start)(source)}${flipped}${Str.slice(opTok.end, rightTok.end)(source)}`;
+    return Result.succeed({
+      span: { start: leftTok.start, end: rightTok.end },
+      text: `(${inner})`,
+    });
+  }
+  if (opText === "||" && hasLeftSame) {
+    const prevOpEnd = opTok.start;
+    let prevLeftEnd = opIdx - 1;
+    while (prevLeftEnd >= leftStart && code[prevLeftEnd] === undefined)
+      prevLeftEnd -= 1;
+    const prevEndTok = code[prevLeftEnd];
+    if (prevEndTok === undefined || prevEndTok.end > prevOpEnd)
+      return Result.fail(
+        "Cannot cleanly determine left operand boundary for Rust '||' flipGuard"
+      );
+    const leftInner = Str.trim(
+      Str.slice(leftTok.start, prevEndTok.end)(source)
+    );
+    const sep = Str.slice(prevEndTok.end, opTok.start)(source);
+    return Result.succeed({
+      span: { start: leftTok.start, end: opTok.end },
+      text: `(${leftInner})${sep}${flipped}`,
+    });
+  }
+  return Result.succeed({
+    span: { start: opTok.start, end: opTok.end },
+    text: flipped,
+  });
+};
+
 const collectRustGuardEdits = (
   source: string,
   code: ReadonlyArray<RustToken>,
   target: RustFnTarget,
   mode: FlipGuardMode
-): ReadonlyArray<ReplacementEdit> => {
+): Result.Result<ReadonlyArray<ReplacementEdit>, string> => {
   const edits: Array<ReplacementEdit> = [];
   const start = target.openBraceIdx + 1;
   const end = target.closeBraceIdx;
+  let condEndIdx = -1;
 
   for (let i = start; i < end; i += 1) {
     const tok = code[i];
@@ -2281,6 +2608,7 @@ const collectRustGuardEdits = (
         condEnd = c.end;
         j += 1;
       }
+      condEndIdx = j;
       const condTokens = code.slice(condStartIdx, j);
       if (hasTopLevelLet(condTokens)) {
         i = j - 1;
@@ -2318,6 +2646,26 @@ const collectRustGuardEdits = (
       }
       const flipped = FLIP_OP.get(tok.text);
       if (flipped !== undefined) {
+        if (
+          (tok.text === "&&" || tok.text === "||") &&
+          (flipped === "&&" || flipped === "||")
+        ) {
+          const inCond = i < condEndIdx;
+          const logicalEdit = rustLogicalFlipEdit(
+            source,
+            code,
+            i,
+            tok.text,
+            flipped,
+            start,
+            inCond ? condEndIdx : end,
+            inCond
+          );
+          if (Result.isFailure(logicalEdit))
+            return Result.fail(logicalEdit.failure);
+          edits.push(logicalEdit.success);
+          continue;
+        }
         edits.push({
           span: { start: tok.start, end: tok.end },
           text: flipped,
@@ -2327,7 +2675,7 @@ const collectRustGuardEdits = (
     }
   }
 
-  return Arr.sort(edits, bySpanStart);
+  return Result.succeed(Arr.sort(edits, bySpanStart));
 };
 
 const RUST_UNARY_MINUS_PREV_PUNCT = new Set([
@@ -2436,36 +2784,27 @@ const collectRustNumericEdits = (
   return Arr.sort(edits, bySpanStart);
 };
 
-const RUST_DANGLING_BIN_OPS = new Set([
-  "=",
-  "+=",
-  "-=",
-  "*=",
-  "/=",
-  "%=",
-  "&=",
-  "|=",
-  "^=",
-  "<<=",
-  ">>=",
+const RUST_BODY_BINARY_OPS = new Set([
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "<<",
+  ">>",
   "&&",
   "||",
   "==",
   "!=",
   "<",
   "<=",
+  ">",
   ">=",
-  "+",
-  "/",
-  "%",
-  "^",
-  "<<",
-  "->",
-  "=>",
-  "::",
-]);
-
-const RUST_INVALID_START_OPS = new Set([
+  "..",
+  "..=",
   "=",
   "+=",
   "-=",
@@ -2477,16 +2816,40 @@ const RUST_INVALID_START_OPS = new Set([
   "^=",
   "<<=",
   ">>=",
-  "==",
-  "!=",
-  "<=",
-  ">=",
-  "+",
-  "/",
-  "%",
-  "->",
-  "=>",
 ]);
+
+const RUST_BODY_INVALID_PRIMARY_KW = new Set([
+  "let",
+  "fn",
+  "else",
+  "where",
+  "impl",
+  "trait",
+  "struct",
+  "enum",
+  "union",
+  "mod",
+  "extern",
+  "in",
+  "pub",
+  "use",
+]);
+
+const RUST_BODY_BLOCK_KW = new Set(["if", "while", "for", "loop", "match"]);
+
+const RUST_BODY_LITERAL_KW = new Set([
+  "true",
+  "false",
+  "self",
+  "Self",
+  "super",
+  "crate",
+  "_",
+]);
+
+const RUST_BODY_UNARY_PREFIX_PUNCT = new Set(["!", "-", "*", "&", "..", "..="]);
+
+const RUST_BODY_EXPR_STOP_PUNCT = new Set([";", ",", ")", "]", "}", "=>"]);
 
 const validateRustBodyTokens = (
   bodyCode: ReadonlyArray<RustToken>
@@ -2517,119 +2880,700 @@ const validateRustBodyTokens = (
       return `Rust replacement body contains invalid token '${t.text}'`;
   }
 
-  let stmtStart = true;
-  let afterReturn = false;
-  let p = 0;
-  let b = 0;
-  let br = 0;
-  for (let i = 0; i < inner.length; i += 1) {
-    const t = inner[i];
-    if (t === undefined) continue;
-    const next = inner[i + 1];
-    if (stmtStart && t.kind === "punct" && RUST_INVALID_START_OPS.has(t.text)) {
-      return `Rust replacement body starts statement with invalid operator '${t.text}'`;
+  let pos = 0;
+  let depth = 0;
+  const MAX_DEPTH = 64;
+
+  const peek = (offset = 0): RustToken | undefined => inner[pos + offset];
+  const isPunct = (text: string, offset = 0): boolean => {
+    const t = peek(offset);
+    return t?.kind === "punct" && t.text === text;
+  };
+  const isKw = (text: string, offset = 0): boolean => {
+    const t = peek(offset);
+    return t?.kind === "ident" && t.text === text;
+  };
+  const atEnd = (): boolean => pos >= inner.length;
+
+  const skipDelim = (): string | undefined => {
+    const close = skipDelimAt(inner, pos);
+    if (close === undefined) return "Unmatched delimiter in Rust body";
+    pos = close + 1;
+    return undefined;
+  };
+
+  const skipGenericArgsAtPos = (): string | undefined => {
+    if (!isPunct("<")) return undefined;
+    const nextIdx = skipRustGenericArgs(inner, pos, inner.length);
+    if (nextIdx <= pos) return "Malformed generic arguments in Rust body";
+    pos = nextIdx;
+    return undefined;
+  };
+
+  const skipType = (stopAt: ReadonlySet<string>): string | undefined => {
+    const startPos = pos;
+    let p = 0;
+    let b = 0;
+    let a = 0;
+    while (pos < inner.length) {
+      const t = peek();
+      if (t === undefined) break;
+      if (t.kind === "punct") {
+        if (t.text === "(") p += 1;
+        else if (t.text === ")") {
+          if (p === 0 && b === 0 && a === 0) break;
+          p -= 1;
+        } else if (t.text === "[") b += 1;
+        else if (t.text === "]") {
+          if (p === 0 && b === 0 && a === 0) break;
+          b -= 1;
+        } else if (t.text === "<" && p === 0 && b === 0) a += 1;
+        else if (t.text === ">" && p === 0 && b === 0 && a > 0) a -= 1;
+        else if (t.text === ">>" && p === 0 && b === 0 && a > 0)
+          a = Math.max(0, a - 2);
+        else if (p === 0 && b === 0 && a === 0 && stopAt.has(t.text)) break;
+        else if (
+          p === 0 &&
+          b === 0 &&
+          a === 0 &&
+          t.text === "{" &&
+          stopAt.has("{")
+        )
+          break;
+      } else if (p === 0 && b === 0 && a === 0 && stopAt.has(t.text)) {
+        break;
+      }
+      pos += 1;
     }
-    if (
-      afterReturn &&
-      t.kind === "punct" &&
-      RUST_INVALID_START_OPS.has(t.text)
-    ) {
-      return `Rust replacement body has invalid operator '${t.text}' after return`;
+    return pos === startPos
+      ? "Expected type annotation in Rust body"
+      : undefined;
+  };
+
+  const parseBlock = (): string | undefined => {
+    if (!isPunct("{")) return "Expected '{' in Rust body";
+    if (depth >= MAX_DEPTH) return "Rust body nesting exceeds maximum depth";
+    const closeIdxBlock = findMatchingBrace(inner, pos);
+    if (closeIdxBlock < pos) return "Unmatched '{' in Rust body";
+    const savedInnerEnd = closeIdxBlock;
+    pos += 1;
+    depth += 1;
+    const err = parseBlockContent(savedInnerEnd, true);
+    depth -= 1;
+    if (err !== undefined) return err;
+    if (pos !== savedInnerEnd || !isPunct("}"))
+      return "Unexpected tokens inside Rust block";
+    pos += 1;
+    return undefined;
+  };
+
+  const parseLetStmt = (end: number): string | undefined => {
+    pos += 1;
+    if (pos >= end) return "Rust let statement is incomplete";
+    if (isKw("mut")) pos += 1;
+    const patStart = pos;
+    let p = 0;
+    let b = 0;
+    let br = 0;
+    while (pos < end) {
+      const t = peek();
+      if (t === undefined) break;
+      if (t.kind === "punct") {
+        if (t.text === "(") p += 1;
+        else if (t.text === ")") p = Math.max(0, p - 1);
+        else if (t.text === "[") b += 1;
+        else if (t.text === "]") b = Math.max(0, b - 1);
+        else if (t.text === "{") br += 1;
+        else if (t.text === "}") br = Math.max(0, br - 1);
+        else if (
+          p === 0 &&
+          b === 0 &&
+          br === 0 &&
+          (t.text === ":" || t.text === "=" || t.text === ";")
+        )
+          break;
+      }
+      pos += 1;
     }
-    afterReturn = t.kind === "ident" && t.text === "return";
-    if (t.kind === "ident" && t.text === "let" && p === 0 && b === 0) {
-      let j = i + 1;
-      if (inner[j]?.kind === "ident" && inner[j]?.text === "mut") j += 1;
-      const patTok = inner[j];
+    if (pos === patStart) return "Rust let binding is missing a pattern";
+    if (pos < end && isPunct(":")) {
+      pos += 1;
+      const typeErr = skipType(new Set(["=", ";"]));
+      if (typeErr !== undefined)
+        return "Rust let binding is missing a type annotation";
+    }
+    if (pos < end && isPunct("=")) {
+      pos += 1;
+      if (pos >= end || isPunct(";"))
+        return "Rust let binding is missing an initializer expression";
+      const initErr = parseExpr(end, false);
+      if (initErr !== undefined) return initErr;
+      if (pos < end && isKw("else")) {
+        pos += 1;
+        const elseErr = parseBlock();
+        if (elseErr !== undefined) return elseErr;
+      }
+    }
+    if (pos >= end || !isPunct(";"))
+      return "Rust let statement must end with ';'";
+    pos += 1;
+    return undefined;
+  };
+
+  const parseIfExpr = (end: number): string | undefined => {
+    pos += 1;
+    if (pos >= end || isPunct("{"))
+      return "Rust if expression is missing a condition";
+    if (isKw("let")) {
+      pos += 1;
+      const patStart = pos;
+      let p = 0;
+      let b = 0;
+      while (pos < end) {
+        const t = peek();
+        if (t === undefined) break;
+        if (t.kind === "punct") {
+          if (t.text === "(") p += 1;
+          else if (t.text === ")") p = Math.max(0, p - 1);
+          else if (t.text === "[") b += 1;
+          else if (t.text === "]") b = Math.max(0, b - 1);
+          else if (p === 0 && b === 0 && t.text === "=") break;
+          else if (p === 0 && b === 0 && t.text === "{")
+            return "Rust if let expression is missing '='";
+        }
+        pos += 1;
+      }
+      if (pos === patStart || !isPunct("="))
+        return "Rust if let expression is malformed";
+      pos += 1;
+      if (pos >= end || isPunct("{"))
+        return "Rust if let expression is missing a scrutinee";
+      const err = parseExpr(end, true);
+      if (err !== undefined) return err;
+    } else {
+      const err = parseExpr(end, true);
+      if (err !== undefined) return err;
+    }
+    const thenErr = parseBlock();
+    if (thenErr !== undefined) return thenErr;
+    if (pos < end && isKw("else")) {
+      pos += 1;
+      if (pos < end && isKw("if")) return parseIfExpr(end);
+      return parseBlock();
+    }
+    return undefined;
+  };
+
+  const parseWhileExpr = (end: number): string | undefined => {
+    pos += 1;
+    if (pos >= end || isPunct("{"))
+      return "Rust while expression is missing a condition";
+    if (isKw("let")) {
+      pos += 1;
+      const patStart = pos;
+      let p = 0;
+      let b = 0;
+      while (pos < end) {
+        const t = peek();
+        if (t === undefined) break;
+        if (t.kind === "punct") {
+          if (t.text === "(") p += 1;
+          else if (t.text === ")") p = Math.max(0, p - 1);
+          else if (t.text === "[") b += 1;
+          else if (t.text === "]") b = Math.max(0, b - 1);
+          else if (p === 0 && b === 0 && t.text === "=") break;
+          else if (p === 0 && b === 0 && t.text === "{")
+            return "Rust while let expression is missing '='";
+        }
+        pos += 1;
+      }
+      if (pos === patStart || !isPunct("="))
+        return "Rust while let expression is malformed";
+      pos += 1;
+      if (pos >= end || isPunct("{"))
+        return "Rust while let expression is missing a scrutinee";
+      const err = parseExpr(end, true);
+      if (err !== undefined) return err;
+    } else {
+      const err = parseExpr(end, true);
+      if (err !== undefined) return err;
+    }
+    return parseBlock();
+  };
+
+  const parseForExpr = (end: number): string | undefined => {
+    pos += 1;
+    const patStart = pos;
+    let p = 0;
+    let b = 0;
+    while (pos < end) {
+      const t = peek();
+      if (t === undefined) break;
+      if (t.kind === "punct") {
+        if (t.text === "(") p += 1;
+        else if (t.text === ")") p = Math.max(0, p - 1);
+        else if (t.text === "[") b += 1;
+        else if (t.text === "]") b = Math.max(0, b - 1);
+        else if (p === 0 && b === 0 && t.text === "{")
+          return "Rust for loop is missing 'in'";
+      } else if (t.kind === "ident" && t.text === "in" && p === 0 && b === 0) {
+        break;
+      }
+      pos += 1;
+    }
+    if (pos === patStart || !isKw("in"))
+      return "Rust for loop is missing pattern or 'in'";
+    pos += 1;
+    if (pos >= end || isPunct("{"))
+      return "Rust for loop is missing iterator expression";
+    const err = parseExpr(end, true);
+    if (err !== undefined) return err;
+    return parseBlock();
+  };
+
+  const parseMatchExpr = (end: number): string | undefined => {
+    pos += 1;
+    if (pos >= end || isPunct("{"))
+      return "Rust match expression is missing a scrutinee";
+    const scrErr = parseExpr(end, true);
+    if (scrErr !== undefined) return scrErr;
+    if (!isPunct("{")) return "Rust match expression is missing '{'";
+    const closeMatch = findMatchingBrace(inner, pos);
+    if (closeMatch < pos) return "Unmatched '{' in Rust match expression";
+    pos += 1;
+    while (pos < closeMatch) {
+      const patStart = pos;
+      let p = 0;
+      let b = 0;
+      let br = 0;
+      while (pos < closeMatch) {
+        const t = peek();
+        if (t === undefined) break;
+        if (t.kind === "punct") {
+          if (t.text === "(") p += 1;
+          else if (t.text === ")") p = Math.max(0, p - 1);
+          else if (t.text === "[") b += 1;
+          else if (t.text === "]") b = Math.max(0, b - 1);
+          else if (t.text === "{") br += 1;
+          else if (t.text === "}") br = Math.max(0, br - 1);
+          else if (p === 0 && b === 0 && br === 0 && t.text === "=>") break;
+        }
+        pos += 1;
+      }
+      if (pos === patStart || pos >= closeMatch || !isPunct("=>"))
+        return "Malformed Rust match arm";
+      pos += 1;
+      if (pos >= closeMatch) return "Missing Rust match arm body";
+      const armStartTok = peek();
+      const isBlockArm =
+        armStartTok !== undefined &&
+        ((armStartTok.kind === "punct" && armStartTok.text === "{") ||
+          (armStartTok.kind === "ident" &&
+            RUST_BODY_BLOCK_KW.has(armStartTok.text)));
+      const armErr = parseExpr(closeMatch, false);
+      if (armErr !== undefined) return armErr;
+      if (pos < closeMatch) {
+        if (isPunct(",")) pos += 1;
+        else if (!isBlockArm) return "Expected ',' after Rust match arm";
+      }
+    }
+    if (pos !== closeMatch || !isPunct("}"))
+      return "Malformed Rust match block";
+    pos += 1;
+    return undefined;
+  };
+
+  const parseAtomExpr = (
+    end: number,
+    stopBeforeBrace: boolean
+  ): Result.Result<boolean, string> => {
+    if (pos >= end) return Result.fail("Unexpected end of Rust expression");
+    if (depth >= MAX_DEPTH)
+      return Result.fail("Rust expression nesting exceeds maximum depth");
+
+    let sawReturnLike = false;
+    while (pos < end) {
+      const t = peek();
+      if (t === undefined) break;
+      if (t.kind === "punct" && RUST_BODY_UNARY_PREFIX_PUNCT.has(t.text)) {
+        const op = t.text;
+        pos += 1;
+        if (op === "&" && pos < end && isKw("mut")) pos += 1;
+        if (
+          (op === ".." || op === "..=") &&
+          (pos >= end ||
+            (peek()?.kind === "punct" &&
+              RUST_BODY_EXPR_STOP_PUNCT.has(peek()?.text ?? "")) ||
+            (stopBeforeBrace && isPunct("{")))
+        ) {
+          return Result.succeed(false);
+        }
+        continue;
+      }
       if (
-        patTok === undefined ||
-        (patTok.kind === "punct" &&
-          (patTok.text === "=" || patTok.text === ":" || patTok.text === ";"))
-      )
-        return "Rust let binding is missing a pattern";
-      let seenColon = false;
-      let seenEq = false;
-      let lp = 0;
-      let lb = 0;
-      let lbr = 0;
-      while (j < inner.length) {
-        const c = inner[j];
-        if (c === undefined) break;
-        if (c.kind === "punct") {
-          if (c.text === "(") lp += 1;
-          else if (c.text === ")") lp = Math.max(0, lp - 1);
-          else if (c.text === "[") lb += 1;
-          else if (c.text === "]") lb = Math.max(0, lb - 1);
-          else if (c.text === "{") lbr += 1;
-          else if (c.text === "}") lbr = Math.max(0, lbr - 1);
-          else if (lp === 0 && lb === 0 && lbr === 0) {
-            if (c.text === ":") {
-              const after = inner[j + 1];
-              if (
-                after === undefined ||
-                (after.kind === "punct" &&
-                  (after.text === "=" || after.text === ";"))
-              )
-                return "Rust let binding is missing a type annotation";
-              seenColon = true;
-            } else if (c.text === "=") {
-              const after = inner[j + 1];
-              if (
-                after === undefined ||
-                (after.kind === "punct" && after.text === ";")
-              )
-                return "Rust let binding is missing an initializer expression";
-              seenEq = true;
-            } else if (c.text === ";") {
-              break;
+        t.kind === "ident" &&
+        (t.text === "return" || t.text === "break" || t.text === "continue")
+      ) {
+        sawReturnLike = true;
+        pos += 1;
+        if (
+          pos >= end ||
+          (peek()?.kind === "punct" &&
+            RUST_BODY_EXPR_STOP_PUNCT.has(peek()?.text ?? "")) ||
+          (stopBeforeBrace && isPunct("{"))
+        ) {
+          return Result.succeed(false);
+        }
+        continue;
+      }
+      if (
+        t.kind === "ident" &&
+        (t.text === "move" || t.text === "async" || t.text === "const")
+      ) {
+        if ((t.text === "async" || t.text === "const") && isPunct("{", 1)) {
+          pos += 1;
+          const bErr = parseBlock();
+          if (bErr !== undefined) return Result.fail(bErr);
+          return Result.succeed(true);
+        }
+        if (t.text === "move" || t.text === "async") {
+          pos += 1;
+          continue;
+        }
+      }
+      break;
+    }
+
+    if (pos >= end)
+      return sawReturnLike
+        ? Result.succeed(false)
+        : Result.fail("Incomplete Rust expression after prefix operator");
+
+    const tok = peek();
+    if (tok === undefined)
+      return Result.fail("Unexpected end of Rust expression");
+
+    let endedWithBlock = false;
+
+    if (tok.kind === "number" || tok.kind === "string" || tok.kind === "char") {
+      pos += 1;
+    } else if (tok.kind === "ident" && RUST_BODY_LITERAL_KW.has(tok.text)) {
+      pos += 1;
+    } else if (tok.kind === "punct" && tok.text === "||") {
+      pos += 1;
+      if (pos < end && isPunct("->")) {
+        pos += 1;
+        const tErr = skipType(new Set(["{"]));
+        if (tErr !== undefined) return Result.fail(tErr);
+      }
+      const bErr = parseExpr(end, stopBeforeBrace);
+      if (bErr !== undefined) return Result.fail(bErr);
+      return Result.succeed(false);
+    } else if (tok.kind === "punct" && tok.text === "|") {
+      pos += 1;
+      while (pos < end && !isPunct("|")) {
+        if (isPunct("(") || isPunct("[") || isPunct("{")) {
+          const sErr = skipDelim();
+          if (sErr !== undefined) return Result.fail(sErr);
+        } else {
+          pos += 1;
+        }
+      }
+      if (pos >= end || !isPunct("|"))
+        return Result.fail("Unterminated Rust closure parameter list");
+      pos += 1;
+      if (pos < end && isPunct("->")) {
+        pos += 1;
+        const tErr = skipType(new Set(["{"]));
+        if (tErr !== undefined) return Result.fail(tErr);
+      }
+      const bErr = parseExpr(end, stopBeforeBrace);
+      if (bErr !== undefined) return Result.fail(bErr);
+      return Result.succeed(false);
+    } else if (tok.kind === "punct" && tok.text === "(") {
+      const closeP = findMatchingDelim(inner, pos, "(", ")");
+      if (closeP < pos) return Result.fail("Unmatched '(' in Rust body");
+      pos += 1;
+      depth += 1;
+      while (pos < closeP) {
+        const eErr = parseExpr(closeP, false);
+        if (eErr !== undefined) {
+          depth -= 1;
+          return Result.fail(eErr);
+        }
+        if (pos < closeP) {
+          if (!isPunct(",")) {
+            depth -= 1;
+            return Result.fail("Expected ',' in Rust tuple or group");
+          }
+          pos += 1;
+        }
+      }
+      depth -= 1;
+      pos = closeP + 1;
+    } else if (tok.kind === "punct" && tok.text === "[") {
+      const closeB = findMatchingDelim(inner, pos, "[", "]");
+      if (closeB < pos) return Result.fail("Unmatched '[' in Rust body");
+      pos += 1;
+      depth += 1;
+      if (pos < closeB) {
+        const firstErr = parseExpr(closeB, false);
+        if (firstErr !== undefined) {
+          depth -= 1;
+          return Result.fail(firstErr);
+        }
+        if (pos < closeB && isPunct(";")) {
+          pos += 1;
+          const countErr = parseExpr(closeB, false);
+          if (countErr !== undefined) {
+            depth -= 1;
+            return Result.fail(countErr);
+          }
+        } else {
+          while (pos < closeB) {
+            if (!isPunct(",")) {
+              depth -= 1;
+              return Result.fail("Expected ',' in Rust array literal");
+            }
+            pos += 1;
+            if (pos >= closeB) break;
+            const elemErr = parseExpr(closeB, false);
+            if (elemErr !== undefined) {
+              depth -= 1;
+              return Result.fail(elemErr);
             }
           }
         }
-        j += 1;
       }
-      if (!seenColon && !seenEq && j >= inner.length)
-        return "Rust let binding is incomplete";
-      stmtStart = false;
-      continue;
-    }
-    if (
-      t.kind === "punct" &&
-      RUST_DANGLING_BIN_OPS.has(t.text) &&
-      (next === undefined ||
-        (next.kind === "punct" &&
-          (next.text === ";" || next.text === ")" || next.text === "]")))
+      depth -= 1;
+      pos = closeB + 1;
+    } else if (tok.kind === "punct" && tok.text === "{") {
+      const bErr = parseBlock();
+      if (bErr !== undefined) return Result.fail(bErr);
+      endedWithBlock = true;
+    } else if (
+      tok.kind === "ident" &&
+      tok.text === "unsafe" &&
+      isPunct("{", 1)
     ) {
-      return `Rust replacement body has dangling operator '${t.text}'`;
-    }
-    if (t.kind === "punct") {
-      if (t.text === "(") {
-        p += 1;
-        stmtStart = false;
-      } else if (t.text === ")") {
-        p = Math.max(0, p - 1);
-        stmtStart = false;
-      } else if (t.text === "[") {
-        b += 1;
-        stmtStart = false;
-      } else if (t.text === "]") {
-        b = Math.max(0, b - 1);
-        stmtStart = false;
-      } else if (t.text === "{") {
-        br += 1;
-        stmtStart = true;
-      } else if (t.text === "}") {
-        br = Math.max(0, br - 1);
-        stmtStart = false;
-      } else if (t.text === ";") {
-        stmtStart = true;
-      } else {
-        stmtStart = false;
+      pos += 1;
+      const bErr = parseBlock();
+      if (bErr !== undefined) return Result.fail(bErr);
+      endedWithBlock = true;
+    } else if (tok.kind === "ident" && tok.text === "if") {
+      const iErr = parseIfExpr(end);
+      if (iErr !== undefined) return Result.fail(iErr);
+      endedWithBlock = true;
+    } else if (tok.kind === "ident" && tok.text === "while") {
+      const wErr = parseWhileExpr(end);
+      if (wErr !== undefined) return Result.fail(wErr);
+      endedWithBlock = true;
+    } else if (tok.kind === "ident" && tok.text === "for") {
+      const fErr = parseForExpr(end);
+      if (fErr !== undefined) return Result.fail(fErr);
+      endedWithBlock = true;
+    } else if (tok.kind === "ident" && tok.text === "loop") {
+      pos += 1;
+      const lErr = parseBlock();
+      if (lErr !== undefined) return Result.fail(lErr);
+      endedWithBlock = true;
+    } else if (tok.kind === "ident" && tok.text === "match") {
+      const mErr = parseMatchExpr(end);
+      if (mErr !== undefined) return Result.fail(mErr);
+      endedWithBlock = true;
+    } else if (
+      (tok.kind === "ident" && !RUST_BODY_INVALID_PRIMARY_KW.has(tok.text)) ||
+      (tok.kind === "punct" && tok.text === "::")
+    ) {
+      if (isPunct("::")) pos += 1;
+      if (peek()?.kind !== "ident")
+        return Result.fail("Expected identifier in Rust path");
+      pos += 1;
+      while (pos < end && isPunct("::")) {
+        pos += 1;
+        if (pos < end && isPunct("<")) {
+          const gErr = skipGenericArgsAtPos();
+          if (gErr !== undefined) return Result.fail(gErr);
+          continue;
+        }
+        if (peek()?.kind !== "ident")
+          return Result.fail("Expected path segment after '::' in Rust body");
+        pos += 1;
+      }
+      if (
+        pos < end &&
+        isPunct("!") &&
+        (isPunct("(", 1) || isPunct("[", 1) || isPunct("{", 1))
+      ) {
+        pos += 1;
+        const sErr = skipDelim();
+        if (sErr !== undefined) return Result.fail(sErr);
+      } else if (!stopBeforeBrace && pos < end && isPunct("{")) {
+        const sErr = skipDelim();
+        if (sErr !== undefined) return Result.fail(sErr);
       }
     } else {
-      stmtStart = false;
+      return Result.fail(
+        `Unexpected token '${tok.text}' in Rust replacement body`
+      );
     }
-  }
-  return undefined;
+
+    while (pos < end) {
+      if (isPunct("?")) {
+        pos += 1;
+        endedWithBlock = false;
+        continue;
+      }
+      if (isPunct(".")) {
+        pos += 1;
+        const field = peek();
+        if (
+          field === undefined ||
+          (field.kind !== "ident" && field.kind !== "number")
+        )
+          return Result.fail("Expected field or method name after '.'");
+        pos += 1;
+        if (pos + 1 < end && isPunct("::") && isPunct("<", 1)) {
+          pos += 1;
+          const gErr = skipGenericArgsAtPos();
+          if (gErr !== undefined) return Result.fail(gErr);
+        }
+        endedWithBlock = false;
+        continue;
+      }
+      if (isPunct("(")) {
+        const closeP = findMatchingDelim(inner, pos, "(", ")");
+        if (closeP < pos) return Result.fail("Unmatched '(' in Rust call");
+        pos += 1;
+        depth += 1;
+        while (pos < closeP) {
+          const aErr = parseExpr(closeP, false);
+          if (aErr !== undefined) {
+            depth -= 1;
+            return Result.fail(aErr);
+          }
+          if (pos < closeP) {
+            if (!isPunct(",")) {
+              depth -= 1;
+              return Result.fail("Expected ',' in Rust call arguments");
+            }
+            pos += 1;
+          }
+        }
+        depth -= 1;
+        pos = closeP + 1;
+        endedWithBlock = false;
+        continue;
+      }
+      if (isPunct("[")) {
+        const closeB = findMatchingDelim(inner, pos, "[", "]");
+        if (closeB < pos) return Result.fail("Unmatched '[' in Rust index");
+        pos += 1;
+        depth += 1;
+        if (pos >= closeB) {
+          depth -= 1;
+          return Result.fail("Empty Rust index expression");
+        }
+        const iErr = parseExpr(closeB, false);
+        depth -= 1;
+        if (iErr !== undefined) return Result.fail(iErr);
+        if (pos !== closeB)
+          return Result.fail("Unexpected tokens in Rust index expression");
+        pos = closeB + 1;
+        endedWithBlock = false;
+        continue;
+      }
+      if (isKw("as")) {
+        pos += 1;
+        const stopSet = new Set([
+          ...RUST_BODY_BINARY_OPS,
+          ...RUST_BODY_EXPR_STOP_PUNCT,
+          "?",
+          ".",
+          "(",
+          "[",
+          "{",
+          "as",
+        ]);
+        const tErr = skipType(stopSet);
+        if (tErr !== undefined) return Result.fail(tErr);
+        endedWithBlock = false;
+        continue;
+      }
+      break;
+    }
+
+    return Result.succeed(endedWithBlock);
+  };
+
+  const parseExprWithInfo = (
+    end: number,
+    stopBeforeBrace: boolean
+  ): Result.Result<boolean, string> => {
+    const first = parseAtomExpr(end, stopBeforeBrace);
+    if (Result.isFailure(first)) return first;
+    let endedWithBlock = first.success;
+    while (pos < end) {
+      const t = peek();
+      if (t?.kind !== "punct" || !RUST_BODY_BINARY_OPS.has(t.text)) break;
+      const op = t.text;
+      pos += 1;
+      if (
+        (op === ".." || op === "..=") &&
+        (pos >= end ||
+          (peek()?.kind === "punct" &&
+            RUST_BODY_EXPR_STOP_PUNCT.has(peek()?.text ?? "")) ||
+          (stopBeforeBrace && isPunct("{")))
+      ) {
+        return Result.succeed(false);
+      }
+      const rhs = parseAtomExpr(end, stopBeforeBrace);
+      if (Result.isFailure(rhs)) return rhs;
+      endedWithBlock = rhs.success;
+    }
+    return Result.succeed(endedWithBlock);
+  };
+
+  const parseExpr = (
+    end: number,
+    stopBeforeBrace: boolean
+  ): string | undefined => {
+    const res = parseExprWithInfo(end, stopBeforeBrace);
+    return Result.isFailure(res) ? res.failure : undefined;
+  };
+
+  const parseBlockContent = (
+    end: number,
+    allowTailExpr: boolean
+  ): string | undefined => {
+    while (pos < end) {
+      if (isPunct(";")) {
+        pos += 1;
+        continue;
+      }
+      if (isKw("let")) {
+        const lErr = parseLetStmt(end);
+        if (lErr !== undefined) return lErr;
+        continue;
+      }
+      const res = parseExprWithInfo(end, false);
+      if (Result.isFailure(res)) return res.failure;
+      const endedWithBlock = res.success;
+      if (pos < end && isPunct(";")) {
+        pos += 1;
+        continue;
+      }
+      if (pos >= end && allowTailExpr) return undefined;
+      if (endedWithBlock) continue;
+      const next = peek();
+      return `Unexpected token '${next?.text ?? ""}' in Rust replacement body`;
+    }
+    return atEnd() || pos === end
+      ? undefined
+      : "Unexpected trailing tokens in Rust replacement body";
+  };
+
+  return parseBlockContent(inner.length, true);
 };
 
 const selectOccurrence = (
@@ -2843,14 +3787,21 @@ export const applyTargetedMutation = (input: {
         return makeFailedApply(entry, lang, "mutation-parse-error", bodyErr);
       edit = { span: target.bodySpan, text };
     } else if (entry.kind === "flipGuard") {
-      const edits = collectRustGuardEdits(
+      const collected = collectRustGuardEdits(
         source,
         code,
         target,
         entry.mode ?? "auto"
       );
+      if (Result.isFailure(collected))
+        return makeFailedApply(
+          entry,
+          lang,
+          "mutation-parse-error",
+          collected.failure
+        );
       const picked = selectOccurrence(
-        edits,
+        collected.success,
         entry.occurrence,
         `guard in ${symbol}`
       );
@@ -3019,9 +3970,11 @@ export const applyTargetedMutation = (input: {
       Str.startsWith("{")(trimmed) && Str.endsWith("}")(trimmed);
     const text =
       target.isConciseArrow || isBlockText ? trimmed : `{ ${trimmed} }`;
+    const isAsync = target.fnNode["async"] === true;
+    const isGenerator = target.fnNode["generator"] === true;
     const probeSource = target.isConciseArrow
-      ? `const __proofseam_probe__ = () => ${text};`
-      : `function __proofseam_probe__() ${text}`;
+      ? `const __proofseam_probe__ = ${isAsync ? "async " : ""}() => ${text};`
+      : `${isAsync ? "async " : ""}function${isGenerator ? "*" : ""} __proofseam_probe__() ${text}`;
     try {
       const probe = parse(probeSource, jsParserOptions(entry.file, lang));
       const probeBody = probe.program.body;
@@ -3168,13 +4121,33 @@ export const applyTargetedMutation = (input: {
   };
 };
 
-const RUNTIME_CRASH_RE =
-  /\b(?:SyntaxError|ReferenceError|TypeError|RangeError|EvalError|URIError|Cannot find module|Module not found|ENOENT|EACCES|SIGSEGV|SIGABRT|Segmentation fault|panicked at)\b/u;
-const COMPILE_ERROR_RE = /\berror TS\d+\b|error\[E\d+\]/u;
-const GENERIC_CRASH_RE = new RegExp(
-  `${RUNTIME_CRASH_RE.source}|${COMPILE_ERROR_RE.source}`,
-  "u"
-);
+const RUNTIME_CRASH_CASE_RE =
+  /\b(?:SyntaxError|ReferenceError|TypeError|RangeError|EvalError|URIError|AggregateError|InternalError|SystemError|FatalError|Cannot find module|Module not found|ERR_MODULE_NOT_FOUND|ENOENT|EACCES|SIGSEGV|SIGABRT)\b/u;
+const RUNTIME_CRASH_ICASE_RE =
+  /fatal error:|segmentation fault|\bpanicked at\b|\bpanic:/iu;
+const isRuntimeCrash = (text: string): boolean =>
+  RUNTIME_CRASH_CASE_RE.test(text) || RUNTIME_CRASH_ICASE_RE.test(text);
+const COMPILE_ERROR_LINE_RE = /\berror TS\d+\b|^error(?:\[E\d+\])?:\s/mu;
+const COMPILE_ERROR_CODE_RE = /error\[E\d+\]/u;
+const isCompileError = (text: string): boolean =>
+  COMPILE_ERROR_LINE_RE.test(text) || COMPILE_ERROR_CODE_RE.test(text);
+const isGenericCrash = (text: string): boolean =>
+  isRuntimeCrash(text) || isCompileError(text);
+const RUST_SOURCE_EXCERPT_LINE_RE = /^\s*\d*\s*\|/u;
+
+const EVIDENCE_SKIP_KEYS = new Set([
+  "expected",
+  "expectedInvariantId",
+  "expectedErrorCode",
+  "expectedInvariant",
+  "expectedCode",
+  "reference",
+  "referenceValue",
+  "spec",
+  "contract",
+  "config",
+  "input",
+]);
 
 const INVARIANT_KV_RE =
   /(?:^|[^A-Za-z0-9_])(?:invariantId|invariant_id|INVARIANT_ID)\s*[:=]\s*["']?([A-Za-z0-9][A-Za-z0-9_.:/#-]*)["']?(?![A-Za-z0-9_.:/#-])/gu;
@@ -3203,6 +4176,7 @@ const collectJsonKillFields = (
   }
   if (!isPlainRecord(value)) return;
   for (const [k, v] of Rec.toEntries(value)) {
+    if (EVIDENCE_SKIP_KEYS.has(k)) continue;
     if (k === "invariantId" || k === "invariant_id")
       addIfToken(invariantIds, v);
     else if (k === "observedInvariantIds" && Arr.isArray(v)) {
@@ -3227,28 +4201,47 @@ export const parseStructuredKillOutput = (output: string): ParsedKillOutput => {
   const invariantIds = new Set<string>();
   const errorCodes = new Set<string>();
   const bounded = Str.slice(0, MAX_TARGETED_MUTATION_OUTPUT_CHARS)(output);
-  const genericCrash = GENERIC_CRASH_RE.test(bounded);
+  const genericCrash = isGenericCrash(bounded);
+
+  const trimmedAll = Str.trim(bounded);
+  const wholeParsed =
+    Str.startsWith("{")(trimmedAll) || Str.startsWith("[")(trimmedAll)
+      ? parseStrictJson(trimmedAll)
+      : undefined;
+  if (wholeParsed !== undefined && Result.isSuccess(wholeParsed)) {
+    collectJsonKillFields(wholeParsed.success, invariantIds, errorCodes);
+    return {
+      invariantIds: sortedUnique(invariantIds),
+      errorCodes: sortedUnique(errorCodes),
+      genericCrash,
+    };
+  }
 
   const lines = Str.split("\n")(bounded);
+  const textLines: Array<string> = [];
   for (const rawLine of lines) {
     const line = Str.trim(rawLine);
     if (Str.startsWith("{")(line) || Str.startsWith("[")(line)) {
       const parsed = parseStrictJson(line);
       if (Result.isSuccess(parsed)) {
         collectJsonKillFields(parsed.success, invariantIds, errorCodes);
+        continue;
       }
     }
+    if (RUST_SOURCE_EXCERPT_LINE_RE.test(rawLine)) continue;
+    textLines.push(rawLine);
   }
 
+  const freeText = Arr.join(textLines, "\n");
   for (const re of [INVARIANT_KV_RE, INVARIANT_BRACKET_RE]) {
-    for (const m of Str.matchAll(re)(bounded)) {
+    for (const m of Str.matchAll(re)(freeText)) {
       addIfToken(invariantIds, m[1]);
     }
   }
-  for (const m of Str.matchAll(ERROR_CODE_KV_RE)(bounded)) {
+  for (const m of Str.matchAll(ERROR_CODE_KV_RE)(freeText)) {
     addIfToken(errorCodes, m[1]);
   }
-  for (const m of Str.matchAll(ERROR_BRACKET_RE)(bounded)) {
+  for (const m of Str.matchAll(ERROR_BRACKET_RE)(freeText)) {
     addIfToken(errorCodes, m[1] ?? m[2]);
   }
 
@@ -3321,8 +4314,8 @@ export const evaluateKillAttribution = (input: {
   const outputText = observation.output ?? "";
   const isAllowedCompileError =
     input.expectCompileError === true &&
-    !RUNTIME_CRASH_RE.test(outputText) &&
-    (observation.compileError === true || COMPILE_ERROR_RE.test(outputText));
+    !isRuntimeCrash(outputText) &&
+    (observation.compileError === true || isCompileError(outputText));
   if (parsed.genericCrash && !isAllowedCompileError) {
     return {
       ...meta,
@@ -3392,14 +4385,13 @@ export const targetedMutationSourcePaths = (
   input: TargetedMutationInput
 ): ReadonlyArray<string> => sortedUnique(Arr.map(input.mutants, (m) => m.file));
 
-const normalizeCrashSignature = (obs: MutationKillObservation): string => {
-  const firstLine = Str.trim(
-    Arr.findFirst(
-      Str.split("\n")(obs.output ?? ""),
-      (l) => Str.trim(l) !== ""
-    ).pipe(Option.getOrElse(() => ""))
-  );
-  return Str.slice(0, 200)(firstLine);
+const failureSignature = (obs: MutationKillObservation): string => {
+  const bounded = Str.slice(
+    0,
+    MAX_TARGETED_MUTATION_OUTPUT_CHARS
+  )(obs.output ?? "");
+  const outDigest = digestOf("targeted-mutation-output/1", [bounded]);
+  return `${String(obs.exitCode)}:${outDigest}`;
 };
 
 const evaluateDecoded = (
@@ -3593,7 +4585,11 @@ const evaluateDecoded = (
 
   const sharedCrashBuckets = new Map<
     string,
-    Array<{ readonly id: string; readonly inv: string }>
+    Array<{
+      readonly id: string;
+      readonly expectKey: string;
+      readonly label: string;
+    }>
   >();
 
   for (const [id, entry] of mutantById) {
@@ -3701,32 +4697,28 @@ const evaluateDecoded = (
     if (
       obs.exitCode !== 0 &&
       obs.timedOut !== true &&
-      entry.expectedInvariantId !== undefined
+      (entry.expectedInvariantId !== undefined ||
+        entry.expectedErrorCode !== undefined)
     ) {
-      const sig = normalizeCrashSignature(obs);
-      const parsed = parseStructuredKillOutput(obs.output ?? "");
-      const trimmedFull = Str.slice(0, 200)(Str.trim(obs.output ?? ""));
-      let key: string | undefined;
-      if (parsed.genericCrash) key = `generic:${sig}`;
-      else if (!attr.killed) key = sig !== "" ? `sig:${sig}` : "empty-output";
-      else if (trimmedFull !== "") key = `shared:${trimmedFull}`;
-      if (key !== undefined) {
-        const list = sharedCrashBuckets.get(key) ?? [];
-        list.push({ id, inv: entry.expectedInvariantId });
-        sharedCrashBuckets.set(key, list);
-      }
+      const key = failureSignature(obs);
+      const expectKey = `${entry.expectedInvariantId ?? ""}|${entry.expectedErrorCode ?? ""}`;
+      const label = entry.expectedInvariantId ?? entry.expectedErrorCode ?? "";
+      const list = sharedCrashBuckets.get(key) ?? [];
+      list.push({ id, expectKey, label });
+      sharedCrashBuckets.set(key, list);
     }
   }
 
   for (const key of sortedUnique(sharedCrashBuckets.keys())) {
     const entries = sharedCrashBuckets.get(key) ?? [];
-    const distinctInvs = sortedUnique(Arr.map(entries, (e) => e.inv));
+    const distinctInvs = sortedUnique(Arr.map(entries, (e) => e.expectKey));
     if (distinctInvs.length >= 2) {
+      const distinctLabels = sortedUnique(Arr.map(entries, (e) => e.label));
       const ids = sortedUnique(Arr.map(entries, (e) => e.id));
       violations.push({
         code: "generic-shared-crash",
         target: Arr.join(ids, ","),
-        message: `Mutants with distinct expectedInvariantIds (${Arr.join(distinctInvs, ", ")}) failed with shared crash signature: ${key}`,
+        message: `Mutants with distinct expectations (${Arr.join(distinctLabels, ", ")}) failed with shared crash signature: ${key}`,
       });
     }
   }

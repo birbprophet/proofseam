@@ -81,6 +81,17 @@ const ERROR_CODE_FIELD_NAMES = new Set([
   "code",
   "error",
 ]);
+const EVIDENCE_SKIP_KEYS = new Set([
+  "expected",
+  "expectedInvariantId",
+  "expectedErrorCode",
+  "expectedInvariant",
+  "expectedCode",
+  "reference",
+  "referenceValue",
+  "baseline",
+  "spec",
+]);
 
 const fieldNameOf = (fieldPath: string): string | undefined => {
   const bracket = /\["([^"]+)"\]$/u.exec(fieldPath);
@@ -105,6 +116,7 @@ const collectValueEvidence = (
   }
   if (!isRec(value)) return;
   for (const [k, v] of Rec.toEntries(value)) {
+    if (EVIDENCE_SKIP_KEYS.has(k)) continue;
     if (INVARIANT_FIELD_NAMES.has(k) && isAttributionToken(v)) invSet.add(v);
     else if (ERROR_CODE_FIELD_NAMES.has(k) && isAttributionToken(v))
       errSet.add(v);
@@ -132,7 +144,7 @@ const matchesDivergenceExpectation = (
   if (term !== undefined && ERROR_CODE_FIELD_NAMES.has(term)) {
     if (isAttributionToken(div.portValue)) errSet.add(div.portValue);
   }
-  if (isRec(div.portValue)) {
+  if (isRec(div.portValue) || Arr.isArray(div.portValue)) {
     collectValueEvidence(div.portValue, invSet, errSet);
   }
   if (expectedInvariantId !== undefined) {
