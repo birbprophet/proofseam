@@ -1027,3 +1027,42 @@ export const evaluateTestReceiptIntegrityOnDisk = ({
     sources,
   });
 };
+
+const MAX_CACHE_SCOPE_SOURCE_BYTES = C.MAX_CACHE_SCOPE_SOURCE_CHARS * 4;
+
+export const evaluateCacheScopeKeyOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.CacheScopeKeyVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseCacheScopeKey(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeCacheScopeKeyInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseCacheScopeKey(decoded.failure);
+  const sources: Array<C.CacheScopeKeySource> = [];
+  for (const file of C.cacheScopeKeySourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_CACHE_SCOPE_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseCacheScopeKey(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateCacheScopeKeySeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
