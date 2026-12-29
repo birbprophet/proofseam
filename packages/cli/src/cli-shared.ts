@@ -152,16 +152,17 @@ INPUT is a JSON input file. Use - or omit INPUT to read stdin.
 Gate verdicts and IO/schema errors are structured JSON; usage errors are text on stderr. Exit 0 on acceptance, 1 on usage, IO, or schema error, 2 on gate refusal.
 Trace seam receipts are gated by proofseam trace-audit --manifest PATH [RECEIPT...].`;
 
-export const LOCK_USAGE = `proofseam lock [WORKFLOW]... [--script NAME]... [--manifest PATH] [--cwd DIR] [--allow-continue-on-error] [--json]
-proofseam lock --update [WORKFLOW]... [--script NAME]... [--replace ID]... [--observed PATH] [--manifest PATH] [--cwd DIR] [--allow-continue-on-error] [--json]
+export const LOCK_USAGE = `proofseam lock [WORKFLOW]... [--script NAME]... [--governance PATH]... [--manifest PATH] [--cwd DIR] [--allow-continue-on-error] [--json]
+proofseam lock --update [WORKFLOW]... [--script NAME]... [--governance PATH]... [--replace ID]... [--observed PATH] [--manifest PATH] [--cwd DIR] [--allow-continue-on-error] [--json]
 proofseam lock --check [--base-manifest PATH] [--observed PATH] [--manifest PATH] [--cwd DIR] [--json]
 Writes, updates, or checks a contract-lock manifest (default DIR/.github/contract-lock.json).
 Without WORKFLOW, a new manifest locks every file in DIR/.github/workflows. Paths are relative to DIR.
 Each lock pins the triggers, env, defaults, jobs, conditions, and local actions of the workflow.
 --script NAME also locks a package.json script. --check and --update observe script locks themselves.
+--governance PATH locks a repo-confined governance file by lowercase 64-hex SHA-256 digest.
 --observed PATH supplies observations for other invariants, as in proofseam gate contract-lock.
---update adds entries and pins; it changes an existing workflow or script entry only when --replace
-names its id, and never another invariant with that id.
+--update adds entries and pins; it changes an existing workflow, script, or governance entry only when --replace
+names its id (governance:PATH for governance files), and never another invariant with that id.
 --allow-continue-on-error pins continue-on-error where a workflow uses it; otherwise it is refused.
 A workflow is refused when the finished lock would not accept it, for example a job without permissions.
 Exit 0 when the lock is written or holds, 1 on usage or IO error, 2 on refusal.`;
@@ -529,7 +530,7 @@ export const parseAuditTimeoutMs = (
 };
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --audit-timeout-ms --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude --math-path --lang --specs --seam-manifest"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --audit-timeout-ms --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --governance --replace --include --exclude --math-path --lang --specs --seam-manifest"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"

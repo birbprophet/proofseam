@@ -14,12 +14,14 @@ import {
   evaluateLockOnDisk,
   loadLocalFiles,
   readConfinedFile,
+  readGovernanceFileStatus,
   readObserved,
   readUnlinkedFile,
 } from "./contract-gates.ts";
 
 const WORKFLOWS = ".github/workflows";
 const DEFAULT_LOCK = ".github/contract-lock.json";
+const GOVERNANCE_PREFIX = "governance:";
 
 export const LockReport = S.Struct({
   tool: S.Literal("proofseam"),
@@ -30,6 +32,7 @@ export const LockReport = S.Struct({
   manifestDigest: S.NullOr(C.Sha256Digest),
   workflows: S.Array(S.String),
   invariants: S.Array(S.String),
+  governanceFiles: S.optionalKey(S.Array(S.String)),
   notes: S.Array(S.String),
   refusals: S.Array(S.String),
 });
@@ -48,6 +51,7 @@ export interface LockCliInput {
   readonly observed: O.Option<string>;
   readonly cwd: O.Option<string>;
   readonly script: ReadonlyArray<string>;
+  readonly governance: ReadonlyArray<string>;
   readonly replace: ReadonlyArray<string>;
   readonly allowContinueOnError: boolean;
   readonly json: boolean;
@@ -183,23 +187,35 @@ const reportOf = (
   manifest: C.ContractLockManifest | undefined,
   notes: ReadonlyArray<string>,
   refusals: ReadonlyArray<string>
-): LockReport => ({
-  tool: "proofseam",
-  command: "lock",
-  action,
-  ok: refusals.length === 0,
-  manifest: file,
-  manifestDigest: manifest?.manifestDigest ?? null,
-  workflows: Arr.map(manifest?.workflows ?? [], (w) => w.id),
-  invariants: Arr.map(manifest?.invariants ?? [], (i) => i.id),
-  notes,
-  refusals,
-});
+): LockReport => {
+  const governanceFiles =
+    manifest?.governanceFiles === undefined ||
+    manifest.governanceFiles.length === 0
+      ? undefined
+      : Arr.map(manifest.governanceFiles, (g) => g.path);
+  return {
+    tool: "proofseam",
+    command: "lock",
+    action,
+    ok: refusals.length === 0,
+    manifest: file,
+    manifestDigest: manifest?.manifestDigest ?? null,
+    workflows: Arr.map(manifest?.workflows ?? [], (w) => w.id),
+    invariants: Arr.map(manifest?.invariants ?? [], (i) => i.id),
+    ...(governanceFiles === undefined ? {} : { governanceFiles }),
+    notes,
+    refusals,
+  };
+};
 
 const checkLock = (cfg: LockCliInput, cwd: string, file: string) =>
   E.gen(function* () {
     if (
-      cfg.workflows.length + cfg.script.length + cfg.replace.length > 0 ||
+      cfg.workflows.length +
+        cfg.script.length +
+        cfg.governance.length +
+        cfg.replace.length >
+        0 ||
       cfg.allowContinueOnError
     )
       return yield* usage(
@@ -242,6 +258,32 @@ const checkLock = (cfg: LockCliInput, cwd: string, file: string) =>
       )
     );
   });
+
+const lockGovernanceFile = (
+  cwd: string,
+  file: string
+): R.Result<C.GovernanceFileLock, string> => {
+  const pathCheck = S.decodeResult(C.GovernanceFilePath)(file);
+  if (R.isFailure(pathCheck))
+    return R.fail(
+      `Invalid governance file path '${file}': ${pathCheck.failure.message}`
+    );
+  const status = readGovernanceFileStatus({ cwd, file: pathCheck.success });
+  if (status.status === "present")
+    return R.succeed({ path: pathCheck.success, sha256: status.sha256 });
+  if (status.status === "missing")
+    return R.fail(`Locked governance file missing: ${file}`);
+  if (status.status === "symlink-escape")
+    return R.fail(
+      status.message ??
+        `Locked governance file traverses symlink or escapes root: ${file}`
+    );
+  if (status.status === "oversized")
+    return R.fail(
+      status.message ?? `Locked governance file exceeds size cap: ${file}`
+    );
+  return R.fail(status.message ?? `Locked governance file unreadable: ${file}`);
+};
 
 const buildLock = (
   cfg: LockCliInput,
@@ -321,8 +363,35 @@ const buildLock = (
       const locked = yield* C.lockPackageScript({ name, packageJson });
       invariants.push(locked.entry);
     }
+    const governanceEntries: Array<C.GovernanceFileLock> = [];
+    const seenGov = new Set<string>();
+    for (const entry of before?.governanceFiles ?? []) {
+      const replaced = Arr.contains(
+        cfg.replace,
+        `${GOVERNANCE_PREFIX}${entry.path}`
+      );
+      seenGov.add(entry.path);
+      if (replaced) {
+        governanceEntries.push(yield* lockGovernanceFile(cwd, entry.path));
+      } else {
+        governanceEntries.push(entry);
+      }
+    }
+    for (const file of Arr.dedupe(cfg.governance)) {
+      if (seenGov.has(file)) continue;
+      seenGov.add(file);
+      governanceEntries.push(yield* lockGovernanceFile(cwd, file));
+    }
+    const governanceFiles =
+      before?.governanceFiles === undefined && governanceEntries.length === 0
+        ? undefined
+        : governanceEntries;
     const manifest = yield* R.mapError(
-      C.makeContractLockManifest({ workflows, invariants }),
+      C.makeContractLockManifest({
+        workflows,
+        invariants,
+        ...(governanceFiles === undefined ? {} : { governanceFiles }),
+      }),
       (e) => e.message
     );
     return { manifest, notes };
@@ -366,19 +435,33 @@ export const executeLock = (cfg: LockCliInput) =>
     const scriptIds = Arr.flatMap(before?.invariants ?? [], (i) =>
       C.lockedScriptName(i) === undefined ? [] : [i.id]
     );
-    const ids = new Set([...workflowIds, ...scriptIds]);
-    const ambiguous = Arr.intersection(
-      cfg.replace,
-      Arr.intersection(workflowIds, scriptIds)
+    const governanceIds = Arr.map(
+      before?.governanceFiles ?? [],
+      (g) => `${GOVERNANCE_PREFIX}${g.path}`
     );
+    const ids = new Set([...workflowIds, ...scriptIds, ...governanceIds]);
+    const ambiguous = Arr.dedupe([
+      ...Arr.intersection(
+        cfg.replace,
+        Arr.intersection(workflowIds, scriptIds)
+      ),
+      ...Arr.intersection(
+        cfg.replace,
+        Arr.intersection(workflowIds, governanceIds)
+      ),
+      ...Arr.intersection(
+        cfg.replace,
+        Arr.intersection(scriptIds, governanceIds)
+      ),
+    ]);
     if (ambiguous.length > 0)
       return yield* usage(
-        `--replace names both a workflow and a script: ${Arr.join(ambiguous, ", ")}`
+        `--replace is ambiguous across locked entries: ${Arr.join(ambiguous, ", ")}`
       );
     const unknown = Arr.filter(cfg.replace, (id) => !ids.has(id));
     if (unknown.length > 0)
       return yield* usage(
-        `--replace names no locked workflow or script: ${Arr.join(unknown, ", ")}`
+        `--replace names no locked workflow, script, or governance file: ${Arr.join(unknown, ", ")}`
       );
     const requested =
       cfg.workflows.length > 0 || cfg.update

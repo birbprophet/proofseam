@@ -280,6 +280,132 @@ export const loadLocalFiles = ({
   return Rec.fromEntries(files);
 };
 
+export const readGovernanceFileStatus = ({
+  cwd,
+  file,
+}: {
+  readonly cwd: string;
+  readonly file: string;
+}): C.GovernanceFileStatus => {
+  const pathCheck = S.decodeResult(C.GovernanceFilePath)(file);
+  if (R.isFailure(pathCheck))
+    return {
+      status: "symlink-escape",
+      message: `Invalid governance file path: ${file}`,
+    };
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return { status: "unreadable", message: verifiedCwd.failure };
+  const rootCwd = verifiedCwd.success;
+  const abs = path.resolve(rootCwd, file);
+  const rel = Sh.insideCwd({ cwd: rootCwd, file: abs });
+  if (rel === undefined)
+    return {
+      status: "symlink-escape",
+      message: `Governance file escapes cwd: ${file}`,
+    };
+  const parts = Str.split(path.sep)(rel);
+  let curPath = rootCwd;
+  for (let i = 0; i < parts.length; i += 1) {
+    curPath = path.join(curPath, parts[i] ?? "");
+    const stRes = R.try({
+      try: () => fs.lstatSync(curPath, { throwIfNoEntry: false }),
+      catch: () => `Unable to inspect governance file: ${file}`,
+    });
+    if (R.isFailure(stRes))
+      return { status: "unreadable", message: stRes.failure };
+    const st = stRes.success;
+    if (st === undefined) return { status: "missing" };
+    if (st.isSymbolicLink())
+      return {
+        status: "symlink-escape",
+        message: `Governance file path traverses symlink: ${file}`,
+      };
+    if (i < parts.length - 1 && !st.isDirectory())
+      return {
+        status: "unreadable",
+        message: `Governance file parent is not a directory: ${file}`,
+      };
+    if (i === parts.length - 1 && !st.isFile())
+      return {
+        status: "unreadable",
+        message: `Governance file is not a regular file: ${file}`,
+      };
+    if (i === parts.length - 1 && st.size > C.MAX_GOVERNANCE_FILE_BYTES)
+      return {
+        status: "oversized",
+        message: `Governance file exceeds size cap: ${file} (${String(st.size)} bytes > ${String(C.MAX_GOVERNANCE_FILE_BYTES)})`,
+      };
+  }
+  const realRes = R.try({
+    try: () => fs.realpathSync.native(abs),
+    catch: () => `Unable to resolve governance file: ${file}`,
+  });
+  if (R.isFailure(realRes))
+    return { status: "unreadable", message: realRes.failure };
+  if (
+    realRes.success !== abs ||
+    Sh.insideCwd({ cwd: rootCwd, file: realRes.success }) === undefined
+  )
+    return {
+      status: "symlink-escape",
+      message: `Governance file realpath escapes or traverses symlink: ${file}`,
+    };
+  const openFlags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW;
+  const fdRes = R.try({
+    try: () => fs.openSync(abs, openFlags),
+    catch: () => `Unable to open governance file: ${file}`,
+  });
+  if (R.isFailure(fdRes))
+    return { status: "unreadable", message: fdRes.failure };
+  const fd = fdRes.success;
+  const readRes = R.try({
+    try: (): C.GovernanceFileStatus => {
+      const fst = fs.fstatSync(fd);
+      if (!fst.isFile())
+        return {
+          status: "unreadable",
+          message: `Governance file is not a regular file: ${file}`,
+        };
+      if (fst.size > C.MAX_GOVERNANCE_FILE_BYTES)
+        return {
+          status: "oversized",
+          message: `Governance file exceeds size cap: ${file} (${String(fst.size)} bytes > ${String(C.MAX_GOVERNANCE_FILE_BYTES)})`,
+        };
+      const chunks: Array<Buffer> = [];
+      let total = 0;
+      const chunkSize = 65_536;
+      while (total <= C.MAX_GOVERNANCE_FILE_BYTES) {
+        const toRead = Math.min(
+          chunkSize,
+          C.MAX_GOVERNANCE_FILE_BYTES + 1 - total
+        );
+        const buf = Buffer.allocUnsafe(toRead);
+        const n = fs.readSync(fd, buf, 0, toRead, null);
+        if (n === 0) break;
+        chunks.push(buf.subarray(0, n));
+        total += n;
+      }
+      if (total > C.MAX_GOVERNANCE_FILE_BYTES)
+        return {
+          status: "oversized",
+          message: `Governance file exceeds size cap: ${file} (>${String(C.MAX_GOVERNANCE_FILE_BYTES)} bytes)`,
+        };
+      const sha256 = C.computeGovernanceSha256(Buffer.concat(chunks, total));
+      return { status: "present", sha256 };
+    },
+    catch: () => `Unable to read governance file: ${file}`,
+  });
+  R.try(() => fs.closeSync(fd));
+  return R.isFailure(readRes)
+    ? { status: "unreadable", message: readRes.failure }
+    : readRes.success;
+};
+
 export const evaluateLockOnDisk = ({
   cwd,
   input,
@@ -310,13 +436,28 @@ export const evaluateLockOnDisk = ({
       ({ sourcePath }) => (sourcePath === undefined ? [] : [sourcePath])
     )
   );
+  const govStatuses = new Map<string, C.GovernanceFileStatus>();
+  for (const entry of input.manifest.governanceFiles ?? []) {
+    govStatuses.set(
+      entry.path,
+      readGovernanceFileStatus({ cwd, file: entry.path })
+    );
+  }
+  const {
+    governanceFileContents: _ignoredContents,
+    governanceFileStatuses: _ignoredStatuses,
+    ...restInput
+  } = input;
   return C.evaluateContractLock({
-    ...input,
+    ...restInput,
     workflows: Rec.fromEntries(workflows),
     localFiles: loadLocalFiles({ cwd, workflows: [...workflows.values()] }),
     sourcePaths: Arr.filter(named, (file) =>
       R.isSuccess(readConfinedBytes(cwd, file))
     ),
+    ...(input.manifest.governanceFiles === undefined
+      ? {}
+      : { governanceFileStatuses: Rec.fromEntries(govStatuses) }),
   });
 };
 
@@ -693,6 +834,19 @@ export const executeContractLockGate = ({
           parsed.failure.message
         );
         return yield* finishStructuredGate("contract-lock", false, verdict);
+      }
+      if (Sh.isRec(parsed.success)) {
+        const manifestEntry = Arr.findFirst(
+          Rec.toEntries(parsed.success),
+          ([key]) => key === "manifest"
+        );
+        const rawManifest =
+          manifestEntry._tag === "Some" ? manifestEntry.value[1] : undefined;
+        const dupGovernance = C.duplicateGovernanceFindings(rawManifest);
+        if (dupGovernance.length > 0) {
+          const verdict = C.evaluateContractLockJson(raw.success);
+          return yield* finishStructuredGate("contract-lock", false, verdict);
+        }
       }
       const decoded = S.decodeUnknownResult(C.ContractLockGateInput)(
         parsed.success,

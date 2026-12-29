@@ -1,3 +1,6 @@
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
@@ -29,10 +32,30 @@ import {
 import { parseWorkflowYaml } from "./workflow-yaml.ts";
 
 export const CONTRACT_LOCK_SCHEMA_VERSION = "contract-lock/1" as const;
+export const MAX_CONTRACT_LOCK_MANIFEST_BYTES = 1_048_576;
+export const MAX_GOVERNANCE_FILE_BYTES = 1_048_576;
+export const MAX_GOVERNANCE_FILES = 256;
 
 const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 const { Boolean: B, Union: U, Record: R } = S;
 const { keysSorted, sortBy, uniqueBy } = kit;
+
+const FORBIDDEN_OBJECT_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+const hasForbiddenKey = (value: unknown): boolean => {
+  if (typeof value !== "object" || value === null) return false;
+  if (Arr.isArray(value)) return Arr.some(value, hasForbiddenKey);
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) return true;
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (desc !== undefined && hasForbiddenKey(desc.value)) return true;
+  }
+  return false;
+};
 
 const confinedPath = (p: string): boolean =>
   !Str.startsWith("/")(p) &&
@@ -40,6 +63,62 @@ const confinedPath = (p: string): boolean =>
   !Str.includes("\0")(p) &&
   !/^[A-Za-z]:/u.test(p) &&
   !Arr.contains(Str.split("/")(p), "..");
+
+const hasControlChar = (p: string): boolean => {
+  for (let i = 0; i < p.length; i += 1) {
+    const code = Str.charCodeAt(i)(p);
+    if (code._tag === "Some" && (code.value < 0x20 || code.value === 0x7f))
+      return true;
+  }
+  return false;
+};
+
+const isNormalizedGovernancePath = (p: string): boolean => {
+  if (!confinedPath(p) || hasControlChar(p)) return false;
+  return Arr.every(
+    Str.split("/")(p),
+    (seg) =>
+      seg !== "" &&
+      seg !== "." &&
+      seg !== ".." &&
+      !FORBIDDEN_OBJECT_KEYS.has(seg)
+  );
+};
+
+export const GovernanceFilePath = NE.check(
+  S.makeFilter(
+    (p: string) =>
+      isNormalizedGovernancePath(p) ||
+      "governance file path must be a normalized repo-confined path"
+  )
+);
+export type GovernanceFilePath = typeof GovernanceFilePath.Type;
+
+const GOVERNANCE_SHA256_RE = /^[0-9a-f]{64}$/u;
+export const GovernanceSha256 = NE.check(S.isPattern(GOVERNANCE_SHA256_RE));
+export type GovernanceSha256 = typeof GovernanceSha256.Type;
+
+export const computeGovernanceSha256 = (
+  content: string | Uint8Array
+): GovernanceSha256 =>
+  S.decodeSync(GovernanceSha256)(
+    createHash("sha256").update(content).digest("hex")
+  );
+
+export const GovernanceFileLock = St({
+  path: GovernanceFilePath,
+  sha256: GovernanceSha256,
+});
+export type GovernanceFileLock = typeof GovernanceFileLock.Type;
+
+export const GovernanceFileStatus = U([
+  St({ status: L("present"), sha256: GovernanceSha256 }),
+  St({ status: L("missing") }),
+  St({ status: L("symlink-escape"), message: Opt(NE) }),
+  St({ status: L("unreadable"), message: Opt(NE) }),
+  St({ status: L("oversized"), message: Opt(NE) }),
+]);
+export type GovernanceFileStatus = typeof GovernanceFileStatus.Type;
 
 const ContractRepoPath = NE.check(
   S.makeFilter((p: string) => confinedPath(p) || "path escapes repo root")
@@ -272,6 +351,7 @@ export const computeContractLockDigest = (input: {
   readonly schemaVersion: typeof CONTRACT_LOCK_SCHEMA_VERSION;
   readonly workflows: ReadonlyArray<WorkflowContractRule>;
   readonly invariants: ReadonlyArray<LockedInvariantEntry>;
+  readonly governanceFiles?: ReadonlyArray<GovernanceFileLock> | undefined;
 }): H =>
   digestOf("contract-lock/1", [
     input.schemaVersion,
@@ -284,6 +364,9 @@ export const computeContractLockDigest = (input: {
       inv.minAssertions,
       inv.description,
     ]),
+    ...(input.governanceFiles === undefined
+      ? []
+      : [Arr.map(input.governanceFiles, (g) => [g.path, g.sha256])]),
   ]);
 
 export const computeInvariantOracleDigest = (input: {
@@ -301,15 +384,27 @@ export const ContractLockManifest = St({
   schemaVersion: L(CONTRACT_LOCK_SCHEMA_VERSION),
   workflows: A(WorkflowContractRule),
   invariants: A(LockedInvariantEntry),
+  governanceFiles: Opt(A(GovernanceFileLock)),
   manifestDigest: H,
 }).check(
   S.makeFilter((m) => {
-    if (m.workflows.length === 0 && m.invariants.length === 0)
-      return "contract lock manifest must lock at least one workflow or invariant";
+    const gov = m.governanceFiles;
+    if (
+      m.workflows.length === 0 &&
+      m.invariants.length === 0 &&
+      (gov?.length ?? 0) === 0
+    )
+      return "contract lock manifest must lock at least one workflow, invariant, or governance file";
     if (!keysSorted(m.workflows, (w) => w.id))
       return "workflow rules must be strictly sorted and unique by id";
     if (!keysSorted(m.invariants, (i) => i.id))
       return "locked invariants must be strictly sorted and unique by id";
+    if (gov !== undefined) {
+      if (gov.length > MAX_GOVERNANCE_FILES)
+        return `governanceFiles exceeds maximum of ${String(MAX_GOVERNANCE_FILES)} entries`;
+      if (!keysSorted(gov, (g) => g.path))
+        return "governanceFiles must be strictly sorted and unique by path";
+    }
     const expected = computeContractLockDigest(m);
     if (m.manifestDigest !== expected) return "manifest digest mismatch";
     return undefined;
@@ -328,6 +423,7 @@ export const makeContractLockManifest = (input: {
     }
   >;
   readonly invariants?: ReadonlyArray<LockedInvariantEntry>;
+  readonly governanceFiles?: ReadonlyArray<GovernanceFileLock>;
 }): Result.Result<ContractLockManifest, S.SchemaError> => {
   const workflows: Array<WorkflowContractRule> = sortBy(
     Arr.map(input.workflows ?? [], (w) => ({
@@ -343,10 +439,15 @@ export const makeContractLockManifest = (input: {
     (w) => w.id
   );
   const invariants = sortBy(input.invariants ?? [], (i) => i.id);
+  const governanceFiles =
+    input.governanceFiles === undefined
+      ? undefined
+      : sortBy(input.governanceFiles, (g) => g.path);
   const body = {
     schemaVersion: CONTRACT_LOCK_SCHEMA_VERSION,
     workflows,
     invariants,
+    ...(governanceFiles === undefined ? {} : { governanceFiles }),
   };
   return S.decodeResult(ContractLockManifest)(
     { ...body, manifestDigest: computeContractLockDigest(body) },
@@ -390,6 +491,14 @@ export const ContractLockViolationCode = Lit([
   "workflow-lock-weakened",
   "invariant-lock-deleted",
   "invariant-lock-weakened",
+  "governance-file-missing",
+  "governance-digest-drift",
+  "governance-lock-deleted",
+  "governance-lock-weakened",
+  "governance-symlink-escape",
+  "governance-file-unreadable",
+  "governance-file-oversized",
+  "duplicate-governance-path",
   ...PIN_VIOLATION_CODES,
 ]);
 export type ContractLockViolationCode = typeof ContractLockViolationCode.Type;
@@ -409,6 +518,7 @@ export const ContractLockVerdict = St({
   baseManifestDigest: Opt(H),
   checkedWorkflows: A(NE),
   checkedInvariants: A(NE),
+  checkedGovernanceFiles: Opt(A(NE)),
   violations: A(ContractLockFinding),
   verdictDigest: H,
 }).check(
@@ -428,6 +538,8 @@ export const ContractLockGateInput = St({
   localFiles: Opt(R(ContractRepoPath, S.String)),
   sourcePaths: Opt(A(ContractRepoPath)),
   observedInvariants: Opt(A(ObservedInvariant)),
+  governanceFileContents: Opt(R(GovernanceFilePath, S.String)),
+  governanceFileStatuses: Opt(R(GovernanceFilePath, GovernanceFileStatus)),
 });
 export type ContractLockGateInput = typeof ContractLockGateInput.Type;
 
@@ -442,6 +554,7 @@ const buildContractVerdict = (input: {
   readonly baseManifestDigest?: H | undefined;
   readonly checkedWorkflows: ReadonlyArray<string>;
   readonly checkedInvariants: ReadonlyArray<string>;
+  readonly checkedGovernanceFiles?: ReadonlyArray<string> | undefined;
   readonly violations: ReadonlyArray<ContractLockFinding>;
 }): ContractLockVerdict => {
   const checkedWorkflows = Arr.dedupe(
@@ -450,6 +563,10 @@ const buildContractVerdict = (input: {
   const checkedInvariants = Arr.dedupe(
     Arr.sort(input.checkedInvariants, Order.String)
   );
+  const checkedGovernanceFiles =
+    input.checkedGovernanceFiles === undefined
+      ? undefined
+      : Arr.dedupe(Arr.sort(input.checkedGovernanceFiles, Order.String));
   const violations = Arr.dedupeWith(
     Arr.sort(input.violations, findingOrder),
     (a: ContractLockFinding, b: ContractLockFinding) =>
@@ -467,6 +584,7 @@ const buildContractVerdict = (input: {
     checkedWorkflows,
     checkedInvariants,
     Arr.map(violations, (v) => [v.code, v.target, v.detail ?? "", v.message]),
+    ...(checkedGovernanceFiles === undefined ? [] : [checkedGovernanceFiles]),
   ]);
   return {
     schemaVersion: CONTRACT_LOCK_SCHEMA_VERSION,
@@ -479,9 +597,36 @@ const buildContractVerdict = (input: {
       : { baseManifestDigest: input.baseManifestDigest }),
     checkedWorkflows,
     checkedInvariants,
+    ...(checkedGovernanceFiles === undefined ? {} : { checkedGovernanceFiles }),
     violations,
     verdictDigest,
   };
+};
+
+const isUnknownObj = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Arr.isArray(v);
+
+export const duplicateGovernanceFindings = (
+  rawManifest: unknown
+): ReadonlyArray<ContractLockFinding> => {
+  if (!isUnknownObj(rawManifest) || !Rec.has(rawManifest, "governanceFiles"))
+    return [];
+  const entries = rawManifest["governanceFiles"];
+  if (!Arr.isArray(entries)) return [];
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const entry of entries) {
+    if (!isUnknownObj(entry) || !Rec.has(entry, "path")) continue;
+    const filePath = entry["path"];
+    if (typeof filePath !== "string" || filePath === "") continue;
+    if (seen.has(filePath)) duplicates.add(filePath);
+    else seen.add(filePath);
+  }
+  return Arr.map(Arr.sort([...duplicates], Order.String), (filePath) => ({
+    code: "duplicate-governance-path" as const,
+    target: filePath,
+    message: `Duplicate governanceFiles path: ${filePath}`,
+  }));
 };
 
 const isJsonObj = (v: unknown): v is S.JsonObject =>
@@ -989,6 +1134,27 @@ export const diffContractLockManifests = (input: {
   readonly head: ContractLockManifest;
 }): ContractLockVerdict => {
   const violations: Array<ContractLockFinding> = [];
+  if (hasForbiddenKey(input.base)) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<base-manifest>",
+          message: "Base ContractLockManifest contains forbidden key",
+        },
+      ],
+    });
+  }
+  const baseDuplicates = duplicateGovernanceFindings(input.base);
+  if (baseDuplicates.length > 0) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: baseDuplicates,
+    });
+  }
   const baseDec = S.decodeResult(ContractLockManifest)(input.base, strict);
   if (Result.isFailure(baseDec)) {
     return buildContractVerdict({
@@ -1001,6 +1167,29 @@ export const diffContractLockManifests = (input: {
           message: `Invalid base ContractLockManifest: ${baseDec.failure.message}`,
         },
       ],
+    });
+  }
+  if (hasForbiddenKey(input.head)) {
+    return buildContractVerdict({
+      baseManifestDigest: baseDec.success.manifestDigest,
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<head-manifest>",
+          message: "Head ContractLockManifest contains forbidden key",
+        },
+      ],
+    });
+  }
+  const headDuplicates = duplicateGovernanceFindings(input.head);
+  if (headDuplicates.length > 0) {
+    return buildContractVerdict({
+      baseManifestDigest: baseDec.success.manifestDigest,
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: headDuplicates,
     });
   }
   const headDec = S.decodeResult(ContractLockManifest)(input.head, strict);
@@ -1217,11 +1406,40 @@ export const diffContractLockManifests = (input: {
     }
   }
 
+  const baseGov = base.governanceFiles ?? [];
+  const headGov = head.governanceFiles ?? [];
+  const headGovByPath = new Map(Arr.map(headGov, (g) => [g.path, g] as const));
+  for (const bg of baseGov) {
+    const hg = headGovByPath.get(bg.path);
+    if (hg === undefined) {
+      violations.push({
+        code: "governance-lock-deleted",
+        target: bg.path,
+        message: `Locked governance file removed from manifest: ${bg.path}`,
+      });
+      continue;
+    }
+    if (hg.sha256 !== bg.sha256) {
+      violations.push({
+        code: "governance-lock-weakened",
+        target: bg.path,
+        detail: hg.sha256,
+        message: `Locked governance file digest changed for ${bg.path}: ${bg.sha256} -> ${hg.sha256}`,
+      });
+    }
+  }
+
+  const checkedGovernanceFiles =
+    base.governanceFiles === undefined && head.governanceFiles === undefined
+      ? undefined
+      : Arr.map(headGov, (g) => g.path);
+
   return buildContractVerdict({
     manifestDigest: head.manifestDigest,
     baseManifestDigest: base.manifestDigest,
     checkedWorkflows: Arr.map(head.workflows, (w) => w.id),
     checkedInvariants: Arr.map(head.invariants, (i) => i.id),
+    checkedGovernanceFiles,
     violations,
   });
 };
@@ -1229,6 +1447,27 @@ export const diffContractLockManifests = (input: {
 export const evaluateContractLock = (
   input: ContractLockGateInput
 ): ContractLockVerdict => {
+  if (hasForbiddenKey(input)) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<manifest>",
+          message: "ContractLockGateInput contains forbidden key",
+        },
+      ],
+    });
+  }
+  const dupGovernance = duplicateGovernanceFindings(input.manifest);
+  if (dupGovernance.length > 0) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: dupGovernance,
+    });
+  }
   const manifestDec = S.decodeResult(ContractLockManifest)(
     input.manifest,
     strict
@@ -1247,6 +1486,22 @@ export const evaluateContractLock = (
     });
   }
   const manifest = manifestDec.success;
+  if (
+    Buffer.byteLength(canonicalJson(manifest), "utf8") >
+    MAX_CONTRACT_LOCK_MANIFEST_BYTES
+  ) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<manifest>",
+          message: `ContractLockManifest exceeds maximum size of ${String(MAX_CONTRACT_LOCK_MANIFEST_BYTES)} bytes`,
+        },
+      ],
+    });
+  }
   const violations: Array<ContractLockFinding> = [];
   let baseManifestDigest: H | undefined;
   const unpinnedBase = new Map<string, WorkflowContractRule>();
@@ -1367,28 +1622,135 @@ export const evaluateContractLock = (
     }
   }
 
+  const govEntries = manifest.governanceFiles ?? [];
+  const govStatuses = input.governanceFileStatuses;
+  const govContents = input.governanceFileContents;
+  for (const entry of govEntries) {
+    if (govStatuses !== undefined && Rec.has(govStatuses, entry.path)) {
+      const observedStatus = govStatuses[entry.path];
+      if (observedStatus === undefined || observedStatus.status === "missing") {
+        violations.push({
+          code: "governance-file-missing",
+          target: entry.path,
+          message: `Locked governance file missing: ${entry.path}`,
+        });
+      } else if (observedStatus.status === "symlink-escape") {
+        violations.push({
+          code: "governance-symlink-escape",
+          target: entry.path,
+          message:
+            observedStatus.message ??
+            `Locked governance file traverses symlink or escapes root: ${entry.path}`,
+        });
+      } else if (observedStatus.status === "unreadable") {
+        violations.push({
+          code: "governance-file-unreadable",
+          target: entry.path,
+          message:
+            observedStatus.message ??
+            `Locked governance file unreadable: ${entry.path}`,
+        });
+      } else if (observedStatus.status === "oversized") {
+        violations.push({
+          code: "governance-file-oversized",
+          target: entry.path,
+          message:
+            observedStatus.message ??
+            `Locked governance file exceeds size cap: ${entry.path}`,
+        });
+      } else if (observedStatus.sha256 !== entry.sha256) {
+        violations.push({
+          code: "governance-digest-drift",
+          target: entry.path,
+          detail: observedStatus.sha256,
+          message: `Locked governance file digest drift for ${entry.path}: expected ${entry.sha256}, got ${observedStatus.sha256}`,
+        });
+      }
+      continue;
+    }
+    if (govContents !== undefined && Rec.has(govContents, entry.path)) {
+      const content = govContents[entry.path];
+      if (content === undefined) {
+        violations.push({
+          code: "governance-file-missing",
+          target: entry.path,
+          message: `Locked governance file missing: ${entry.path}`,
+        });
+        continue;
+      }
+      if (Buffer.byteLength(content, "utf8") > MAX_GOVERNANCE_FILE_BYTES) {
+        violations.push({
+          code: "governance-file-oversized",
+          target: entry.path,
+          message: `Locked governance file exceeds size cap of ${String(MAX_GOVERNANCE_FILE_BYTES)} bytes: ${entry.path}`,
+        });
+        continue;
+      }
+      const actual = computeGovernanceSha256(content);
+      if (actual !== entry.sha256) {
+        violations.push({
+          code: "governance-digest-drift",
+          target: entry.path,
+          detail: actual,
+          message: `Locked governance file digest drift for ${entry.path}: expected ${entry.sha256}, got ${actual}`,
+        });
+      }
+      continue;
+    }
+    violations.push({
+      code: "governance-file-missing",
+      target: entry.path,
+      message: `Locked governance file missing: ${entry.path}`,
+    });
+  }
+
+  const checkedGovernanceFiles =
+    manifest.governanceFiles === undefined &&
+    input.baseManifest?.governanceFiles === undefined
+      ? undefined
+      : Arr.map(govEntries, (g) => g.path);
+
   return buildContractVerdict({
     manifestDigest: manifest.manifestDigest,
     baseManifestDigest,
     checkedWorkflows: Arr.map(manifest.workflows, (w) => w.id),
     checkedInvariants: Arr.map(manifest.invariants, (i) => i.id),
+    checkedGovernanceFiles,
     violations,
   });
 };
 
 export const decodeContractLockManifest = (input: unknown) =>
-  S.decodeUnknownResult(ContractLockManifest)(input, strict);
+  S.decodeUnknownResult(
+    S.Unknown.check(
+      S.makeFilter(
+        (v: unknown) =>
+          !hasForbiddenKey(v) || "ContractLockManifest contains forbidden key"
+      )
+    ).pipe(S.decodeTo(ContractLockManifest))
+  )(input, strict);
 
-export const decodeContractLockManifestJson = (
+const decodeManifestChecked = (
   raw: string
 ): Result.Result<ContractLockManifest, string> => {
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
+  if (hasForbiddenKey(parsed.success))
+    return Result.fail("ContractLockManifest contains forbidden key");
   const decoded = decodeContractLockManifest(parsed.success);
   return Result.isFailure(decoded)
     ? Result.fail(decoded.failure.message)
     : Result.succeed(decoded.success);
 };
+
+export const decodeContractLockManifestJson = (
+  raw: string
+): Result.Result<ContractLockManifest, string> =>
+  Buffer.byteLength(raw, "utf8") > MAX_CONTRACT_LOCK_MANIFEST_BYTES
+    ? Result.fail(
+        `ContractLockManifest exceeds maximum size of ${String(MAX_CONTRACT_LOCK_MANIFEST_BYTES)} bytes`
+      )
+    : decodeManifestChecked(raw);
 
 export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {
   const parsed = parseStrictJson(raw);
@@ -1404,6 +1766,32 @@ export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {
         },
       ],
     });
+  }
+  if (hasForbiddenKey(parsed.success)) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<input>",
+          message: "Contract-lock gate input contains forbidden key",
+        },
+      ],
+    });
+  }
+  if (isJsonObj(parsed.success)) {
+    const rawManifest = hasOwn(parsed.success, "manifest")
+      ? parsed.success["manifest"]
+      : undefined;
+    const dupGovernance = duplicateGovernanceFindings(rawManifest);
+    if (dupGovernance.length > 0) {
+      return buildContractVerdict({
+        checkedWorkflows: [],
+        checkedInvariants: [],
+        violations: dupGovernance,
+      });
+    }
   }
   const decoded = S.decodeUnknownResult(ContractLockGateInput)(
     parsed.success,

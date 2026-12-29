@@ -1277,3 +1277,705 @@ it.effect(
     }),
   30_000
 );
+
+const INVALID_GOVERNANCE_PATHS = [
+  "",
+  "/AGENTS.md",
+  "../AGENTS.md",
+  "skills/../AGENTS.md",
+  "./AGENTS.md",
+  "skills/./SKILL.md",
+  "skills//SKILL.md",
+  "skills/",
+  "skills\\SKILL.md",
+  "C:/AGENTS.md",
+  "AGENTS.md\0",
+  "AGENTS.md\n",
+  "__proto__",
+  "constructor",
+  "prototype",
+  "skills/__proto__/SKILL.md",
+] as const;
+
+const INVALID_GOVERNANCE_DIGESTS = [
+  "",
+  Str.repeat(63)("a"),
+  Str.repeat(65)("a"),
+  Str.repeat(64)("A"),
+  `sha256:${Str.repeat(64)("a")}`,
+  `${Str.repeat(63)("a")}g`,
+] as const;
+
+const GOVERNANCE_EVAL_FAULTS = [
+  "compliant",
+  "governanceOnly",
+  "statusPresentMatch",
+  "statusPresentDrift",
+  "digestDrift",
+  "missingFile",
+  "missingMap",
+  "symlinkEscape",
+  "unreadable",
+  "oversizedStatus",
+  "oversizedContent",
+  "oversizedManifest",
+  "duplicatePath",
+  "duplicatePathJson",
+  "protoKey",
+  "constructorKey",
+  "prototypeKey",
+  "excessManifestKey",
+  "excessEntryKey",
+] as const;
+type GovernanceEvalFault = (typeof GOVERNANCE_EVAL_FAULTS)[number];
+
+const GOVERNANCE_DIFF_FAULTS = [
+  "identical",
+  "additiveFromOmitted",
+  "additiveExtraEntry",
+  "removedEntry",
+  "removedAllEntries",
+  "changedDigest",
+  "duplicateInBase",
+  "duplicateInHead",
+  "forbiddenInBase",
+  "forbiddenInHead",
+] as const;
+type GovernanceDiffFault = (typeof GOVERNANCE_DIFF_FAULTS)[number];
+
+it.effect(
+  "contract-lock preserves legacy manifests without governanceFiles and validates governance paths and digests",
+  () =>
+    Effect.gen(function* () {
+      const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+      const raw = fs.readFileSync(
+        path.join(repoRoot, ".github/contract-lock.json"),
+        "utf8"
+      );
+      const decoded = C.decodeContractLockManifestJson(raw);
+      assert.isTrue(Result.isSuccess(decoded));
+      if (Result.isFailure(decoded)) return;
+      assert.isUndefined(decoded.success.governanceFiles);
+      assert.strictEqual(
+        C.computeContractLockDigest({
+          schemaVersion: decoded.success.schemaVersion,
+          workflows: decoded.success.workflows,
+          invariants: decoded.success.invariants,
+        }),
+        decoded.success.manifestDigest
+      );
+      const legacy = yield* Effect.fromResult(
+        C.makeContractLockManifest({
+          workflows: decoded.success.workflows,
+          invariants: decoded.success.invariants,
+        })
+      );
+      assert.strictEqual(legacy.manifestDigest, decoded.success.manifestDigest);
+      const legacyEval = C.evaluateContractLock({
+        manifest: legacy,
+        workflows: Rec.fromEntries(
+          Arr.map(legacy.workflows, (w) => [
+            w.path,
+            fs.readFileSync(path.join(repoRoot, w.path), "utf8"),
+          ])
+        ),
+      });
+      assert.isUndefined(legacyEval.checkedGovernanceFiles);
+
+      const sha = C.computeGovernanceSha256("policy v1\n");
+      assert.match(sha, /^[0-9a-f]{64}$/u);
+
+      for (const badPath of INVALID_GOVERNANCE_PATHS) {
+        const res = C.makeContractLockManifest({
+          governanceFiles: [{ path: badPath, sha256: sha }],
+        });
+        assert.isTrue(Result.isFailure(res), `Expected bad path ${badPath}`);
+      }
+      for (const badDigest of INVALID_GOVERNANCE_DIGESTS) {
+        const res = C.makeContractLockManifest({
+          governanceFiles: [{ path: "AGENTS.md", sha256: badDigest }],
+        });
+        assert.isTrue(
+          Result.isFailure(res),
+          `Expected bad digest ${badDigest}`
+        );
+      }
+
+      const tooMany = Arr.makeBy(C.MAX_GOVERNANCE_FILES + 1, (i) => ({
+        path: `skills/s${Str.padStart(4, "0")(String(i))}/SKILL.md`,
+        sha256: sha,
+      }));
+      assert.isTrue(
+        Result.isFailure(
+          C.makeContractLockManifest({ governanceFiles: tooMany })
+        )
+      );
+    })
+);
+
+it.effect(
+  "contract-lock evaluates governanceFiles fail-closed with permutation-invariant diagnostics and digests",
+  () =>
+    Effect.gen(function* () {
+      const agentsText = "# AGENTS\n";
+      const secText = "# SECURITY\n";
+      const agentsSha = C.computeGovernanceSha256(agentsText);
+      const secSha = C.computeGovernanceSha256(secText);
+      const driftedSha = C.computeGovernanceSha256("# TAMPERED\n");
+      const wfPath = ".github/workflows/ci.yml";
+      const wfYaml = makeValidWorkflowYaml("gate");
+      const wfRule: C.WorkflowContractRule = {
+        id: "ci",
+        path: wfPath,
+        maxPermissions: { contents: "read" },
+        requireExplicitWorkflowPermissions: true,
+        requireExplicitJobPermissions: true,
+        requiredConcurrencyGroupPatterns: ["github.workflow"],
+        requireCancelInProgress: true,
+        requirePinnedActionShas: true,
+        requiredJobs: ["gate"],
+      };
+      const baseManifest = yield* Effect.fromResult(
+        C.makeContractLockManifest({
+          workflows: [wfRule],
+          governanceFiles: [
+            { path: "SECURITY.md", sha256: secSha },
+            { path: "AGENTS.md", sha256: agentsSha },
+          ],
+        })
+      );
+      assert.deepStrictEqual(
+        Arr.map(baseManifest.governanceFiles ?? [], (g) => g.path),
+        ["AGENTS.md", "SECURITY.md"]
+      );
+
+      const seen = new Set<GovernanceEvalFault>();
+      const verdict = yield* checkTape({
+        seed: 0x342_e0a1,
+        runs: 260,
+        gen: (t) => ({
+          fault: t.pick(GOVERNANCE_EVAL_FAULTS) ?? "compliant",
+        }),
+        prop: ({ fault }) =>
+          Effect.sync(() => {
+            seen.add(fault);
+            const run = (m: C.ContractLockManifest, extra = {}) =>
+              C.evaluateContractLock({
+                manifest: m,
+                workflows: { [wfPath]: wfYaml },
+                governanceFileContents: {
+                  "AGENTS.md": agentsText,
+                  "SECURITY.md": secText,
+                },
+                ...extra,
+              });
+            let res: C.ContractLockVerdict;
+            switch (fault) {
+              case "compliant":
+                res = run(baseManifest);
+                assert.isTrue(res.accepted, JSON.stringify(res.violations));
+                assert.deepStrictEqual(res.checkedGovernanceFiles, [
+                  "AGENTS.md",
+                  "SECURITY.md",
+                ]);
+                return;
+              case "governanceOnly": {
+                const only = C.makeContractLockManifest({
+                  governanceFiles: [{ path: "AGENTS.md", sha256: agentsSha }],
+                });
+                assert.isTrue(Result.isSuccess(only));
+                if (Result.isFailure(only)) return;
+                res = C.evaluateContractLock({
+                  manifest: only.success,
+                  governanceFileContents: { "AGENTS.md": agentsText },
+                });
+                assert.isTrue(res.accepted, JSON.stringify(res.violations));
+                return;
+              }
+              case "statusPresentMatch":
+                res = run(baseManifest, {
+                  governanceFileStatuses: {
+                    "AGENTS.md": { status: "present", sha256: agentsSha },
+                    "SECURITY.md": { status: "present", sha256: secSha },
+                  },
+                });
+                assert.isTrue(res.accepted, JSON.stringify(res.violations));
+                return;
+              case "statusPresentDrift":
+                res = run(baseManifest, {
+                  governanceFileStatuses: {
+                    "AGENTS.md": { status: "present", sha256: driftedSha },
+                    "SECURITY.md": { status: "present", sha256: secSha },
+                  },
+                });
+                assert.isFalse(res.accepted);
+                assert.isTrue(
+                  Arr.some(
+                    res.violations,
+                    (v) =>
+                      v.code === "governance-digest-drift" &&
+                      v.target === "AGENTS.md"
+                  )
+                );
+                return;
+              case "digestDrift":
+                res = run(baseManifest, {
+                  governanceFileContents: {
+                    "AGENTS.md": "# TAMPERED\n",
+                    "SECURITY.md": secText,
+                  },
+                });
+                assert.isFalse(res.accepted);
+                assert.isTrue(
+                  Arr.some(
+                    res.violations,
+                    (v) => v.code === "governance-digest-drift"
+                  )
+                );
+                return;
+              case "missingFile":
+                res = run(baseManifest, {
+                  governanceFileContents: { "SECURITY.md": secText },
+                });
+                assert.isFalse(res.accepted);
+                assert.isTrue(
+                  Arr.some(
+                    res.violations,
+                    (v) =>
+                      v.code === "governance-file-missing" &&
+                      v.target === "AGENTS.md"
+                  )
+                );
+                return;
+              case "missingMap":
+                res = C.evaluateContractLock({
+                  manifest: baseManifest,
+                  workflows: { [wfPath]: wfYaml },
+                });
+                assert.isFalse(res.accepted);
+                assert.strictEqual(res.violations.length, 2);
+                assert.isTrue(
+                  Arr.every(
+                    res.violations,
+                    (v) => v.code === "governance-file-missing"
+                  )
+                );
+                return;
+              case "symlinkEscape":
+                res = run(baseManifest, {
+                  governanceFileStatuses: {
+                    "AGENTS.md": { status: "symlink-escape" },
+                    "SECURITY.md": { status: "present", sha256: secSha },
+                  },
+                });
+                assert.isFalse(res.accepted);
+                assert.isTrue(
+                  Arr.some(
+                    res.violations,
+                    (v) => v.code === "governance-symlink-escape"
+                  )
+                );
+                return;
+              case "unreadable":
+                res = run(baseManifest, {
+                  governanceFileStatuses: {
+                    "AGENTS.md": { status: "unreadable" },
+                    "SECURITY.md": { status: "present", sha256: secSha },
+                  },
+                });
+                assert.isFalse(res.accepted);
+                assert.isTrue(
+                  Arr.some(
+                    res.violations,
+                    (v) => v.code === "governance-file-unreadable"
+                  )
+                );
+                return;
+              case "oversizedStatus":
+                res = run(baseManifest, {
+                  governanceFileStatuses: {
+                    "AGENTS.md": { status: "oversized" },
+                    "SECURITY.md": { status: "present", sha256: secSha },
+                  },
+                });
+                assert.isFalse(res.accepted);
+                assert.isTrue(
+                  Arr.some(
+                    res.violations,
+                    (v) => v.code === "governance-file-oversized"
+                  )
+                );
+                return;
+              case "oversizedContent":
+                res = run(baseManifest, {
+                  governanceFileContents: {
+                    "AGENTS.md": Str.repeat(C.MAX_GOVERNANCE_FILE_BYTES + 1)(
+                      "x"
+                    ),
+                    "SECURITY.md": secText,
+                  },
+                });
+                assert.isFalse(res.accepted);
+                assert.isTrue(
+                  Arr.some(
+                    res.violations,
+                    (v) => v.code === "governance-file-oversized"
+                  )
+                );
+                return;
+              case "oversizedManifest": {
+                const big = `{"schemaVersion":"contract-lock/1","pad":"${Str.repeat(C.MAX_CONTRACT_LOCK_MANIFEST_BYTES + 1)("a")}"}`;
+                const dec = C.decodeContractLockManifestJson(big);
+                assert.isTrue(Result.isFailure(dec));
+                if (Result.isFailure(dec))
+                  assert.include(dec.failure, "maximum size");
+                return;
+              }
+              case "duplicatePath": {
+                const dup = {
+                  ...baseManifest,
+                  governanceFiles: [
+                    { path: "AGENTS.md", sha256: agentsSha },
+                    { path: "AGENTS.md", sha256: driftedSha },
+                    { path: "SECURITY.md", sha256: secSha },
+                  ],
+                };
+                res = C.evaluateContractLock({ manifest: dup });
+                assert.isFalse(res.accepted);
+                assert.strictEqual(
+                  res.violations[0]?.code,
+                  "duplicate-governance-path"
+                );
+                assert.strictEqual(res.violations[0]?.target, "AGENTS.md");
+                assert.isTrue(
+                  Result.isFailure(
+                    C.makeContractLockManifest({
+                      governanceFiles: dup.governanceFiles,
+                    })
+                  )
+                );
+                return;
+              }
+              case "duplicatePathJson": {
+                const dup = {
+                  ...baseManifest,
+                  governanceFiles: [
+                    { path: "SECURITY.md", sha256: secSha },
+                    { path: "AGENTS.md", sha256: driftedSha },
+                    { path: "AGENTS.md", sha256: agentsSha },
+                  ],
+                };
+                res = C.evaluateContractLockJson(
+                  JSON.stringify({ manifest: dup })
+                );
+                assert.isFalse(res.accepted);
+                assert.strictEqual(
+                  res.violations[0]?.code,
+                  "duplicate-governance-path"
+                );
+                return;
+              }
+              case "protoKey": {
+                const raw = `{"__proto__":{"polluted":true},"schemaVersion":"contract-lock/1","workflows":[],"invariants":[],"manifestDigest":"${baseManifest.manifestDigest}"}`;
+                const dec = C.decodeContractLockManifestJson(raw);
+                assert.isTrue(Result.isFailure(dec));
+                if (Result.isFailure(dec))
+                  assert.include(dec.failure, "forbidden key");
+                res = C.evaluateContractLockJson(`{"manifest":${raw}}`);
+                assert.isFalse(res.accepted);
+                assert.strictEqual(res.violations[0]?.code, "invalid-manifest");
+                assert.include(res.violations[0]?.message ?? "", "forbidden");
+                return;
+              }
+              case "constructorKey": {
+                const parsed = C.parseStrictJson(
+                  JSON.stringify({ ...baseManifest, constructor: { bad: 1 } })
+                );
+                assert.isTrue(Result.isSuccess(parsed));
+                if (Result.isFailure(parsed)) return;
+                assert.isTrue(
+                  Result.isFailure(C.decodeContractLockManifest(parsed.success))
+                );
+                const evaluated = C.evaluateContractLockJson(
+                  JSON.stringify({ manifest: parsed.success })
+                );
+                assert.isFalse(evaluated.accepted);
+                assert.include(
+                  evaluated.violations[0]?.message ?? "",
+                  "forbidden"
+                );
+                return;
+              }
+              case "prototypeKey": {
+                const bad = {
+                  ...baseManifest,
+                  prototype: { polluted: true },
+                } as C.ContractLockManifest;
+                assert.isTrue(
+                  Result.isFailure(C.decodeContractLockManifest(bad))
+                );
+                res = C.evaluateContractLock({ manifest: bad });
+                assert.isFalse(res.accepted);
+                assert.strictEqual(res.violations[0]?.code, "invalid-manifest");
+                assert.include(res.violations[0]?.message ?? "", "forbidden");
+                return;
+              }
+              case "excessManifestKey": {
+                const bad = {
+                  ...baseManifest,
+                  unexpected: true,
+                } as C.ContractLockManifest;
+                assert.isTrue(
+                  Result.isFailure(C.decodeContractLockManifest(bad))
+                );
+                return;
+              }
+              case "excessEntryKey": {
+                assert.isTrue(
+                  Result.isFailure(
+                    C.decodeContractLockManifest({
+                      ...baseManifest,
+                      governanceFiles: [
+                        { path: "AGENTS.md", sha256: agentsSha, extra: 1 },
+                      ],
+                    })
+                  )
+                );
+                return;
+              }
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...GOVERNANCE_EVAL_FAULTS]);
+
+      const m1 = yield* Effect.fromResult(
+        C.makeContractLockManifest({
+          workflows: [wfRule],
+          governanceFiles: [
+            { path: "AGENTS.md", sha256: agentsSha },
+            { path: "SECURITY.md", sha256: secSha },
+          ],
+        })
+      );
+      const m2 = yield* Effect.fromResult(
+        C.makeContractLockManifest({
+          workflows: [wfRule],
+          governanceFiles: [
+            { path: "SECURITY.md", sha256: secSha },
+            { path: "AGENTS.md", sha256: agentsSha },
+          ],
+        })
+      );
+      assert.strictEqual(m1.manifestDigest, m2.manifestDigest);
+      const v1 = C.evaluateContractLock({
+        manifest: m1,
+        workflows: { [wfPath]: wfYaml },
+        governanceFileContents: { "AGENTS.md": "# drifted\n" },
+      });
+      const v2 = C.evaluateContractLock({
+        manifest: m2,
+        workflows: { [wfPath]: wfYaml },
+        governanceFileContents: { "AGENTS.md": "# drifted\n" },
+      });
+      assert.deepStrictEqual(v1.violations, v2.violations);
+      assert.strictEqual(v1.verdictDigest, v2.verdictDigest);
+
+      const dupA = C.evaluateContractLock({
+        manifest: {
+          ...m1,
+          governanceFiles: [
+            { path: "AGENTS.md", sha256: agentsSha },
+            { path: "SECURITY.md", sha256: secSha },
+            { path: "AGENTS.md", sha256: driftedSha },
+          ],
+        },
+      });
+      const dupB = C.evaluateContractLock({
+        manifest: {
+          ...m1,
+          governanceFiles: [
+            { path: "AGENTS.md", sha256: driftedSha },
+            { path: "SECURITY.md", sha256: secSha },
+            { path: "AGENTS.md", sha256: agentsSha },
+          ],
+        },
+      });
+      assert.deepStrictEqual(dupA.violations, dupB.violations);
+      assert.strictEqual(dupA.verdictDigest, dupB.verdictDigest);
+    }),
+  30_000
+);
+
+it.effect(
+  "diffContractLockManifests enforces monotonic preservation of governanceFiles",
+  () =>
+    Effect.gen(function* () {
+      const shaA = C.computeGovernanceSha256("agents v1\n");
+      const shaB = C.computeGovernanceSha256("security v1\n");
+      const shaC = C.computeGovernanceSha256("agents v2\n");
+      const wfRule: C.WorkflowContractRule = {
+        id: "ci",
+        path: ".github/workflows/ci.yml",
+        maxPermissions: { contents: "read" },
+        requireExplicitWorkflowPermissions: true,
+        requireExplicitJobPermissions: true,
+        requiredConcurrencyGroupPatterns: ["github.workflow"],
+        requireCancelInProgress: true,
+        requirePinnedActionShas: true,
+        requiredJobs: ["gate"],
+      };
+      const baseWithGov = yield* Effect.fromResult(
+        C.makeContractLockManifest({
+          workflows: [wfRule],
+          governanceFiles: [
+            { path: "AGENTS.md", sha256: shaA },
+            { path: "SECURITY.md", sha256: shaB },
+          ],
+        })
+      );
+      const baseNoGov = yield* Effect.fromResult(
+        C.makeContractLockManifest({ workflows: [wfRule] })
+      );
+      const seen = new Set<GovernanceDiffFault>();
+      const verdict = yield* checkTape({
+        seed: 0x342_d1ff,
+        runs: 120,
+        gen: (t) => ({
+          fault: t.pick(GOVERNANCE_DIFF_FAULTS) ?? "identical",
+        }),
+        prop: ({ fault }) =>
+          Effect.gen(function* () {
+            seen.add(fault);
+            if (fault === "identical") {
+              const res = C.diffContractLockManifests({
+                base: baseWithGov,
+                head: baseWithGov,
+              });
+              assert.isTrue(res.accepted);
+              return;
+            }
+            if (fault === "additiveFromOmitted") {
+              const res = C.diffContractLockManifests({
+                base: baseNoGov,
+                head: baseWithGov,
+              });
+              assert.isTrue(res.accepted);
+              return;
+            }
+            if (fault === "additiveExtraEntry") {
+              const head = yield* Effect.fromResult(
+                C.makeContractLockManifest({
+                  workflows: [wfRule],
+                  governanceFiles: [
+                    { path: "AGENTS.md", sha256: shaA },
+                    { path: "SECURITY.md", sha256: shaB },
+                    { path: "skills/proofseam/SKILL.md", sha256: shaC },
+                  ],
+                })
+              );
+              const res = C.diffContractLockManifests({
+                base: baseWithGov,
+                head,
+              });
+              assert.isTrue(res.accepted);
+              return;
+            }
+            if (fault === "removedEntry") {
+              const head = yield* Effect.fromResult(
+                C.makeContractLockManifest({
+                  workflows: [wfRule],
+                  governanceFiles: [{ path: "AGENTS.md", sha256: shaA }],
+                })
+              );
+              const res = C.diffContractLockManifests({
+                base: baseWithGov,
+                head,
+              });
+              assert.isFalse(res.accepted);
+              assert.isTrue(
+                Arr.some(
+                  res.violations,
+                  (v) =>
+                    v.code === "governance-lock-deleted" &&
+                    v.target === "SECURITY.md"
+                )
+              );
+              return;
+            }
+            if (fault === "removedAllEntries") {
+              const res = C.diffContractLockManifests({
+                base: baseWithGov,
+                head: baseNoGov,
+              });
+              assert.isFalse(res.accepted);
+              assert.strictEqual(res.violations.length, 2);
+              assert.isTrue(
+                Arr.every(
+                  res.violations,
+                  (v) => v.code === "governance-lock-deleted"
+                )
+              );
+              return;
+            }
+            if (fault === "changedDigest") {
+              const head = yield* Effect.fromResult(
+                C.makeContractLockManifest({
+                  workflows: [wfRule],
+                  governanceFiles: [
+                    { path: "AGENTS.md", sha256: shaC },
+                    { path: "SECURITY.md", sha256: shaB },
+                  ],
+                })
+              );
+              const res = C.diffContractLockManifests({
+                base: baseWithGov,
+                head,
+              });
+              assert.isFalse(res.accepted);
+              assert.isTrue(
+                Arr.some(
+                  res.violations,
+                  (v) =>
+                    v.code === "governance-lock-weakened" &&
+                    v.target === "AGENTS.md"
+                )
+              );
+              return;
+            }
+            if (fault === "duplicateInBase" || fault === "duplicateInHead") {
+              const dup = {
+                ...baseWithGov,
+                governanceFiles: [
+                  { path: "AGENTS.md", sha256: shaA },
+                  { path: "AGENTS.md", sha256: shaC },
+                ],
+              };
+              const res = C.diffContractLockManifests({
+                base: fault === "duplicateInBase" ? dup : baseWithGov,
+                head: fault === "duplicateInHead" ? dup : baseWithGov,
+              });
+              assert.isFalse(res.accepted);
+              assert.strictEqual(
+                res.violations[0]?.code,
+                "duplicate-governance-path"
+              );
+              return;
+            }
+            const bad = {
+              ...baseWithGov,
+              constructor: { polluted: true },
+            } as C.ContractLockManifest;
+            const res = C.diffContractLockManifests({
+              base: fault === "forbiddenInBase" ? bad : baseWithGov,
+              head: fault === "forbiddenInHead" ? bad : baseWithGov,
+            });
+            assert.isFalse(res.accepted);
+            assert.strictEqual(res.violations[0]?.code, "invalid-manifest");
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...GOVERNANCE_DIFF_FAULTS]);
+    }),
+  30_000
+);
