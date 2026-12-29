@@ -32,13 +32,13 @@ it.live(
             "--json",
             ...extra,
           ]);
-        const minted = {
-          golden: yield* mint([]),
-          "foreign pin": yield* mint([
-            "--spec-hash",
-            C.sha256Digest("foreign"),
-          ]),
-        };
+        const minted = yield* Effect.all(
+          {
+            golden: mint([]),
+            "foreign pin": mint(["--spec-hash", C.sha256Digest("foreign")]),
+          },
+          { concurrency: 2 }
+        );
         const verdict = yield* exhaustive({
           axes: { kind: MINTS },
           prop: ({ kind }) =>

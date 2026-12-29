@@ -51,13 +51,34 @@ theorem leakyEmit_pos (flag : Bool) : leakyEmit flag > 0 := by
 `
         );
 
-        const defaultRes = yield* Cli.runCli([
-          "verify",
-          "GoodMod",
-          "--cwd",
-          dir,
-          "--json",
-        ]).pipe(Effect.provide(LeanServices.layer));
+        const [defaultRes, passRes, failRes] = yield* Effect.all(
+          [
+            Cli.runCli(["verify", "GoodMod", "--cwd", dir, "--json"]),
+            Cli.runCli([
+              "verify",
+              "GoodMod",
+              "--cwd",
+              dir,
+              "--check-emitters",
+              "--assay-samples",
+              "40",
+              "--json",
+            ]),
+            Cli.runCli([
+              "verify",
+              "MixedMod",
+              "--cwd",
+              dir,
+              "--assay",
+              "goodEmit",
+              "--check-emitters",
+              "--assay-samples",
+              "40",
+              "--json",
+            ]),
+          ],
+          { concurrency: 3 }
+        );
         assert.strictEqual(defaultRes.exitCode, 0);
         const defaultParsed = yield* S.decodeEffect(
           S.fromJsonString(S.Array(C.VerificationReceipt))
@@ -66,16 +87,6 @@ theorem leakyEmit_pos (flag : Bool) : leakyEmit flag > 0 := by
         assert.strictEqual(defaultParsed.length, 1);
         assert.strictEqual(defaultParsed[0]?.moduleName, "GoodMod");
 
-        const passRes = yield* Cli.runCli([
-          "verify",
-          "GoodMod",
-          "--cwd",
-          dir,
-          "--check-emitters",
-          "--assay-samples",
-          "40",
-          "--json",
-        ]).pipe(Effect.provide(LeanServices.layer));
         assert.strictEqual(passRes.exitCode, 0, passRes.output);
         const passParsed = yield* S.decodeEffect(
           S.fromJsonString(Cli.VerifyAssayReport)
@@ -85,18 +96,6 @@ theorem leakyEmit_pos (flag : Bool) : leakyEmit flag > 0 := by
         assert.strictEqual(passParsed.assay.length, 1);
         assert.strictEqual(passParsed.assay[0]?.verdict, "sound");
 
-        const failRes = yield* Cli.runCli([
-          "verify",
-          "MixedMod",
-          "--cwd",
-          dir,
-          "--assay",
-          "goodEmit",
-          "--check-emitters",
-          "--assay-samples",
-          "40",
-          "--json",
-        ]).pipe(Effect.provide(LeanServices.layer));
         assert.strictEqual(failRes.exitCode, 2, failRes.output);
         const failParsed = yield* S.decodeEffect(
           S.fromJsonString(Cli.VerifyAssayReport)
@@ -113,6 +112,6 @@ theorem leakyEmit_pos (flag : Bool) : leakyEmit flag > 0 := by
           assert.isAbove(leaky.value.holes, 0);
         }
       })
-    ),
+    ).pipe(Effect.provide(LeanServices.layer)),
   120_000
 );

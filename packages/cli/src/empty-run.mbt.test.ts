@@ -41,19 +41,40 @@ it.live(
         }
         const verify = (module: string, flags: ReadonlyArray<string>) =>
           runCli(["verify", module, "--cwd", dir, ...flags]);
+        const modules = ["Blank", "Generated", "Proved"] as const;
+        const [moduleResults, gated] = yield* Effect.all(
+          [
+            Effect.forEach(
+              modules,
+              (module) => {
+                const allow = module === "Blank";
+                const json = module !== "Generated";
+                return Effect.map(
+                  verify(module, [
+                    ...(allow ? ["--allow-empty"] : []),
+                    ...(json ? ["--json"] : []),
+                  ]),
+                  (result) => [module, result] as const
+                );
+              },
+              { concurrency: 3 }
+            ),
+            verify("Generated", ["--check-emitters"]),
+          ],
+          { concurrency: 2 }
+        );
+        const byModule = new Map(moduleResults);
         const verdict = yield* exhaustive({
           axes: {
-            module: ["Blank", "Generated", "Proved"],
+            module: modules,
           },
           prop: ({ module }) =>
-            Effect.gen(function* () {
+            Effect.sync(() => {
               const allow = module === "Blank";
               const json = module !== "Generated";
               const label = `${module} ${String(allow)} ${String(json)}`;
-              const result = yield* verify(module, [
-                ...(allow ? ["--allow-empty"] : []),
-                ...(json ? ["--json"] : []),
-              ]);
+              const result = byModule.get(module);
+              assert.isDefined(result, label);
               const passes = allow || module === "Proved";
               assert.strictEqual(
                 result.exitCode,
@@ -65,7 +86,6 @@ it.live(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        const gated = yield* verify("Generated", ["--check-emitters"]);
         assert.strictEqual(gated.exitCode, 2);
         assert.include(gated.output, "audited 0 theorems");
       })

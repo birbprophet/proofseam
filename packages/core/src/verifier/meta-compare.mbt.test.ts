@@ -1,6 +1,6 @@
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { casesOf, it } from "../split-suite.fake.ts";
 import { batchDriverSource } from "./driver-batch.fake.ts";
 import { runDriverProbe } from "./driver-probe.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
@@ -26,14 +27,21 @@ import { buildStatementInspectorSource } from "./statement-inspect.ts";
 
 const pinIn = (message: string) =>
   C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
+const COMPARE_DEPS = [
+  "tactics",
+  "honest",
+] as const satisfies ReadonlyArray<Dep>;
+const KEPT_DEPS = casesOf(COMPARE_DEPS);
 
 it.live(
   "binds meta roots into the spec hash and refuses to compare across an altered meta library",
   () =>
     withFixture({
-      deps: ["tactics", "honest"],
+      deps: KEPT_DEPS,
       run: (root, cache) =>
         Effect.gen(function* () {
+          const withTactics = Arr.contains(KEPT_DEPS, "tactics");
+          const withHonest = Arr.contains(KEPT_DEPS, "honest");
           const fixture = (name: string, body: string) =>
             project({ root, name, files: { Main: `import Dep\n${body}\n` } });
           const pinOf = (dep: Dep) =>
@@ -64,11 +72,6 @@ it.live(
             leanPaths: [path.join(root, "deps", dep)],
             leanDeps: [{ root: "Dep", sha256, ...(meta ? { meta } : {}) }],
           });
-          const [pin, honest] = yield* Effect.all(
-            [pinOf("tactics"), pinOf("honest")],
-            { concurrency: 2 }
-          );
-          const tactics = configOf("tactics", pin, true);
           const inspect = (dir: string, config: V.LeanPolicyConfig) =>
             settled(
               V.inspectStatements({
@@ -88,16 +91,11 @@ it.live(
           const statement = "theorem Main.ok (n : Nat) : Dep.twice n = 2 * n";
           const opaque =
             "theorem Main.same (n : Nat) : Dep.spin n = Dep.spin n := rfl";
-          const byName = fixture(
-            "byName",
-            `${statement} := Dep.twice_eq n\n${opaque}`
-          );
-          const bySimp = fixture(
-            "bySimp",
-            `${statement} := by simp\n${opaque}`
-          );
-          const shared = fixture("shared", `${statement} := Dep.twice_eq n`);
-          const side = (dir: string, config: V.LeanPolicyConfig) =>
+          const side = (
+            dir: string,
+            config: V.LeanPolicyConfig,
+            expectNoImports: boolean
+          ) =>
             Effect.gen(function* () {
               const [receipt, statements] = yield* Effect.all(
                 [
@@ -108,7 +106,7 @@ it.live(
                     Effect.flatMap(Effect.fromResult),
                     Effect.tap((shown) =>
                       Effect.sync(() => {
-                        if (config === tactics)
+                        if (expectNoImports)
                           assert.isUndefined(shown.importedTheorems);
                       })
                     )
@@ -129,10 +127,64 @@ it.live(
               baseStatements: base.statements,
               headStatements: head.statements,
             });
+          const own = (receipt: C.VerificationReceipt) =>
+            Arr.flatMap(receipt.claims, (c) =>
+              c.name === "Main.ok" ? [[c.status, c.premises]] : []
+            );
+          if (withTactics && !withHonest) {
+            const pin = yield* pinOf("tactics");
+            const tactics = configOf("tactics", pin, true);
+            const byName = fixture(
+              "byName",
+              `${statement} := Dep.twice_eq n\n${opaque}`
+            );
+            yield* side(byName, tactics, true);
+            return;
+          }
+          if (withHonest && !withTactics) {
+            const honest = yield* pinOf("honest");
+            const shared = fixture("shared", `${statement} := Dep.twice_eq n`);
+            const { plain, meta } = yield* Effect.all(
+              {
+                plain: side(shared, configOf("honest", honest, false), false),
+                meta: side(shared, configOf("honest", honest, true), false),
+              },
+              { concurrency: 2 }
+            );
+            assert.deepStrictEqual(own(plain.receipt), own(meta.receipt));
+            assert.notStrictEqual(
+              plain.receipt.specHash,
+              meta.receipt.specHash
+            );
+            const altered = compare(plain, meta);
+            assert.isFalse(altered.accepted, JSON.stringify(altered));
+            assert.isTrue(
+              Arr.some(
+                altered.violations,
+                (v) => v.code === "dependency-altered"
+              ),
+              JSON.stringify(altered)
+            );
+            return;
+          }
+          const [pin, honest] = yield* Effect.all(
+            [pinOf("tactics"), pinOf("honest")],
+            { concurrency: 2 }
+          );
+          const tactics = configOf("tactics", pin, true);
+          const byName = fixture(
+            "byName",
+            `${statement} := Dep.twice_eq n\n${opaque}`
+          );
+          const bySimp = fixture(
+            "bySimp",
+            `${statement} := by simp\n${opaque}`
+          );
+          const shared = fixture("shared", `${statement} := Dep.twice_eq n`);
           const { named, simplified, plain, meta } = yield* Effect.all(
             {
-              named: side(byName, tactics),
-              simplified: side(bySimp, tactics),
+              named: side(byName, tactics, true),
+              simplified: side(bySimp, tactics, true),
               forbidden: Effect.map(
                 audit({
                   dir: byName,
@@ -147,8 +199,8 @@ it.live(
                     label: "forbidden",
                   })
               ),
-              plain: side(shared, configOf("honest", honest, false)),
-              meta: side(shared, configOf("honest", honest, true)),
+              plain: side(shared, configOf("honest", honest, false), false),
+              meta: side(shared, configOf("honest", honest, true), false),
             },
             {
               concurrency:
@@ -162,10 +214,6 @@ it.live(
           const reproved = compare(named, simplified);
           assert.isTrue(reproved.accepted, JSON.stringify(reproved));
 
-          const own = (receipt: C.VerificationReceipt) =>
-            Arr.flatMap(receipt.claims, (c) =>
-              c.name === "Main.ok" ? [[c.status, c.premises]] : []
-            );
           assert.deepStrictEqual(own(plain.receipt), own(meta.receipt));
           assert.notStrictEqual(plain.receipt.specHash, meta.receipt.specHash);
           const sides = { plain, meta, named };
@@ -199,14 +247,15 @@ it.live(
   "keeps meta theorems out of forbidden seam and imported statement reports",
   () =>
     Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: { mode: ["forbid", "inspect"] as const },
-        prop: ({ mode }) =>
-          Effect.gen(function* () {
-            const sample =
-              "opaque Sample.hidden : Nat\ntheorem Sample.fact : Sample.hidden = Sample.hidden := rfl\n";
-            const main =
-              "import Sample\ntheorem Main.ok : Sample.hidden = Sample.hidden := Sample.fact\n";
+      const modes = ["forbid", "inspect"] as const;
+      const sample =
+        "opaque Sample.hidden : Nat\ntheorem Sample.fact : Sample.hidden = Sample.hidden := rfl\n";
+      const main =
+        "import Sample\ntheorem Main.ok : Sample.hidden = Sample.hidden := Sample.fact\n";
+      const outputs = new Map(
+        yield* Effect.forEach(
+          modes,
+          (mode) => {
             const forbid = mode === "forbid";
             const source = withMetaRoots({
               metaRoots: new Set(["Sample"]),
@@ -216,14 +265,28 @@ it.live(
                   ])
                 : buildStatementInspectorSource([]),
             });
-            const out = yield* runDriverProbe({
-              source,
-              sample,
-              main,
-              args: forbid
-                ? ["forbid", "n", "1", "Sample.fact", "Sample", "Main"]
-                : ["n", "Main", "2", "Sample", "Main", "--imports"],
-            });
+            return Effect.map(
+              runDriverProbe({
+                source,
+                sample,
+                main,
+                args: forbid
+                  ? ["forbid", "n", "1", "Sample.fact", "Sample", "Main"]
+                  : ["n", "Main", "2", "Sample", "Main", "--imports"],
+              }),
+              (out) => [mode, out] as const
+            );
+          },
+          { concurrency: 2 }
+        )
+      );
+      const verdict = yield* exhaustive({
+        axes: { mode: modes },
+        prop: ({ mode }) =>
+          Effect.gen(function* () {
+            const forbid = mode === "forbid";
+            const out = outputs.get(mode);
+            assert.isDefined(out, mode);
             const rows = Arr.filter(
               Str.split("\n")(out),
               Str.startsWith(forbid ? "n:SEAM:" : "n:THM:")

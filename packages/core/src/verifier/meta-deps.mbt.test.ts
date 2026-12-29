@@ -156,35 +156,72 @@ it.live(
       deps: ["modular"],
       run: (root, cache) =>
         Effect.gen(function* () {
-          const { attempt, pinned } = attempting({ root, cache });
+          const { pinned } = attempting({ root, cache });
           const sha256 = yield* pinned("modular");
+          const dir = project({
+            root,
+            name: "modular",
+            files: { Main: USES.modular },
+          });
+          const suffixes = [".olean", ".ir"] as const;
+          const places = ["host", "staged"] as const;
+          const swapCases = Arr.flatMap(suffixes, (suffix) =>
+            Arr.map(places, (place) => ({ suffix, place }))
+          );
+          const swapRuns = new Map(
+            yield* Effect.forEach(
+              swapCases,
+              ({ suffix, place }) =>
+                Effect.gen(function* () {
+                  const label = `${place} ${suffix}`;
+                  const depDir = path.join(
+                    root,
+                    "deps",
+                    `modular-${place}-${Str.slice(1)(suffix)}`
+                  );
+                  fs.cpSync(path.join(root, "deps", "modular"), depDir, {
+                    recursive: true,
+                  });
+                  const file = path.join(depDir, `Dep${suffix}`);
+                  const honest = fs.readFileSync(file);
+                  const flipped = Buffer.concat([honest, Buffer.from([0])]);
+                  if (place === "host") fs.writeFileSync(file, flipped);
+                  const result = yield* audit({
+                    dir,
+                    cache,
+                    config: {
+                      leanPaths: [depDir],
+                      leanDeps: [{ root: "Dep", sha256, meta: true }],
+                    },
+                    beforeSpawn: (args) => {
+                      if (place === "host" || !args.includes("build")) return;
+                      const at = args.indexOf("LEAN_PATH") + 1;
+                      const staged = path.join(
+                        Str.split(path.delimiter)(args[at] ?? "")[1] ?? "",
+                        `Dep${suffix}`
+                      );
+                      fs.rmSync(staged);
+                      fs.writeFileSync(staged, flipped);
+                    },
+                  });
+                  return [label, result] as const;
+                }),
+              {
+                concurrency:
+                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
+              }
+            )
+          );
           const swapped = yield* exhaustive({
             axes: {
-              suffix: [".olean", ".ir"] as const,
-              place: ["host", "staged"] as const,
+              suffix: suffixes,
+              place: places,
             },
             prop: ({ suffix, place }) =>
-              Effect.gen(function* () {
+              Effect.sync(() => {
                 const label = `${place} ${suffix}`;
-                const file = path.join(root, "deps", "modular", `Dep${suffix}`);
-                const honest = fs.readFileSync(file);
-                const flipped = Buffer.concat([honest, Buffer.from([0])]);
-                if (place === "host") fs.writeFileSync(file, flipped);
-                const result = yield* attempt(
-                  "modular",
-                  { sha256, meta: true },
-                  (args) => {
-                    if (place === "host" || !args.includes("build")) return;
-                    const at = args.indexOf("LEAN_PATH") + 1;
-                    const staged = path.join(
-                      Str.split(path.delimiter)(args[at] ?? "")[1] ?? "",
-                      `Dep${suffix}`
-                    );
-                    fs.rmSync(staged);
-                    fs.writeFileSync(staged, flipped);
-                  }
-                );
-                fs.writeFileSync(file, honest);
+                const result = swapRuns.get(label);
+                assert.isDefined(result, label);
                 refused({
                   result,
                   code: place === "host" ? "unaudited-import" : "spoofing",
@@ -233,7 +270,10 @@ it.live(
                     ],
                     {
                       concurrency:
-                        process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 1 : 2,
+                        KEPT.length === 1 ||
+                        process.env["FORMAL_MUTANT_PLAN"] === undefined
+                          ? 2
+                          : 1,
                     }
                   );
                   return [dep, { sha256, meta, plain }] as const;
@@ -289,10 +329,11 @@ it.live(
   "strips executable entries only from modules under a declared meta root",
   () =>
     Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: { root: ["Sample", "Other"] },
-        prop: ({ root }) =>
-          Effect.gen(function* () {
+      const roots = ["Sample", "Other"] as const;
+      const outputs = new Map(
+        yield* Effect.forEach(
+          roots,
+          (root) => {
             const source = withMetaRoots({
               metaRoots: new Set([root]),
               source: Arr.join(
@@ -319,10 +360,23 @@ def main : IO Unit := do
                 "\n"
               ),
             });
-            const out = yield* runDriverProbe({
-              source,
-              sample: "def double (n : Nat) : Nat := n + n\n",
-            });
+            return Effect.map(
+              runDriverProbe({
+                source,
+                sample: "def double (n : Nat) : Nat := n + n\n",
+              }),
+              (out) => [root, out] as const
+            );
+          },
+          { concurrency: 2 }
+        )
+      );
+      const verdict = yield* exhaustive({
+        axes: { root: roots },
+        prop: ({ root }) =>
+          Effect.sync(() => {
+            const out = outputs.get(root);
+            assert.isDefined(out, root);
             assert.deepStrictEqual(
               Str.split("\n")(Str.trim(out)),
               ["true", String(root !== "Sample"), String(root !== "Sample")],

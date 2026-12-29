@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import type * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -13,6 +13,7 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { it } from "../split-suite.fake.ts";
 import {
   drawTapeRuns,
   replayTapeRuns,

@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -14,12 +14,17 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { casesOf, it } from "../split-suite.fake.ts";
 import {
   drawTapeRuns,
   replayTapeRuns,
   type Tape,
 } from "../tape-replay.fake.ts";
+import { driverSection } from "./driver-batch.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
+
+const CLOSURE_CASES = ["reference", "audit"] as const;
+const KEPT_CASES = casesOf(CLOSURE_CASES);
 
 const AXIOMS = ["ax0", "ax1", "ax2", "ax3"] as const;
 const KINDS = ["theorem", "sum", "mutual", "definition"] as const;
@@ -174,7 +179,15 @@ const followsReference = Effect.scoped(
       );
     fs.writeFileSync(
       path.join(root, "Driver.lean"),
-      Str.replace("def main (args", "def driverMain (args")(V.DRV_SRC)
+      Arr.join(
+        [
+          "import Lean.Elab.Frontend",
+          "open Lean",
+          driverSection(["def die ", "def stdOk"]),
+          driverSection(["structure AxiomMemo where", "def moduleConsts"]),
+        ],
+        "\n"
+      )
     );
     fs.writeFileSync(path.join(root, "Hidden.lean"), HIDDEN);
     fs.writeFileSync(path.join(root, "Probe.lean"), PROBE);
@@ -206,6 +219,10 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
+        if (!Arr.contains(KEPT_CASES, "audit")) {
+          yield* followsReference;
+          return;
+        }
         const gen = (t: Tape) => ({
           kind: t.pick(KINDS) ?? "theorem",
           picks: Arr.makeBy(t.int(0, 2), () => t.int(0, 1 << 20)),
