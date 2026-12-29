@@ -1,5 +1,13 @@
 import * as A from "effect/Array";
-import * as Rec from "effect/Record";
+
+import {
+  type AstWalkControl,
+  classifyWithPreset,
+  type JsNode,
+  TS_JS_WALKER_PRESET,
+  type UnhandledAstNode,
+  walkAst,
+} from "./ast-walker.ts";
 
 type Node = Record<string, unknown>;
 type Chain = ReadonlyArray<string>;
@@ -100,27 +108,66 @@ const moduleChains = (specifier: unknown): Chains => {
   return name === undefined ? [] : [[name]];
 };
 
-const META_KEYS = new Set(["loc", "start", "end", "extra", "raw", "range"]);
-const collectNodes = (
+const NONDETERMINISM_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  handled: [
+    ...TS_JS_WALKER_PRESET.traverseChildren,
+    "ExportDefaultSpecifier",
+    "ExportNamespaceSpecifier",
+    "ExportSpecifier",
+    "ImportDefaultSpecifier",
+    "ImportNamespaceSpecifier",
+    "ImportSpecifier",
+    "TSExternalModuleReference",
+    "TSImportEqualsDeclaration",
+    "TSQualifiedName",
+    "TemplateElement",
+  ],
+  preset: TS_JS_WALKER_PRESET,
+});
+
+const walkJsNodes = (
   root: unknown,
   isClosed: (node: Node) => boolean = () => false
-): ReadonlyArray<Node> => {
+): {
+  readonly nodes: ReadonlyArray<Node>;
+  readonly unhandled: ReadonlyArray<UnhandledAstNode<JsNode>>;
+} => {
   const out: Array<Node> = [];
+  const unhandled: Array<UnhandledAstNode<JsNode>> = [];
+  const inspect = (v: unknown): AstWalkControl => {
+    let control: AstWalkControl = "stop";
+    const step = (): void => {
+      if (!isNode(v) || v["declare"] === true) return;
+      out.push(v);
+      if (isClosed(v)) return;
+      control = "continue";
+    };
+    step();
+    return control;
+  };
   const walk = (v: unknown): void => {
     if (A.isArray(v)) {
       for (let i = 0; i < v.length; i += 1) walk(v[i]);
       return;
     }
-    if (!isNode(v) || v["declare"] === true) return;
-    if (typeof v["type"] === "string") out.push(v);
-    if (isClosed(v)) return;
-    for (const key in v) {
-      if (!META_KEYS.has(key) && Rec.has(v, key)) walk(v[key]);
-    }
+    if (!isNode(v)) return;
+    const result = walkAst({
+      adapter: TS_JS_WALKER_PRESET.adapter,
+      classification: NONDETERMINISM_CLASSIFICATION,
+      onHandled: inspect,
+      root: v,
+    });
+    for (const item of result.unhandled) unhandled.push(item);
   };
   walk(root);
-  return out;
+  return { nodes: out, unhandled };
 };
+
+const collectNodes = (
+  root: unknown,
+  isClosed: (node: Node) => boolean = () => false
+): ReadonlyArray<Node> => walkJsNodes(root, isClosed).nodes;
 
 const targetsOf = (target: unknown): ReadonlyArray<Node> => {
   if (!isNode(target)) return [];
@@ -501,10 +548,16 @@ export const hasNondeterminismPotential = (
   ((nodes.has("crypto") || nodes.has("node:crypto")) &&
     (nodes.has("randomUUID") || nodes.has("getRandomValues")));
 
-export const nondeterminismOffsets = (
+export interface NondeterminismAnalysis {
+  readonly offsets: ReadonlyArray<number>;
+  readonly unhandled: ReadonlyArray<UnhandledAstNode<JsNode>>;
+}
+
+export const analyzeNondeterminism = (
   program: unknown
-): ReadonlyArray<number> => {
-  const nodes = collectNodes(program);
+): NondeterminismAnalysis => {
+  const { nodes, unhandled } = walkJsNodes(program);
+  const unhandledOffsets = A.map(unhandled, (u) => u.start ?? 0);
   const seen = new Set<string>();
   for (let i = 0; i < nodes.length; i += 1) {
     const n = nodes[i];
@@ -520,11 +573,12 @@ export const nondeterminismOffsets = (
         seen.add(val["cooked"]);
     }
   }
-  if (!hasNondeterminismPotential(seen)) return [];
+  if (!hasNondeterminismPotential(seen))
+    return { offsets: unhandledOffsets, unhandled };
   const shadowed = shadowedLoaders(nodes);
   const resolve = makeResolver(aliasesOf(nodes, shadowed), shadowed);
   const written = writtenMembers(nodes);
-  const offsets: Array<number> = [];
+  const offsets: Array<number> = [...unhandledOffsets];
   for (const node of nodes) {
     if (
       readsWallClock(node, resolve) ||
@@ -538,5 +592,9 @@ export const nondeterminismOffsets = (
         if (A.some(chains, isSource)) offsets.push(offsetOf(pattern));
       });
   }
-  return offsets;
+  return { offsets, unhandled };
 };
+
+export const nondeterminismOffsets = (
+  program: unknown
+): ReadonlyArray<number> => analyzeNondeterminism(program).offsets;

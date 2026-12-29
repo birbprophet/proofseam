@@ -21502,7 +21502,13 @@
     "packages/core/src/witness/ast-walker.mbt.test.ts": {
       "covers": [
         "packages/core/src/witness/ast-walker.ts",
-        "packages/core/src/witness/zero-magic-constant.ts"
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-helpers.ts",
+        "packages/core/src/witness/obligation-tautology.ts"
       ],
       "breaks": [
         {
@@ -21786,6 +21792,72 @@
           "find": "child.type !== \"visibility_modifier\"",
           "replace": "true",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "    for (const u of walked.unhandled)\n      dynamicImports.push({ start: u.start ?? 0 });",
+          "replace": "    void walked.unhandled;",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in js-parse module and profile analyzers while preserving valid profile findings"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "  for (const u of walked.unhandled) {\n    diagnostics.push(",
+          "replace": "  for (const u of walked.unhandled.slice(0, 0)) {\n    diagnostics.push(",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in js-parse module and profile analyzers while preserving valid profile findings"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  const unhandledOffsets = A.map(unhandled, (u) => u.start ?? 0);",
+          "replace": "  const unhandledOffsets: ReadonlyArray<number> = [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    for (const item of result.unhandled) unhandled.push(item);",
+          "replace": "    void result.unhandled;",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    if (scan.unhandled.length > 0) {",
+          "replace": "    if (false) {",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    unhandled: result.unhandled,",
+          "replace": "    unhandled: [],",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "    if (!result.ok) s.unhandled = true;",
+          "replace": "    void result.ok;",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "export const findUnhandledObligationNodes = (\n  program: AstNode\n): ReadonlyArray<UnhandledAstNode<JsNode>> =>\n  walkAst({\n    adapter: TS_JS_WALKER_PRESET.adapter,\n    classification: OBLIGATION_CLASSIFICATION,\n    root: program,\n  }).unhandled;",
+          "replace": "export const findUnhandledObligationNodes = (\n  _program: AstNode\n): ReadonlyArray<UnhandledAstNode<JsNode>> => [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-helpers.ts",
+          "find": "export const canTriggerObligation = (program: AstNode): boolean =>\n  X.findUnhandledObligationNodes(program).length > 0 ||",
+          "replace": "export const canTriggerObligation = (program: AstNode): boolean =>\n  false ||",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-helpers.ts",
+          "find": "  if (hasUnhandled) return new Set();",
+          "replace": "  if (false && hasUnhandled) return new Set();",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (unhandled.length > 0)",
+          "replace": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (false && unhandled.length > 0)",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
         }
       ]
     },
