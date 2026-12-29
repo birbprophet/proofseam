@@ -112,6 +112,7 @@ proofseam gate host-premise-witness [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate env-binding [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate test-receipt-integrity [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate cache-scope-key [INPUT] [--input PATH] [--cwd DIR] [--json]
+proofseam gate config-parity [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
 code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
@@ -140,6 +141,7 @@ env-binding verifies 1-to-1 coverage across worker runtime bindings, stack/IaC d
 detecting silent wrapper stripping and enforcing explicit default-off behavior when unset; --cwd DIR verifies optional source files, guard symbols, and shell unset directives on disk with strict UTF-8 and symlink-free path checks.
 test-receipt-integrity rejects skipped-only/todo-only/0-assertion "passed" test receipts, weak parser policies, count mismatches, missing required suites, and shared-worker globalThis/process.env/vi.mock mutations lacking active vi.resetModules() and class-matching teardown resets; --cwd DIR scans test source files on disk with strict UTF-8 and symlink-free path checks.
 cache-scope-key verifies multi-scope worker cache keys and alert-dedup fingerprints declare every required scope discriminator dynamically, avoid ambiguous/raw concatenation collisions, and separate distinct severity/sign state transitions; --cwd DIR verifies declared source builders and discriminator references on disk with strict UTF-8 and symlink-free path checks.
+config-parity verifies cross-language parity of constants, enums, and rule-tables across Lean, Rust, TypeScript, and JSON sources with exact numeric/structural comparison and fail-closed diff diagnostics; --cwd DIR reads declared source files on disk with strict UTF-8 and symlink-free path checks.
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
@@ -233,6 +235,7 @@ export const GateName = S.Literals([
   "env-binding",
   "test-receipt-integrity",
   "cache-scope-key",
+  "config-parity",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({

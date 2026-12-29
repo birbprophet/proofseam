@@ -490,6 +490,7 @@ const BOUNDARIES = {
   abiSchemaDigest: C.evaluateAbiSchemaDigestJson,
   adversarialRevertCost: C.evaluateAdversarialRevertCostSeamJson,
   cacheScopeKey: C.evaluateCacheScopeKeySeamJson,
+  configParity: C.evaluateConfigParitySeamJson,
   conservationOutflow: C.evaluateConservationOutflowJson,
   contractLock: C.evaluateContractLockJson,
   contractLockManifest: (raw) =>

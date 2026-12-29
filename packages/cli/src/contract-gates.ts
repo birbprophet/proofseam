@@ -1066,3 +1066,42 @@ export const evaluateCacheScopeKeyOnDisk = ({
     sources,
   });
 };
+
+const MAX_CONFIG_PARITY_SOURCE_BYTES = C.MAX_CONFIG_PARITY_SOURCE_CHARS * 4;
+
+export const evaluateConfigParityOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.ConfigParityVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseConfigParitySeam(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeConfigParityInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseConfigParitySeam(decoded.failure);
+  const sources: Array<C.ConfigParitySource> = [];
+  for (const file of C.configParitySourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_CONFIG_PARITY_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseConfigParitySeam(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateConfigParitySeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
