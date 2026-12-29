@@ -56,6 +56,7 @@ export interface CliResult {
   readonly exitCode: number;
   readonly check?: Sh.CheckReport | undefined;
   readonly analyze?: AnalyzeReport | undefined;
+  readonly coverage?: W.CoverageReport | undefined;
   readonly gate?: Sh.GateReport | undefined;
   readonly cache?: CacheReport | undefined;
 }

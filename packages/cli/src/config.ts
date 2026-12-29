@@ -1,7 +1,9 @@
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
+import * as W from "@proofseam/core/witness";
 import * as E from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 
 import * as Sh from "./cli-shared.ts";
@@ -36,7 +38,36 @@ export const readConfig = E.fnUntraced(function* (
     try: () => Sh.readUtf8Strict(file),
     catch: () => cf("io", `Config unreadable: ${file}`),
   });
-  const dec = C.decodeProofseamConfig(raw);
+  const parsed = C.parseStrictJson(raw);
+  let toDecode = raw;
+  const asRec = (v: unknown): Record<string, unknown> | undefined =>
+    Sh.isRec(v) ? v : undefined;
+  const obj = R.isSuccess(parsed) ? asRec(parsed.success) : undefined;
+  if (obj !== undefined) {
+    if (Rec.has(obj, "coverage")) {
+      const covRes = W.decodeCoverageConfigUnknown(obj["coverage"]);
+      if (R.isFailure(covRes))
+        return yield* cf(
+          "config",
+          `Invalid coverage config ${file}: ${covRes.failure}`
+        );
+      const rest: Record<string, unknown> = {};
+      for (const key of Rec.keys(obj)) {
+        if (key === "coverage") continue;
+        if (key === "__proto__" || key === "constructor" || key === "prototype")
+          return yield* cf(
+            "config",
+            `Invalid config ${file}: forbidden key "${key}"`
+          );
+        rest[key] = obj[key];
+      }
+      toDecode = yield* E.try({
+        try: () => Sh.encJson(rest),
+        catch: () => cf("config", `Invalid config ${file}: unencodable JSON`),
+      });
+    }
+  }
+  const dec = C.decodeProofseamConfig(toDecode);
   if (R.isFailure(dec))
     return yield* cf(
       "config",

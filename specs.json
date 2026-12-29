@@ -26310,6 +26310,155 @@
           "killedBy": "enforces symlink confinement, baseline ratcheting, and fail-closed refusal on unclosed Rust tokens"
         }
       ]
+    },
+    "packages/core/src/witness/coverage.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/coverage.ts",
+        "packages/core/src/witness/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "  const polluted = hasForbiddenKey(raw);\n  if (polluted !== undefined) return R.fail(polluted);",
+          "replace": "  const polluted = hasForbiddenKey(raw);\n  if (false && polluted !== undefined) return R.fail(polluted);",
+          "killedBy": "rejects invalid configs, duplicate keys, prototype pollution, and escaping globs fail-closed"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "        isRestrictedPub = true;\n        j = end;",
+          "replace": "        isExternalPub = true;\n        j = end;",
+          "killedBy": "lexes Rust exports cleanly across comments, raw strings, lifetimes, attributes, and visibility modifiers"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "        stack.push(curAttrs.cfgTest ? \"skip\" : \"mod\");",
+          "replace": "        stack.push(\"mod\");",
+          "killedBy": "lexes Rust exports cleanly across comments, raw strings, lifetimes, attributes, and visibility modifiers"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "  (allowed.has(\"rust_wasm_bindgen\") &&\n    exp.attributes.includes(\"wasm_bindgen\")) ||",
+          "replace": "  false ||",
+          "killedBy": "lexes Rust exports cleanly across comments, raw strings, lifetimes, attributes, and visibility modifiers"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "      if (matched === 0 && rule.allowEmptyFiles !== true) {",
+          "replace": "      if (false && matched === 0 && rule.allowEmptyFiles !== true) {",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "    if (groupTotal === 0 && rule.allowEmptySymbols !== true) {",
+          "replace": "    if (false && groupTotal === 0 && rule.allowEmptySymbols !== true) {",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "          } else if (seamMatch === \"symbol-only\") {\n            continue;\n          }",
+          "replace": "          } else if (false && seamMatch === \"symbol-only\") {\n            continue;\n          }",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "        const covered = seamCount >= minSeams && missingSeamKinds.length === 0;",
+          "replace": "        const covered = seamCount >= minSeams || missingSeamKinds.length === 0;",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "      if (R.isFailure(exRes)) {\n        groupHasIssue = true;\n        issues.push({",
+          "replace": "      if (R.isFailure(exRes)) {\n        continue;\n        issues.push({",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "  const polluted = hasForbiddenKey(parsed.success);\n  if (polluted !== undefined) return R.fail(`Invalid specs.json: ${polluted}`);",
+          "replace": "  const polluted = hasForbiddenKey(parsed.success);\n  if (false && polluted !== undefined) return R.fail(`Invalid specs.json: ${polluted}`);",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "  const polluted = hasForbiddenKey(parsed.success);\n  if (polluted !== undefined)\n    return R.fail(`Invalid seam manifest: ${polluted}`);",
+          "replace": "  const polluted = hasForbiddenKey(parsed.success);\n  if (false && polluted !== undefined)\n    return R.fail(`Invalid seam manifest: ${polluted}`);",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "        const seamCount = matchedSeams.length;",
+          "replace": "        const seamCount = allSeams.length;",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        }
+      ]
+    },
+    "packages/cli/src/coverage.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/coverage.ts",
+        "packages/cli/src/config.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/mcp.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/coverage.ts",
+          "find": "  return { report, exitCode: report.ok ? 0 : 2 };",
+          "replace": "  return { report, exitCode: 0 };",
+          "killedBy": "fails closed with exit 2 on blind spots, empty globs, parse errors, and supports standalone --config"
+        },
+        {
+          "file": "packages/cli/src/coverage.ts",
+          "find": "      if (W.COVERAGE_SKIP_DIRS.has(ent.name)) continue;",
+          "replace": "      if (false && W.COVERAGE_SKIP_DIRS.has(ent.name)) continue;",
+          "killedBy": "passes proofseam coverage and MCP tool when every declared boundary meets minSeams and keeps proofseam.json compatible with readConfig"
+        },
+        {
+          "file": "packages/cli/src/coverage.ts",
+          "find": "    if (!Rec.has(root, \"coverage\"))\n      return R.fail(\n        fail(\n          \"config\",\n          `Config ${fileLabel} does not declare a coverage section`\n        )\n      );",
+          "replace": "    if (false && !Rec.has(root, \"coverage\"))\n      return R.fail(\n        fail(\n          \"config\",\n          `Config ${fileLabel} does not declare a coverage section`\n        )\n      );",
+          "killedBy": "refuses missing coverage section, symlink escapes, dangling symlinks, invalid UTF-8, duplicate keys, and prototype pollution"
+        },
+        {
+          "file": "packages/cli/src/coverage.ts",
+          "find": "          if (isSupportedSource(ent.name) && anyMatches(posix))\n            throw new Error(`Dangling symlink matched boundary glob: ${posix}`);",
+          "replace": "          if (false && isSupportedSource(ent.name) && anyMatches(posix))\n            throw new Error(`Dangling symlink matched boundary glob: ${posix}`);",
+          "killedBy": "refuses missing coverage section, symlink escapes, dangling symlinks, invalid UTF-8, duplicate keys, and prototype pollution"
+        },
+        {
+          "file": "packages/cli/src/coverage.ts",
+          "find": "          if (st.isFile() && isSupportedSource(ent.name) && anyMatches(posix))\n            throw new Error(`Symlinked file escapes root: ${posix}`);",
+          "replace": "          if (false && st.isFile() && isSupportedSource(ent.name) && anyMatches(posix))\n            throw new Error(`Symlinked file escapes root: ${posix}`);",
+          "killedBy": "refuses missing coverage section, symlink escapes, dangling symlinks, invalid UTF-8, duplicate keys, and prototype pollution"
+        },
+        {
+          "file": "packages/cli/src/coverage.ts",
+          "find": "          throw new Error(`Symlinked file matched boundary glob: ${posix}`);",
+          "replace": "          continue;",
+          "killedBy": "refuses missing coverage section, symlink escapes, dangling symlinks, invalid UTF-8, duplicate keys, and prototype pollution"
+        },
+        {
+          "file": "packages/cli/src/config.ts",
+          "find": "      const covRes = W.decodeCoverageConfigUnknown(obj[\"coverage\"]);\n      if (R.isFailure(covRes))",
+          "replace": "      const covRes = W.decodeCoverageConfigUnknown(obj[\"coverage\"]);\n      if (false && R.isFailure(covRes))",
+          "killedBy": "refuses missing coverage section, symlink escapes, dangling symlinks, invalid UTF-8, duplicate keys, and prototype pollution"
+        },
+        {
+          "file": "packages/cli/src/mcp.ts",
+          "find": "  if (name === \"proofseam_coverage\")\n    return E.map(handleCoverage(args), R.succeed);",
+          "replace": "  if (false && name === \"proofseam_coverage\")\n    return E.map(handleCoverage(args), R.succeed);",
+          "killedBy": "passes proofseam coverage and MCP tool when every declared boundary meets minSeams and keeps proofseam.json compatible with readConfig"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "              exitCode: ran.exitCode,",
+          "replace": "              exitCode: 0,",
+          "killedBy": "fails closed with exit 2 on blind spots, empty globs, parse errors, and supports standalone --config"
+        }
+      ]
     }
   }
 }
