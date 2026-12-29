@@ -309,7 +309,12 @@ const checkSourcesBounds = (
   if (sources.length > MAX_TEST_RECEIPT_SOURCES) {
     return `sources exceeds limit (${String(sources.length)} > ${String(MAX_TEST_RECEIPT_SOURCES)})`;
   }
+  const seen = new Set<string>();
   for (const s of sources) {
+    if (seen.has(s.path)) {
+      return `duplicate source path: ${s.path}`;
+    }
+    seen.add(s.path);
     if (
       s.content !== null &&
       s.content.length > MAX_TEST_RECEIPT_SOURCE_CHARS
@@ -737,6 +742,7 @@ interface VitestAliases {
   readonly viNames: Set<string>;
   readonly namespaceNames: Set<string>;
   readonly hookAliases: Map<string, TeardownHookKind>;
+  readonly describeNames: Set<string>;
 }
 
 const collectVitestAliases = (body: ReadonlyArray<unknown>): VitestAliases => {
@@ -746,6 +752,7 @@ const collectVitestAliases = (body: ReadonlyArray<unknown>): VitestAliases => {
     ["afterEach", "afterEach"],
     ["afterAll", "afterAll"],
   ]);
+  const describeNames = new Set<string>(["describe", "suite"]);
   for (const stmt of body) {
     if (!isRec(stmt) || stmt["type"] !== "ImportDeclaration") continue;
     const src = strProp(stmt["source"], "value");
@@ -767,10 +774,12 @@ const collectVitestAliases = (body: ReadonlyArray<unknown>): VitestAliases => {
         if (imported === "vi") viNames.add(local);
         if (imported === "afterEach" || imported === "afterAll")
           hookAliases.set(local, imported);
+        if (imported === "describe" || imported === "suite")
+          describeNames.add(local);
       }
     }
   }
-  return { viNames, namespaceNames, hookAliases };
+  return { viNames, namespaceNames, hookAliases, describeNames };
 };
 
 const viMethodOf = (callee: unknown, aliases: VitestAliases): string | null => {
@@ -805,11 +814,27 @@ const hookKindOf = (
   return null;
 };
 
+const isDescribeCall = (callee: unknown, aliases: VitestAliases): boolean => {
+  const p = memberPath(callee);
+  if (p === null) return false;
+  if (p.length === 1) return aliases.describeNames.has(p[0] ?? "");
+  if (p.length === 2 && aliases.namespaceNames.has(p[0] ?? "")) {
+    const method = p[1] ?? "";
+    return method === "describe" || method === "suite";
+  }
+  if (p.length === 2 && isGlobalRoot(p[0] ?? "")) {
+    return aliases.describeNames.has(p[1] ?? "");
+  }
+  return false;
+};
+
 const isFunctionNode = (v: unknown): boolean =>
   isRec(v) &&
   (v["type"] === "ArrowFunctionExpression" ||
     v["type"] === "FunctionExpression" ||
-    v["type"] === "FunctionDeclaration");
+    v["type"] === "FunctionDeclaration" ||
+    v["type"] === "ObjectMethod" ||
+    v["type"] === "ClassMethod");
 
 const isMetaKey = (k: string): boolean =>
   k === "loc" || k === "start" || k === "end" || k === "extra" || k === "raw";
@@ -820,6 +845,7 @@ const isGlobalOrEnvObjectCall = (
 ): {
   readonly kind: GlobalOrMockMutationKind;
   readonly target: string | null;
+  readonly isDelete: boolean;
 } | null => {
   const p = memberPath(callee);
   if (p === null || p.length !== 2 || args.length === 0) return null;
@@ -830,9 +856,10 @@ const isGlobalOrEnvObjectCall = (
     (obj === "Object" &&
       (method === "defineProperty" || method === "defineProperties")) ||
     (obj === "Reflect" && method === "defineProperty");
+  const isDelete = obj === "Reflect" && method === "deleteProperty";
   const isObjAssign =
     (obj === "Object" && method === "assign") ||
-    (obj === "Reflect" && (method === "set" || method === "deleteProperty"));
+    (obj === "Reflect" && (method === "set" || isDelete));
   if (!isObjDef && !isObjAssign) return null;
   if (isGlobalObjectExpr(first)) {
     const key =
@@ -842,6 +869,7 @@ const isGlobalOrEnvObjectCall = (
     return {
       kind: isObjDef ? "global-define" : "global-assign",
       target: key === null ? null : `globalThis.${key}`,
+      isDelete,
     };
   }
   if (isProcessEnvExpr(first)) {
@@ -852,6 +880,7 @@ const isGlobalOrEnvObjectCall = (
     return {
       kind: "process-env-assign",
       target: key === null ? null : `process.env.${key}`,
+      isDelete,
     };
   }
   return null;
@@ -884,6 +913,278 @@ const branchExecCtx = (
   return downgrade(ctx, "conditional");
 };
 
+const definitelyTerminates = (node: unknown): boolean => {
+  if (Arr.isArray(node)) {
+    return Arr.some(node, definitelyTerminates);
+  }
+  if (!isRec(node)) return false;
+  const t = node["type"];
+  if (t === "ReturnStatement" || t === "ThrowStatement") return true;
+  if (t === "BlockStatement") return definitelyTerminates(node["body"]);
+  if (t === "IfStatement") {
+    const cond = evalConstBool(node["test"]);
+    if (cond === true) return definitelyTerminates(node["consequent"]);
+    if (cond === false) return definitelyTerminates(node["alternate"]);
+    return (
+      definitelyTerminates(node["consequent"]) &&
+      definitelyTerminates(node["alternate"])
+    );
+  }
+  if (t === "TryStatement") {
+    if (definitelyTerminates(node["finalizer"])) return true;
+    const tryTerm = definitelyTerminates(node["block"]);
+    const handler = node["handler"];
+    if (!isRec(handler)) return tryTerm;
+    return tryTerm && definitelyTerminates(handler["body"]);
+  }
+  if (t === "LabeledStatement") return definitelyTerminates(node["body"]);
+  return false;
+};
+
+const mayTerminate = (node: unknown): boolean => {
+  if (Arr.isArray(node)) return Arr.some(node, mayTerminate);
+  if (!isRec(node)) return false;
+  const t = node["type"];
+  if (t === "ReturnStatement" || t === "ThrowStatement") return true;
+  if (t === "BlockStatement") return mayTerminate(node["body"]);
+  if (t === "IfStatement") {
+    const cond = evalConstBool(node["test"]);
+    if (cond === true) return mayTerminate(node["consequent"]);
+    if (cond === false) return mayTerminate(node["alternate"]);
+    return mayTerminate(node["consequent"]) || mayTerminate(node["alternate"]);
+  }
+  if (t === "SwitchStatement") {
+    const cases = node["cases"];
+    return (
+      Arr.isArray(cases) &&
+      Arr.some(cases, (c) => isRec(c) && mayTerminate(c["consequent"]))
+    );
+  }
+  if (t === "TryStatement") {
+    return (
+      mayTerminate(node["block"]) ||
+      (isRec(node["handler"]) && mayTerminate(node["handler"]["body"])) ||
+      mayTerminate(node["finalizer"])
+    );
+  }
+  if (
+    t === "ForStatement" ||
+    t === "ForInStatement" ||
+    t === "ForOfStatement" ||
+    t === "WhileStatement" ||
+    t === "DoWhileStatement" ||
+    t === "LabeledStatement"
+  ) {
+    return mayTerminate(node["body"]);
+  }
+  return false;
+};
+
+interface BindingTracker {
+  readonly savedOriginals: Map<string, string>;
+  readonly poisoned: Set<string>;
+  readonly declaredCount: Map<string, number>;
+}
+
+const poisonBinding = (tracker: BindingTracker, name: string): void => {
+  tracker.savedOriginals.delete(name);
+  tracker.poisoned.add(name);
+};
+
+const poisonPattern = (tracker: BindingTracker, pattern: unknown): void => {
+  if (Arr.isArray(pattern)) {
+    for (const item of pattern) poisonPattern(tracker, item);
+    return;
+  }
+  if (!isRec(pattern)) return;
+  const t = pattern["type"];
+  if (t === "Identifier") {
+    const name = strProp(pattern, "name");
+    if (name !== null) poisonBinding(tracker, name);
+    return;
+  }
+  if (t === "AssignmentPattern") {
+    poisonPattern(tracker, pattern["left"]);
+    return;
+  }
+  if (t === "RestElement") {
+    poisonPattern(tracker, pattern["argument"]);
+    return;
+  }
+  if (t === "ArrayPattern") {
+    poisonPattern(tracker, pattern["elements"]);
+    return;
+  }
+  if (t === "ObjectPattern") {
+    const props = pattern["properties"];
+    if (Arr.isArray(props)) {
+      for (const prop of props) {
+        if (!isRec(prop)) continue;
+        if (prop["type"] === "RestElement")
+          poisonPattern(tracker, prop["argument"]);
+        else poisonPattern(tracker, prop["value"]);
+      }
+    }
+  }
+};
+
+const recordBindingCandidate = (
+  tracker: BindingTracker,
+  name: string,
+  target: string | null
+): void => {
+  if (tracker.poisoned.has(name) || target === null) {
+    poisonBinding(tracker, name);
+    return;
+  }
+  if (tracker.savedOriginals.has(name)) {
+    poisonBinding(tracker, name);
+    return;
+  }
+  tracker.savedOriginals.set(name, target);
+};
+
+const collectSavedOriginals = (
+  body: ReadonlyArray<unknown>,
+  aliases: VitestAliases
+): BindingTracker => {
+  const tracker: BindingTracker = {
+    savedOriginals: new Map(),
+    poisoned: new Set(),
+    declaredCount: new Map(),
+  };
+
+  const walk = (node: unknown, insideHook: boolean): void => {
+    if (Arr.isArray(node)) {
+      for (const item of node) walk(item, insideHook);
+      return;
+    }
+    if (!isRec(node)) return;
+    const t = node["type"];
+
+    if (
+      t === "ImportSpecifier" ||
+      t === "ImportDefaultSpecifier" ||
+      t === "ImportNamespaceSpecifier"
+    ) {
+      const local = strProp(node["local"], "name");
+      if (local !== null) poisonBinding(tracker, local);
+      return;
+    }
+
+    if (t === "VariableDeclarator") {
+      const id = node["id"];
+      const init = node["init"];
+      if (isRec(id) && id["type"] === "Identifier") {
+        const name = strProp(id, "name");
+        if (name !== null) {
+          const count = (tracker.declaredCount.get(name) ?? 0) + 1;
+          tracker.declaredCount.set(name, count);
+          if (count > 1 || insideHook) {
+            poisonBinding(tracker, name);
+          } else if (init !== null && init !== undefined) {
+            const hit = targetOfGlobalMember(init);
+            if (hit !== null && hit.target !== null) {
+              recordBindingCandidate(tracker, name, hit.target);
+            } else {
+              poisonBinding(tracker, name);
+            }
+          }
+        }
+      } else {
+        poisonPattern(tracker, id);
+      }
+      if (init !== null && init !== undefined) walk(init, insideHook);
+      return;
+    }
+
+    if (t === "AssignmentExpression") {
+      const left = node["left"];
+      const right = node["right"];
+      if (isRec(left) && left["type"] === "Identifier") {
+        const name = strProp(left, "name");
+        if (name !== null) {
+          const hit =
+            node["operator"] === "=" ? targetOfGlobalMember(right) : null;
+          if (!insideHook && hit !== null && hit.target !== null) {
+            recordBindingCandidate(tracker, name, hit.target);
+          } else {
+            poisonBinding(tracker, name);
+          }
+        }
+      } else {
+        poisonPattern(tracker, left);
+      }
+      walk(right, insideHook);
+      return;
+    }
+
+    if (t === "UpdateExpression") {
+      const arg = node["argument"];
+      if (isRec(arg) && arg["type"] === "Identifier") {
+        const name = strProp(arg, "name");
+        if (name !== null) poisonBinding(tracker, name);
+      }
+      walk(arg, insideHook);
+      return;
+    }
+
+    if (t === "CatchClause") {
+      poisonPattern(tracker, node["param"]);
+      walk(node["body"], insideHook);
+      return;
+    }
+
+    if (t === "CallExpression") {
+      const callee = node["callee"];
+      const args = Arr.isArray(node["arguments"]) ? node["arguments"] : [];
+      const detectedHook = hookKindOf(callee, aliases);
+      if (detectedHook !== null && args.length > 0) {
+        for (let i = 0; i < args.length; i += 1) {
+          walk(args[i], i === 0 ? true : insideHook);
+        }
+        return;
+      }
+      walk(callee, insideHook);
+      for (const arg of args) walk(arg, insideHook);
+      return;
+    }
+
+    if (isFunctionNode(node)) {
+      if (isRec(node["id"]) && node["id"]["type"] === "Identifier") {
+        const fnName = strProp(node["id"], "name");
+        if (fnName !== null) poisonBinding(tracker, fnName);
+      }
+      poisonPattern(tracker, node["params"]);
+      walk(node["params"], insideHook);
+      walk(node["body"], insideHook);
+      return;
+    }
+
+    for (const k in node) {
+      if (!isMetaKey(k) && Rec.has(node, k)) {
+        walk(node[k], insideHook);
+      }
+    }
+  };
+
+  walk(body, false);
+  return tracker;
+};
+
+const isSavedOriginalRestore = (
+  tracker: BindingTracker,
+  rhs: unknown,
+  target: string | null
+): boolean => {
+  if (target === null) return false;
+  const inner = unwrapExpr(rhs);
+  if (!isRec(inner) || inner["type"] !== "Identifier") return false;
+  const name = strProp(inner, "name");
+  if (name === null || tracker.poisoned.has(name)) return false;
+  return tracker.savedOriginals.get(name) === target;
+};
+
 export const scanTestSourceHygiene = ({
   source,
   filePath = "test.ts",
@@ -907,6 +1208,7 @@ export const scanTestSourceHygiene = ({
   }
 
   const aliases = collectVitestAliases(programBody);
+  const bindings = collectSavedOriginals(programBody, aliases);
   const mutations: Array<TestSourceMutationHit> = [];
   const activeResets: Array<TestSourceResetHit> = [];
   const deadBranchResets: Array<TestSourceResetHit> = [];
@@ -937,17 +1239,14 @@ export const scanTestSourceHygiene = ({
     insideDeferredFn: boolean
   ): void => {
     if (Arr.isArray(node)) {
-      let terminated = false;
+      let curCtx: ExecCtx = ctx;
       for (let i = 0; i < node.length; i += 1) {
         const item = node[i];
-        const nextCtx = terminated ? "dead" : ctx;
-        scanNode(item, hook, nextCtx, insideDeferredFn);
-        if (
-          isRec(item) &&
-          (item["type"] === "ReturnStatement" ||
-            item["type"] === "ThrowStatement")
-        ) {
-          terminated = true;
+        scanNode(item, hook, curCtx, insideDeferredFn);
+        if (definitelyTerminates(item)) {
+          curCtx = "dead";
+        } else if (mayTerminate(item)) {
+          curCtx = downgrade(curCtx, "conditional");
         }
       }
       return;
@@ -1071,7 +1370,12 @@ export const scanTestSourceHygiene = ({
     if (t === "AssignmentExpression") {
       const hit = targetOfGlobalMember(node["left"]);
       if (hit !== null) {
-        if (hook !== null && !insideDeferredFn) {
+        const isValidRestore =
+          hook !== null &&
+          !insideDeferredFn &&
+          node["operator"] === "=" &&
+          isSavedOriginalRestore(bindings, node["right"], hit.target);
+        if (isValidRestore) {
           recordReset("explicit-global-restore", hit.target, line, hook, ctx);
         } else {
           mutations.push({ kind: hit.kind, target: hit.target, line });
@@ -1083,7 +1387,7 @@ export const scanTestSourceHygiene = ({
 
     if (t === "UpdateExpression") {
       const hit = targetOfGlobalMember(node["argument"]);
-      if (hit !== null && hook === null) {
+      if (hit !== null) {
         mutations.push({ kind: hit.kind, target: hit.target, line });
       }
       scanNode(node["argument"], hook, ctx, insideDeferredFn);
@@ -1109,12 +1413,32 @@ export const scanTestSourceHygiene = ({
 
       const detectedHook = hookKindOf(callee, aliases);
       if (detectedHook !== null && hook === null && args.length > 0) {
+        const hookCtx: ExecCtx = insideDeferredFn ? "dead" : ctx;
         const fn = args[0];
         if (isFunctionNode(fn) && isRec(fn)) {
-          scanNode(fn["body"], detectedHook, "active", false);
+          scanNode(fn["params"], detectedHook, "dead", true);
+          scanNode(fn["body"], detectedHook, hookCtx, false);
         }
         for (let i = 1; i < args.length; i += 1) {
-          scanNode(args[i], null, "active", false);
+          scanNode(args[i], null, ctx, insideDeferredFn);
+        }
+        return;
+      }
+
+      if (
+        isDescribeCall(callee, aliases) &&
+        hook === null &&
+        args.length >= 2
+      ) {
+        scanNode(callee, hook, ctx, insideDeferredFn);
+        for (let i = 0; i < args.length; i += 1) {
+          const arg = args[i];
+          if (i === args.length - 1 && isFunctionNode(arg) && isRec(arg)) {
+            scanNode(arg["params"], hook, "dead", true);
+            scanNode(arg["body"], hook, ctx, insideDeferredFn);
+          } else {
+            scanNode(arg, hook, ctx, insideDeferredFn);
+          }
         }
         return;
       }
@@ -1123,9 +1447,11 @@ export const scanTestSourceHygiene = ({
       if (viMethod !== null) {
         const resetKind = resetKindOfViMethod(viMethod);
         if (resetKind !== null) {
+          const resetTarget =
+            resetKind === "unmock" ? propKeyName(args[0], true) : null;
           recordReset(
             resetKind,
-            null,
+            resetTarget,
             line,
             insideDeferredFn ? null : hook,
             ctx
@@ -1180,13 +1506,7 @@ export const scanTestSourceHygiene = ({
 
       const objHit = isGlobalOrEnvObjectCall(callee, args);
       if (objHit !== null) {
-        if (
-          hook !== null &&
-          !insideDeferredFn &&
-          (objHit.kind === "global-assign" ||
-            objHit.kind === "global-define" ||
-            objHit.kind === "process-env-assign")
-        ) {
+        if (hook !== null && !insideDeferredFn && objHit.isDelete) {
           recordReset(
             "explicit-global-restore",
             objHit.target,
@@ -1207,8 +1527,8 @@ export const scanTestSourceHygiene = ({
     }
 
     if (isFunctionNode(node)) {
-      const nextDeferred = hook !== null ? true : insideDeferredFn;
-      scanNode(node["body"], hook, ctx, nextDeferred);
+      scanNode(node["params"], hook, "dead", true);
+      scanNode(node["body"], hook, hook === null ? ctx : "dead", true);
       return;
     }
 
@@ -1267,10 +1587,222 @@ const explicitRestoreCovers = (
   );
 };
 
+const unmockCovers = (
+  activeResets: ReadonlyArray<TestSourceResetHit>,
+  target: string | null
+): boolean => {
+  if (target === null) return false;
+  return Arr.some(
+    activeResets,
+    (r) => r.kind === "unmock" && r.target === target
+  );
+};
+
+const checkHygieneSource = (input: {
+  readonly filePath: string;
+  readonly lookupPath: string;
+  readonly inlineSource: string | undefined;
+  readonly shared: boolean;
+  readonly declaredMutations: ReadonlyArray<GlobalOrMockMutationKind>;
+  readonly declaredResets: ReadonlyArray<TeardownResetKind>;
+  readonly teardownHook: TeardownHookKind | undefined;
+  readonly sourceMap: ReadonlyMap<string, string | null> | undefined;
+  readonly scanReceiptFiles: boolean;
+  readonly violations: Array<TestReceiptIntegrityFinding>;
+}): { readonly mutating: boolean } => {
+  let sourceText: string | undefined;
+  let sourceMissing = false;
+
+  if (input.sourceMap !== undefined) {
+    if (!input.sourceMap.has(input.lookupPath)) {
+      sourceMissing = true;
+    } else {
+      const disk = input.sourceMap.get(input.lookupPath);
+      if (disk === null || disk === undefined) {
+        sourceMissing = true;
+      } else {
+        if (input.inlineSource !== undefined && input.inlineSource !== disk) {
+          input.violations.push({
+            code: "source-content-mismatch",
+            filePath: input.filePath,
+            detail: input.lookupPath,
+            message: `Inline source for ${input.filePath} differs from disk source ${input.lookupPath}`,
+          });
+          return { mutating: false };
+        }
+        sourceText = disk;
+      }
+    }
+    if (sourceMissing) {
+      input.violations.push({
+        code: "unresolved-source",
+        filePath: input.filePath,
+        detail: input.lookupPath,
+        message: `Test source file missing, unreadable, symlinked, or invalid UTF-8: ${input.lookupPath}`,
+      });
+      return { mutating: false };
+    }
+  } else if (input.inlineSource !== undefined) {
+    sourceText = input.inlineSource;
+  } else if (input.scanReceiptFiles) {
+    input.violations.push({
+      code: "unresolved-source",
+      filePath: input.filePath,
+      detail: input.lookupPath,
+      message: `Test source file missing for requested receipt scan: ${input.lookupPath}`,
+    });
+    return { mutating: false };
+  }
+
+  const scanned =
+    sourceText === undefined
+      ? undefined
+      : scanTestSourceHygiene({
+          source: sourceText,
+          filePath: input.lookupPath,
+        });
+
+  if (scanned !== undefined && scanned.parseErrors.length > 0) {
+    input.violations.push({
+      code: "unparseable-test-source",
+      filePath: input.filePath,
+      detail: scanned.parseErrors[0] ?? "syntax error",
+      message: `Unable to parse test source ${input.lookupPath}: ${scanned.parseErrors[0] ?? "syntax error"}`,
+    });
+    return { mutating: false };
+  }
+
+  const mutationHits: Array<{
+    readonly kind: GlobalOrMockMutationKind;
+    readonly target: string | null;
+    readonly fromSource: boolean;
+  }> = [];
+  if (scanned !== undefined) {
+    for (const m of scanned.mutations) {
+      mutationHits.push({ kind: m.kind, target: m.target, fromSource: true });
+    }
+  }
+  for (const k of input.declaredMutations) {
+    mutationHits.push({ kind: k, target: null, fromSource: false });
+  }
+
+  if (mutationHits.length === 0) return { mutating: false };
+  if (!input.shared) return { mutating: true };
+
+  const activeSourceResets = scanned?.activeResets ?? [];
+  let resolvedResetKinds: ReadonlyArray<TeardownResetKind> = [];
+  if (scanned !== undefined) {
+    resolvedResetKinds = Arr.map(activeSourceResets, (r) => r.kind);
+  } else if (input.teardownHook !== undefined) {
+    resolvedResetKinds = input.declaredResets;
+  }
+  const activeResetKinds = new Set<TeardownResetKind>(resolvedResetKinds);
+
+  const hasDeadReset =
+    scanned !== undefined && scanned.deadBranchResets.length > 0;
+  const hasResetModules = activeResetKinds.has("reset-modules");
+
+  if (!hasResetModules) {
+    input.violations.push({
+      code: "missing-module-reset-in-teardown",
+      filePath: input.filePath,
+      message: `Shared-worker test ${input.filePath} mutates globals/mocks without active vi.resetModules() in afterEach/afterAll`,
+    });
+    if (hasDeadReset) {
+      input.violations.push({
+        code: "dead-branch-teardown-reset",
+        filePath: input.filePath,
+        message: `Test ${input.filePath} contains dead-branch or conditional teardown reset that is not guaranteed to run`,
+      });
+    }
+  }
+
+  const needsGlobalRestore = Arr.filter(mutationHits, (m) =>
+    isGlobalMutation(m.kind)
+  );
+  const hasStubGlobal = Arr.some(
+    mutationHits,
+    (m) => m.kind === "vi-stub-global"
+  );
+  const needsEnvRestore = Arr.filter(mutationHits, (m) =>
+    isEnvMutation(m.kind)
+  );
+  const hasStubEnv = Arr.some(mutationHits, (m) => m.kind === "vi-stub-env");
+  const hasSpyGlobal = Arr.some(
+    mutationHits,
+    (m) => m.kind === "vi-spy-global"
+  );
+  const mockMutations = Arr.filter(mutationHits, (m) => isMockMutation(m.kind));
+
+  const hasUnstubAllGlobals = activeResetKinds.has("unstub-all-globals");
+  const hasUnstubAllEnvs = activeResetKinds.has("unstub-all-envs");
+  const hasRestoreAllMocks = activeResetKinds.has("restore-all-mocks");
+  const hasUnmock = activeResetKinds.has("unmock");
+
+  const stubGlobalUncovered = hasStubGlobal && !hasUnstubAllGlobals;
+  const directGlobalUncovered = Arr.some(needsGlobalRestore, (m) => {
+    if (!m.fromSource) return !activeResetKinds.has("explicit-global-restore");
+    return !explicitRestoreCovers(activeSourceResets, m.target);
+  });
+  if (stubGlobalUncovered || directGlobalUncovered) {
+    input.violations.push({
+      code: "missing-global-restore-in-teardown",
+      filePath: input.filePath,
+      message: `Shared-worker test ${input.filePath} mutates globals without vi.unstubAllGlobals() or matching restoration in afterEach/afterAll`,
+    });
+  }
+
+  const stubEnvUncovered = hasStubEnv && !hasUnstubAllEnvs;
+  const directEnvUncovered = Arr.some(needsEnvRestore, (m) => {
+    if (!m.fromSource) return !activeResetKinds.has("explicit-global-restore");
+    return !explicitRestoreCovers(activeSourceResets, m.target);
+  });
+  if (stubEnvUncovered || directEnvUncovered) {
+    input.violations.push({
+      code: "missing-env-restore-in-teardown",
+      filePath: input.filePath,
+      message: `Shared-worker test ${input.filePath} mutates process.env without vi.unstubAllEnvs() or matching restoration in afterEach/afterAll`,
+    });
+  }
+
+  if (hasSpyGlobal && !hasRestoreAllMocks) {
+    input.violations.push({
+      code: "missing-mock-restore-in-teardown",
+      filePath: input.filePath,
+      message: `Shared-worker test ${input.filePath} spies on globals without vi.restoreAllMocks() in afterEach/afterAll`,
+    });
+  }
+
+  const mockUncovered = Arr.some(mockMutations, (m) => {
+    if (!m.fromSource) return !hasUnmock;
+    if (m.kind === "vi-hoisted-mock") return !hasUnmock;
+    return !unmockCovers(activeSourceResets, m.target);
+  });
+  if (mockUncovered) {
+    input.violations.push({
+      code: "missing-mock-restore-in-teardown",
+      filePath: input.filePath,
+      message: `Shared-worker test ${input.filePath} mocks modules without matching vi.unmock()/vi.doUnmock() in afterEach/afterAll`,
+    });
+  }
+
+  if (hasDeadReset && hasResetModules) {
+    input.violations.push({
+      code: "dead-branch-teardown-reset",
+      filePath: input.filePath,
+      message: `Test ${input.filePath} contains dead-branch or conditional teardown reset`,
+    });
+  }
+
+  return { mutating: true };
+};
+
 const evaluateHygiene = (input: {
   readonly records: ReadonlyArray<TestFileHygieneRecord>;
   readonly pool: TestReceiptWorkerPool | undefined;
   readonly sourceMap: ReadonlyMap<string, string | null> | undefined;
+  readonly scanReceiptFiles: boolean;
+  readonly receiptFileSet: ReadonlySet<string>;
   readonly violations: Array<TestReceiptIntegrityFinding>;
 }): {
   readonly checkedHygieneFiles: ReadonlyArray<string>;
@@ -1282,7 +1814,11 @@ const evaluateHygiene = (input: {
   let sharedWorkerFiles = 0;
   let mutatingFiles = 0;
 
-  for (const rec of input.records) {
+  const sortedRecords = kit.sortBy(input.records, (h) =>
+    canonicalJson([h.filePath, canonicalJson(canonicalHygieneRecord(h))])
+  );
+
+  for (const rec of sortedRecords) {
     if (seenPaths.has(rec.filePath)) {
       input.violations.push({
         code: "duplicate-hygiene-record",
@@ -1298,183 +1834,41 @@ const evaluateHygiene = (input: {
     if (shared) sharedWorkerFiles += 1;
 
     const lookupPath = rec.sourcePath ?? rec.filePath;
-    let sourceText: string | undefined;
-    let sourceMissing = false;
+    const primary = checkHygieneSource({
+      filePath: rec.filePath,
+      lookupPath,
+      inlineSource: rec.inlineSource,
+      shared,
+      declaredMutations: rec.declaredMutations ?? [],
+      declaredResets: rec.declaredResets ?? [],
+      teardownHook: rec.teardownHook,
+      sourceMap: input.sourceMap,
+      scanReceiptFiles: input.scanReceiptFiles,
+      violations: input.violations,
+    });
+    let isMutating = primary.mutating;
 
-    if (input.sourceMap !== undefined) {
-      if (!input.sourceMap.has(lookupPath)) {
-        sourceMissing = true;
-      } else {
-        const disk = input.sourceMap.get(lookupPath);
-        if (disk === null || disk === undefined) {
-          sourceMissing = true;
-        } else {
-          if (rec.inlineSource !== undefined && rec.inlineSource !== disk) {
-            input.violations.push({
-              code: "source-content-mismatch",
-              filePath: rec.filePath,
-              detail: lookupPath,
-              message: `Inline source for ${rec.filePath} differs from disk source ${lookupPath}`,
-            });
-            continue;
-          }
-          sourceText = disk;
-        }
-      }
-      if (sourceMissing) {
-        input.violations.push({
-          code: "unresolved-source",
-          filePath: rec.filePath,
-          detail: lookupPath,
-          message: `Test source file missing, unreadable, symlinked, or invalid UTF-8: ${lookupPath}`,
-        });
-        continue;
-      }
-    } else if (rec.inlineSource !== undefined) {
-      sourceText = rec.inlineSource;
-    }
-
-    const declaredMutations = rec.declaredMutations ?? [];
-    const declaredResets = rec.declaredResets ?? [];
-    const scanned =
-      sourceText === undefined
-        ? undefined
-        : scanTestSourceHygiene({ source: sourceText, filePath: lookupPath });
-
-    if (scanned !== undefined && scanned.parseErrors.length > 0) {
-      input.violations.push({
-        code: "unparseable-test-source",
+    if (
+      input.scanReceiptFiles &&
+      lookupPath !== rec.filePath &&
+      input.receiptFileSet.has(rec.filePath)
+    ) {
+      const actual = checkHygieneSource({
         filePath: rec.filePath,
-        detail: scanned.parseErrors[0] ?? "syntax error",
-        message: `Unable to parse test source ${lookupPath}: ${scanned.parseErrors[0] ?? "syntax error"}`,
+        lookupPath: rec.filePath,
+        inlineSource: undefined,
+        shared,
+        declaredMutations: [],
+        declaredResets: [],
+        teardownHook: undefined,
+        sourceMap: input.sourceMap,
+        scanReceiptFiles: true,
+        violations: input.violations,
       });
-      continue;
+      if (actual.mutating) isMutating = true;
     }
 
-    const mutationHits: Array<{
-      readonly kind: GlobalOrMockMutationKind;
-      readonly target: string | null;
-      readonly fromSource: boolean;
-    }> = [];
-    if (scanned !== undefined) {
-      for (const m of scanned.mutations) {
-        mutationHits.push({ kind: m.kind, target: m.target, fromSource: true });
-      }
-    }
-    for (const k of declaredMutations) {
-      mutationHits.push({ kind: k, target: null, fromSource: false });
-    }
-
-    if (mutationHits.length === 0) continue;
-    mutatingFiles += 1;
-
-    if (!shared) continue;
-
-    const activeSourceResets = scanned?.activeResets ?? [];
-    let resolvedResetKinds: ReadonlyArray<TeardownResetKind> = [];
-    if (scanned !== undefined) {
-      resolvedResetKinds = Arr.map(activeSourceResets, (r) => r.kind);
-    } else if (rec.teardownHook !== undefined) {
-      resolvedResetKinds = declaredResets;
-    }
-    const activeResetKinds = new Set<TeardownResetKind>(resolvedResetKinds);
-
-    const hasDeadReset =
-      scanned !== undefined && scanned.deadBranchResets.length > 0;
-    const hasResetModules = activeResetKinds.has("reset-modules");
-
-    if (!hasResetModules) {
-      input.violations.push({
-        code: "missing-module-reset-in-teardown",
-        filePath: rec.filePath,
-        message: `Shared-worker test ${rec.filePath} mutates globals/mocks without active vi.resetModules() in afterEach/afterAll`,
-      });
-      if (hasDeadReset) {
-        input.violations.push({
-          code: "dead-branch-teardown-reset",
-          filePath: rec.filePath,
-          message: `Test ${rec.filePath} contains dead-branch or conditional teardown reset that is not guaranteed to run`,
-        });
-      }
-    }
-
-    const needsGlobalRestore = Arr.filter(mutationHits, (m) =>
-      isGlobalMutation(m.kind)
-    );
-    const hasStubGlobal = Arr.some(
-      mutationHits,
-      (m) => m.kind === "vi-stub-global"
-    );
-    const needsEnvRestore = Arr.filter(mutationHits, (m) =>
-      isEnvMutation(m.kind)
-    );
-    const hasStubEnv = Arr.some(mutationHits, (m) => m.kind === "vi-stub-env");
-    const hasSpyGlobal = Arr.some(
-      mutationHits,
-      (m) => m.kind === "vi-spy-global"
-    );
-    const hasMock = Arr.some(mutationHits, (m) => isMockMutation(m.kind));
-
-    const hasUnstubAllGlobals = activeResetKinds.has("unstub-all-globals");
-    const hasUnstubAllEnvs = activeResetKinds.has("unstub-all-envs");
-    const hasRestoreAllMocks = activeResetKinds.has("restore-all-mocks");
-    const hasUnmock = activeResetKinds.has("unmock");
-
-    const globalUncovered = hasStubGlobal
-      ? !hasUnstubAllGlobals
-      : Arr.some(needsGlobalRestore, (m) => {
-          if (hasUnstubAllGlobals) return false;
-          if (!m.fromSource)
-            return !activeResetKinds.has("explicit-global-restore");
-          return !explicitRestoreCovers(activeSourceResets, m.target);
-        });
-    if (globalUncovered) {
-      input.violations.push({
-        code: "missing-global-restore-in-teardown",
-        filePath: rec.filePath,
-        message: `Shared-worker test ${rec.filePath} mutates globals without vi.unstubAllGlobals() or matching restoration in afterEach/afterAll`,
-      });
-    }
-
-    const envUncovered = hasStubEnv
-      ? !hasUnstubAllEnvs
-      : Arr.some(needsEnvRestore, (m) => {
-          if (hasUnstubAllEnvs) return false;
-          if (!m.fromSource)
-            return !activeResetKinds.has("explicit-global-restore");
-          return !explicitRestoreCovers(activeSourceResets, m.target);
-        });
-    if (envUncovered) {
-      input.violations.push({
-        code: "missing-env-restore-in-teardown",
-        filePath: rec.filePath,
-        message: `Shared-worker test ${rec.filePath} mutates process.env without vi.unstubAllEnvs() or matching restoration in afterEach/afterAll`,
-      });
-    }
-
-    if (hasSpyGlobal && !hasRestoreAllMocks) {
-      input.violations.push({
-        code: "missing-mock-restore-in-teardown",
-        filePath: rec.filePath,
-        message: `Shared-worker test ${rec.filePath} spies on globals without vi.restoreAllMocks() in afterEach/afterAll`,
-      });
-    }
-
-    if (hasMock && !hasRestoreAllMocks && !hasUnmock) {
-      input.violations.push({
-        code: "missing-mock-restore-in-teardown",
-        filePath: rec.filePath,
-        message: `Shared-worker test ${rec.filePath} mocks modules without vi.restoreAllMocks() or vi.unmock() in afterEach/afterAll`,
-      });
-    }
-
-    if (hasDeadReset && hasResetModules) {
-      input.violations.push({
-        code: "dead-branch-teardown-reset",
-        filePath: rec.filePath,
-        message: `Test ${rec.filePath} contains dead-branch or conditional teardown reset`,
-      });
-    }
+    if (isMutating) mutatingFiles += 1;
   }
 
   return { checkedHygieneFiles, sharedWorkerFiles, mutatingFiles };
@@ -1517,7 +1911,7 @@ const evaluateValidated = (
   }
 
   const requiredSet = new Set<string>();
-  const requiredInput = input.requiredFiles ?? [];
+  const requiredInput = sortStrings(input.requiredFiles ?? []);
   for (const req of requiredInput) {
     if (requiredSet.has(req)) {
       violations.push({
@@ -1538,6 +1932,10 @@ const evaluateValidated = (
     });
   }
 
+  const sortedFiles = kit.sortBy(input.files, (f) =>
+    canonicalJson([f.filePath, canonicalJson(canonicalFileEntry(f))])
+  );
+
   const seenFiles = new Set<string>();
   const checkedFiles: Array<string> = [];
   let sumPassed = 0;
@@ -1546,8 +1944,10 @@ const evaluateValidated = (
   let sumTodo = 0;
   let sumPending = 0;
   let sumAssertions = 0;
+  let validPassedTests = 0;
+  let validExecutedAssertions = 0;
 
-  for (const file of input.files) {
+  for (const file of sortedFiles) {
     if (seenFiles.has(file.filePath)) {
       violations.push({
         code: "duplicate-file-receipt",
@@ -1590,12 +1990,12 @@ const evaluateValidated = (
       file.skippedTests +
       file.todoTests +
       file.pendingTests;
-    if (
-      !Number.isSafeInteger(file.passedTests + file.failedTests) ||
-      !Number.isSafeInteger(file.skippedTests + file.todoTests) ||
-      !Number.isSafeInteger(sumCounts) ||
-      sumCounts !== file.totalTests
-    ) {
+    const sumMatchesTotal =
+      Number.isSafeInteger(file.passedTests + file.failedTests) &&
+      Number.isSafeInteger(file.skippedTests + file.todoTests) &&
+      Number.isSafeInteger(sumCounts) &&
+      sumCounts === file.totalTests;
+    if (!sumMatchesTotal) {
       violations.push({
         code: "inconsistent-test-counts",
         filePath: file.filePath,
@@ -1603,10 +2003,10 @@ const evaluateValidated = (
       });
     }
 
-    if (
-      file.assertionCount !== undefined &&
-      file.assertionCount !== file.executedAssertions
-    ) {
+    const assertionMatches =
+      file.assertionCount === undefined ||
+      file.assertionCount === file.executedAssertions;
+    if (!assertionMatches) {
       violations.push({
         code: "inconsistent-test-counts",
         filePath: file.filePath,
@@ -1627,6 +2027,41 @@ const evaluateValidated = (
         code: "file-status-failed",
         filePath: file.filePath,
         message: `File ${file.filePath} failed (${String(file.failedTests)} failed tests)`,
+      });
+    }
+
+    if (file.status === "failed" && file.failedTests === 0) {
+      violations.push({
+        code: "inconsistent-test-counts",
+        filePath: file.filePath,
+        message: `File ${file.filePath} reports status "failed" with 0 failed tests`,
+      });
+    } else if (
+      file.status === "skipped" &&
+      (file.skippedTests === 0 || file.passedTests > 0)
+    ) {
+      violations.push({
+        code: "inconsistent-test-counts",
+        filePath: file.filePath,
+        message: `File ${file.filePath} reports status "skipped" with ${String(file.skippedTests)} skipped and ${String(file.passedTests)} passed tests`,
+      });
+    } else if (
+      file.status === "todo" &&
+      (file.todoTests === 0 || file.passedTests > 0)
+    ) {
+      violations.push({
+        code: "inconsistent-test-counts",
+        filePath: file.filePath,
+        message: `File ${file.filePath} reports status "todo" with ${String(file.todoTests)} todo and ${String(file.passedTests)} passed tests`,
+      });
+    } else if (
+      file.status === "pending" &&
+      (file.pendingTests === 0 || file.passedTests > 0)
+    ) {
+      violations.push({
+        code: "inconsistent-test-counts",
+        filePath: file.filePath,
+        message: `File ${file.filePath} reports status "pending" with ${String(file.pendingTests)} pending and ${String(file.passedTests)} passed tests`,
       });
     }
 
@@ -1671,6 +2106,16 @@ const evaluateValidated = (
           message: `File ${file.filePath} reports status "passed" with ${String(file.executedAssertions)} executed assertions (required >= ${String(minAssertions)})`,
         });
       }
+      if (
+        sumMatchesTotal &&
+        assertionMatches &&
+        file.failedTests === 0 &&
+        file.passedTests >= minPassed &&
+        file.executedAssertions >= minAssertions
+      ) {
+        validPassedTests += file.passedTests;
+        validExecutedAssertions += file.executedAssertions;
+      }
     } else if (isRequired && file.status !== "failed") {
       violations.push({
         code: "required-file-not-executed",
@@ -1699,28 +2144,33 @@ const evaluateValidated = (
     }
   }
 
-  if (input.files.length > 0 && (sumPassed < 1 || sumAssertions < 1)) {
+  if (
+    input.files.length > 0 &&
+    (validPassedTests < 1 || validExecutedAssertions < 1)
+  ) {
     violations.push({
       code: "vacuous-receipt",
       filePath: "<receipt>",
-      message: `Receipt executed ${String(sumPassed)} passed tests and ${String(sumAssertions)} assertions across all files (require >= 1 each)`,
+      message: `Receipt executed ${String(validPassedTests)} coherent passed tests and ${String(validExecutedAssertions)} assertions across valid passed files (require >= 1 each)`,
     });
   }
 
+  const scanReceiptFiles = input.scanReceiptFiles === true;
   const baseHygiene = input.hygiene ?? [];
   const hygieneByFile = new Set(Arr.map(baseHygiene, (h) => h.filePath));
-  const extraHygiene: Array<TestFileHygieneRecord> =
-    input.scanReceiptFiles === true
-      ? Arr.flatMap(input.files, (f) =>
-          hygieneByFile.has(f.filePath) ? [] : [{ filePath: f.filePath }]
-        )
-      : [];
+  const extraHygiene: Array<TestFileHygieneRecord> = scanReceiptFiles
+    ? Arr.flatMap([...seenFiles], (filePath) =>
+        hygieneByFile.has(filePath) ? [] : [{ filePath }]
+      )
+    : [];
   const allHygiene = [...baseHygiene, ...extraHygiene];
 
   const hygieneStats = evaluateHygiene({
     records: allHygiene,
     pool: input.workerPool,
     sourceMap,
+    scanReceiptFiles,
+    receiptFileSet: seenFiles,
     violations,
   });
 
@@ -1733,12 +2183,12 @@ const evaluateValidated = (
     totals: {
       files: seenFiles.size,
       requiredFiles: requiredSet.size,
-      passedTests: sumPassed,
+      passedTests: validPassedTests,
       failedTests: sumFailed,
       skippedTests: sumSkipped,
       todoTests: sumTodo,
       pendingTests: sumPending,
-      executedAssertions: sumAssertions,
+      executedAssertions: validExecutedAssertions,
       hygieneFiles: hygieneStats.checkedHygieneFiles.length,
       sharedWorkerFiles: hygieneStats.sharedWorkerFiles,
       mutatingFiles: hygieneStats.mutatingFiles,

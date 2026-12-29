@@ -55,7 +55,7 @@ const BASE_INPUT: C.TestReceiptIntegrityInput = {
     {
       filePath: "src/b.test.ts",
       inlineSource:
-        'import { afterAll, expect, it, vi } from "vitest";\nvi.mock("./dep");\nit("y", () => { expect(2).toBe(2); });\nafterAll(() => { vi.restoreAllMocks(); vi.resetModules(); });\n',
+        'import { afterAll, expect, it, vi } from "vitest";\nvi.mock("./dep");\nit("y", () => { expect(2).toBe(2); });\nafterAll(() => { vi.unmock("./dep"); vi.resetModules(); });\n',
     },
   ],
 };
@@ -76,16 +76,28 @@ const CLEAN_SOURCE_CASES = {
     'vi.spyOn(globalThis, "fetch");\nafterEach(() => { vi.restoreAllMocks(); vi.resetModules(); });\n',
   globalAssignExplicitRestore:
     "globalThis.foo = 1;\nafterEach(() => { delete globalThis.foo; vi.resetModules(); });\n",
+  globalAssignSavedOriginalRestore:
+    "const origFoo = globalThis.foo;\nglobalThis.foo = 1;\nafterEach(() => { globalThis.foo = origFoo; vi.resetModules(); });\n",
+  globalReflectDeleteRestore:
+    'globalThis.foo = 1;\nafterEach(() => { Reflect.deleteProperty(globalThis, "foo"); vi.resetModules(); });\n',
   globalDefineExplicitRestore:
     'Object.defineProperty(globalThis, "bar", { value: 1 });\nafterAll(() => { delete globalThis.bar; vi.resetModules(); });\n',
   envAssignExplicitRestore:
     'process.env.TOKEN = "abc";\nafterEach(() => { delete process.env.TOKEN; vi.resetModules(); });\n',
+  envSavedOriginalRestore:
+    'let prevToken;\nbeforeEach(() => { prevToken = process.env.TOKEN; });\nprocess.env.TOKEN = "abc";\nafterEach(() => { process.env.TOKEN = prevToken; vi.resetModules(); });\n',
   mockWithUnmock:
     'vi.mock("./dep");\nafterEach(() => { vi.unmock("./dep"); vi.resetModules(); });\n',
   doMockWithRestore:
-    'vi.doMock("./dep");\nafterEach(() => { vi.restoreAllMocks(); vi.resetModules(); });\n',
+    'vi.doMock("./dep");\nafterEach(() => { vi.doUnmock("./dep"); vi.resetModules(); });\n',
   hoistedWithMockAndReset:
-    'const h = vi.hoisted(() => ({ x: 1 }));\nvi.mock("./dep", () => h);\nafterEach(() => { vi.restoreAllMocks(); vi.resetModules(); });\n',
+    'const h = vi.hoisted(() => ({ x: 1 }));\nvi.mock("./dep", () => h);\nafterEach(() => { vi.unmock("./dep"); vi.resetModules(); });\n',
+  mixedStubAndDirectGlobalWithBothResets:
+    'vi.stubGlobal("a", 1);\nglobalThis.b = 2;\nafterEach(() => { vi.unstubAllGlobals(); delete globalThis.b; vi.resetModules(); });\n',
+  mixedStubAndDirectEnvWithBothResets:
+    'vi.stubEnv("A", "1");\nprocess.env.B = "2";\nafterEach(() => { vi.unstubAllEnvs(); delete process.env.B; vi.resetModules(); });\n',
+  describeScopedHook:
+    'describe("suite", () => { vi.stubGlobal("fetch", fn); afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); }); });\n',
   tryFinallyReset:
     'vi.stubGlobal("fetch", fn);\nafterEach(() => { try { noop(); } finally { vi.unstubAllGlobals(); vi.resetModules(); } });\n',
   aliasedVitestImport:
@@ -101,11 +113,17 @@ const CLEAN_SOURCE_NAMES = [
   "stubEnvWithReset",
   "spyGlobalWithReset",
   "globalAssignExplicitRestore",
+  "globalAssignSavedOriginalRestore",
+  "globalReflectDeleteRestore",
   "globalDefineExplicitRestore",
   "envAssignExplicitRestore",
+  "envSavedOriginalRestore",
   "mockWithUnmock",
   "doMockWithRestore",
   "hoistedWithMockAndReset",
+  "mixedStubAndDirectGlobalWithBothResets",
+  "mixedStubAndDirectEnvWithBothResets",
+  "describeScopedHook",
   "tryFinallyReset",
   "aliasedVitestImport",
   "namespaceVitestImport",
@@ -203,11 +221,7 @@ it.effect(
             filePath: "src/a.test.ts",
             teardownHook: "afterEach",
             declaredMutations: ["global-assign", "process-env-assign"],
-            declaredResets: [
-              "reset-modules",
-              "unstub-all-globals",
-              "unstub-all-envs",
-            ],
+            declaredResets: ["reset-modules", "explicit-global-restore"],
           },
         ],
       };
@@ -268,12 +282,13 @@ const EXPECTED_RECEIPT_CODES: Readonly<
     "insufficient-executed-assertions",
     "vacuous-receipt",
   ],
-  belowPolicyMinPassed: ["zero-executed-passed-tests"],
+  belowPolicyMinPassed: ["zero-executed-passed-tests", "vacuous-receipt"],
   zeroAssertionsOnPassed: [
     "insufficient-executed-assertions",
     "vacuous-receipt",
   ],
   zeroAssertionsOnNonPassedWithPassedTests: [
+    "inconsistent-test-counts",
     "insufficient-executed-assertions",
     "vacuous-receipt",
   ],
@@ -284,8 +299,8 @@ const EXPECTED_RECEIPT_CODES: Readonly<
     "vacuous-receipt",
   ],
   fileStatusFailed: ["file-status-failed", "vacuous-receipt"],
-  countSumMismatch: ["inconsistent-test-counts"],
-  assertionCountMismatch: ["inconsistent-test-counts"],
+  countSumMismatch: ["inconsistent-test-counts", "vacuous-receipt"],
+  assertionCountMismatch: ["inconsistent-test-counts", "vacuous-receipt"],
   weakPolicyMinPassed: ["weak-parser-policy"],
   weakPolicyMinAssertions: ["weak-parser-policy"],
   weakPolicyNoRequireCounts: ["weak-parser-policy"],
@@ -574,12 +589,32 @@ const HYGIENE_FAULTS = [
   "globalObjAssignNoReset",
   "globalDefineNoReset",
   "globalWrongTargetRestore",
+  "globalDeleteWrongTarget",
+  "globalConstantWriteInTeardown",
+  "globalStandaloneWriteInTeardown",
+  "globalPoisonedOriginalRestore",
+  "globalShadowedOriginalRestore",
+  "globalWrongOriginalRestore",
+  "globalCapturedInsideTeardownRestore",
+  "globalDefineInTeardown",
+  "globalUpdateInTeardown",
+  "directGlobalWithUnstubAllOnly",
+  "directEnvWithUnstubAllOnly",
+  "mixedStubAndDirectGlobalMissingDirect",
+  "mixedStubAndDirectGlobalMissingStub",
+  "mixedStubAndDirectEnvMissingDirect",
+  "mixedStubAndDirectEnvMissingStub",
   "envAssignNoReset",
   "stubGlobalNoReset",
   "stubGlobalOnlyResetModules",
   "stubEnvOnlyResetModules",
   "spyGlobalOnlyResetModules",
   "mockOnlyResetModules",
+  "mockWrongDoUnmockTarget",
+  "mockSpyRestoreOnly",
+  "mockDynamicSpecifier",
+  "mockDynamicUnmockSpecifier",
+  "multiMockPartialUnmock",
   "doMockNoReset",
   "hoistedMockNoReset",
   "commentedOutReset",
@@ -589,11 +624,25 @@ const HYGIENE_FAULTS = [
   "deadAndShortCircuitReset",
   "deadOrShortCircuitReset",
   "deadAfterReturnReset",
+  "deadAfterIfTrueReturnReset",
+  "deadAfterIfElseReturnReset",
+  "deadAfterConditionalReturnReset",
+  "deadAfterThrowReset",
+  "deadAfterTryCatchReturnReset",
+  "hookInsideIfFalse",
+  "hookInsideConditionalIf",
+  "hookInsideUncalledHelper",
+  "hookInsideDescribeSkip",
+  "hookInsideDeadDescribe",
   "deadTernaryReset",
   "conditionalDynamicIfReset",
   "resetInsideTryBlock",
   "resetInsideDeferredFn",
   "resetOutsideTeardown",
+  "paramDefaultMutationFunction",
+  "paramDefaultMutationArrow",
+  "paramDefaultMutationDestructure",
+  "paramDefaultMutationTeardown",
   "declaredMutationWithoutHook",
   "declaredMutationMissingReset",
   "declaredResetCannotMaskBadSource",
@@ -647,6 +696,128 @@ const HYGIENE_FAULT_SOURCE: Readonly<
     },
     codes: ["missing-global-restore-in-teardown"],
   },
+  globalDeleteWrongTarget: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "globalThis.foo = 1;\nglobalThis.bar = 2;\nafterEach(() => { delete globalThis.bar; vi.resetModules(); });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  globalConstantWriteInTeardown: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "globalThis.foo = 1;\nafterEach(() => { globalThis.foo = 2; vi.resetModules(); });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  globalStandaloneWriteInTeardown: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource: "afterEach(() => { globalThis.x = 1; });\n",
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  globalPoisonedOriginalRestore: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "let orig = globalThis.foo;\norig = 2;\nglobalThis.foo = 1;\nafterEach(() => { globalThis.foo = orig; vi.resetModules(); });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  globalShadowedOriginalRestore: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "const orig = globalThis.foo;\nglobalThis.foo = 1;\nafterEach(() => { const orig = 2; globalThis.foo = orig; vi.resetModules(); });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  globalWrongOriginalRestore: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "const origBar = globalThis.bar;\nglobalThis.foo = 1;\nafterEach(() => { globalThis.foo = origBar; vi.resetModules(); });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  globalCapturedInsideTeardownRestore: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "globalThis.foo = 1;\nafterEach(() => { const orig = globalThis.foo; globalThis.foo = orig; vi.resetModules(); });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  globalDefineInTeardown: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'globalThis.foo = 1;\nafterEach(() => { Object.defineProperty(globalThis, "foo", { value: 2 }); vi.resetModules(); });\n',
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  globalUpdateInTeardown: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "afterEach(() => { globalThis.x++; vi.resetModules(); });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  directGlobalWithUnstubAllOnly: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "globalThis.x = 1;\nafterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  directEnvWithUnstubAllOnly: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'process.env.X = "1";\nafterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });\n',
+    },
+    codes: ["missing-env-restore-in-teardown"],
+  },
+  mixedStubAndDirectGlobalMissingDirect: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("a", 1);\nglobalThis.b = 2;\nafterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });\n',
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  mixedStubAndDirectGlobalMissingStub: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("a", 1);\nglobalThis.b = 2;\nafterEach(() => { delete globalThis.b; vi.resetModules(); });\n',
+    },
+    codes: ["missing-global-restore-in-teardown"],
+  },
+  mixedStubAndDirectEnvMissingDirect: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubEnv("A", "1");\nprocess.env.B = "2";\nafterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });\n',
+    },
+    codes: ["missing-env-restore-in-teardown"],
+  },
+  mixedStubAndDirectEnvMissingStub: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubEnv("A", "1");\nprocess.env.B = "2";\nafterEach(() => { delete process.env.B; vi.resetModules(); });\n',
+    },
+    codes: ["missing-env-restore-in-teardown"],
+  },
   envAssignNoReset: {
     rec: {
       filePath: "src/a.test.ts",
@@ -696,6 +867,46 @@ const HYGIENE_FAULT_SOURCE: Readonly<
       filePath: "src/a.test.ts",
       inlineSource:
         'vi.mock("./dep");\nafterEach(() => { vi.resetModules(); });\n',
+    },
+    codes: ["missing-mock-restore-in-teardown"],
+  },
+  mockWrongDoUnmockTarget: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.mock("./a");\nafterEach(() => { vi.doUnmock("./b"); vi.resetModules(); });\n',
+    },
+    codes: ["missing-mock-restore-in-teardown"],
+  },
+  mockSpyRestoreOnly: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.mock("./a");\nafterEach(() => { vi.restoreAllMocks(); vi.resetModules(); });\n',
+    },
+    codes: ["missing-mock-restore-in-teardown"],
+  },
+  mockDynamicSpecifier: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'const p = "./a";\nvi.mock(p);\nafterEach(() => { vi.unmock("./a"); vi.resetModules(); });\n',
+    },
+    codes: ["missing-mock-restore-in-teardown"],
+  },
+  mockDynamicUnmockSpecifier: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'const p = "./a";\nvi.mock("./a");\nafterEach(() => { vi.unmock(p); vi.resetModules(); });\n',
+    },
+    codes: ["missing-mock-restore-in-teardown"],
+  },
+  multiMockPartialUnmock: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.mock("./a");\nvi.doMock("./b");\nafterEach(() => { vi.unmock("./a"); vi.resetModules(); });\n',
     },
     codes: ["missing-mock-restore-in-teardown"],
   },
@@ -800,6 +1011,126 @@ const HYGIENE_FAULT_SOURCE: Readonly<
       "missing-global-restore-in-teardown",
     ],
   },
+  deadAfterIfTrueReturnReset: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nafterEach(() => { if (true) return; vi.resetModules(); vi.unstubAllGlobals(); });\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  deadAfterIfElseReturnReset: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nafterEach(() => { if (flag) return; else return; vi.resetModules(); vi.unstubAllGlobals(); });\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  deadAfterConditionalReturnReset: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nafterEach(() => { if (flag) return; vi.resetModules(); vi.unstubAllGlobals(); });\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  deadAfterThrowReset: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nafterEach(() => { throw new Error("boom"); vi.resetModules(); vi.unstubAllGlobals(); });\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  deadAfterTryCatchReturnReset: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nafterEach(() => { try { return; } catch { return; } vi.resetModules(); vi.unstubAllGlobals(); });\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  hookInsideIfFalse: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nif (false) { afterEach(() => { vi.resetModules(); vi.unstubAllGlobals(); }); }\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  hookInsideConditionalIf: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nif (flag) { afterEach(() => { vi.resetModules(); vi.unstubAllGlobals(); }); }\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  hookInsideUncalledHelper: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nfunction register() { afterEach(() => { vi.resetModules(); vi.unstubAllGlobals(); }); }\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  hookInsideDescribeSkip: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\ndescribe.skip("s", () => { afterEach(() => { vi.resetModules(); vi.unstubAllGlobals(); }); });\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  hookInsideDeadDescribe: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        'vi.stubGlobal("fetch", fn);\nif (false) { describe("s", () => { afterEach(() => { vi.resetModules(); vi.unstubAllGlobals(); }); }); }\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "dead-branch-teardown-reset",
+      "missing-global-restore-in-teardown",
+    ],
+  },
   deadTernaryReset: {
     rec: {
       filePath: "src/a.test.ts",
@@ -862,12 +1193,50 @@ const HYGIENE_FAULT_SOURCE: Readonly<
     rec: {
       filePath: "src/a.test.ts",
       declaredMutations: ["vi-mock"],
-      declaredResets: ["reset-modules", "restore-all-mocks"],
+      declaredResets: ["reset-modules", "unmock"],
     },
     codes: [
       "missing-module-reset-in-teardown",
       "missing-mock-restore-in-teardown",
     ],
+  },
+  paramDefaultMutationFunction: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource: "function init(x = (globalThis.x = 1)) { return x; }\n",
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  paramDefaultMutationArrow: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource: 'const f = (x = (process.env.A = "1")) => x;\n',
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "missing-env-restore-in-teardown",
+    ],
+  },
+  paramDefaultMutationDestructure: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource: "const g = ({ a = (globalThis.y = 1) } = {}) => a;\n",
+    },
+    codes: [
+      "missing-module-reset-in-teardown",
+      "missing-global-restore-in-teardown",
+    ],
+  },
+  paramDefaultMutationTeardown: {
+    rec: {
+      filePath: "src/a.test.ts",
+      inlineSource:
+        "afterEach((x = (globalThis.z = 1)) => { vi.resetModules(); void x; });\n",
+    },
+    codes: ["missing-global-restore-in-teardown"],
   },
   declaredMutationMissingReset: {
     rec: {
@@ -1171,5 +1540,252 @@ it.effect(
         }),
         ["src/a.test.ts", "src/alt.ts", "src/b.test.ts"]
       );
+
+      const dupSourcesRes = C.evaluateTestReceiptIntegritySeamWithSources({
+        input: {
+          ...BASE_INPUT,
+          files: [BASE_FILE_A],
+          requiredFiles: ["src/a.test.ts"],
+          hygiene: [{ filePath: "src/a.test.ts" }],
+        },
+        sources: [
+          { path: "src/a.test.ts", content: "const a = 1;\n" },
+          { path: "src/a.test.ts", content: "globalThis.leak = 1;\n" },
+        ],
+      });
+      assert.isFalse(dupSourcesRes.accepted);
+      assert.sameMembers(violationCodes(dupSourcesRes), ["invalid-input"]);
+      assert.include(
+        dupSourcesRes.violations[0]?.message ?? "",
+        "duplicate source path"
+      );
+
+      const { hygiene: _unusedHygiene, ...baseWithoutHygiene } = BASE_INPUT;
+      const scanNoSources = C.evaluateTestReceiptIntegritySeam({
+        ...baseWithoutHygiene,
+        scanReceiptFiles: true,
+        files: [BASE_FILE_A],
+        requiredFiles: ["src/a.test.ts"],
+      });
+      assert.isFalse(scanNoSources.accepted);
+      assert.sameMembers(violationCodes(scanNoSources), ["unresolved-source"]);
+
+      const scanAltSourceNoDisk = C.evaluateTestReceiptIntegritySeam({
+        ...BASE_INPUT,
+        scanReceiptFiles: true,
+        files: [BASE_FILE_A],
+        requiredFiles: ["src/a.test.ts"],
+        hygiene: [
+          {
+            filePath: "src/a.test.ts",
+            sourcePath: "src/b.ts",
+            inlineSource: "const clean = 1;\n",
+          },
+        ],
+      });
+      assert.isFalse(scanAltSourceNoDisk.accepted);
+      assert.sameMembers(violationCodes(scanAltSourceNoDisk), [
+        "unresolved-source",
+      ]);
+
+      const scanAltSourceWithLeakingActual =
+        C.evaluateTestReceiptIntegritySeamWithSources({
+          input: {
+            ...BASE_INPUT,
+            scanReceiptFiles: true,
+            files: [BASE_FILE_A],
+            requiredFiles: ["src/a.test.ts"],
+            hygiene: [
+              {
+                filePath: "src/a.test.ts",
+                sourcePath: "src/b.ts",
+              },
+            ],
+          },
+          sources: [
+            { path: "src/b.ts", content: "const clean = 1;\n" },
+            { path: "src/a.test.ts", content: "globalThis.leak = 1;\n" },
+          ],
+        });
+      assert.isFalse(scanAltSourceWithLeakingActual.accepted);
+      assert.sameMembers(violationCodes(scanAltSourceWithLeakingActual), [
+        "missing-module-reset-in-teardown",
+        "missing-global-restore-in-teardown",
+      ]);
+
+      const incoherentStatuses: ReadonlyArray<C.TestReceiptFileEntry> = [
+        {
+          ...BASE_FILE_A,
+          filePath: "src/s1.test.ts",
+          status: "skipped",
+          totalTests: 2,
+          passedTests: 1,
+          skippedTests: 1,
+          executedAssertions: 2,
+          assertionCount: 2,
+        },
+        {
+          ...BASE_FILE_A,
+          filePath: "src/s2.test.ts",
+          status: "skipped",
+          totalTests: 0,
+          passedTests: 0,
+          skippedTests: 0,
+          executedAssertions: 0,
+          assertionCount: 0,
+        },
+        {
+          ...BASE_FILE_A,
+          filePath: "src/t1.test.ts",
+          status: "todo",
+          totalTests: 1,
+          passedTests: 1,
+          todoTests: 0,
+          executedAssertions: 1,
+          assertionCount: 1,
+        },
+        {
+          ...BASE_FILE_A,
+          filePath: "src/p1.test.ts",
+          status: "pending",
+          totalTests: 1,
+          passedTests: 1,
+          pendingTests: 0,
+          executedAssertions: 1,
+          assertionCount: 1,
+        },
+        {
+          ...BASE_FILE_A,
+          filePath: "src/f1.test.ts",
+          status: "failed",
+          totalTests: 1,
+          passedTests: 1,
+          failedTests: 0,
+          executedAssertions: 1,
+          assertionCount: 1,
+        },
+      ];
+      for (const entry of incoherentStatuses) {
+        const res = C.evaluateTestReceiptIntegritySeam({
+          schemaVersion: C.TEST_RECEIPT_INTEGRITY_SCHEMA_VERSION,
+          receiptId: `incoherent-${entry.filePath}`,
+          files: [entry],
+          requiredFiles: [],
+        });
+        assert.isFalse(res.accepted, entry.filePath);
+        assert.include(
+          violationCodes(res),
+          "inconsistent-test-counts",
+          entry.filePath
+        );
+        assert.strictEqual(res.totals.passedTests, 0, entry.filePath);
+        assert.strictEqual(res.totals.executedAssertions, 0, entry.filePath);
+        assert.include(violationCodes(res), "vacuous-receipt", entry.filePath);
+      }
+
+      const mixedTotals = C.evaluateTestReceiptIntegritySeam({
+        schemaVersion: C.TEST_RECEIPT_INTEGRITY_SCHEMA_VERSION,
+        receiptId: "mixed-totals",
+        parserPolicy: {
+          minExecutedPassedTests: 2,
+          minExecutedAssertions: 3,
+          requireExecutedCountsOnPassed: true,
+        },
+        requiredFiles: [],
+        files: [
+          {
+            filePath: "src/good.test.ts",
+            status: "passed",
+            totalTests: 2,
+            passedTests: 2,
+            failedTests: 0,
+            skippedTests: 0,
+            todoTests: 0,
+            pendingTests: 0,
+            executedAssertions: 3,
+          },
+          {
+            filePath: "src/bad-sum.test.ts",
+            status: "passed",
+            totalTests: 99,
+            passedTests: 5,
+            failedTests: 0,
+            skippedTests: 0,
+            todoTests: 0,
+            pendingTests: 0,
+            executedAssertions: 10,
+          },
+          {
+            filePath: "src/short.test.ts",
+            status: "passed",
+            totalTests: 1,
+            passedTests: 1,
+            failedTests: 0,
+            skippedTests: 0,
+            todoTests: 0,
+            pendingTests: 0,
+            executedAssertions: 5,
+          },
+        ],
+      });
+      assert.isFalse(mixedTotals.accepted);
+      assert.strictEqual(mixedTotals.totals.passedTests, 2);
+      assert.strictEqual(mixedTotals.totals.executedAssertions, 3);
+
+      const dupFile1: C.TestReceiptFileEntry = {
+        ...BASE_FILE_A,
+        passedTests: 3,
+        totalTests: 3,
+        executedAssertions: 5,
+        assertionCount: 5,
+      };
+      const dupFile2: C.TestReceiptFileEntry = {
+        ...BASE_FILE_A,
+        passedTests: 1,
+        totalTests: 1,
+        executedAssertions: 1,
+        assertionCount: 1,
+      };
+      const dupFilesA = C.evaluateTestReceiptIntegritySeam({
+        schemaVersion: C.TEST_RECEIPT_INTEGRITY_SCHEMA_VERSION,
+        receiptId: "dup-files",
+        files: [dupFile1, dupFile2],
+        requiredFiles: ["src/a.test.ts"],
+      });
+      const dupFilesB = C.evaluateTestReceiptIntegritySeam({
+        schemaVersion: C.TEST_RECEIPT_INTEGRITY_SCHEMA_VERSION,
+        receiptId: "dup-files",
+        files: [dupFile2, dupFile1],
+        requiredFiles: ["src/a.test.ts"],
+      });
+      assert.isFalse(dupFilesA.accepted);
+      assert.strictEqual(dupFilesA.verdictDigest, dupFilesB.verdictDigest);
+      assert.deepStrictEqual(dupFilesA.totals, dupFilesB.totals);
+
+      const dupHyg1: C.TestFileHygieneRecord = {
+        filePath: "src/a.test.ts",
+        inlineSource: "const clean = 1;\n",
+      };
+      const dupHyg2: C.TestFileHygieneRecord = {
+        filePath: "src/a.test.ts",
+        inlineSource: "globalThis.leak = 1;\n",
+      };
+      const dupHygA = C.evaluateTestReceiptIntegritySeam({
+        schemaVersion: C.TEST_RECEIPT_INTEGRITY_SCHEMA_VERSION,
+        receiptId: "dup-hyg",
+        files: [BASE_FILE_A],
+        requiredFiles: ["src/a.test.ts"],
+        hygiene: [dupHyg1, dupHyg2],
+      });
+      const dupHygB = C.evaluateTestReceiptIntegritySeam({
+        schemaVersion: C.TEST_RECEIPT_INTEGRITY_SCHEMA_VERSION,
+        receiptId: "dup-hyg",
+        files: [BASE_FILE_A],
+        requiredFiles: ["src/a.test.ts"],
+        hygiene: [dupHyg2, dupHyg1],
+      });
+      assert.isFalse(dupHygA.accepted);
+      assert.strictEqual(dupHygA.verdictDigest, dupHygB.verdictDigest);
+      assert.deepStrictEqual(dupHygA.totals, dupHygB.totals);
     })
 );

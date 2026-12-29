@@ -25519,7 +25519,10 @@
       ]
     },
     "packages/core/src/contract/test-receipt-integrity-seam.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/test-receipt-integrity-seam.ts"],
+      "covers": [
+        "packages/core/src/contract/test-receipt-integrity-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
       "timeoutSeconds": 120,
       "breaks": [
         {
@@ -25614,14 +25617,14 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "sumCounts !== file.totalTests",
-          "replace": "false",
+          "find": "sumCounts === file.totalTests",
+          "replace": "true",
           "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "file.assertionCount !== file.executedAssertions",
-          "replace": "false",
+          "find": "file.assertionCount === file.executedAssertions",
+          "replace": "true",
           "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
         },
         {
@@ -25656,8 +25659,14 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "input.files.length > 0 && (sumPassed < 1 || sumAssertions < 1)",
-          "replace": "input.files.length > 0 && false",
+          "find": "if (seen.has(s.path)) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "    input.files.length > 0 &&\n    (validPassedTests < 1 || validExecutedAssertions < 1)",
+          "replace": "    input.files.length > 0 && false",
           "killedBy": "rejects skipped-only, todo-only, zero-assertion, failed, inconsistent, and weak-policy receipts"
         },
         {
@@ -25668,8 +25677,32 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "if (rec.inlineSource !== undefined && rec.inlineSource !== disk) {",
+          "find": "if (input.inlineSource !== undefined && input.inlineSource !== disk) {",
           "replace": "if (false) {",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "} else if (input.scanReceiptFiles) {",
+          "replace": "} else if (false) {",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "      input.scanReceiptFiles &&\n      lookupPath !== rec.filePath &&\n      input.receiptFileSet.has(rec.filePath)",
+          "replace": "      false",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "      file.status === \"skipped\" &&\n      (file.skippedTests === 0 || file.passedTests > 0)",
+          "replace": "      false",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "      if (\n        sumMatchesTotal &&\n        assertionMatches &&\n        file.failedTests === 0 &&\n        file.passedTests >= minPassed &&\n        file.executedAssertions >= minAssertions\n      ) {\n        validPassedTests += file.passedTests;",
+          "replace": "      if (true) {\n        validPassedTests += file.passedTests;",
           "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
         },
         {
@@ -25698,13 +25731,13 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "if (globalUncovered) {",
+          "find": "if (stubGlobalUncovered || directGlobalUncovered) {",
           "replace": "if (false) {",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "if (envUncovered) {",
+          "find": "if (stubEnvUncovered || directEnvUncovered) {",
           "replace": "if (false) {",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
         },
@@ -25716,7 +25749,7 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "if (hasMock && !hasRestoreAllMocks && !hasUnmock) {",
+          "find": "if (mockUncovered) {",
           "replace": "if (false) {",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
         },
@@ -25728,15 +25761,63 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "terminated = true;",
-          "replace": "terminated = false;",
+          "find": "curCtx = \"dead\";",
+          "replace": "curCtx = ctx;",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "const nextDeferred = hook !== null ? true : insideDeferredFn;",
-          "replace": "const nextDeferred = insideDeferredFn;",
+          "find": "curCtx = downgrade(curCtx, \"conditional\");",
+          "replace": "curCtx = ctx;",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "const hookCtx: ExecCtx = insideDeferredFn ? \"dead\" : ctx;",
+          "replace": "const hookCtx: ExecCtx = \"active\";",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "isSavedOriginalRestore(bindings, node[\"right\"], hit.target)",
+          "replace": "true",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "const directGlobalUncovered = Arr.some(needsGlobalRestore, (m) => {",
+          "replace": "const directGlobalUncovered = !hasUnstubAllGlobals && Arr.some(needsGlobalRestore, (m) => {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "const directEnvUncovered = Arr.some(needsEnvRestore, (m) => {",
+          "replace": "const directEnvUncovered = !hasUnstubAllEnvs && Arr.some(needsEnvRestore, (m) => {",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "    (r) => r.kind === \"unmock\" && r.target === target",
+          "replace": "    (r) => r.kind === \"unmock\"",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "      scanNode(node[\"params\"], hook, \"dead\", true);\n      scanNode(node[\"body\"], hook, hook === null ? ctx : \"dead\", true);",
+          "replace": "      scanNode(node[\"body\"], hook, hook === null ? ctx : \"dead\", true);",
+          "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "  const sortedFiles = kit.sortBy(input.files, (f) =>\n    canonicalJson([f.filePath, canonicalJson(canonicalFileEntry(f))])\n  );",
+          "replace": "  const sortedFiles = input.files;",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
+        },
+        {
+          "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
+          "find": "  const sortedRecords = kit.sortBy(input.records, (h) =>\n    canonicalJson([h.filePath, canonicalJson(canonicalHygieneRecord(h))])\n  );",
+          "replace": "  const sortedRecords = input.records;",
+          "killedBy": "fails closed on strict JSON tampering, prototype keys, bounds, and source mismatches"
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
@@ -25758,6 +25839,7 @@
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
       "timeoutSeconds": 120,

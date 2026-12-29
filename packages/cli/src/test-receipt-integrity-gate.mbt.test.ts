@@ -381,6 +381,7 @@ it.effect(
 const DISK_FAULTS = [
   "valid",
   "validScanReceiptFiles",
+  "scanReceiptFilesAltSourceLeakingActual",
   "missingSource",
   "unresetMutation",
   "commentOnlyReset",
@@ -404,6 +405,10 @@ const DISK_EXPECTED: Readonly<
 > = {
   valid: [0, []],
   validScanReceiptFiles: [0, []],
+  scanReceiptFilesAltSourceLeakingActual: [
+    2,
+    ["missing-module-reset-in-teardown", "missing-global-restore-in-teardown"],
+  ],
   missingSource: [2, ["unresolved-source"]],
   unresetMutation: [
     2,
@@ -452,6 +457,16 @@ it.effect(
                   ...VALID_INPUT,
                   hygiene: undefined,
                   scanReceiptFiles: true,
+                });
+              } else if (fault === "scanReceiptFilesAltSourceLeakingActual") {
+                putFile(repo)("src/b.ts", "export const clean = 1;\n");
+                putFile(repo)("src/a.test.ts", "globalThis.leak = 1;\n");
+                raw = JSON.stringify({
+                  ...VALID_INPUT,
+                  scanReceiptFiles: true,
+                  hygiene: [
+                    { filePath: "src/a.test.ts", sourcePath: "src/b.ts" },
+                  ],
                 });
               } else if (fault === "missingSource") {
                 fs.rmSync(path.join(repo, "src/a.test.ts"));
@@ -544,6 +559,31 @@ it.effect(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const noCwdScanFile = path.join(dir, "no-cwd-scan.json");
+        putFile(dir)(
+          "no-cwd-scan.json",
+          JSON.stringify({
+            ...VALID_INPUT,
+            hygiene: undefined,
+            scanReceiptFiles: true,
+          })
+        );
+        const noCwdRes = yield* runCli([
+          "gate",
+          "test-receipt-integrity",
+          noCwdScanFile,
+          "--json",
+        ]);
+        assert.strictEqual(noCwdRes.exitCode, 2, noCwdRes.output);
+        const noCwdRep = yield* S.decodeEffect(ReportSchema)(noCwdRes.output);
+        assert.isFalse(noCwdRep.ok);
+        assert.sameMembers(
+          Arr.dedupe(
+            Arr.map(noCwdRep.verdict?.violations ?? [], (v) => v.code)
+          ),
+          ["unresolved-source"]
+        );
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   60_000
