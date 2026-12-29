@@ -86,7 +86,7 @@ const SPLIT_SUITES = {
     breaks: 23,
   },
   "packages/core/src/verifier/anti-theater-mint.mbt.test.ts": {
-    suites: 2,
+    suites: 3,
     breaks: 5,
   },
   "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts": {
@@ -118,7 +118,7 @@ const SPLIT_SUITES = {
     breaks: 2,
   },
   "packages/core/src/verifier/decidable-audit.mbt.test.ts": {
-    suites: 3,
+    suites: 4,
     breaks: 6,
   },
   "packages/ops/src/driver-catch-guard.mbt.test.ts": {
@@ -141,8 +141,12 @@ const SPLIT_SUITES = {
     suites: 8,
     breaks: 89,
   },
+  "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts": {
+    suites: 2,
+    breaks: 10,
+  },
   "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts": {
-    suites: 5,
+    suites: 6,
     breaks: 10,
   },
   "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
@@ -158,11 +162,15 @@ const SPLIT_SUITES = {
     breaks: 11,
   },
   "packages/core/src/verifier/meta-compare.mbt.test.ts": {
-    suites: 5,
+    suites: 6,
     breaks: 6,
   },
   "packages/core/src/verifier/meta-deps.mbt.test.ts": { suites: 5, breaks: 7 },
   "packages/core/src/verifier/meta-source.mbt.test.ts": {
+    suites: 2,
+    breaks: 3,
+  },
+  "packages/core/src/verifier/module-graph.mbt.test.ts": {
     suites: 2,
     breaks: 3,
   },
@@ -1886,7 +1894,7 @@ it.effect(
         ),
         Order.String
       );
-      assert.strictEqual(expectedLevelSuites.length, 7);
+      assert.strictEqual(expectedLevelSuites.length, 9);
       const assertFormalMatrixCovers = (
         plan: SelectPlan,
         changedFiles: ReadonlyArray<string>,
