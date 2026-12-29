@@ -24653,7 +24653,10 @@
       ]
     },
     "packages/core/src/contract/host-premise-witness-seam.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/host-premise-witness-seam.ts"],
+      "covers": [
+        "packages/core/src/contract/host-premise-witness-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
       "timeoutSeconds": 120,
       "breaks": [
         {
@@ -24784,9 +24787,105 @@
         },
         {
           "file": "packages/core/src/contract/host-premise-witness-seam.ts",
-          "find": "if (hasCircularDependency(dt.theorem, tName, catalogMap))",
+          "find": "if (closure.circular)",
           "replace": "if (false)",
           "killedBy": "enforces top-level invariant discharge of completeness premises without sorry, axioms, or cycles"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const miss of closure.missing)",
+          "replace": "for (const miss of [] as ReadonlyArray<string>)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const unv of closure.unverified)",
+          "replace": "for (const unv of [] as ReadonlyArray<string>)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const sry of closure.sorry)",
+          "replace": "for (const sry of [] as ReadonlyArray<string>)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const [depName, depBadAxioms] of closure.badAxioms)",
+          "replace": "for (const [depName, depBadAxioms] of [] as ReadonlyArray<readonly [string, ReadonlyArray<string>]>)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (hasAnyFreshnessBound && input.referenceSlot === undefined)",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (sortedHostPremises.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (sortedCompleteness.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "const assumedExprErr = checkAssumedExpressionMatchesConstraint(hp);",
+          "replace": "const assumedExprErr: string | null = null;",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (seenPaths.has(srcPath))",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "Str.replace(SCHEMA_INDEX_RE, \"[*]\")(text)",
+          "replace": "text",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "const normalizeExprForCompare = (raw: string): string =>\n  stripBalancedOuterParens(raw);",
+          "replace": "const normalizeExprForCompare = (raw: string): string => normalizeWs(raw);",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (observedRhs.stateRole !== \"abstract\")",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (observedRhs.stateVar !== abstractVar)",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "const isProofDecl = LEAN_PROOF_DECL_KINDS.has(kw);",
+          "replace": "const isProofDecl = LEAN_PROOF_DECL_KINDS.has(kw) || kw === \"axiom\";",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (Arr.some(matching, (d) => d.hasSorry))",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (kw === \"namespace\")",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
         },
         {
           "file": "packages/core/src/contract/host-premise-witness-seam.ts",
@@ -24814,8 +24913,8 @@
         },
         {
           "file": "packages/core/src/contract/host-premise-witness-seam.ts",
-          "find": "if (lhs === rhs)",
-          "replace": "if (false)",
+          "find": "const isTautology = lhsNorm === rhsNorm;",
+          "replace": "const isTautology = false;",
           "killedBy": "detects refinement-target weakening from lowered state t to abstract state u and tautologies"
         },
         {
@@ -24826,7 +24925,7 @@
         },
         {
           "file": "packages/core/src/contract/host-premise-witness-seam.ts",
-          "find": "if (!containsLeanSymbol(sanitize(sourcePath, content), theorem))",
+          "find": "if (matching.length === 0)",
           "replace": "if (false)",
           "killedBy": "verifies declared Lean source theorem symbols outside comments and strings"
         },
@@ -24867,6 +24966,7 @@
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],

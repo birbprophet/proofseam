@@ -34,7 +34,7 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 351;
+export const FORMAL_SHARD_TARGET_SECONDS = 360;
 export const CORE_SHARD_COUNT = 5;
 export const CORE_SHARD_TARGET_SECONDS = 80;
 export const DOGFOOD_SHARD_COUNT = 2;

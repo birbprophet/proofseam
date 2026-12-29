@@ -13,6 +13,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
+import * as PublicContract from "./contract.ts";
 import { runCli } from "./index.ts";
 
 const RENT_FIXTURE: C.HostParameterFixture = {
@@ -84,7 +85,7 @@ const VALID_INPUT: C.HostPremiseWitnessInput = {
 
 const SOURCE_FILES = {
   "lean/Refinement.lean":
-    "theorem lowered_agrees_dispatch : True := by trivial\n",
+    "namespace OptionHouse\ntheorem lowered_agrees_dispatch : True := by trivial\nend OptionHouse\n",
   "lean/Invariants.lean": "theorem Next.Inv.solvent : True := by trivial\n",
 } as const;
 
@@ -373,6 +374,10 @@ const DISK_FAULTS = [
   "unwiredSymbol",
   "commentOnlySymbol",
   "stringOnlySymbol",
+  "axiomDecl",
+  "sorryDecl",
+  "wrongNamespace",
+  "unicodeSuffix",
   "symlinkSource",
   "symlinkSourceAncestor",
   "invalidUtf8Source",
@@ -392,6 +397,10 @@ const DISK_EXPECTED: Readonly<
   unwiredSymbol: [2, ["unwired-theorem-symbol"]],
   commentOnlySymbol: [2, ["unwired-theorem-symbol"]],
   stringOnlySymbol: [2, ["unwired-theorem-symbol"]],
+  axiomDecl: [2, ["unwired-theorem-symbol"]],
+  sorryDecl: [2, ["completeness-discharge-sorry"]],
+  wrongNamespace: [2, ["unwired-theorem-symbol"]],
+  unicodeSuffix: [2, ["unwired-theorem-symbol"]],
   symlinkSource: [2, ["unresolved-source"]],
   symlinkSourceAncestor: [2, ["unresolved-source"]],
   invalidUtf8Source: [2, ["unresolved-source"]],
@@ -436,6 +445,26 @@ it.effect(
                 putFile(realDir)(
                   "lean/Refinement.lean",
                   'def s := "lowered_agrees_dispatch"\n'
+                );
+              } else if (fault === "axiomDecl") {
+                putFile(realDir)(
+                  "lean/Refinement.lean",
+                  "namespace OptionHouse\naxiom lowered_agrees_dispatch : False\nend OptionHouse\n"
+                );
+              } else if (fault === "sorryDecl") {
+                putFile(realDir)(
+                  "lean/Refinement.lean",
+                  "namespace OptionHouse\ntheorem lowered_agrees_dispatch : False := by sorry\nend OptionHouse\n"
+                );
+              } else if (fault === "wrongNamespace") {
+                putFile(realDir)(
+                  "lean/Refinement.lean",
+                  "namespace Other\ntheorem lowered_agrees_dispatch : True := by trivial\nend Other\n"
+                );
+              } else if (fault === "unicodeSuffix") {
+                putFile(realDir)(
+                  "lean/Refinement.lean",
+                  "namespace OptionHouse\ntheorem lowered_agrees_dispatchα : True := by trivial\nend OptionHouse\n"
                 );
               } else if (fault === "symlinkSource") {
                 const outside = path.join(work, "outside.lean");
@@ -508,6 +537,55 @@ it.effect(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        assert.strictEqual(
+          PublicContract.evaluateHostPremiseWitnessSeam,
+          C.evaluateHostPremiseWitnessSeam
+        );
+        assert.strictEqual(
+          PublicContract.evaluateHostPremiseWitnessSeamJson,
+          C.evaluateHostPremiseWitnessSeamJson
+        );
+        assert.strictEqual(
+          PublicContract.evaluateHostPremiseWitnessSeamWithSources,
+          C.evaluateHostPremiseWitnessSeamWithSources
+        );
+        assert.strictEqual(
+          PublicContract.refuseHostPremiseWitness,
+          C.refuseHostPremiseWitness
+        );
+        const badA = { ...RENT_FIXTURE, snapshotHash: "bad" };
+        const badB = { ...RENT_FIXTURE, fixtureId: "fx2", slotOrBlock: -1 };
+        const rev1 = path.join(root, "rev1.json");
+        const rev2 = path.join(root, "rev2.json");
+        putFile(root)(
+          "rev1.json",
+          JSON.stringify({ ...VALID_INPUT, fixtures: [badA, badB] })
+        );
+        putFile(root)(
+          "rev2.json",
+          JSON.stringify({ ...VALID_INPUT, fixtures: [badB, badA] })
+        );
+        const out1 = yield* runCli([
+          "gate",
+          "host-premise-witness",
+          rev1,
+          "--json",
+        ]);
+        const out2 = yield* runCli([
+          "gate",
+          "host-premise-witness",
+          rev2,
+          "--json",
+        ]);
+        const rep1 = yield* S.decodeEffect(ReportSchema)(out1.output);
+        const rep2 = yield* S.decodeEffect(ReportSchema)(out2.output);
+        assert.strictEqual(out1.exitCode, 2);
+        assert.strictEqual(out2.exitCode, 2);
+        assert.strictEqual(
+          rep1.verdict?.verdictDigest,
+          rep2.verdict?.verdictDigest
+        );
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   60_000

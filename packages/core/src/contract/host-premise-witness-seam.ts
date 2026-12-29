@@ -45,8 +45,75 @@ const DECIMAL_RE = /^(-?)(0|[1-9]\d*)(?:\.(\d+))?$/u;
 const RATIONAL_RE = /^(-?)(0|[1-9]\d*)\/([1-9]\d*)$/u;
 const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
 const VIEW_EXPR_RE =
-  /(?<![A-Za-z0-9_'])view\s+([A-Za-z_][A-Za-z0-9_']*)\s+(after|before)(?![A-Za-z0-9_'])/gu;
-const IDENT_CHAR_RE = /^[A-Za-z0-9_'.]$/u;
+  /(?<![\p{L}\p{M}\p{N}_'!?.])view\s+([A-Za-z_][A-Za-z0-9_']*)\s+(after|before)(?![\p{L}\p{M}\p{N}_'!?.])/gu;
+const STRICT_VIEW_EXPR_RE =
+  /^view\s+([A-Za-z_][A-Za-z0-9_']*)\s+(after|before)$/u;
+const STRICT_VIEW_DROPPED_RE = /^view\s+([A-Za-z_][A-Za-z0-9_']*)$/u;
+const STRICT_OBS_EXPR_RE =
+  /^([A-Za-z_][A-Za-z0-9_']*)\s+([A-Za-z_][A-Za-z0-9_']*)\s+(after|before)$/u;
+const LEAN_IDENT_SEG = "[\\p{L}\\p{M}\\p{N}_'!?]+";
+const LEAN_QUALIFIED_NAME_RE = new RegExp(
+  `^(${LEAN_IDENT_SEG}(?:\\.${LEAN_IDENT_SEG})*)(?![\\p{L}\\p{M}\\p{N}_'!?.])`,
+  "u"
+);
+const LEAN_SORRY_RE =
+  /(?<![\p{L}\p{M}\p{N}_'!?])(?:sorry|admit|sorryAx)(?![\p{L}\p{M}\p{N}_'!?])/u;
+const LEAN_MODIFIERS: ReadonlySet<string> = new Set([
+  "private",
+  "protected",
+  "noncomputable",
+  "partial",
+  "unsafe",
+  "nonrec",
+  "local",
+  "scoped",
+  "meta",
+]);
+const LEAN_PROOF_DECL_KINDS: ReadonlySet<string> = new Set([
+  "theorem",
+  "lemma",
+]);
+const LEAN_NON_PROOF_DECL_KINDS: ReadonlySet<string> = new Set([
+  "axiom",
+  "def",
+  "abbrev",
+  "opaque",
+  "inductive",
+  "structure",
+  "class",
+  "instance",
+  "example",
+  "constant",
+  "mutual",
+  "variable",
+  "variables",
+  "universe",
+  "universes",
+  "import",
+  "set_option",
+  "attribute",
+  "deriving",
+  "syntax",
+  "macro",
+  "elab",
+  "notation",
+  "infix",
+  "infixl",
+  "infixr",
+  "prefix",
+  "postfix",
+  "declare_syntax_cat",
+  "initialize",
+  "builtin_initialize",
+]);
+const ASSUMED_CMP_RE = /^([A-Za-z_][A-Za-z0-9_.-]*)\s*(==|>=|>|<=|<)\s*(.+)$/u;
+const ASSUMED_CHAINED_RANGE_RE =
+  /^(\S+)\s*(<=|<)\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*(<=|<)\s*(\S+)$/u;
+const ASSUMED_IN_RE =
+  /^([A-Za-z_][A-Za-z0-9_.-]*)\s+in\s+([([{])([\s\S]*)([)\]}])$/u;
+const BARE_SCALAR_STR_RE = /^[A-Za-z0-9_.:/@+-]+$/u;
+const SCHEMA_INDEX_RE = /\[\d+\]/gu;
+const SOURCE_ENTRY_INDEX_RE = /Source entry \d+/gu;
 
 interface ExactRational {
   readonly num: bigint;
@@ -349,47 +416,118 @@ export const HostPremiseWitnessVerdict = St({
 );
 export type HostPremiseWitnessVerdict = typeof HostPremiseWitnessVerdict.Type;
 
+const canonicalizeSchemaPath = (text: string): string =>
+  Str.replace(
+    SOURCE_ENTRY_INDEX_RE,
+    "Source entry *"
+  )(Str.replace(SCHEMA_INDEX_RE, "[*]")(text));
+
+const formatCanonicalMessages = (messages: ReadonlyArray<string>): string => {
+  const normalized = sortStrings(
+    Arr.dedupe(Arr.map(messages, (m) => canonicalizeSchemaPath(m)))
+  );
+  return Arr.join(normalized, "; ");
+};
+
+const collectRawValueGuardErrors = (
+  value: unknown,
+  depth: number,
+  pathLabel: string,
+  errors: Array<string>
+): void => {
+  if (depth > MAX_HOST_PREMISE_JSON_DEPTH) {
+    errors.push(
+      `nesting depth exceeds ${String(MAX_HOST_PREMISE_JSON_DEPTH)} at ${pathLabel}`
+    );
+    return;
+  }
+  if (Arr.isArray(value)) {
+    if (value.length > MAX_HOST_PREMISE_RAW_ITEMS) {
+      errors.push(
+        `array length ${String(value.length)} exceeds cap ${String(MAX_HOST_PREMISE_RAW_ITEMS)} at ${pathLabel}`
+      );
+      return;
+    }
+    for (let i = 0; i < value.length; i += 1) {
+      collectRawValueGuardErrors(
+        value[i],
+        depth + 1,
+        `${pathLabel}[${String(i)}]`,
+        errors
+      );
+    }
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    if (!isPlainRecord(value)) {
+      errors.push(`non-plain object at ${pathLabel}`);
+      return;
+    }
+    const keys = sortStrings(Object.getOwnPropertyNames(value));
+    for (const key of keys) {
+      if (FORBIDDEN_KEYS.has(key)) {
+        errors.push(
+          `forbidden prototype-pollution key "${key}" at ${pathLabel}`
+        );
+        continue;
+      }
+      collectRawValueGuardErrors(
+        value[key],
+        depth + 1,
+        `${pathLabel}.${key}`,
+        errors
+      );
+    }
+    return;
+  }
+  if (
+    typeof value === "number" &&
+    (!Number.isFinite(value) || Object.is(value, -0))
+  ) {
+    errors.push(`non-exact or non-finite number at ${pathLabel}`);
+  }
+};
+
 const checkRawValueGuard = (
   value: unknown,
   depth: number,
   pathLabel: string
 ): string | null => {
-  if (depth > MAX_HOST_PREMISE_JSON_DEPTH)
-    return `nesting depth exceeds ${String(MAX_HOST_PREMISE_JSON_DEPTH)} at ${pathLabel}`;
-  if (Arr.isArray(value)) {
-    if (value.length > MAX_HOST_PREMISE_RAW_ITEMS)
-      return `array length ${String(value.length)} exceeds cap ${String(MAX_HOST_PREMISE_RAW_ITEMS)} at ${pathLabel}`;
-    for (let i = 0; i < value.length; i += 1) {
-      const err = checkRawValueGuard(
-        value[i],
-        depth + 1,
-        `${pathLabel}[${String(i)}]`
-      );
-      if (err !== null) return err;
+  const errors: Array<string> = [];
+  collectRawValueGuardErrors(value, depth, pathLabel, errors);
+  return errors.length === 0 ? null : formatCanonicalMessages(errors);
+};
+
+const formatCanonicalSchemaError = (message: string): string => {
+  const lines = Str.split("\n")(message);
+  const blocks: Array<string> = [];
+  for (const line of lines) {
+    if (Str.startsWith("  at ")(line) && blocks.length > 0) {
+      const lastIdx = blocks.length - 1;
+      const prev = blocks[lastIdx] ?? "";
+      blocks[lastIdx] = `${prev} ${Str.trim(line)}`;
+    } else {
+      const trimmed = Str.trim(line);
+      if (trimmed.length > 0) blocks.push(trimmed);
     }
-    return null;
   }
-  if (typeof value === "object" && value !== null) {
-    if (!isPlainRecord(value)) return `non-plain object at ${pathLabel}`;
-    const keys = Object.getOwnPropertyNames(value);
-    for (const key of keys) {
-      if (FORBIDDEN_KEYS.has(key))
-        return `forbidden prototype-pollution key "${key}" at ${pathLabel}`;
-      const err = checkRawValueGuard(
-        value[key],
-        depth + 1,
-        `${pathLabel}.${key}`
-      );
-      if (err !== null) return err;
-    }
-    return null;
-  }
-  if (
-    typeof value === "number" &&
-    (!Number.isFinite(value) || Object.is(value, -0))
-  )
-    return `non-exact or non-finite number at ${pathLabel}`;
-  return null;
+  if (blocks.length === 0) return canonicalizeSchemaPath(message);
+  return formatCanonicalMessages(blocks);
+};
+
+const decodeInputWithCanonicalError = (
+  raw: unknown
+): Result.Result<HostPremiseWitnessInput, string> => {
+  const decoded = decodeHostPremiseWitnessInput(raw);
+  if (Result.isSuccess(decoded)) return Result.succeed(decoded.success);
+  const allDecoded = S.decodeUnknownResult(HostPremiseWitnessInput)(raw, {
+    onExcessProperty: "error",
+    errors: "all",
+  });
+  const rawMessage = Result.isFailure(allDecoded)
+    ? allDecoded.failure.message
+    : decoded.failure.message;
+  return Result.fail(formatCanonicalSchemaError(rawMessage));
 };
 
 const checkRawSourcesBounds = (
@@ -398,22 +536,44 @@ const checkRawSourcesBounds = (
   if (!Arr.isArray(sources)) return "Sources must be an array";
   if (sources.length > MAX_HOST_PREMISE_SOURCES)
     return `Sources count ${String(sources.length)} exceeds cap ${String(MAX_HOST_PREMISE_SOURCES)}`;
+  const errors: Array<string> = [];
+  const seenPaths = new Set<string>();
   for (let i = 0; i < sources.length; i += 1) {
     const s: unknown = sources[i];
-    if (!isPlainRecord(s)) return `Source entry ${String(i)} must be an object`;
-    if (typeof s["path"] !== "string")
-      return `Source entry ${String(i)} path must be a string`;
-    if (s["path"].length > MAX_HOST_PREMISE_SOURCE_PATH_LENGTH)
-      return `Source entry ${String(i)} path exceeds cap ${String(MAX_HOST_PREMISE_SOURCE_PATH_LENGTH)}`;
-    if (s["content"] !== null && typeof s["content"] !== "string")
-      return `Source entry ${String(i)} content must be a string or null`;
+    if (!isPlainRecord(s)) {
+      errors.push(`Source entry ${String(i)} must be an object`);
+      continue;
+    }
+    const srcPath = s["path"];
+    if (typeof srcPath !== "string") {
+      errors.push(`Source entry ${String(i)} path must be a string`);
+      continue;
+    }
+    if (srcPath.length > MAX_HOST_PREMISE_SOURCE_PATH_LENGTH) {
+      errors.push(
+        `Source entry ${String(i)} path exceeds cap ${String(MAX_HOST_PREMISE_SOURCE_PATH_LENGTH)}`
+      );
+    }
+    if (seenPaths.has(srcPath)) {
+      errors.push(`Duplicate source path "${srcPath}"`);
+    } else {
+      seenPaths.add(srcPath);
+    }
+    const srcContent = s["content"];
+    if (srcContent !== null && typeof srcContent !== "string") {
+      errors.push(`Source entry ${String(i)} content must be a string or null`);
+      continue;
+    }
     if (
-      typeof s["content"] === "string" &&
-      s["content"].length > MAX_HOST_PREMISE_SOURCE_CHARS
-    )
-      return `Source entry ${String(i)} content exceeds cap ${String(MAX_HOST_PREMISE_SOURCE_CHARS)}`;
+      typeof srcContent === "string" &&
+      srcContent.length > MAX_HOST_PREMISE_SOURCE_CHARS
+    ) {
+      errors.push(
+        `Source entry ${String(i)} content exceeds cap ${String(MAX_HOST_PREMISE_SOURCE_CHARS)}`
+      );
+    }
   }
-  return null;
+  return errors.length === 0 ? null : formatCanonicalMessages(errors);
 };
 
 export const decodeHostPremiseWitnessInput = decodeStrict(
@@ -429,8 +589,8 @@ export const decodeHostPremiseWitnessInputJson = (
   if (guardErr !== null)
     return Result.fail(`Invalid host-premise-witness input: ${guardErr}`);
   return Result.mapError(
-    decodeHostPremiseWitnessInput(parsed.success),
-    (e) => `Invalid host-premise-witness input: ${e.message}`
+    decodeInputWithCanonicalError(parsed.success),
+    (msg) => `Invalid host-premise-witness input: ${msg}`
   );
 };
 
@@ -863,12 +1023,263 @@ const evaluateConstraint = (
   }
 };
 
-const hasCircularDependency = (
+const normalizeWs = (s: string): string =>
+  Str.trim(Str.replace(/\s+/gu, " ")(s));
+
+const stripBalancedOuterParens = (raw: string): string => {
+  let s = normalizeWs(raw);
+  while (s.length >= 2 && s[0] === "(" && s[s.length - 1] === ")") {
+    let depth = 0;
+    let wrapped = true;
+    for (let i = 0; i < s.length - 1; i += 1) {
+      const ch = s[i];
+      if (ch === "(") depth += 1;
+      else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          wrapped = false;
+          break;
+        }
+      }
+    }
+    if (!wrapped) break;
+    s = normalizeWs(Str.slice(1, s.length - 1)(s));
+  }
+  return s;
+};
+
+const normalizeExprForCompare = (raw: string): string =>
+  stripBalancedOuterParens(raw);
+
+const splitCommaRespectingQuotes = (
+  raw: string
+): ReadonlyArray<string> | null => {
+  const trimmed = normalizeWs(raw);
+  if (trimmed.length === 0) return null;
+  const parts: Array<string> = [];
+  let start = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < trimmed.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === ",") {
+      const item = normalizeWs(Str.slice(start, i)(trimmed));
+      if (item.length === 0) return null;
+      parts.push(item);
+      start = i + 1;
+    }
+  }
+  if (quote !== null) return null;
+  const tail = normalizeWs(Str.slice(start)(trimmed));
+  if (tail.length === 0) return null;
+  parts.push(tail);
+  return parts;
+};
+
+const parseScalarToken = (raw: string): HostParameterValue | null => {
+  const token = stripBalancedOuterParens(raw);
+  if (token.length === 0) return null;
+  if (
+    token.length >= 2 &&
+    ((token[0] === '"' && token[token.length - 1] === '"') ||
+      (token[0] === "'" && token[token.length - 1] === "'"))
+  ) {
+    const inner = Str.slice(1, token.length - 1)(token);
+    if (!isNonBlankWellFormed(inner)) return null;
+    return { kind: "string", value: inner };
+  }
+  if (token === "true") return { kind: "boolean", value: true };
+  if (token === "false") return { kind: "boolean", value: false };
+  if (parseExactRational(token) !== null)
+    return { kind: "number", value: token };
+  if (BARE_SCALAR_STR_RE.test(token) && isNonBlankWellFormed(token))
+    return { kind: "string", value: token };
+  return null;
+};
+
+const checkAssumedExpressionMatchesConstraint = (
+  hp: HostPremiseDeclaration
+): string | null => {
+  const expr = stripBalancedOuterParens(hp.assumedExpression);
+  const { constraint, parameter } = hp;
+
+  const chained = ASSUMED_CHAINED_RANGE_RE.exec(expr);
+  if (chained !== null) {
+    const loRaw = chained[1] ?? "";
+    const op1 = chained[2] ?? "";
+    const param = chained[3] ?? "";
+    const op2 = chained[4] ?? "";
+    const hiRaw = chained[5] ?? "";
+    if (param !== parameter)
+      return `assumedExpression references parameter '${param}', expected '${parameter}'`;
+    if (constraint.kind !== "range")
+      return `assumedExpression is a chained range, expected constraint kind '${constraint.kind}'`;
+    const loR = parseExactRational(loRaw);
+    const hiR = parseExactRational(hiRaw);
+    const minR = parseExactRational(constraint.min);
+    const maxR = parseExactRational(constraint.max);
+    if (loR === null || hiR === null || minR === null || maxR === null)
+      return `assumedExpression range bounds '${loRaw}', '${hiRaw}' are not exact rationals`;
+    const minInc = op1 === "<=";
+    const maxInc = op2 === "<=";
+    if (
+      compareRationals(loR, minR) !== 0 ||
+      compareRationals(hiR, maxR) !== 0 ||
+      minInc !== constraint.minInclusive ||
+      maxInc !== constraint.maxInclusive
+    ) {
+      return `assumedExpression '${hp.assumedExpression}' contradicts structured range constraint`;
+    }
+    return null;
+  }
+
+  const inMatch = ASSUMED_IN_RE.exec(expr);
+  if (inMatch !== null) {
+    const param = inMatch[1] ?? "";
+    const open = inMatch[2] ?? "";
+    const body = inMatch[3] ?? "";
+    const close = inMatch[4] ?? "";
+    if (param !== parameter)
+      return `assumedExpression references parameter '${param}', expected '${parameter}'`;
+    const items = splitCommaRespectingQuotes(body);
+    if (items === null)
+      return `assumedExpression '${hp.assumedExpression}' has malformed membership list`;
+    if (constraint.kind === "range") {
+      if (open === "{" || close === "}")
+        return `assumedExpression uses set braces for range constraint`;
+      if (items.length !== 2)
+        return `assumedExpression range interval must have exactly 2 bounds`;
+      const loRaw = items[0] ?? "";
+      const hiRaw = items[1] ?? "";
+      const loR = parseExactRational(loRaw);
+      const hiR = parseExactRational(hiRaw);
+      const minR = parseExactRational(constraint.min);
+      const maxR = parseExactRational(constraint.max);
+      if (loR === null || hiR === null || minR === null || maxR === null)
+        return `assumedExpression range bounds '${loRaw}', '${hiRaw}' are not exact rationals`;
+      const minInc = open === "[";
+      const maxInc = close === "]";
+      if (
+        compareRationals(loR, minR) !== 0 ||
+        compareRationals(hiR, maxR) !== 0 ||
+        minInc !== constraint.minInclusive ||
+        maxInc !== constraint.maxInclusive
+      ) {
+        return `assumedExpression '${hp.assumedExpression}' contradicts structured range constraint`;
+      }
+      return null;
+    }
+    if (constraint.kind === "one-of") {
+      const validBrackets =
+        (open === "{" && close === "}") || (open === "[" && close === "]");
+      if (!validBrackets)
+        return `assumedExpression one-of set must use {...} or [...] delimiters`;
+      const parsedItems: Array<HostParameterValue> = [];
+      for (const item of items) {
+        const val = parseScalarToken(item);
+        if (val === null)
+          return `assumedExpression contains unparseable one-of value '${item}'`;
+        parsedItems.push(val);
+      }
+      const exprKeys = sortStrings(Arr.map(parsedItems, valueCanonicalKey));
+      const uniqueExprKeys = Arr.dedupe(exprKeys);
+      if (uniqueExprKeys.length !== parsedItems.length)
+        return `assumedExpression one-of set contains duplicate values`;
+      const expectedKeys = sortStrings(
+        Arr.map(constraint.values, valueCanonicalKey)
+      );
+      if (
+        uniqueExprKeys.length !== expectedKeys.length ||
+        !Arr.every(uniqueExprKeys, (k, idx) => k === expectedKeys[idx])
+      ) {
+        return `assumedExpression '${hp.assumedExpression}' contradicts structured one-of constraint`;
+      }
+      return null;
+    }
+    return `assumedExpression uses membership syntax for constraint kind '${constraint.kind}'`;
+  }
+
+  const cmp = ASSUMED_CMP_RE.exec(expr);
+  if (cmp !== null) {
+    const param = cmp[1] ?? "";
+    const op = cmp[2] ?? "";
+    const rhsRaw = cmp[3] ?? "";
+    if (param !== parameter)
+      return `assumedExpression references parameter '${param}', expected '${parameter}'`;
+    if (constraint.kind === "eq") {
+      if (op !== "==")
+        return `assumedExpression uses operator '${op}', expected '==' for eq constraint`;
+      const rhsVal = parseScalarToken(rhsRaw);
+      if (rhsVal === null)
+        return `assumedExpression contains unparseable value '${rhsRaw}'`;
+      if (!hostValuesEqual(rhsVal, constraint.expected))
+        return `assumedExpression '${hp.assumedExpression}' contradicts structured eq constraint`;
+      return null;
+    }
+    if (
+      constraint.kind !== "gte" &&
+      constraint.kind !== "gt" &&
+      constraint.kind !== "lte" &&
+      constraint.kind !== "lt"
+    )
+      return `assumedExpression uses comparison operator '${op}' for constraint kind '${constraint.kind}'`;
+    let expectedOp = "<";
+    if (constraint.kind === "gte") expectedOp = ">=";
+    else if (constraint.kind === "gt") expectedOp = ">";
+    else if (constraint.kind === "lte") expectedOp = "<=";
+    if (op !== expectedOp)
+      return `assumedExpression uses operator '${op}', expected '${expectedOp}' for ${constraint.kind} constraint`;
+    const rhsR = parseExactRational(stripBalancedOuterParens(rhsRaw));
+    const boundR = parseExactRational(constraint.bound);
+    if (rhsR === null || boundR === null)
+      return `assumedExpression bound '${rhsRaw}' is not an exact rational`;
+    if (compareRationals(rhsR, boundR) !== 0)
+      return `assumedExpression '${hp.assumedExpression}' contradicts structured ${constraint.kind} bound '${constraint.bound}'`;
+    return null;
+  }
+
+  return `assumedExpression '${hp.assumedExpression}' is not a recognized constraint expression`;
+};
+
+interface DischargeClosureReport {
+  readonly circular: boolean;
+  readonly missing: ReadonlyArray<string>;
+  readonly unverified: ReadonlyArray<string>;
+  readonly sorry: ReadonlyArray<string>;
+  readonly badAxioms: ReadonlyArray<readonly [string, ReadonlyArray<string>]>;
+}
+
+const analyzeDischargeClosure = (
   startTheorem: string,
   refinementTheorem: string,
-  catalogMap: ReadonlyMap<string, DischargingTheoremRecord>
-): boolean => {
-  if (startTheorem === refinementTheorem) return true;
+  catalogMap: ReadonlyMap<string, DischargingTheoremRecord>,
+  duplicateCatalogIds: ReadonlySet<string>
+): DischargeClosureReport => {
+  if (startTheorem === refinementTheorem) {
+    return {
+      circular: true,
+      missing: [],
+      unverified: [],
+      sorry: [],
+      badAxioms: [],
+    };
+  }
+  let circular = false;
+  const missing = new Set<string>();
+  const unverified = new Set<string>();
+  const sorry = new Set<string>();
+  const badAxioms = new Map<string, ReadonlyArray<string>>();
   const visited = new Set<string>();
   const active = new Set<string>();
   const stack: Array<{ readonly name: string; readonly exit: boolean }> = [
@@ -882,43 +1293,58 @@ const hasCircularDependency = (
       visited.add(frame.name);
       continue;
     }
-    if (frame.name === refinementTheorem) return true;
-    if (active.has(frame.name)) return true;
+    if (frame.name === refinementTheorem || active.has(frame.name)) {
+      circular = true;
+      continue;
+    }
     if (visited.has(frame.name)) continue;
+    const entry = catalogMap.get(frame.name);
+    if (entry === undefined) {
+      if (!duplicateCatalogIds.has(frame.name)) missing.add(frame.name);
+      visited.add(frame.name);
+      continue;
+    }
+    if (frame.name !== startTheorem) {
+      if (!entry.verified) unverified.add(entry.theorem);
+      const hasSorryAxiom = Arr.some(
+        entry.axioms,
+        (ax) => ax === "sorryAx" || ax === "admit"
+      );
+      if (entry.usesSorry || hasSorryAxiom) sorry.add(entry.theorem);
+      const bad = sortStrings(
+        Arr.dedupe(
+          Arr.filter(
+            entry.axioms,
+            (ax) =>
+              ax !== "sorryAx" && ax !== "admit" && !STANDARD_AXIOM_SET.has(ax)
+          )
+        )
+      );
+      if (bad.length > 0) badAxioms.set(entry.theorem, bad);
+    }
     active.add(frame.name);
     stack.push({ name: frame.name, exit: true });
-    const entry = catalogMap.get(frame.name);
-    const deps = entry?.dependsOn;
+    const deps = entry.dependsOn;
     if (deps !== undefined) {
       for (const dep of deps) {
-        if (dep === refinementTheorem || active.has(dep)) return true;
+        if (dep === refinementTheorem || active.has(dep)) {
+          circular = true;
+          continue;
+        }
         if (!visited.has(dep)) stack.push({ name: dep, exit: false });
       }
     }
   }
-  return false;
-};
-
-const normalizeWs = (s: string): string =>
-  Str.trim(Str.replace(/\s+/gu, " ")(s));
-
-const containsNormalizedExpr = (haystack: string, needle: string): boolean => {
-  const h = normalizeWs(haystack);
-  const n = normalizeWs(needle);
-  if (n.length === 0) return false;
-  let from = 0;
-  while (from <= h.length - n.length) {
-    const found = Str.indexOf(n)(Str.slice(from)(h));
-    if (Option.isNone(found)) return false;
-    const idx = from + found.value;
-    const before = idx > 0 ? h[idx - 1] : undefined;
-    const after = idx + n.length < h.length ? h[idx + n.length] : undefined;
-    const leftOk = before === undefined || !IDENT_CHAR_RE.test(before);
-    const rightOk = after === undefined || !IDENT_CHAR_RE.test(after);
-    if (leftOk && rightOk) return true;
-    from = idx + 1;
-  }
-  return false;
+  return {
+    circular,
+    missing: sortStrings(Arr.fromIterable(missing)),
+    unverified: sortStrings(Arr.fromIterable(unverified)),
+    sorry: sortStrings(Arr.fromIterable(sorry)),
+    badAxioms: kit.sortBy(
+      Arr.fromIterable(badAxioms.entries()),
+      ([name]) => name
+    ),
+  };
 };
 
 const splitTopLevelEquality = (
@@ -994,6 +1420,15 @@ const verifyRefinementTarget = (
       message: `Lowered variable ${expectedLoweredVar} must be distinct from abstract variable ${abstractVar}`,
     });
   }
+  const lhsExprNorm =
+    observedLhs === undefined
+      ? ""
+      : normalizeExprForCompare(observedLhs.expression);
+  const rhsExprNorm =
+    observedRhs === undefined
+      ? ""
+      : normalizeExprForCompare(observedRhs.expression);
+
   if (observedLhs === undefined) {
     intact = false;
     violations.push({
@@ -1025,47 +1460,80 @@ const verifyRefinementTarget = (
         message: `Refinement theorem ${theoremName} drops post-state observation on observedLhs (phase '${observedLhs.phase}')`,
       });
     }
-    if (
-      !containsNormalizedExpr(
-        target.conclusionSignature,
-        observedLhs.expression
-      )
-    ) {
-      intact = false;
-      violations.push({
-        code: "refinement-target-signature-mismatch",
-        theorem: theoremName,
-        subject: "observedLhs",
-        message: `Conclusion signature does not contain declared observedLhs '${observedLhs.expression}'`,
-      });
-    }
-    for (const vm of extractViewMatches(observedLhs.expression)) {
+    const lhsExprMatch = STRICT_VIEW_EXPR_RE.exec(lhsExprNorm);
+    if (lhsExprMatch !== null) {
+      const vmVar = lhsExprMatch[1] ?? "";
+      const vmPhase = lhsExprMatch[2] ?? "";
       if (
-        vm.variable !== observedLhs.stateVar ||
-        vm.variable === abstractVar ||
-        vm.variable !== expectedLoweredVar
+        vmVar !== observedLhs.stateVar ||
+        vmVar === abstractVar ||
+        vmVar !== expectedLoweredVar
       ) {
         intact = false;
         violations.push({
           code: "refinement-target-weakened",
           theorem: theoremName,
           subject: "observedLhs.expression",
-          message: `observedLhs expression observes 'view ${vm.variable} ${vm.phase}' instead of lowered state '${expectedLoweredVar}'`,
+          message: `observedLhs expression observes 'view ${vmVar} ${vmPhase}' instead of lowered state '${expectedLoweredVar}'`,
         });
       }
-      if (vm.phase !== observedLhs.phase || vm.phase !== "after") {
+      if (vmPhase !== observedLhs.phase || vmPhase !== "after") {
         intact = false;
         violations.push({
           code: "refinement-target-dropped-post-state",
           theorem: theoremName,
           subject: "observedLhs.expression",
-          message: `observedLhs expression observes phase '${vm.phase}' instead of 'after'`,
+          message: `observedLhs expression observes phase '${vmPhase}' instead of 'after'`,
+        });
+      }
+    } else {
+      const droppedMatch = STRICT_VIEW_DROPPED_RE.exec(lhsExprNorm);
+      if (droppedMatch !== null && observedLhs.phase === "dropped") {
+        const droppedVar = droppedMatch[1] ?? "";
+        if (
+          droppedVar !== observedLhs.stateVar ||
+          droppedVar === abstractVar ||
+          droppedVar !== expectedLoweredVar
+        ) {
+          intact = false;
+          violations.push({
+            code: "refinement-target-weakened",
+            theorem: theoremName,
+            subject: "observedLhs.expression",
+            message: `observedLhs expression observes 'view ${droppedVar}' instead of lowered state '${expectedLoweredVar}'`,
+          });
+        }
+      } else {
+        intact = false;
+        violations.push({
+          code: "refinement-target-signature-mismatch",
+          theorem: theoremName,
+          subject: "observedLhs.expression",
+          message: `observedLhs expression '${observedLhs.expression}' is not a recognized 'view <var> <phase>' observation`,
         });
       }
     }
   }
 
   if (observedRhs !== undefined) {
+    if (observedRhs.stateRole !== "abstract") {
+      intact = false;
+      violations.push({
+        code: "refinement-target-weakened",
+        theorem: theoremName,
+        subject: "observedRhs",
+        message: `Refinement theorem ${theoremName} weakens observedRhs to ${observedRhs.stateRole} state '${observedRhs.stateVar}' instead of abstract state '${abstractVar}'`,
+      });
+    }
+    if (observedRhs.stateVar !== abstractVar) {
+      intact = false;
+      violations.push({
+        code: "refinement-target-weakened",
+        theorem: theoremName,
+        subject: "observedRhs",
+        message: `Refinement theorem ${theoremName} observes RHS state '${observedRhs.stateVar}' instead of abstract state '${abstractVar}'`,
+      });
+    }
     if (observedRhs.phase === "dropped" || observedRhs.phase === "before") {
       intact = false;
       violations.push({
@@ -1075,24 +1543,40 @@ const verifyRefinementTarget = (
         message: `Refinement theorem ${theoremName} drops post-state observation on observedRhs (phase '${observedRhs.phase}')`,
       });
     }
-    if (
-      !containsNormalizedExpr(
-        target.conclusionSignature,
-        observedRhs.expression
-      )
-    ) {
+    const rhsExprMatch = STRICT_OBS_EXPR_RE.exec(rhsExprNorm);
+    if (rhsExprMatch !== null) {
+      const rhsVar = rhsExprMatch[2] ?? "";
+      const rhsPhase = rhsExprMatch[3] ?? "";
+      if (rhsVar !== observedRhs.stateVar || rhsVar !== abstractVar) {
+        intact = false;
+        violations.push({
+          code: "refinement-target-weakened",
+          theorem: theoremName,
+          subject: "observedRhs.expression",
+          message: `observedRhs expression observes state '${rhsVar}' instead of abstract state '${abstractVar}'`,
+        });
+      }
+      if (rhsPhase !== observedRhs.phase || rhsPhase !== "after") {
+        intact = false;
+        violations.push({
+          code: "refinement-target-dropped-post-state",
+          theorem: theoremName,
+          subject: "observedRhs.expression",
+          message: `observedRhs expression observes phase '${rhsPhase}' instead of 'after'`,
+        });
+      }
+    } else if (observedRhs.phase !== "dropped") {
       intact = false;
       violations.push({
         code: "refinement-target-signature-mismatch",
         theorem: theoremName,
-        subject: "observedRhs",
-        message: `Conclusion signature does not contain declared observedRhs '${observedRhs.expression}'`,
+        subject: "observedRhs.expression",
+        message: `observedRhs expression '${observedRhs.expression}' is not a recognized '<fn> <var> <phase>' observation`,
       });
     }
     if (
       observedLhs !== undefined &&
-      (normalizeWs(observedLhs.expression) ===
-        normalizeWs(observedRhs.expression) ||
+      (lhsExprNorm === rhsExprNorm ||
         (observedLhs.stateRole === observedRhs.stateRole &&
           observedLhs.stateVar === observedRhs.stateVar &&
           observedLhs.phase === observedRhs.phase))
@@ -1107,50 +1591,139 @@ const verifyRefinementTarget = (
     }
   }
 
-  const eqSides = splitTopLevelEquality(target.conclusionSignature);
-  if (eqSides !== null) {
-    const [lhs, rhs] = eqSides;
-    if (lhs === rhs) {
+  const eqSides = splitTopLevelEquality(
+    stripBalancedOuterParens(target.conclusionSignature)
+  );
+  if (eqSides === null) {
+    intact = false;
+    violations.push({
+      code: "refinement-target-signature-mismatch",
+      theorem: theoremName,
+      subject: "conclusionSignature",
+      message: `Conclusion signature '${target.conclusionSignature}' is not a recognized top-level equality`,
+    });
+    return intact;
+  }
+
+  const [rawLhs, rawRhs] = eqSides;
+  const lhsNorm = normalizeExprForCompare(rawLhs);
+  const rhsNorm = normalizeExprForCompare(rawRhs);
+  const isTautology = lhsNorm === rhsNorm;
+  if (isTautology) {
+    intact = false;
+    violations.push({
+      code: "refinement-target-tautological",
+      theorem: theoremName,
+      subject: "conclusionSignature",
+      message: `Conclusion signature tautologically equates '${lhsNorm}' to itself`,
+    });
+  }
+
+  const lhsViews = extractViewMatches(rawLhs);
+  let lhsViewViolation = false;
+  for (const vm of lhsViews) {
+    if (vm.variable === abstractVar || vm.variable !== expectedLoweredVar) {
       intact = false;
+      lhsViewViolation = true;
       violations.push({
-        code: "refinement-target-tautological",
+        code: "refinement-target-weakened",
         theorem: theoremName,
         subject: "conclusionSignature",
-        message: `Conclusion signature tautologically equates '${lhs}' to itself`,
+        message: `Conclusion LHS weakens target from '${expectedLoweredVar}' to 'view ${vm.variable} ${vm.phase}'`,
       });
     }
-    const lhsViews = extractViewMatches(lhs);
-    for (const vm of lhsViews) {
-      if (vm.variable === abstractVar || vm.variable !== expectedLoweredVar) {
-        intact = false;
-        violations.push({
-          code: "refinement-target-weakened",
-          theorem: theoremName,
-          subject: "conclusionSignature",
-          message: `Conclusion LHS weakens target from '${expectedLoweredVar}' to 'view ${vm.variable} ${vm.phase}'`,
-        });
-      }
-      if (vm.phase !== "after") {
-        intact = false;
-        violations.push({
-          code: "refinement-target-dropped-post-state",
-          theorem: theoremName,
-          subject: "conclusionSignature",
-          message: `Conclusion LHS drops 'after' phase ('view ${vm.variable} ${vm.phase}')`,
-        });
-      }
+    if (vm.phase !== "after") {
+      intact = false;
+      lhsViewViolation = true;
+      violations.push({
+        code: "refinement-target-dropped-post-state",
+        theorem: theoremName,
+        subject: "conclusionSignature",
+        message: `Conclusion LHS drops 'after' phase ('view ${vm.variable} ${vm.phase}')`,
+      });
     }
-    if (
-      observedLhs !== undefined &&
-      !containsNormalizedExpr(lhs, observedLhs.expression)
-    ) {
+  }
+
+  if (observedLhs !== undefined) {
+    const lhsMatchesDeclared = lhsNorm === lhsExprNorm;
+    const lhsRecognized =
+      STRICT_VIEW_EXPR_RE.test(lhsNorm) ||
+      (observedLhs.phase === "dropped" && STRICT_VIEW_DROPPED_RE.test(lhsNorm));
+    if (!lhsMatchesDeclared && !lhsViewViolation) {
       intact = false;
       violations.push({
         code: "refinement-target-signature-mismatch",
         theorem: theoremName,
         subject: "conclusionSignature",
-        message: `Conclusion LHS '${lhs}' does not match declared observedLhs '${observedLhs.expression}'`,
+        message: `Conclusion LHS '${rawLhs}' does not match declared observedLhs '${observedLhs.expression}'`,
       });
+    } else if (!lhsRecognized && !lhsViewViolation) {
+      intact = false;
+      violations.push({
+        code: "refinement-target-signature-mismatch",
+        theorem: theoremName,
+        subject: "conclusionSignature",
+        message: `Conclusion LHS '${rawLhs}' is not a recognized 'view <var> <phase>' observation`,
+      });
+    }
+  }
+
+  if (observedRhs !== undefined) {
+    const rhsMatchesDeclared = rhsNorm === rhsExprNorm;
+    const rhsRecognized =
+      STRICT_OBS_EXPR_RE.test(rhsNorm) || observedRhs.phase === "dropped";
+    if (!rhsMatchesDeclared) {
+      intact = false;
+      violations.push({
+        code: "refinement-target-signature-mismatch",
+        theorem: theoremName,
+        subject: "conclusionSignature",
+        message: `Conclusion RHS '${rawRhs}' does not match declared observedRhs '${observedRhs.expression}'`,
+      });
+    } else if (!rhsRecognized) {
+      intact = false;
+      violations.push({
+        code: "refinement-target-signature-mismatch",
+        theorem: theoremName,
+        subject: "conclusionSignature",
+        message: `Conclusion RHS '${rawRhs}' is not a recognized '<fn> <var> <phase>' observation`,
+      });
+    }
+  } else if (!isTautology) {
+    const rhsMatch = STRICT_OBS_EXPR_RE.exec(rhsNorm);
+    if (rhsMatch === null) {
+      intact = false;
+      violations.push({
+        code: "refinement-target-signature-mismatch",
+        theorem: theoremName,
+        subject: "conclusionSignature",
+        message: `Conclusion RHS '${rawRhs}' is not a recognized '<fn> <var> <phase>' observation`,
+      });
+    } else {
+      const rhsPhase = rhsMatch[3] ?? "";
+      if (rhsPhase !== "after") {
+        intact = false;
+        violations.push({
+          code: "refinement-target-dropped-post-state",
+          theorem: theoremName,
+          subject: "conclusionSignature",
+          message: `Conclusion RHS drops 'after' phase ('${rawRhs}')`,
+        });
+      }
+      const rhsVar = rhsMatch[2] ?? "";
+      if (
+        observedLhs !== undefined &&
+        lhsNorm === lhsExprNorm &&
+        rhsVar !== abstractVar
+      ) {
+        intact = false;
+        violations.push({
+          code: "refinement-target-weakened",
+          theorem: theoremName,
+          subject: "conclusionSignature",
+          message: `Conclusion RHS observes state '${rhsVar}' instead of abstract state '${abstractVar}'`,
+        });
+      }
     }
   }
 
@@ -1218,28 +1791,162 @@ const stripLeanCommentsAndStrings = (content: string): string => {
   return Arr.join(out, "");
 };
 
-const containsLeanSymbol = (sanitized: string, symbol: string): boolean => {
-  const parts = Str.split(".")(symbol);
-  const shortName = parts[parts.length - 1] ?? symbol;
-  const candidates = Arr.dedupe([symbol, shortName]);
-  for (const cand of candidates) {
-    let from = 0;
-    while (from <= sanitized.length - cand.length) {
-      const found = Str.indexOf(cand)(Str.slice(from)(sanitized));
-      if (Option.isNone(found)) break;
-      const idx = from + found.value;
-      const before = idx > 0 ? sanitized[idx - 1] : undefined;
-      const after =
-        idx + cand.length < sanitized.length
-          ? sanitized[idx + cand.length]
-          : undefined;
-      const leftOk = before === undefined || !IDENT_CHAR_RE.test(before);
-      const rightOk = after === undefined || !IDENT_CHAR_RE.test(after);
-      if (leftOk && rightOk) return true;
-      from = idx + 1;
+interface LeanProofDecl {
+  readonly qualifiedName: string;
+  readonly hasSorry: boolean;
+}
+
+const stripLeanAttributesAndModifiers = (line: string): string => {
+  let rest = Str.trimStart(line);
+  while (rest.length > 0) {
+    if (Str.startsWith("@[")(rest)) {
+      let depth = 0;
+      let idx = 1;
+      while (idx < rest.length) {
+        const ch = rest[idx];
+        if (ch === "[") depth += 1;
+        else if (ch === "]") {
+          depth -= 1;
+          if (depth === 0) {
+            idx += 1;
+            break;
+          }
+        }
+        idx += 1;
+      }
+      if (depth !== 0) break;
+      rest = Str.trimStart(Str.slice(idx)(rest));
+      continue;
     }
+    const kwMatch = /^([A-Za-z_]+)(?![\p{L}\p{M}\p{N}_'!?.])/u.exec(rest);
+    if (kwMatch === null) break;
+    const kw = kwMatch[1] ?? "";
+    if (!LEAN_MODIFIERS.has(kw)) break;
+    rest = Str.trimStart(Str.slice(kw.length)(rest));
   }
-  return false;
+  return rest;
+};
+
+const parseLeanProofDeclarations = (
+  sanitized: string
+): ReadonlyArray<LeanProofDecl> => {
+  const scopes: Array<{
+    readonly kind: "namespace" | "section";
+    parts: Array<string>;
+  }> = [];
+  const currentNamespace = (): ReadonlyArray<string> =>
+    Arr.flatMap(scopes, (s) => (s.kind === "namespace" ? s.parts : []));
+  const popScope = (endParts: ReadonlyArray<string>): void => {
+    if (endParts.length === 0) {
+      scopes.pop();
+      return;
+    }
+    let remaining = endParts.length;
+    while (remaining > 0 && scopes.length > 0) {
+      const top = scopes[scopes.length - 1];
+      if (top === undefined) break;
+      if (top.parts.length === 0) {
+        scopes.pop();
+        continue;
+      }
+      const matchLen = Math.min(remaining, top.parts.length);
+      let ok = true;
+      for (let k = 0; k < matchLen; k += 1) {
+        if (
+          top.parts[top.parts.length - 1 - k] !== endParts[remaining - 1 - k]
+        ) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) break;
+      top.parts = top.parts.slice(0, top.parts.length - matchLen);
+      remaining -= matchLen;
+      if (top.parts.length === 0) scopes.pop();
+    }
+  };
+
+  interface PendingDecl {
+    readonly qualifiedName: string;
+    readonly bodyStart: number;
+  }
+  const finalized: Array<LeanProofDecl> = [];
+  let pending: PendingDecl | null = null;
+
+  let offset = 0;
+  const totalLen = sanitized.length;
+  while (offset <= totalLen) {
+    const nlOpt = Str.indexOf("\n")(Str.slice(offset)(sanitized));
+    const lineEnd = Option.isNone(nlOpt) ? totalLen : offset + nlOpt.value;
+    const rawLine = Str.slice(offset, lineEnd)(sanitized);
+    const stripped = stripLeanAttributesAndModifiers(rawLine);
+    const strippedStart = rawLine.length - stripped.length;
+    const kwMatch = /^([A-Za-z_]+)(?![\p{L}\p{M}\p{N}_'!?.])/u.exec(stripped);
+    if (kwMatch !== null) {
+      const kw = kwMatch[1] ?? "";
+      const afterKwRaw = Str.slice(kw.length)(stripped);
+      const afterKw = Str.trimStart(afterKwRaw);
+      const nameStartInLine =
+        strippedStart + kw.length + (afterKwRaw.length - afterKw.length);
+      const isScope = kw === "namespace" || kw === "section" || kw === "end";
+      const isProofDecl = LEAN_PROOF_DECL_KINDS.has(kw);
+      const isNonProofDecl = LEAN_NON_PROOF_DECL_KINDS.has(kw);
+      if (isScope || isProofDecl || isNonProofDecl) {
+        if (pending !== null) {
+          const body = Str.slice(pending.bodyStart, offset)(sanitized);
+          finalized.push({
+            qualifiedName: pending.qualifiedName,
+            hasSorry: LEAN_SORRY_RE.test(body),
+          });
+          pending = null;
+        }
+        if (kw === "namespace") {
+          const nameMatch = LEAN_QUALIFIED_NAME_RE.exec(afterKw);
+          if (nameMatch !== null) {
+            scopes.push({
+              kind: "namespace",
+              parts: [...Str.split(".")(nameMatch[1] ?? "")],
+            });
+          }
+        } else if (kw === "section") {
+          const nameMatch = LEAN_QUALIFIED_NAME_RE.exec(afterKw);
+          scopes.push({
+            kind: "section",
+            parts:
+              nameMatch === null ? [] : [...Str.split(".")(nameMatch[1] ?? "")],
+          });
+        } else if (kw === "end") {
+          const nameMatch = LEAN_QUALIFIED_NAME_RE.exec(afterKw);
+          popScope(
+            nameMatch === null ? [] : [...Str.split(".")(nameMatch[1] ?? "")]
+          );
+        } else if (isProofDecl) {
+          const nameMatch = LEAN_QUALIFIED_NAME_RE.exec(afterKw);
+          if (nameMatch !== null) {
+            const declName = nameMatch[1] ?? "";
+            const qualifiedName = Arr.join(
+              [...currentNamespace(), ...Str.split(".")(declName)],
+              "."
+            );
+            const bodyStart = offset + nameStartInLine + declName.length;
+            pending = { qualifiedName, bodyStart };
+          }
+        }
+      }
+    }
+    if (Option.isNone(nlOpt)) break;
+    offset = lineEnd + 1;
+  }
+
+  if (pending !== null) {
+    const body = Str.slice(pending.bodyStart, totalLen)(sanitized);
+    finalized.push({
+      qualifiedName: pending.qualifiedName,
+      hasSorry: LEAN_SORRY_RE.test(body),
+    });
+  }
+
+  return finalized;
 };
 
 const verifySources = (
@@ -1250,13 +1957,16 @@ const verifySources = (
 ): void => {
   const sourceMap = new Map<string, string | null>();
   for (const src of sources) sourceMap.set(src.path, src.content);
-  const sanitizedCache = new Map<string, string>();
-  const sanitize = (file: string, text: string): string => {
-    const cached = sanitizedCache.get(file);
+  const declCache = new Map<string, ReadonlyArray<LeanProofDecl>>();
+  const declsOf = (
+    file: string,
+    text: string
+  ): ReadonlyArray<LeanProofDecl> => {
+    const cached = declCache.get(file);
     if (cached !== undefined) return cached;
-    const stripped = stripLeanCommentsAndStrings(text);
-    sanitizedCache.set(file, stripped);
-    return stripped;
+    const decls = parseLeanProofDeclarations(stripLeanCommentsAndStrings(text));
+    declCache.set(file, decls);
+    return decls;
   };
   const checkOne = (theorem: string, sourcePath: string | undefined): void => {
     if (sourcePath === undefined) return;
@@ -1279,12 +1989,25 @@ const verifySources = (
       });
       return;
     }
-    if (!containsLeanSymbol(sanitize(sourcePath, content), theorem)) {
+    const matching = Arr.filter(
+      declsOf(sourcePath, content),
+      (d) => d.qualifiedName === theorem
+    );
+    if (matching.length === 0) {
       violations.push({
         code: "unwired-theorem-symbol",
         theorem,
         subject: sourcePath,
-        message: `Theorem symbol ${theorem} not found outside comments and strings in ${sourcePath}`,
+        message: `Lean theorem/lemma declaration ${theorem} not found outside comments and strings in ${sourcePath}`,
+      });
+      return;
+    }
+    if (Arr.some(matching, (d) => d.hasSorry)) {
+      violations.push({
+        code: "completeness-discharge-sorry",
+        theorem,
+        subject: sourcePath,
+        message: `Lean theorem declaration ${theorem} in ${sourcePath} uses sorry/admit in its proof body`,
       });
     }
   };
@@ -1323,6 +2046,19 @@ const evaluateDecoded = (
       theorem: "<input>",
       subject: "theoremCatalog",
       message: "Discharging theorem catalog must not be empty",
+    });
+  }
+
+  const hasAnyFreshnessBound =
+    input.maxFixtureAgeSlots !== undefined ||
+    Arr.some(sortedFixtures, (f) => f.maxAgeSlots !== undefined);
+  if (hasAnyFreshnessBound && input.referenceSlot === undefined) {
+    violations.push({
+      code: "host-fixture-stale",
+      theorem: "<input>",
+      subject: "referenceSlot",
+      message:
+        "referenceSlot is required whenever maxFixtureAgeSlots or any fixture maxAgeSlots is declared",
     });
   }
 
@@ -1437,6 +2173,14 @@ const evaluateDecoded = (
       t.hostPremises,
       canonicalHostPremiseKey
     );
+    if (sortedHostPremises.length === 0) {
+      violations.push({
+        code: "host-premise-missing-witness",
+        theorem: tName,
+        subject: "hostPremises",
+        message: `Refinement theorem ${tName} declares no host premises`,
+      });
+    }
     const hpGroups = new Map<string, Array<HostPremiseDeclaration>>();
     for (const hp of sortedHostPremises) {
       const g = hpGroups.get(hp.premiseId);
@@ -1466,6 +2210,17 @@ const evaluateDecoded = (
           theorem: tName,
           subject: hpId,
           message: `Host premise ${hpId} has malformed constraint: ${constraintErr}`,
+        });
+        continue;
+      }
+
+      const assumedExprErr = checkAssumedExpressionMatchesConstraint(hp);
+      if (assumedExprErr !== null) {
+        violations.push({
+          code: "malformed-constraint",
+          theorem: tName,
+          subject: hpId,
+          message: `Host premise ${hpId} has inconsistent assumedExpression: ${assumedExprErr}`,
         });
         continue;
       }
@@ -1543,6 +2298,14 @@ const evaluateDecoded = (
       t.completenessPremises,
       canonicalCompletenessKey
     );
+    if (sortedCompleteness.length === 0) {
+      violations.push({
+        code: "completeness-discharge-missing",
+        theorem: tName,
+        subject: "completenessPremises",
+        message: `Refinement theorem ${tName} declares no completeness premises`,
+      });
+    }
     const cpGroups = new Map<string, Array<CompletenessPremiseDeclaration>>();
     for (const cp of sortedCompleteness) {
       const g = cpGroups.get(cp.premiseId);
@@ -1645,13 +2408,55 @@ const evaluateDecoded = (
           message: `Discharging theorem ${dt.theorem} proves '${dt.conclusion}', expected completeness premise '${cp.predicate}'`,
         });
       }
-      if (hasCircularDependency(dt.theorem, tName, catalogMap)) {
+      const closure = analyzeDischargeClosure(
+        dt.theorem,
+        tName,
+        catalogMap,
+        duplicateCatalogIds
+      );
+      if (closure.circular) {
         dischargeOk = false;
         violations.push({
           code: "completeness-discharge-circular",
           theorem: tName,
           subject: cpId,
           message: `Discharging theorem ${dt.theorem} forms a circular discharge with ${tName}`,
+        });
+      }
+      for (const miss of closure.missing) {
+        dischargeOk = false;
+        violations.push({
+          code: "completeness-discharge-missing",
+          theorem: tName,
+          subject: cpId,
+          message: `Discharging theorem ${dt.theorem} transitively depends on missing theorem ${miss}`,
+        });
+      }
+      for (const unv of closure.unverified) {
+        dischargeOk = false;
+        violations.push({
+          code: "completeness-discharge-unverified",
+          theorem: tName,
+          subject: cpId,
+          message: `Discharging theorem ${dt.theorem} transitively depends on unverified theorem ${unv}`,
+        });
+      }
+      for (const sry of closure.sorry) {
+        dischargeOk = false;
+        violations.push({
+          code: "completeness-discharge-sorry",
+          theorem: tName,
+          subject: cpId,
+          message: `Discharging theorem ${dt.theorem} transitively depends on sorry/admit theorem ${sry}`,
+        });
+      }
+      for (const [depName, depBadAxioms] of closure.badAxioms) {
+        dischargeOk = false;
+        violations.push({
+          code: "completeness-discharge-axiom",
+          theorem: tName,
+          subject: cpId,
+          message: `Discharging theorem ${dt.theorem} transitively depends on ${depName} with non-standard axiom(s): ${Arr.join(depBadAxioms, ", ")}`,
         });
       }
       if (dischargeOk) dischargedCompletenessPremises += 1;
@@ -1704,10 +2509,10 @@ export const evaluateHostPremiseWitnessSeam = (
       `Invalid host-premise-witness input: ${guardErr}`,
       extractSeamId(raw)
     );
-  const decoded = decodeHostPremiseWitnessInput(raw);
+  const decoded = decodeInputWithCanonicalError(raw);
   if (Result.isFailure(decoded))
     return refuseWithSeamId(
-      `Invalid host-premise-witness input: ${decoded.failure.message}`,
+      `Invalid host-premise-witness input: ${decoded.failure}`,
       extractSeamId(raw)
     );
   return evaluateDecoded(decoded.success);
@@ -1729,10 +2534,10 @@ export const evaluateHostPremiseWitnessSeamWithSources = (input: {
       `Invalid host-premise-witness sources: ${sourcesErr}`,
       extractSeamId(input.input)
     );
-  const decoded = decodeHostPremiseWitnessInput(input.input);
+  const decoded = decodeInputWithCanonicalError(input.input);
   if (Result.isFailure(decoded))
     return refuseWithSeamId(
-      `Invalid host-premise-witness input: ${decoded.failure.message}`,
+      `Invalid host-premise-witness input: ${decoded.failure}`,
       extractSeamId(input.input)
     );
   return evaluateDecoded(decoded.success, input.sources);

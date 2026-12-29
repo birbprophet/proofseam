@@ -310,7 +310,7 @@ describe("HostPremiseWitnessSeam", () => {
                   premiseId: "p_no_witness",
                   parameter: "rent.exemption_threshold",
                   constraint: { kind: "gte", bound: "1.0" },
-                  assumedExpression: "rent >= 1.0",
+                  assumedExpression: "rent.exemption_threshold >= 1.0",
                 },
               ],
             },
@@ -393,7 +393,7 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.exemption_threshold",
                     constraint: { kind: "gte", bound: "1" },
-                    assumedExpression: "rent >= 1",
+                    assumedExpression: "rent.exemption_threshold >= 1",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   },
                 ],
@@ -447,7 +447,8 @@ describe("HostPremiseWitnessSeam", () => {
                         value: "1.00000000000000000001",
                       },
                     },
-                    assumedExpression: "rent == 1.00000000000000000001",
+                    assumedExpression:
+                      "rent.exemption_threshold == 1.00000000000000000001",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   break;
@@ -459,7 +460,7 @@ describe("HostPremiseWitnessSeam", () => {
                       kind: "eq",
                       expected: { kind: "number", value: "1.0" },
                     },
-                    assumedExpression: "rent == 1.0",
+                    assumedExpression: "rent.exemption_threshold == 1.0",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-unsatisfied"];
@@ -472,7 +473,8 @@ describe("HostPremiseWitnessSeam", () => {
                       kind: "gte",
                       bound: "1.00000000000000000001",
                     },
-                    assumedExpression: "rent >= 1.00000000000000000001",
+                    assumedExpression:
+                      "rent.exemption_threshold >= 1.00000000000000000001",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   break;
@@ -484,7 +486,8 @@ describe("HostPremiseWitnessSeam", () => {
                       kind: "gte",
                       bound: "1.00000000000000000002",
                     },
-                    assumedExpression: "rent >= 1.00000000000000000002",
+                    assumedExpression:
+                      "rent.exemption_threshold >= 1.00000000000000000002",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-unsatisfied"];
@@ -494,7 +497,7 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.exemption_threshold",
                     constraint: { kind: "gt", bound: "1" },
-                    assumedExpression: "rent > 1",
+                    assumedExpression: "rent.exemption_threshold > 1",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   break;
@@ -503,7 +506,8 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.exemption_threshold",
                     constraint: { kind: "gt", bound: "1.00000000000000000001" },
-                    assumedExpression: "rent > 1.00000000000000000001",
+                    assumedExpression:
+                      "rent.exemption_threshold > 1.00000000000000000001",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-unsatisfied"];
@@ -516,7 +520,8 @@ describe("HostPremiseWitnessSeam", () => {
                       kind: "lte",
                       bound: "1.00000000000000000001",
                     },
-                    assumedExpression: "rent <= 1.00000000000000000001",
+                    assumedExpression:
+                      "rent.exemption_threshold <= 1.00000000000000000001",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   break;
@@ -525,7 +530,7 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.exemption_threshold",
                     constraint: { kind: "lte", bound: "1" },
-                    assumedExpression: "rent <= 1",
+                    assumedExpression: "rent.exemption_threshold <= 1",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-unsatisfied"];
@@ -535,7 +540,8 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.exemption_threshold",
                     constraint: { kind: "lt", bound: "1.00000000000000000002" },
-                    assumedExpression: "rent < 1.00000000000000000002",
+                    assumedExpression:
+                      "rent.exemption_threshold < 1.00000000000000000002",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   break;
@@ -544,7 +550,8 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.exemption_threshold",
                     constraint: { kind: "lt", bound: "1.00000000000000000001" },
-                    assumedExpression: "rent < 1.00000000000000000001",
+                    assumedExpression:
+                      "rent.exemption_threshold < 1.00000000000000000001",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-unsatisfied"];
@@ -560,7 +567,8 @@ describe("HostPremiseWitnessSeam", () => {
                       minInclusive: false,
                       maxInclusive: true,
                     },
-                    assumedExpression: "1 < rent <= 1.00000000000000000001",
+                    assumedExpression:
+                      "1 < rent.exemption_threshold <= 1.00000000000000000001",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   break;
@@ -575,7 +583,8 @@ describe("HostPremiseWitnessSeam", () => {
                       minInclusive: false,
                       maxInclusive: false,
                     },
-                    assumedExpression: "1 < rent < 1.00000000000000000001",
+                    assumedExpression:
+                      "1 < rent.exemption_threshold < 1.00000000000000000001",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-unsatisfied"];
@@ -591,7 +600,7 @@ describe("HostPremiseWitnessSeam", () => {
                       minInclusive: true,
                       maxInclusive: true,
                     },
-                    assumedExpression: "rent in [1.0, 1.0]",
+                    assumedExpression: "rent.exemption_threshold in [1.0, 1.0]",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-unsatisfied"];
@@ -607,7 +616,8 @@ describe("HostPremiseWitnessSeam", () => {
                         { kind: "number", value: "2.0" },
                       ],
                     },
-                    assumedExpression: "rent in {1.00000000000000000001, 2.0}",
+                    assumedExpression:
+                      "rent.exemption_threshold in {1.00000000000000000001, 2.0}",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   break;
@@ -622,7 +632,7 @@ describe("HostPremiseWitnessSeam", () => {
                         { kind: "number", value: "2.0" },
                       ],
                     },
-                    assumedExpression: "rent in {1.0, 2.0}",
+                    assumedExpression: "rent.exemption_threshold in {1.0, 2.0}",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-unsatisfied"];
@@ -638,7 +648,7 @@ describe("HostPremiseWitnessSeam", () => {
                       minInclusive: true,
                       maxInclusive: true,
                     },
-                    assumedExpression: "rent in [3, 2]",
+                    assumedExpression: "rent.exemption_threshold in [3, 2]",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["malformed-constraint"];
@@ -654,7 +664,7 @@ describe("HostPremiseWitnessSeam", () => {
                       minInclusive: true,
                       maxInclusive: false,
                     },
-                    assumedExpression: "rent in [2, 2)",
+                    assumedExpression: "rent.exemption_threshold in [2, 2)",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["malformed-constraint"];
@@ -670,7 +680,7 @@ describe("HostPremiseWitnessSeam", () => {
                         { kind: "number", value: "2/2" },
                       ],
                     },
-                    assumedExpression: "rent in {1.0, 2/2}",
+                    assumedExpression: "rent.exemption_threshold in {1.0, 2/2}",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["malformed-constraint"];
@@ -680,7 +690,7 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.exemption_threshold",
                     constraint: { kind: "gte", bound: "1.0" },
-                    assumedExpression: "rent >= 1.0",
+                    assumedExpression: "rent.exemption_threshold >= 1.0",
                   });
                   expected = ["host-premise-missing-witness"];
                   break;
@@ -689,7 +699,7 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.exemption_threshold",
                     constraint: { kind: "gte", bound: "1.0" },
-                    assumedExpression: "rent >= 1.0",
+                    assumedExpression: "rent.exemption_threshold >= 1.0",
                     witnessFixtureId: "fx_does_not_exist",
                   });
                   expected = ["host-premise-missing-witness"];
@@ -699,7 +709,7 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "rent.burn_percent",
                     constraint: { kind: "gte", bound: "1.0" },
-                    assumedExpression: "burn >= 1.0",
+                    assumedExpression: "rent.burn_percent >= 1.0",
                     witnessFixtureId: "fx_rent_exemption_mainnet",
                   });
                   expected = ["host-premise-parameter-mismatch"];
@@ -709,7 +719,7 @@ describe("HostPremiseWitnessSeam", () => {
                     premiseId: "p1",
                     parameter: "runtime.cluster",
                     constraint: { kind: "gte", bound: "1.0" },
-                    assumedExpression: "cluster >= 1.0",
+                    assumedExpression: "runtime.cluster >= 1.0",
                     witnessFixtureId: "fx_cluster_name",
                   });
                   expected = ["host-premise-type-mismatch"];
@@ -722,7 +732,7 @@ describe("HostPremiseWitnessSeam", () => {
                       kind: "eq",
                       expected: { kind: "number", value: "1" },
                     },
-                    assumedExpression: "cluster == 1",
+                    assumedExpression: "runtime.cluster == 1",
                     witnessFixtureId: "fx_cluster_name",
                   });
                   expected = ["host-premise-type-mismatch"];
@@ -735,7 +745,7 @@ describe("HostPremiseWitnessSeam", () => {
                       kind: "one-of",
                       values: [{ kind: "boolean", value: true }],
                     },
-                    assumedExpression: "cluster in {true}",
+                    assumedExpression: "runtime.cluster in {true}",
                     witnessFixtureId: "fx_cluster_name",
                   });
                   expected = ["host-premise-type-mismatch"];
@@ -746,7 +756,7 @@ describe("HostPremiseWitnessSeam", () => {
                       premiseId: "p1",
                       parameter: "rent.exemption_threshold",
                       constraint: { kind: "gte", bound: "1.0" },
-                      assumedExpression: "rent >= 1.0",
+                      assumedExpression: "rent.exemption_threshold >= 1.0",
                       witnessFixtureId: "fx_rent_exemption_mainnet",
                     },
                     { ...RENT_FIXTURE, snapshotHash: ZERO_HASH }
@@ -760,7 +770,7 @@ describe("HostPremiseWitnessSeam", () => {
                       premiseId: "p1",
                       parameter: "rent.exemption_threshold",
                       constraint: { kind: "gte", bound: "1.0" },
-                      assumedExpression: "rent >= 1.0",
+                      assumedExpression: "rent.exemption_threshold >= 1.0",
                       witnessFixtureId: "fx_rent_exemption_mainnet",
                     },
                     { ...RENT_FIXTURE, maxAgeSlots: 100 }
@@ -779,7 +789,7 @@ describe("HostPremiseWitnessSeam", () => {
                       premiseId: "p1",
                       parameter: "rent.exemption_threshold",
                       constraint: { kind: "gte", bound: "1.0" },
-                      assumedExpression: "rent >= 1.0",
+                      assumedExpression: "rent.exemption_threshold >= 1.0",
                       witnessFixtureId: "fx_rent_exemption_mainnet",
                     },
                     rentNoMax
@@ -794,7 +804,7 @@ describe("HostPremiseWitnessSeam", () => {
                       premiseId: "p1",
                       parameter: "rent.exemption_threshold",
                       constraint: { kind: "gte", bound: "1.0" },
-                      assumedExpression: "rent >= 1.0",
+                      assumedExpression: "rent.exemption_threshold >= 1.0",
                       witnessFixtureId: "fx_rent_exemption_mainnet",
                     },
                     RENT_FIXTURE
@@ -824,6 +834,12 @@ describe("HostPremiseWitnessSeam", () => {
               const res = C.evaluateHostPremiseWitnessSeam(input);
               assert.strictEqual(res.accepted, expected.length === 0, kind);
               assert.sameMembers(codesOf(res), [...expected], kind);
+              if (kind === "malformedOneOfDup") {
+                assert.include(
+                  res.violations[0]?.message ?? "",
+                  "one-of constraint contains duplicate values"
+                );
+              }
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -1289,7 +1305,7 @@ describe("HostPremiseWitnessSeam", () => {
     () =>
       Effect.gen(function* () {
         const goodRef =
-          "theorem lowered_agrees_dispatch : True := by trivial\n";
+          "namespace OptionHouse\ntheorem lowered_agrees_dispatch : True := by trivial\nend OptionHouse\n";
         const goodInv =
           "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by trivial\n";
         const okSources: ReadonlyArray<C.HostPremiseWitnessSource> = [
@@ -1338,7 +1354,7 @@ describe("HostPremiseWitnessSeam", () => {
                   break;
                 case "nestedBlockComment":
                   refContent =
-                    "/- outer /- inner -/ lowered_agrees_dispatch -/\n";
+                    "/- outer /- inner -/\nnamespace OptionHouse\ntheorem lowered_agrees_dispatch : True := by trivial\nend OptionHouse\n-/\n";
                   break;
                 case "stringLiteral":
                   refContent =
@@ -1582,6 +1598,615 @@ describe("HostPremiseWitnessSeam", () => {
           refused.violations[0]?.message,
           "Host premise witness input was refused"
         );
+      })
+  );
+
+  it.effect(
+    "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests",
+    () =>
+      Effect.sync(() => {
+        assert.isFunction(C.evaluateHostPremiseWitnessSeam);
+        assert.isFunction(C.evaluateHostPremiseWitnessSeamWithSources);
+        assert.isFunction(C.evaluateHostPremiseWitnessSeamJson);
+        assert.isFunction(C.decodeHostPremiseWitnessInputJson);
+        assert.isFunction(C.hostPremiseWitnessSourcePaths);
+        assert.isFunction(C.refuseHostPremiseWitness);
+
+        const baseTarget = VALID_THEOREM.target;
+        assert.isDefined(baseTarget);
+
+        const targetGrammarCases = [
+          [
+            "parenWrappedTautology",
+            {
+              ...baseTarget,
+              observedRhs: undefined,
+              conclusionSignature: "view t after = (view t after)",
+            },
+            ["refinement-target-tautological"],
+          ],
+          [
+            "doubleParenTautology",
+            {
+              ...baseTarget,
+              observedRhs: undefined,
+              conclusionSignature: "((view t after)) = ( view t after )",
+            },
+            ["refinement-target-tautological"],
+          ],
+          [
+            "unrecognizedSigTrue",
+            {
+              ...baseTarget,
+              observedRhs: undefined,
+              conclusionSignature: "True",
+            },
+            ["refinement-target-signature-mismatch"],
+          ],
+          [
+            "unrecognizedLhsViewU",
+            {
+              ...baseTarget,
+              observedLhs: {
+                stateRole: "lowered" as const,
+                stateVar: "t",
+                phase: "after" as const,
+                expression: "view u",
+              },
+              conclusionSignature: "view u = dispatch u after",
+            },
+            ["refinement-target-signature-mismatch"],
+          ],
+          [
+            "unrecognizedLhsParenVar",
+            {
+              ...baseTarget,
+              observedLhs: {
+                stateRole: "lowered" as const,
+                stateVar: "t",
+                phase: "after" as const,
+                expression: "view (u) after",
+              },
+              conclusionSignature: "view (u) after = dispatch u after",
+            },
+            ["refinement-target-signature-mismatch"],
+          ],
+          [
+            "unrecognizedLhsViewTNoPhase",
+            {
+              ...baseTarget,
+              observedLhs: {
+                stateRole: "lowered" as const,
+                stateVar: "t",
+                phase: "after" as const,
+                expression: "view t",
+              },
+              conclusionSignature: "view t = dispatch u after",
+            },
+            ["refinement-target-signature-mismatch"],
+          ],
+          [
+            "unrecognizedLhsTrue",
+            {
+              ...baseTarget,
+              observedLhs: {
+                stateRole: "lowered" as const,
+                stateVar: "t",
+                phase: "after" as const,
+                expression: "True",
+              },
+              conclusionSignature: "True = dispatch u after",
+            },
+            ["refinement-target-signature-mismatch"],
+          ],
+          [
+            "unrecognizedRhsTrue",
+            {
+              ...baseTarget,
+              observedRhs: {
+                stateRole: "abstract" as const,
+                stateVar: "u",
+                phase: "after" as const,
+                expression: "True",
+              },
+              conclusionSignature: "view t after = True",
+            },
+            ["refinement-target-signature-mismatch"],
+          ],
+          [
+            "unrecognizedRhsNoObservedRhs",
+            {
+              ...baseTarget,
+              observedRhs: undefined,
+              conclusionSignature: "view t after = True",
+            },
+            ["refinement-target-signature-mismatch"],
+          ],
+          [
+            "rhsRoleLowered",
+            {
+              ...baseTarget,
+              observedRhs: {
+                stateRole: "lowered" as const,
+                stateVar: "u",
+                phase: "after" as const,
+                expression: "dispatch u after",
+              },
+            },
+            ["refinement-target-weakened"],
+          ],
+          [
+            "rhsVarMismatch",
+            {
+              ...baseTarget,
+              observedRhs: {
+                stateRole: "abstract" as const,
+                stateVar: "v",
+                phase: "after" as const,
+                expression: "dispatch v after",
+              },
+              conclusionSignature: "view t after = dispatch v after",
+            },
+            ["refinement-target-weakened"],
+          ],
+          [
+            "rhsExprVarMismatch",
+            {
+              ...baseTarget,
+              observedRhs: {
+                stateRole: "abstract" as const,
+                stateVar: "u",
+                phase: "after" as const,
+                expression: "dispatch w after",
+              },
+              conclusionSignature: "view t after = dispatch w after",
+            },
+            ["refinement-target-weakened"],
+          ],
+          [
+            "rhsNoObsVarMismatch",
+            {
+              ...baseTarget,
+              observedRhs: undefined,
+              conclusionSignature: "view t after = dispatch w after",
+            },
+            ["refinement-target-weakened"],
+          ],
+          [
+            "rhsNoObsPhaseBefore",
+            {
+              ...baseTarget,
+              observedRhs: undefined,
+              conclusionSignature: "view t after = dispatch u before",
+            },
+            ["refinement-target-dropped-post-state"],
+          ],
+          [
+            "validOuterParensAccepted",
+            {
+              ...baseTarget,
+              observedLhs: {
+                stateRole: "lowered" as const,
+                stateVar: "t",
+                phase: "after" as const,
+                expression: "(view t after)",
+              },
+              conclusionSignature: "(view t after) = (dispatch u after)",
+            },
+            [],
+          ],
+        ] as const;
+
+        for (const [label, spec, expected] of targetGrammarCases) {
+          const { observedRhs: _unused, ...stripped } = baseTarget;
+          const target: C.RefinementTargetSpec =
+            spec.observedRhs === undefined
+              ? {
+                  expectedLoweredVar: spec.expectedLoweredVar,
+                  abstractVar: spec.abstractVar,
+                  ...(spec.observedLhs === undefined
+                    ? {}
+                    : { observedLhs: spec.observedLhs }),
+                  conclusionSignature: spec.conclusionSignature,
+                }
+              : { ...stripped, ...spec };
+          const res = C.evaluateHostPremiseWitnessSeam({
+            ...VALID_INPUT,
+            theorems: [{ ...VALID_THEOREM, target }],
+          });
+          assert.strictEqual(res.accepted, expected.length === 0, label);
+          assert.sameMembers(codesOf(res), [...expected], label);
+          if (label === "rhsVarMismatch") {
+            assert.isTrue(
+              Arr.some(res.violations, (v) =>
+                Str.includes("observes RHS state 'v'")(v.message)
+              ),
+              label
+            );
+          }
+        }
+
+        const goodRef =
+          "namespace OptionHouse\nprivate theorem lowered_agrees_dispatch : True := by\n  have sorry_free := true\n  -- sorry\n  trivial\nend OptionHouse\n";
+        const leanCases = [
+          [
+            "axiomRejected",
+            "axiom Next.Inv.solvent : False\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by trivial\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "defRejected",
+            "def Next.Inv.solvent := 0\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by trivial\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "opaqueRejected",
+            "opaque Next.Inv.solvent : Nat\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by trivial\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "sorryBodyRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False := by sorry\n",
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "admitBodyRejected",
+            "theorem Next.Inv.solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : False := by\n  admit\n",
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "unicodeBoundaryRejected",
+            "theorem Next.Inv.solventα : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by trivial\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "wrongNamespaceRejected",
+            "namespace Other\ntheorem solvent : True := by trivial\nend Other\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by trivial\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "rootShortNameRejected",
+            "theorem solvent : True := by trivial\ntheorem Next.Inv.sober : True := by trivial\ntheorem Next.Inv.book_inv : True := by trivial\n",
+            ["unwired-theorem-symbol"],
+          ],
+          [
+            "nestedNamespaceLemmaAccepted",
+            'namespace Next\nnamespace Inv\n@[simp] lemma solvent : True := by\n  have h := "admit"\n  trivial\ntheorem sober : True := by trivial\ntheorem book_inv : True := by trivial\nend Inv\nend Next\n',
+            [],
+          ],
+          [
+            "multiSegNamespaceAccepted",
+            "namespace Next.Inv\ntheorem solvent : True := by trivial\ntheorem sober : True := by trivial\ntheorem book_inv : True := by trivial\nend Next.Inv\n",
+            [],
+          ],
+        ] as const;
+
+        for (const [label, invContent, expected] of leanCases) {
+          const res = C.evaluateHostPremiseWitnessSeamWithSources({
+            input: VALID_INPUT,
+            sources: [
+              { path: "lean/Refinement.lean", content: goodRef },
+              { path: "lean/Invariants.lean", content: invContent },
+            ],
+          });
+          assert.strictEqual(res.accepted, expected.length === 0, label);
+          assert.sameMembers(codesOf(res), [...expected], label);
+        }
+
+        const dupSourcesAB = C.evaluateHostPremiseWitnessSeamWithSources({
+          input: VALID_INPUT,
+          sources: [
+            { path: "lean/Refinement.lean", content: goodRef },
+            { path: "lean/Refinement.lean", content: null },
+          ],
+        });
+        const dupSourcesBA = C.evaluateHostPremiseWitnessSeamWithSources({
+          input: VALID_INPUT,
+          sources: [
+            { path: "lean/Refinement.lean", content: null },
+            { path: "lean/Refinement.lean", content: goodRef },
+          ],
+        });
+        assert.isFalse(dupSourcesAB.accepted);
+        assert.sameMembers(codesOf(dupSourcesAB), ["invalid-input"]);
+        assert.strictEqual(
+          dupSourcesAB.verdictDigest,
+          dupSourcesBA.verdictDigest
+        );
+
+        const transitiveCases = [
+          [
+            "missingDep",
+            [
+              { ...SOLVENT_THEOREM, dependsOn: ["Missing.Theorem"] },
+              CORE_INV_THEOREM,
+            ],
+            ["completeness-discharge-missing"],
+          ],
+          [
+            "sorryDep",
+            [SOLVENT_THEOREM, { ...CORE_INV_THEOREM, usesSorry: true }],
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "sorryAxDep",
+            [SOLVENT_THEOREM, { ...CORE_INV_THEOREM, axioms: ["sorryAx"] }],
+            ["completeness-discharge-sorry"],
+          ],
+          [
+            "unverifiedDep",
+            [SOLVENT_THEOREM, { ...CORE_INV_THEOREM, verified: false }],
+            ["completeness-discharge-unverified"],
+          ],
+          [
+            "badAxiomDep",
+            [
+              SOLVENT_THEOREM,
+              { ...CORE_INV_THEOREM, axioms: ["Custom.trans_axiom"] },
+            ],
+            ["completeness-discharge-axiom"],
+          ],
+          [
+            "multiHopSorryDep",
+            [
+              SOLVENT_THEOREM,
+              { ...CORE_INV_THEOREM, dependsOn: ["Next.Inv.leaf"] },
+              {
+                theorem: "Next.Inv.leaf",
+                premise: "Next.Inv",
+                conclusion: "Leaf",
+                verified: true,
+                usesSorry: true,
+                axioms: [],
+              },
+            ],
+            ["completeness-discharge-sorry"],
+          ],
+        ] as const;
+
+        for (const [label, catalog, expected] of transitiveCases) {
+          const res = C.evaluateHostPremiseWitnessSeam({
+            ...VALID_INPUT,
+            theoremCatalog: catalog,
+            theorems: [
+              {
+                ...VALID_THEOREM,
+                completenessPremises: [
+                  {
+                    premiseId: "solvent",
+                    predicate: "Solvent",
+                    topLevelInvariant: "Next.Inv",
+                    dischargingTheorem: "Next.Inv.solvent",
+                  },
+                ],
+              },
+            ],
+          });
+          assert.isFalse(res.accepted, label);
+          assert.sameMembers(codesOf(res), [...expected], label);
+        }
+
+        const emptyHost = C.evaluateHostPremiseWitnessSeam({
+          ...VALID_INPUT,
+          theorems: [
+            {
+              theorem: VALID_THEOREM.theorem,
+              hostPremises: [],
+              completenessPremises: VALID_THEOREM.completenessPremises,
+              ...(VALID_THEOREM.target === undefined
+                ? {}
+                : { target: VALID_THEOREM.target }),
+            },
+          ],
+        });
+        assert.isFalse(emptyHost.accepted);
+        assert.sameMembers(codesOf(emptyHost), [
+          "host-premise-missing-witness",
+        ]);
+
+        const emptyComp = C.evaluateHostPremiseWitnessSeam({
+          ...VALID_INPUT,
+          theorems: [
+            {
+              theorem: VALID_THEOREM.theorem,
+              hostPremises: VALID_THEOREM.hostPremises,
+              completenessPremises: [],
+              ...(VALID_THEOREM.target === undefined
+                ? {}
+                : { target: VALID_THEOREM.target }),
+            },
+          ],
+        });
+        assert.isFalse(emptyComp.accepted);
+        assert.sameMembers(codesOf(emptyComp), [
+          "completeness-discharge-missing",
+        ]);
+
+        const emptyBoth = C.evaluateHostPremiseWitnessSeam({
+          ...VALID_INPUT,
+          theorems: [
+            {
+              theorem: VALID_THEOREM.theorem,
+              hostPremises: [],
+              completenessPremises: [],
+              ...(VALID_THEOREM.target === undefined
+                ? {}
+                : { target: VALID_THEOREM.target }),
+            },
+          ],
+        });
+        assert.isFalse(emptyBoth.accepted);
+        assert.sameMembers(codesOf(emptyBoth), [
+          "host-premise-missing-witness",
+          "completeness-discharge-missing",
+        ]);
+
+        const exprCases = [
+          [
+            "contradictoryGte",
+            "rent.exemption_threshold",
+            { kind: "gte" as const, bound: "1.0" },
+            "rent.exemption_threshold >= 2.0",
+            false,
+          ],
+          [
+            "wrongOperator",
+            "rent.exemption_threshold",
+            { kind: "gte" as const, bound: "1.0" },
+            "rent.exemption_threshold > 1.0",
+            false,
+          ],
+          [
+            "wrongParameter",
+            "rent.exemption_threshold",
+            { kind: "gte" as const, bound: "1.0" },
+            "other.param >= 1.0",
+            false,
+          ],
+          [
+            "unparseableExpr",
+            "rent.exemption_threshold",
+            { kind: "gte" as const, bound: "1.0" },
+            "always holds",
+            false,
+          ],
+          [
+            "contradictoryEq",
+            "rent.burn_percent",
+            {
+              kind: "eq" as const,
+              expected: { kind: "number" as const, value: "100/2" },
+            },
+            "rent.burn_percent == 51",
+            false,
+          ],
+          [
+            "contradictoryRangeInclusivity",
+            "rent.exemption_threshold",
+            {
+              kind: "range" as const,
+              min: "1.0",
+              max: "2.0",
+              minInclusive: false,
+              maxInclusive: true,
+            },
+            "1.0 <= rent.exemption_threshold <= 2.0",
+            false,
+          ],
+          [
+            "contradictoryOneOf",
+            "runtime.cluster",
+            {
+              kind: "one-of" as const,
+              values: [
+                { kind: "string" as const, value: "mainnet-beta" },
+                { kind: "string" as const, value: "devnet" },
+              ],
+            },
+            "runtime.cluster in {mainnet-beta, testnet}",
+            false,
+          ],
+          [
+            "matchingOneOfBracketSyntax",
+            "runtime.cluster",
+            {
+              kind: "one-of" as const,
+              values: [
+                { kind: "string" as const, value: "mainnet-beta" },
+                { kind: "string" as const, value: "devnet" },
+              ],
+            },
+            "runtime.cluster in [devnet, mainnet-beta]",
+            true,
+          ],
+          [
+            "matchingParenWrappedExpr",
+            "rent.exemption_threshold",
+            { kind: "gte" as const, bound: "1.0" },
+            "(rent.exemption_threshold >= 2/2)",
+            true,
+          ],
+        ] as const;
+
+        for (const [
+          label,
+          parameter,
+          constraint,
+          assumedExpression,
+          ok,
+        ] of exprCases) {
+          let witnessFixtureId = "fx_rent_exemption_mainnet";
+          if (parameter === "rent.burn_percent") {
+            witnessFixtureId = "fx_rent_burn_mainnet";
+          } else if (parameter === "runtime.cluster") {
+            witnessFixtureId = "fx_cluster_name";
+          }
+          const res = C.evaluateHostPremiseWitnessSeam({
+            ...VALID_INPUT,
+            theorems: [
+              {
+                theorem: VALID_THEOREM.theorem,
+                hostPremises: [
+                  {
+                    premiseId: "p_expr",
+                    parameter,
+                    constraint,
+                    assumedExpression,
+                    witnessFixtureId,
+                  },
+                ],
+                completenessPremises: VALID_THEOREM.completenessPremises,
+                ...(VALID_THEOREM.target === undefined
+                  ? {}
+                  : { target: VALID_THEOREM.target }),
+              },
+            ],
+          });
+          assert.strictEqual(res.accepted, ok, label);
+          if (!ok)
+            assert.sameMembers(codesOf(res), ["malformed-constraint"], label);
+        }
+
+        const { referenceSlot: _omitRef, ...noRefGlobal } = VALID_INPUT;
+        const missingRefGlobal = C.evaluateHostPremiseWitnessSeam(noRefGlobal);
+        assert.isFalse(missingRefGlobal.accepted);
+        assert.sameMembers(codesOf(missingRefGlobal), ["host-fixture-stale"]);
+
+        const {
+          referenceSlot: _omitRef2,
+          maxFixtureAgeSlots: _omitGlobal,
+          ...noRefPerFixture
+        } = VALID_INPUT;
+        const missingRefPerFixture =
+          C.evaluateHostPremiseWitnessSeam(noRefPerFixture);
+        assert.isFalse(missingRefPerFixture.accepted);
+        assert.sameMembers(codesOf(missingRefPerFixture), [
+          "host-fixture-stale",
+        ]);
+
+        const badA = { ...RENT_FIXTURE, snapshotHash: "not-a-hash" };
+        const badB = { ...BURN_FIXTURE, slotOrBlock: -1 };
+        const inv1 = C.evaluateHostPremiseWitnessSeam({
+          ...VALID_INPUT,
+          fixtures: [badA, badB],
+        });
+        const inv2 = C.evaluateHostPremiseWitnessSeam({
+          ...VALID_INPUT,
+          fixtures: [badB, badA],
+        });
+        assert.isFalse(inv1.accepted);
+        assert.sameMembers(codesOf(inv1), ["invalid-input"]);
+        assert.strictEqual(inv1.verdictDigest, inv2.verdictDigest);
+        assert.include(inv1.violations[0]?.message ?? "", "[*]");
+
+        const rawBad1 =
+          '{"schemaVersion":"host-premise-witness-seam/1","seamId":"s","fixtures":[{"__proto__":{"a":1}},{"slotOrBlock":-0}],"theoremCatalog":[],"theorems":[]}';
+        const rawBad2 =
+          '{"schemaVersion":"host-premise-witness-seam/1","seamId":"s","fixtures":[{"slotOrBlock":-0},{"__proto__":{"a":1}}],"theoremCatalog":[],"theorems":[]}';
+        const g1 = C.evaluateHostPremiseWitnessSeamJson(rawBad1);
+        const g2 = C.evaluateHostPremiseWitnessSeamJson(rawBad2);
+        assert.isFalse(g1.accepted);
+        assert.strictEqual(g1.verdictDigest, g2.verdictDigest);
       })
   );
 });
