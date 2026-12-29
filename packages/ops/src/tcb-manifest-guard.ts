@@ -13,7 +13,7 @@ const rootResult = Result.try({
     if (!stat.isDirectory()) {
       return Result.fail(`repository root is not a directory: ${rawRoot}`);
     }
-    return Result.succeed(realpathSync(rawRoot));
+    return Result.succeed(realpathSync.native(rawRoot));
   },
   catch: (error) =>
     `cannot inspect repository root: ${error instanceof Error ? error.message : String(error)}`,

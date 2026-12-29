@@ -5,6 +5,9 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+export const MAX_TCB_MANIFEST_BYTES = 1_048_576;
+export const MAX_TCB_FILE_BYTES = 1_048_576;
+
 const LANGUAGES = ["lean", "rust", "ts"] as const;
 export type TcbLanguage = (typeof LANGUAGES)[number];
 
@@ -58,6 +61,8 @@ const EXT_BY_LANGUAGE: Readonly<Record<TcbLanguage, string>> = {
   rust: ".rs",
   ts: ".ts",
 };
+const PLAIN_NON_NEG_INT = /^(?:0|[1-9][0-9]*)$/u;
+const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/u;
 
 const findControlCharIndex = (raw: string): number | undefined => {
   for (let i = 0; i < raw.length; i += 1) {
@@ -78,6 +83,11 @@ const makeNullMarkerMap = (): Partial<Record<TcbMarker, number>> => {
   return map;
 };
 
+type JsonNumberNode = {
+  readonly kind: "number";
+  readonly raw: string;
+  readonly value: number;
+};
 type JsonObjectNode = {
   readonly kind: "object";
   readonly entries: ReadonlyArray<readonly [string, JsonValue]>;
@@ -89,10 +99,13 @@ type JsonArrayNode = {
 type JsonValue =
   | null
   | boolean
-  | number
   | string
+  | JsonNumberNode
   | JsonArrayNode
   | JsonObjectNode;
+
+const isJsonNumber = (value: JsonValue | undefined): value is JsonNumberNode =>
+  typeof value === "object" && value !== null && value.kind === "number";
 
 const isJsonObject = (value: JsonValue | undefined): value is JsonObjectNode =>
   typeof value === "object" && value !== null && value.kind === "object";
@@ -195,7 +208,7 @@ const parseStrictJson = (input: string): Result.Result<JsonValue, string> => {
     return fail("unterminated string");
   };
 
-  const parseNumber = (): number => {
+  const parseNumber = (): JsonNumberNode => {
     const start = pos;
     if (charAt(pos) === "-") {
       pos += 1;
@@ -237,7 +250,7 @@ const parseStrictJson = (input: string): Result.Result<JsonValue, string> => {
     if (!Number.isFinite(num)) {
       fail("non-finite number");
     }
-    return num;
+    return { kind: "number", raw, value: num };
   };
 
   const parseLiteral = (text: string, value: null | boolean): JsonValue => {
@@ -357,6 +370,9 @@ export const validateRepoPath = (
       `path contains control character at index ${String(controlIdx)}`
     );
   }
+  if (WINDOWS_DRIVE_PREFIX.test(raw)) {
+    return Result.fail(`path must not have a Windows drive prefix: ${raw}`);
+  }
   if (Str.includes(raw, "\\")) {
     return Result.fail(`path must use POSIX '/' separators: ${raw}`);
   }
@@ -398,11 +414,14 @@ const checkExactKeys = (
   return problems;
 };
 
-const isNonNegativeSafeInt = (value: JsonValue | undefined): value is number =>
-  typeof value === "number" &&
-  Number.isSafeInteger(value) &&
-  value >= 0 &&
-  !Object.is(value, -0);
+const isNonNegativeDecimalInt = (
+  value: JsonValue | undefined
+): value is JsonNumberNode =>
+  isJsonNumber(value) &&
+  PLAIN_NON_NEG_INT.test(value.raw) &&
+  Number.isSafeInteger(value.value) &&
+  value.value >= 0 &&
+  !Object.is(value.value, -0);
 
 const isTcbLanguage = (value: string): value is TcbLanguage =>
   LANGUAGE_SET.has(value);
@@ -426,6 +445,14 @@ const setMarkerCount = (
 export const parseTcbManifest = (
   text: string
 ): Result.Result<TcbManifest, ReadonlyArray<string>> => {
+  if (
+    text.length > MAX_TCB_MANIFEST_BYTES ||
+    Buffer.byteLength(text, "utf8") > MAX_TCB_MANIFEST_BYTES
+  ) {
+    return Result.fail([
+      `manifest exceeds maximum size of ${String(MAX_TCB_MANIFEST_BYTES)} bytes`,
+    ]);
+  }
   const parsed = parseStrictJson(text);
   if (Result.isFailure(parsed)) {
     return Result.fail([`manifest JSON invalid: ${parsed.failure}`]);
@@ -440,7 +467,7 @@ export const parseTcbManifest = (
   const rootMap = toMap(root.entries);
 
   const version = rootMap.get("version");
-  if (version !== 1) {
+  if (!isNonNegativeDecimalInt(version) || version.value !== 1) {
     problems.push("manifest.version must be 1");
   }
 
@@ -456,26 +483,22 @@ export const parseTcbManifest = (
   const seenPaths = new Set<string>();
   const files: Array<TcbManifestEntry> = [];
 
-  for (let i = 0; i < rawFiles.items.length; i += 1) {
-    const rawEntry = rawFiles.items[i];
-    const label = `manifest.files[${String(i)}]`;
+  for (const rawEntry of rawFiles.items) {
     if (!isJsonObject(rawEntry)) {
-      problems.push(`${label}: entry must be a JSON object`);
+      problems.push("manifest entry: entry must be a JSON object");
       continue;
     }
-    const entryProblems = checkExactKeys(rawEntry.entries, ENTRY_KEYS, label);
-    problems.push(...entryProblems);
     const entryMap = toMap(rawEntry.entries);
 
     const rawPath = entryMap.get("path");
     let validPath: string | undefined;
-    let pathLabel = label;
+    let pathLabel = "manifest entry";
     if (typeof rawPath !== "string") {
-      problems.push(`${label}: path must be a string`);
+      problems.push("manifest entry: path must be a string");
     } else {
       const checkedPath = validateRepoPath(rawPath);
       if (Result.isFailure(checkedPath)) {
-        problems.push(`${label}: ${checkedPath.failure}`);
+        problems.push(`manifest entry: ${checkedPath.failure}`);
       } else {
         validPath = checkedPath.success;
         pathLabel = `manifest entry ${validPath}`;
@@ -486,6 +509,13 @@ export const parseTcbManifest = (
         }
       }
     }
+
+    const entryProblems = checkExactKeys(
+      rawEntry.entries,
+      ENTRY_KEYS,
+      pathLabel
+    );
+    problems.push(...entryProblems);
 
     const rawLanguage = entryMap.get("language");
     let validLanguage: TcbLanguage | undefined;
@@ -519,10 +549,10 @@ export const parseTcbManifest = (
 
     const rawMaxLines = entryMap.get("maxLines");
     let validMaxLines: number | undefined;
-    if (!isNonNegativeSafeInt(rawMaxLines)) {
+    if (!isNonNegativeDecimalInt(rawMaxLines)) {
       problems.push(`${pathLabel}: maxLines must be a non-negative integer`);
     } else {
-      validMaxLines = rawMaxLines;
+      validMaxLines = rawMaxLines.value;
     }
 
     const rawMarkers = entryMap.get("markers");
@@ -535,13 +565,13 @@ export const parseTcbManifest = (
           problems.push(`${pathLabel}: unknown marker '${markerKey}'`);
           continue;
         }
-        if (!isNonNegativeSafeInt(markerVal)) {
+        if (!isNonNegativeDecimalInt(markerVal)) {
           problems.push(
             `${pathLabel}: marker '${markerKey}' count must be a non-negative integer`
           );
           continue;
         }
-        setMarkerCount(markers, markerKey, markerVal);
+        setMarkerCount(markers, markerKey, markerVal.value);
       }
     }
 

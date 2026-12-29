@@ -1,15 +1,35 @@
+import { parse } from "@babel/parser";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
 import { MARKERS, type TcbLanguage, type TcbMarker } from "./schema.ts";
 
 const IDENT_CHAR = /[A-Za-z0-9_]/u;
+const IDENT_START = /[A-Za-z_]/u;
 const LEAN_IDENT_OR_PRIME = /[A-Za-z0-9_']/u;
+
+const WORD_MARKER_KEYS = [
+  "unsafe",
+  "partial",
+  "axiom",
+  "opaque",
+  "enableInitializersExecution",
+  "trustCompiler",
+  "native_decide",
+  "sorry",
+  "admit",
+] as const;
+
+const WORD_MARKER_SET: ReadonlySet<string> = new Set(WORD_MARKER_KEYS);
+
+const isLineTerminator = (ch: string | undefined): boolean =>
+  ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
 
 const maskRange = (chars: Array<string>, from: number, to: number): void => {
   for (let i = from; i < to && i < chars.length; i += 1) {
-    if (chars[i] !== "\n") {
+    if (!isLineTerminator(chars[i])) {
       chars[i] = " ";
     }
   }
@@ -17,7 +37,7 @@ const maskRange = (chars: Array<string>, from: number, to: number): void => {
 
 const skipLineComment = (src: string, start: number): number => {
   let i = start + 2;
-  while (i < src.length && src[i] !== "\n") {
+  while (i < src.length && !isLineTerminator(src[i])) {
     i += 1;
   }
   return i;
@@ -71,13 +91,13 @@ const skipQuotedString = (
 
 const skipCharLiteral = (src: string, start: number): number | undefined => {
   const next = src[start + 1];
-  if (next === undefined || next === "\n") {
+  if (next === undefined || isLineTerminator(next)) {
     return undefined;
   }
   if (next === "\\") {
     let i = start + 2;
     const esc = src[i];
-    if (esc === undefined || esc === "\n") {
+    if (esc === undefined || isLineTerminator(esc)) {
       return undefined;
     }
     if (esc === "x" && src[i + 3] === "'") {
@@ -85,7 +105,7 @@ const skipCharLiteral = (src: string, start: number): number | undefined => {
     }
     if (esc === "u" && src[i + 1] === "{") {
       i += 2;
-      while (i < src.length && src[i] !== "}" && src[i] !== "\n") {
+      while (i < src.length && src[i] !== "}" && !isLineTerminator(src[i])) {
         i += 1;
       }
       return src[i] === "}" && src[i + 1] === "'" ? i + 2 : undefined;
@@ -93,6 +113,28 @@ const skipCharLiteral = (src: string, start: number): number | undefined => {
     return src[i + 1] === "'" ? i + 2 : undefined;
   }
   return src[start + 2] === "'" ? start + 3 : undefined;
+};
+
+const skipRustRawIdent = (src: string, start: number): number | undefined => {
+  const prev = start > 0 ? src[start - 1] : undefined;
+  if (prev !== undefined && IDENT_CHAR.test(prev)) {
+    return undefined;
+  }
+  if (src[start] !== "r" || src[start + 1] !== "#") {
+    return undefined;
+  }
+  const first = src[start + 2];
+  if (first === undefined || first === '"' || first === "#") {
+    return undefined;
+  }
+  if (!IDENT_START.test(first)) {
+    return undefined;
+  }
+  let i = start + 3;
+  while (i < src.length && IDENT_CHAR.test(src[i] ?? "")) {
+    i += 1;
+  }
+  return i;
 };
 
 const rustRawStringPrefixLen = (
@@ -169,6 +211,14 @@ const isLeanRawStringStart = (
   return Option.isNone(end) ? src.length : i + 1 + end.value + close.length;
 };
 
+const skipLeanGuillemetIdent = (src: string, start: number): number => {
+  const closeIdx = Str.indexOf(Str.slice(src, start + 1), "»");
+  if (Option.isNone(closeIdx)) {
+    throw new Error("unterminated Lean guillemet identifier");
+  }
+  return start + 1 + closeIdx.value + 1;
+};
+
 const maskLean = (src: string): string => {
   const chars = Str.split("")(src);
 
@@ -200,7 +250,7 @@ const maskLean = (src: string): string => {
           j = scan(j + 1, true, 1);
           continue;
         }
-        if (chars[j] !== "\n") {
+        if (!isLineTerminator(chars[j])) {
           chars[j] = " ";
         }
         j += 1;
@@ -225,6 +275,12 @@ const maskLean = (src: string): string => {
           i += 1;
           continue;
         }
+      }
+      if (ch === "«") {
+        const end = skipLeanGuillemetIdent(src, i);
+        maskRange(chars, i, end);
+        i = end;
+        continue;
       }
       if (ch === "-" && src[i + 1] === "-") {
         const end = skipLineComment(src, i);
@@ -292,6 +348,12 @@ const maskRust = (src: string): string => {
       i = end;
       continue;
     }
+    const rawIdentEnd = skipRustRawIdent(src, i);
+    if (rawIdentEnd !== undefined) {
+      maskRange(chars, i, rawIdentEnd);
+      i = rawIdentEnd;
+      continue;
+    }
     const rawEnd = skipRustRawString(src, i);
     if (rawEnd !== undefined) {
       maskRange(chars, i, rawEnd);
@@ -339,188 +401,287 @@ const maskRust = (src: string): string => {
   return Arr.join(chars, "");
 };
 
-const TS_REGEX_KEYWORDS: ReadonlySet<string> = new Set([
-  "return",
-  "throw",
-  "case",
-  "default",
-  "do",
-  "else",
-  "in",
-  "instanceof",
-  "typeof",
-  "void",
-  "delete",
-  "new",
-  "await",
-  "yield",
-  "of",
+const parseTypeScript = (src: string) =>
+  parse(src, {
+    sourceType: "module",
+    plugins: ["typescript"],
+    tokens: true,
+  });
+
+const AST_SKIP_KEYS: ReadonlySet<string> = new Set([
+  "loc",
+  "start",
+  "end",
+  "extra",
+  "tokens",
+  "comments",
 ]);
 
-const skipTsRegex = (src: string, start: number): number | undefined => {
-  let i = start + 1;
-  let inClass = false;
-  while (i < src.length) {
-    const ch = src[i];
-    if (ch === "\n") {
-      return undefined;
-    }
-    if (ch === "\\") {
-      i += 2;
+const isAstNode = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Arr.isArray(value);
+
+const isWordMarker = (
+  name: string
+): name is (typeof WORD_MARKER_KEYS)[number] => WORD_MARKER_SET.has(name);
+
+const isStringRawTag = (tag: unknown): boolean =>
+  isAstNode(tag) &&
+  tag.type === "MemberExpression" &&
+  tag.computed === false &&
+  isAstNode(tag.object) &&
+  tag.object.type === "Identifier" &&
+  tag.object.name === "String" &&
+  isAstNode(tag.property) &&
+  tag.property.type === "Identifier" &&
+  tag.property.name === "raw";
+
+const unwrapExpression = (node: unknown): unknown => {
+  let current = node;
+  while (isAstNode(current)) {
+    if (
+      current.type === "ParenthesizedExpression" ||
+      current.type === "TSAsExpression" ||
+      current.type === "TSSatisfiesExpression" ||
+      current.type === "TSTypeAssertion"
+    ) {
+      current = current.expression;
       continue;
     }
-    if (ch === "[") {
-      inClass = true;
-      i += 1;
-      continue;
+    break;
+  }
+  return current;
+};
+
+const readTemplateQuasi = (elem: unknown, useRaw: boolean): string => {
+  if (
+    !isAstNode(elem) ||
+    elem.type !== "TemplateElement" ||
+    !isAstNode(elem.value)
+  ) {
+    throw new Error("invalid template element AST node");
+  }
+  if (useRaw) {
+    if (typeof elem.value.raw !== "string") {
+      throw new Error("invalid raw value in tagged template literal");
     }
-    if (ch === "]") {
-      inClass = false;
-      i += 1;
-      continue;
-    }
-    if (ch === "/" && !inClass) {
-      i += 1;
-      while (i < src.length && /[a-z]/u.test(src[i] ?? "")) {
-        i += 1;
-      }
-      return i;
-    }
-    i += 1;
+    return elem.value.raw;
+  }
+  if (typeof elem.value.cooked !== "string") {
+    throw new Error("invalid or null cooked value in template literal");
+  }
+  return elem.value.cooked;
+};
+
+const readMemberPropertyName = (
+  member: Record<string, unknown>
+): string | undefined => {
+  if (member.computed === true) {
+    return isAstNode(member.property) &&
+      member.property.type === "StringLiteral" &&
+      typeof member.property.value === "string"
+      ? member.property.value
+      : undefined;
+  }
+  return isAstNode(member.property) &&
+    member.property.type === "Identifier" &&
+    typeof member.property.name === "string"
+    ? member.property.name
+    : undefined;
+};
+
+const isDynamicStringCall = (
+  node: Record<string, unknown>
+): string | undefined => {
+  if (
+    node.type !== "CallExpression" &&
+    node.type !== "OptionalCallExpression"
+  ) {
+    return undefined;
+  }
+  const callee = unwrapExpression(node.callee);
+  if (
+    !isAstNode(callee) ||
+    (callee.type !== "MemberExpression" &&
+      callee.type !== "OptionalMemberExpression")
+  ) {
+    return undefined;
+  }
+  const obj = unwrapExpression(callee.object);
+  const prop = readMemberPropertyName(callee);
+  if (!isAstNode(obj) || obj.type !== "Identifier" || prop === undefined) {
+    return undefined;
+  }
+  if (
+    obj.name === "String" &&
+    (prop === "fromCharCode" || prop === "fromCodePoint")
+  ) {
+    return `String.${prop}`;
+  }
+  if (obj.name === "Buffer" && prop === "from") {
+    return "Buffer.from";
   }
   return undefined;
 };
 
-const maskTs = (src: string): string => {
-  const chars = Str.split("")(src);
-
-  const scan = (start: number, stopAtBrace: boolean): number => {
-    let i = start;
-    let braceDepth = stopAtBrace ? 1 : 0;
-    let allowRegex = true;
-
-    const scanTemplate = (openTick: number): number => {
-      maskRange(chars, openTick, openTick + 1);
-      let j = openTick + 1;
-      while (j < src.length) {
-        const ch = src[j];
-        if (ch === "\\") {
-          const end = Math.min(j + 2, src.length);
-          maskRange(chars, j, end);
-          j = end;
-          continue;
-        }
-        if (ch === "`") {
-          maskRange(chars, j, j + 1);
-          return j + 1;
-        }
-        if (ch === "$" && src[j + 1] === "{") {
-          maskRange(chars, j, j + 2);
-          j = scan(j + 2, true);
-          continue;
-        }
-        if (chars[j] !== "\n") {
-          chars[j] = " ";
-        }
-        j += 1;
-      }
-      return src.length;
-    };
-
-    while (i < src.length) {
-      const ch = src[i];
-      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
-        i += 1;
-        continue;
-      }
-      if (ch === "/" && src[i + 1] === "/") {
-        const end = skipLineComment(src, i);
-        maskRange(chars, i, end);
-        i = end;
-        continue;
-      }
-      if (ch === "/" && src[i + 1] === "*") {
-        const close = Str.indexOf(Str.slice(src, i + 2), "*/");
-        const end = Option.isNone(close) ? src.length : i + 2 + close.value + 2;
-        maskRange(chars, i, end);
-        i = end;
-        continue;
-      }
-      if (ch === "'" || ch === '"') {
-        const end = skipQuotedString(src, i, ch);
-        maskRange(chars, i, end);
-        i = end;
-        allowRegex = false;
-        continue;
-      }
-      if (ch === "`") {
-        i = scanTemplate(i);
-        allowRegex = false;
-        continue;
-      }
-      if (ch === "/" && allowRegex) {
-        const end = skipTsRegex(src, i);
-        if (end !== undefined) {
-          maskRange(chars, i, end);
-          i = end;
-          allowRegex = false;
-          continue;
-        }
-      }
-      if (ch === "{") {
-        if (stopAtBrace) {
-          braceDepth += 1;
-        }
-        allowRegex = true;
-        i += 1;
-        continue;
-      }
-      if (ch === "}") {
-        if (stopAtBrace) {
-          braceDepth -= 1;
-          if (braceDepth === 0) {
-            maskRange(chars, i, i + 1);
-            return i + 1;
-          }
-        }
-        allowRegex = true;
-        i += 1;
-        continue;
-      }
-      if (IDENT_CHAR.test(ch ?? "") || ch === "$") {
-        const wordStart = i;
-        while (
-          i < src.length &&
-          (IDENT_CHAR.test(src[i] ?? "") || src[i] === "$")
-        ) {
-          i += 1;
-        }
-        const word = Str.slice(src, wordStart, i);
-        allowRegex = TS_REGEX_KEYWORDS.has(word);
-        continue;
-      }
-      allowRegex = ch !== ")" && ch !== "]";
-      i += 1;
+const evalStaticString = (rawNode: unknown): string | undefined => {
+  const node = unwrapExpression(rawNode);
+  if (!isAstNode(node)) {
+    return undefined;
+  }
+  if (node.type === "StringLiteral" && typeof node.value === "string") {
+    return node.value;
+  }
+  if (node.type === "TemplateLiteral") {
+    return evalTemplateStatic(node, false);
+  }
+  if (node.type === "TaggedTemplateExpression") {
+    if (!isStringRawTag(node.tag) || !isAstNode(node.quasi)) {
+      return undefined;
     }
-    return i;
-  };
-
-  scan(0, false);
-  return Arr.join(chars, "");
+    return evalTemplateStatic(node.quasi, true);
+  }
+  if (node.type === "BinaryExpression" && node.operator === "+") {
+    const left = evalStaticString(node.left);
+    const right = evalStaticString(node.right);
+    return left !== undefined && right !== undefined ? left + right : undefined;
+  }
+  return undefined;
 };
 
-const maskSource = (input: {
-  readonly src: string;
-  readonly language: TcbLanguage;
-}): string => {
-  switch (input.language) {
-    case "lean":
-      return maskLean(input.src);
-    case "rust":
-      return maskRust(input.src);
-    case "ts":
-      return maskTs(input.src);
+const evalTemplateStatic = (
+  node: Record<string, unknown>,
+  useRaw: boolean
+): string | undefined => {
+  const quasis = Arr.isArray(node.quasis) ? node.quasis : [];
+  const expressions = Arr.isArray(node.expressions) ? node.expressions : [];
+  let out = "";
+  for (let i = 0; i < quasis.length; i += 1) {
+    out += readTemplateQuasi(quasis[i], useRaw);
+    if (i < expressions.length) {
+      const value = evalStaticString(expressions[i]);
+      if (value === undefined) {
+        return undefined;
+      }
+      out += value;
+    }
   }
+  return out;
+};
+
+const flattenPlus = (node: unknown, out: Array<unknown>): void => {
+  const unwrapped = unwrapExpression(node);
+  if (
+    isAstNode(unwrapped) &&
+    unwrapped.type === "BinaryExpression" &&
+    unwrapped.operator === "+"
+  ) {
+    flattenPlus(unwrapped.left, out);
+    flattenPlus(unwrapped.right, out);
+    return;
+  }
+  out.push(node);
+};
+
+const extractEmbeddedLeanChunks = (program: unknown): ReadonlyArray<string> => {
+  const chunks: Array<string> = [];
+
+  const emitTemplate = (
+    node: Record<string, unknown>,
+    useRaw: boolean
+  ): void => {
+    const quasis = Arr.isArray(node.quasis) ? node.quasis : [];
+    const expressions = Arr.isArray(node.expressions) ? node.expressions : [];
+    let buf = "";
+    const dynamicExprs: Array<unknown> = [];
+    for (let i = 0; i < quasis.length; i += 1) {
+      buf += readTemplateQuasi(quasis[i], useRaw);
+      if (i < expressions.length) {
+        const expr = expressions[i];
+        const evaluated = evalStaticString(expr);
+        if (evaluated !== undefined) {
+          buf += evaluated;
+        } else {
+          buf += " __proofseam_interp__ ";
+          dynamicExprs.push(expr);
+        }
+      }
+    }
+    if (buf.length > 0) {
+      chunks.push(buf);
+    }
+    for (const expr of dynamicExprs) {
+      visit(expr);
+    }
+  };
+
+  const visit = (node: unknown): void => {
+    if (Arr.isArray(node)) {
+      for (const item of node) {
+        visit(item);
+      }
+      return;
+    }
+    if (!isAstNode(node)) {
+      return;
+    }
+    const dynCall = isDynamicStringCall(node);
+    if (dynCall !== undefined) {
+      throw new Error(
+        `dynamic embedded Lean code construction '${dynCall}' is forbidden`
+      );
+    }
+    if (node.type === "BinaryExpression" && node.operator === "+") {
+      const operands: Array<unknown> = [];
+      flattenPlus(node, operands);
+      let acc = "";
+      let hasAcc = false;
+      for (const operand of operands) {
+        const evaluated = evalStaticString(operand);
+        if (evaluated !== undefined) {
+          acc += evaluated;
+          hasAcc = true;
+        } else {
+          if (hasAcc && acc.length > 0) {
+            chunks.push(acc);
+          }
+          acc = "";
+          hasAcc = false;
+          visit(operand);
+        }
+      }
+      if (hasAcc && acc.length > 0) {
+        chunks.push(acc);
+      }
+      return;
+    }
+    if (node.type === "TaggedTemplateExpression") {
+      const rawTag = isStringRawTag(node.tag);
+      if (isAstNode(node.quasi) && node.quasi.type === "TemplateLiteral") {
+        emitTemplate(node.quasi, rawTag);
+      }
+      visit(node.tag);
+      return;
+    }
+    if (node.type === "TemplateLiteral") {
+      emitTemplate(node, false);
+      return;
+    }
+    if (node.type === "StringLiteral" && typeof node.value === "string") {
+      if (node.value.length > 0) {
+        chunks.push(node.value);
+      }
+      return;
+    }
+    for (const [key, value] of Rec.toEntries(node)) {
+      if (AST_SKIP_KEYS.has(key)) {
+        continue;
+      }
+      visit(value);
+    }
+  };
+
+  visit(program);
+  return chunks;
 };
 
 export const countLines = (src: string): number => {
@@ -563,127 +724,6 @@ const countMatches = (text: string, pattern: RegExp): number => {
     total += 1;
   }
   return total;
-};
-
-const extractTemplateChunks = (src: string): ReadonlyArray<string> => {
-  const chunks: Array<string> = [];
-
-  const scan = (start: number, stopAtBrace: boolean): number => {
-    let i = start;
-    let braceDepth = stopAtBrace ? 1 : 0;
-    let allowRegex = true;
-
-    const scanTemplate = (openTick: number): number => {
-      let j = openTick + 1;
-      let buf = "";
-      while (j < src.length) {
-        const ch = src[j];
-        if (ch === "\\") {
-          const next = src[j + 1];
-          if (next === undefined) {
-            j += 1;
-            continue;
-          }
-          if (next === "`" || next === "$" || next === "\\") {
-            buf += next;
-          } else {
-            buf += `\\${next}`;
-          }
-          j += 2;
-          continue;
-        }
-        if (ch === "`") {
-          if (buf.length > 0) {
-            chunks.push(buf);
-          }
-          return j + 1;
-        }
-        if (ch === "$" && src[j + 1] === "{") {
-          buf += "__INTERP__";
-          j = scan(j + 2, true);
-          continue;
-        }
-        buf += ch;
-        j += 1;
-      }
-      if (buf.length > 0) {
-        chunks.push(buf);
-      }
-      return src.length;
-    };
-
-    while (i < src.length) {
-      const ch = src[i];
-      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
-        i += 1;
-        continue;
-      }
-      if (ch === "/" && src[i + 1] === "/") {
-        i = skipLineComment(src, i);
-        continue;
-      }
-      if (ch === "/" && src[i + 1] === "*") {
-        const close = Str.indexOf(Str.slice(src, i + 2), "*/");
-        i = Option.isNone(close) ? src.length : i + 2 + close.value + 2;
-        continue;
-      }
-      if (ch === "'" || ch === '"') {
-        i = skipQuotedString(src, i, ch);
-        allowRegex = false;
-        continue;
-      }
-      if (ch === "`") {
-        i = scanTemplate(i);
-        allowRegex = false;
-        continue;
-      }
-      if (ch === "/" && allowRegex) {
-        const end = skipTsRegex(src, i);
-        if (end !== undefined) {
-          i = end;
-          allowRegex = false;
-          continue;
-        }
-      }
-      if (ch === "{") {
-        if (stopAtBrace) {
-          braceDepth += 1;
-        }
-        allowRegex = true;
-        i += 1;
-        continue;
-      }
-      if (ch === "}") {
-        if (stopAtBrace) {
-          braceDepth -= 1;
-          if (braceDepth === 0) {
-            return i + 1;
-          }
-        }
-        allowRegex = true;
-        i += 1;
-        continue;
-      }
-      if (IDENT_CHAR.test(ch ?? "") || ch === "$") {
-        const wordStart = i;
-        while (
-          i < src.length &&
-          (IDENT_CHAR.test(src[i] ?? "") || src[i] === "$")
-        ) {
-          i += 1;
-        }
-        const word = Str.slice(src, wordStart, i);
-        allowRegex = TS_REGEX_KEYWORDS.has(word);
-        continue;
-      }
-      allowRegex = ch !== ")" && ch !== "]";
-      i += 1;
-    }
-    return i;
-  };
-
-  scan(0, false);
-  return chunks;
 };
 
 const extractAttributeBodies = (
@@ -747,12 +787,66 @@ const extractAttributeBodies = (
   return bodies;
 };
 
+const emptyCounts = (): Record<TcbMarker, number> => ({
+  unsafe: 0,
+  partial: 0,
+  axiom: 0,
+  opaque: 0,
+  "@[extern]": 0,
+  "@[implemented_by]": 0,
+  enableInitializersExecution: 0,
+  trustCompiler: 0,
+  native_decide: 0,
+  sorry: 0,
+  admit: 0,
+});
+
+const scanTsMarkers = (
+  src: string,
+  embeddedLanguage: "lean" | undefined
+): Readonly<Record<TcbMarker, number>> => {
+  const ast = parseTypeScript(src);
+  const counts = emptyCounts();
+  const rawTokens: ReadonlyArray<unknown> = Arr.isArray(ast.tokens)
+    ? ast.tokens
+    : [];
+  for (const token of rawTokens) {
+    if (!isAstNode(token) || !isAstNode(token.type)) {
+      continue;
+    }
+    const label = token.type.label;
+    const keyword = token.type.keyword;
+    const value = token.value;
+    if (
+      (label === "name" || keyword !== undefined) &&
+      typeof value === "string" &&
+      isWordMarker(value)
+    ) {
+      counts[value] += 1;
+    }
+  }
+  if (embeddedLanguage === "lean") {
+    const chunks = extractEmbeddedLeanChunks(ast.program);
+    for (const chunk of chunks) {
+      const inner = scanMarkers({ src: chunk, language: "lean" });
+      for (const marker of MARKERS) {
+        counts[marker] += inner[marker];
+      }
+    }
+  }
+  return counts;
+};
+
 export const scanMarkers = (input: {
   readonly src: string;
   readonly language: TcbLanguage;
   readonly embeddedLanguage?: "lean" | undefined;
 }): Readonly<Record<TcbMarker, number>> => {
-  const masked = maskSource({ src: input.src, language: input.language });
+  if (input.language === "ts") {
+    return scanTsMarkers(input.src, input.embeddedLanguage);
+  }
+  const masked =
+    input.language === "lean" ? maskLean(input.src) : maskRust(input.src);
   const attrs = extractAttributeBodies(masked, input.language);
   let externCount = 0;
   let implementedByCount = 0;
@@ -760,7 +854,7 @@ export const scanMarkers = (input: {
     externCount += countMatches(body, ATTR_EXTERN);
     implementedByCount += countMatches(body, ATTR_IMPLEMENTED_BY);
   }
-  const counts: Record<TcbMarker, number> = {
+  return {
     unsafe: countMatches(masked, WORD_PATTERNS.unsafe),
     partial: countMatches(masked, WORD_PATTERNS.partial),
     axiom: countMatches(masked, WORD_PATTERNS.axiom),
@@ -776,14 +870,4 @@ export const scanMarkers = (input: {
     sorry: countMatches(masked, WORD_PATTERNS.sorry),
     admit: countMatches(masked, WORD_PATTERNS.admit),
   };
-  if (input.language === "ts" && input.embeddedLanguage === "lean") {
-    const chunks = extractTemplateChunks(input.src);
-    for (const chunk of chunks) {
-      const inner = scanMarkers({ src: chunk, language: "lean" });
-      for (const marker of MARKERS) {
-        counts[marker] += inner[marker];
-      }
-    }
-  }
-  return counts;
 };
