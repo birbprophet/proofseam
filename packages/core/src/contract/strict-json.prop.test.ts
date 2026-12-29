@@ -520,6 +520,7 @@ const BOUNDARIES = {
   headReceipt: receiptPair("headReceiptJson"),
   baseStatements: receiptPair("baseStatementsJson"),
   headStatements: receiptPair("headStatementsJson"),
+  testReceiptIntegrity: C.evaluateTestReceiptIntegritySeamJson,
   totality: C.evaluateTotalitySeamJson,
 } satisfies Readonly<Record<string, (raw: string) => unknown>>;
 

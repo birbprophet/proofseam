@@ -987,3 +987,43 @@ export const evaluateEnvBindingOnDisk = ({
     sources,
   });
 };
+
+const MAX_TEST_RECEIPT_SOURCE_BYTES = C.MAX_TEST_RECEIPT_SOURCE_CHARS * 4;
+
+export const evaluateTestReceiptIntegrityOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.TestReceiptIntegrityVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseTestReceiptIntegrity(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeTestReceiptIntegrityInputJson(raw);
+  if (R.isFailure(decoded))
+    return C.refuseTestReceiptIntegrity(decoded.failure);
+  const sources: Array<C.TestReceiptIntegritySource> = [];
+  for (const file of C.testReceiptIntegritySourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_TEST_RECEIPT_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseTestReceiptIntegrity(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateTestReceiptIntegritySeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
