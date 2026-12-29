@@ -16,10 +16,11 @@ import {
   encodeTraceJson,
   reviveTraceJson,
   sealTraceDiffReceipt,
-  type Sha256Digest,
+  Sha256Digest,
   sha256Digest,
   TRACE_DIFF_SCHEMA_VERSION,
   type TraceDiffReceipt,
+  type TraceDiffReceiptBody,
   type TraceDiffVerdict,
   type TraceDivergence,
   type TraceDivergencePhase,
@@ -46,6 +47,57 @@ const err = (code: TraceDiffError["code"], message: string) =>
 export const EXACT_TOLERANCE: TraceTolerance = { mode: "exact" };
 export const DEFAULT_TRACE_PREFIX_CAP = 64;
 export const DEFAULT_TRACE_COMMAND_TIMEOUT_MS = 120_000;
+
+const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_TRACE_JSON_DEPTH = 64;
+
+const checkProtoKey = (value: unknown, depth: number): boolean => {
+  if (depth > MAX_TRACE_JSON_DEPTH) return true;
+  if (A.isArray(value))
+    return A.some(value, (item) => checkProtoKey(item, depth + 1));
+  if (!isRec(value)) return false;
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) return true;
+    if (checkProtoKey(value[key], depth + 1)) return true;
+  }
+  return false;
+};
+
+export const hasForbiddenTraceProtoKey = (value: unknown): boolean =>
+  checkProtoKey(value, 0);
+
+export const TraceCoveragePolicy = T.Struct({
+  requireStateRevisit: T.optionalKey(T.Boolean),
+});
+export type TraceCoveragePolicy = typeof TraceCoveragePolicy.Type;
+
+const TraceNat = T.Int.check(T.isGreaterThanOrEqualTo(0));
+export const TraceCoverageEvidence = T.Struct({
+  requireStateRevisit: T.Boolean,
+  stateRevisited: T.Boolean,
+  uniqueStates: TraceNat,
+  revisitCount: TraceNat,
+  firstSeenTick: T.optionalKey(TraceNat),
+  firstRevisitTick: T.optionalKey(TraceNat),
+  revisitedStateDigest: T.optionalKey(Sha256Digest),
+});
+export type TraceCoverageEvidence = typeof TraceCoverageEvidence.Type;
+
+export interface TraceDiffReceiptWithCoverage extends TraceDiffReceipt {
+  readonly coverage?: TraceCoverageEvidence;
+}
+
+const decCoveragePolicyRaw = T.decodeUnknownResult(TraceCoveragePolicy);
+export const decodeTraceCoveragePolicy = (
+  raw: unknown
+): Res.Result<TraceCoveragePolicy, string> => {
+  if (hasForbiddenTraceProtoKey(raw))
+    return Res.fail("prototype-polluting key in coverage policy");
+  return Res.mapError(
+    decCoveragePolicyRaw(raw, { onExcessProperty: "error" }),
+    (e) => e.message
+  );
+};
 
 export interface NumericComparison {
   readonly equal: boolean;
@@ -87,12 +139,13 @@ export interface TraceDiffOptions {
   readonly seed?: number | string;
   readonly prefixCap?: number;
   readonly negativeControl?: unknown;
+  readonly coverage?: TraceCoveragePolicy;
 }
 export interface LocalizedTraceFailingVector extends TraceFailingVector {
   readonly stateLocalization?: TraceStateLocalization;
 }
 export interface TraceDiffOutcome {
-  readonly receipt: TraceDiffReceipt;
+  readonly receipt: TraceDiffReceiptWithCoverage;
   readonly vector: LocalizedTraceFailingVector | null;
 }
 export type TraceStepSource = Iterable<unknown> | AsyncIterable<unknown>;
@@ -321,8 +374,22 @@ const makeLockstep = (o: TraceDiffOptions) => {
   const tol = o.tolerance ?? EXACT_TOLERANCE;
   const cap = Math.max(1, o.prefixCap ?? DEFAULT_TRACE_PREFIX_CAP);
   const limit = o.maxTicks ?? Number.MAX_SAFE_INTEGER;
+  const covRes =
+    o.coverage === undefined
+      ? Res.succeed<TraceCoveragePolicy | undefined>(undefined)
+      : decodeTraceCoveragePolicy(o.coverage);
+  const invalidCoverage = Res.isFailure(covRes) ? covRes.failure : undefined;
+  const requireRevisit =
+    Res.isSuccess(covRes) && covRes.success?.requireStateRevisit === true;
   const rW: Array<TraceStep> = [];
   const pW: Array<TraceStep> = [];
+  const seenStates = new Map<string, number>();
+  let revisitCount = 0;
+  let firstRevisit: {
+    readonly firstSeenTick: number;
+    readonly revisitTick: number;
+    readonly stateDigest: Sha256Digest;
+  } | null = null;
   let [idx, prev] = [0, -1];
   let div: TraceDivergence | null = null;
   let loc: TraceStateLocalization | null = null;
@@ -358,6 +425,12 @@ const makeLockstep = (o: TraceDiffOptions) => {
 
   const feed = (rO: O.Option<unknown>, pO: O.Option<unknown>): boolean => {
     if (div || idx >= limit || (O.isNone(rO) && O.isNone(pO))) return false;
+    if (invalidCoverage !== undefined)
+      return fail(0, "schema", {
+        fieldPath: "$coverage",
+        refValue: o.coverage,
+        message: `invalid coverage policy: ${invalidCoverage}`,
+      });
     if (O.isNone(rO) || O.isNone(pO)) {
       const rEnd = O.isNone(rO);
       const present = O.isSome(rO) ? rO.value : O.getOrUndefined(pO);
@@ -372,6 +445,14 @@ const makeLockstep = (o: TraceDiffOptions) => {
         message: `${rEnd ? "reference" : "port"} trace ended after ${String(idx)} steps while the other continued`,
       });
     }
+    if (
+      hasForbiddenTraceProtoKey(rO.value) ||
+      hasForbiddenTraceProtoKey(pO.value)
+    )
+      return fail(tickOf(rO.value, idx), "schema", {
+        fieldPath: "$step",
+        message: `step ${String(idx)} contains a prototype-polluting key`,
+      });
     const [rd, pd] = [decStep(rO.value), decStep(pO.value)];
     if (Res.isFailure(rd) || Res.isFailure(pd)) {
       const side = Res.isFailure(rd) ? "reference" : "port";
@@ -408,6 +489,18 @@ const makeLockstep = (o: TraceDiffOptions) => {
     if (sl && sl.fields[0]) return fail(r.tick, "state", sl.fields[0], sl);
     const evt = firstD(r.events, p.events, "events", tol);
     if (evt) return fail(r.tick, "events", evt);
+    const stateKey = encodeTraceJson(r.state);
+    const prevSeenTick = seenStates.get(stateKey);
+    if (prevSeenTick !== undefined) {
+      revisitCount += 1;
+      firstRevisit ??= {
+        firstSeenTick: prevSeenTick,
+        revisitTick: r.tick,
+        stateDigest: sha256Digest(stateKey),
+      };
+    } else {
+      seenStates.set(stateKey, r.tick);
+    }
     prev = r.tick;
     idx += 1;
     return idx < limit;
@@ -415,7 +508,51 @@ const makeLockstep = (o: TraceDiffOptions) => {
 
   const finish = (): TraceDiffOutcome => {
     const min = Math.max(1, o.expectedMinTicks ?? 1);
-    const receipt = sealTraceDiffReceipt({
+    if (invalidCoverage !== undefined && div === null) {
+      div = {
+        tick: 0,
+        phase: "schema",
+        fieldPath: "$coverage",
+        refValue: o.coverage,
+        minimalPrefixLength: Math.max(1, idx),
+        message: `invalid coverage policy: ${invalidCoverage}`,
+      };
+    }
+    const coverage: TraceCoverageEvidence | undefined = requireRevisit
+      ? {
+          requireStateRevisit: true,
+          stateRevisited: revisitCount > 0,
+          uniqueStates: seenStates.size,
+          revisitCount,
+          ...(firstRevisit === null
+            ? {}
+            : {
+                firstSeenTick: firstRevisit.firstSeenTick,
+                firstRevisitTick: firstRevisit.revisitTick,
+                revisitedStateDigest: firstRevisit.stateDigest,
+              }),
+        }
+      : undefined;
+    if (requireRevisit && div === null && idx >= min && revisitCount === 0) {
+      div = {
+        tick: prev >= 0 ? prev : 0,
+        phase: "state",
+        fieldPath: "$coverage.requireStateRevisit",
+        refValue: { requireStateRevisit: true, stateRevisited: true },
+        portValue: {
+          requireStateRevisit: true,
+          stateRevisited: false,
+          uniqueStates: seenStates.size,
+          revisitCount: 0,
+        },
+        minimalPrefixLength: idx,
+        message:
+          "forward-only trace never revisited an earlier canonical state",
+      };
+    }
+    const body: TraceDiffReceiptBody & {
+      readonly coverage?: TraceCoverageEvidence;
+    } = {
       schemaVersion: TRACE_DIFF_SCHEMA_VERSION,
       seamId: o.seamId,
       referenceEntrypoint: o.reference.entrypoint,
@@ -429,7 +566,9 @@ const makeLockstep = (o: TraceDiffOptions) => {
       verdict: verdictOf(div, idx, min),
       firstDivergence: div,
       minimalPrefix: div ? [...rW] : [],
-    });
+      ...(coverage === undefined ? {} : { coverage }),
+    };
+    const receipt: TraceDiffReceiptWithCoverage = sealTraceDiffReceipt(body);
     const vector: LocalizedTraceFailingVector | null = div
       ? {
           schemaVersion: TRACE_VECTOR_SCHEMA_VERSION,
@@ -666,11 +805,15 @@ export const diffTraceDetailed: D3<
   TraceDiffOptions,
   TraceDiffOutcome
 > = dual(3, diffImpl);
-export const diffTrace: D3<Steps, Steps, TraceDiffOptions, TraceDiffReceipt> =
-  dual(
-    3,
-    (r: Steps, p: Steps, o: TraceDiffOptions) => diffImpl(r, p, o).receipt
-  );
+export const diffTrace: D3<
+  Steps,
+  Steps,
+  TraceDiffOptions,
+  TraceDiffReceiptWithCoverage
+> = dual(
+  3,
+  (r: Steps, p: Steps, o: TraceDiffOptions) => diffImpl(r, p, o).receipt
+);
 export const diffTraceJsonl: D3<
   string,
   string,

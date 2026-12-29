@@ -26459,6 +26459,200 @@
           "killedBy": "fails closed with exit 2 on blind spots, empty globs, parse errors, and supports standalone --config"
         }
       ]
+    },
+    "packages/core/src/witness/stateful-drift.mbt.test.ts": {
+      "covers": ["packages/core/src/witness/stateful-drift.ts"],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (mutations.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "keyed-isolation accepts sibling-invariant traces and fails closed on sibling mutations with canonical order-invariant witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (had !== has) {",
+          "replace": "if (false) {",
+          "killedBy": "keyed-isolation accepts sibling-invariant traces and fails closed on sibling mutations with canonical order-invariant witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "const allKeys = A.sort(\n      A.dedupe([...prevKeys, ...nextRes.keys]),\n      Order.String\n    );",
+          "replace": "const allKeys = A.dedupe([...prevKeys, ...nextRes.keys]);",
+          "killedBy": "keyed-isolation accepts sibling-invariant traces and fails closed on sibling mutations with canonical order-invariant witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (initRes.keys.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "keyed-isolation fails closed on missing/malformed key maps, prototype pollution, and ambiguous target keys"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (step.targetKey !== evRes.value)",
+          "replace": "if (false)",
+          "killedBy": "keyed-isolation fails closed on missing/malformed key maps, prototype pollution, and ambiguous target keys"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (FORBIDDEN_PROTO_KEYS.has(key)) return true;",
+          "replace": "if (false) return true;",
+          "killedBy": "keyed-isolation fails closed on missing/malformed key maps, prototype pollution, and ambiguous target keys"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (projRes.canonical !== latched.canonical)",
+          "replace": "if (false)",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (!predRes.holds)",
+          "replace": "if (false)",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "const isReset =\n      spec.resetEvent !== undefined &&\n      matchesEvent(step.event, spec.resetEvent);",
+          "replace": "const isReset = spec.resetEvent !== undefined;",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (!res.found)\n      return { ok: false, reason: `missing projection ${p}: ${res.reason}` };",
+          "replace": "if (false)\n      return { ok: false, reason: `missing projection ${p}` };",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (typeof res.value !== \"number\" || !Number.isFinite(res.value))",
+          "replace": "if (false)",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "predicateDepth(p) <= MAX_EXPR_DEPTH && !hasForbiddenProtoKey(p)",
+          "replace": "!hasForbiddenProtoKey(p)",
+          "killedBy": "stateful-drift schemas reject unsafe paths, prototype pollution, excess keys, and over-nested expressions"
+        }
+      ]
+    },
+    "packages/core/src/realize/trace-revisit.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/trace-audit.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "if (requireRevisit && div === null && idx >= min && revisitCount === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "trace-diff enforces coverage.requireStateRevisit while remaining backwards-compatible when omitted or false"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "if (prevSeenTick !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "trace-diff enforces coverage.requireStateRevisit while remaining backwards-compatible when omitted or false"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "hasForbiddenTraceProtoKey(rO.value) ||\n      hasForbiddenTraceProtoKey(pO.value)",
+          "replace": "false",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "if (cov === undefined)",
+          "replace": "if (false)",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "!cov.requireStateRevisit ||\n      !cov.stateRevisited ||\n      cov.revisitCount < 1",
+          "replace": "!cov.stateRevisited || cov.revisitCount < 1",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "c.uniqueStates + c.revisitCount !== r.ticksChecked,",
+          "replace": "false,",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "if (s.coverage?.requireStateRevisit === false)",
+          "replace": "if (false)",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "        ...A.sort(\n          A.dedupeWith(\n            A.flatten(per),\n            (a, b) => a.reason === b.reason && a.message === b.message\n          ),\n          byRefusalOrder\n        )",
+          "replace": "        ...A.dedupeWith(\n          A.flatten(per),\n          (a, b) => a.reason === b.reason && a.message === b.message\n        )",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "          ...(cfg.requireStateRevisit\n            ? { coverage: { requireStateRevisit: true } }\n            : {}),",
+          "replace": "",
+          "killedBy": "realize CLI trace-diff --require-state-revisit and trace-audit enforce coverage end-to-end"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "Res.mapError(C.parseStrictJson(text), (e) => e.message),",
+          "replace": "C.decodeTraceJson(text),",
+          "killedBy": "realize CLI trace-diff --require-state-revisit and trace-audit enforce coverage end-to-end"
+        }
+      ]
+    },
+    "packages/cli/src/stateful-drift-kinds.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/stateful-drift.ts",
+        "packages/cli/src/cli-commands.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "hit = W.checkKeyedIsolation(m);",
+          "replace": "hit = undefined;",
+          "killedBy": "CLI gate stateful-drift evaluates keyed-isolation and latched-property with negative controls, strict JSON, and known-violations"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "hit = W.checkLatchedProperty(m);",
+          "replace": "hit = undefined;",
+          "killedBy": "CLI gate stateful-drift evaluates keyed-isolation and latched-property with negative controls, strict JSON, and known-violations"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "  if (hasTopProtoKey(raw))\n    return yield* err(\"config\", \"prototype-polluting key in input\");",
+          "replace": "  if (false)\n    return yield* err(\"config\", \"prototype-polluting key in input\");",
+          "killedBy": "CLI gate stateful-drift evaluates keyed-isolation and latched-property with negative controls, strict JSON, and known-violations"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "  if (hasTopProtoKey(raw))\n    return yield* err(\"config\", \"prototype-polluting key in negativeControl\");",
+          "replace": "  if (false)\n    return yield* err(\"config\", \"prototype-polluting key in negativeControl\");",
+          "killedBy": "CLI gate stateful-drift evaluates keyed-isolation and latched-property with negative controls, strict JSON, and known-violations"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "paths: A.sort(A.dedupe(m.projection.paths), Ord.String),",
+          "replace": "paths: A.dedupe(m.projection.paths),",
+          "killedBy": "CLI gate stateful-drift evaluates keyed-isolation and latched-property with negative controls, strict JSON, and known-violations"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "const json = C.parseStrictJson(raw.success);",
+          "replace": "const json = Sh.decJson(raw.success);",
+          "killedBy": "CLI gate stateful-drift evaluates keyed-isolation and latched-property with negative controls, strict JSON, and known-violations"
+        }
+      ]
     }
   }
 }

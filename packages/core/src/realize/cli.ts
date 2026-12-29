@@ -35,16 +35,19 @@ import {
 } from "./rust-toolchain.ts";
 import {
   auditTraceSeamCoverage,
+  decodeTraceSeamCoverageManifest,
   formatTraceAuditMarkdown,
   formatTraceAuditText,
   formatTraceDiffMarkdown,
   formatTraceDiffText,
+  type TraceSeamAuditResult,
 } from "./trace-audit.ts";
 import {
   diffTraceDetailed,
   hashEntrypointFile,
   parseTraceJsonl,
   runTraceCommand,
+  type TraceDiffReceiptWithCoverage,
   type TraceSideSteps,
 } from "./trace-diff.ts";
 
@@ -84,19 +87,21 @@ export const TRACE_DIFF_USAGE = `proofseam-realize trace-diff (--ref-trace PATH 
   [--seam ID] [--ref-entry PATH] [--port-entry PATH] [--negative-control-trace PATH | --negative-control-cmd CMD]
   [--negative-control-entry PATH] [--tolerance exact|ulp:N|abs:E] [--float32]
   [--field-tolerance PREFIX=SPEC,...] [--min-ticks N] [--max-ticks N] [--seed S] [--timeout-ms N]
-  [--out-receipt PATH] [--out-vector PATH] [--cwd DIR] [--json | --markdown]
+  [--require-state-revisit] [--out-receipt PATH] [--out-vector PATH] [--cwd DIR] [--json | --markdown]
 Steps both traces in lockstep and compares actions, then state, then events at every tick.
 Traces are JSONL: one {"tick","state","actions"?,"events"?} object per line.
 CMD runs without a shell; its stdout must be a JSONL trace. --seed and --max-ticks reach
 commands as PROOFSEAM_TRACE_SEED and PROOFSEAM_TRACE_MAX_TICKS.
 --ref-entry and --port-entry bind the receipt to entrypoint file digests for trace-audit.
+--require-state-revisit rejects forward-only traces that never revisit an earlier canonical state.
 The failing vector records minimal differing state key paths and the preceding action.
 An optional negative control must diverge; otherwise the check fails with VACUOUS_CHECK and exit 1.
 --negative-control is an alias for --negative-control-trace.
 Exit 0 only on an equivalent verdict; 1 on a diverged or incomplete verdict or any error.`;
 
 export const TRACE_AUDIT_USAGE = `proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--json | --markdown]
-Checks that every seam in the manifest has an intact, fresh, equivalent trace-diff receipt.
+Checks that every seam in the manifest has an intact, fresh, equivalent trace-diff receipt,
+including state-revisit coverage when coverage.requireStateRevisit is enabled.
 Exit 0 when every seam passes; 1 on any refusal or error.`;
 
 const Coverage = S.Struct({
@@ -177,8 +182,8 @@ export interface CliResult {
   readonly exitCode: 0 | 1 | 2;
   readonly audit?: CrateAuditSummary | undefined;
   readonly verify?: CrateVerifySummary | undefined;
-  readonly traceDiff?: C.TraceDiffReceipt | undefined;
-  readonly traceAudit?: C.TraceSeamAuditReport | undefined;
+  readonly traceDiff?: TraceDiffReceiptWithCoverage | undefined;
+  readonly traceAudit?: TraceSeamAuditResult | undefined;
 }
 
 const readText = (file: string, what: string) =>
@@ -652,6 +657,7 @@ const traceDiffCmd = (set: SetRes) =>
       outReceipt: oFlag("out-receipt"),
       outVector: oFlag("out-vector"),
       float32: bFlag("float32"),
+      requireStateRevisit: bFlag("require-state-revisit"),
     },
     (cfg) =>
       E.gen(function* () {
@@ -729,6 +735,9 @@ const traceDiffCmd = (set: SetRes) =>
           ...(minTicks === undefined ? {} : { expectedMinTicks: minTicks }),
           ...(maxTicks === undefined ? {} : { maxTicks }),
           ...(seed === undefined ? {} : { seed }),
+          ...(cfg.requireStateRevisit
+            ? { coverage: { requireStateRevisit: true } }
+            : {}),
           negativeControl: neg
             ? { portSteps: neg.steps, port: neg.entry }
             : undefined,
@@ -775,8 +784,9 @@ const traceAuditCmd = (set: SetRes) =>
           path.resolve(cwd, cfg.manifest),
           "Manifest"
         );
-        const man = Res.flatMap(C.decodeTraceJson(text), (m) =>
-          Res.mapError(C.decodeTraceSeamManifest(m), (e) => e.message)
+        const man = Res.flatMap(
+          Res.mapError(C.parseStrictJson(text), (e) => e.message),
+          (m) => decodeTraceSeamCoverageManifest(m)
         );
         if (Res.isFailure(man))
           return yield* fail(
@@ -787,7 +797,12 @@ const traceAuditCmd = (set: SetRes) =>
           cfg.receipts,
           (p) =>
             readText(path.resolve(cwd, p), "Receipt").pipe(
-              E.map((t) => Res.getOrElse(C.decodeTraceJson(t), () => null))
+              E.map((t) =>
+                Res.getOrElse(
+                  Res.map(C.parseStrictJson(t), C.reviveTraceJson),
+                  () => null
+                )
+              )
             ),
           { concurrency: 1 }
         );

@@ -1,0 +1,692 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { assert, it } from "@effect/vitest";
+import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
+import {
+  auditTraceSeamCoverage,
+  decodeTraceCoveragePolicy,
+  decodeTraceDiffReceiptWithCoverage,
+  decodeTraceSeamCoverageManifest,
+  diffTrace,
+  diffTraceDetailed,
+  formatTraceDiffMarkdown,
+  formatTraceDiffText,
+  type TraceCoverageEvidence,
+  type TraceDiffReceiptWithCoverage,
+  type TraceSeamAuditRefusal,
+  type TraceSeamCoverageRequirement,
+} from "@proofseam/core/realize";
+import { runCli as runRealizeCli } from "@proofseam/core/realize/cli";
+import * as A from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Order from "effect/Order";
+import * as Result from "effect/Result";
+
+const REF_DIGEST = C.sha256Digest("ref-entrypoint-v1");
+const PORT_DIGEST = C.sha256Digest("port-entrypoint-v1");
+
+const baseOpts = {
+  seamId: "clonkers-replay",
+  reference: { entrypoint: "ref.ts", digest: REF_DIGEST },
+  port: { entrypoint: "port.ts", digest: PORT_DIGEST },
+} as const;
+
+const liveDigests = new Map<string, string>([
+  ["ref.ts", REF_DIGEST],
+  ["port.ts", PORT_DIGEST],
+]);
+
+const protoObj = (key: "__proto__" | "constructor" | "prototype"): unknown => {
+  const out = { x: 1 };
+  Object.defineProperty(out, key, {
+    value: { bad: true },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  return out;
+};
+
+it.live(
+  "trace-diff enforces coverage.requireStateRevisit while remaining backwards-compatible when omitted or false",
+  () =>
+    Effect.gen(function* () {
+      const patterns = [
+        "forwardOnly",
+        "revisitFrame0",
+        "revisitMidCycle",
+        "revisitKeyOrderPermuted",
+      ] as const;
+      const seen = new Set<(typeof patterns)[number]>();
+      const verdict = yield* checkTape({
+        seed: 0x563_1001,
+        runs: 80,
+        gen: (t) => ({
+          pattern: t.pick(patterns) ?? "forwardOnly",
+          policyMode: t.pick(["omitted", "false", "true"] as const) ?? "true",
+          len: t.int(3, 6),
+          baseVal: t.int(0, 50),
+        }),
+        prop: ({ pattern, policyMode, len, baseVal }) =>
+          Effect.sync(() => {
+            seen.add(pattern);
+            const steps: Array<{
+              readonly tick: number;
+              readonly state: { readonly a: number; readonly b: number };
+            }> = [];
+            for (let i = 0; i < len; i += 1) {
+              let state = {
+                a: baseVal + i,
+                b: (baseVal + i) * 2,
+              };
+              if (pattern === "revisitFrame0" && i === len - 1) {
+                state = { a: baseVal, b: baseVal * 2 };
+              } else if (pattern === "revisitMidCycle" && i === len - 1) {
+                state = { a: baseVal + 1, b: (baseVal + 1) * 2 };
+              } else if (
+                pattern === "revisitKeyOrderPermuted" &&
+                i === len - 1
+              ) {
+                state = { b: baseVal * 2, a: baseVal };
+              }
+              steps.push({ tick: i, state });
+            }
+            const coverage =
+              policyMode === "omitted"
+                ? undefined
+                : { requireStateRevisit: policyMode === "true" };
+            const outcome = diffTraceDetailed(steps, steps, {
+              ...baseOpts,
+              expectedMinTicks: len,
+              ...(coverage === undefined ? {} : { coverage }),
+            });
+            const { receipt } = outcome;
+            assert.strictEqual(
+              C.computeTraceDiffReceiptDigest(receipt),
+              receipt.receiptDigest
+            );
+            if (policyMode !== "true") {
+              assert.strictEqual(receipt.verdict, "equivalent");
+              assert.isUndefined(receipt.coverage);
+              assert.isTrue(
+                Result.isSuccess(C.decodeTraceDiffReceipt(receipt))
+              );
+              return;
+            }
+            assert.isDefined(receipt.coverage);
+            assert.isTrue(receipt.coverage.requireStateRevisit);
+            assert.strictEqual(
+              receipt.coverage.uniqueStates + receipt.coverage.revisitCount,
+              receipt.ticksChecked
+            );
+            if (pattern === "forwardOnly") {
+              assert.strictEqual(receipt.verdict, "diverged");
+              assert.isFalse(receipt.coverage.stateRevisited);
+              assert.strictEqual(receipt.coverage.revisitCount, 0);
+              assert.strictEqual(receipt.coverage.uniqueStates, len);
+              assert.isUndefined(receipt.coverage.firstSeenTick);
+              assert.isUndefined(receipt.coverage.firstRevisitTick);
+              assert.isUndefined(receipt.coverage.revisitedStateDigest);
+              assert.isNotNull(receipt.firstDivergence);
+              assert.strictEqual(
+                receipt.firstDivergence.fieldPath,
+                "$coverage.requireStateRevisit"
+              );
+              assert.isNotNull(outcome.vector);
+            } else {
+              assert.strictEqual(receipt.verdict, "equivalent");
+              assert.isTrue(receipt.coverage.stateRevisited);
+              assert.strictEqual(receipt.coverage.revisitCount, 1);
+              assert.strictEqual(receipt.coverage.uniqueStates, len - 1);
+              assert.strictEqual(
+                receipt.coverage.firstSeenTick,
+                pattern === "revisitMidCycle" ? 1 : 0
+              );
+              assert.strictEqual(receipt.coverage.firstRevisitTick, len - 1);
+              assert.isDefined(receipt.coverage.revisitedStateDigest);
+              assert.isNull(outcome.vector);
+              assert.include(
+                formatTraceDiffText(receipt),
+                "stateRevisited=true"
+              );
+              assert.include(
+                formatTraceDiffMarkdown(receipt),
+                "State revisit:"
+              );
+            }
+            if (pattern === "revisitKeyOrderPermuted") {
+              const canonSteps = A.map(steps, (s, idx) =>
+                idx === len - 1
+                  ? { tick: s.tick, state: { a: baseVal, b: baseVal * 2 } }
+                  : s
+              );
+              const canonReceipt = diffTrace(canonSteps, canonSteps, {
+                ...baseOpts,
+                expectedMinTicks: len,
+                coverage: { requireStateRevisit: true },
+              });
+              assert.strictEqual(
+                receipt.coverage.revisitedStateDigest,
+                canonReceipt.coverage?.revisitedStateDigest
+              );
+              assert.strictEqual(
+                receipt.receiptDigest,
+                canonReceipt.receiptDigest
+              );
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...seen], [...patterns]);
+    })
+);
+
+it.live(
+  "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals",
+  () =>
+    Effect.gen(function* () {
+      const revisitSteps = [
+        { tick: 0, state: { frame: 0, pos: 0 } },
+        { tick: 1, state: { frame: 1, pos: 5 } },
+        { tick: 2, state: { frame: 0, pos: 0 } },
+      ];
+      const forwardSteps = [
+        { tick: 0, state: { frame: 0, pos: 0 } },
+        { tick: 1, state: { frame: 1, pos: 5 } },
+        { tick: 2, state: { frame: 2, pos: 10 } },
+      ];
+      const legacyReceipt = diffTrace(forwardSteps, forwardSteps, {
+        ...baseOpts,
+        expectedMinTicks: 3,
+      });
+      const revisitReceipt = diffTrace(revisitSteps, revisitSteps, {
+        ...baseOpts,
+        expectedMinTicks: 3,
+        coverage: { requireStateRevisit: true },
+      });
+      const forwardRejectedReceipt = diffTrace(forwardSteps, forwardSteps, {
+        ...baseOpts,
+        expectedMinTicks: 3,
+        coverage: { requireStateRevisit: true },
+      });
+
+      const reqLegacy: TraceSeamCoverageRequirement = {
+        seamId: "clonkers-replay",
+        referenceEntrypoint: "ref.ts",
+        portEntrypoint: "port.ts",
+        minTicks: 3,
+        tolerance: { mode: "exact" },
+      };
+      const reqRevisit: TraceSeamCoverageRequirement = {
+        ...reqLegacy,
+        coverage: { requireStateRevisit: true },
+      };
+
+      const verdict = yield* exhaustive({
+        axes: {
+          scenario: [
+            "legacyManifestLegacyReceipt",
+            "legacyManifestRevisitReceipt",
+            "revisitManifestRevisitReceipt",
+            "revisitManifestLegacyReceipt",
+            "revisitManifestForwardReceipt",
+            "tamperedCoverage",
+            "inconsistentSum",
+            "inconsistentFlags",
+            "inconsistentTickOrder",
+            "missingWitnessFields",
+            "forgedNoRequirePolicy",
+          ],
+        } as const,
+        prop: ({ scenario }) =>
+          Effect.sync(() => {
+            const sealWith = (
+              cov: TraceCoverageEvidence
+            ): TraceDiffReceiptWithCoverage => {
+              const { receiptDigest: _d, ...body } = revisitReceipt;
+              return C.sealTraceDiffReceipt({
+                ...body,
+                coverage: cov,
+              } as C.TraceDiffReceiptBody);
+            };
+            switch (scenario) {
+              case "legacyManifestLegacyReceipt": {
+                const rep = auditTraceSeamCoverage(
+                  [reqLegacy],
+                  [legacyReceipt],
+                  liveDigests
+                );
+                assert.isTrue(rep.ok);
+                return;
+              }
+              case "legacyManifestRevisitReceipt": {
+                const rep = auditTraceSeamCoverage(
+                  [reqLegacy],
+                  [revisitReceipt],
+                  liveDigests
+                );
+                assert.isTrue(rep.ok);
+                return;
+              }
+              case "revisitManifestRevisitReceipt": {
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [revisitReceipt],
+                  liveDigests
+                );
+                assert.isTrue(rep.ok);
+                return;
+              }
+              case "revisitManifestLegacyReceipt": {
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [legacyReceipt],
+                  liveDigests
+                );
+                assert.isFalse(rep.ok);
+                assert.strictEqual(
+                  rep.refusals[0]?.reason,
+                  "missing-state-revisit"
+                );
+                return;
+              }
+              case "revisitManifestForwardReceipt": {
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [forwardRejectedReceipt],
+                  liveDigests
+                );
+                assert.isFalse(rep.ok);
+                assert.isTrue(
+                  A.some(
+                    rep.refusals,
+                    (r) => r.reason === "missing-state-revisit"
+                  )
+                );
+                return;
+              }
+              case "tamperedCoverage": {
+                const tampered = {
+                  ...revisitReceipt,
+                  coverage: {
+                    ...revisitReceipt.coverage,
+                    revisitCount: 2,
+                  },
+                };
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [tampered],
+                  liveDigests
+                );
+                assert.isFalse(rep.ok);
+                assert.isTrue(
+                  A.some(rep.refusals, (r) => r.reason === "tampered-digest")
+                );
+                return;
+              }
+              case "inconsistentSum": {
+                const bad = sealWith({
+                  requireStateRevisit: true,
+                  stateRevisited: true,
+                  uniqueStates: 3,
+                  revisitCount: 1,
+                  firstSeenTick: 0,
+                  firstRevisitTick: 2,
+                  revisitedStateDigest: C.sha256Digest("x"),
+                });
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [bad],
+                  liveDigests
+                );
+                assert.isFalse(rep.ok);
+                assert.isTrue(
+                  A.some(
+                    rep.refusals,
+                    (r) => r.reason === "inconsistent-receipt"
+                  )
+                );
+                return;
+              }
+              case "inconsistentFlags": {
+                const bad = sealWith({
+                  requireStateRevisit: true,
+                  stateRevisited: false,
+                  uniqueStates: 3,
+                  revisitCount: 0,
+                });
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [bad],
+                  liveDigests
+                );
+                assert.isFalse(rep.ok);
+                assert.isTrue(
+                  A.some(
+                    rep.refusals,
+                    (r) => r.reason === "inconsistent-receipt"
+                  )
+                );
+                return;
+              }
+              case "inconsistentTickOrder": {
+                const bad = sealWith({
+                  requireStateRevisit: true,
+                  stateRevisited: true,
+                  uniqueStates: 2,
+                  revisitCount: 1,
+                  firstSeenTick: 2,
+                  firstRevisitTick: 2,
+                  revisitedStateDigest: C.sha256Digest("x"),
+                });
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [bad],
+                  liveDigests
+                );
+                assert.isFalse(rep.ok);
+                assert.isTrue(
+                  A.some(
+                    rep.refusals,
+                    (r) => r.reason === "inconsistent-receipt"
+                  )
+                );
+                return;
+              }
+              case "missingWitnessFields": {
+                const bad = sealWith({
+                  requireStateRevisit: true,
+                  stateRevisited: true,
+                  uniqueStates: 2,
+                  revisitCount: 1,
+                });
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [bad],
+                  liveDigests
+                );
+                assert.isFalse(rep.ok);
+                assert.isTrue(
+                  A.some(
+                    rep.refusals,
+                    (r) => r.reason === "inconsistent-receipt"
+                  )
+                );
+                return;
+              }
+              case "forgedNoRequirePolicy": {
+                const bad = sealWith({
+                  requireStateRevisit: false,
+                  stateRevisited: true,
+                  uniqueStates: 2,
+                  revisitCount: 1,
+                  firstSeenTick: 0,
+                  firstRevisitTick: 2,
+                  revisitedStateDigest: C.sha256Digest("x"),
+                });
+                const rep = auditTraceSeamCoverage(
+                  [reqRevisit],
+                  [bad],
+                  liveDigests
+                );
+                assert.isFalse(rep.ok);
+                assert.isTrue(
+                  A.some(
+                    rep.refusals,
+                    (r) => r.reason === "missing-state-revisit"
+                  )
+                );
+                return;
+              }
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+      const r1 = auditTraceSeamCoverage(
+        [reqRevisit],
+        [legacyReceipt, forwardRejectedReceipt],
+        liveDigests
+      );
+      const r2 = auditTraceSeamCoverage(
+        [reqRevisit],
+        [forwardRejectedReceipt, legacyReceipt],
+        liveDigests
+      );
+      assert.deepStrictEqual(r1.refusals, r2.refusals);
+      assert.deepStrictEqual(
+        r1.refusals,
+        A.sort(
+          r1.refusals,
+          Order.mapInput(
+            Order.String,
+            (x: TraceSeamAuditRefusal) =>
+              `${x.seamId}\0${x.reason}\0${x.message}`
+          )
+        )
+      );
+
+      assert.isTrue(
+        Result.isFailure(
+          decodeTraceSeamCoverageManifest({
+            schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
+            coverage: { requireStateRevisit: true },
+            seams: [
+              {
+                ...reqLegacy,
+                coverage: { requireStateRevisit: false },
+              },
+            ],
+          })
+        )
+      );
+      const propagated = decodeTraceSeamCoverageManifest({
+        schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
+        coverage: { requireStateRevisit: true },
+        seams: [reqLegacy],
+      });
+      assert.isTrue(Result.isSuccess(propagated));
+      if (Result.isSuccess(propagated))
+        assert.isTrue(
+          propagated.success.seams[0]?.coverage?.requireStateRevisit
+        );
+
+      assert.isTrue(
+        Result.isFailure(
+          decodeTraceCoveragePolicy({
+            requireStateRevisit: true,
+            extra: 1,
+          })
+        )
+      );
+      assert.isTrue(
+        Result.isFailure(decodeTraceCoveragePolicy(protoObj("__proto__")))
+      );
+      assert.isTrue(
+        Result.isFailure(
+          decodeTraceDiffReceiptWithCoverage(protoObj("constructor"))
+        )
+      );
+
+      const protoStepReceipt = diffTrace(
+        [{ tick: 0, state: protoObj("__proto__") }],
+        [{ tick: 0, state: protoObj("__proto__") }],
+        { ...baseOpts, coverage: { requireStateRevisit: true } }
+      );
+      assert.strictEqual(protoStepReceipt.verdict, "diverged");
+      assert.strictEqual(protoStepReceipt.firstDivergence?.phase, "schema");
+
+      const vacuousReceipt = diffTrace(revisitSteps, revisitSteps, {
+        ...baseOpts,
+        expectedMinTicks: 3,
+        coverage: { requireStateRevisit: true },
+        negativeControl: revisitSteps,
+      });
+      assert.strictEqual(vacuousReceipt.verdict, "VACUOUS_CHECK");
+    })
+);
+
+it.live(
+  "realize CLI trace-diff --require-state-revisit and trace-audit enforce coverage end-to-end",
+  () =>
+    Effect.gen(function* () {
+      const dir = fs.mkdtempSync(
+        path.join(fs.realpathSync(os.tmpdir()), "ps-trace-revisit-")
+      );
+      try {
+        const write = (rel: string, content: string) => {
+          const full = path.join(dir, rel);
+          fs.writeFileSync(full, content, "utf8");
+          return full;
+        };
+        write("ref.ts", "export const step = (x: number) => x;\n");
+        write("port.ts", "export const step = (x: number) => x;\n");
+        write(
+          "forward.jsonl",
+          '{"tick":0,"state":{"x":0}}\n{"tick":1,"state":{"x":1}}\n{"tick":2,"state":{"x":2}}\n'
+        );
+        write(
+          "revisit.jsonl",
+          '{"tick":0,"state":{"x":0}}\n{"tick":1,"state":{"x":1}}\n{"tick":2,"state":{"x":0}}\n'
+        );
+        const fwdRes = yield* runRealizeCli([
+          "trace-diff",
+          "--cwd",
+          dir,
+          "--seam",
+          "ball",
+          "--ref-trace",
+          "forward.jsonl",
+          "--port-trace",
+          "forward.jsonl",
+          "--ref-entry",
+          "ref.ts",
+          "--port-entry",
+          "port.ts",
+          "--min-ticks",
+          "3",
+          "--require-state-revisit",
+          "--out-receipt",
+          "fwd.receipt.json",
+          "--json",
+        ]);
+        assert.strictEqual(fwdRes.exitCode, 1);
+        assert.strictEqual(fwdRes.traceDiff?.verdict, "diverged");
+
+        const legacyRes = yield* runRealizeCli([
+          "trace-diff",
+          "--cwd",
+          dir,
+          "--seam",
+          "ball",
+          "--ref-trace",
+          "forward.jsonl",
+          "--port-trace",
+          "forward.jsonl",
+          "--ref-entry",
+          "ref.ts",
+          "--port-entry",
+          "port.ts",
+          "--min-ticks",
+          "3",
+          "--out-receipt",
+          "legacy.receipt.json",
+          "--json",
+        ]);
+        assert.strictEqual(legacyRes.exitCode, 0);
+        assert.strictEqual(legacyRes.traceDiff?.verdict, "equivalent");
+        assert.isUndefined(legacyRes.traceDiff?.coverage);
+
+        const revRes = yield* runRealizeCli([
+          "trace-diff",
+          "--cwd",
+          dir,
+          "--seam",
+          "ball",
+          "--ref-trace",
+          "revisit.jsonl",
+          "--port-trace",
+          "revisit.jsonl",
+          "--ref-entry",
+          "ref.ts",
+          "--port-entry",
+          "port.ts",
+          "--min-ticks",
+          "3",
+          "--require-state-revisit",
+          "--out-receipt",
+          "rev.receipt.json",
+          "--json",
+        ]);
+        assert.strictEqual(revRes.exitCode, 0);
+        assert.strictEqual(revRes.traceDiff?.verdict, "equivalent");
+        assert.isTrue(revRes.traceDiff?.coverage?.stateRevisited);
+
+        write(
+          "manifest-revisit.json",
+          JSON.stringify({
+            schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
+            coverage: { requireStateRevisit: true },
+            seams: [
+              {
+                seamId: "ball",
+                referenceEntrypoint: "ref.ts",
+                portEntrypoint: "port.ts",
+                minTicks: 3,
+                tolerance: { mode: "exact" },
+              },
+            ],
+          })
+        );
+        const auditPass = yield* runRealizeCli([
+          "trace-audit",
+          "--cwd",
+          dir,
+          "--manifest",
+          "manifest-revisit.json",
+          "rev.receipt.json",
+          "--json",
+        ]);
+        assert.strictEqual(auditPass.exitCode, 0);
+        assert.isTrue(auditPass.traceAudit?.ok);
+
+        const auditRefuseLegacy = yield* runRealizeCli([
+          "trace-audit",
+          "--cwd",
+          dir,
+          "--manifest",
+          "manifest-revisit.json",
+          "legacy.receipt.json",
+          "--json",
+        ]);
+        assert.strictEqual(auditRefuseLegacy.exitCode, 1);
+        assert.isDefined(auditRefuseLegacy.traceAudit);
+        assert.isFalse(auditRefuseLegacy.traceAudit.ok);
+        assert.strictEqual(
+          auditRefuseLegacy.traceAudit.refusals[0]?.reason,
+          "missing-state-revisit"
+        );
+
+        write(
+          "manifest-dup.json",
+          '{"schemaVersion":"proofseam.trace-seams.v1","seams":[],"seams":[]}'
+        );
+        const dupRes = yield* Effect.result(
+          runRealizeCli([
+            "trace-audit",
+            "--cwd",
+            dir,
+            "--manifest",
+            "manifest-dup.json",
+            "--json",
+          ])
+        );
+        assert.isTrue(Result.isFailure(dupRes));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    })
+);

@@ -162,6 +162,7 @@ export {
 export {
   bisectTrace,
   compareTraceNumbers,
+  decodeTraceCoveragePolicy,
   DEFAULT_TRACE_COMMAND_TIMEOUT_MS,
   DEFAULT_TRACE_PREFIX_CAP,
   diffTrace,
@@ -178,9 +179,12 @@ export {
   type TraceCommandOptions,
   type TraceCommandRun,
   type TraceCommandSide,
+  TraceCoverageEvidence,
+  TraceCoveragePolicy,
   TraceDiffError,
   type TraceDiffOptions,
   type TraceDiffOutcome,
+  type TraceDiffReceiptWithCoverage,
   type TraceEntrypoint,
   type TracePrecedingAction,
   type TraceSideSteps,
@@ -191,11 +195,18 @@ export {
 } from "./trace-diff.ts";
 export {
   auditTraceSeamCoverage,
+  decodeTraceDiffReceiptWithCoverage,
+  decodeTraceSeamCoverageManifest,
   formatTraceAuditMarkdown,
   formatTraceAuditText,
   formatTraceDiffMarkdown,
   formatTraceDiffText,
   toleranceAtLeastAsStrict,
+  type TraceSeamAuditRefusal,
+  TraceSeamAuditRefusalReason,
+  type TraceSeamAuditResult,
+  TraceSeamCoverageManifest,
+  TraceSeamCoverageRequirement,
 } from "./trace-audit.ts";
 export {
   classifyRustProfile,

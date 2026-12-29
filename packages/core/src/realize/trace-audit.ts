@@ -1,24 +1,188 @@
 import * as A from "effect/Array";
 import { dual } from "effect/Function";
+import * as Order from "effect/Order";
 import * as R from "effect/Record";
 import * as Res from "effect/Result";
+import * as T from "effect/Schema";
 import * as S from "effect/String";
 
 import {
   computeTraceDiffReceiptDigest as digestOf,
-  decodeTraceDiffReceipt as decRec,
   encodeTraceJson as encJ,
+  Sha256Digest,
+  TRACE_DIFF_SCHEMA_VERSION,
   TRACE_SEAMS_SCHEMA_VERSION as VER,
-  type TraceDiffReceipt,
+  TraceDiffVerdict,
+  TraceDivergence,
   traceDiffReceiptProblems as probsOf,
   type TraceFieldTolerance as FTol,
-  type TraceSeamAuditReport as Rep,
-  type TraceSeamRefusal as Ref,
-  type TraceSeamRefusalReason as Rsn,
-  type TraceSeamRequirement as Req,
+  TraceSeamRefusalReason,
+  TraceStep,
+  TraceTolerance,
   type TraceTolerance as Tol,
+  WellFormedString,
 } from "../contract/index.ts";
-import { baseOf, toleranceAt } from "./trace-diff.ts";
+import {
+  baseOf,
+  decodeTraceCoveragePolicy,
+  hasForbiddenTraceProtoKey,
+  toleranceAt,
+  TraceCoverageEvidence,
+  TraceCoveragePolicy,
+  type TraceDiffReceiptWithCoverage,
+} from "./trace-diff.ts";
+
+const Nat = T.Int.check(T.isGreaterThanOrEqualTo(0));
+const Pos = T.Int.check(T.isGreaterThanOrEqualTo(1));
+const STRICT = { onExcessProperty: "error" } as const;
+
+export const TraceSeamAuditRefusalReason = T.Union([
+  TraceSeamRefusalReason,
+  T.Literal("missing-state-revisit"),
+]);
+export type TraceSeamAuditRefusalReason =
+  typeof TraceSeamAuditRefusalReason.Type;
+
+export interface TraceSeamAuditRefusal {
+  readonly seamId: string;
+  readonly reason: TraceSeamAuditRefusalReason;
+  readonly message: string;
+}
+
+export interface TraceSeamAuditResult {
+  readonly schemaVersion: typeof VER;
+  readonly ok: boolean;
+  readonly seamsChecked: number;
+  readonly passedSeams: ReadonlyArray<string>;
+  readonly refusals: ReadonlyArray<TraceSeamAuditRefusal>;
+}
+
+export const TraceSeamCoverageRequirement = T.Struct({
+  seamId: WellFormedString,
+  referenceEntrypoint: WellFormedString,
+  portEntrypoint: WellFormedString,
+  minTicks: Pos,
+  tolerance: TraceTolerance,
+  coverage: T.optionalKey(TraceCoveragePolicy),
+});
+export type TraceSeamCoverageRequirement =
+  typeof TraceSeamCoverageRequirement.Type;
+
+export const TraceSeamCoverageManifest = T.Struct({
+  schemaVersion: T.Literal(VER),
+  coverage: T.optionalKey(TraceCoveragePolicy),
+  seams: T.Array(TraceSeamCoverageRequirement),
+}).check(
+  T.makeFilter((m) => {
+    if (m.coverage?.requireStateRevisit === true) {
+      for (const s of m.seams) {
+        if (s.coverage?.requireStateRevisit === false)
+          return `seam ${s.seamId} cannot weaken manifest coverage.requireStateRevisit=true`;
+      }
+    }
+    return true;
+  })
+);
+export type TraceSeamCoverageManifest = typeof TraceSeamCoverageManifest.Type;
+
+const TraceDiffReceiptWithCoverageSchema = T.Struct({
+  schemaVersion: T.Literal(TRACE_DIFF_SCHEMA_VERSION),
+  seamId: WellFormedString,
+  referenceEntrypoint: WellFormedString,
+  referenceDigest: Sha256Digest,
+  portEntrypoint: WellFormedString,
+  portDigest: Sha256Digest,
+  seed: T.optionalKey(T.Union([T.Finite, T.String])),
+  ticksChecked: Nat,
+  expectedMinTicks: Pos,
+  tolerance: TraceTolerance,
+  verdict: TraceDiffVerdict,
+  firstDivergence: T.NullOr(TraceDivergence),
+  minimalPrefix: T.Array(TraceStep),
+  coverage: T.optionalKey(TraceCoverageEvidence),
+  receiptDigest: Sha256Digest,
+});
+
+const decRecRaw = T.decodeUnknownResult(TraceDiffReceiptWithCoverageSchema);
+const decManRaw = T.decodeUnknownResult(TraceSeamCoverageManifest);
+
+export const decodeTraceDiffReceiptWithCoverage = (
+  raw: unknown
+): Res.Result<TraceDiffReceiptWithCoverage, string> => {
+  if (hasForbiddenTraceProtoKey(raw))
+    return Res.fail("prototype-polluting key in receipt");
+  return Res.mapError(decRecRaw(raw, STRICT), (e) => e.message);
+};
+
+export const decodeTraceSeamCoverageManifest = (
+  raw: unknown
+): Res.Result<TraceSeamCoverageManifest, string> => {
+  if (hasForbiddenTraceProtoKey(raw))
+    return Res.fail("prototype-polluting key in trace seam manifest");
+  return Res.mapBoth(decManRaw(raw, STRICT), {
+    onFailure: (e) => e.message,
+    onSuccess: (manifest) => {
+      if (manifest.coverage?.requireStateRevisit !== true) return manifest;
+      return {
+        ...manifest,
+        seams: A.map(manifest.seams, (seam) => ({
+          ...seam,
+          coverage: { requireStateRevisit: true },
+        })),
+      };
+    },
+  });
+};
+
+const coverageProblems = (
+  r: TraceDiffReceiptWithCoverage
+): ReadonlyArray<string> => {
+  const c = r.coverage;
+  if (c === undefined) return [];
+  const out: Array<string> = [];
+  const add = (bad: boolean, msg: string) => {
+    if (bad) out.push(msg);
+  };
+  add(
+    c.uniqueStates + c.revisitCount !== r.ticksChecked,
+    "coverage state counts do not sum to ticksChecked"
+  );
+  add(
+    r.ticksChecked > 0 && c.uniqueStates === 0,
+    "non-empty trace cannot have zero unique states"
+  );
+  add(
+    c.stateRevisited !== c.revisitCount > 0,
+    "coverage stateRevisited disagrees with revisitCount"
+  );
+  const hasWitness =
+    c.firstSeenTick !== undefined &&
+    c.firstRevisitTick !== undefined &&
+    c.revisitedStateDigest !== undefined;
+  const anyWitness =
+    c.firstSeenTick !== undefined ||
+    c.firstRevisitTick !== undefined ||
+    c.revisitedStateDigest !== undefined;
+  add(
+    c.stateRevisited && !hasWitness,
+    "revisited coverage missing revisit witness fields"
+  );
+  add(
+    !c.stateRevisited && anyWitness,
+    "non-revisited coverage carries revisit witness fields"
+  );
+  add(
+    c.firstSeenTick !== undefined &&
+      c.firstRevisitTick !== undefined &&
+      c.firstSeenTick >= c.firstRevisitTick,
+    "coverage firstSeenTick must precede firstRevisitTick"
+  );
+  add(
+    c.requireStateRevisit && r.verdict === "equivalent" && !c.stateRevisited,
+    "equivalent receipt with requireStateRevisit lacks a state revisit"
+  );
+  return out;
+};
 
 const fStrict = (c: FTol, r: FTol): boolean => {
   if (c.mode === "exact") return true;
@@ -45,18 +209,27 @@ const strictImpl = (c: Tol, r: Tol): boolean => {
     )
   );
 };
-const rf = (seamId: string, reason: Rsn, message: string): Ref => ({
+const rf = (
+  seamId: string,
+  reason: TraceSeamAuditRefusalReason,
+  message: string
+): TraceSeamAuditRefusal => ({
   seamId,
   reason,
   message,
 });
 
+const byRefusalOrder: Order.Order<TraceSeamAuditRefusal> = Order.mapInput(
+  Order.String,
+  (x: TraceSeamAuditRefusal) => `${x.seamId}\0${x.reason}\0${x.message}`
+);
+
 const recRefusals = (
-  req: Req,
-  r: TraceDiffReceipt,
+  req: TraceSeamCoverageRequirement,
+  r: TraceDiffReceiptWithCoverage,
   live: ReadonlyMap<string, string>
 ) => {
-  const [id, out] = [req.seamId, [] as Array<Ref>];
+  const [id, out] = [req.seamId, [] as Array<TraceSeamAuditRefusal>];
   if (
     r.referenceEntrypoint !== req.referenceEntrypoint ||
     r.portEntrypoint !== req.portEntrypoint
@@ -100,37 +273,70 @@ const recRefusals = (
         `receipt tolerance ${encJ(r.tolerance)} is weaker than ${encJ(req.tolerance)}`
       )
     );
+  if (req.coverage?.requireStateRevisit === true) {
+    const cov = r.coverage;
+    if (cov === undefined)
+      out.push(
+        rf(
+          id,
+          "missing-state-revisit",
+          "receipt lacks state-revisit coverage evidence required by manifest"
+        )
+      );
+    else if (
+      !cov.requireStateRevisit ||
+      !cov.stateRevisited ||
+      cov.revisitCount < 1
+    )
+      out.push(
+        rf(
+          id,
+          "missing-state-revisit",
+          "receipt did not revisit an earlier canonical state (coverage.requireStateRevisit=true)"
+        )
+      );
+  }
   return out;
 };
 
 const auditImpl = (
-  reqs: ReadonlyArray<Req>,
+  reqs: ReadonlyArray<TraceSeamCoverageRequirement>,
   receipts: ReadonlyArray<unknown>,
   live: ReadonlyMap<string, string>
-): Rep => {
-  const refusals: Array<Ref> = [];
+): TraceSeamAuditResult => {
+  const refusals: Array<TraceSeamAuditRefusal> = [];
   if (reqs.length === 0)
     refusals.push(
       rf("*", "empty-manifest", "manifest declares no trace seams")
     );
   const seen = new Set<string>();
+  const badCoverageSeams = new Set<string>();
   for (const req of reqs) {
     if (seen.has(req.seamId))
       refusals.push(
         rf(req.seamId, "duplicate-seam", "seam declared more than once")
       );
     seen.add(req.seamId);
+    if (req.coverage !== undefined) {
+      const decCov = decodeTraceCoveragePolicy(req.coverage);
+      if (Res.isFailure(decCov)) {
+        badCoverageSeams.add(req.seamId);
+        refusals.push(
+          rf(
+            req.seamId,
+            "inconsistent-receipt",
+            `invalid seam coverage policy: ${decCov.failure}`
+          )
+        );
+      }
+    }
   }
-  const intact: Array<TraceDiffReceipt> = [];
+  const intact: Array<TraceDiffReceiptWithCoverage> = [];
   for (const [i, raw] of receipts.entries()) {
-    const d = decRec(raw);
+    const d = decodeTraceDiffReceiptWithCoverage(raw);
     if (Res.isFailure(d)) {
       refusals.push(
-        rf(
-          "*",
-          "malformed-receipt",
-          `receipt ${String(i)}: ${d.failure.message}`
-        )
+        rf("*", "malformed-receipt", `receipt ${String(i)}: ${d.failure}`)
       );
       continue;
     }
@@ -145,13 +351,14 @@ const auditImpl = (
       );
       continue;
     }
-    const ps = probsOf(r);
+    const ps = [...probsOf(r), ...coverageProblems(r)];
     if (ps.length > 0)
       refusals.push(rf(r.seamId, "inconsistent-receipt", A.join(ps, "; ")));
     else intact.push(r);
   }
   const passed: Array<string> = [];
   for (const req of A.dedupeWith(reqs, (a, b) => a.seamId === b.seamId)) {
+    if (badCoverageSeams.has(req.seamId)) continue;
     const cs = A.filter(intact, (r) => r.seamId === req.seamId);
     if (cs.length === 0) {
       refusals.push(
@@ -163,9 +370,12 @@ const auditImpl = (
     if (A.some(per, (rs) => rs.length === 0)) passed.push(req.seamId);
     else
       refusals.push(
-        ...A.dedupeWith(
-          A.flatten(per),
-          (a, b) => a.reason === b.reason && a.message === b.message
+        ...A.sort(
+          A.dedupeWith(
+            A.flatten(per),
+            (a, b) => a.reason === b.reason && a.message === b.message
+          ),
+          byRefusalOrder
         )
       );
   }
@@ -194,9 +404,15 @@ const descTol = (t: Tol) => {
   return n === 0 ? b : `${b} + ${String(n)} field overrides`;
 };
 
-export const formatTraceDiffMarkdown = (r: TraceDiffReceipt): string => {
+export const formatTraceDiffMarkdown = (
+  r: TraceDiffReceiptWithCoverage
+): string => {
   const head = `### Proofseam Trace Diff: \`${S.toUpperCase(r.verdict)}\``;
-  const meta = `Seam: ${code(r.seamId)} | Ticks checked: \`${String(r.ticksChecked)}\` (min \`${String(r.expectedMinTicks)}\`) | Tolerance: \`${descTol(r.tolerance)}\``;
+  const covPart =
+    r.coverage === undefined
+      ? ""
+      : ` | State revisit: \`${r.coverage.stateRevisited ? "yes" : "no"}\` (\`${String(r.coverage.revisitCount)}\` revisits, \`${String(r.coverage.uniqueStates)}\` unique)`;
+  const meta = `Seam: ${code(r.seamId)} | Ticks checked: \`${String(r.ticksChecked)}\` (min \`${String(r.expectedMinTicks)}\`) | Tolerance: \`${descTol(r.tolerance)}\`${covPart}`;
   const sides = `Reference: ${code(r.referenceEntrypoint)} (\`${r.referenceDigest}\`)\nPort: ${code(r.portEntrypoint)} (\`${r.portDigest}\`)`;
   const [d, foot] = [r.firstDivergence, `Receipt: \`${r.receiptDigest}\``];
   if (!d) {
@@ -232,11 +448,18 @@ export const formatTraceDiffMarkdown = (r: TraceDiffReceipt): string => {
   );
 };
 
-export const formatTraceDiffText = (r: TraceDiffReceipt): string => {
+export const formatTraceDiffText = (
+  r: TraceDiffReceiptWithCoverage
+): string => {
   const d = r.firstDivergence;
   return A.join(
     [
       `trace-diff: ${r.seamId} ${r.verdict} after ${String(r.ticksChecked)} ticks (min ${String(r.expectedMinTicks)}, tolerance ${descTol(r.tolerance)})`,
+      ...(r.coverage === undefined
+        ? []
+        : [
+            `  coverage: requireStateRevisit=${String(r.coverage.requireStateRevisit)} stateRevisited=${String(r.coverage.stateRevisited)} revisits=${String(r.coverage.revisitCount)} unique=${String(r.coverage.uniqueStates)}`,
+          ]),
       ...(d
         ? [
             `  first divergence: tick ${String(d.tick)} ${d.phase} ${d.fieldPath}`,
@@ -251,7 +474,7 @@ export const formatTraceDiffText = (r: TraceDiffReceipt): string => {
   );
 };
 
-export const formatTraceAuditMarkdown = (a: Rep): string => {
+export const formatTraceAuditMarkdown = (a: TraceSeamAuditResult): string => {
   const head = `### Proofseam Trace Seams: \`${a.ok ? "PASS" : "REFUSED"}\`\nSeams: \`${String(a.seamsChecked)}\` | Passed: \`${String(a.passedSeams.length)}\``;
   if (a.refusals.length === 0) return head;
   const rows = A.map(
@@ -260,7 +483,7 @@ export const formatTraceAuditMarkdown = (a: Rep): string => {
   );
   return `${head}\n\n| Seam | Refusal | Detail |\n| --- | --- | --- |\n${A.join(rows, "\n")}`;
 };
-export const formatTraceAuditText = (a: Rep): string =>
+export const formatTraceAuditText = (a: TraceSeamAuditResult): string =>
   A.join(
     [
       `trace-audit: ${a.ok ? "pass" : "refused"} (${String(a.passedSeams.length)}/${String(a.seamsChecked)} seams)`,
@@ -278,10 +501,12 @@ export const auditTraceSeamCoverage: {
   (
     receipts: ReadonlyArray<unknown>,
     live: ReadonlyMap<string, string>
-  ): (requirements: ReadonlyArray<Req>) => Rep;
+  ): (
+    requirements: ReadonlyArray<TraceSeamCoverageRequirement>
+  ) => TraceSeamAuditResult;
   (
-    requirements: ReadonlyArray<Req>,
+    requirements: ReadonlyArray<TraceSeamCoverageRequirement>,
     receipts: ReadonlyArray<unknown>,
     live: ReadonlyMap<string, string>
-  ): Rep;
+  ): TraceSeamAuditResult;
 } = dual(3, auditImpl);
