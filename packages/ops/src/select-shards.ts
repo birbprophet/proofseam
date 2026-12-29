@@ -34,7 +34,7 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 351;
+export const FORMAL_SHARD_TARGET_SECONDS = 360;
 export const CORE_SHARD_COUNT = 5;
 export const CORE_SHARD_TARGET_SECONDS = 80;
 export const DOGFOOD_SHARD_COUNT = 2;
@@ -116,6 +116,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/src/empty-run-2.mbt.test.ts", 8.75],
   ["packages/cli/src/empty-run.mbt.test.ts", 5.2],
   ["packages/cli/src/formal-runner.mbt.test.ts", 2.78],
+  ["packages/cli/src/host-premise-witness-gate.mbt.test.ts", 1.3],
   ["packages/cli/src/lock-command.mbt.test.ts", 1.26],
   ["packages/cli/src/planted-fault-gate.mbt.test.ts", 1.88],
   ["packages/cli/src/policy-check-integration-2.mbt.test.ts", 31.8],
@@ -146,6 +147,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/contract/coverage-drop.mbt.test.ts", 0.49],
   ["packages/core/src/contract/cross-target-oracle.mbt.test.ts", 0.19],
   ["packages/core/src/contract/fault-strength-diff.mbt.test.ts", 0.91],
+  ["packages/core/src/contract/host-premise-witness-seam.mbt.test.ts", 0.42],
   ["packages/core/src/contract/non-interference-seam.mbt.test.ts", 0.23],
   ["packages/core/src/contract/policy.mbt.test.ts", 0.81],
   ["packages/core/src/contract/quorum.mbt.test.ts", 0.44],
