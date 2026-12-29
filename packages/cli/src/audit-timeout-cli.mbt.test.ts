@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
@@ -8,7 +11,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
 import { runCheck } from "./cli-check.ts";
@@ -337,23 +343,136 @@ it.live(
           "lean/Mod.lean",
           "def f : Nat := 1\ntheorem t : f = 1 := rfl\ndef main : Nat := f\n"
         );
-        const antiRes = yield* Effect.result(
-          runCli([
-            "verify",
-            "Mod",
-            "--cwd",
-            dir,
-            "--anti-theater",
-            "binding.json",
-            "--audit-timeout-ms",
-            "1",
-          ])
+        const makeFakeHandle = (code: number) =>
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+            exitStatus: Effect.succeed({
+              _tag: "Exited" as const,
+              code: ChildProcessSpawner.ExitCode(code),
+            }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
+          });
+        const withFakeElanHome = <X, Err, Env>(
+          use: (fakeLean: string) => Effect.Effect<X, Err, Env>
+        ) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              const fakeElan = path.join(dir, "fake-elan");
+              const elanBin = path.join(fakeElan, "bin");
+              const ext = process.platform === "win32" ? ".exe" : "";
+              fs.mkdirSync(elanBin, { recursive: true });
+              const fakeLean = path.join(elanBin, `lean${ext}`);
+              const fakeChecker = path.join(elanBin, `leanchecker${ext}`);
+              fs.writeFileSync(fakeLean, "#!/bin/sh\nexit 1\n", {
+                mode: 0o755,
+              });
+              fs.writeFileSync(fakeChecker, "#!/bin/sh\nexit 1\n", {
+                mode: 0o755,
+              });
+              const prevElanHome = process.env.ELAN_HOME;
+              process.env.ELAN_HOME = fakeElan;
+              return {
+                prevElanHome,
+                fakeLean: fs.realpathSync(fakeLean),
+              };
+            }),
+            ({ fakeLean }) => use(fakeLean),
+            ({ prevElanHome }) =>
+              Effect.sync(() => {
+                if (prevElanHome === undefined) delete process.env.ELAN_HOME;
+                else process.env.ELAN_HOME = prevElanHome;
+              })
+          );
+        const makeLeanSpySpawner = (opts: {
+          readonly fakeLean: string;
+          readonly observed: Array<number>;
+          readonly onLean: "sleep" | "fail";
+        }) =>
+          ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              const isLean =
+                command._tag === "StandardCommand" &&
+                (command.command === opts.fakeLean ||
+                  A.contains(command.args, opts.fakeLean));
+              if (!isLean) return makeFakeHandle(0);
+              const limit = yield* VerifyStepLimit;
+              opts.observed.push(limit);
+              if (opts.onLean === "sleep") yield* Effect.sleep("5 seconds");
+              return makeFakeHandle(1);
+            })
+          );
+        const observedWithFlag: Array<number> = [];
+        const observedDefault: Array<number> = [];
+        const [antiRes, antiDefaultRes] = yield* withFakeElanHome((fakeLean) =>
+          Effect.all(
+            [
+              Effect.result(
+                runCli([
+                  "verify",
+                  "Mod",
+                  "--cwd",
+                  dir,
+                  "--anti-theater",
+                  "binding.json",
+                  "--audit-timeout-ms",
+                  "1",
+                ]).pipe(
+                  Effect.provideService(
+                    ChildProcessSpawner.ChildProcessSpawner,
+                    makeLeanSpySpawner({
+                      fakeLean,
+                      observed: observedWithFlag,
+                      onLean: "sleep",
+                    })
+                  )
+                )
+              ),
+              Effect.result(
+                runCli([
+                  "verify",
+                  "Mod",
+                  "--cwd",
+                  dir,
+                  "--anti-theater",
+                  "binding.json",
+                ]).pipe(
+                  Effect.provideService(
+                    ChildProcessSpawner.ChildProcessSpawner,
+                    makeLeanSpySpawner({
+                      fakeLean,
+                      observed: observedDefault,
+                      onLean: "fail",
+                    })
+                  )
+                )
+              ),
+            ],
+            { concurrency: 1 }
+          )
         );
         const antiOut = Result.isSuccess(antiRes)
           ? antiRes.success.output
           : antiRes.failure.message;
+        const antiDefaultOut = Result.isSuccess(antiDefaultRes)
+          ? antiDefaultRes.success.output
+          : antiDefaultRes.failure.message;
+        assert.isTrue(Result.isSuccess(antiRes), antiOut);
         if (Result.isSuccess(antiRes))
-          assert.strictEqual(antiRes.success.exitCode, 2);
+          assert.strictEqual(antiRes.success.exitCode, 2, antiOut);
+        assert.isAbove(observedWithFlag.length, 0, antiOut);
+        assert.isTrue(
+          A.every(observedWithFlag, (ms) => ms === 1),
+          JSON.stringify(observedWithFlag)
+        );
         assert.isFalse(
           Str.includes("Invalid anti-theater binding")(antiOut),
           antiOut
@@ -362,9 +481,30 @@ it.live(
           Str.includes("committed artifact not found")(antiOut),
           antiOut
         );
+        assert.isFalse(Str.includes("Missing executable")(antiOut), antiOut);
         assert.isTrue(
-          Str.includes("timed out")(antiOut) || Str.includes("1ms")(antiOut),
+          Str.includes("timed out")(antiOut) && Str.includes("1ms")(antiOut),
           antiOut
+        );
+        assert.isTrue(Result.isSuccess(antiDefaultRes), antiDefaultOut);
+        if (Result.isSuccess(antiDefaultRes))
+          assert.strictEqual(
+            antiDefaultRes.success.exitCode,
+            2,
+            antiDefaultOut
+          );
+        assert.isAbove(observedDefault.length, 0, antiDefaultOut);
+        assert.isTrue(
+          A.every(observedDefault, (ms) => ms === 60_000),
+          JSON.stringify(observedDefault)
+        );
+        assert.isFalse(
+          Str.includes("Missing executable")(antiDefaultOut),
+          antiDefaultOut
+        );
+        assert.isFalse(
+          Str.includes("timed out")(antiDefaultOut),
+          antiDefaultOut
         );
 
         const aEntered = yield* Deferred.make<void>();
