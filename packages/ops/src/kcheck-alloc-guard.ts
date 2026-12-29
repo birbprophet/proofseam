@@ -2,17 +2,26 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
+import * as Order from "effect/Order";
+import * as Str from "effect/String";
+
 const collectRustFiles = (dir: string): ReadonlyArray<string> => {
   const out: Array<string> = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...collectRustFiles(full));
-    } else if (entry.isFile() && entry.name.endsWith(".rs") && !entry.name.endsWith("_test.rs")) {
+    } else if (
+      entry.isFile() &&
+      Str.endsWith(entry.name, ".rs") &&
+      !Str.endsWith(entry.name, "_test.rs")
+    ) {
       out.push(full);
     }
   }
-  return out.toSorted();
+  return Arr.sort(out, Order.String);
 };
 
 const skipString = (src: string, start: number): number => {
@@ -41,16 +50,20 @@ const skipRawString = (src: string, start: number): number | undefined => {
   if (src[i] !== '"') {
     return undefined;
   }
-  const close = `"${"#".repeat(hashes)}`;
-  const end = src.indexOf(close, i + 1);
-  return end === -1 ? src.length : end + close.length;
+  const close = `"${Str.repeat("#", hashes)}"`;
+  const end = Str.indexOf(Str.slice(src, i + 1), close);
+  return Option.isNone(end) ? src.length : i + 1 + end.value + close.length;
 };
 
 const skipCharLiteral = (src: string, start: number): number | undefined => {
   if (src[start + 1] === "\\" && src[start + 3] === "'") {
     return start + 4;
   }
-  if (src[start + 1] === "\\" && src[start + 2] === "x" && src[start + 5] === "'") {
+  if (
+    src[start + 1] === "\\" &&
+    src[start + 2] === "x" &&
+    src[start + 5] === "'"
+  ) {
     return start + 6;
   }
   if (src[start + 1] !== undefined && src[start + 2] === "'") {
@@ -60,7 +73,7 @@ const skipCharLiteral = (src: string, start: number): number | undefined => {
 };
 
 const stripLiteralsAndCfgTest = (src: string): string => {
-  const chars = [...src];
+  const chars: Array<string> = Arr.makeBy(src.length, (k) => src[k] ?? "");
   const maskRange = (from: number, to: number) => {
     for (let k = from; k < to && k < chars.length; k += 1) {
       if (chars[k] !== "\n") {
@@ -94,17 +107,17 @@ const stripLiteralsAndCfgTest = (src: string): string => {
         continue;
       }
     }
-    if (src.startsWith("#[cfg(test)]", i)) {
+    if (Str.startsWith(src, "#[cfg(test)]", i)) {
       let j = i + "#[cfg(test)]".length;
       while (j < src.length && /\s/.test(src[j] ?? "")) {
         j += 1;
       }
-      while (src.startsWith("#[", j)) {
-        const attrEnd = src.indexOf("]", j);
-        if (attrEnd === -1) {
+      while (Str.startsWith(src, "#[", j)) {
+        const attrEnd = Str.indexOf(Str.slice(src, j), "]");
+        if (Option.isNone(attrEnd)) {
           break;
         }
-        j = attrEnd + 1;
+        j += attrEnd.value + 1;
         while (j < src.length && /\s/.test(src[j] ?? "")) {
           j += 1;
         }
@@ -164,7 +177,7 @@ const stripLiteralsAndCfgTest = (src: string): string => {
     i += 1;
   }
 
-  return chars.join("");
+  return Arr.join(chars, "");
 };
 
 const lineAt = (src: string, index: number): number => {
@@ -177,20 +190,35 @@ const lineAt = (src: string, index: number): number => {
   return line;
 };
 
-const hasExactCapacityGuard = (cleaned: string, callIndex: number, receiver: string): boolean => {
-  const fnStart = cleaned.lastIndexOf("\nfn ", callIndex);
-  const pubFnStart = cleaned.lastIndexOf("\npub ", callIndex);
-  const indentedFnStart = cleaned.lastIndexOf(" fn ", callIndex);
+const hasExactCapacityGuard = (
+  cleaned: string,
+  callIndex: number,
+  receiver: string
+): boolean => {
+  const prefix = Str.slice(cleaned, 0, callIndex);
+  const fnStart = Option.getOrElse(Str.lastIndexOf(prefix, "\nfn "), () => -1);
+  const pubFnStart = Option.getOrElse(
+    Str.lastIndexOf(prefix, "\npub "),
+    () => -1
+  );
+  const indentedFnStart = Option.getOrElse(
+    Str.lastIndexOf(prefix, " fn "),
+    () => -1
+  );
   const start = Math.max(
     0,
     fnStart,
-    pubFnStart > fnStart && cleaned.slice(pubFnStart, callIndex).includes("fn ") ? pubFnStart : 0,
+    pubFnStart > fnStart && Str.includes(Str.slice(prefix, pubFnStart), "fn ")
+      ? pubFnStart
+      : 0,
     indentedFnStart
   );
-  const window = cleaned.slice(start, callIndex);
-  const escaped = receiver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const window = Str.slice(cleaned, start, callIndex);
+  const escaped = Str.replace(receiver, /[.*+?^${}()|[\]\\]/g, "\\$&");
   const neGuard = new RegExp(`\\b${escaped}\\.capacity\\(\\)\\s*!=`);
-  const eqGuard = new RegExp(`\\b${escaped}\\.capacity\\(\\)\\s*==(?!\\s*0\\b)`);
+  const eqGuard = new RegExp(
+    `\\b${escaped}\\.capacity\\(\\)\\s*==(?!\\s*0\\b)`
+  );
   return neGuard.test(window) || eqGuard.test(window);
 };
 
@@ -208,37 +236,66 @@ const checkFile = (root: string, file: string): ReadonlyArray<string> => {
 
   for (const rule of BANNED) {
     rule.pattern.lastIndex = 0;
-    for (let match = rule.pattern.exec(cleaned); match !== null; match = rule.pattern.exec(cleaned)) {
-      errors.push(`${rel}:${lineAt(cleaned, match.index)}: banned ${rule.name}`);
+    for (
+      let match = rule.pattern.exec(cleaned);
+      match !== null;
+      match = rule.pattern.exec(cleaned)
+    ) {
+      errors.push(
+        `${rel}:${lineAt(cleaned, match.index)}: banned ${rule.name}`
+      );
     }
   }
 
   const boxedPattern = /([A-Za-z_][A-Za-z0-9_]*)\s*\.\s*into_boxed_slice\s*\(/g;
-  for (let match = boxedPattern.exec(cleaned); match !== null; match = boxedPattern.exec(cleaned)) {
+  for (
+    let match = boxedPattern.exec(cleaned);
+    match !== null;
+    match = boxedPattern.exec(cleaned)
+  ) {
     const receiver = match[1] ?? "";
     if (!hasExactCapacityGuard(cleaned, match.index, receiver)) {
-      errors.push(`${rel}:${lineAt(cleaned, match.index)}: unguarded ${receiver}.into_boxed_slice()`);
+      errors.push(
+        `${rel}:${lineAt(cleaned, match.index)}: unguarded ${receiver}.into_boxed_slice()`
+      );
     }
   }
 
   const ufcsBoxed = /(?<![.\w])into_boxed_slice\s*\(/g;
-  for (let match = ufcsBoxed.exec(cleaned); match !== null; match = ufcsBoxed.exec(cleaned)) {
-    const before = cleaned.slice(Math.max(0, match.index - 20), match.index);
+  for (
+    let match = ufcsBoxed.exec(cleaned);
+    match !== null;
+    match = ufcsBoxed.exec(cleaned)
+  ) {
+    const before = Str.slice(
+      cleaned,
+      Math.max(0, match.index - 20),
+      match.index
+    );
     if (!/\.\s*$/.test(before)) {
-      errors.push(`${rel}:${lineAt(cleaned, match.index)}: unguarded into_boxed_slice()`);
+      errors.push(
+        `${rel}:${lineAt(cleaned, match.index)}: unguarded into_boxed_slice()`
+      );
     }
   }
 
   return errors;
 };
 
-const root = realpathSync(process.argv[2] ?? fileURLToPath(new URL("../../../", import.meta.url)));
+const root = realpathSync(
+  process.argv[2] ?? fileURLToPath(new URL("../../../", import.meta.url))
+);
 const nbeDir = join(root, "rust", "proofseam-kcheck-core", "src", "nbe");
 const files = collectRustFiles(nbeDir);
-const violations = files.flatMap((file) => checkFile(root, file));
+const violations = Arr.flatMap(files, (file) => checkFile(root, file));
 
 if (violations.length > 0) {
-  process.stdout.write(violations.map((line) => `kcheck alloc guard: ${line}\n`).join(""));
+  process.stdout.write(
+    Arr.join(
+      Arr.map(violations, (line) => `kcheck alloc guard: ${line}\n`),
+      ""
+    )
+  );
   process.exitCode = 1;
 } else {
   process.stdout.write(`kcheck alloc guard: ok (${files.length} files)\n`);

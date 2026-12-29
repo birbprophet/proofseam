@@ -1,4 +1,4 @@
 disallowed-methods = [
-    { path = "alloc::vec::Vec::shrink_to_fit", reason = "use table::try_shrink_to_fit so shrinking cannot abort on OOM" },
-    { path = "alloc::vec::Vec::shrink_to", reason = "use table::try_shrink_to so shrinking cannot abort on OOM" },
+  { path = "alloc::vec::Vec::shrink_to_fit", reason = "use table::try_shrink_to_fit so shrinking cannot abort on OOM" },
+  { path = "alloc::vec::Vec::shrink_to", reason = "use table::try_shrink_to so shrinking cannot abort on OOM" },
 ]
