@@ -322,3 +322,59 @@ it.effect(
       );
     })
 );
+
+it.effect(
+  "refuses disk-mode manifests referencing more than MAX_CONFIG_PARITY_SOURCES files before reading disk",
+  () =>
+    Effect.gen(function* () {
+      const ok = yield* withConsumer((dir) =>
+        Effect.gen(function* () {
+          const symbols: Array<C.ConfigParitySymbol> = [];
+          for (let i = 0; i < 129; i += 1) {
+            symbols.push({
+              symbolId: `s${String(i)}`,
+              bindings: [
+                {
+                  extractor: "json:jsonpath",
+                  sourcePath: `f${String(i * 2)}.json`,
+                  selector: "$.x",
+                },
+                {
+                  extractor: "json:jsonpath",
+                  sourcePath: `f${String(i * 2 + 1)}.json`,
+                  selector: "$.x",
+                },
+              ],
+            });
+          }
+          const overCapPath = write(
+            dir,
+            "over-cap.json",
+            JSON.stringify({
+              schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+              seamId: "over-cap-cli",
+              parityTable: symbols,
+            })
+          );
+          const res = yield* runConfigParityCli([
+            "--input",
+            overCapPath,
+            "--cwd",
+            dir,
+            "--json",
+          ]);
+          assert.strictEqual(res.exitCode, 2, res.output);
+          const rep = decodeGateOutput(res.output);
+          assert.isFalse(rep.ok);
+          assert.isFalse(rep.verdict.accepted);
+          assert.strictEqual(rep.verdict.violations[0]?.code, "invalid-input");
+          assert.include(
+            rep.verdict.violations[0]?.message ?? "",
+            "exceeds limit"
+          );
+          return true;
+        })
+      );
+      assert.isTrue(ok);
+    })
+);

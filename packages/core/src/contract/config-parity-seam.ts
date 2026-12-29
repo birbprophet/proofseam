@@ -202,9 +202,16 @@ export const ParityScalarValue = U([
 ]);
 export type ParityScalarValue = typeof ParityScalarValue.Type;
 
+const ParityEnumVariantValue = U([
+  ParityIntValue,
+  ParityStringValue,
+  ParityIntString,
+]);
+type ParityEnumVariantValue = typeof ParityEnumVariantValue.Type;
+
 export const ParityEnumVariant = St({
   name: ConfigParityIdent,
-  value: ParityIntString,
+  value: ParityEnumVariantValue,
 });
 export type ParityEnumVariant = typeof ParityEnumVariant.Type;
 
@@ -220,11 +227,16 @@ export const ParityEnumValue = St({
 }).check(
   S.makeFilter((e) => {
     const names = new Set<string>();
+    const dupes = new Set<string>();
     for (const v of e.variants) {
-      if (names.has(v.name)) return `duplicate enum variant: ${v.name}`;
-      names.add(v.name);
+      if (names.has(v.name)) dupes.add(v.name);
+      else names.add(v.name);
     }
-    return undefined;
+    if (dupes.size === 0) return undefined;
+    const sorted = sortStrings(Arr.fromIterable(dupes));
+    return sorted.length === 1
+      ? `duplicate enum variant: ${sorted[0]}`
+      : `duplicate enum variants: ${Arr.join(sorted, ", ")}`;
   })
 );
 export type ParityEnumValue = typeof ParityEnumValue.Type;
@@ -248,11 +260,16 @@ export const ParityTableValue = St({
 }).check(
   S.makeFilter((t) => {
     const keys = new Set<string>();
+    const dupes = new Set<string>();
     for (const entry of t.entries) {
-      if (keys.has(entry.key)) return `duplicate table key: ${entry.key}`;
-      keys.add(entry.key);
+      if (keys.has(entry.key)) dupes.add(entry.key);
+      else keys.add(entry.key);
     }
-    return undefined;
+    if (dupes.size === 0) return undefined;
+    const sorted = sortStrings(Arr.fromIterable(dupes));
+    return sorted.length === 1
+      ? `duplicate table key: ${sorted[0]}`
+      : `duplicate table keys: ${Arr.join(sorted, ", ")}`;
   })
 );
 export type ParityTableValue = typeof ParityTableValue.Type;
@@ -736,6 +753,28 @@ const canonicalScalarValue = (val: ParityScalarValue): ParityScalarValue => {
   }
 };
 
+const normalizeEnumVariantValue = (
+  value: ParityEnumVariantValue
+): ParityIntValue | ParityStringValue => {
+  if (typeof value === "string") {
+    const parsed = parseExactIntBigInt(value, false);
+    return {
+      kind: "int",
+      value: Result.isSuccess(parsed) ? formatBigInt(parsed.success) : value,
+    };
+  }
+  if (value.kind === "int") {
+    const parsed = parseExactIntBigInt(value.value, false);
+    return {
+      kind: "int",
+      value: Result.isSuccess(parsed)
+        ? formatBigInt(parsed.success)
+        : value.value,
+    };
+  }
+  return { kind: "string", value: value.value };
+};
+
 const canonicalParityValue = (
   val: ParityValue,
   orderedTable = false
@@ -749,15 +788,10 @@ const canonicalParityValue = (
     case "enum": {
       const sorted = Arr.map(
         kit.sortBy(val.variants, (v) => v.name),
-        (v) => {
-          const parsed = parseExactIntBigInt(v.value, false);
-          return {
-            name: v.name,
-            value: Result.isSuccess(parsed)
-              ? formatBigInt(parsed.success)
-              : v.value,
-          };
-        }
+        (v) => ({
+          name: v.name,
+          value: normalizeEnumVariantValue(v.value),
+        })
       );
       return Arr.isReadonlyArrayNonEmpty(sorted)
         ? { kind: "enum", variants: sorted }
@@ -814,19 +848,23 @@ export const computeConfigParityInputDigest = (input: ConfigParityInput): H => {
   ]);
 };
 
+const canonicalSourceSortKey = (s: ConfigParitySource): string =>
+  canonicalJson([
+    s.path,
+    s.content !== null,
+    s.content === null ? "" : sha256Digest(s.content),
+  ]);
+
 export const computeConfigParitySourcesDigest = (
   sources: ReadonlyArray<ConfigParitySource>
 ): H =>
   digestOf(
     "config-parity-sources/1",
-    Arr.map(
-      kit.sortBy(sources, (s) => s.path),
-      (s) => [
-        s.path,
-        s.content !== null,
-        s.content === null ? "" : sha256Digest(s.content),
-      ]
-    )
+    Arr.map(kit.sortBy(sources, canonicalSourceSortKey), (s) => [
+      s.path,
+      s.content !== null,
+      s.content === null ? "" : sha256Digest(s.content),
+    ])
   );
 
 const canonicalFindingSortKey = (f: ConfigParityFinding): string =>
@@ -1024,6 +1062,7 @@ const validateDecodedString = (s: string): Result.Result<string, string> => {
 interface LeanToken {
   readonly kind: "ident" | "number" | "string" | "char" | "symbol";
   readonly text: string;
+  readonly line: number;
 }
 
 const LEAN_DECL_KEYWORDS: ReadonlySet<string> = new Set([
@@ -1050,6 +1089,7 @@ const LEAN_DECL_KEYWORDS: ReadonlySet<string> = new Set([
   "import",
   "variable",
   "universe",
+  "set_option",
   "example",
   "where",
   "partial",
@@ -1074,9 +1114,11 @@ const tokenizeLean = (
   const tokens: Array<LeanToken> = [];
   const len = src.length;
   let i = 0;
+  let line = 1;
   while (i < len) {
     const c = sCode(src, i);
     if (isWs(c)) {
+      if (c === 0x0a) line += 1;
       i += 1;
       continue;
     }
@@ -1096,6 +1138,7 @@ const tokenizeLean = (
           depth -= 1;
           i += 2;
         } else {
+          if (sCode(src, i) === 0x0a) line += 1;
           i += 1;
         }
       }
@@ -1107,6 +1150,7 @@ const tokenizeLean = (
       continue;
     }
     if (c === 0x22) {
+      const startLine = line;
       i += 1;
       let out = "";
       let closed = false;
@@ -1125,6 +1169,7 @@ const tokenizeLean = (
           i = esc.success[1];
           continue;
         }
+        if (ch === 0x0a) line += 1;
         out += src[i] ?? "";
         i += 1;
       }
@@ -1133,10 +1178,11 @@ const tokenizeLean = (
           "unparseable-expression",
           "Unterminated Lean string literal"
         );
-      tokens.push({ kind: "string", text: out });
+      tokens.push({ kind: "string", text: out, line: startLine });
       continue;
     }
     if (c === 0x27) {
+      const startLine = line;
       i += 1;
       let text = "";
       if (i < len && sCode(src, i) === 0x5c) {
@@ -1146,6 +1192,7 @@ const tokenizeLean = (
         text = esc.success[0];
         i = esc.success[1];
       } else if (i < len) {
+        if (sCode(src, i) === 0x0a) line += 1;
         text = src[i] ?? "";
         i += 1;
       }
@@ -1155,7 +1202,7 @@ const tokenizeLean = (
           "Unterminated Lean char literal"
         );
       i += 1;
-      tokens.push({ kind: "char", text });
+      tokens.push({ kind: "char", text, line: startLine });
       continue;
     }
     if (isAsciiDigit(c)) {
@@ -1199,7 +1246,7 @@ const tokenizeLean = (
           }
         }
       }
-      tokens.push({ kind: "number", text: sSlice(src, start, i) });
+      tokens.push({ kind: "number", text: sSlice(src, start, i), line });
       continue;
     }
     if (isIdentStart(c)) {
@@ -1213,20 +1260,20 @@ const tokenizeLean = (
           sCode(src, i) === 0x3f)
       )
         i += 1;
-      tokens.push({ kind: "ident", text: sSlice(src, start, i) });
+      tokens.push({ kind: "ident", text: sSlice(src, start, i), line });
       continue;
     }
     if (c === 0x3a && sCode(src, i + 1) === 0x3d) {
-      tokens.push({ kind: "symbol", text: ":=" });
+      tokens.push({ kind: "symbol", text: ":=", line });
       i += 2;
       continue;
     }
     if (c === 0x40 && sCode(src, i + 1) === 0x5b) {
-      tokens.push({ kind: "symbol", text: "@[" });
+      tokens.push({ kind: "symbol", text: "@[", line });
       i += 2;
       continue;
     }
-    tokens.push({ kind: "symbol", text: src[i] ?? "" });
+    tokens.push({ kind: "symbol", text: src[i] ?? "", line });
     i += 1;
   }
   return Result.succeed(tokens);
@@ -1459,6 +1506,172 @@ const parseLeanValue = (
   return parseLeanScalar(tokens);
 };
 
+const LEAN_INT_BOUNDS: ReadonlyMap<
+  string,
+  readonly [bigint | null, bigint | null]
+> = new Map([
+  ["Nat", [0n, null]],
+  ["Int", [null, null]],
+  ["UInt8", [0n, 255n]],
+  ["UInt16", [0n, 65535n]],
+  ["UInt32", [0n, 4294967295n]],
+  ["UInt64", [0n, 18446744073709551615n]],
+  ["Int8", [-128n, 127n]],
+  ["Int16", [-32768n, 32767n]],
+  ["Int32", [-2147483648n, 2147483647n]],
+  ["Int64", [-9223372036854775808n, 9223372036854775807n]],
+]);
+
+const validateExactFloatDecimal = (
+  canonicalDecimal: string
+): Result.Result<string, string> => {
+  const num = Number(canonicalDecimal);
+  if (!Number.isFinite(num))
+    return Result.fail(
+      `Decimal literal ${canonicalDecimal} is not a finite IEEE-754 number`
+    );
+  if (sEnds(canonicalDecimal, ".0")) {
+    const intPart = sSlice(canonicalDecimal, 0, canonicalDecimal.length - 2);
+    const exactBig = BigInt(intPart);
+    if (!Number.isSafeInteger(num) || BigInt(num) !== exactBig)
+      return Result.fail(
+        `Numeric literal ${canonicalDecimal} loses precision in IEEE-754`
+      );
+    return Result.succeed(canonicalDecimal);
+  }
+  const rt = parseExactDecimalValue(String(num));
+  if (Result.isFailure(rt) || rt.success.value !== canonicalDecimal)
+    return Result.fail(
+      `Numeric literal ${canonicalDecimal} does not round-trip exactly in IEEE-754`
+    );
+  return Result.succeed(canonicalDecimal);
+};
+
+const validateLeanScalarAgainstType = (
+  value: ParityScalarValue,
+  typeName: string
+): Result.Result<ParityScalarValue, ExtractionError> => {
+  const bounds = LEAN_INT_BOUNDS.get(typeName);
+  if (bounds !== undefined) {
+    if (value.kind !== "int")
+      return extFail(
+        "unparseable-expression",
+        `Lean value of kind '${value.kind}' does not match declared type ${typeName}`
+      );
+    const big = BigInt(value.value);
+    const [min, max] = bounds;
+    if ((min !== null && big < min) || (max !== null && big > max))
+      return extFail(
+        "unparseable-expression",
+        `Lean literal ${value.value} out of range for ${typeName}`
+      );
+    return Result.succeed(value);
+  }
+  if (typeName === "Bool") {
+    if (value.kind !== "bool")
+      return extFail(
+        "unparseable-expression",
+        `Lean value of kind '${value.kind}' does not match declared type Bool`
+      );
+    return Result.succeed(value);
+  }
+  if (typeName === "String") {
+    if (value.kind !== "string")
+      return extFail(
+        "unparseable-expression",
+        `Lean value of kind '${value.kind}' does not match declared type String`
+      );
+    return Result.succeed(value);
+  }
+  if (typeName === "Float") {
+    if (value.kind === "decimal") {
+      const checked = validateExactFloatDecimal(value.value);
+      if (Result.isFailure(checked))
+        return extFail("unparseable-expression", checked.failure);
+      return Result.succeed(value);
+    }
+    if (value.kind === "int") {
+      const decStr = `${value.value}.0`;
+      const checked = validateExactFloatDecimal(decStr);
+      if (Result.isFailure(checked))
+        return extFail("unparseable-expression", checked.failure);
+      return Result.succeed({ kind: "decimal", value: decStr });
+    }
+    return extFail(
+      "unparseable-expression",
+      `Lean value of kind '${value.kind}' does not match declared type Float`
+    );
+  }
+  return extFail(
+    "unparseable-expression",
+    `Unsupported Lean type annotation: ${typeName}`
+  );
+};
+
+const isSupportedLeanScalarType = (name: string): boolean =>
+  LEAN_INT_BOUNDS.has(name) ||
+  name === "Bool" ||
+  name === "String" ||
+  name === "Float";
+
+const parseLeanTypeAnnotation = (
+  rawTokens: ReadonlyArray<LeanToken>
+): Result.Result<
+  | { readonly kind: "scalar"; readonly name: string }
+  | { readonly kind: "table"; readonly valueType: string },
+  ExtractionError
+> => {
+  const tokens = unwrapLeanParens(rawTokens);
+  if (tokens.length === 1 && tokens[0]?.kind === "ident") {
+    const name = tokens[0].text;
+    if (isSupportedLeanScalarType(name))
+      return Result.succeed({ kind: "scalar", name });
+    return extFail(
+      "unparseable-expression",
+      `Unsupported Lean type annotation: ${name}`
+    );
+  }
+  if (
+    tokens.length >= 2 &&
+    tokens[0]?.kind === "ident" &&
+    tokens[0].text === "List"
+  ) {
+    const elem = unwrapLeanParens(tokens.slice(1));
+    if (
+      elem.length === 3 &&
+      elem[0]?.kind === "ident" &&
+      elem[0].text === "String" &&
+      elem[1]?.kind === "symbol" &&
+      elem[1].text === "×" &&
+      elem[2]?.kind === "ident" &&
+      isSupportedLeanScalarType(elem[2].text)
+    )
+      return Result.succeed({ kind: "table", valueType: elem[2].text });
+    if (
+      elem.length === 3 &&
+      elem[0]?.kind === "ident" &&
+      elem[0].text === "Prod" &&
+      elem[1]?.kind === "ident" &&
+      elem[1].text === "String" &&
+      elem[2]?.kind === "ident" &&
+      isSupportedLeanScalarType(elem[2].text)
+    )
+      return Result.succeed({ kind: "table", valueType: elem[2].text });
+  }
+  return extFail(
+    "unparseable-expression",
+    `Unsupported Lean type annotation: ${Arr.join(
+      Arr.map(tokens, (t) => t.text),
+      " "
+    )}`
+  );
+};
+
+interface LeanMatch {
+  readonly rhs: ReadonlyArray<LeanToken>;
+  readonly typeTokens: ReadonlyArray<LeanToken> | undefined;
+}
+
 const extractLeanConst = (
   source: string,
   selector: string,
@@ -1476,8 +1689,11 @@ const extractLeanConst = (
   const tokRes = tokenizeLean(source);
   if (Result.isFailure(tokRes)) return Result.fail(tokRes.failure);
   const tokens = tokRes.success;
-  const nsStack: Array<string> = [];
-  const matches: Array<ReadonlyArray<LeanToken>> = [];
+  const scopeStack: Array<{
+    readonly kind: "namespace" | "section";
+    readonly name: string | null;
+  }> = [];
+  const matches: Array<LeanMatch> = [];
   let braceDepth = 0;
 
   const isDeclStart = (idx: number): boolean => {
@@ -1500,20 +1716,47 @@ const extractLeanConst = (
     if (braceDepth === 0 && t.kind === "ident" && t.text === "namespace") {
       const nameRead = readLeanDottedIdent(tokens, i + 1);
       if (nameRead !== undefined) {
-        nsStack.push(nameRead[0]);
+        scopeStack.push({ kind: "namespace", name: nameRead[0] });
         i = nameRead[1];
         continue;
       }
     }
-    if (braceDepth === 0 && t.kind === "ident" && t.text === "end") {
-      const nameRead = readLeanDottedIdent(tokens, i + 1);
-      if (nameRead !== undefined) {
-        if (nsStack.length > 0 && nsStack[nsStack.length - 1] === nameRead[0])
-          nsStack.pop();
-        i = nameRead[1];
-        continue;
+    if (braceDepth === 0 && t.kind === "ident" && t.text === "section") {
+      const nextTok = tokens[i + 1];
+      if (
+        nextTok !== undefined &&
+        nextTok.line === t.line &&
+        nextTok.kind === "ident" &&
+        !LEAN_DECL_KEYWORDS.has(nextTok.text)
+      ) {
+        const nameRead = readLeanDottedIdent(tokens, i + 1);
+        if (nameRead !== undefined) {
+          scopeStack.push({ kind: "section", name: nameRead[0] });
+          i = nameRead[1];
+          continue;
+        }
       }
-      if (nsStack.length > 0) nsStack.pop();
+      scopeStack.push({ kind: "section", name: null });
+      i += 1;
+      continue;
+    }
+    if (braceDepth === 0 && t.kind === "ident" && t.text === "end") {
+      const nextTok = tokens[i + 1];
+      if (
+        nextTok !== undefined &&
+        nextTok.line === t.line &&
+        nextTok.kind === "ident" &&
+        !LEAN_DECL_KEYWORDS.has(nextTok.text)
+      ) {
+        const nameRead = readLeanDottedIdent(tokens, i + 1);
+        if (nameRead !== undefined) {
+          const top = scopeStack[scopeStack.length - 1];
+          if (top !== undefined && top.name === nameRead[0]) scopeStack.pop();
+          i = nameRead[1];
+          continue;
+        }
+      }
+      if (scopeStack.length > 0) scopeStack.pop();
       i += 1;
       continue;
     }
@@ -1532,11 +1775,16 @@ const extractLeanConst = (
         continue;
       }
       const [declName, afterName] = nameRead;
+      const nsParts: Array<string> = [];
+      for (const frame of scopeStack) {
+        if (frame.kind === "namespace" && frame.name !== null)
+          nsParts.push(frame.name);
+      }
       const fullName =
-        nsStack.length > 0 ? `${Arr.join(nsStack, ".")}.${declName}` : declName;
+        nsParts.length > 0 ? `${Arr.join(nsParts, ".")}.${declName}` : declName;
       const isQualifiedQuery = sInc(selector, ".");
       const isMatch = isQualifiedQuery
-        ? fullName === selector || declName === selector
+        ? fullName === selector
         : declName === selector;
       if (!isMatch) {
         i = afterName;
@@ -1544,7 +1792,7 @@ const extractLeanConst = (
       }
       let j = afterName;
       let hasParamBinders = false;
-      let sawColon = false;
+      let colonIdx = -1;
       let pDepth = 0;
       let assignIdx = -1;
       while (j < tokens.length) {
@@ -1555,13 +1803,13 @@ const extractLeanConst = (
             assignIdx = j;
             break;
           }
-          if (cur.kind === "symbol" && cur.text === ":" && !sawColon) {
-            sawColon = true;
+          if (cur.kind === "symbol" && cur.text === ":" && colonIdx < 0) {
+            colonIdx = j;
             j += 1;
             continue;
           }
           if (
-            !sawColon &&
+            colonIdx < 0 &&
             (cur.kind === "ident" ||
               (cur.kind === "symbol" &&
                 (cur.text === "(" || cur.text === "{" || cur.text === "[")))
@@ -1622,7 +1870,11 @@ const extractLeanConst = (
           "unparseable-expression",
           `Lean declaration ${fullName} has a 'where' clause and is not a simple constant`
         );
-      matches.push(tokens.slice(assignIdx + 1, k));
+      matches.push({
+        rhs: tokens.slice(assignIdx + 1, k),
+        typeTokens:
+          colonIdx >= 0 ? tokens.slice(colonIdx + 1, assignIdx) : undefined,
+      });
       i = k;
       continue;
     }
@@ -1636,15 +1888,45 @@ const extractLeanConst = (
       "ambiguous-definition",
       `Lean constant defined ${String(matches.length)} times: ${selector}`
     );
-  const rhs = matches[0];
-  if (rhs === undefined)
+  const firstMatch = matches[0];
+  if (firstMatch === undefined)
     return extFail("unresolved-symbol", `Lean constant not found: ${selector}`);
-  if (rhs.length > MAX_CONFIG_PARITY_EXPRESSION_LENGTH)
+  if (firstMatch.rhs.length > MAX_CONFIG_PARITY_EXPRESSION_LENGTH)
     return extFail(
       "unparseable-expression",
       `Lean expression too long: ${selector}`
     );
-  return parseLeanValue(rhs, ordered);
+  const parsedValRes = parseLeanValue(firstMatch.rhs, ordered);
+  if (Result.isFailure(parsedValRes)) return parsedValRes;
+  if (firstMatch.typeTokens === undefined) return parsedValRes;
+  const typeRes = parseLeanTypeAnnotation(firstMatch.typeTokens);
+  if (Result.isFailure(typeRes)) return Result.fail(typeRes.failure);
+  const value = parsedValRes.success;
+  if (typeRes.success.kind === "scalar") {
+    if (value.kind === "table" || value.kind === "enum")
+      return extFail(
+        "unparseable-expression",
+        `Lean value of kind '${value.kind}' does not match declared type ${typeRes.success.name}`
+      );
+    return validateLeanScalarAgainstType(value, typeRes.success.name);
+  }
+  if (value.kind !== "table")
+    return extFail(
+      "unparseable-expression",
+      `Lean value of kind '${value.kind}' does not match declared list table type`
+    );
+  const validatedEntries: Array<ParityTableEntry> = [];
+  for (const entry of value.entries) {
+    const vRes = validateLeanScalarAgainstType(
+      entry.value,
+      typeRes.success.valueType
+    );
+    if (Result.isFailure(vRes)) return vRes;
+    validatedEntries.push({ key: entry.key, value: vRes.success });
+  }
+  return Result.succeed(
+    canonicalParityValue({ kind: "table", entries: validatedEntries }, ordered)
+  );
 };
 
 interface RustToken {
@@ -1915,13 +2197,22 @@ const parseRustNumeric = (
   signPrefix: string
 ): Result.Result<ParityScalarValue, ExtractionError> => {
   let body = raw;
+  const isRadixInt =
+    sStarts(body, "0x") ||
+    sStarts(body, "0X") ||
+    sStarts(body, "0b") ||
+    sStarts(body, "0B") ||
+    sStarts(body, "0o") ||
+    sStarts(body, "0O");
   let forceDecimal = false;
-  for (const suffix of RUST_FLOAT_SUFFIXES) {
-    if (sEnds(body, suffix)) {
-      body = sSlice(body, 0, body.length - suffix.length);
-      if (sEnds(body, "_")) body = sSlice(body, 0, body.length - 1);
-      forceDecimal = true;
-      break;
+  if (!isRadixInt) {
+    for (const suffix of RUST_FLOAT_SUFFIXES) {
+      if (sEnds(body, suffix)) {
+        body = sSlice(body, 0, body.length - suffix.length);
+        if (sEnds(body, "_")) body = sSlice(body, 0, body.length - 1);
+        forceDecimal = true;
+        break;
+      }
     }
   }
   if (!forceDecimal) {
@@ -2020,33 +2311,177 @@ const parseRustValue = (
   );
 };
 
-const collectRustModScopes = (
-  tokens: ReadonlyArray<RustToken>
-): ReadonlyArray<ReadonlyArray<string>> => {
-  const scopes: Array<ReadonlyArray<string>> = [];
-  const active: Array<{ readonly depth: number; readonly name: string }> = [];
-  let depth = 0;
-  for (let i = 0; i < tokens.length; i += 1) {
-    const t = tokens[i];
-    if (t === undefined) continue;
-    const nextTok = tokens[i + 1];
-    if (t.kind === "ident" && t.text === "mod" && nextTok?.kind === "ident") {
-      const modName = nextTok.text;
-      const j = i + 2;
-      if (tokens[j]?.kind === "symbol" && tokens[j].text === "{") {
-        active.push({ depth: depth + 1, name: modName });
+const isRustCfgAttr = (
+  tokens: ReadonlyArray<RustToken>,
+  start: number,
+  end: number
+): boolean => {
+  let j = start + 1;
+  if (tokens[j]?.kind === "symbol" && tokens[j]?.text === "!") j += 1;
+  if (tokens[j]?.kind !== "symbol" || tokens[j]?.text !== "[") return false;
+  j += 1;
+  const limit = Math.min(end, tokens.length) - 1;
+  let pDepth = 0;
+  let expectPathSeg = true;
+  while (j < limit) {
+    const t = tokens[j];
+    if (t === undefined) break;
+    if (t.kind === "symbol") {
+      if (t.text === "(" || t.text === "[" || t.text === "{") {
+        pDepth += 1;
+        expectPathSeg = false;
+      } else if (t.text === ")" || t.text === "]" || t.text === "}") {
+        if (pDepth > 0) pDepth -= 1;
+      } else if (pDepth === 0 && t.text === ",") {
+        expectPathSeg = true;
+      } else if (pDepth === 0 && t.text === "::") {
+        expectPathSeg = true;
+      } else if (pDepth === 0 && t.text === "=") {
+        expectPathSeg = false;
       }
+      j += 1;
+      continue;
     }
-    if (t.kind === "symbol" && t.text === "{") {
-      depth += 1;
-    } else if (t.kind === "symbol" && t.text === "}") {
-      while (active.length > 0 && active[active.length - 1]?.depth === depth)
-        active.pop();
-      if (depth > 0) depth -= 1;
+    if (pDepth === 0 && expectPathSeg && t.kind === "ident") {
+      if (t.text === "cfg" || t.text === "cfg_attr") return true;
+      expectPathSeg = false;
     }
-    scopes.push(Arr.map(active, (a) => a.name));
+    j += 1;
   }
-  return scopes;
+  return false;
+};
+
+interface RustItemScope {
+  readonly atModuleLevel: boolean;
+  readonly scope: ReadonlyArray<string>;
+  readonly hasCfg: boolean;
+}
+
+interface RustBraceFrame {
+  readonly kind: "mod" | "other";
+  readonly name: string | null;
+  readonly hasCfg: boolean;
+}
+
+const analyzeRustScopes = (
+  tokens: ReadonlyArray<RustToken>
+): ReadonlyArray<RustItemScope> => {
+  const result: Array<RustItemScope> = [];
+  const frames: Array<RustBraceFrame> = [];
+  let fileHasCfg = false;
+  let pendingCfg = false;
+  let pendingMod: { readonly name: string; readonly hasCfg: boolean } | null =
+    null;
+
+  const isAtModLevel = (): boolean =>
+    Arr.every(frames, (f) => f.kind === "mod");
+
+  const enclosingHasCfg = (): boolean =>
+    fileHasCfg || Arr.some(frames, (f) => f.hasCfg);
+
+  const currentScope = (): ReadonlyArray<string> => {
+    const names: Array<string> = [];
+    for (const f of frames) {
+      if (f.kind === "mod" && f.name !== null) names.push(f.name);
+    }
+    return names;
+  };
+
+  let i = 0;
+  while (i < tokens.length) {
+    const t = tokens[i];
+    if (t === undefined) break;
+
+    if (
+      t.kind === "symbol" &&
+      t.text === "#" &&
+      tokens[i + 1]?.kind === "symbol" &&
+      tokens[i + 1]?.text === "!" &&
+      tokens[i + 2]?.kind === "symbol" &&
+      tokens[i + 2]?.text === "["
+    ) {
+      const end = skipRustAttr(tokens, i);
+      const isCfg = isRustCfgAttr(tokens, i, end);
+      if (isCfg && isAtModLevel()) {
+        if (frames.length === 0) {
+          fileHasCfg = true;
+        } else {
+          const topIdx = frames.length - 1;
+          const top = frames[topIdx];
+          if (top !== undefined) frames[topIdx] = { ...top, hasCfg: true };
+        }
+      }
+      while (i < end && i < tokens.length) {
+        result.push({
+          atModuleLevel: isAtModLevel(),
+          scope: currentScope(),
+          hasCfg: enclosingHasCfg() || pendingCfg,
+        });
+        i += 1;
+      }
+      continue;
+    }
+
+    if (
+      t.kind === "symbol" &&
+      t.text === "#" &&
+      tokens[i + 1]?.kind === "symbol" &&
+      tokens[i + 1]?.text === "["
+    ) {
+      const end = skipRustAttr(tokens, i);
+      if (isRustCfgAttr(tokens, i, end)) pendingCfg = true;
+      while (i < end && i < tokens.length) {
+        result.push({
+          atModuleLevel: isAtModLevel(),
+          scope: currentScope(),
+          hasCfg: enclosingHasCfg() || pendingCfg,
+        });
+        i += 1;
+      }
+      continue;
+    }
+
+    const atMod = isAtModLevel();
+    const cfg = enclosingHasCfg() || pendingCfg;
+    const scope = currentScope();
+    result.push({ atModuleLevel: atMod, scope, hasCfg: cfg });
+
+    if (
+      atMod &&
+      t.kind === "ident" &&
+      t.text === "mod" &&
+      tokens[i + 2]?.kind === "symbol" &&
+      tokens[i + 2]?.text === "{"
+    ) {
+      const modNameTok = tokens[i + 1];
+      if (modNameTok?.kind === "ident")
+        pendingMod = { name: modNameTok.text, hasCfg: pendingCfg };
+    }
+
+    if (t.kind === "symbol" && t.text === "{") {
+      if (pendingMod !== null) {
+        frames.push({
+          kind: "mod",
+          name: pendingMod.name,
+          hasCfg: pendingMod.hasCfg,
+        });
+        pendingMod = null;
+      } else {
+        frames.push({ kind: "other", name: null, hasCfg: pendingCfg });
+      }
+      pendingCfg = false;
+    } else if (t.kind === "symbol" && t.text === "}") {
+      if (frames.length > 0) frames.pop();
+      pendingMod = null;
+      pendingCfg = false;
+    } else if (t.kind === "symbol" && t.text === ";") {
+      pendingMod = null;
+      pendingCfg = false;
+    }
+
+    i += 1;
+  }
+  return result;
 };
 
 const isRustSelectorValid = (selector: string): boolean =>
@@ -2064,13 +2499,16 @@ const extractRustConst = (
   const tokRes = tokenizeRust(source);
   if (Result.isFailure(tokRes)) return Result.fail(tokRes.failure);
   const tokens = tokRes.success;
-  const scopes = collectRustModScopes(tokens);
+  const scopes = analyzeRustScopes(tokens);
   const matches: Array<ReadonlyArray<RustToken>> = [];
+  let matchHasCfg = false;
   const isQualified = sInc(selector, "::");
 
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
     if (t === undefined || t.kind !== "ident" || t.text !== "const") continue;
+    const itemScope = scopes[i];
+    if (itemScope === undefined || !itemScope.atModuleLevel) continue;
     const nameTok = tokens[i + 1];
     if (nameTok === undefined || nameTok.kind !== "ident") continue;
     if (
@@ -2086,7 +2524,7 @@ const extractRustConst = (
       colonTok.text !== ":"
     )
       continue;
-    const scope = scopes[i] ?? [];
+    const scope = itemScope.scope;
     const fullName =
       scope.length > 0
         ? `${Arr.join(scope, "::")}::${nameTok.text}`
@@ -2095,6 +2533,7 @@ const extractRustConst = (
       ? fullName === selector
       : nameTok.text === selector;
     if (!matched) continue;
+    if (itemScope.hasCfg) matchHasCfg = true;
     let j = i + 3;
     let depth = 0;
     let eqIdx = -1;
@@ -2172,6 +2611,11 @@ const extractRustConst = (
       "ambiguous-definition",
       `Rust const defined ${String(matches.length)} times: ${selector}`
     );
+  if (matchHasCfg)
+    return extFail(
+      "unparseable-expression",
+      `Rust const ${selector} uses conditional compilation (cfg/cfg_attr)`
+    );
   const rhs = matches[0];
   if (rhs === undefined)
     return extFail("unresolved-symbol", `Rust const not found: ${selector}`);
@@ -2218,16 +2662,19 @@ const extractRustEnum = (
   const tokRes = tokenizeRust(source);
   if (Result.isFailure(tokRes)) return Result.fail(tokRes.failure);
   const tokens = tokRes.success;
-  const scopes = collectRustModScopes(tokens);
+  const scopes = analyzeRustScopes(tokens);
   const matches: Array<ReadonlyArray<RustToken>> = [];
+  let matchHasCfg = false;
   const isQualified = sInc(selector, "::");
 
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
     if (t === undefined || t.kind !== "ident" || t.text !== "enum") continue;
+    const itemScope = scopes[i];
+    if (itemScope === undefined || !itemScope.atModuleLevel) continue;
     const nameTok = tokens[i + 1];
     if (nameTok === undefined || nameTok.kind !== "ident") continue;
-    const scope = scopes[i] ?? [];
+    const scope = itemScope.scope;
     const fullName =
       scope.length > 0
         ? `${Arr.join(scope, "::")}::${nameTok.text}`
@@ -2236,6 +2683,7 @@ const extractRustEnum = (
       ? fullName === selector
       : nameTok.text === selector;
     if (!matched) continue;
+    if (itemScope.hasCfg) matchHasCfg = true;
     let j = i + 2;
     while (
       j < tokens.length &&
@@ -2279,17 +2727,28 @@ const extractRustEnum = (
       "ambiguous-definition",
       `Rust enum defined ${String(matches.length)} times: ${selector}`
     );
+  if (matchHasCfg)
+    return extFail(
+      "unparseable-expression",
+      `Rust enum ${selector} uses conditional compilation (cfg/cfg_attr)`
+    );
 
   const body = matches[0];
   if (body === undefined)
     return extFail("unresolved-symbol", `Rust enum not found: ${selector}`);
   const variants: Array<ParityEnumVariant> = [];
   const seen = new Set<string>();
+  const seenDiscriminants = new Set<string>();
   let nextVal = 0n;
   let i = 0;
   while (i < body.length) {
     const afterAttr = skipRustAttr(body, i);
     if (afterAttr !== i) {
+      if (isRustCfgAttr(body, i, afterAttr))
+        return extFail(
+          "unparseable-expression",
+          `Rust enum ${selector} contains conditional compilation attribute (cfg/cfg_attr)`
+        );
       i = afterAttr;
       continue;
     }
@@ -2305,6 +2764,11 @@ const extractRustEnum = (
       return extFail(
         "unparseable-expression",
         `Forbidden enum variant name: ${vName}`
+      );
+    if (!S.is(ConfigParityIdent)(vName))
+      return extFail(
+        "unparseable-expression",
+        `Invalid Rust enum variant name: ${nameTok.text}`
       );
     if (seen.has(vName))
       return extFail(
@@ -2340,7 +2804,14 @@ const extractRustEnum = (
         );
       val = BigInt(valRes.success.value);
     }
-    variants.push({ name: vName, value: formatBigInt(val) });
+    const valStr = formatBigInt(val);
+    if (seenDiscriminants.has(valStr))
+      return extFail(
+        "ambiguous-definition",
+        `Duplicate Rust enum discriminant ${valStr} on variant ${vName}`
+      );
+    seenDiscriminants.add(valStr);
+    variants.push({ name: vName, value: { kind: "int", value: valStr } });
     nextVal = val + 1n;
     if (i < body.length) {
       if (body[i]?.kind !== "symbol" || body[i]?.text !== ",")
@@ -2374,8 +2845,217 @@ const TS_PARSER_OPTIONS: ParserOptions = {
 const isRecordNode = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
+const patternBindsIdentifier = (pattern: unknown, target: string): boolean => {
+  if (!isRecordNode(pattern)) return false;
+  const t = pattern["type"];
+  if (t === "Identifier") return pattern["name"] === target;
+  if (t === "AssignmentPattern")
+    return patternBindsIdentifier(pattern["left"], target);
+  if (t === "RestElement")
+    return patternBindsIdentifier(pattern["argument"], target);
+  if (t === "ArrayPattern" && Arr.isArray(pattern["elements"])) {
+    for (const el of pattern["elements"]) {
+      if (patternBindsIdentifier(el, target)) return true;
+    }
+    return false;
+  }
+  if (t === "ObjectPattern" && Arr.isArray(pattern["properties"])) {
+    for (const prop of pattern["properties"]) {
+      if (!isRecordNode(prop)) continue;
+      if (prop["type"] === "RestElement") {
+        if (patternBindsIdentifier(prop["argument"], target)) return true;
+      } else if (prop["type"] === "ObjectProperty") {
+        if (patternBindsIdentifier(prop["value"], target)) return true;
+      }
+    }
+    return false;
+  }
+  return false;
+};
+
+const hasTopLevelObjectBinding = (body: ReadonlyArray<unknown>): boolean => {
+  const checkDecl = (decl: unknown): boolean => {
+    if (!isRecordNode(decl)) return false;
+    const t = decl["type"];
+    if (t === "VariableDeclaration" && Arr.isArray(decl["declarations"])) {
+      for (const d of decl["declarations"]) {
+        if (isRecordNode(d) && patternBindsIdentifier(d["id"], "Object"))
+          return true;
+      }
+      return false;
+    }
+    if (
+      (t === "FunctionDeclaration" ||
+        t === "ClassDeclaration" ||
+        t === "TSEnumDeclaration" ||
+        t === "TSModuleDeclaration") &&
+      isRecordNode(decl["id"]) &&
+      decl["id"]["type"] === "Identifier" &&
+      decl["id"]["name"] === "Object"
+    )
+      return true;
+    if (
+      t === "TSImportEqualsDeclaration" &&
+      isRecordNode(decl["id"]) &&
+      decl["id"]["type"] === "Identifier" &&
+      decl["id"]["name"] === "Object"
+    )
+      return true;
+    return false;
+  };
+  for (const stmt of body) {
+    if (!isRecordNode(stmt)) continue;
+    const t = stmt["type"];
+    if (t === "ImportDeclaration" && Arr.isArray(stmt["specifiers"])) {
+      for (const spec of stmt["specifiers"]) {
+        if (
+          isRecordNode(spec) &&
+          isRecordNode(spec["local"]) &&
+          spec["local"]["type"] === "Identifier" &&
+          spec["local"]["name"] === "Object"
+        )
+          return true;
+      }
+      continue;
+    }
+    if (t === "ExportNamedDeclaration" || t === "ExportDefaultDeclaration") {
+      if (checkDecl(stmt["declaration"])) return true;
+      continue;
+    }
+    if (checkDecl(stmt)) return true;
+  }
+  return false;
+};
+
+const isObjectFreezeCall = (node: Record<string, unknown>): boolean =>
+  node["type"] === "CallExpression" &&
+  isRecordNode(node["callee"]) &&
+  node["callee"]["type"] === "MemberExpression" &&
+  node["callee"]["computed"] === false &&
+  isRecordNode(node["callee"]["object"]) &&
+  node["callee"]["object"]["type"] === "Identifier" &&
+  node["callee"]["object"]["name"] === "Object" &&
+  isRecordNode(node["callee"]["property"]) &&
+  node["callee"]["property"]["type"] === "Identifier" &&
+  node["callee"]["property"]["name"] === "freeze" &&
+  Arr.isArray(node["arguments"]) &&
+  node["arguments"].length === 1;
+
+const isDeeplyFrozenTsTableExpr = (
+  node: unknown,
+  allowObjectFreeze: boolean
+): boolean => {
+  if (!allowObjectFreeze) return false;
+  let cur = node;
+  let guard = 0;
+  while (isRecordNode(cur)) {
+    guard += 1;
+    if (guard > 32) return false;
+    const t = cur["type"];
+    if (t === "ParenthesizedExpression" || t === "TSSatisfiesExpression") {
+      cur = cur["expression"];
+      continue;
+    }
+    if (t === "TSAsExpression") {
+      const ta = cur["typeAnnotation"];
+      if (
+        isRecordNode(ta) &&
+        ta["type"] === "TSTypeReference" &&
+        isRecordNode(ta["typeName"]) &&
+        ta["typeName"]["type"] === "Identifier" &&
+        ta["typeName"]["name"] === "const"
+      ) {
+        cur = cur["expression"];
+        continue;
+      }
+      return false;
+    }
+    if (isObjectFreezeCall(cur)) return true;
+    break;
+  }
+  return false;
+};
+
+const TS_AST_SKIP_KEYS: ReadonlySet<string> = new Set([
+  "loc",
+  "start",
+  "end",
+  "extra",
+  "leadingComments",
+  "trailingComments",
+  "innerComments",
+  "typeAnnotation",
+  "typeParameters",
+  "returnType",
+  "superTypeParameters",
+  "implements",
+  "typeArguments",
+]);
+
+const hasUnsafeIdentifierReference = (
+  program: Record<string, unknown>,
+  targetName: string,
+  declarationNode: Record<string, unknown>
+): boolean => {
+  const stack: Array<unknown> = [program];
+  let visited = 0;
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!isRecordNode(cur)) continue;
+    if (cur === declarationNode) continue;
+    visited += 1;
+    if (visited > MAX_FORBIDDEN_KEY_SCAN_NODES) return true;
+    const t = cur["type"];
+    if (
+      t === "TSTypeAliasDeclaration" ||
+      t === "TSInterfaceDeclaration" ||
+      t === "TSTypeParameterDeclaration" ||
+      t === "TSTypeParameterInstantiation" ||
+      t === "ImportSpecifier" ||
+      t === "ExportSpecifier" ||
+      t === "ImportDefaultSpecifier" ||
+      t === "ImportNamespaceSpecifier"
+    )
+      continue;
+    if (t === "Identifier" && cur["name"] === targetName) return true;
+    for (const key of Rec.keys(cur)) {
+      if (TS_AST_SKIP_KEYS.has(key)) continue;
+      if (
+        (t === "ObjectProperty" ||
+          t === "ObjectMethod" ||
+          t === "ClassProperty" ||
+          t === "ClassMethod") &&
+        key === "key" &&
+        cur["computed"] !== true
+      )
+        continue;
+      if (
+        (t === "MemberExpression" || t === "OptionalMemberExpression") &&
+        key === "property" &&
+        cur["computed"] !== true
+      )
+        continue;
+      if (
+        (t === "LabeledStatement" ||
+          t === "BreakStatement" ||
+          t === "ContinueStatement") &&
+        key === "label"
+      )
+        continue;
+      const val = cur[key];
+      if (Arr.isArray(val)) {
+        for (const item of val) stack.push(item);
+      } else if (isRecordNode(val)) {
+        stack.push(val);
+      }
+    }
+  }
+  return false;
+};
+
 const unwrapTsExpr = (
-  node: unknown
+  node: unknown,
+  allowObjectFreeze: boolean
 ): Result.Result<unknown, ExtractionError> => {
   let cur = node;
   let guard = 0;
@@ -2405,21 +3085,9 @@ const unwrapTsExpr = (
         "Unsafe TypeScript type assertion in parity constant"
       );
     }
-    if (
-      t === "CallExpression" &&
-      isRecordNode(cur["callee"]) &&
-      cur["callee"]["type"] === "MemberExpression" &&
-      cur["callee"]["computed"] === false &&
-      isRecordNode(cur["callee"]["object"]) &&
-      cur["callee"]["object"]["type"] === "Identifier" &&
-      cur["callee"]["object"]["name"] === "Object" &&
-      isRecordNode(cur["callee"]["property"]) &&
-      cur["callee"]["property"]["type"] === "Identifier" &&
-      cur["callee"]["property"]["name"] === "freeze" &&
-      Arr.isArray(cur["arguments"]) &&
-      cur["arguments"].length === 1
-    ) {
-      cur = cur["arguments"][0];
+    if (allowObjectFreeze && isObjectFreezeCall(cur)) {
+      const args = cur["arguments"];
+      if (Arr.isArray(args)) cur = args[0];
       continue;
     }
     break;
@@ -2462,20 +3130,45 @@ const parseTsNumericNode = (
     if (raw === undefined)
       return extFail("unparseable-expression", "Invalid TS numeric literal");
     const combined = `${signPrefix}${raw}`;
-    if (isDecimalLike(raw)) {
-      const parsed = parseExactDecimalValue(combined);
-      if (Result.isFailure(parsed))
-        return extFail("unparseable-expression", parsed.failure);
-      return Result.succeed(parsed.success);
-    }
-    const parsedInt = parseExactIntBigInt(combined, false);
-    if (Result.isFailure(parsedInt))
-      return extFail("unparseable-expression", parsedInt.failure);
     const num = node["value"];
     let signedNum = Number.NaN;
     if (typeof num === "number") {
       signedNum = signPrefix === "-" ? -num : num;
     }
+    if (isDecimalLike(raw)) {
+      const parsed = parseExactDecimalValue(combined);
+      if (Result.isFailure(parsed))
+        return extFail("unparseable-expression", parsed.failure);
+      const checked = validateExactFloatDecimal(parsed.success.value);
+      if (Result.isFailure(checked))
+        return extFail("unparseable-expression", checked.failure);
+      if (!Number.isFinite(signedNum))
+        return extFail(
+          "unparseable-expression",
+          `TS numeric literal ${raw} is not a finite IEEE-754 number`
+        );
+      if (sEnds(parsed.success.value, ".0")) {
+        const exactBig = BigInt(
+          sSlice(parsed.success.value, 0, parsed.success.value.length - 2)
+        );
+        if (!Number.isSafeInteger(signedNum) || BigInt(signedNum) !== exactBig)
+          return extFail(
+            "unparseable-expression",
+            `TS numeric literal ${raw} loses precision without BigInt 'n' suffix`
+          );
+      } else {
+        const rt = parseExactDecimalValue(String(signedNum));
+        if (Result.isFailure(rt) || rt.success.value !== parsed.success.value)
+          return extFail(
+            "unparseable-expression",
+            `TS numeric literal ${raw} does not round-trip exactly in IEEE-754`
+          );
+      }
+      return Result.succeed(parsed.success);
+    }
+    const parsedInt = parseExactIntBigInt(combined, false);
+    if (Result.isFailure(parsedInt))
+      return extFail("unparseable-expression", parsedInt.failure);
     if (
       !Number.isSafeInteger(signedNum) ||
       BigInt(signedNum) !== parsedInt.success
@@ -2493,9 +3186,10 @@ const parseTsNumericNode = (
 };
 
 const parseTsScalar = (
-  rawNode: unknown
+  rawNode: unknown,
+  allowObjectFreeze: boolean
 ): Result.Result<ParityScalarValue, ExtractionError> => {
-  const unwrapped = unwrapTsExpr(rawNode);
+  const unwrapped = unwrapTsExpr(rawNode, allowObjectFreeze);
   if (Result.isFailure(unwrapped)) return Result.fail(unwrapped.failure);
   const node = unwrapped.success;
   if (!isRecordNode(node))
@@ -2538,13 +3232,18 @@ const parseTsScalar = (
     (node["operator"] === "-" || node["operator"] === "+") &&
     node["prefix"] === true
   ) {
-    const argRes = unwrapTsExpr(node["argument"]);
+    const argRes = unwrapTsExpr(node["argument"], allowObjectFreeze);
     if (Result.isFailure(argRes)) return Result.fail(argRes.failure);
     const arg = argRes.success;
     if (
       isRecordNode(arg) &&
       (arg["type"] === "NumericLiteral" || arg["type"] === "BigIntLiteral")
     ) {
+      if (arg["type"] === "BigIntLiteral" && node["operator"] === "+")
+        return extFail(
+          "unparseable-expression",
+          "Unary '+' is invalid on TypeScript BigInt literals"
+        );
       return parseTsNumericNode(arg, node["operator"] === "-" ? "-" : "+");
     }
     return extFail(
@@ -2560,9 +3259,10 @@ const parseTsScalar = (
 
 const parseTsValue = (
   rawNode: unknown,
-  ordered: boolean
+  ordered: boolean,
+  allowObjectFreeze: boolean
 ): Result.Result<ParityValue, ExtractionError> => {
-  const unwrapped = unwrapTsExpr(rawNode);
+  const unwrapped = unwrapTsExpr(rawNode, allowObjectFreeze);
   if (Result.isFailure(unwrapped)) return Result.fail(unwrapped.failure);
   const node = unwrapped.success;
   if (!isRecordNode(node))
@@ -2615,7 +3315,7 @@ const parseTsValue = (
           `Duplicate TS table key: ${key}`
         );
       seen.add(key);
-      const valRes = parseTsScalar(prop["value"]);
+      const valRes = parseTsScalar(prop["value"], allowObjectFreeze);
       if (Result.isFailure(valRes)) return valRes;
       entries.push({ key, value: valRes.success });
     }
@@ -2625,12 +3325,13 @@ const parseTsValue = (
       canonicalParityValue({ kind: "table", entries }, ordered)
     );
   }
-  return parseTsScalar(node);
+  return parseTsScalar(node, allowObjectFreeze);
 };
 
 const parseTsEnumNode = (
   enumNode: Record<string, unknown>,
-  selector: string
+  selector: string,
+  allowObjectFreeze: boolean
 ): Result.Result<ParityValue, ExtractionError> => {
   const members = isRecordNode(enumNode["body"])
     ? enumNode["body"]["members"]
@@ -2642,7 +3343,7 @@ const parseTsEnumNode = (
     );
   const variants: Array<ParityEnumVariant> = [];
   const seen = new Set<string>();
-  let nextVal = 0n;
+  let nextVal: bigint | null = 0n;
   for (const member of members) {
     if (!isRecordNode(member))
       return extFail(
@@ -2660,12 +3361,7 @@ const parseTsEnumNode = (
       )
         name = idNode["value"];
     }
-    if (
-      name === undefined ||
-      !isNonBlankWellFormed(name) ||
-      Str.trim(name) !== name ||
-      FORBIDDEN_KEYS.has(name)
-    )
+    if (name === undefined || !S.is(ConfigParityIdent)(name))
       return extFail(
         "unparseable-expression",
         `Invalid TS enum member name in ${selector}`
@@ -2676,20 +3372,41 @@ const parseTsEnumNode = (
         `Duplicate TS enum member: ${name}`
       );
     seen.add(name);
-    let val = nextVal;
     const init = member["initializer"];
     if (init !== null && init !== undefined) {
-      const valRes = parseTsScalar(init);
+      const valRes = parseTsScalar(init, allowObjectFreeze);
       if (Result.isFailure(valRes)) return valRes;
-      if (valRes.success.kind !== "int")
+      if (valRes.success.kind === "int") {
+        const val = BigInt(valRes.success.value);
+        variants.push({
+          name,
+          value: { kind: "int", value: formatBigInt(val) },
+        });
+        nextVal = val + 1n;
+      } else if (valRes.success.kind === "string") {
+        variants.push({
+          name,
+          value: { kind: "string", value: valRes.success.value },
+        });
+        nextVal = null;
+      } else {
         return extFail(
           "unparseable-expression",
-          `TS enum member ${name} must have an integer value`
+          `TS enum member ${name} must have an integer or string value`
         );
-      val = BigInt(valRes.success.value);
+      }
+    } else {
+      if (nextVal === null)
+        return extFail(
+          "unparseable-expression",
+          `TS enum member ${name} requires an initializer after a string member`
+        );
+      variants.push({
+        name,
+        value: { kind: "int", value: formatBigInt(nextVal) },
+      });
+      nextVal += 1n;
     }
-    variants.push({ name, value: formatBigInt(val) });
-    nextVal = val + 1n;
   }
   if (!Arr.isReadonlyArrayNonEmpty(variants))
     return extFail(
@@ -2734,9 +3451,11 @@ const extractTsExport = (
       "unparseable-expression",
       "TypeScript source contains syntax errors"
     );
-  const body = ast["program"]["body"];
+  const program = ast["program"];
+  const body = program["body"];
   if (!Arr.isArray(body))
     return extFail("unparseable-expression", "Invalid TypeScript program body");
+  const allowObjectFreeze = !hasTopLevelObjectBinding(body);
 
   const hits: Array<() => Result.Result<ParityValue, ExtractionError>> = [];
   for (const stmt of body) {
@@ -2774,7 +3493,22 @@ const extractTsExport = (
             continue;
           }
           const init = d["init"];
-          hits.push(() => parseTsValue(init, ordered));
+          const declaratorNode = d;
+          hits.push(() => {
+            const parsed = parseTsValue(init, ordered, allowObjectFreeze);
+            if (Result.isFailure(parsed)) return parsed;
+            if (
+              parsed.success.kind === "table" &&
+              !isDeeplyFrozenTsTableExpr(init, allowObjectFreeze) &&
+              hasUnsafeIdentifierReference(program, selector, declaratorNode)
+            ) {
+              return extFail(
+                "unparseable-expression",
+                `TS table export ${selector} is unfrozen and referenced outside its declaration`
+              );
+            }
+            return parsed;
+          });
         }
       } else if (
         decl["type"] === "TSEnumDeclaration" &&
@@ -2791,7 +3525,7 @@ const extractTsExport = (
           );
           continue;
         }
-        hits.push(() => parseTsEnumNode(decl, selector));
+        hits.push(() => parseTsEnumNode(decl, selector, allowObjectFreeze));
       }
       continue;
     }
@@ -2856,6 +3590,7 @@ const parseExactJsonDocument = (
     );
   const len = raw.length;
   let pos = 0;
+  const forbiddenKeysFound = new Set<string>();
 
   const skipWs = () => {
     while (pos < len && isWs(sCode(raw, pos))) pos += 1;
@@ -2987,17 +3722,14 @@ const parseExactJsonDocument = (
         const keyRes = parseString();
         if (Result.isFailure(keyRes)) return Result.fail(keyRes.failure);
         const key = keyRes.success;
-        if (FORBIDDEN_KEYS.has(key))
-          return extFail(
-            "invalid-selector",
-            `Forbidden prototype-pollution key in JSON source: ${key}`
-          );
+        const isForbidden = FORBIDDEN_KEYS.has(key);
+        if (isForbidden) forbiddenKeysFound.add(key);
         if (seen.has(key))
           return extFail(
             "ambiguous-definition",
             `Duplicate key in JSON source: ${key}`
           );
-        seen.add(key);
+        if (!isForbidden) seen.add(key);
         skipWs();
         if (raw[pos] !== ":")
           return extFail(
@@ -3007,7 +3739,7 @@ const parseExactJsonDocument = (
         pos += 1;
         const valRes = parseNode(depth + 1);
         if (Result.isFailure(valRes)) return valRes;
-        entries.push([key, valRes.success]);
+        if (!isForbidden) entries.push([key, valRes.success]);
         skipWs();
         if (raw[pos] === ",") {
           pos += 1;
@@ -3088,6 +3820,15 @@ const parseExactJsonDocument = (
       "unparseable-expression",
       "Trailing characters after JSON value"
     );
+  if (forbiddenKeysFound.size > 0) {
+    const sorted = sortStrings(Arr.fromIterable(forbiddenKeysFound));
+    return extFail(
+      "invalid-selector",
+      sorted.length === 1
+        ? `Forbidden prototype-pollution key in JSON source: ${sorted[0]}`
+        : `Forbidden prototype-pollution keys in JSON source: ${Arr.join(sorted, ", ")}`
+    );
+  }
   return root;
 };
 
@@ -3419,34 +4160,56 @@ const compareParityValues = (
   }
   if (expected.kind === "enum" && actual.kind === "enum") {
     const eMap = new Map(
-      Arr.map(expected.variants, (v) => [v.name, v.value] as const)
+      Arr.map(
+        expected.variants,
+        (v) => [v.name, normalizeEnumVariantValue(v.value)] as const
+      )
     );
     const aMap = new Map(
-      Arr.map(actual.variants, (v) => [v.name, v.value] as const)
+      Arr.map(
+        actual.variants,
+        (v) => [v.name, normalizeEnumVariantValue(v.value)] as const
+      )
     );
     const diffs: Array<string> = [];
+    let sawTypeMismatch = false;
     for (const name of sortStrings(
       Arr.dedupe([...eMap.keys(), ...aMap.keys()])
     )) {
       const ev = eMap.get(name);
       const av = aMap.get(name);
-      if (ev === undefined) diffs.push(`extra variant ${name}=${av}`);
-      else if (av === undefined) diffs.push(`missing variant ${name}=${ev}`);
-      else {
-        const eb = parseExactIntBigInt(ev, false);
-        const ab = parseExactIntBigInt(av, false);
+      if (ev === undefined)
+        diffs.push(
+          `extra variant ${name}=${av?.kind === "string" ? canonicalJson(av.value) : av?.value}`
+        );
+      else if (av === undefined)
+        diffs.push(
+          `missing variant ${name}=${ev.kind === "string" ? canonicalJson(ev.value) : ev.value}`
+        );
+      else if (ev.kind !== av.kind) {
+        sawTypeMismatch = true;
+        diffs.push(
+          `variant ${name}: expected ${ev.kind} ${ev.kind === "string" ? canonicalJson(ev.value) : ev.value}, got ${av.kind} ${av.kind === "string" ? canonicalJson(av.value) : av.value}`
+        );
+      } else if (ev.kind === "int" && av.kind === "int") {
+        const eb = parseExactIntBigInt(ev.value, false);
+        const ab = parseExactIntBigInt(av.value, false);
         if (
           Result.isFailure(eb) ||
           Result.isFailure(ab) ||
           eb.success !== ab.success
         )
-          diffs.push(`variant ${name}: expected ${ev}, got ${av}`);
+          diffs.push(`variant ${name}: expected ${ev.value}, got ${av.value}`);
+      } else if (ev.value !== av.value) {
+        diffs.push(
+          `variant ${name}: expected ${canonicalJson(ev.value)}, got ${canonicalJson(av.value)}`
+        );
       }
     }
     if (diffs.length > 0) {
       return {
         ok: false,
-        code: "value-mismatch",
+        code: sawTypeMismatch ? "type-mismatch" : "value-mismatch",
         message: `Enum mismatch: ${Arr.join(diffs, "; ")}`,
       };
     }
@@ -3522,6 +4285,35 @@ const compareParityValues = (
   };
 };
 
+const canonicalSelectorIdentity = (
+  extractor: ConfigParityExtractorKind,
+  selector: string
+): string => {
+  switch (extractor) {
+    case "json:jsonpath": {
+      const parsed = parseJsonPathSelector(selector);
+      if (Result.isFailure(parsed)) return Str.trim(selector);
+      return `$${Arr.join(
+        Arr.map(parsed.success, (seg) =>
+          seg.kind === "key"
+            ? `[${canonicalJson(seg.key)}]`
+            : `[${String(seg.index)}]`
+        ),
+        ""
+      )}`;
+    }
+    case "rust:const":
+    case "rust:enum": {
+      const compact = Str.replaceAll(/\s*::\s*/gu, "::")(Str.trim(selector));
+      return Str.replace(/^(?:::)+/u, "")(compact);
+    }
+    case "lean:Const":
+      return Str.replaceAll(/\s*\.\s*/gu, ".")(Str.trim(selector));
+    case "ts:export":
+      return Str.trim(selector);
+  }
+};
+
 const evaluateDecoded = (
   input: ConfigParityInput,
   externalSources?: ReadonlyArray<ConfigParitySource>
@@ -3539,12 +4331,15 @@ const evaluateDecoded = (
 
   const sourceMap = new Map<string, string | null>();
   const seenSourcePaths = new Set<string>();
-  const sourceList: ReadonlyArray<ConfigParitySource> =
+  const duplicateSourcePaths = new Set<string>();
+  const rawSourceList: ReadonlyArray<ConfigParitySource> =
     externalSources ??
     Arr.map(input.sources ?? [], (s) => ({ path: s.path, content: s.content }));
+  const sourceList = kit.sortBy(rawSourceList, canonicalSourceSortKey);
 
   for (const s of sourceList) {
     if (seenSourcePaths.has(s.path)) {
+      duplicateSourcePaths.add(s.path);
       violations.push({
         code: "duplicate-source-path",
         symbolId: "<source>",
@@ -3568,6 +4363,9 @@ const evaluateDecoded = (
       continue;
     }
     sourceMap.set(s.path, s.content);
+  }
+  for (const dupPath of duplicateSourcePaths) {
+    sourceMap.delete(dupPath);
   }
 
   if (input.parityTable.length === 0) {
@@ -3616,7 +4414,7 @@ const evaluateDecoded = (
     for (const b of sortedBindings) {
       totalBindings += 1;
       const bKey = bindingKeyOf(b);
-      const targetKey = `${b.extractor}\0${b.sourcePath}\0${b.selector}`;
+      const targetKey = `${b.extractor}\0${b.sourcePath}\0${canonicalSelectorIdentity(b.extractor, b.selector)}`;
       if (seenBindingTargets.has(targetKey) || seenBindingKeys.has(bKey)) {
         violations.push({
           code: "duplicate-binding",
@@ -3650,6 +4448,18 @@ const evaluateDecoded = (
 
     for (const b of uniqueBindings) {
       const bKey = bindingKeyOf(b);
+      if (duplicateSourcePaths.has(b.sourcePath)) {
+        bindingResults.push({
+          symbolId,
+          bindingKey: bKey,
+          extractor: b.extractor,
+          sourcePath: b.sourcePath,
+          selector: b.selector,
+          value: null,
+          ok: false,
+        });
+        continue;
+      }
       const src = sourceMap.get(b.sourcePath);
       if (src === undefined || src === null) {
         violations.push({
@@ -3783,6 +4593,11 @@ export const evaluateConfigParitySeamWithSources = (input: {
     return refuseWithSeamId(
       `Invalid config-parity input: ${decoded.failure.message}`,
       extractSeamId(input.input)
+    );
+  if (input.sources.length > MAX_CONFIG_PARITY_SOURCES)
+    return refuseWithSeamId(
+      `Sources count ${String(input.sources.length)} exceeds limit ${String(MAX_CONFIG_PARITY_SOURCES)}`,
+      decoded.success.seamId
     );
   return evaluateDecoded(decoded.success, input.sources);
 };

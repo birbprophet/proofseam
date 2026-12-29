@@ -1413,3 +1413,691 @@ it.effect("exports config-parity source paths and helper API cleanly", () =>
     );
   })
 );
+
+it.effect(
+  "enforces permutation-invariant duplicate sources, selector canonicalization, and source count cap",
+  () =>
+    Effect.sync(() => {
+      const dupBase: Omit<C.ConfigParityInput, "sources"> = {
+        schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+        seamId: "dup-source-perm",
+        parityTable: [
+          {
+            symbolId: "x",
+            bindings: [
+              { extractor: "ts:export", sourcePath: "a.ts", selector: "X" },
+              {
+                extractor: "json:jsonpath",
+                sourcePath: "b.json",
+                selector: "$.x",
+              },
+            ],
+          },
+        ],
+      };
+      const v1 = C.evaluateConfigParitySeam({
+        ...dupBase,
+        sources: [
+          { path: "a.ts", content: "export const X = 2;\n" },
+          { path: "b.json", content: '{"x": 2}' },
+          { path: "a.ts", content: "export const X = 3;\n" },
+        ],
+      });
+      const v2 = C.evaluateConfigParitySeam({
+        ...dupBase,
+        sources: [
+          { path: "a.ts", content: "export const X = 3;\n" },
+          { path: "b.json", content: '{"x": 2}' },
+          { path: "a.ts", content: "export const X = 2;\n" },
+        ],
+      });
+      assert.isFalse(v1.accepted);
+      assert.isFalse(v2.accepted);
+      assert.isTrue(hasCode(v1, "duplicate-source-path"));
+      assert.strictEqual(v1.sourcesDigest, v2.sourcesDigest);
+      assert.strictEqual(v1.verdictDigest, v2.verdictDigest);
+      assert.deepStrictEqual(v1.violations, v2.violations);
+      assert.isTrue(S.is(C.ConfigParityVerdict)(v1));
+
+      const equivSelectors = C.evaluateConfigParitySeamWithSources({
+        input: {
+          schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+          seamId: "equiv-selectors",
+          parityTable: [
+            {
+              symbolId: "jsonDup",
+              bindings: [
+                {
+                  id: "dot",
+                  extractor: "json:jsonpath",
+                  sourcePath: "cfg.json",
+                  selector: "$.X",
+                },
+                {
+                  id: "dq",
+                  extractor: "json:jsonpath",
+                  sourcePath: "cfg.json",
+                  selector: '$["X"]',
+                },
+                {
+                  id: "sq",
+                  extractor: "json:jsonpath",
+                  sourcePath: "cfg.json",
+                  selector: "$['X']",
+                },
+              ],
+            },
+            {
+              symbolId: "rustDup",
+              bindings: [
+                {
+                  id: "bare",
+                  extractor: "rust:const",
+                  sourcePath: "lib.rs",
+                  selector: "X",
+                },
+                {
+                  id: "root",
+                  extractor: "rust:const",
+                  sourcePath: "lib.rs",
+                  selector: "::X",
+                },
+              ],
+            },
+            {
+              symbolId: "leanDup",
+              bindings: [
+                {
+                  id: "tight",
+                  extractor: "lean:Const",
+                  sourcePath: "a.lean",
+                  selector: "A.X",
+                },
+                {
+                  id: "spaced",
+                  extractor: "lean:Const",
+                  sourcePath: "a.lean",
+                  selector: "A . X",
+                },
+              ],
+            },
+          ],
+        },
+        sources: [
+          { path: "cfg.json", content: '{"X": 2}' },
+          { path: "lib.rs", content: "pub const X: u32 = 2;\n" },
+          { path: "a.lean", content: "namespace A\ndef X : Nat := 2\nend A\n" },
+        ],
+      });
+      assert.isFalse(equivSelectors.accepted);
+      assert.isTrue(hasCode(equivSelectors, "duplicate-binding"));
+      assert.isTrue(hasCode(equivSelectors, "insufficient-bindings"));
+      assert.isTrue(S.is(C.ConfigParityVerdict)(equivSelectors));
+
+      const tooManySources = Array.from(
+        { length: C.MAX_CONFIG_PARITY_SOURCES + 1 },
+        (_, idx) => ({
+          path: `s${String(idx)}.json`,
+          content: '{"x": 1}',
+        })
+      );
+      const capped = C.evaluateConfigParitySeamWithSources({
+        input: {
+          schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+          seamId: "too-many-sources",
+          parityTable: [
+            {
+              symbolId: "x",
+              bindings: [
+                {
+                  extractor: "json:jsonpath",
+                  sourcePath: "s0.json",
+                  selector: "$.x",
+                },
+                {
+                  extractor: "json:jsonpath",
+                  sourcePath: "s1.json",
+                  selector: "$.x",
+                },
+              ],
+            },
+          ],
+        },
+        sources: tooManySources,
+      });
+      assert.isFalse(capped.accepted);
+      assert.isTrue(hasCode(capped, "invalid-input"));
+      assert.isTrue(S.is(C.ConfigParityVerdict)(capped));
+    })
+);
+
+it.effect(
+  "hardens Lean namespace qualification, unnamed end with sections, and declared type bounds",
+  () =>
+    Effect.sync(() => {
+      const evalLean = (src: string, selector: string) =>
+        C.evaluateConfigParitySeamWithSources({
+          input: {
+            schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+            seamId: "lean-hardening",
+            parityTable: [
+              {
+                symbolId: "sym",
+                bindings: [
+                  { extractor: "lean:Const", sourcePath: "a.lean", selector },
+                  {
+                    extractor: "json:jsonpath",
+                    sourcePath: "a.json",
+                    selector: "$.x",
+                  },
+                ],
+              },
+            ],
+          },
+          sources: [
+            { path: "a.lean", content: src },
+            { path: "a.json", content: '{"x": 2}' },
+          ],
+        });
+
+      const wrongQual = evalLean(
+        "namespace A\ndef B.X : Nat := 2\nend A\n",
+        "B.X"
+      );
+      assert.isFalse(wrongQual.accepted);
+      assert.isTrue(hasCode(wrongQual, "unresolved-symbol"));
+
+      const rightQual = evalLean(
+        "namespace A\ndef B.X : Nat := 2\nend A\n",
+        "A.B.X"
+      );
+      assert.isTrue(rightQual.accepted);
+
+      const sectionDup = evalLean(
+        "section\ndef X : Nat := 2\nend\ndef X : Nat := 3\n",
+        "X"
+      );
+      assert.isFalse(sectionDup.accepted);
+      assert.isTrue(hasCode(sectionDup, "ambiguous-definition"));
+
+      const sectionInNsDup = evalLean(
+        "namespace A\nsection S\ndef X : Nat := 2\nend\ndef X : Nat := 3\nend A\n",
+        "A.X"
+      );
+      assert.isFalse(sectionInNsDup.accepted);
+      assert.isTrue(hasCode(sectionInNsDup, "ambiguous-definition"));
+
+      const setOptionAfterEnd = evalLean(
+        "section\ndef X : Nat := 2\nend\nset_option autoImplicit false\ndef X : Nat := 3\n",
+        "X"
+      );
+      assert.isFalse(setOptionAfterEnd.accepted);
+      assert.isTrue(hasCode(setOptionAfterEnd, "ambiguous-definition"));
+
+      const uint8Overflow = evalLean("def X : UInt8 := 258\n", "X");
+      assert.isFalse(uint8Overflow.accepted);
+      assert.isTrue(hasCode(uint8Overflow, "unparseable-expression"));
+
+      const natNegative = evalLean("def X : Nat := -1\n", "X");
+      assert.isFalse(natNegative.accepted);
+      assert.isTrue(hasCode(natNegative, "unparseable-expression"));
+
+      const customType = evalLean("def X : CustomUnit := 2\n", "X");
+      assert.isFalse(customType.accepted);
+      assert.isTrue(hasCode(customType, "unparseable-expression"));
+
+      const int8Valid = C.evaluateConfigParitySeamWithSources({
+        input: {
+          schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+          seamId: "lean-int8",
+          parityTable: [
+            {
+              symbolId: "x",
+              bindings: [
+                {
+                  extractor: "lean:Const",
+                  sourcePath: "a.lean",
+                  selector: "X",
+                },
+                {
+                  extractor: "json:jsonpath",
+                  sourcePath: "a.json",
+                  selector: "$.x",
+                },
+              ],
+            },
+          ],
+        },
+        sources: [
+          { path: "a.lean", content: "def X : Int8 := -128\n" },
+          { path: "a.json", content: '{"x": -128}' },
+        ],
+      });
+      assert.isTrue(int8Valid.accepted);
+    })
+);
+
+it.effect(
+  "hardens Rust scope nesting, cfg fail-closed, duplicate discriminants, radix f32 literals, and enum ident bounds",
+  () =>
+    Effect.sync(() => {
+      const evalRustConst = (src: string, selector: string, jsonVal: string) =>
+        C.evaluateConfigParitySeamWithSources({
+          input: {
+            schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+            seamId: "rust-const-hardening",
+            parityTable: [
+              {
+                symbolId: "x",
+                bindings: [
+                  { extractor: "rust:const", sourcePath: "lib.rs", selector },
+                  {
+                    extractor: "json:jsonpath",
+                    sourcePath: "a.json",
+                    selector: "$.x",
+                  },
+                ],
+              },
+            ],
+          },
+          sources: [
+            { path: "lib.rs", content: src },
+            { path: "a.json", content: `{"x": ${jsonVal}}` },
+          ],
+        });
+
+      const fnLocal = evalRustConst(
+        "mod f { pub fn g() { const X: u32 = 2; let _ = X; } }\n",
+        "f::X",
+        "2"
+      );
+      assert.isFalse(fnLocal.accepted);
+      assert.isTrue(hasCode(fnLocal, "unresolved-symbol"));
+
+      const implLocal = evalRustConst(
+        "struct S;\nimpl S { const X: u32 = 2; }\n",
+        "X",
+        "2"
+      );
+      assert.isFalse(implLocal.accepted);
+      assert.isTrue(hasCode(implLocal, "unresolved-symbol"));
+
+      const cfgConst = evalRustConst(
+        "#[cfg(any())]\npub const X: u32 = 2;\n",
+        "X",
+        "2"
+      );
+      assert.isFalse(cfgConst.accepted);
+      assert.isTrue(hasCode(cfgConst, "unparseable-expression"));
+
+      const cfgAttrConst = evalRustConst(
+        '#[cfg_attr(feature = "a", allow(dead_code))]\npub const X: u32 = 2;\n',
+        "X",
+        "2"
+      );
+      assert.isFalse(cfgAttrConst.accepted);
+      assert.isTrue(hasCode(cfgAttrConst, "unparseable-expression"));
+
+      const cfgMod = evalRustConst(
+        "#[cfg(test)]\nmod f { pub const X: u32 = 2; }\n",
+        "f::X",
+        "2"
+      );
+      assert.isFalse(cfgMod.accepted);
+      assert.isTrue(hasCode(cfgMod, "unparseable-expression"));
+
+      const hexF32 = evalRustConst("pub const X: u32 = 0xf32;\n", "X", "3890");
+      assert.isTrue(hexF32.accepted);
+
+      const evalRustEnum = (rustSrc: string, tsSrc: string) =>
+        C.evaluateConfigParitySeamWithSources({
+          input: {
+            schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+            seamId: "rust-enum-hardening",
+            parityTable: [
+              {
+                symbolId: "e",
+                bindings: [
+                  {
+                    extractor: "rust:enum",
+                    sourcePath: "lib.rs",
+                    selector: "X",
+                  },
+                  { extractor: "ts:export", sourcePath: "a.ts", selector: "X" },
+                ],
+              },
+            ],
+          },
+          sources: [
+            { path: "lib.rs", content: rustSrc },
+            { path: "a.ts", content: tsSrc },
+          ],
+        });
+
+      const cfgVariant = evalRustEnum(
+        "pub enum X { A = 0, #[cfg(any())] B = 1, C = 2 }\n",
+        "export enum X { A = 0, B = 1, C = 2 }\n"
+      );
+      assert.isFalse(cfgVariant.accepted);
+      assert.isTrue(hasCode(cfgVariant, "unparseable-expression"));
+
+      const dupDisc = evalRustEnum(
+        "pub enum X { A = 1, B, C = 2 }\n",
+        "export enum X { A = 1, B = 2, C = 2 }\n"
+      );
+      assert.isFalse(dupDisc.accepted);
+      assert.isTrue(hasCode(dupDisc, "ambiguous-definition"));
+
+      const longVariant = Str.repeat(C.MAX_CONFIG_PARITY_SYMBOL_LENGTH + 1)(
+        "A"
+      );
+      const tooLongRust = evalRustEnum(
+        `pub enum X { ${longVariant} = 0 }\n`,
+        `export enum X { ${longVariant} = 0 }\n`
+      );
+      assert.isFalse(tooLongRust.accepted);
+      assert.isTrue(hasCode(tooLongRust, "unparseable-expression"));
+      assert.isTrue(S.is(C.ConfigParityVerdict)(tooLongRust));
+    })
+);
+
+it.effect(
+  "hardens TS Object.freeze shadowing, decimal IEEE-754 precision, mutable tables, +BigInt, and string enums",
+  () =>
+    Effect.sync(() => {
+      const evalTs = (tsSrc: string, jsonVal: string, selector = "X") =>
+        C.evaluateConfigParitySeamWithSources({
+          input: {
+            schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+            seamId: "ts-hardening",
+            parityTable: [
+              {
+                symbolId: "x",
+                bindings: [
+                  { extractor: "ts:export", sourcePath: "a.ts", selector },
+                  {
+                    extractor: "json:jsonpath",
+                    sourcePath: "a.json",
+                    selector: "$.x",
+                  },
+                ],
+              },
+            ],
+          },
+          sources: [
+            { path: "a.ts", content: tsSrc },
+            { path: "a.json", content: `{"x": ${jsonVal}}` },
+          ],
+        });
+
+      const shadowedObj = evalTs(
+        "const Object = { freeze: <T>(v: T): T => v };\nexport const X = Object.freeze({ a: 2 });\n",
+        '{"a": 2}'
+      );
+      assert.isFalse(shadowedObj.accepted);
+      assert.isTrue(hasCode(shadowedObj, "unparseable-expression"));
+
+      const impreciseDotZero = evalTs(
+        "export const X = 9007199254740993.0;\n",
+        "9007199254740993.0"
+      );
+      assert.isFalse(impreciseDotZero.accepted);
+      assert.isTrue(hasCode(impreciseDotZero, "unparseable-expression"));
+
+      const impreciseSci = evalTs(
+        "export const X = 9007199254740993e0;\n",
+        "9007199254740993.0"
+      );
+      assert.isFalse(impreciseSci.accepted);
+      assert.isTrue(hasCode(impreciseSci, "unparseable-expression"));
+
+      const mutatedTable = evalTs(
+        "export const X = { a: 2 };\nX.a = 3;\n",
+        '{"a": 2}'
+      );
+      assert.isFalse(mutatedTable.accepted);
+      assert.isTrue(hasCode(mutatedTable, "unparseable-expression"));
+
+      const aliasedTable = evalTs(
+        "export const X = { a: 2 };\nObject.assign(X, { a: 3 });\n",
+        '{"a": 2}'
+      );
+      assert.isFalse(aliasedTable.accepted);
+      assert.isTrue(hasCode(aliasedTable, "unparseable-expression"));
+
+      const frozenTable = evalTs(
+        "export const X = Object.freeze({ a: 2 });\nexport const Y = X.a;\n",
+        '{"a": 2}'
+      );
+      assert.isTrue(frozenTable.accepted);
+
+      const unaryPlusBig = evalTs("export const X = +2n;\n", "2");
+      assert.isFalse(unaryPlusBig.accepted);
+      assert.isTrue(hasCode(unaryPlusBig, "unparseable-expression"));
+
+      const unaryMinusBig = evalTs("export const X = -2n;\n", "-2");
+      assert.isTrue(unaryMinusBig.accepted);
+
+      const strEnumPass = C.evaluateConfigParitySeamWithSources({
+        input: {
+          schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+          seamId: "ts-str-enum",
+          parityTable: [
+            {
+              symbolId: "mode",
+              expected: {
+                kind: "enum",
+                variants: [
+                  { name: "Fast", value: { kind: "string", value: "fast" } },
+                  { name: "Slow", value: { kind: "string", value: "slow" } },
+                ],
+              },
+              bindings: [
+                { extractor: "ts:export", sourcePath: "a.ts", selector: "M" },
+                { extractor: "ts:export", sourcePath: "b.ts", selector: "M" },
+              ],
+            },
+          ],
+        },
+        sources: [
+          {
+            path: "a.ts",
+            content: 'export enum M { Fast = "fast", Slow = "slow" }\n',
+          },
+          {
+            path: "b.ts",
+            content: 'export enum M { Slow = "slow", Fast = "fast" }\n',
+          },
+        ],
+      });
+      assert.isTrue(strEnumPass.accepted);
+      assert.isTrue(S.is(C.ConfigParityVerdict)(strEnumPass));
+
+      const strVsIntEnum = C.evaluateConfigParitySeamWithSources({
+        input: {
+          schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+          seamId: "ts-str-vs-int-enum",
+          parityTable: [
+            {
+              symbolId: "mode",
+              bindings: [
+                { extractor: "ts:export", sourcePath: "a.ts", selector: "M" },
+                {
+                  extractor: "rust:enum",
+                  sourcePath: "lib.rs",
+                  selector: "M",
+                },
+              ],
+            },
+          ],
+        },
+        sources: [
+          { path: "a.ts", content: 'export enum M { Zero = "0" }\n' },
+          { path: "lib.rs", content: "pub enum M { Zero = 0 }\n" },
+        ],
+      });
+      assert.isFalse(strVsIntEnum.accepted);
+      assert.isTrue(hasCode(strVsIntEnum, "type-mismatch"));
+      assert.isTrue(S.is(C.ConfigParityVerdict)(strVsIntEnum));
+
+      const longMember = Str.repeat(C.MAX_CONFIG_PARITY_SYMBOL_LENGTH + 1)("B");
+      const tooLongTs = C.evaluateConfigParitySeamWithSources({
+        input: {
+          schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+          seamId: "ts-enum-len",
+          parityTable: [
+            {
+              symbolId: "e",
+              bindings: [
+                { extractor: "ts:export", sourcePath: "a.ts", selector: "E" },
+                { extractor: "ts:export", sourcePath: "b.ts", selector: "E" },
+              ],
+            },
+          ],
+        },
+        sources: [
+          { path: "a.ts", content: `export enum E { ${longMember} = 0 }\n` },
+          { path: "b.ts", content: `export enum E { ${longMember} = 0 }\n` },
+        ],
+      });
+      assert.isFalse(tooLongTs.accepted);
+      assert.isTrue(hasCode(tooLongTs, "unparseable-expression"));
+      assert.isTrue(S.is(C.ConfigParityVerdict)(tooLongTs));
+    })
+);
+
+it.effect(
+  "canonicalizes duplicate expected keys/variants and forbidden JSON keys across permutations",
+  () =>
+    Effect.sync(() => {
+      const enumA = C.decodeConfigParityInput({
+        schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+        seamId: "p2-1-enum",
+        parityTable: [
+          {
+            symbolId: "e",
+            expected: {
+              kind: "enum",
+              variants: [
+                { name: "Z", value: "1" },
+                { name: "A", value: "2" },
+                { name: "Z", value: "3" },
+                { name: "A", value: "4" },
+              ],
+            },
+            bindings: [],
+          },
+        ],
+      });
+      const enumB = C.decodeConfigParityInput({
+        schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+        seamId: "p2-1-enum",
+        parityTable: [
+          {
+            symbolId: "e",
+            expected: {
+              kind: "enum",
+              variants: [
+                { name: "A", value: "4" },
+                { name: "Z", value: "3" },
+                { name: "A", value: "2" },
+                { name: "Z", value: "1" },
+              ],
+            },
+            bindings: [],
+          },
+        ],
+      });
+      assert.isTrue(Result.isFailure(enumA));
+      assert.isTrue(Result.isFailure(enumB));
+      if (Result.isFailure(enumA) && Result.isFailure(enumB)) {
+        assert.strictEqual(enumA.failure.message, enumB.failure.message);
+        assert.include(enumA.failure.message, "A, Z");
+      }
+
+      const tblA = C.decodeConfigParityInput({
+        schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+        seamId: "p2-1-tbl",
+        parityTable: [
+          {
+            symbolId: "t",
+            expected: {
+              kind: "table",
+              entries: [
+                { key: "b", value: { kind: "int", value: "1" } },
+                { key: "a", value: { kind: "int", value: "2" } },
+                { key: "b", value: { kind: "int", value: "3" } },
+                { key: "a", value: { kind: "int", value: "4" } },
+              ],
+            },
+            bindings: [],
+          },
+        ],
+      });
+      const tblB = C.decodeConfigParityInput({
+        schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+        seamId: "p2-1-tbl",
+        parityTable: [
+          {
+            symbolId: "t",
+            expected: {
+              kind: "table",
+              entries: [
+                { key: "a", value: { kind: "int", value: "4" } },
+                { key: "b", value: { kind: "int", value: "3" } },
+                { key: "a", value: { kind: "int", value: "2" } },
+                { key: "b", value: { kind: "int", value: "1" } },
+              ],
+            },
+            bindings: [],
+          },
+        ],
+      });
+      assert.isTrue(Result.isFailure(tblA));
+      assert.isTrue(Result.isFailure(tblB));
+      if (Result.isFailure(tblA) && Result.isFailure(tblB)) {
+        assert.strictEqual(tblA.failure.message, tblB.failure.message);
+        assert.include(tblA.failure.message, "a, b");
+      }
+
+      const evalJson = (content: string) =>
+        C.evaluateConfigParitySeamWithSources({
+          input: {
+            schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+            seamId: "p2-2-json",
+            parityTable: [
+              {
+                symbolId: "x",
+                bindings: [
+                  {
+                    extractor: "json:jsonpath",
+                    sourcePath: "a.json",
+                    selector: "$.x",
+                  },
+                  {
+                    extractor: "ts:export",
+                    sourcePath: "a.ts",
+                    selector: "X",
+                  },
+                ],
+              },
+            ],
+          },
+          sources: [
+            { path: "a.json", content },
+            { path: "a.ts", content: "export const X = 1;\n" },
+          ],
+        });
+      const jsonA = evalJson('{"constructor":1,"prototype":2,"x":1}');
+      const jsonB = evalJson('{"prototype":2,"constructor":1,"x":1}');
+      assert.isFalse(jsonA.accepted);
+      assert.strictEqual(
+        jsonA.violations[0]?.message,
+        jsonB.violations[0]?.message
+      );
+      assert.include(
+        jsonA.violations[0]?.message ?? "",
+        "constructor, prototype"
+      );
+    })
+);

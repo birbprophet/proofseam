@@ -1086,8 +1086,13 @@ export const evaluateConfigParityOnDisk = ({
   const rootCwd = verifiedCwd.success;
   const decoded = C.decodeConfigParityInputJson(raw);
   if (R.isFailure(decoded)) return C.refuseConfigParitySeam(decoded.failure);
+  const sourcePaths = C.configParitySourcePaths(decoded.success);
+  if (sourcePaths.length > C.MAX_CONFIG_PARITY_SOURCES)
+    return C.refuseConfigParitySeam(
+      `Sources count ${String(sourcePaths.length)} exceeds limit ${String(C.MAX_CONFIG_PARITY_SOURCES)}`
+    );
   const sources: Array<C.ConfigParitySource> = [];
-  for (const file of C.configParitySourcePaths(decoded.success)) {
+  for (const file of sourcePaths) {
     const outcome = readBoundedConfinedFile({
       cwd: rootCwd,
       file,
