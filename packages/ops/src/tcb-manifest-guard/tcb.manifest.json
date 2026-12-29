@@ -1,0 +1,812 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "lean/proofseam.lean",
+      "language": "lean",
+      "maxLines": 32,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/anchor.lean",
+      "language": "lean",
+      "maxLines": 111,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/antitheater.lean",
+      "language": "lean",
+      "maxLines": 270,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/arith.lean",
+      "language": "lean",
+      "maxLines": 34,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/binding.lean",
+      "language": "lean",
+      "maxLines": 461,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/bindingcomp.lean",
+      "language": "lean",
+      "maxLines": 173,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/cegis.lean",
+      "language": "lean",
+      "maxLines": 220,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/cligate.lean",
+      "language": "lean",
+      "maxLines": 164,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/compare.lean",
+      "language": "lean",
+      "maxLines": 50,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/controlmatrix.lean",
+      "language": "lean",
+      "maxLines": 232,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/ir.lean",
+      "language": "lean",
+      "maxLines": 43,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/arena.lean",
+      "language": "lean",
+      "maxLines": 1766,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/conformance.lean",
+      "language": "lean",
+      "maxLines": 522,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/defeq.lean",
+      "language": "lean",
+      "maxLines": 85,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/inductive.lean",
+      "language": "lean",
+      "maxLines": 166,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/jsoncodec.lean",
+      "language": "lean",
+      "maxLines": 538,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/level.lean",
+      "language": "lean",
+      "maxLines": 204,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/policy.lean",
+      "language": "lean",
+      "maxLines": 107,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/session.lean",
+      "language": "lean",
+      "maxLines": 1676,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/subst.lean",
+      "language": "lean",
+      "maxLines": 211,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/whnf.lean",
+      "language": "lean",
+      "maxLines": 249,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/whnfconformance.lean",
+      "language": "lean",
+      "maxLines": 1145,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/merkle.lean",
+      "language": "lean",
+      "maxLines": 218,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/morphism.lean",
+      "language": "lean",
+      "maxLines": 139,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/quorum.lean",
+      "language": "lean",
+      "maxLines": 214,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/quorumkcheck.lean",
+      "language": "lean",
+      "maxLines": 75,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/ratchet.lean",
+      "language": "lean",
+      "maxLines": 202,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/replay.lean",
+      "language": "lean",
+      "maxLines": 101,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/rustemit.lean",
+      "language": "lean",
+      "maxLines": 176,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/scope.lean",
+      "language": "lean",
+      "maxLines": 314,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/sdf.lean",
+      "language": "lean",
+      "maxLines": 352,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/specaudit.lean",
+      "language": "lean",
+      "maxLines": 118,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/strengthening.lean",
+      "language": "lean",
+      "maxLines": 153,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/transcript.lean",
+      "language": "lean",
+      "maxLines": 319,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/tsconformance.lean",
+      "language": "lean",
+      "maxLines": 205,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/vacuitygate.lean",
+      "language": "lean",
+      "maxLines": 108,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/verdictlattice.lean",
+      "language": "lean",
+      "maxLines": 123,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/witnesssound.lean",
+      "language": "lean",
+      "maxLines": 450,
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/zygotepool.lean",
+      "language": "lean",
+      "maxLines": 96,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/anti-theater.ts",
+      "language": "ts",
+      "maxLines": 152,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/policy.ts",
+      "language": "ts",
+      "maxLines": 119,
+      "markers": {
+        "axiom": 3
+      }
+    },
+    {
+      "path": "packages/core/src/contract/quorum.ts",
+      "language": "ts",
+      "maxLines": 194,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt.ts",
+      "language": "ts",
+      "maxLines": 1231,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/realize/rust-guard.ts",
+      "language": "ts",
+      "maxLines": 234,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/staged-exec.ts",
+      "language": "ts",
+      "maxLines": 300,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/anti-theater-evidence.ts",
+      "language": "ts",
+      "maxLines": 251,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/anti-theater-mint.ts",
+      "language": "ts",
+      "maxLines": 230,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/assay-gate.ts",
+      "language": "ts",
+      "maxLines": 660,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/assay-libs.ts",
+      "language": "ts",
+      "maxLines": 196,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/assay-provision.ts",
+      "language": "ts",
+      "maxLines": 233,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/forbidden-decls.ts",
+      "language": "ts",
+      "maxLines": 90,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/independent-kernel.ts",
+      "language": "ts",
+      "maxLines": 800,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/index.ts",
+      "language": "ts",
+      "maxLines": 844,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/lean-audit.ts",
+      "language": "ts",
+      "maxLines": 1211,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/lean-driver.ts",
+      "language": "ts",
+      "maxLines": 1850,
+      "markers": {
+        "unsafe": 8,
+        "partial": 27,
+        "opaque": 1,
+        "@[implemented_by]": 4,
+        "enableInitializersExecution": 3,
+        "trustCompiler": 1,
+        "native_decide": 1,
+        "sorry": 2,
+        "admit": 1
+      },
+      "embeddedLanguage": "lean"
+    },
+    {
+      "path": "packages/core/src/verifier/module-workers.ts",
+      "language": "ts",
+      "maxLines": 174,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/nanoda-quorum.ts",
+      "language": "ts",
+      "maxLines": 1463,
+      "markers": {
+        "axiom": 1
+      }
+    },
+    {
+      "path": "packages/core/src/verifier/olean-deps.ts",
+      "language": "ts",
+      "maxLines": 580,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/olean-stage.ts",
+      "language": "ts",
+      "maxLines": 109,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/sandbox.ts",
+      "language": "ts",
+      "maxLines": 937,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/statement-immutability.ts",
+      "language": "ts",
+      "maxLines": 2329,
+      "markers": {
+        "axiom": 10
+      }
+    },
+    {
+      "path": "packages/core/src/verifier/statement-inspect.ts",
+      "language": "ts",
+      "maxLines": 1360,
+      "markers": {
+        "axiom": 17
+      }
+    },
+    {
+      "path": "packages/core/src/verifier/types.ts",
+      "language": "ts",
+      "maxLines": 441,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/vacuity-gate.ts",
+      "language": "ts",
+      "maxLines": 860,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/verdict-axioms.ts",
+      "language": "ts",
+      "maxLines": 872,
+      "markers": {
+        "axiom": 3
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/admission.rs",
+      "language": "rust",
+      "maxLines": 6,
+      "markers": {
+        "admit": 1
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/check.rs",
+      "language": "rust",
+      "maxLines": 363,
+      "markers": {
+        "admit": 1
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/defeq.rs",
+      "language": "rust",
+      "maxLines": 892,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/env.rs",
+      "language": "rust",
+      "maxLines": 448,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/error.rs",
+      "language": "rust",
+      "maxLines": 147,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/expr.rs",
+      "language": "rust",
+      "maxLines": 837,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/expr/export.rs",
+      "language": "rust",
+      "maxLines": 302,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/inductive.rs",
+      "language": "rust",
+      "maxLines": 1261,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/infer.rs",
+      "language": "rust",
+      "maxLines": 495,
+      "markers": {
+        "admit": 1
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/level.rs",
+      "language": "rust",
+      "maxLines": 3777,
+      "markers": {
+        "partial": 2
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/lib.rs",
+      "language": "rust",
+      "maxLines": 28,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/limbs.rs",
+      "language": "rust",
+      "maxLines": 642,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/limits.rs",
+      "language": "rust",
+      "maxLines": 34,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/literal.rs",
+      "language": "rust",
+      "maxLines": 239,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nat.rs",
+      "language": "rust",
+      "maxLines": 625,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/budget_oracle.rs",
+      "language": "rust",
+      "maxLines": 679,
+      "markers": {
+        "partial": 5
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/conv.rs",
+      "language": "rust",
+      "maxLines": 1460,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/conv/arg_probe.rs",
+      "language": "rust",
+      "maxLines": 220,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/conv/binder_cache.rs",
+      "language": "rust",
+      "maxLines": 1090,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/conv/look.rs",
+      "language": "rust",
+      "maxLines": 50,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/conv/memo.rs",
+      "language": "rust",
+      "maxLines": 26,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/conv/nat_offset.rs",
+      "language": "rust",
+      "maxLines": 90,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/conv/unit_inductive.rs",
+      "language": "rust",
+      "maxLines": 36,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/copies.rs",
+      "language": "rust",
+      "maxLines": 233,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/decl.rs",
+      "language": "rust",
+      "maxLines": 330,
+      "markers": {
+        "admit": 1
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/eval/level_dag.rs",
+      "language": "rust",
+      "maxLines": 233,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/eval/shared.rs",
+      "language": "rust",
+      "maxLines": 985,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/fail.rs",
+      "language": "rust",
+      "maxLines": 187,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/fuel.rs",
+      "language": "rust",
+      "maxLines": 449,
+      "markers": {
+        "partial": 5
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/identity.rs",
+      "language": "rust",
+      "maxLines": 16,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/import.rs",
+      "language": "rust",
+      "maxLines": 858,
+      "markers": {
+        "admit": 3
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/inductive.rs",
+      "language": "rust",
+      "maxLines": 2155,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/infer.rs",
+      "language": "rust",
+      "maxLines": 326,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/infer/infer_pi_memo.rs",
+      "language": "rust",
+      "maxLines": 1405,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/layer.rs",
+      "language": "rust",
+      "maxLines": 149,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/library.rs",
+      "language": "rust",
+      "maxLines": 556,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/machine.rs",
+      "language": "rust",
+      "maxLines": 960,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/mod.rs",
+      "language": "rust",
+      "maxLines": 38,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/model.rs",
+      "language": "rust",
+      "maxLines": 3608,
+      "markers": {
+        "partial": 10,
+        "axiom": 2,
+        "admit": 15
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/model/script.rs",
+      "language": "rust",
+      "maxLines": 806,
+      "markers": {
+        "admit": 3
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/model/tapes.rs",
+      "language": "rust",
+      "maxLines": 8,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/natural.rs",
+      "language": "rust",
+      "maxLines": 452,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/primitive.rs",
+      "language": "rust",
+      "maxLines": 319,
+      "markers": {
+        "partial": 3
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/quote.rs",
+      "language": "rust",
+      "maxLines": 1142,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/recall.rs",
+      "language": "rust",
+      "maxLines": 1954,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/source.rs",
+      "language": "rust",
+      "maxLines": 448,
+      "markers": {
+        "admit": 8
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/state.rs",
+      "language": "rust",
+      "maxLines": 1267,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/table.rs",
+      "language": "rust",
+      "maxLines": 2360,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/tables.rs",
+      "language": "rust",
+      "maxLines": 136,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/tally.rs",
+      "language": "rust",
+      "maxLines": 87,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/term.rs",
+      "language": "rust",
+      "maxLines": 968,
+      "markers": {
+        "admit": 5
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/term/level_params.rs",
+      "language": "rust",
+      "maxLines": 1323,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/words.rs",
+      "language": "rust",
+      "maxLines": 78,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/policy.rs",
+      "language": "rust",
+      "maxLines": 145,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/primitive.rs",
+      "language": "rust",
+      "maxLines": 274,
+      "markers": {
+        "partial": 3
+      }
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/signature.rs",
+      "language": "rust",
+      "maxLines": 384,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/spine.rs",
+      "language": "rust",
+      "maxLines": 178,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/state.rs",
+      "language": "rust",
+      "maxLines": 326,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/subst.rs",
+      "language": "rust",
+      "maxLines": 780,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/table.rs",
+      "language": "rust",
+      "maxLines": 429,
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/whnf.rs",
+      "language": "rust",
+      "maxLines": 601,
+      "markers": {}
+    }
+  ]
+}
