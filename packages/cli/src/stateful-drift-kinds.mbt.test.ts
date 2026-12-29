@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
 
 import { runCli } from "./index.ts";
+import { statefulDrift } from "./stateful-drift.ts";
 
 const CASES = [
   "keyedPass",
@@ -538,6 +539,83 @@ it.live(
             name: "latched-nested-proto",
             raw: '{"kind":"latched-property","seamId":"s","predicate":{"op":"eq","path":"done","value":true},"projection":{"kind":"path","path":"tick"},"initialState":{"done":true,"tick":1},"steps":[{"event":"sub","state":{"done":true,"tick":1}}],"negativeControl":{"step":{"event":"bad","state":{"done":true,"tick":1,"constructor":{"x":1}}}}}',
           },
+          {
+            name: "keyed-malformed-suffix",
+            raw: JSON.stringify({
+              kind: "keyed-isolation",
+              seamId: "s",
+              initialState: { a: 1, b: 2 },
+              steps: [{ event: 0, targetKey: "a", state: { a: 2, b: 2 } }],
+              negativeControl: {
+                steps: [
+                  { event: 0, targetKey: "a", state: { a: 2, b: 3 } },
+                  { event: 1, state: { a: 2, b: 3 } },
+                ],
+              },
+            }),
+          },
+          {
+            name: "latched-malformed-suffix",
+            raw: JSON.stringify({
+              kind: "latched-property",
+              seamId: "s",
+              predicate: { op: "eq", path: "done", value: true },
+              projection: { kind: "path", path: "tick" },
+              initialState: { done: true, tick: 1 },
+              steps: [{ event: "sub", state: { done: true, tick: 1 } }],
+              negativeControl: {
+                steps: [
+                  { event: "drift", state: { done: true, tick: 2 } },
+                  { event: "corrupt", state: null },
+                ],
+              },
+            }),
+          },
+          {
+            name: "latched-missing-proj-suffix",
+            raw: JSON.stringify({
+              kind: "latched-property",
+              seamId: "s",
+              predicate: { op: "eq", path: "done", value: true },
+              projection: { kind: "path", path: "tick" },
+              initialState: { done: true, tick: 1 },
+              steps: [{ event: "sub", state: { done: true, tick: 1 } }],
+              negativeControl: {
+                steps: [
+                  { event: "drift", state: { done: true, tick: 2 } },
+                  { event: "drop", state: { done: true } },
+                ],
+              },
+            }),
+          },
+          {
+            name: "keyed-null-init",
+            raw: JSON.stringify({
+              kind: "keyed-isolation",
+              seamId: "s",
+              initialState: { a: 1, b: 2 },
+              steps: [{ event: 0, targetKey: "a", state: { a: 2, b: 2 } }],
+              negativeControl: {
+                initialState: null,
+                steps: [{ event: 0, targetKey: "a", state: { a: 2, b: 3 } }],
+              },
+            }),
+          },
+          {
+            name: "latched-null-init",
+            raw: JSON.stringify({
+              kind: "latched-property",
+              seamId: "s",
+              predicate: { op: "eq", path: "done", value: true },
+              projection: { kind: "path", path: "tick" },
+              initialState: { done: true, tick: 1 },
+              steps: [{ event: "sub", state: { done: true, tick: 1 } }],
+              negativeControl: {
+                initialState: null,
+                steps: [{ event: "drift", state: { done: true, tick: 2 } }],
+              },
+            }),
+          },
         ];
         for (const item of badNegControls) {
           const f = writeRaw(`bad-neg-${item.name}.json`, item.raw);
@@ -553,6 +631,46 @@ it.live(
               item.name
             );
           }
+        }
+
+        const negZeroVerdict = yield* statefulDrift({
+          kind: "latched-property",
+          seamId: "signed-zero-digest",
+          predicate: { op: "eq", path: "v", value: -0 },
+          projection: { kind: "path", path: "tag" },
+          initialState: { v: -0, tag: 1 },
+          steps: [{ event: "sub", state: { v: -0, tag: 1 } }],
+        }).pipe(Effect.provide(NodeServices.layer));
+        const posZeroVerdict = yield* statefulDrift({
+          kind: "latched-property",
+          seamId: "signed-zero-digest",
+          predicate: { op: "eq", path: "v", value: 0 },
+          projection: { kind: "path", path: "tag" },
+          initialState: { v: 0, tag: 1 },
+          steps: [{ event: "sub", state: { v: 0, tag: 1 } }],
+        }).pipe(Effect.provide(NodeServices.layer));
+        assert.strictEqual(negZeroVerdict.verdict, "PASS_SEALED");
+        assert.strictEqual(posZeroVerdict.verdict, "PASS_SEALED");
+        if (
+          negZeroVerdict.verdict === "PASS_SEALED" &&
+          posZeroVerdict.verdict === "PASS_SEALED"
+        ) {
+          assert.notStrictEqual(
+            negZeroVerdict.baseSolidSpecHash,
+            posZeroVerdict.baseSolidSpecHash
+          );
+          assert.notStrictEqual(
+            negZeroVerdict.headSolidSpecHash,
+            posZeroVerdict.headSolidSpecHash
+          );
+          assert.notStrictEqual(
+            negZeroVerdict.manifestDigest,
+            posZeroVerdict.manifestDigest
+          );
+          assert.notStrictEqual(
+            negZeroVerdict.verdictDigest,
+            posZeroVerdict.verdictDigest
+          );
         }
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });

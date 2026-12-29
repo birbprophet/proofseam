@@ -817,5 +817,74 @@ it.live(
         latchedNegZeroPred.property,
         "unlatched-without-reset"
       );
+
+      const keyedMalformedSuffix = checkKeyedIsolation({
+        kind: "keyed-isolation",
+        seamId: "s",
+        initialState: { a: 1, b: 2 },
+        steps: [
+          { event: 0, targetKey: "a", state: { a: 2, b: 3 } },
+          { event: 1, state: { a: 2, b: 3 } },
+        ],
+      });
+      assert.isDefined(keyedMalformedSuffix);
+      assert.strictEqual(keyedMalformedSuffix.property, "ambiguous-target-key");
+
+      const keyedUnknownSuffix = checkKeyedIsolation({
+        kind: "keyed-isolation",
+        seamId: "s",
+        initialState: { a: 1, b: 2, c: 3 },
+        steps: [
+          { event: 0, targetKey: "a", state: { a: 2, c: 3 } },
+          { event: 1, targetKey: "b", state: { a: 2, c: 3 } },
+        ],
+      });
+      assert.isDefined(keyedUnknownSuffix);
+      assert.strictEqual(keyedUnknownSuffix.property, "unknown-target-key");
+
+      const latchedMalformedSuffix = checkLatchedProperty({
+        kind: "latched-property",
+        seamId: "s",
+        predicate: { op: "eq", path: "done", value: true },
+        projection: { kind: "path", path: "tick" },
+        initialState: { done: true, tick: 1 },
+        steps: [
+          { event: "drift", state: { done: true, tick: 2 } },
+          { event: "corrupt", state: null },
+        ],
+      });
+      assert.isDefined(latchedMalformedSuffix);
+      assert.strictEqual(latchedMalformedSuffix.property, "malformed-state");
+
+      const latchedMissingProjSuffix = checkLatchedProperty({
+        kind: "latched-property",
+        seamId: "s",
+        predicate: { op: "eq", path: "done", value: true },
+        projection: { kind: "path", path: "tick" },
+        initialState: { done: true, tick: 1 },
+        steps: [
+          { event: "drift", state: { done: true, tick: 2 } },
+          { event: "drop", state: { done: true } },
+        ],
+      });
+      assert.isDefined(latchedMissingProjSuffix);
+      assert.strictEqual(
+        latchedMissingProjSuffix.property,
+        "missing-projection"
+      );
+
+      const latchedBadPredSuffix = checkLatchedProperty({
+        kind: "latched-property",
+        seamId: "s",
+        predicate: { op: "gt", path: "x", value: 0 },
+        projection: { kind: "path", path: "tick" },
+        initialState: { x: 1, tick: 1 },
+        steps: [
+          { event: "unlatch", state: { x: 0, tick: 1 } },
+          { event: "bad", state: { x: "oops", tick: 1 } },
+        ],
+      });
+      assert.isDefined(latchedBadPredSuffix);
+      assert.strictEqual(latchedBadPredSuffix.property, "malformed-predicate");
     })
 );

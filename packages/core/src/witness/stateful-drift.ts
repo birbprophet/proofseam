@@ -353,7 +353,7 @@ export const traceDrift = ({
 
 const isJsonArray = (v: S.Json): v is S.JsonArray => A.isArray(v);
 
-const canonicalJsonSignedZero = (v: S.Json): string => {
+export const canonicalJsonSignedZero = (v: S.Json): string => {
   if (isJsonArray(v))
     return `[${A.join(
       A.map(v, (item) => canonicalJsonSignedZero(item)),
@@ -610,9 +610,14 @@ export const checkKeyedIsolation = (
           ? "empty key map"
           : "key map must contain at least 2 keys",
     });
-  let prevMap = initRes.map;
-  let prevKeys = initRes.keys;
-  const prefix: Array<S.Json> = [];
+  const prepared: Array<{
+    readonly key: string;
+    readonly event: S.Json;
+    readonly map: Readonly<Record<string, S.Json>>;
+    readonly keys: ReadonlyArray<string>;
+  }> = [];
+  let validPrevMap = initRes.map;
+  const validPrefix: Array<S.Json> = [];
   for (let i = 0; i < spec.steps.length; i += 1) {
     const step = spec.steps[i];
     if (step === undefined) break;
@@ -622,7 +627,7 @@ export const checkKeyedIsolation = (
         spec.seamId,
         "ambiguous-target-key",
         spec.initialState,
-        prefix,
+        validPrefix,
         {
           step: i,
           event: step.event,
@@ -632,42 +637,42 @@ export const checkKeyedIsolation = (
           reason: tk.reason,
         }
       );
-    const nextRes = extractKeyMap(step.state, spec.keyMapPath);
-    if (!nextRes.ok)
+    const extracted = extractKeyMap(step.state, spec.keyMapPath);
+    if (!extracted.ok)
       return nonEmptyTrace(
         spec.seamId,
-        nextRes.property,
+        extracted.property,
         spec.initialState,
-        prefix,
+        validPrefix,
         {
           step: i,
           targetKey: tk.key,
           event: step.event,
-          reason: nextRes.reason,
+          reason: extracted.reason,
         }
       );
-    if (nextRes.keys.length < 2)
+    if (extracted.keys.length < 2)
       return nonEmptyTrace(
         spec.seamId,
         "malformed-key-map",
         spec.initialState,
-        prefix,
+        validPrefix,
         {
           step: i,
           targetKey: tk.key,
           event: step.event,
           reason:
-            nextRes.keys.length === 0
+            extracted.keys.length === 0
               ? "empty key map"
               : "key map must contain at least 2 keys",
         }
       );
-    if (!Rec.has(prevMap, tk.key) && !Rec.has(nextRes.map, tk.key))
+    if (!Rec.has(validPrevMap, tk.key) && !Rec.has(extracted.map, tk.key))
       return nonEmptyTrace(
         spec.seamId,
         "unknown-target-key",
         spec.initialState,
-        prefix,
+        validPrefix,
         {
           step: i,
           targetKey: tk.key,
@@ -675,13 +680,28 @@ export const checkKeyedIsolation = (
           reason: `targetKey ${tk.key} does not exist in prior or post state map`,
         }
       );
+    prepared.push({
+      key: tk.key,
+      event: step.event,
+      map: extracted.map,
+      keys: extracted.keys,
+    });
+    validPrefix.push({ step: i, targetKey: tk.key, event: step.event });
+    validPrevMap = extracted.map;
+  }
+  let prevMap = initRes.map;
+  let prevKeys = initRes.keys;
+  const prefix: Array<S.Json> = [];
+  for (let i = 0; i < prepared.length; i += 1) {
+    const nextRes = prepared[i];
+    if (nextRes === undefined) break;
     const allKeys = A.sort(
       A.dedupe([...prevKeys, ...nextRes.keys]),
       Order.String
     );
     const mutations: Array<S.Json> = [];
     for (const key of allKeys) {
-      if (key === tk.key) continue;
+      if (key === nextRes.key) continue;
       const had = Rec.has(prevMap, key);
       const has = Rec.has(nextRes.map, key);
       const beforeVal = had ? prevMap[key] : undefined;
@@ -716,12 +736,12 @@ export const checkKeyedIsolation = (
         prefix,
         {
           step: i,
-          targetKey: tk.key,
-          event: step.event,
+          targetKey: nextRes.key,
+          event: nextRes.event,
           mutatedSiblings: mutations,
         }
       );
-    prefix.push({ step: i, targetKey: tk.key, event: step.event });
+    prefix.push({ step: i, targetKey: nextRes.key, event: nextRes.event });
     prevMap = nextRes.map;
     prevKeys = nextRes.keys;
   }
@@ -1021,8 +1041,18 @@ export const checkLatchedProperty = (
       latchedAtStep: -1,
     };
   }
-  let verifiedPostLatchSteps = 0;
-  const prefix: Array<S.Json> = [];
+  const prepared: Array<
+    | { readonly event: S.Json; readonly holds: false }
+    | {
+        readonly event: S.Json;
+        readonly holds: true;
+        readonly proj: {
+          readonly value: S.Json;
+          readonly canonical: string;
+        };
+      }
+  > = [];
+  const validPrefix: Array<S.Json> = [];
   for (let i = 0; i < spec.steps.length; i += 1) {
     const step = spec.steps[i];
     if (step === undefined) break;
@@ -1031,7 +1061,7 @@ export const checkLatchedProperty = (
         spec.seamId,
         "malformed-state",
         spec.initialState,
-        prefix,
+        validPrefix,
         {
           step: i,
           event: step.event,
@@ -1043,44 +1073,65 @@ export const checkLatchedProperty = (
         spec.seamId,
         "malformed-state",
         spec.initialState,
-        prefix,
+        validPrefix,
         {
           step: i,
           event: step.event,
           reason: "step state must be a JSON object",
         }
       );
-    const isReset =
-      spec.resetEvent !== undefined &&
-      matchesEvent(step.event, spec.resetEvent);
-    const predRes = evalStatePredicate(step.state, spec.predicate);
-    if (!predRes.ok)
+    const evaluatedPred = evalStatePredicate(step.state, spec.predicate);
+    if (!evaluatedPred.ok)
       return nonEmptyTrace(
         spec.seamId,
         "malformed-predicate",
         spec.initialState,
-        prefix,
+        validPrefix,
         {
           step: i,
           event: step.event,
-          reason: predRes.reason,
+          reason: evaluatedPred.reason,
         }
       );
+    if (evaluatedPred.holds) {
+      const evaluatedProj = evalStateProjection(step.state, spec.projection);
+      if (!evaluatedProj.ok)
+        return nonEmptyTrace(
+          spec.seamId,
+          "missing-projection",
+          spec.initialState,
+          validPrefix,
+          {
+            step: i,
+            event: step.event,
+            reason: evaluatedProj.reason,
+          }
+        );
+      prepared.push({
+        event: step.event,
+        holds: true,
+        proj: {
+          value: evaluatedProj.value,
+          canonical: evaluatedProj.canonical,
+        },
+      });
+    } else {
+      prepared.push({ event: step.event, holds: false });
+    }
+    validPrefix.push({ step: i, event: step.event });
+  }
+  let verifiedPostLatchSteps = 0;
+  const prefix: Array<S.Json> = [];
+  for (let i = 0; i < prepared.length; i += 1) {
+    const step = prepared[i];
+    if (step === undefined) break;
+    const isReset =
+      spec.resetEvent !== undefined &&
+      matchesEvent(step.event, spec.resetEvent);
+    const predRes = step;
     if (isReset) {
       if (predRes.holds) {
-        const projRes = evalStateProjection(step.state, spec.projection);
-        if (!projRes.ok)
-          return nonEmptyTrace(
-            spec.seamId,
-            "missing-projection",
-            spec.initialState,
-            prefix,
-            {
-              step: i,
-              event: step.event,
-              reason: projRes.reason,
-            }
-          );
+        const projRes = predRes.proj;
         latched = {
           value: projRes.value,
           canonical: projRes.canonical,
@@ -1104,20 +1155,7 @@ export const checkLatchedProperty = (
             observedLatched: false,
           }
         );
-      const projRes = evalStateProjection(step.state, spec.projection);
-      if (!projRes.ok)
-        return nonEmptyTrace(
-          spec.seamId,
-          "missing-projection",
-          spec.initialState,
-          prefix,
-          {
-            step: i,
-            event: step.event,
-            latchedAtStep: latched.latchedAtStep,
-            reason: projRes.reason,
-          }
-        );
+      const projRes = predRes.proj;
       if (projRes.canonical !== latched.canonical)
         return nonEmptyTrace(
           spec.seamId,
@@ -1134,19 +1172,7 @@ export const checkLatchedProperty = (
         );
       verifiedPostLatchSteps += 1;
     } else if (predRes.holds) {
-      const projRes = evalStateProjection(step.state, spec.projection);
-      if (!projRes.ok)
-        return nonEmptyTrace(
-          spec.seamId,
-          "missing-projection",
-          spec.initialState,
-          prefix,
-          {
-            step: i,
-            event: step.event,
-            reason: projRes.reason,
-          }
-        );
+      const projRes = predRes.proj;
       latched = {
         value: projRes.value,
         canonical: projRes.canonical,

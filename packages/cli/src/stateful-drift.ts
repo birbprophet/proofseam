@@ -651,7 +651,7 @@ const runAgg = E.fnUntraced(function* (m: typeof W.Aggregate.Type) {
   return hit;
 });
 
-const dig = (v: S.Json) => C.sha256Digest(C.canonicalJson(v));
+const dig = (v: S.Json) => C.sha256Digest(W.canonicalJsonSignedZero(v));
 const mkV = (v: C.GateVerdictInput) => E.fromResult(C.makeGateVerdict(v));
 const Int = S.Int.check(
   S.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })
@@ -747,7 +747,8 @@ const negCtrl = E.fnUntraced(function* (
         seamId: c.seamId ?? primary.seamId,
         ...(keyMapPath === undefined ? {} : { keyMapPath }),
         ...(targetKeyPath === undefined ? {} : { targetKeyPath }),
-        initialState: c.initialState ?? primary.initialState,
+        initialState:
+          c.initialState === undefined ? primary.initialState : c.initialState,
         steps: [first, ...rest],
       },
       STRICT
@@ -766,7 +767,8 @@ const negCtrl = E.fnUntraced(function* (
         predicate: c.predicate ?? primary.predicate,
         projection: c.projection ?? primary.projection,
         ...(resetEvent === undefined ? {} : { resetEvent }),
-        initialState: c.initialState ?? primary.initialState,
+        initialState:
+          c.initialState === undefined ? primary.initialState : c.initialState,
         steps: [first, ...rest],
       },
       STRICT
