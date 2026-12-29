@@ -1121,6 +1121,17 @@ const runTraceAuditCheck = (
       );
     })
   );
+const receiptFileId = (targetPath: string): string | undefined => {
+  try {
+    const st = fs.lstatSync(targetPath, {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    return st === undefined ? undefined : `${String(st.dev)}:${String(st.ino)}`;
+  } catch {
+    return undefined;
+  }
+};
 const runDeclaredChecks = (
   cwd: string,
   cfg: C.ProofseamConfig,
@@ -1141,18 +1152,26 @@ const runDeclaredChecks = (
       { concurrency: 1 }
     );
     const failedProducedReceipts = new Set<string>();
+    const failedProducedFileIds = new Set<string>();
     const diffs: Array<Sh.DeclaredCheckOutcome> = [];
     for (const diff of cfg.traceChecks?.diffs ?? []) {
       const outcome = yield* runTraceDiffCheck(cwd, diff, auditTimeoutMs);
       diffs.push(outcome);
-      if (!outcome.ok && diff.outReceipt !== undefined)
-        failedProducedReceipts.add(path.resolve(cwd, diff.outReceipt));
+      if (!outcome.ok && diff.outReceipt !== undefined) {
+        const resolved = path.resolve(cwd, diff.outReceipt);
+        failedProducedReceipts.add(resolved);
+        const fileId = receiptFileId(resolved);
+        if (fileId !== undefined) failedProducedFileIds.add(fileId);
+      }
     }
     const audits: Array<Sh.DeclaredCheckOutcome> = [];
     for (const audit of cfg.traceChecks?.audits ?? []) {
-      const staleReceipts = A.filter(audit.receipts ?? [], (r) =>
-        failedProducedReceipts.has(path.resolve(cwd, r))
-      );
+      const staleReceipts = A.filter(audit.receipts ?? [], (r) => {
+        const resolved = path.resolve(cwd, r);
+        if (failedProducedReceipts.has(resolved)) return true;
+        const fileId = receiptFileId(resolved);
+        return fileId !== undefined && failedProducedFileIds.has(fileId);
+      });
       if (staleReceipts.length > 0) {
         audits.push(
           checkOut(

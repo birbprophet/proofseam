@@ -529,6 +529,66 @@ it.effect(
         "gates array with circular extra property must fail without throwing"
       );
 
+      let gatesGetterInvoked = false;
+      const objWithGatesGetter = { version: 1 };
+      Object.defineProperty(objWithGatesGetter, "gates", {
+        get() {
+          gatesGetterInvoked = true;
+          return gatesWithLoop;
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      const gatesGetterRes = decodeObj(objWithGatesGetter, strictOpts);
+      assert.isTrue(
+        Result.isFailure(gatesGetterRes),
+        "gates accessor property must fail closed"
+      );
+      if (Result.isFailure(gatesGetterRes))
+        assert.include(
+          String(gatesGetterRes.failure),
+          "unsupported accessor property"
+        );
+      assert.isFalse(
+        gatesGetterInvoked,
+        "gates getter must not be invoked by ProofseamConfig decoding"
+      );
+
+      let fieldToleranceGetterInvoked = false;
+      const diffWithFieldToleranceGetter = {
+        seam: "pool",
+        refTrace: "r.jsonl",
+        portTrace: "p.jsonl",
+      };
+      Object.defineProperty(diffWithFieldToleranceGetter, "fieldTolerance", {
+        get() {
+          fieldToleranceGetterInvoked = true;
+          return ftCtor;
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      const fieldToleranceGetterRes = decodeObj(
+        {
+          version: 1,
+          traceChecks: { diffs: [diffWithFieldToleranceGetter] },
+        },
+        strictOpts
+      );
+      assert.isTrue(
+        Result.isFailure(fieldToleranceGetterRes),
+        "fieldTolerance accessor property must fail closed"
+      );
+      if (Result.isFailure(fieldToleranceGetterRes))
+        assert.include(
+          String(fieldToleranceGetterRes.failure),
+          "unsupported accessor property"
+        );
+      assert.isFalse(
+        fieldToleranceGetterInvoked,
+        "fieldTolerance getter must not be invoked by ProofseamConfig decoding"
+      );
+
       const gatesWithProtoKey: Array<object> = [
         { kind: "boundary", input: "a.json" },
       ];

@@ -928,3 +928,78 @@ it.live(
     ).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT
 );
+
+it.live(
+  "check refuses hard-linked stale receipt aliases when producer trace-diff fails",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        setupValidRepo(dir);
+        const makeConfig = (auditReceipt: string) =>
+          JSON.stringify({
+            version: 1,
+            mode: "gate",
+            gates: [{ kind: "boundary", input: ".proofseam/boundary.json" }],
+            traceChecks: {
+              diffs: [
+                {
+                  seam: "pool",
+                  refTrace: "traces/ref.jsonl",
+                  portTrace: "traces/port.jsonl",
+                  refEntry: "src/pool.ts",
+                  portEntry: "src/app.ts",
+                  outReceipt: ".proofseam/pool.json",
+                },
+              ],
+              audits: [
+                {
+                  manifest: "formal/trace-seams.json",
+                  receipts: [auditReceipt],
+                },
+              ],
+            },
+          });
+        putFile(dir)("proofseam.json", makeConfig(".proofseam/pool.json"));
+        const first = yield* runCli(["check", "--cwd", dir, "--json"]);
+        assert.strictEqual(first.exitCode, 0, first.output);
+        assert.isTrue(first.check?.ok);
+
+        const receiptPath = path.join(dir, ".proofseam/pool.json");
+        const aliasPath = path.join(dir, ".proofseam/pool-alias.json");
+        assert.isTrue(fs.existsSync(receiptPath));
+        const priorReceipt = fs.readFileSync(receiptPath, "utf8");
+        fs.linkSync(receiptPath, aliasPath);
+
+        putFile(dir)(
+          "proofseam.json",
+          makeConfig(".proofseam/pool-alias.json")
+        );
+        putFile(dir)("traces/ref.jsonl", "not-valid-jsonl\n");
+
+        const second = yield* runCli(["check", "--cwd", dir, "--json"]);
+        assert.strictEqual(second.exitCode, 2, second.output);
+        assert.strictEqual(fs.readFileSync(aliasPath, "utf8"), priorReceipt);
+        assert.isDefined(second.check);
+        assert.isFalse(second.check.ok);
+        const checks = second.check.checks ?? [];
+        const byKey = (kind: string, id: string) =>
+          Arr.findFirst(checks, (c) => c.kind === kind && c.id === id);
+
+        const boundary = byKey("gate:boundary", ".proofseam/boundary.json");
+        assert.isTrue(boundary._tag === "Some" && boundary.value.ok);
+
+        const poolDiff = byKey("trace-diff", "pool");
+        assert.isTrue(poolDiff._tag === "Some" && !poolDiff.value.ok);
+
+        const poolAudit = byKey("trace-audit", "formal/trace-seams.json");
+        assert.isTrue(poolAudit._tag === "Some" && !poolAudit.value.ok);
+        if (poolAudit._tag === "Some") {
+          assert.include(
+            poolAudit.value.summary,
+            "stale receipt: producer trace-diff failed for .proofseam/pool-alias.json"
+          );
+        }
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);

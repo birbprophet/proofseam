@@ -416,6 +416,8 @@ const configPrecheckError = (
       if (FORBIDDEN_PROTO_KEYS.has(key))
         return `prototype-polluting key in proofseam.json: ${key}`;
       const descriptor = Object.getOwnPropertyDescriptor(current, key);
+      if (descriptor?.get !== undefined || descriptor?.set !== undefined)
+        return "ProofseamConfig contains unsupported accessor property";
       const child: unknown = descriptor?.value;
       if (typeof child === "object" && child !== null) {
         stack.push({
