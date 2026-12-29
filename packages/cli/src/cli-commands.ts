@@ -23,6 +23,7 @@ import {
   evaluateHostPremiseWitnessOnDisk,
   evaluateEnvBindingOnDisk,
   evaluateCacheScopeKeyOnDisk,
+  evaluateConfigParityOnDisk,
   evaluateRefinementPreconditionOnDisk,
   evaluateSeamManifestOnDisk,
   evaluateTestReceiptIntegrityOnDisk,
@@ -594,6 +595,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "env-binding": new Set(["cwd"]),
   "test-receipt-integrity": new Set(["cwd"]),
   "cache-scope-key": new Set(["cwd"]),
+  "config-parity": new Set(["cwd"]),
 };
 
 const findDisallowedGateOption = (
@@ -666,6 +668,11 @@ type GateMode =
     }
   | {
       readonly gate: "cache-scope-key";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "config-parity";
       readonly input: string | undefined;
       readonly cwd: string | undefined;
     }
@@ -823,6 +830,14 @@ const parseGateMode = (
         cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
       };
     }
+    if (name === "config-parity") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
     return name === "stateful-drift"
       ? { gate: name, input, knownViolations: g(cfg.knownViolations) }
       : { gate: name, input };
@@ -927,6 +942,16 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
         mode.cwd === undefined
           ? C.evaluateCacheScopeKeySeamJson(raw.success)
           : evaluateCacheScopeKeyOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "config-parity") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateConfigParitySeamJson(raw.success)
+          : evaluateConfigParityOnDisk({
               cwd: mode.cwd,
               raw: raw.success,
             });

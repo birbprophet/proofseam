@@ -26653,6 +26653,196 @@
           "killedBy": "CLI gate stateful-drift evaluates keyed-isolation and latched-property with negative controls, strict JSON, and known-violations"
         }
       ]
+    },
+    "packages/core/src/contract/config-parity-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/config-parity-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "accepts cross-language constants, exact BigInt/decimal, enums, and tables with permutation-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) found.add(key);",
+          "replace": "if (false) found.add(key);",
+          "killedBy": "rejects prototype-pollution keys, excess properties, traversal paths, and preserves canonical schema diagnostics"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (typeof seg === \"number\") return \"[*]\";",
+          "replace": "if (typeof seg === \"number\") return `[${String(seg)}]`;",
+          "killedBy": "rejects prototype-pollution keys, excess properties, traversal paths, and preserves canonical schema diagnostics"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (input.parityTable.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (group.length > 1) {\n      violations.push({\n        code: \"duplicate-symbol\",",
+          "replace": "if (false) {\n      violations.push({\n        code: \"duplicate-symbol\",",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (uniqueBindings.length < 2) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "  return {\n    ok: false,\n    code: \"type-mismatch\",\n    message: `Type mismatch: expected ${expected.kind}, got ${actual.kind}`,\n  };",
+          "replace": "  return { ok: true };",
+          "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (Result.isFailure(e) || Result.isFailure(a) || e.success !== a.success) {",
+          "replace": "if (false) {",
+          "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    const useOrdered =\n      ordered || expected.ordered === true || actual.ordered === true;",
+          "replace": "const useOrdered = false;",
+          "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (sCode(src, i) === 0x2f && sCode(src, i + 1) === 0x2d) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (rhsStop?.kind === \"ident\" && rhsStop.text === \"where\")",
+          "replace": "if (false)",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    if (c === 0x2f && sCode(src, i + 1) === 0x2a) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (decl[\"kind\"] !== \"const\") {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (prop[\"computed\"] === true)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "        if (seen.has(key))\n          return extFail(\n            \"ambiguous-definition\",\n            `Duplicate key in JSON source: ${key}`\n          );",
+          "replace": "        if (false)\n          return extFail(\n            \"ambiguous-definition\",\n            `Duplicate key in JSON source: ${key}`\n          );",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "      if (FORBIDDEN_KEYS.has(key))\n        return extFail(\n          \"invalid-selector\",\n          `Forbidden prototype key in selector: ${key}`\n        );\n      segs.push({ kind: \"key\", key });\n      i += key.length;\n      continue;\n    }\n    if (ch === \"[\") {",
+          "replace": "      if (false)\n        return extFail(\n          \"invalid-selector\",\n          `Forbidden prototype key in selector: ${key}`\n        );\n      segs.push({ kind: \"key\", key });\n      i += key.length;\n      continue;\n    }\n    if (ch === \"[\") {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (externalSources !== undefined && input.sources !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (seenSourcePaths.has(s.path)) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    if (\n      s.content !== null &&\n      s.content.length > MAX_CONFIG_PARITY_SOURCE_CHARS\n    ) {",
+          "replace": "    if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    if (\n      nextTok?.kind === \"symbol\" &&\n      (nextTok.text === \"(\" || nextTok.text === \"{\")\n    )",
+          "replace": "if (false)",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    if (\n      !Number.isSafeInteger(signedNum) ||\n      BigInt(signedNum) !== parsedInt.success\n    )",
+          "replace": "if (false)",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Lean constant defined ${String(matches.length)} times: ${selector}`\n    );",
+          "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Lean constant defined ${String(matches.length)} times: ${selector}`\n    );",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
+          "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        }
+      ]
+    },
+    "packages/cli/src/config-parity-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"config-parity\": new Set([\"cwd\"]),",
+          "replace": "\"config-parity\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "evaluates config-parity in inline mode for passing and drifting manifests"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"config-parity\",\n",
+          "replace": "",
+          "killedBy": "evaluates config-parity in inline mode for passing and drifting manifests"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseConfigParitySeam(verifiedCwd.failure);",
+          "replace": "  if (false)\n    return C.refuseConfigParitySeam(\"\");",
+          "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseConfigParitySeam(outcome.message);",
+          "replace": "    if (false)\n      return C.refuseConfigParitySeam(\"\");",
+          "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "      content: outcome._tag === \"ok\" ? outcome.content : null,\n    });\n  }\n  return C.evaluateConfigParitySeamWithSources({",
+          "replace": "      content: outcome._tag === \"ok\" ? outcome.content : \"\",\n    });\n  }\n  return C.evaluateConfigParitySeamWithSources({",
+          "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
+        }
+      ]
     }
   }
 }
