@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
@@ -624,6 +625,11 @@ it("parseDiffArgs and parseLimitsArgs validate options and fail closed on invali
     ["--ref", "/bin/ref", "--jobs", "abc"],
     ["--ref", "/bin/ref", "--jobs", String(MAX_LIMITS_JOBS + 1)],
     ["--ref", "/bin/ref", "--jobs", "999999"],
+    ["--ref", "/bin/ref", "--extra-arg", "-j"],
+    ["--ref", "/bin/ref", "--extra-arg", "-j8"],
+    ["--ref", "/bin/ref", "--extra-arg", "-j=8"],
+    ["--ref", "/bin/ref", "--extra-arg", "--jobs"],
+    ["--ref", "/bin/ref", "--extra-arg", "--jobs=8"],
     ["--ref", "/bin/ref", "--unknown"],
   ];
   for (const argv of badLimitsCases) {
@@ -1280,6 +1286,47 @@ it.effect(
       assert.deepStrictEqual(abortedRows, ["a.ndjson"]);
       assert.deepStrictEqual(probedFiles, ["a.ndjson", "b.ndjson"]);
       assert.strictEqual(abortSummary.failureReason, "interrupted by SIGTERM");
+
+      const lateBudgetSummary = yield* Effect.promise(() =>
+        compareLimits({
+          files: ["slow-final.ndjson"],
+          flags: ["max-steps"],
+          caps: { "max-steps": 1 },
+          fileTimeoutMs: 100,
+          probe: async ({ side }) => {
+            if (side === "cand") {
+              await new Promise<void>((resolveDelay) => {
+                setTimeout(resolveDelay, 200);
+              });
+            }
+            return { status: "accept", stdoutSha256: "ok" };
+          },
+        })
+      );
+      assert.isFalse(lateBudgetSummary.ok);
+      assert.strictEqual(lateBudgetSummary.checked, 0);
+      assert.strictEqual(lateBudgetSummary.budgeted, 1);
+      assert.strictEqual(lateBudgetSummary.rows.length, 1);
+      assert.strictEqual(lateBudgetSummary.rows[0]?.status, "BUDGET");
+
+      const implicitAbortSummary = yield* Effect.promise(() =>
+        compareLimits({
+          files: ["a.ndjson", "b.ndjson"],
+          flags: ["max-steps"],
+          caps: { "max-steps": 4 },
+          probe: () => Promise.resolve({ status: "error", reason: "aborted" }),
+        })
+      );
+      assert.isTrue(implicitAbortSummary.aborted);
+      assert.isFalse(implicitAbortSummary.ok);
+      assert.strictEqual(implicitAbortSummary.checked, 0);
+      assert.strictEqual(implicitAbortSummary.timedOut, 0);
+      assert.strictEqual(implicitAbortSummary.budgeted, 0);
+      assert.strictEqual(implicitAbortSummary.errored, 0);
+      assert.strictEqual(
+        implicitAbortSummary.failureReason,
+        "interrupted by signal"
+      );
     }),
   TIMEOUT
 );
@@ -1587,9 +1634,36 @@ it.effect(
 const isPidAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
+  }
+  if (process.platform === "win32") return true;
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+      const closeParen = Str.lastIndexOf(")")(stat);
+      if (Option.isSome(closeParen)) {
+        const rest = Str.trim(Str.slice(closeParen.value + 1)(stat));
+        if (Str.startsWith("Z")(rest) || Str.startsWith("X")(rest)) {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const res = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (res.status !== 0) return false;
+    const procState = Str.trim(res.stdout);
+    if (procState === "" || Str.startsWith("Z")(procState)) return false;
+    return true;
+  } catch {
+    return true;
   }
 };
 
@@ -2019,6 +2093,121 @@ it.effect(
               `leftover child PIDs after ${sig}: ${JSON.stringify(spawnedPids)}`
             );
           }
+
+          for (const forbidden of ["--jobs=8", "-j"] as const) {
+            const rejectedRes = spawnSync(
+              "bun",
+              [
+                "run",
+                SCRIPT,
+                "limits",
+                "--ref",
+                streamBin,
+                "--bin",
+                streamBin,
+                "--files",
+                f1,
+                "--flags",
+                "steps",
+                "--max-cap",
+                "1",
+                "--extra-arg",
+                forbidden,
+              ],
+              { encoding: "utf8" }
+            );
+            assert.strictEqual(
+              rejectedRes.status,
+              2,
+              rejectedRes.stdout + rejectedRes.stderr
+            );
+          }
+
+          const argvLog = path.join(dir, "argv.log");
+          const argvBin = makeStub(
+            "argv.sh",
+            Arr.join(
+              [`printf "%s\\n" "$@" >> "${argvLog}"`, 'echo "ok"', "exit 0"],
+              "\n"
+            )
+          );
+          const argvRes = spawnSync(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              argvBin,
+              "--bin",
+              argvBin,
+              "--files",
+              f1,
+              "--flags",
+              "steps",
+              "--max-cap",
+              "1",
+              "--jobs",
+              "2",
+              "--extra-arg",
+              "--strict-axioms",
+            ],
+            { encoding: "utf8" }
+          );
+          assert.strictEqual(
+            argvRes.status,
+            0,
+            argvRes.stdout + argvRes.stderr
+          );
+          const argvLines = Arr.filter(
+            Str.split("\n")(fs.readFileSync(argvLog, "utf8")),
+            (line) => line !== ""
+          );
+          const strictIdx = argvLines.indexOf("--strict-axioms");
+          const jobsIdx = argvLines.indexOf("--jobs");
+          assert.isTrue(strictIdx !== -1);
+          assert.isTrue(jobsIdx > strictIdx);
+          assert.strictEqual(argvLines[jobsIdx + 1], "1");
+
+          const isolatedTmp = path.join(dir, "isolated-tmp");
+          fs.mkdirSync(isolatedTmp, { recursive: true });
+          const failBin = makeStub("fail.sh", "exit 1");
+          const failRes = spawnSync(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              failBin,
+              "--bin",
+              failBin,
+              "--files",
+              f1,
+              "--flags",
+              "steps",
+              "--max-cap",
+              "1",
+            ],
+            {
+              encoding: "utf8",
+              env: {
+                ...process.env,
+                TMPDIR: isolatedTmp,
+                TMP: isolatedTmp,
+                TEMP: isolatedTmp,
+              },
+            }
+          );
+          assert.strictEqual(
+            failRes.status,
+            1,
+            failRes.stdout + failRes.stderr
+          );
+          const leftovers = Arr.filter(fs.readdirSync(isolatedTmp), (entry) =>
+            Str.startsWith("arena-limits-")(entry)
+          );
+          assert.deepStrictEqual(leftovers, []);
         }),
       (dir) =>
         Effect.sync(() => {

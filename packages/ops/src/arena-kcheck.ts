@@ -583,10 +583,16 @@ const elapsedMs = (startNanos: bigint, endNanos: bigint): number =>
 
 const killChildProcess = (
   child: ReturnType<typeof spawn>,
-  signal: NodeJS.Signals = "SIGKILL"
+  signal: NodeJS.Signals = "SIGKILL",
+  detached = false
 ): void => {
   const pid = child.pid;
-  if (process.platform !== "win32" && pid !== undefined && pid > 0) {
+  if (
+    detached &&
+    process.platform !== "win32" &&
+    pid !== undefined &&
+    pid > 0
+  ) {
     try {
       process.kill(-pid, signal);
       return;
@@ -607,7 +613,10 @@ const killChildProcess = (
 };
 
 interface ChildTracker {
-  readonly register: (child: ReturnType<typeof spawn>) => void;
+  readonly register: (
+    child: ReturnType<typeof spawn>,
+    detached?: boolean
+  ) => void;
   readonly unregister: (child: ReturnType<typeof spawn>) => void;
   readonly onAbort: (fn: () => void) => () => void;
   readonly isAborted: () => boolean;
@@ -616,15 +625,15 @@ interface ChildTracker {
 }
 
 const createChildTracker = (): ChildTracker => {
-  const active = new Set<ReturnType<typeof spawn>>();
+  const active = new Map<ReturnType<typeof spawn>, boolean>();
   const listeners = new Set<() => void>();
   let aborted = false;
   let abortReason: string | null = null;
   return {
-    register: (child) => {
-      active.add(child);
+    register: (child, detached = false) => {
+      active.set(child, detached);
       if (aborted) {
-        killChildProcess(child, "SIGKILL");
+        killChildProcess(child, "SIGKILL", detached);
       }
     },
     unregister: (child) => {
@@ -646,8 +655,8 @@ const createChildTracker = (): ChildTracker => {
       if (aborted) return;
       aborted = true;
       abortReason = reason;
-      for (const child of active) {
-        killChildProcess(child, "SIGKILL");
+      for (const [child, detached] of active) {
+        killChildProcess(child, "SIGKILL", detached);
       }
       for (const fn of listeners) {
         fn();
@@ -1808,12 +1817,14 @@ const runOneParityCase = (options: {
           let settled = false;
           let unsubscribeAbort: (() => void) | undefined;
 
+          const detached =
+            process.platform !== "win32" && options.tracker !== undefined;
           const child = spawn(
             options.bin,
             [...options.flags, options.fullPath],
             {
               stdio: ["ignore", "pipe", "pipe"],
-              detached: process.platform !== "win32",
+              detached,
             }
           );
 
@@ -1870,10 +1881,10 @@ const runOneParityCase = (options: {
             }
           });
 
-          options.tracker?.register(child);
+          options.tracker?.register(child, detached);
           if (options.tracker !== undefined) {
             unsubscribeAbort = options.tracker.onAbort(() => {
-              killChildProcess(child, "SIGKILL");
+              killChildProcess(child, "SIGKILL", detached);
             });
           }
 
@@ -1881,7 +1892,7 @@ const runOneParityCase = (options: {
             if (!settled) {
               settled = true;
               cleanup();
-              killChildProcess(child, "SIGKILL");
+              killChildProcess(child, "SIGKILL", detached);
             }
           });
         }
@@ -3010,6 +3021,12 @@ export const parseDiffArgs = (
   };
 };
 
+const isForwardedJobsArg = (arg: string): boolean =>
+  arg === "-j" ||
+  arg === "--jobs" ||
+  Str.startsWith("-j")(arg) ||
+  Str.startsWith("--jobs=")(arg);
+
 export const parseLimitsArgs = (
   args: ReadonlyArray<string>
 ): ParseResult<LimitsCliOptions> => {
@@ -3148,6 +3165,12 @@ export const parseLimitsArgs = (
     } else if (arg === "--extra-arg") {
       const val = readArgValue(args, i, arg);
       if (!val.ok) return val;
+      if (isForwardedJobsArg(val.value)) {
+        return {
+          ok: false,
+          error: `--extra-arg cannot override child concurrency (${val.value}); use --jobs instead`,
+        };
+      }
       extraArgs.push(val.value);
       i += 1;
     } else if (arg === "--fail-on-regression") {
@@ -3486,6 +3509,7 @@ export const compareLimits = async (options: {
     maxRegression: number;
     firstFailure: string | null;
     nextFileIndex: number;
+    sawAborted: boolean;
   }
   const state: LimitRunState = {
     checked: 0,
@@ -3498,7 +3522,10 @@ export const compareLimits = async (options: {
     maxRegression: 0,
     firstFailure: null,
     nextFileIndex: 0,
+    sawAborted: false,
   };
+  const isRunAborted = (): boolean =>
+    state.sawAborted || options.isAborted?.() === true;
 
   const recordRow = (
     fileIdx: number,
@@ -3533,6 +3560,12 @@ export const compareLimits = async (options: {
 
   const runFile = async (fileIdx: number, file: string): Promise<void> => {
     const fileStarted = readMonotonicNanos();
+    const deadlineNanos =
+      fileTimeoutMs === undefined
+        ? undefined
+        : fileStarted + BigInt(fileTimeoutMs) * 1_000_000n;
+    const isFileBudgetExpired = (): boolean =>
+      deadlineNanos !== undefined && readMonotonicNanos() >= deadlineNanos;
     const getRemainingFileMs = (): number | undefined => {
       if (fileTimeoutMs === undefined) return undefined;
       const usedMs = elapsedMs(fileStarted, readMonotonicNanos());
@@ -3544,11 +3577,15 @@ export const compareLimits = async (options: {
       flag: LimitFlag,
       limit: number
     ): Promise<LimitProbeResult> => {
-      if (options.isAborted?.() === true) {
+      if (isRunAborted()) {
+        state.sawAborted = true;
         return { status: "error", reason: "aborted" };
       }
       const remainingFileMs = getRemainingFileMs();
-      if (remainingFileMs !== undefined && remainingFileMs <= 0) {
+      if (
+        (remainingFileMs !== undefined && remainingFileMs <= 0) ||
+        isFileBudgetExpired()
+      ) {
         return { status: "error", reason: "budget_exceeded" };
       }
       const probeReq =
@@ -3556,18 +3593,28 @@ export const compareLimits = async (options: {
           ? { side, file, flag, limit }
           : { side, file, flag, limit, remainingFileMs };
       const res = await options.probe(probeReq);
-      if (options.isAborted?.() === true) {
+      if (
+        isRunAborted() ||
+        (res.status === "error" && res.reason === "aborted")
+      ) {
+        state.sawAborted = true;
         return { status: "error", reason: "aborted" };
+      }
+      if (isFileBudgetExpired()) {
+        return { status: "error", reason: "budget_exceeded" };
       }
       return res;
     };
 
     for (let flagIdx = 0; flagIdx < options.flags.length; flagIdx += 1) {
-      if (options.isAborted?.() === true) return;
+      if (isRunAborted()) return;
       const flag = options.flags[flagIdx];
       if (flag === undefined) continue;
       const remainingBeforeFlag = getRemainingFileMs();
-      if (remainingBeforeFlag !== undefined && remainingBeforeFlag <= 0) {
+      if (
+        (remainingBeforeFlag !== undefined && remainingBeforeFlag <= 0) ||
+        isFileBudgetExpired()
+      ) {
         recordRow(fileIdx, flagIdx, {
           file,
           flag,
@@ -3588,7 +3635,8 @@ export const compareLimits = async (options: {
         probe: (limit) => guardedProbe("ref", flag, limit),
       });
       if (!refRes.ok) {
-        if (refRes.reason === "aborted" || options.isAborted?.() === true) {
+        if (refRes.reason === "aborted" || isRunAborted()) {
+          state.sawAborted = true;
           return;
         }
         const status = failureStatusForSearch(refRes);
@@ -3616,7 +3664,8 @@ export const compareLimits = async (options: {
         probe: (limit) => guardedProbe("cand", flag, limit),
       });
       if (!candRes.ok) {
-        if (candRes.reason === "aborted" || options.isAborted?.() === true) {
+        if (candRes.reason === "aborted" || isRunAborted()) {
+          state.sawAborted = true;
           return;
         }
         const status = failureStatusForSearch(candRes);
@@ -3641,9 +3690,12 @@ export const compareLimits = async (options: {
 
       if (candRes.minAccepted > refRes.minAccepted) {
         const refAtCand = await guardedProbe("ref", flag, candRes.minAccepted);
-        if (options.isAborted?.() === true) return;
+        if (isRunAborted()) return;
         if (refAtCand.status === "error") {
-          if (refAtCand.reason === "aborted") return;
+          if (refAtCand.reason === "aborted") {
+            state.sawAborted = true;
+            return;
+          }
           let status: "TIMEOUT" | "BUDGET" | "ERROR" = "ERROR";
           if (refAtCand.reason === "budget_exceeded") {
             status = "BUDGET";
@@ -3736,7 +3788,7 @@ export const compareLimits = async (options: {
 
   const runWorker = async (): Promise<void> => {
     for (;;) {
-      if (options.isAborted?.() === true) return;
+      if (isRunAborted()) return;
       const idx = state.nextFileIndex;
       if (idx >= options.files.length) return;
       state.nextFileIndex += 1;
@@ -3776,7 +3828,7 @@ export const compareLimits = async (options: {
     (entry) => entry.row
   );
 
-  const aborted = options.isAborted?.() === true;
+  const aborted = isRunAborted();
   const abortReason = aborted ? (options.abortReason?.() ?? "signal") : null;
   const ok =
     !aborted &&
@@ -4157,6 +4209,11 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
     return fail(`reference binary is not executable: ${refBin}`);
   }
 
+  const exitWithError = (message: string, code = 1): void => {
+    process.stderr.write(`error: ${message}\n`);
+    process.exitCode = code;
+  };
+
   const work = mkdtempSync(join(tmpdir(), "arena-limits-"));
   try {
     const selectedFiles: Array<string> = [];
@@ -4165,14 +4222,16 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
       for (const item of opts.files) {
         const resolved = resolve(item);
         if (!isReadableFile(resolved)) {
-          return fail(`file is not readable: ${resolved}`);
+          exitWithError(`file is not readable: ${resolved}`);
+          return;
         }
         selectedFiles.push(resolved);
       }
     } else if (opts.corpusDirFlag !== "") {
       const resolvedDir = resolve(opts.corpusDirFlag);
       if (!isReadableDir(resolvedDir)) {
-        return fail(`--corpus-dir is not readable: ${resolvedDir}`);
+        exitWithError(`--corpus-dir is not readable: ${resolvedDir}`);
+        return;
       }
       const loaded = await loadCorpusCases(
         resolvedDir,
@@ -4192,7 +4251,7 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
       const addCorpusFromCache = async (
         name: "arena" | typeof DEFAULT_ROUND_NAME,
         required: boolean
-      ): Promise<void> => {
+      ): Promise<boolean> => {
         const dirFlag = name === DEFAULT_ROUND_NAME ? opts.roundDirFlag : "";
         const archiveFlag =
           name === DEFAULT_ROUND_NAME ? opts.roundArchiveFlag : "";
@@ -4211,11 +4270,12 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
         const hasArchive = isReadableNonEmptyFile(archivePath);
         if (!hasDir && !hasArchive) {
           if (required) {
-            return fail(
+            exitWithError(
               `corpus ${name} not found (checked ${targetDir} and ${archivePath})`
             );
+            return false;
           }
-          return;
+          return true;
         }
         if (hasArchive) {
           await verifyArchiveDigest(
@@ -4238,15 +4298,16 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
         for (const item of loaded.cases) {
           if (item.expected === "accept") selectedFiles.push(item.fullPath);
         }
+        return true;
       };
 
       if (mode === "arena") {
-        await addCorpusFromCache("arena", true);
+        if (!(await addCorpusFromCache("arena", true))) return;
       } else if (mode === DEFAULT_ROUND_NAME) {
-        await addCorpusFromCache(DEFAULT_ROUND_NAME, true);
+        if (!(await addCorpusFromCache(DEFAULT_ROUND_NAME, true))) return;
       } else if (mode === "all") {
-        await addCorpusFromCache("arena", true);
-        await addCorpusFromCache(DEFAULT_ROUND_NAME, false);
+        if (!(await addCorpusFromCache("arena", true))) return;
+        if (!(await addCorpusFromCache(DEFAULT_ROUND_NAME, false))) return;
       } else {
         const resolved = resolve(mode);
         if (isReadableFile(resolved)) {
@@ -4261,17 +4322,19 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
             if (item.expected === "accept") selectedFiles.push(item.fullPath);
           }
         } else {
-          return fail(
+          exitWithError(
             `unknown --corpus value (expected arena, ${DEFAULT_ROUND_NAME}, all, or readable path): ${mode}`,
             2
           );
+          return;
         }
       }
     }
 
     const sortedUnique = Arr.sort([...new Set(selectedFiles)], Str.Order);
     if (sortedUnique.length === 0) {
-      return fail("no files selected for limits check", 2);
+      exitWithError("no files selected for limits check", 2);
+      return;
     }
     const finalFiles =
       opts.sample === undefined || opts.sample >= sortedUnique.length
@@ -4352,9 +4415,9 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
             fullPath: file,
             expected: "accept",
             flags: [
+              ...opts.extraArgs,
               "--jobs",
               "1",
-              ...opts.extraArgs,
               `--${flag}`,
               String(limit),
             ],
@@ -4388,10 +4451,12 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
 
     if (summary.aborted) {
       const reason = tracker.reason();
-      process.exit(reason === "SIGTERM" ? 143 : 130);
+      process.exitCode = reason === "SIGTERM" ? 143 : 130;
+      return;
     }
     if (!summary.ok) {
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
