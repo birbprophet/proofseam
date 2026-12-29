@@ -22,3 +22,22 @@ When you finish a task, file each thing that slowed you down (flaky test, broken
 
 - Comment on an open complaint instead of filing a duplicate. Subagents report to their parent; the nightly run files none.
 - No secrets or customer data in an issue. Report security holes to the user, never in an issue.
+
+## Design Principles
+
+- Prefer single-engine kernel reductions (`nbe/`) over speculative dual-engine fast paths when both share the trust boundary; a second engine doubles the soundness surface and drifts on edge cases.
+- Prefer fallible `#[cold]` reservations (`len < cap` fast path + `try_reserve` returning `Fail::Nodes`) over infallible `Vec`/`Box` growth in `proofseam-kcheck-core` so OOM fails closed without aborting or adding hot-path instructions.
+- Prefer clean-room Apache/MIT engineering over inspecting restricted-license kernels; never clone, read, or reference `bee-lean`.
+- Prefer monotone budget cliffs and deterministic cost counters over heuristic or wall-clock cutoffs so identical inputs hit identical accept/reject boundaries across machines.
+- Prefer structural AST or grammar validation over regex heuristics when mutating or extracting TS, Rust, or Lean contracts; fail closed on unparseable constructs rather than risking silent mis-edits.
+
+## Subsystem Goals
+
+- **Kernel Checker (`proofseam-kcheck-core`):**
+  - **Command:** paired `perf stat -e instructions:u,cycles:u` on full 6.74 GB Mathlib (or `valgrind --tool=cachegrind` on `std.ndjson` when PMU is unavailable), plus `arena-kcheck parity` and `limits`.
+  - **Metric:** retired `instructions:u` (`< 200 G` full Mathlib), `cycles:u`, and 1-job / 8-job wall time.
+  - **Anti-gaming invariants:** `492/492` Arena (`0` wrong accepts, `0` diffs), `238/238` Round (`0` diffs), `330/330` exact budget cliffs preserved, `Peak RSS <= +5%`, `#![no_std]` + `#![forbid(unsafe_code)]`, `level.rs` unchanged, `kcheck-alloc` and `cargo clippy -- -D warnings` green.
+- **Contracts, Witness & Verifier (`@proofseam/core`, `@proofseam/cli`):**
+  - **Command:** `vp exec toolchain lint && vp exec toolchain guard && vp exec formal`.
+  - **Metric:** `100%` of `specs.json` formal break triples killed (`0` survivors), `ready.yml` wall `< 120s`, `<= 40` concurrent CI jobs (`<= 25` formal shards).
+  - **Anti-gaming invariants:** `specs-anchors` and `contract-lock` strictly monotonic, zero `standard.exempt`, zero comments (`no-comments`), zero nondeterministic globals (`dogfood`).
