@@ -9,29 +9,156 @@ import { exhaustive } from "../exhaustive.fake.ts";
 import { checkTapeRuns, type Tape } from "../tape-replay.fake.ts";
 import * as C from "./adversarial-seam-harness.ts";
 
-const Ledger = S.Struct({
-  journal: S.NullOr(S.Record(S.String, S.Json)),
-  boots: S.Int,
-  spent: S.Record(S.String, S.Int),
-  grants: C.SeamObservation.fields.grants,
-  events: C.SeamObservation.fields.events,
-  subjects: S.Record(S.String, S.Int),
-  gov: S.Struct({
-    ...C.SeamObservation.fields.governance.fields,
-    atMs: S.Int,
-  }),
-});
-type Ledger = typeof Ledger.Type;
-const readLedger = S.decodeUnknownSync(Ledger);
+type LedgerGrant = {
+  readonly client: string;
+  readonly externalId: string;
+  readonly pool: string;
+  readonly amount: number;
+};
+type LedgerEvent = {
+  readonly eventId: string;
+  readonly stream: string;
+  readonly nonce: number;
+  readonly subject: string;
+  readonly version: number;
+};
+interface Ledger {
+  readonly journal: Readonly<Record<string, S.Json>> | null;
+  readonly boots: number;
+  readonly spent: Readonly<Record<string, number>>;
+  readonly grants: ReadonlyArray<LedgerGrant>;
+  readonly events: ReadonlyArray<LedgerEvent>;
+  readonly subjects: Readonly<Record<string, number>>;
+  readonly gov: {
+    readonly epoch: number;
+    readonly mode: C.SeamMode;
+    readonly proposalId: string | null;
+    readonly atMs: number;
+  };
+}
+const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Arr.isArray(v);
+const isJsonRecord = (v: unknown): v is Readonly<Record<string, S.Json>> =>
+  isPlainRecord(v);
+const isIntMap = (v: unknown): v is Readonly<Record<string, number>> => {
+  if (!isPlainRecord(v)) return false;
+  for (const k in v) {
+    if (!Rec.has(v, k)) continue;
+    const n = v[k];
+    if (typeof n !== "number" || !Number.isInteger(n)) return false;
+  }
+  return true;
+};
+const isGrants = (v: unknown): v is ReadonlyArray<LedgerGrant> => {
+  if (!Arr.isArray(v)) return false;
+  for (let i = 0; i < v.length; i += 1) {
+    const g = v[i];
+    if (
+      !isPlainRecord(g) ||
+      typeof g["client"] !== "string" ||
+      typeof g["externalId"] !== "string" ||
+      typeof g["pool"] !== "string" ||
+      typeof g["amount"] !== "number" ||
+      !Number.isInteger(g["amount"])
+    )
+      return false;
+  }
+  return true;
+};
+const isEvents = (v: unknown): v is ReadonlyArray<LedgerEvent> => {
+  if (!Arr.isArray(v)) return false;
+  for (let i = 0; i < v.length; i += 1) {
+    const e = v[i];
+    if (
+      !isPlainRecord(e) ||
+      typeof e["eventId"] !== "string" ||
+      typeof e["stream"] !== "string" ||
+      typeof e["nonce"] !== "number" ||
+      !Number.isInteger(e["nonce"]) ||
+      typeof e["subject"] !== "string" ||
+      typeof e["version"] !== "number" ||
+      !Number.isInteger(e["version"])
+    )
+      return false;
+  }
+  return true;
+};
+const isSeamMode = (v: unknown): v is C.SeamMode =>
+  v === "active" || v === "paused" || v === "halted";
+const parseLedger = (durable: C.SeamDurable): Ledger => {
+  const { journal, boots, spent, grants, events, subjects, gov } = durable;
+  if (journal !== null && !isJsonRecord(journal))
+    throw new Error("invalid journal");
+  if (typeof boots !== "number" || !Number.isInteger(boots))
+    throw new Error("invalid boots");
+  if (!isPlainRecord(gov)) throw new Error("invalid gov");
+  const { epoch, mode, proposalId, atMs } = gov;
+  if (
+    typeof epoch !== "number" ||
+    !Number.isInteger(epoch) ||
+    !isSeamMode(mode) ||
+    (proposalId !== null && typeof proposalId !== "string") ||
+    typeof atMs !== "number" ||
+    !Number.isInteger(atMs)
+  )
+    throw new Error("invalid gov fields");
+  if (
+    !isIntMap(spent) ||
+    !isGrants(grants) ||
+    !isEvents(events) ||
+    !isIntMap(subjects)
+  )
+    throw new Error("invalid ledger collections");
+  return {
+    journal,
+    boots,
+    spent,
+    grants,
+    events,
+    subjects,
+    gov: { epoch, mode, proposalId, atMs },
+  };
+};
+const decodedLedgers = new WeakMap<C.SeamDurable, Ledger>();
+const readLedger = (durable: C.SeamDurable): Ledger => {
+  if (!Object.isFrozen(durable)) return parseLedger(durable);
+  const cached = decodedLedgers.get(durable);
+  if (cached !== undefined) return cached;
+  const ledger = parseLedger(durable);
+  decodedLedgers.set(durable, ledger);
+  return ledger;
+};
 class LedgerDown extends S.TaggedError<
   LedgerDown,
   { readonly brand: unique symbol }
 >()("LedgerDown", { reason: S.String }) {}
-const Plan = S.Struct({
-  writes: S.Array(S.Tuple([S.String, S.Json])),
-  undo: S.optionalKey(S.Record(S.String, S.Json)),
-});
-const isPlan = S.is(Plan);
+interface Plan {
+  readonly writes: ReadonlyArray<readonly [string, S.Json]>;
+  readonly undo?: Readonly<Record<string, S.Json>>;
+}
+const isPlan = (v: unknown): v is Plan =>
+  isPlainRecord(v) && Arr.isArray(v["writes"]);
+const applyWrites = (
+  durable: C.SeamDurable,
+  writes: ReadonlyArray<readonly [string, S.Json]>
+): C.SeamDurable => {
+  const next = { ...durable };
+  for (let i = 0; i < writes.length; i += 1) {
+    const entry = writes[i];
+    if (entry !== undefined) next[entry[0]] = entry[1];
+  }
+  return next;
+};
+const writesRecord = (
+  writes: ReadonlyArray<readonly [string, S.Json]>
+): Record<string, S.Json> => {
+  const out: Record<string, S.Json> = {};
+  for (let i = 0; i < writes.length; i += 1) {
+    const entry = writes[i];
+    if (entry !== undefined) out[entry[0]] = entry[1];
+  }
+  return out;
+};
 
 const FAULTS = [
   "none",
@@ -131,33 +258,42 @@ const decide = (
     return { writes: [["gov", { epoch, mode, proposalId, atMs: nowMs }]] };
   }
   if (r._tag === "spend") {
-    const twin = Arr.findFirst(
-      db.grants,
-      (g) =>
+    let twin: LedgerGrant | undefined;
+    for (let i = 0; i < db.grants.length; i += 1) {
+      const g = db.grants[i];
+      if (
+        g !== undefined &&
         g.externalId === r.externalId &&
         (g.client === r.client || fault === "globalExternalId")
-    );
-    if (twin._tag === "Some" && fault === "undoesOnRetry")
+      ) {
+        twin = g;
+        break;
+      }
+    }
+    if (twin !== undefined && fault === "undoesOnRetry")
       return {
         writes: [
           ["spent", { ...db.spent, [r.pool]: 0 }],
           ["grants", []],
         ],
       };
-    if (twin._tag === "Some" && fault !== "ignoreIdentity")
-      return twin.value.amount === r.amount || fault === "conflictingPayload"
+    if (twin !== undefined && fault !== "ignoreIdentity")
+      return twin.amount === r.amount || fault === "conflictingPayload"
         ? DUPLICATE
         : REFUSED;
     if (db.gov.mode !== "active" && fault !== "ignoreHalt" && !unchecked)
       return REFUSED;
-    const cap = Arr.findFirst(scenario.pools, (p) => p.pool === r.pool);
+    let poolCap: number | undefined;
+    for (let i = 0; i < scenario.pools.length; i += 1) {
+      const p = scenario.pools[i];
+      if (p !== undefined && p.pool === r.pool) {
+        poolCap = p.cap;
+        break;
+      }
+    }
     const spent = (db.spent[r.pool] ?? 0) + r.amount;
-    if (cap._tag === "None") return REFUSED;
-    if (
-      spent > cap.value.cap &&
-      fault !== "ignoreCap" &&
-      fault !== "appliesRefused"
-    )
+    if (poolCap === undefined) return REFUSED;
+    if (spent > poolCap && fault !== "ignoreCap" && fault !== "appliesRefused")
       return REFUSED;
     const { client, externalId, pool, amount } = r;
     return {
@@ -172,16 +308,19 @@ const decide = (
     age >= 0 &&
     (fault === "ttlInclusive" ? age <= scenario.ttlMs : age < scenario.ttlMs);
   if (!fresh && fault !== "ignoreTtl" && !unchecked) return REFUSED;
-  const newest = Arr.reduce(db.events, -1, (n, e) => Math.max(n, e.nonce));
+  let newest = -1;
+  let dupNonce = false;
+  for (let i = 0; i < db.events.length; i += 1) {
+    const e = db.events[i];
+    if (e === undefined) continue;
+    if (e.nonce > newest) newest = e.nonce;
+    if (e.nonce === r.nonce) dupNonce = true;
+  }
   let width = scenario.nonceWindow;
   if (fault === "narrowNonceWindow") width = 1;
   if (fault === "wideNonceWindow" || unchecked) width = 100;
   if (r.nonce <= newest - width && fault !== "ignoreNonce") return REFUSED;
-  if (
-    Arr.some(db.events, (e) => e.nonce === r.nonce) &&
-    fault !== "ignoreNonce"
-  )
-    return DUPLICATE;
+  if (dupNonce && fault !== "ignoreNonce") return DUPLICATE;
   const { eventId, stream, nonce, subject, version } = r;
   const current = db.subjects[subject] ?? -1;
   if (
@@ -243,7 +382,7 @@ const ledgerSeam = (
       ? { _tag: "done", durable, outcome: blind.outcome }
       : {
           _tag: "done",
-          durable: { ...durable, ...Rec.fromEntries(blind.writes) },
+          durable: applyWrites(durable, blind.writes),
           outcome: "accepted",
           transaction: true,
         };
@@ -290,7 +429,7 @@ const ledgerSeam = (
     );
     if ("outcome" in decision)
       return { _tag: "done", durable, outcome: decision.outcome };
-    const written = { ...durable, ...Rec.fromEntries(decision.writes) };
+    const written = applyWrites(durable, decision.writes);
     if (
       local === null &&
       request._tag === "govern" &&
@@ -370,29 +509,26 @@ const ledgerSeam = (
               ? "accepted"
               : decision.outcome,
         };
-      const writes = Arr.map(
-        decision.writes,
-        ([k, v]): readonly [string, S.Json] => [k, v]
-      );
+      const { writes } = decision;
       if (fault === "reportsLost")
         return { _tag: "done", durable, outcome: "accepted" };
       if (fault === "silentTransaction")
         return {
           _tag: "done",
-          durable: { ...durable, ...Rec.fromEntries(writes) },
+          durable: applyWrites(durable, writes),
           outcome: "accepted",
         };
       return {
         _tag: "advance",
         durable: unlocked
           ? durable
-          : { ...durable, journal: Rec.fromEntries(writes) },
+          : { ...durable, journal: writesRecord(writes) },
         local: {
           writes,
           ...(fault === "checksLast" &&
           "outcome" in decide("none", scenario, db, input)
             ? {
-                undo: Rec.fromEntries(
+                undo: writesRecord(
                   Arr.map(writes, ([k]) => [k, durable[k] ?? null] as const)
                 ),
               }
@@ -436,28 +572,38 @@ const ledgerSeam = (
       },
     };
   };
+  const simpleStep =
+    fault !== "throws" &&
+    fault !== "hiddenState" &&
+    fault !== "notCloneable" &&
+    fault !== "malformedStep" &&
+    fault !== "mutatesLater" &&
+    fault !== "mutatesInput" &&
+    fault !== "mutatesRequest";
   return {
     initial: INITIAL,
-    step: (input) =>
-      Effect.suspend(() => {
-        calls += 1;
-        if (fault === "throws")
-          return Effect.fail(LedgerDown.make({ reason: "reset" }));
-        if (fault === "hiddenState" && calls % 2 === 0)
-          return Effect.succeed<C.SeamStep>({ _tag: "wait" });
-        const made = step(input);
-        if (fault === "notCloneable")
-          return Effect.succeed(Object.assign(made, { callback: () => 0 }));
-        if (fault === "malformedStep")
-          return Effect.succeed(Object.assign(made, { extra: true }));
-        if (fault === "mutatesLater" && input.local !== null)
-          Object.assign(input.durable, { journal: {} });
-        if (fault === "mutatesInput")
-          Object.assign(input.durable, { journal: {} });
-        if (fault === "mutatesRequest")
-          Object.assign(input.request, { amount: 1 });
-        return Effect.succeed(made);
-      }),
+    step: simpleStep
+      ? (input) => Effect.sync(() => step(input))
+      : (input) =>
+          Effect.suspend(() => {
+            calls += 1;
+            if (fault === "throws")
+              return Effect.fail(LedgerDown.make({ reason: "reset" }));
+            if (fault === "hiddenState" && calls % 2 === 0)
+              return Effect.succeed<C.SeamStep>({ _tag: "wait" });
+            const made = step(input);
+            if (fault === "notCloneable")
+              return Effect.succeed(Object.assign(made, { callback: () => 0 }));
+            if (fault === "malformedStep")
+              return Effect.succeed(Object.assign(made, { extra: true }));
+            if (fault === "mutatesLater" && input.local !== null)
+              Object.assign(input.durable, { journal: {} });
+            if (fault === "mutatesInput")
+              Object.assign(input.durable, { journal: {} });
+            if (fault === "mutatesRequest")
+              Object.assign(input.request, { amount: 1 });
+            return Effect.succeed(made);
+          }),
     recover: (durable) =>
       Effect.sync(() => {
         const { journal, spent, boots, grants } = readLedger(durable);
@@ -529,23 +675,38 @@ const ledgerSeam = (
       Effect.sync(() => {
         const db = readLedger(durable);
         const { epoch, mode, proposalId } = db.gov;
+        const pools: Array<{ readonly pool: string; readonly spent: number }> =
+          [];
+        for (const pool in db.spent) {
+          if (!Rec.has(db.spent, pool)) continue;
+          const spent = db.spent[pool];
+          if (spent !== undefined)
+            pools.push({
+              pool: fault === "wrongObservation" ? `${pool}?` : pool,
+              spent,
+            });
+        }
+        const subjects: Array<{
+          readonly subject: string;
+          readonly version: number;
+        }> = [];
+        for (const subject in db.subjects) {
+          if (!Rec.has(db.subjects, subject)) continue;
+          const version = db.subjects[subject];
+          if (version !== undefined) subjects.push({ subject, version });
+        }
         return {
-          pools: Arr.map(Rec.toEntries(db.spent), ([pool, spent]) => ({
-            pool: fault === "wrongObservation" ? `${pool}?` : pool,
-            spent,
-          })),
+          pools,
           grants: db.grants,
           events: db.events,
-          subjects: Arr.map(
-            Rec.toEntries(db.subjects),
-            ([subject, version]) => ({ subject, version })
-          ),
+          subjects,
           governance: { epoch, mode, proposalId },
         };
       }),
   };
 };
 
+const isVerdict = S.is(C.AdversarialSeamVerdict);
 const codesOf = (v: C.AdversarialSeamVerdict) =>
   Arr.sort(
     Arr.map(v.violations, (x) => x.code),
@@ -685,73 +846,10 @@ const genScenario = (t: Tape): C.AdversarialSeamScenario => {
 };
 
 type Code = C.AdversarialSeamViolationCode;
-const EXPECTED: ReadonlyArray<
-  readonly [fault: Fault, scenario: number, codes: ReadonlyArray<Code>]
-> = [
-  ["lateRead", 6, []],
-  ["trustsPendingResume", 6, []],
-  ["trustsPendingResume", 14, ["spend-while-halted"]],
-  ["trustsStaleResume", 16, ["spend-while-halted"]],
-  ["withdrawsResume", 6, ["spend-while-halted"]],
-  ["earlyResume", 14, []],
-  ["earlyResume", 15, []],
-  ["acceptsStale", 7, ["stale-version-accepted"]],
-  ["checksLast", 2, ["expired-delivery"]],
-  ["checksLast", 3, ["epoch-regression", "spend-while-halted", "torn-state"]],
-  ["checksLast", 4, ["expired-nonce"]],
-  ["checksLast", 7, ["stale-version-accepted"]],
-  ["acceptsTwice", 1, ["duplicate-acceptance"]],
-  ["acceptsTwice", 2, ["duplicate-acceptance"]],
-  ["staleCheck", 12, ["epoch-conflict"]],
-  ["resumedBulk", 1, ["undeclared-transaction"]],
-  ["lazyRecovery", 13, ["phantom-write"]],
-  ["inventsOnRecover", 5, ["phantom-write"]],
-  ["undoesOnRetry", 5, ["lost-write"]],
-  ["secondCrash", 5, ["lost-write"]],
-  ["mutatesLater", 0, ["adapter-failure"]],
-  ["noJournal", 0, ["torn-state"]],
-  ["noLock", 1, ["torn-state"]],
-  ["staleCheck", 8, ["over-allocation"]],
-  ["staleCheck", 9, ["epoch-conflict", "epoch-regression", "torn-state"]],
-  ["ignoreCap", 8, ["over-allocation"]],
-  ["ignoreIdentity", 1, ["double-spend"]],
-  ["globalExternalId", 1, ["unjustified-refusal"]],
-  ["conflictingPayload", 0, ["phantom-duplicate"]],
-  ["ignoreTtl", 2, ["expired-delivery"]],
-  ["ttlInclusive", 2, ["expired-delivery"]],
-  ["ignoreNonce", 0, ["event-replayed"]],
-  ["wideNonceWindow", 4, ["expired-nonce"]],
-  ["flickersActive", 10, ["spend-while-halted"]],
-  ["flickersNewer", 11, ["spend-while-halted"]],
-  ["narrowNonceWindow", 2, ["unjustified-refusal"]],
-  ["overwriteSubject", 7, ["stale-event-overwrite", "stale-version-accepted"]],
-  [
-    "ignoreEpoch",
-    3,
-    ["epoch-regression", "stale-epoch-accepted", "torn-state"],
-  ],
-  ["equalEpoch", 3, ["stale-epoch-accepted", "torn-state"]],
-  ["clockOrdered", 0, ["stale-epoch-accepted"]],
-  ["clockOrdered", 3, ["unjustified-refusal"]],
-  ["ignoreHalt", 3, ["spend-while-halted"]],
-  ["refuseAll", 1, ["unjustified-refusal"]],
-  ["strandedLock", 1, ["deadlock", "torn-state"]],
-  ["neverDone", 1, ["step-budget-exceeded"]],
-  ["countsForever", 5, ["step-budget-exceeded"]],
-  ["silentTransaction", 1, ["undeclared-transaction"]],
-  ["forgetsOnRecover", 1, ["lost-write"]],
-  ["forgetsOnRecover", 3, ["epoch-regression"]],
-  ["replaysOnRecover", 0, ["recovery-not-idempotent"]],
-  ["bulkRecover", 1, ["undeclared-transaction"]],
-  ["reportsLost", 1, ["lost-write"]],
-  ["appliesRefused", 8, ["over-allocation", "phantom-write"]],
-  ["hiddenState", 0, ["nondeterministic-adapter"]],
-  ["mutatesInput", 0, ["adapter-failure"]],
-  ["mutatesRequest", 0, ["adapter-failure"]],
-  ["throws", 0, ["adapter-failure"]],
-  ["notCloneable", 0, ["adapter-failure"]],
-  ["malformedStep", 0, ["adapter-failure"]],
-  ["wrongObservation", 0, ["invalid-observation"]],
+type WitnessCase = readonly [
+  fault: Fault,
+  scenario: number,
+  codes: ReadonlyArray<Code>,
 ];
 
 const replay = (
@@ -774,18 +872,103 @@ const run = (fault: Fault, scenario: C.AdversarialSeamScenario) =>
       scenario,
     }),
     (v) => {
-      assert.isTrue(S.is(C.AdversarialSeamVerdict)(v));
+      assert.isTrue(isVerdict(v));
       assert.strictEqual(v.accepted, v.violations.length === 0);
       return v;
     }
   );
 
+const witnessCase = (index: number, entry: WitnessCase) => {
+  it.effect(
+    `names exactly the breaches of each broken seam with a replayable shortest witness for ${entry[0]} scenario ${String(entry[1])}`,
+    () =>
+      checkTapeRuns({
+        seed: 0x0287_1001 + index,
+        runs: 1,
+        concurrency: 1,
+        gen: () => entry,
+        prop: ([fault, at, codes]) =>
+          Effect.gen(function* () {
+            const standard = Arr.getUnsafe(SCENARIOS, at);
+            const scenario =
+              fault === "countsForever"
+                ? { ...standard, maxStepsPerAttempt: 3 }
+                : standard;
+            const v = yield* run(fault, scenario);
+            const label = `${fault} ${String(at)}`;
+            assert.deepStrictEqual(codesOf(v), [...codes], label);
+            if (
+              fault === "trustsPendingResume" ||
+              fault === "trustsStaleResume"
+            )
+              for (const { witness } of v.violations) {
+                assert.deepInclude(
+                  witness.at(-1),
+                  { action: "crash-before-reply", attempt: 0 },
+                  label
+                );
+                assert.isTrue(
+                  Arr.some(witness, (x) => x.attempt === 2),
+                  label
+                );
+              }
+            yield* Effect.forEach(
+              v.violations,
+              ({ code, witness }) =>
+                Effect.gen(function* () {
+                  const again = yield* replay(fault, scenario, witness);
+                  assert.include(again, code, `${label} replay`);
+                  assert.notInclude(again, "unrealizable-witness", label);
+                  const [head] = witness;
+                  for (const tampered of [
+                    ...(witness.length === 0 ? [] : [[]]),
+                    [...witness, { action: "step", attempt: 99, nowMs: 0 }],
+                    [
+                      { action: "start", attempt: 99, nowMs: 0 },
+                      ...witness.slice(1),
+                    ],
+                    ...(head === undefined ? [] : [[head, head, ...witness]]),
+                  ] as const)
+                    assert.include(
+                      yield* replay(fault, scenario, tampered),
+                      "unrealizable-witness",
+                      label
+                    );
+                  yield* Effect.forEach(
+                    witness,
+                    (_step, cut) =>
+                      Effect.map(
+                        replay(
+                          fault,
+                          scenario,
+                          Arr.filter(witness, (_s, i) => i !== cut)
+                        ),
+                        (less) => {
+                          assert.notInclude(less, code, `${label} minimal`);
+                        }
+                      ),
+                    { concurrency: 1, discard: true }
+                  );
+                }),
+              { concurrency: 1, discard: true }
+            );
+          }),
+      }),
+    90_000
+  );
+};
+
 describe("adversarial seam harness", () => {
+  witnessCase(55, ["mutatesRequest", 0, ["adapter-failure"]]);
+
+  witnessCase(2, ["trustsPendingResume", 14, ["spend-while-halted"]]);
+
+  witnessCase(46, ["silentTransaction", 1, ["undeclared-transaction"]]);
+
   it.effect(
     "refuses malformed, vacuous, and unfinished explorations",
     () =>
       Effect.gen(function* () {
-        const base = Arr.getUnsafe(STANDARD, 1);
         const first = Arr.getUnsafe(base.requests, 0);
         const lone: C.AdversarialSeamScenario = {
           ...base,
@@ -823,84 +1006,71 @@ describe("adversarial seam harness", () => {
     90_000
   );
 
-  for (const [index, entry] of EXPECTED.entries()) {
-    it.effect(
-      `names exactly the breaches of each broken seam with a replayable shortest witness for ${entry[0]} scenario ${String(entry[1])}`,
-      () =>
-        checkTapeRuns({
-          seed: 0x0287_1001 + index,
-          runs: 1,
-          concurrency: 1,
-          gen: () => entry,
-          prop: ([fault, at, codes]) =>
-            Effect.gen(function* () {
-              const scenario = {
-                ...Arr.getUnsafe(SCENARIOS, at),
-                ...(fault === "countsForever" ? { maxStepsPerAttempt: 3 } : {}),
-              };
-              const v = yield* run(fault, scenario);
-              const label = `${fault} ${String(at)}`;
-              assert.deepStrictEqual(codesOf(v), [...codes], label);
-              if (
-                fault === "trustsPendingResume" ||
-                fault === "trustsStaleResume"
-              )
-                for (const { witness } of v.violations) {
-                  assert.deepInclude(
-                    witness.at(-1),
-                    { action: "crash-before-reply", attempt: 0 },
-                    label
-                  );
-                  assert.isTrue(
-                    Arr.some(witness, (x) => x.attempt === 2),
-                    label
-                  );
-                }
-              yield* Effect.forEach(
-                v.violations,
-                ({ code, witness }) =>
-                  Effect.gen(function* () {
-                    const again = yield* replay(fault, scenario, witness);
-                    assert.include(again, code, `${label} replay`);
-                    assert.notInclude(again, "unrealizable-witness", label);
-                    const [head] = witness;
-                    for (const tampered of [
-                      ...(witness.length === 0 ? [] : [[]]),
-                      [...witness, { action: "step", attempt: 99, nowMs: 0 }],
-                      [
-                        { action: "start", attempt: 99, nowMs: 0 },
-                        ...witness.slice(1),
-                      ],
-                      ...(head === undefined ? [] : [[head, head, ...witness]]),
-                    ] as const)
-                      assert.include(
-                        yield* replay(fault, scenario, tampered),
-                        "unrealizable-witness",
-                        label
-                      );
-                    yield* Effect.forEach(
-                      witness,
-                      (_step, cut) =>
-                        Effect.map(
-                          replay(
-                            fault,
-                            scenario,
-                            Arr.filter(witness, (_s, i) => i !== cut)
-                          ),
-                          (less) => {
-                            assert.notInclude(less, code, `${label} minimal`);
-                          }
-                        ),
-                      { concurrency: 1, discard: true }
-                    );
-                  }),
-                { concurrency: 1, discard: true }
-              );
-            }),
-        }),
-      90_000
-    );
-  }
+  witnessCase(5, ["earlyResume", 14, []]);
+
+  witnessCase(53, ["hiddenState", 0, ["nondeterministic-adapter"]]);
+
+  witnessCase(15, ["resumedBulk", 1, ["undeclared-transaction"]]);
+
+  witnessCase(0, ["lateRead", 6, []]);
+
+  witnessCase(14, ["staleCheck", 12, ["epoch-conflict"]]);
+
+  witnessCase(16, ["lazyRecovery", 13, ["phantom-write"]]);
+
+  witnessCase(19, ["secondCrash", 5, ["lost-write"]]);
+
+  witnessCase(17, ["inventsOnRecover", 5, ["phantom-write"]]);
+
+  witnessCase(49, ["replaysOnRecover", 0, ["recovery-not-idempotent"]]);
+
+  witnessCase(50, ["bulkRecover", 1, ["undeclared-transaction"]]);
+
+  witnessCase(27, ["globalExternalId", 1, ["unjustified-refusal"]]);
+
+  witnessCase(8, ["checksLast", 2, ["expired-delivery"]]);
+
+  witnessCase(22, ["noLock", 1, ["torn-state"]]);
+
+  witnessCase(20, ["mutatesLater", 0, ["adapter-failure"]]);
+
+  witnessCase(23, ["staleCheck", 8, ["over-allocation"]]);
+
+  witnessCase(35, ["narrowNonceWindow", 2, ["unjustified-refusal"]]);
+
+  witnessCase(10, ["checksLast", 4, ["expired-nonce"]]);
+
+  witnessCase(7, ["acceptsStale", 7, ["stale-version-accepted"]]);
+
+  witnessCase(13, ["acceptsTwice", 2, ["duplicate-acceptance"]]);
+
+  witnessCase(3, ["trustsStaleResume", 16, ["spend-while-halted"]]);
+
+  witnessCase(43, ["strandedLock", 1, ["deadlock", "torn-state"]]);
+
+  witnessCase(6, ["earlyResume", 15, []]);
+
+  witnessCase(12, ["acceptsTwice", 1, ["duplicate-acceptance"]]);
+
+  witnessCase(34, ["flickersNewer", 11, ["spend-while-halted"]]);
+
+  witnessCase(11, ["checksLast", 7, ["stale-version-accepted"]]);
+
+  witnessCase(4, ["withdrawsResume", 6, ["spend-while-halted"]]);
+
+  witnessCase(18, ["undoesOnRetry", 5, ["lost-write"]]);
+
+  witnessCase(36, [
+    "overwriteSubject",
+    7,
+    ["stale-event-overwrite", "stale-version-accepted"],
+  ]);
+
+  witnessCase(26, ["ignoreIdentity", 1, ["double-spend"]]);
+
+  witnessCase(40, ["clockOrdered", 3, ["unjustified-refusal"]]);
+
+  witnessCase(31, ["ignoreNonce", 0, ["event-replayed"]]);
 
   it.effect(
     "accepts a journaled ledger under every standard scenario with each fault exercised",
@@ -923,6 +1093,70 @@ describe("adversarial seam harness", () => {
       ),
     90_000
   );
+
+  witnessCase(38, ["equalEpoch", 3, ["stale-epoch-accepted", "torn-state"]]);
+
+  witnessCase(9, [
+    "checksLast",
+    3,
+    ["epoch-regression", "spend-while-halted", "torn-state"],
+  ]);
+
+  witnessCase(1, ["trustsPendingResume", 6, []]);
+
+  witnessCase(21, ["noJournal", 0, ["torn-state"]]);
+
+  witnessCase(24, [
+    "staleCheck",
+    9,
+    ["epoch-conflict", "epoch-regression", "torn-state"],
+  ]);
+
+  witnessCase(25, ["ignoreCap", 8, ["over-allocation"]]);
+
+  witnessCase(28, ["conflictingPayload", 0, ["phantom-duplicate"]]);
+
+  witnessCase(29, ["ignoreTtl", 2, ["expired-delivery"]]);
+
+  witnessCase(30, ["ttlInclusive", 2, ["expired-delivery"]]);
+
+  witnessCase(32, ["wideNonceWindow", 4, ["expired-nonce"]]);
+
+  witnessCase(33, ["flickersActive", 10, ["spend-while-halted"]]);
+
+  witnessCase(37, [
+    "ignoreEpoch",
+    3,
+    ["epoch-regression", "stale-epoch-accepted", "torn-state"],
+  ]);
+
+  witnessCase(39, ["clockOrdered", 0, ["stale-epoch-accepted"]]);
+
+  witnessCase(41, ["ignoreHalt", 3, ["spend-while-halted"]]);
+
+  witnessCase(42, ["refuseAll", 1, ["unjustified-refusal"]]);
+
+  witnessCase(44, ["neverDone", 1, ["step-budget-exceeded"]]);
+
+  witnessCase(45, ["countsForever", 5, ["step-budget-exceeded"]]);
+
+  witnessCase(47, ["forgetsOnRecover", 1, ["lost-write"]]);
+
+  witnessCase(48, ["forgetsOnRecover", 3, ["epoch-regression"]]);
+
+  witnessCase(51, ["reportsLost", 1, ["lost-write"]]);
+
+  witnessCase(52, ["appliesRefused", 8, ["over-allocation", "phantom-write"]]);
+
+  witnessCase(54, ["mutatesInput", 0, ["adapter-failure"]]);
+
+  witnessCase(56, ["throws", 0, ["adapter-failure"]]);
+
+  witnessCase(57, ["notCloneable", 0, ["adapter-failure"]]);
+
+  witnessCase(58, ["malformedStep", 0, ["adapter-failure"]]);
+
+  witnessCase(59, ["wrongObservation", 0, ["invalid-observation"]]);
 
   it.effect(
     "agrees with independent predicates on random small scenarios",
@@ -966,8 +1200,8 @@ describe("adversarial seam harness", () => {
               seen[over ? "capped" : "open"] += 1;
               const twins =
                 first.length < spends.length || scenario.maxCrashes > 0;
-              const doubled = yield* run("ignoreIdentity", scenario);
               if (Arr.every(spends, (r) => r.amount * 2 <= cap)) {
+                const doubled = yield* run("ignoreIdentity", scenario);
                 assert.strictEqual(
                   codesOf(doubled).includes("double-spend"),
                   twins
@@ -978,8 +1212,8 @@ describe("adversarial seam harness", () => {
                 scenario.requests,
                 ({ request: r }) => r._tag === "govern" && r.mode !== "active"
               );
-              const halted = yield* run("ignoreHalt", scenario);
               if (Arr.some(spends, (r) => r.amount <= cap)) {
+                const halted = yield* run("ignoreHalt", scenario);
                 assert.strictEqual(
                   codesOf(halted).includes("spend-while-halted"),
                   halts
