@@ -21,6 +21,7 @@ import {
   type ContractLockSource,
   evaluateAdversarialRevertCostOnDisk,
   evaluateHostPremiseWitnessOnDisk,
+  evaluateEnvBindingOnDisk,
   evaluateRefinementPreconditionOnDisk,
   evaluateSeamManifestOnDisk,
   executeContractLockGate,
@@ -587,6 +588,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "refinement-precondition": new Set(["cwd"]),
   "adversarial-revert-cost": new Set(["cwd"]),
   "host-premise-witness": new Set(["cwd"]),
+  "env-binding": new Set(["cwd"]),
 };
 
 const findDisallowedGateOption = (
@@ -644,6 +646,11 @@ type GateMode =
     }
   | {
       readonly gate: "host-premise-witness";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "env-binding";
       readonly input: string | undefined;
       readonly cwd: string | undefined;
     }
@@ -777,6 +784,14 @@ const parseGateMode = (
         cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
       };
     }
+    if (name === "env-binding") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
     return name === "stateful-drift"
       ? { gate: name, input, knownViolations: g(cfg.knownViolations) }
       : { gate: name, input };
@@ -851,6 +866,16 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
         mode.cwd === undefined
           ? C.evaluateHostPremiseWitnessSeamJson(raw.success)
           : evaluateHostPremiseWitnessOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "env-binding") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateEnvBindingSeamJson(raw.success)
+          : evaluateEnvBindingOnDisk({
               cwd: mode.cwd,
               raw: raw.success,
             });

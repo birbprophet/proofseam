@@ -497,6 +497,7 @@ const BOUNDARIES = {
   crossTargetDigestScan: C.evaluateCrossTargetDigestScanJson,
   crossTargetOracle: C.evaluateCrossTargetOracleJson,
   crossTargetTickDrilldown: C.evaluateCrossTargetTickDrilldownJson,
+  envBinding: C.evaluateEnvBindingSeamJson,
   faultStrengthDiff: C.evaluateFaultStrengthDiffJson,
   faultStrengthBase: (raw) =>
     C.evaluateFaultStrengthDiffSpecsJson({
