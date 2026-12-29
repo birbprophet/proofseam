@@ -50,6 +50,7 @@ export const mintEvidence = (i: {
       specHash,
       artifactPath,
       timeoutMs,
+      driverCache: Sh.DRIVER_CACHE,
     }).pipe(E.mapError((e) => refuse(e.message)));
     if (!verdict.accepted)
       return yield* refuse(
