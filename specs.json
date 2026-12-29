@@ -25889,7 +25889,10 @@
       ]
     },
     "packages/core/src/contract/cache-scope-key-seam.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/cache-scope-key-seam.ts"],
+      "covers": [
+        "packages/core/src/contract/cache-scope-key-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
       "timeoutSeconds": 120,
       "breaks": [
         {
@@ -25900,9 +25903,21 @@
         },
         {
           "file": "packages/core/src/contract/cache-scope-key-seam.ts",
-          "find": "const rawDecodeStrict = decodeStrict(CacheScopeKeyInput);",
-          "replace": "const rawDecodeStrict = S.decodeUnknownResult(CacheScopeKeyInput);",
+          "find": "const rawDecodeStrict = (raw: unknown) =>\n  S.decodeUnknownResult(CacheScopeKeyInput)(raw, {\n    ...strict,\n    errors: \"all\",\n  });",
+          "replace": "const rawDecodeStrict = (raw: unknown) =>\n  S.decodeUnknownResult(CacheScopeKeyInput)(raw);",
           "killedBy": "fails closed on vacuous, duplicate, unknown, malformed, excess, and prototype-pollution inputs"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (typeof seg === \"number\") return \"[*]\";",
+          "replace": "if (typeof seg === \"number\") return `[${String(seg)}]`;",
+          "killedBy": "produces permutation-invariant diagnostics and verdict digests for schema-invalid manifests and exports public barrel API"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "return issues.length === 0\n      ? undefined\n      : Arr.join(sortStrings(Arr.dedupe(issues)), \"; \");",
+          "replace": "return issues.length === 0 ? undefined : issues[0];",
+          "killedBy": "produces permutation-invariant diagnostics and verdict digests for schema-invalid manifests and exports public barrel API"
         },
         {
           "file": "packages/core/src/contract/cache-scope-key-seam.ts",
@@ -26054,6 +26069,7 @@
       "covers": [
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/contract.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/consumer-harness.fake.ts"

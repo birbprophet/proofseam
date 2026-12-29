@@ -12,6 +12,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
+import * as PublicContract from "./contract.ts";
 import { runCli } from "./index.ts";
 
 const QUOTE_ENTRY: C.CacheScopeEntry = {
@@ -272,6 +273,47 @@ it.effect(
         const topHelp = yield* run(["help"]);
         assert.strictEqual(topHelp.exitCode, 0);
         assert.include(topHelp.output, "cache-scope-key");
+
+        assert.strictEqual(
+          PublicContract.CACHE_SCOPE_KEY_SCHEMA_VERSION,
+          C.CACHE_SCOPE_KEY_SCHEMA_VERSION
+        );
+        assert.strictEqual(
+          PublicContract.evaluateCacheScopeKeySeam,
+          C.evaluateCacheScopeKeySeam
+        );
+        assert.strictEqual(
+          PublicContract.evaluateCacheScopeKeySeamJson,
+          C.evaluateCacheScopeKeySeamJson
+        );
+        assert.strictEqual(
+          PublicContract.evaluateCacheScopeKeySeamWithSources,
+          C.evaluateCacheScopeKeySeamWithSources
+        );
+        assert.strictEqual(
+          PublicContract.decodeCacheScopeKeyInput,
+          C.decodeCacheScopeKeyInput
+        );
+        assert.strictEqual(
+          PublicContract.decodeCacheScopeKeyInputJson,
+          C.decodeCacheScopeKeyInputJson
+        );
+        assert.strictEqual(
+          PublicContract.computeCacheScopeKeyInputDigest,
+          C.computeCacheScopeKeyInputDigest
+        );
+        assert.strictEqual(
+          PublicContract.computeCacheScopeKeySourcesDigest,
+          C.computeCacheScopeKeySourcesDigest
+        );
+        assert.strictEqual(
+          PublicContract.cacheScopeKeySourcePaths,
+          C.cacheScopeKeySourcePaths
+        );
+        assert.strictEqual(
+          PublicContract.refuseCacheScopeKey,
+          C.refuseCacheScopeKey
+        );
       })
     )
 );

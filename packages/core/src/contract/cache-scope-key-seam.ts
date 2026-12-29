@@ -5,6 +5,7 @@ import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
 import * as Str from "effect/String";
 
 import { canonicalJson } from "./receipt.ts";
@@ -16,12 +17,12 @@ import {
 import { isConfinedPath } from "./source-glob.ts";
 import { parseStrictJson } from "./strict-json.ts";
 import {
-  decodeStrict,
   digestOf,
   Sha256Digest as H,
   kit,
   Nat,
   sha256Digest,
+  strict,
 } from "./text.ts";
 
 export const CACHE_SCOPE_KEY_SCHEMA_VERSION = "cache-scope-key-seam/1" as const;
@@ -203,16 +204,23 @@ export const CacheScopeKeyInput = St({
   ),
 }).check(
   S.makeFilter((inp) => {
+    const issues: Array<string> = [];
     for (const entry of inp.entries) {
       if (entry.components.length > MAX_CACHE_SCOPE_COMPONENTS)
-        return `entry ${entry.id} exceeds ${String(MAX_CACHE_SCOPE_COMPONENTS)} components`;
+        issues.push(
+          `entry ${entry.id} exceeds ${String(MAX_CACHE_SCOPE_COMPONENTS)} components`
+        );
       if (
         entry.stateTransitions !== undefined &&
         entry.stateTransitions.length > MAX_CACHE_SCOPE_TRANSITIONS
       )
-        return `entry ${entry.id} exceeds ${String(MAX_CACHE_SCOPE_TRANSITIONS)} state transitions`;
+        issues.push(
+          `entry ${entry.id} exceeds ${String(MAX_CACHE_SCOPE_TRANSITIONS)} state transitions`
+        );
     }
-    return undefined;
+    return issues.length === 0
+      ? undefined
+      : Arr.join(sortStrings(Arr.dedupe(issues)), "; ");
   })
 );
 export type CacheScopeKeyInput = typeof CacheScopeKeyInput.Type;
@@ -313,7 +321,70 @@ const findForbiddenKey = (root: unknown): string | undefined => {
   return undefined;
 };
 
-const rawDecodeStrict = decodeStrict(CacheScopeKeyInput);
+const SCHEMA_IDENT_PART = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+const formatSchemaIssue = SchemaIssue.makeFormatterDefault();
+
+const formatSchemaPath = (path: ReadonlyArray<PropertyKey>): string =>
+  Arr.join(
+    Arr.map(path, (seg, idx) => {
+      if (typeof seg === "number") return "[*]";
+      const key = String(seg);
+      if (typeof seg === "string" && SCHEMA_IDENT_PART.test(key))
+        return idx === 0 ? key : `.${key}`;
+      return `[${canonicalJson(key)}]`;
+    }),
+    ""
+  );
+
+const collectSchemaIssues = (
+  issue: SchemaIssue.Issue,
+  path: ReadonlyArray<PropertyKey>,
+  out: Array<string>
+): void => {
+  switch (issue._tag) {
+    case "Composite":
+      for (const sub of issue.issues) collectSchemaIssues(sub, path, out);
+      return;
+    case "Pointer":
+      collectSchemaIssues(issue.issue, [...path, ...issue.path], out);
+      return;
+    case "Filter":
+    case "Encoding":
+      collectSchemaIssues(issue.issue, path, out);
+      return;
+    case "AnyOf":
+    case "Forbidden":
+    case "InvalidType":
+    case "InvalidValue":
+    case "MissingKey":
+    case "OneOf":
+    case "UnexpectedKey": {
+      const formattedPath = formatSchemaPath(path);
+      const rawMessage = Str.trim(
+        Str.replaceAll(/\n\s*/gu, " ")(formatSchemaIssue(issue))
+      );
+      const message =
+        rawMessage === "" ? "Schema validation failed" : rawMessage;
+      out.push(
+        formattedPath === "" ? message : `${message} at ${formattedPath}`
+      );
+      return;
+    }
+  }
+};
+
+const canonicalSchemaFailureMessage = (issue: SchemaIssue.Issue): string => {
+  const issues: Array<string> = [];
+  collectSchemaIssues(issue, [], issues);
+  if (issues.length === 0) return "Schema validation failed";
+  return Arr.join(sortStrings(Arr.dedupe(issues)), "; ");
+};
+
+const rawDecodeStrict = (raw: unknown) =>
+  S.decodeUnknownResult(CacheScopeKeyInput)(raw, {
+    ...strict,
+    errors: "all",
+  });
 
 export const decodeCacheScopeKeyInput = (
   raw: unknown
@@ -323,7 +394,9 @@ export const decodeCacheScopeKeyInput = (
     return Result.fail({
       message: `Forbidden prototype-pollution key: ${forbidden}`,
     });
-  return rawDecodeStrict(raw);
+  return Result.mapError(rawDecodeStrict(raw), (err) => ({
+    message: canonicalSchemaFailureMessage(err.issue),
+  }));
 };
 
 export const decodeCacheScopeKeyInputJson = (
@@ -490,6 +563,21 @@ const findingSortKey = (f: CacheScopeKeyFinding): string =>
     f.message,
   ]);
 
+const dedupeSortedFindings = (
+  violations: ReadonlyArray<CacheScopeKeyFinding>
+): ReadonlyArray<CacheScopeKeyFinding> => {
+  const sorted = kit.sortBy(violations, findingSortKey);
+  const seen = new Set<string>();
+  const out: Array<CacheScopeKeyFinding> = [];
+  for (const finding of sorted) {
+    const key = findingSortKey(finding);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(finding);
+  }
+  return out;
+};
+
 const buildVerdict = (body: {
   readonly seamId: string;
   readonly inputDigest: H | null;
@@ -504,7 +592,7 @@ const buildVerdict = (body: {
   const checkedDimensions = sortStrings(Arr.dedupe(body.checkedDimensions));
   const checkedScopes = sortStrings(Arr.dedupe(body.checkedScopes));
   const checkedEntries = sortStrings(Arr.dedupe(body.checkedEntries));
-  const violations = kit.sortBy(body.violations, findingSortKey);
+  const violations = dedupeSortedFindings(body.violations);
   const accepted = violations.length === 0;
   const sealed = {
     schemaVersion: CACHE_SCOPE_KEY_SCHEMA_VERSION,
