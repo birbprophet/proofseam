@@ -561,8 +561,14 @@ impl Core<'_> {
 
     pub(super) fn applied(&mut self, function: Val, arg: Val) -> Res<Val> {
         let base = self.args.len();
-        self.args.push(arg);
-        self.wrap(function, base)
+        if self.args.len() == self.args.capacity() {
+            grow_and_push_arg(&mut self.args, arg)?;
+        } else {
+            self.args.push(arg);
+        }
+        let result = self.wrap(function, base);
+        self.args.truncate(base);
+        result
     }
 
     pub(super) fn body_with(&mut self, at: Val, value: Val) -> Res<Val> {
@@ -651,12 +657,17 @@ impl Core<'_> {
         }
         let mut levels = core::mem::take(&mut self.list_buffer);
         levels.clear();
-        for at in 0..self.heap.terms.levels(list).len() {
-            let level = *self.heap.terms.levels(list).get(at).ok_or(Fail::Invalid)?;
-            levels.push(self.level_at(level, root)?);
-        }
-        let value = self.heap.terms.level_list(&levels)?;
+        let count = self.heap.terms.levels(list).len();
+        let result = (|| {
+            reserve_levels(&mut levels, count)?;
+            for at in 0..count {
+                let level = *self.heap.terms.levels(list).get(at).ok_or(Fail::Invalid)?;
+                levels.push(self.level_at(level, root)?);
+            }
+            self.heap.terms.level_list(&levels)
+        })();
         self.list_buffer = levels;
+        let value = result?;
         self.caches.lists.set(key, pair(0, value));
         Ok(value)
     }
@@ -696,6 +707,7 @@ mod arg_reserve_probe {
 
     std::thread_local! {
         static FAIL_NEXT: Cell<bool> = const { Cell::new(false) };
+        static FAIL_LEVELS: Cell<bool> = const { Cell::new(false) };
     }
 
     pub(super) fn set_fail_next(fail: bool) {
@@ -705,6 +717,25 @@ mod arg_reserve_probe {
     pub(super) fn take_fail_next() -> bool {
         FAIL_NEXT.with(|flag| flag.replace(false))
     }
+
+    pub(super) fn set_fail_levels(fail: bool) {
+        FAIL_LEVELS.with(|flag| flag.set(fail));
+    }
+
+    pub(super) fn take_fail_levels() -> bool {
+        FAIL_LEVELS.with(|flag| flag.replace(false))
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow_vec<T>(vec: &mut alloc::vec::Vec<T>, need: usize) -> Res<()> {
+    let result = if vec.is_empty() {
+        vec.try_reserve_exact(need)
+    } else {
+        vec.try_reserve(need)
+    };
+    result.map_err(|_| Fail::Nodes.into())
 }
 
 fn reserve_args_with(
@@ -718,6 +749,18 @@ fn reserve_args_with(
     reserve(args, need)
 }
 
+#[cold]
+#[inline(never)]
+fn grow_and_push_arg(args: &mut alloc::vec::Vec<Val>, arg: Val) -> Res<()> {
+    #[cfg(test)]
+    if arg_reserve_probe::take_fail_next() {
+        return Err(Fail::Nodes.into());
+    }
+    grow_vec(args, 1)?;
+    args.push(arg);
+    Ok(())
+}
+
 #[inline]
 fn reserve_args(args: &mut alloc::vec::Vec<Val>, need: usize) -> Res<()> {
     reserve_args_with(args, need, |args, need| {
@@ -725,13 +768,20 @@ fn reserve_args(args: &mut alloc::vec::Vec<Val>, need: usize) -> Res<()> {
         if arg_reserve_probe::take_fail_next() {
             return Err(Fail::Nodes.into());
         }
-        let result = if args.is_empty() {
-            args.try_reserve_exact(need)
-        } else {
-            args.try_reserve(need)
-        };
-        result.map_err(|_| Fail::Nodes.into())
+        grow_vec(args, need)
     })
+}
+
+#[inline]
+fn reserve_levels(levels: &mut alloc::vec::Vec<LevelId>, need: usize) -> Res<()> {
+    if need <= levels.capacity().wrapping_sub(levels.len()) {
+        return Ok(());
+    }
+    #[cfg(test)]
+    if arg_reserve_probe::take_fail_levels() {
+        return Err(Fail::Nodes.into());
+    }
+    grow_vec(levels, need)
 }
 
 #[cfg(test)]

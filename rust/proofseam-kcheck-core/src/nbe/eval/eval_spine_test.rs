@@ -543,6 +543,59 @@ fn fallible_arg_reservation_fails_closed_without_mutating_args() -> Made<()> {
 }
 
 #[test]
+fn fallible_applied_and_list_at_fail_closed_without_mutating_state() -> Made<()> {
+    let mut library = Library::new(Vec::new());
+    let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
+    let u_name = tables.intern_name("u").ok_or("u")?;
+    let param_u = tables.push_level(Level::Param(u_name)).ok_or("param_u")?;
+    let params = library
+        .note_params(&[u_name])
+        .map_err(|e| format!("{e:?}"))?;
+    let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+    let empty = tables.intern_levels(&[]).ok_or("empty")?;
+    let param_list = tables.intern_levels(&[param_u]).ok_or("param_list")?;
+    let arg_list = tables.intern_levels(&[zero]).ok_or("arg_list")?;
+    let f_name = tables.intern_name("f").ok_or("f")?;
+    let a_name = tables.intern_name("a").ok_or("a")?;
+    let f = push(&mut tables, ExportNode::Const(f_name, empty))?;
+    let a = push(&mut tables, ExportNode::Const(a_name, empty))?;
+    let f_id = term_of(&tables, f)?;
+    let a_id = term_of(&tables, a)?;
+    let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
+    let f_val = core
+        .eval(f_id, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+    let a_val = core
+        .eval(a_id, &Scope::empty())
+        .map_err(|e| format!("{e:?}"))?;
+
+    super::arg_reserve_probe::set_fail_next(true);
+    assert_eq!(core.applied(f_val, a_val), Err(Code::from(Fail::Nodes)));
+    assert_eq!((core.args.len(), core.args.capacity()), (0, 0));
+    assert!(core.applied(f_val, a_val).is_ok());
+    assert_eq!(core.args.len(), 0);
+
+    let root = core
+        .heap
+        .root(params, arg_list.0)
+        .map_err(|e| format!("{e:?}"))?;
+    super::arg_reserve_probe::set_fail_levels(true);
+    assert_eq!(
+        core.list_at(param_list.0, root),
+        Err(Code::from(Fail::Nodes))
+    );
+    assert_eq!(
+        (core.list_buffer.len(), core.list_buffer.capacity()),
+        (0, 0)
+    );
+    let resolved = core
+        .list_at(param_list.0, root)
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(resolved, arg_list.0);
+    Ok(())
+}
+
+#[test]
 fn stale_scopes_and_loose_variables_are_refused_at_any_width() -> Made<()> {
     let library = Library::new(Vec::new());
     let mut refused = 0_usize;

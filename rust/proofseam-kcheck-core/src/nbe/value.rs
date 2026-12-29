@@ -272,6 +272,256 @@ const fn mix(state: u64, value: u64) -> u64 {
 
 #[cold]
 #[inline(never)]
+fn grow_vec<T>(vec: &mut Vec<T>, need: usize) -> Result<(), Code> {
+    let result = if vec.is_empty() {
+        vec.try_reserve_exact(need)
+    } else {
+        vec.try_reserve(need)
+    };
+    result.map_err(|_| Fail::Nodes.into())
+}
+
+#[cold]
+#[inline(never)]
+fn grow_and_push_one<T>(
+    vec: &mut Vec<T>,
+    value: T,
+    #[cfg(test)] target: heap_reserve_probe::Target,
+) -> Result<(), Code> {
+    #[cfg(test)]
+    if heap_reserve_probe::take(target) {
+        return Err(Fail::Nodes.into());
+    }
+    grow_vec(vec, 1)?;
+    vec.push(value);
+    Ok(())
+}
+
+#[inline]
+fn push_one<T>(
+    vec: &mut Vec<T>,
+    value: T,
+    #[cfg(test)] target: heap_reserve_probe::Target,
+) -> Result<(), Code> {
+    if vec.len() == vec.capacity() {
+        return grow_and_push_one(
+            vec,
+            value,
+            #[cfg(test)]
+            target,
+        );
+    }
+    vec.push(value);
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn grow_and_push_slot_and_slice<T: Copy>(
+    slots: &mut Vec<Slot>,
+    aux: &mut Vec<T>,
+    slot: Slot,
+    items: &[T],
+    #[cfg(test)] aux_target: heap_reserve_probe::Target,
+) -> Result<(), Code> {
+    if aux.capacity().wrapping_sub(aux.len()) < items.len() {
+        #[cfg(test)]
+        if heap_reserve_probe::take(aux_target) {
+            return Err(Fail::Nodes.into());
+        }
+        grow_vec(aux, items.len())?;
+    }
+    if slots.len() == slots.capacity() {
+        #[cfg(test)]
+        if heap_reserve_probe::take(heap_reserve_probe::Target::Slots) {
+            return Err(Fail::Nodes.into());
+        }
+        grow_vec(slots, 1)?;
+    }
+    slots.push(slot);
+    aux.extend_from_slice(items);
+    Ok(())
+}
+
+#[inline]
+fn push_slot_and_slice<T: Copy>(
+    slots: &mut Vec<Slot>,
+    aux: &mut Vec<T>,
+    slot: Slot,
+    items: &[T],
+    #[cfg(test)] aux_target: heap_reserve_probe::Target,
+) -> Result<(), Code> {
+    if slots.len() < slots.capacity() && aux.capacity().wrapping_sub(aux.len()) >= items.len() {
+        slots.push(slot);
+        aux.extend_from_slice(items);
+        return Ok(());
+    }
+    grow_and_push_slot_and_slice(
+        slots,
+        aux,
+        slot,
+        items,
+        #[cfg(test)]
+        aux_target,
+    )
+}
+
+#[inline]
+fn push_slot_and_one<T>(
+    slots: &mut Vec<Slot>,
+    aux: &mut Vec<T>,
+    slot: Slot,
+    item: T,
+    #[cfg(test)] aux_target: heap_reserve_probe::Target,
+) -> Result<(), Code> {
+    if slots.len() < slots.capacity() && aux.len() < aux.capacity() {
+        slots.push(slot);
+        aux.push(item);
+        return Ok(());
+    }
+    grow_and_push_slot_and_one(
+        slots,
+        aux,
+        slot,
+        item,
+        #[cfg(test)]
+        aux_target,
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn grow_and_push_slot_and_one<T>(
+    slots: &mut Vec<Slot>,
+    aux: &mut Vec<T>,
+    slot: Slot,
+    item: T,
+    #[cfg(test)] aux_target: heap_reserve_probe::Target,
+) -> Result<(), Code> {
+    if aux.len() == aux.capacity() {
+        #[cfg(test)]
+        if heap_reserve_probe::take(aux_target) {
+            return Err(Fail::Nodes.into());
+        }
+        grow_vec(aux, 1)?;
+    }
+    if slots.len() == slots.capacity() {
+        #[cfg(test)]
+        if heap_reserve_probe::take(heap_reserve_probe::Target::Slots) {
+            return Err(Fail::Nodes.into());
+        }
+        grow_vec(slots, 1)?;
+    }
+    slots.push(slot);
+    aux.push(item);
+    Ok(())
+}
+
+#[inline]
+fn reserve_vec<T>(
+    vec: &mut Vec<T>,
+    need: usize,
+    #[cfg(test)] target: heap_reserve_probe::Target,
+) -> Result<(), Code> {
+    if need <= vec.capacity().wrapping_sub(vec.len()) {
+        return Ok(());
+    }
+    #[cfg(test)]
+    if heap_reserve_probe::take(target) {
+        return Err(Fail::Nodes.into());
+    }
+    grow_vec(vec, need)
+}
+
+#[inline]
+fn vars_push_need(scope: &Scope, vars_len: usize) -> Result<usize, Code> {
+    if scope.top != vars_len && scope.count != 0 {
+        index(scope.count)
+            .checked_add(1)
+            .ok_or_else(|| Fail::Nodes.into())
+    } else {
+        Ok(1)
+    }
+}
+
+#[inline]
+fn reserve_vars(vars: &mut Vec<Val>, need: usize) -> Result<(), Code> {
+    reserve_vec(
+        vars,
+        need,
+        #[cfg(test)]
+        heap_reserve_probe::Target::Vars,
+    )
+}
+
+#[inline]
+fn reserve_buffer(buffer: &mut Vec<u32>, need: usize) -> Result<(), Code> {
+    reserve_vec(
+        buffer,
+        need,
+        #[cfg(test)]
+        heap_reserve_probe::Target::Buffer,
+    )
+}
+
+#[inline]
+fn reserve_joined(joined: &mut Vec<Val>, need: usize) -> Result<(), Code> {
+    reserve_vec(
+        joined,
+        need,
+        #[cfg(test)]
+        heap_reserve_probe::Target::Joined,
+    )
+}
+
+#[inline]
+const fn make_slot(id: u32, cell: Cell, level: u32, head: Val) -> Slot {
+    let head = if head.0 == Val::NONE.0 { Val(id) } else { head };
+    Slot { cell, level, head }
+}
+
+#[cfg(test)]
+mod heap_reserve_probe {
+    extern crate std;
+
+    use core::cell::Cell;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(super) enum Target {
+        Slots,
+        Pool,
+        Args,
+        Vars,
+        Buffer,
+        Joined,
+        Roots,
+        Contexts,
+        Skips,
+        EtaLocals,
+    }
+
+    std::thread_local! {
+        static FAIL_NEXT: Cell<Option<Target>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn set_fail_next(target: Option<Target>) {
+        FAIL_NEXT.with(|flag| flag.set(target));
+    }
+
+    pub(super) fn take(target: Target) -> bool {
+        FAIL_NEXT.with(|flag| {
+            if flag.get() == Some(target) {
+                flag.set(None);
+                true
+            } else {
+                false
+            }
+        })
+    }
+}
+
+#[cold]
+#[inline(never)]
 const fn void() -> &'static Slot {
     &VOID
 }
@@ -472,7 +722,12 @@ impl<'a> Heap<'a> {
             Err(at) => at,
         };
         let id = u32::try_from(self.roots.len()).map_err(|_| Fail::Nodes)?;
-        self.roots.push((params, levels));
+        push_one(
+            &mut self.roots,
+            (params, levels),
+            #[cfg(test)]
+            heap_reserve_probe::Target::Roots,
+        )?;
         self.known_roots.put(at, params, levels, id);
         Ok(id)
     }
@@ -488,13 +743,22 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn push_slot(&mut self, cell: Cell, level: u32, head: Val) -> Result<u32, Code> {
+    fn can_push_slot(&self, level: u32) -> Result<u32, Code> {
         if self.slots.len() >= self.max_nodes() || level >= ID_LIMIT {
             return Err(Self::refused(level));
         }
-        let id = u32::try_from(self.slots.len()).map_err(|_| Fail::Nodes)?;
-        let head = if head == Val::NONE { Val(id) } else { head };
-        self.slots.push(Slot { cell, level, head });
+        u32::try_from(self.slots.len()).map_err(|_| Fail::Nodes.into())
+    }
+
+    #[inline]
+    fn push_slot(&mut self, cell: Cell, level: u32, head: Val) -> Result<u32, Code> {
+        let id = self.can_push_slot(level)?;
+        push_one(
+            &mut self.slots,
+            make_slot(id, cell, level, head),
+            #[cfg(test)]
+            heap_reserve_probe::Target::Slots,
+        )?;
         Ok(id)
     }
 
@@ -790,17 +1054,29 @@ impl<'a> Heap<'a> {
     fn apply_more(&mut self, function: Val, args: &[Val]) -> Result<Val, Code> {
         let mut whole = core::mem::take(&mut self.joined);
         whole.clear();
-        whole.extend_from_slice(args);
-        whole.extend_from_slice(self.args(function));
-        let head = self.head(function);
-        let made = match whole.as_slice() {
-            [] => Ok(head),
-            &[a0] => self.intern_app1(head, a0),
-            &[a0, a1] => self.intern_app2(head, a0, a1),
-            _ => self.intern_app_flat(head, &whole),
+        let reserved = {
+            let prev = self.args(function);
+            args.len()
+                .checked_add(prev.len())
+                .ok_or_else(|| Fail::Nodes.into())
+                .and_then(|need| {
+                    reserve_joined(&mut whole, need)?;
+                    whole.extend_from_slice(args);
+                    whole.extend_from_slice(prev);
+                    Ok(())
+                })
         };
+        let result = reserved.and_then(|()| {
+            let head = self.head(function);
+            match whole.as_slice() {
+                [] => Ok(head),
+                &[a0] => self.intern_app1(head, a0),
+                &[a0, a1] => self.intern_app2(head, a0, a1),
+                _ => self.intern_app_flat(head, &whole),
+            }
+        });
         self.joined = whole;
-        made
+        result
     }
 
     pub fn prefix(&mut self, at: Val, count: usize) -> Result<Val, Code> {
@@ -822,10 +1098,13 @@ impl<'a> Heap<'a> {
         let mut first = core::mem::take(&mut self.joined);
         first.clear();
         let skip = own_len.wrapping_sub(count);
-        self.extend_args_from(at, skip, &mut first);
-        let made = self.apply(head, &first);
+        let result = (|| {
+            reserve_joined(&mut first, count)?;
+            self.extend_args_from(at, skip, &mut first);
+            self.apply(head, &first)
+        })();
         self.joined = first;
-        made
+        result
     }
 
     #[inline]
@@ -870,8 +1149,15 @@ impl<'a> Heap<'a> {
         let (Ok(start), Ok(count)) = (u32::try_from(start), u32::try_from(N)) else {
             return Err(Fail::Nodes.into());
         };
-        let id = self.push_slot(Cell::App { start, count }, level, head)?;
-        self.args.extend_from_slice(&args);
+        let id = self.can_push_slot(level)?;
+        push_slot_and_slice(
+            &mut self.slots,
+            &mut self.args,
+            make_slot(id, Cell::App { start, count }, level, head),
+            &args,
+            #[cfg(test)]
+            heap_reserve_probe::Target::Args,
+        )?;
         self.known.put(at, hash, id);
         Ok(Val(id))
     }
@@ -914,8 +1200,15 @@ impl<'a> Heap<'a> {
         if self.args.len().saturating_add(1) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
-        let id = self.push_slot(Cell::App { start, count: 1 }, level, head)?;
-        self.args.push(arg);
+        let id = self.can_push_slot(level)?;
+        push_slot_and_one(
+            &mut self.slots,
+            &mut self.args,
+            make_slot(id, Cell::App { start, count: 1 }, level, head),
+            arg,
+            #[cfg(test)]
+            heap_reserve_probe::Target::Args,
+        )?;
         self.known.put(at, hash, id);
         Ok(Val(id))
     }
@@ -949,9 +1242,15 @@ impl<'a> Heap<'a> {
         if self.args.len().saturating_add(2) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
-        let id = self.push_slot(Cell::App { start, count: 2 }, level, head)?;
-        self.args.push(a0);
-        self.args.push(a1);
+        let id = self.can_push_slot(level)?;
+        push_slot_and_slice(
+            &mut self.slots,
+            &mut self.args,
+            make_slot(id, Cell::App { start, count: 2 }, level, head),
+            &[a0, a1],
+            #[cfg(test)]
+            heap_reserve_probe::Target::Args,
+        )?;
         self.known.put(at, hash, id);
         Ok(Val(id))
     }
@@ -1017,9 +1316,16 @@ impl<'a> Heap<'a> {
         };
         let count = prev_count.checked_add(1).ok_or(Fail::Nodes)?;
         let level = prev_level.max(self.level(arg));
+        let id = self.can_push_slot(level)?;
         let jump = self.leap(prev);
-        let id = self.push_slot(Cell::AppStep { prev, arg, count }, level, head)?;
-        self.skips.push((id, jump.0));
+        push_slot_and_one(
+            &mut self.slots,
+            &mut self.skips,
+            make_slot(id, Cell::AppStep { prev, arg, count }, level, head),
+            (id, jump.0),
+            #[cfg(test)]
+            heap_reserve_probe::Target::Skips,
+        )?;
         self.known.put(at, hash, id);
         Ok(Val(id))
     }
@@ -1042,8 +1348,15 @@ impl<'a> Heap<'a> {
         if self.args.len().saturating_add(args.len()) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
-        let id = self.push_slot(Cell::App { start, count }, level, head)?;
-        self.args.extend_from_slice(args);
+        let id = self.can_push_slot(level)?;
+        push_slot_and_slice(
+            &mut self.slots,
+            &mut self.args,
+            make_slot(id, Cell::App { start, count }, level, head),
+            args,
+            #[cfg(test)]
+            heap_reserve_probe::Target::Args,
+        )?;
         self.known.put(at, hash, id);
         Ok(Val(id))
     }
@@ -1207,7 +1520,7 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn push(&mut self, scope: &mut Scope, count: u32, value: Val) {
+    fn push_reserved(&mut self, scope: &mut Scope, count: u32, value: Val) {
         if scope.top != self.vars.len() && scope.count != 0 {
             let start = scope.top.wrapping_sub(index(scope.count));
             self.vars.extend_from_within(start..scope.top);
@@ -1220,6 +1533,29 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
+    fn push(&mut self, scope: &mut Scope, count: u32, value: Val) -> Result<(), Code> {
+        if scope.top != self.vars.len() && scope.count != 0 {
+            let need = index(scope.count).checked_add(1).ok_or(Fail::Nodes)?;
+            reserve_vars(&mut self.vars, need)?;
+            let start = scope.top.wrapping_sub(index(scope.count));
+            self.vars.extend_from_within(start..scope.top);
+            self.vars.push(value);
+        } else {
+            push_one(
+                &mut self.vars,
+                value,
+                #[cfg(test)]
+                heap_reserve_probe::Target::Vars,
+            )?;
+        }
+        scope.top = self.vars.len();
+        scope.count = count;
+        scope.context = UNKNOWN;
+        scope.epoch = self.epoch;
+        Ok(())
+    }
+
+    #[inline]
     pub fn bind(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
         let mut inner = *scope;
         self.extend(&mut inner, value)?;
@@ -1229,8 +1565,7 @@ impl<'a> Heap<'a> {
     #[inline(never)]
     pub fn extend(&mut self, scope: &mut Scope, value: Val) -> Result<(), Code> {
         let count = self.next_count(scope, value)?;
-        self.push(scope, count, value);
-        Ok(())
+        self.push(scope, count, value)
     }
 
     #[inline]
@@ -1251,9 +1586,15 @@ impl<'a> Heap<'a> {
             return self.extend(scope, value);
         }
         self.held(value)?;
-        scope.count = scope.count.checked_add(1).ok_or(Fail::Nodes)?;
+        let count = scope.count.checked_add(1).ok_or(Fail::Nodes)?;
+        push_one(
+            &mut self.vars,
+            value,
+            #[cfg(test)]
+            heap_reserve_probe::Target::Vars,
+        )?;
+        scope.count = count;
         scope.context = UNKNOWN;
-        self.vars.push(value);
         scope.top = self.vars.len();
         Ok(())
     }
@@ -1276,13 +1617,15 @@ impl<'a> Heap<'a> {
 
     pub fn deepen(&mut self, scope: &Scope, value: Val) -> Result<Scope, Code> {
         let count = self.next_count(scope, value)?;
+        let need = vars_push_need(scope, self.vars.len())?;
+        reserve_vars(&mut self.vars, need)?;
         let context = if scope.context == UNKNOWN {
             UNKNOWN
         } else {
             self.link(scope.context, value)?
         };
         let mut inner = *scope;
-        self.push(&mut inner, count, value);
+        self.push_reserved(&mut inner, count, value);
         Ok(Scope { context, ..inner })
     }
 
@@ -1295,13 +1638,20 @@ impl<'a> Heap<'a> {
         self.live(frame)?;
         let frame_count = frame.count.checked_add(1).ok_or(Fail::Nodes)?;
         let same = frame.context == scope.context;
+        let start = self.vars.len();
         let next = self.deepen(scope, value)?;
         let context = if same {
             next.context
         } else if frame.context == UNKNOWN {
             UNKNOWN
         } else {
-            self.link(frame.context, value)?
+            match self.link(frame.context, value) {
+                Ok(context) => context,
+                Err(err) => {
+                    self.truncate_vars(start);
+                    return Err(err);
+                }
+            }
         };
         frame.top = next.top;
         frame.count = frame_count;
@@ -1385,18 +1735,7 @@ impl<'a> Heap<'a> {
         count
     }
 
-    fn promote_anchor(&mut self, mut at: u32) -> Result<(), Code> {
-        if !self
-            .contexts
-            .get(index(at))
-            .is_some_and(|ctx| ctx.is_anchor())
-        {
-            return Ok(());
-        }
-        let needed = self.anchor_ancestors(at);
-        if self.mandatory_contexts().saturating_add(needed) > self.max_nodes() {
-            return Err(Fail::Nodes.into());
-        }
+    fn mark_mandatory(&mut self, mut at: u32) {
         while at != 0 {
             let Some(ctx) = self.contexts.get_mut(index(at)) else {
                 break;
@@ -1408,6 +1747,21 @@ impl<'a> Heap<'a> {
             self.anchor_contexts = self.anchor_contexts.saturating_sub(1);
             at = ctx.parent;
         }
+    }
+
+    fn promote_anchor(&mut self, at: u32) -> Result<(), Code> {
+        if !self
+            .contexts
+            .get(index(at))
+            .is_some_and(|ctx| ctx.is_anchor())
+        {
+            return Ok(());
+        }
+        let needed = self.anchor_ancestors(at);
+        if self.mandatory_contexts().saturating_add(needed) > self.max_nodes() {
+            return Err(Fail::Nodes.into());
+        }
+        self.mark_mandatory(at);
         Ok(())
     }
 
@@ -1459,14 +1813,22 @@ impl<'a> Heap<'a> {
                     self.level(value)
                 };
                 let level = parent_ctx.level().max(own);
-                self.promote_anchor(parent)?;
-                self.contexts.push(Context {
+                let next_ctx = Context {
                     parent,
                     jump,
                     depth,
                     value,
                     level,
-                });
+                };
+                if self.contexts.len() == self.contexts.capacity() {
+                    #[cfg(test)]
+                    if heap_reserve_probe::take(heap_reserve_probe::Target::Contexts) {
+                        return Err(Fail::Nodes.into());
+                    }
+                    grow_vec(&mut self.contexts, 1)?;
+                }
+                self.mark_mandatory(parent);
+                self.contexts.push(next_ctx);
                 self.known_contexts.put(at, parent, value.0, id);
                 Ok(id)
             }
@@ -2073,15 +2435,6 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn note(&mut self, used: usize, value: Val) {
-        if let Some(slot) = self.buffer.get_mut(used) {
-            *slot = value.0;
-        } else {
-            self.buffer.push(value.0);
-        }
-    }
-
-    #[inline]
     fn gather_near(&self, info: &Term, scope: &Scope, out: &mut [u32; 32]) -> (usize, u64) {
         let root = if info.params() == 0 { 0 } else { scope.root };
         let mask = info.mask & !FAR;
@@ -2145,22 +2498,29 @@ impl<'a> Heap<'a> {
         }
     }
 
-    fn gather_far(&mut self, info: &Term, range: u32, scope: &Scope) -> (usize, u64) {
+    fn gather_far(&mut self, info: &Term, range: u32, scope: &Scope) -> Result<(usize, u64), Code> {
         let mut stack = [0_u32; 32];
-        let (mut used, mut state) = self.gather_near(info, scope, &mut stack);
-        if self.buffer.len() < used {
-            self.buffer.resize(used, 0);
+        let (used, mut state) = self.gather_near(info, scope, &mut stack);
+        let far = index(range.saturating_sub(NEAR));
+        let total = used.checked_add(far).ok_or(Fail::Nodes)?;
+        let need = total.saturating_sub(self.buffer.len());
+        reserve_buffer(&mut self.buffer, need)?;
+        if self.buffer.len() < total {
+            self.buffer.resize(total, 0);
         }
         if let (Some(dst), Some(src)) = (self.buffer.get_mut(..used), stack.get(..used)) {
             dst.copy_from_slice(src);
         }
+        let mut cursor = used;
         for idx in NEAR..range {
             let value = self.read(scope, idx);
-            self.note(used, value);
-            used = used.wrapping_add(1);
+            if let Some(slot) = self.buffer.get_mut(cursor) {
+                *slot = value.0;
+            }
+            cursor = cursor.wrapping_add(1);
             state = step(state, value.0);
         }
-        (used, state)
+        Ok((cursor, state))
     }
 
     pub fn close(&mut self, shape: Shape, term: TermId, scope: &Scope) -> Result<Val, Code> {
@@ -2196,7 +2556,7 @@ impl<'a> Heap<'a> {
             let wanted = stack.get(..used).ok_or(Fail::Invalid)?;
             return self.intern_close_span(shape, first, wanted, state, level, false);
         }
-        let (used, state) = self.gather_far(info, range, scope);
+        let (used, state) = self.gather_far(info, range, scope)?;
         let buffer = core::mem::take(&mut self.buffer);
         let result = (|| {
             let wanted = buffer.get(..used).ok_or(Fail::Invalid)?;
@@ -2243,19 +2603,25 @@ impl<'a> Heap<'a> {
             }
             Err(at) => at,
         };
-        let env = if root == 0 {
-            0
+        let id = if root == 0 {
+            let env = 0;
+            self.push_slot(shape.cell(term, env), level, Val::NONE)?
         } else {
             let env = u32::try_from(self.pool.len()).map_err(|_| Fail::Nodes)?;
             if self.pool.len().saturating_add(1) > self.max_nodes() {
                 return Err(Fail::Nodes.into());
             }
-            env
+            let id = self.can_push_slot(level)?;
+            push_slot_and_one(
+                &mut self.slots,
+                &mut self.pool,
+                make_slot(id, shape.cell(term, env), level, Val::NONE),
+                root,
+                #[cfg(test)]
+                heap_reserve_probe::Target::Pool,
+            )?;
+            id
         };
-        let id = self.push_slot(shape.cell(term, env), level, Val::NONE)?;
-        if root != 0 {
-            self.pool.push(root);
-        }
         self.known.put(at, hash, id);
         self.cell_l1.set(l1_hash, kind, term.0, root, id);
         Ok(Val(id))
@@ -2306,8 +2672,15 @@ impl<'a> Heap<'a> {
         if self.pool.len().saturating_add(wanted.len()) > self.max_nodes() {
             return Err(Fail::Nodes.into());
         }
-        let id = self.push_slot(shape.cell(term, env), level, Val::NONE)?;
-        self.pool.extend_from_slice(wanted);
+        let id = self.can_push_slot(level)?;
+        push_slot_and_slice(
+            &mut self.slots,
+            &mut self.pool,
+            make_slot(id, shape.cell(term, env), level, Val::NONE),
+            wanted,
+            #[cfg(test)]
+            heap_reserve_probe::Target::Pool,
+        )?;
         self.known.put(at, hash, id);
         Ok(Val(id))
     }
@@ -2785,9 +3158,16 @@ impl EtaSpine {
     }
 
     fn push(&mut self, heap: &mut Heap<'_>, domain: Val, expected: Val) -> Result<Val, Code> {
+        reserve_vec(
+            &mut self.locals,
+            1,
+            #[cfg(test)]
+            heap_reserve_probe::Target::EtaLocals,
+        )?;
         self.note(heap, domain, expected);
+        let level = self.level.checked_add(1).ok_or(Fail::Nodes)?;
         let local = heap.local(self.level, domain)?;
-        self.level = self.level.checked_add(1).ok_or(Fail::Nodes)?;
+        self.level = level;
         self.locals.push(local);
         Ok(local)
     }
@@ -3999,6 +4379,194 @@ mod tests {
             })?,
             Val(2)
         );
+        Ok(())
+    }
+
+    fn heap_state(heap: &Heap<'_>) -> [usize; 9] {
+        [
+            heap.slots.len(),
+            heap.pool.len(),
+            heap.args.len(),
+            heap.vars.len(),
+            heap.roots.len(),
+            heap.contexts.len(),
+            heap.skips.len(),
+            heap.buffer.len(),
+            usize::try_from(heap.anchor_contexts).unwrap_or(usize::MAX),
+        ]
+    }
+
+    fn fill_to_capacity<T>(vec: &mut Vec<T>, make: impl FnMut() -> T) {
+        let gap = vec.capacity().saturating_sub(vec.len());
+        vec.extend(core::iter::repeat_with(make).take(gap));
+    }
+
+    fn expect_oom<T: core::fmt::Debug>(
+        heap: &mut Heap<'_>,
+        target: super::heap_reserve_probe::Target,
+        run: impl FnOnce(&mut Heap<'_>) -> Result<T, Code>,
+    ) {
+        let before = heap_state(heap);
+        super::heap_reserve_probe::set_fail_next(Some(target));
+        let got = run(heap);
+        assert!(
+            !super::heap_reserve_probe::take(target),
+            "probe {target:?} was not triggered"
+        );
+        assert_eq!(got.err(), Some(Code::from(Fail::Nodes)), "{target:?}");
+        assert_eq!(heap_state(heap), before, "{target:?}");
+    }
+
+    #[test]
+    fn heap_pool_slots_args_and_skips_oom_fail_atomically() -> Result<(), Code> {
+        use super::heap_reserve_probe::Target;
+
+        let mut source = Source::new(NODES);
+        source.intern_levels(&[LevelId(0)]).ok_or(Fail::Nodes)?;
+        let levels = LevelArena::new();
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let sort0 = heap.make(Cell::Sort(LevelId(0)))?;
+        let a = heap.local(1, sort0)?;
+        let b = heap.local(2, sort0)?;
+        let c = heap.local(3, sort0)?;
+        let root = heap.root(0, 0)?;
+        let scoped = heap.scope(root)?;
+        let lam_closed = heap.terms.make(&levels, Node::BVar(0))?;
+        let lam_closed = heap
+            .terms
+            .make(&levels, Node::Lam(lam_closed, lam_closed))?;
+        let mut l2 = LevelArena::new();
+        let pl = l2.param(NameId(0)).ok_or(Fail::Invalid)?;
+        let rooted_term = heap.terms.make(&l2, Node::Sort(pl))?;
+        let rooted_scope = heap.scope(root)?;
+        let near_term = applied(&mut heap, &levels, &[0])?;
+        let near_scope = heap.bind(&scoped, a)?;
+
+        let slot_gap = heap.slots.capacity().saturating_sub(heap.slots.len());
+        for i in 0..slot_gap {
+            let lvl = LevelId(u32::try_from(i.saturating_add(10)).unwrap_or(u32::MAX));
+            heap.make(Cell::Sort(lvl))?;
+        }
+        expect_oom(&mut heap, Target::Slots, |hp| {
+            hp.make(Cell::Sort(LevelId(999)))
+        });
+        expect_oom(&mut heap, Target::Slots, |hp| hp.app(a, b));
+        expect_oom(&mut heap, Target::Slots, |hp| {
+            hp.close(Shape::Lam, lam_closed, &scoped)
+        });
+        expect_oom(&mut heap, Target::Slots, |hp| {
+            hp.close(Shape::Lam, rooted_term, &rooted_scope)
+        });
+        expect_oom(&mut heap, Target::Slots, |hp| {
+            hp.close(Shape::Thunk, near_term, &near_scope)
+        });
+        let added = heap.make(Cell::Sort(LevelId(999)))?;
+        assert_eq!(
+            added,
+            Val(u32::try_from(heap.slots.len().wrapping_sub(1)).map_err(|_| Fail::Nodes)?)
+        );
+
+        fill_to_capacity(&mut heap.pool, || 0);
+        assert_eq!(heap.pool.len(), heap.pool.capacity());
+        expect_oom(&mut heap, Target::Pool, |hp| {
+            hp.close(Shape::Lam, rooted_term, &rooted_scope)
+        });
+        expect_oom(&mut heap, Target::Pool, |hp| {
+            hp.close(Shape::Thunk, near_term, &near_scope)
+        });
+        let closed_ok = heap.close(Shape::Thunk, near_term, &near_scope)?;
+        assert_eq!(heap.opened(closed_ok)?.root, 0);
+        let closed_rooted = heap.close(Shape::Lam, rooted_term, &rooted_scope)?;
+        assert_eq!(heap.opened(closed_rooted)?.root, root);
+
+        fill_to_capacity(&mut heap.args, || Val::NONE);
+        expect_oom(&mut heap, Target::Args, |hp| hp.app(sort0, a));
+        expect_oom(&mut heap, Target::Args, |hp| hp.apply(sort0, &[a, b]));
+        expect_oom(&mut heap, Target::Args, |hp| hp.apply(sort0, &[a, b, c]));
+        expect_oom(&mut heap, Target::Args, |hp| {
+            hp.apply(sort0, &[a, b, c, a, b, c, a, b])
+        });
+        let app8 = heap.apply(sort0, &[a, b, c, a, b, c, a, b])?;
+        assert_eq!(heap.app_arity(app8), 8);
+
+        let full64 = heap.apply(sort0, &[a; FLAT_APP_LIMIT])?;
+        fill_to_capacity(&mut heap.skips, || (0, 0));
+        expect_oom(&mut heap, Target::Skips, |hp| hp.app(full64, b));
+        let step65 = heap.app(full64, b)?;
+        assert_eq!(heap.app_arity(step65), FLAT_APP_LIMIT.saturating_add(1));
+
+        Ok(())
+    }
+
+    #[test]
+    fn heap_buffer_joined_vars_roots_contexts_and_eta_oom_fail_atomically() -> Result<(), Code> {
+        use super::heap_reserve_probe::Target;
+
+        let levels = LevelArena::new();
+        let source = Source::new(NODES);
+        let mut heap = Heap::new(&source, NODES, true, true);
+        let h = heap.make(Cell::Sort(LevelId(0)))?;
+        let a = heap.local(1, h)?;
+        let b = heap.local(2, h)?;
+        let (far_scope, far_vals) = filled(&mut heap, 40, 0)?;
+        let far_term = applied(&mut heap, &levels, &[0, 35])?;
+        expect_oom(&mut heap, Target::Buffer, |hp| {
+            hp.close(Shape::Lam, far_term, &far_scope)
+        });
+        assert_eq!(heap.buffer.capacity(), 0);
+        let far_ok = heap.close(Shape::Lam, far_term, &far_scope)?;
+        check_reads(&mut heap, &[0, 35], far_ok, &far_vals)?;
+
+        let app2 = heap.apply(h, &[a, b])?;
+        heap.joined.clear();
+        expect_oom(&mut heap, Target::Joined, |hp| hp.apply(app2, &[a, b]));
+        assert_eq!(heap.joined.capacity(), 0);
+        expect_oom(&mut heap, Target::Joined, |hp| hp.prefix(app2, 1));
+        assert_eq!(heap.joined.capacity(), 0);
+        assert_eq!(heap.prefix(app2, 1)?, heap.app(h, b)?);
+
+        fill_to_capacity(&mut heap.vars, || Val::NONE);
+        let base_scope = Scope::empty();
+        expect_oom(&mut heap, Target::Vars, |hp| hp.bind(&base_scope, a));
+        let mut frame = heap.root_frame(0)?;
+        expect_oom(&mut heap, Target::Vars, |hp| hp.grow(&mut frame, a));
+        expect_oom(&mut heap, Target::Vars, |hp| hp.deepen(&base_scope, a));
+        let bound = heap.bind(&base_scope, a)?;
+        assert_eq!(heap.lookup(&bound, 0), Ok(a));
+
+        fill_to_capacity(&mut heap.roots, || (0, 0));
+        expect_oom(&mut heap, Target::Roots, |hp| hp.root(10, 0));
+        assert!(heap.known_roots.seek(10, 0).is_err());
+        assert!(heap.root(10, 0)? > 0);
+
+        let anchor = heap.extend_chain(0, &[a])?.ok_or(Fail::Nodes)?;
+        fill_to_capacity(&mut heap.contexts, || super::Context {
+            parent: 0,
+            jump: 0,
+            depth: 0,
+            value: Val::NONE,
+            level: 0,
+        });
+        let linked_before = heap.contexts.len();
+        let before_anchors = heap.anchor_contexts;
+        expect_oom(&mut heap, Target::Contexts, |hp| hp.deepen(&base_scope, b));
+        assert!(heap.known_contexts.seek(0, b.0).is_err());
+        expect_oom(&mut heap, Target::Contexts, |hp| hp.link(anchor, b));
+        assert_eq!(heap.contexts.len(), linked_before);
+        assert_eq!(heap.anchor_contexts, before_anchors);
+        assert!(heap.known_contexts.seek(anchor, b.0).is_err());
+        assert!(usize::try_from(heap.link(anchor, b)?).unwrap_or(0) >= linked_before);
+
+        let mut spine = super::EtaSpine::new(&heap, h, a, h);
+        let before_eta = (heap.slots.len(), spine.level, spine.locals.len());
+        super::heap_reserve_probe::set_fail_next(Some(Target::EtaLocals));
+        assert_eq!(spine.push(&mut heap, h, h), Err(Fail::Nodes.into()));
+        assert_eq!(
+            (heap.slots.len(), spine.level, spine.locals.len()),
+            before_eta
+        );
+        assert!(spine.push(&mut heap, h, h).is_ok());
+        assert_eq!(spine.locals.len(), 1);
         Ok(())
     }
 }
