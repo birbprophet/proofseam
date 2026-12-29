@@ -1,16 +1,45 @@
 use alloc::boxed::Box;
-use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use super::super::fail::{Fail, Res};
 use super::super::recall::{Key, Recall, WIDE};
-use super::super::table::{hash1, index, pair};
+use super::super::table::{hash1, index, pair, try_vec};
 use super::super::term::{Node, Term, TermId};
 use super::super::value::{Cell, DEEP, Heap, Scope, Val};
 use crate::level::{LevelArena, LevelId};
 
 const CACHE_START: usize = 1 << 8;
+
+fn try_boxed_slice_with(
+    words: &[u32],
+    reserve: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+) -> Option<Box<[u32]>> {
+    let mut out = Vec::new();
+    if !reserve(&mut out, words.len()) || out.capacity() != words.len() {
+        return None;
+    }
+    out.extend_from_slice(words);
+    Some(out.into_boxed_slice())
+}
+
+fn try_boxed_slice(words: &[u32]) -> Option<Box<[u32]>> {
+    try_boxed_slice_with(words, |out, len| out.try_reserve_exact(len).is_ok())
+}
+
+#[cfg(test)]
+fn try_filled_box_with(
+    len: usize,
+    fill: u32,
+    reserve: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+) -> Option<Box<[u32]>> {
+    let mut out = Vec::new();
+    if !reserve(&mut out, len) || out.capacity() != len {
+        return None;
+    }
+    out.resize(len, fill);
+    Some(out.into_boxed_slice())
+}
 const CACHE_MOST: usize = 1 << 18;
 
 #[derive(Clone, Copy, Debug)]
@@ -182,7 +211,10 @@ impl FarTable {
             if target == Val::NONE {
                 return;
             }
-            self.hints.resize(FAR_SLOTS, Hints::EMPTY);
+            let Some(hints) = try_vec(FAR_SLOTS, Hints::EMPTY) else {
+                return;
+            };
+            self.hints = hints;
         }
         let resident = |id: u16| self.slots.get(usize::from(id)).and_then(Option::as_ref);
         if target != Val::NONE
@@ -228,6 +260,10 @@ impl FarTable {
         }
         self.staged.clear();
         for chunk in key.words.chunks(CHUNK) {
+            if self.staged.try_reserve(chunk.len()).is_err() {
+                self.staged.clear();
+                return;
+            }
             self.staged.extend_from_slice(chunk);
         }
         let (target, chain) = (key.target, key.chain);
@@ -235,7 +271,12 @@ impl FarTable {
             return;
         }
         if self.slots.is_empty() {
-            self.slots.resize(FAR_SLOTS, None);
+            let mut slots = Vec::new();
+            if slots.try_reserve_exact(FAR_SLOTS).is_err() || slots.capacity() < FAR_SLOTS {
+                return;
+            }
+            slots.resize(FAR_SLOTS, None);
+            self.slots = slots;
         }
         let mut victim = None;
         let empty = Self::window(hash).find(|&at| {
@@ -252,10 +293,13 @@ impl FarTable {
             return;
         };
         if let Some(slot) = self.slots.get_mut(at) {
+            let Some(words) = try_boxed_slice(&self.staged) else {
+                return;
+            };
             let key = FarKey {
                 target,
                 chain,
-                words: self.staged.as_slice().into(),
+                words,
             };
             self.words = self.words.saturating_add(key.words.len());
             if let Some(old) = slot.replace(FarEntry {
@@ -397,6 +441,12 @@ impl InferPiCache {
         let Some(entry) = self.entries.get_mut(slot) else {
             return;
         };
+        if pending
+            && self.noted.len() == self.noted.capacity()
+            && self.noted.try_reserve(1).is_err()
+        {
+            return;
+        }
         if entry.epoch != self.epoch {
             self.stored = self.stored.saturating_add(1);
         }
@@ -423,7 +473,10 @@ impl InferPiCache {
         if next <= self.entries.len() {
             return;
         }
-        let old = core::mem::replace(&mut self.entries, vec![CacheEntry::EMPTY; next]);
+        let Some(fresh) = try_vec(next, CacheEntry::EMPTY) else {
+            return;
+        };
+        let old = core::mem::replace(&mut self.entries, fresh);
         let mask = next.wrapping_sub(1);
         let mut live = 0_usize;
         for entry in old {
@@ -550,6 +603,34 @@ fn inline(info: &Term) -> bool {
     !info.uses_far() && index(info.mask.count_ones()) <= WIDE.saturating_sub(2)
 }
 
+fn fill_far_buf(
+    buf: &mut Vec<u32>,
+    heap: &Heap<'_>,
+    scope: &Scope,
+    prefix: &[u32],
+    (chain, range, len): (Option<u32>, u32, usize),
+    mut state: u64,
+) -> Option<u32> {
+    buf.clear();
+    if buf.capacity() < len && (buf.try_reserve_exact(len).is_err() || buf.capacity() < len) {
+        return None;
+    }
+    buf.extend_from_slice(prefix);
+    let count = len.saturating_sub(prefix.len());
+    let mut push = |value: Val| {
+        buf.push(value.0);
+        state = mix(state, value.0);
+    };
+    if let Some(id) = chain {
+        heap.chain_values(id).take(count).for_each(push);
+    } else {
+        for idx in NEAR_VARS..range {
+            push(heap.peek(scope, idx));
+        }
+    }
+    (buf.len() == len).then(|| hash1(state))
+}
+
 fn probe_far(
     (heap, pi_cache): (&Heap<'_>, &InferPiCache),
     target: Val,
@@ -613,31 +694,15 @@ fn probe_far(
         return Probe::Hit(level);
     }
     let buf = &mut missed.buf;
-    buf.clear();
-    buf.reserve(len);
-    buf.extend_from_slice(prefix);
-    let count = len.saturating_sub(prefix.len());
-    let mut push = |value: Val| {
-        buf.push(value.0);
-        state = mix(state, value.0);
-    };
-    if let Some(id) = chain {
-        heap.chain_values(id).take(count).for_each(push);
-    } else {
-        for idx in NEAR_VARS..range {
-            push(heap.peek(scope, idx));
-        }
-    }
-    if buf.len() != len {
+    let Some(hash) = fill_far_buf(buf, heap, scope, prefix, (chain, range, len), state) else {
         return Probe::Skip;
-    }
+    };
     if let Some((words, _, _, level)) = parent
         && words == buf
     {
         pi_cache.far_domains.note();
         return Probe::Hit(level);
     }
-    let hash = hash1(state);
     if let Some(level) = pi_cache.far.find_slice(hash, buf) {
         return Probe::Hit(level);
     }
@@ -646,12 +711,15 @@ fn probe_far(
     if touches == u32::MAX || domains == u32::MAX {
         return Probe::Skip;
     }
+    let Some(words) = try_boxed_slice(buf) else {
+        return Probe::Skip;
+    };
     missed.words = missed.words.saturating_add(len);
     Probe::Miss(PiKey::Far(
         FarKey {
             target,
             chain: chain.unwrap_or(0),
-            words: buf.as_slice().into(),
+            words,
         },
         hash,
         touches,
@@ -851,7 +919,13 @@ fn walk_inner<'a>(
                     missed,
                 ) {
                     Probe::Hit(level) => return Ok(Step::Hit(level)),
-                    Probe::Miss(key) => missed.keys.push((domains.len(), key)),
+                    Probe::Miss(key) => {
+                        if missed.keys.len() < missed.keys.capacity()
+                            || missed.keys.try_reserve(1).is_ok()
+                        {
+                            missed.keys.push((domains.len(), key));
+                        }
+                    }
                     Probe::Skip => {}
                 }
             }
@@ -914,10 +988,14 @@ pub(super) fn fold(
     missed: &mut Missed,
 ) -> Res<Folded> {
     let mut level = tail;
-    let mut ready = Vec::with_capacity(missed.keys.len());
+    let mut ready = Vec::new();
+    let keep = !missed.keys.is_empty()
+        && ready.try_reserve_exact(missed.keys.len()).is_ok()
+        && ready.capacity() >= missed.keys.len();
     for (idx, &dom_level) in domains.iter().enumerate().rev() {
         level = levels.mk_imax(dom_level, level).ok_or(Fail::Nodes)?;
-        if missed.keys.last().is_some_and(|&(at, _)| at == idx)
+        if keep
+            && missed.keys.last().is_some_and(|&(at, _)| at == idx)
             && let Some((_, key)) = missed.keys.pop()
         {
             ready.push((level, key));
@@ -930,12 +1008,11 @@ pub(super) fn fold(
 mod tests {
     use alloc::boxed::Box;
     use alloc::collections::BTreeMap;
-    use alloc::vec;
     use alloc::vec::Vec;
 
     use super::{
         Fail, FarEntry, FarKey, Hints, InferPiCache, LevelId, Missed, NEAR_VARS, Node, Probe, Res,
-        Val, cache_far, index, probe_far,
+        Val, cache_far, index, probe_far, try_filled_box_with,
     };
     use crate::nbe::library::Library;
     use crate::nbe::model::script::LIMITS;
@@ -960,10 +1037,14 @@ mod tests {
         let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
         for range in 32_usize..=4096 {
             let len = range.saturating_sub(27);
+            let Some(words) = try_filled_box_with(len, 1, |v, n| v.try_reserve_exact(n).is_ok())
+            else {
+                return;
+            };
             let key = FarKey {
                 target: Val(1),
                 chain: u32::from(range > 128),
-                words: vec![1; len].into_boxed_slice(),
+                words,
             };
             let baseline = 1536_usize
                 .saturating_add(baseline_staging(&key.words))
@@ -989,10 +1070,12 @@ mod tests {
         let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
         for len in [108, 4069] {
             core.caches.infer_pi = InferPiCache::new();
+            let words = try_filled_box_with(len, 1, |v, n| v.try_reserve_exact(n).is_ok())
+                .ok_or(Fail::Nodes)?;
             let mut key = FarKey {
                 target: Val::NONE,
                 chain: 1,
-                words: vec![1; len].into_boxed_slice(),
+                words,
             };
             let base = 512_usize.saturating_add(baseline_staging(&key.words));
             cache_far(&mut core, &key, 0, LevelId(0));
@@ -1203,5 +1286,30 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn fallible_box_helpers_skip_on_oom_and_wrong_capacity() {
+        let src = [3_u32, 1, 4, 1, 5];
+        assert!(super::try_boxed_slice_with(&src, |_, _| false).is_none());
+        assert!(
+            super::try_boxed_slice_with(&src, |out, len| {
+                out.try_reserve_exact(len.saturating_add(8)).is_ok()
+            })
+            .is_none()
+        );
+        let ok = super::try_boxed_slice_with(&src, |out, len| out.try_reserve_exact(len).is_ok());
+        assert_eq!(ok.as_deref(), Some(src.as_slice()));
+
+        assert!(super::try_filled_box_with(7, 1, |_, _| false).is_none());
+        assert!(
+            super::try_filled_box_with(7, 1, |out, len| {
+                out.try_reserve_exact(len.saturating_add(5)).is_ok()
+            })
+            .is_none()
+        );
+        let filled =
+            super::try_filled_box_with(7, 1, |out, len| out.try_reserve_exact(len).is_ok());
+        assert_eq!(filled.as_deref(), Some([1_u32; 7].as_slice()));
     }
 }

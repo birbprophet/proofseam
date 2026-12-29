@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::{ChainEntry, ChainTable, Key, Recall, SoftFar, WIDE};
 use super::super::state::Core;
-use super::super::table::{hash1, index, pair, split};
+use super::super::table::{hash1, index, pair, split, try_shrink_to_fit};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, Term, TermId};
 use super::super::value::{Cell, Heap, Scope, Val};
@@ -201,6 +201,21 @@ impl SpillStamp {
     }
 
     fn save(self, buf: &mut Vec<u32>, value: Val, key: &FarKey, heap: &Heap<'_>, scope: &Scope) {
+        self.save_with(buf, value, key, heap, scope, |buf, n| {
+            buf.try_reserve_exact(n).is_ok()
+        });
+    }
+
+    #[cold]
+    fn save_with(
+        self,
+        buf: &mut Vec<u32>,
+        value: Val,
+        key: &FarKey,
+        heap: &Heap<'_>,
+        scope: &Scope,
+        mut reserve: impl FnMut(&mut Vec<u32>, usize) -> bool,
+    ) {
         let (high, low) = split(self.evictions);
         let runs = || capture_runs(key.captures(heap, scope));
         let single_slot = key.needed.saturating_add(5);
@@ -208,8 +223,15 @@ impl SpillStamp {
         let len = runs().take(limit).count();
         let needed = len.saturating_add(ENTRY_HEADER);
         if needed > limit {
+            let Some(target) = key.needed.checked_add(5) else {
+                return;
+            };
+            if buf.capacity() < target
+                && (!reserve(buf, target.saturating_sub(buf.len())) || buf.capacity() < target)
+            {
+                return;
+            }
             buf.truncate(1);
-            buf.reserve_exact(key.needed.saturating_add(4));
             buf.extend_from_slice(&[self.live_words, high, low, value.0, key.first.0, key.root]);
             buf.extend(key.captures(heap, scope));
             return;
@@ -222,8 +244,18 @@ impl SpillStamp {
         ];
         let retain_older = self.other_live_words == 0 && buf.get(1..SPILL_HEADER) == Some(&stamp);
         if !retain_older {
+            let Some(extra_words) = needed.checked_add(stamp.len()) else {
+                return;
+            };
+            let Some(target) = extra_words.checked_add(1) else {
+                return;
+            };
+            if buf.capacity() < target
+                && (!reserve(buf, target.saturating_sub(buf.len())) || buf.capacity() < target)
+            {
+                return;
+            }
             buf.truncate(1);
-            buf.reserve_exact(needed.saturating_add(stamp.len()));
             buf.extend_from_slice(&stamp);
         }
         let mut start = SPILL_HEADER;
@@ -235,10 +267,23 @@ impl SpillStamp {
                 .saturating_add(ENTRY_HEADER)
                 .saturating_add(index(old));
         }
+        let new_len = buf.len().saturating_sub(start.saturating_sub(SPILL_HEADER));
+        let Some(final_len) = new_len.checked_add(needed) else {
+            return;
+        };
+        if buf.capacity() < final_len {
+            let extra = if start > SPILL_HEADER {
+                final_len.saturating_sub(buf.len())
+            } else {
+                needed
+            };
+            if !reserve(buf, extra) || buf.capacity() < final_len {
+                return;
+            }
+        }
         if start > SPILL_HEADER {
             buf.drain(SPILL_HEADER..start);
         }
-        buf.reserve_exact(needed);
         buf.extend_from_slice(&[
             u32::try_from(len).unwrap_or(u32::MAX),
             value.0,
@@ -692,7 +737,7 @@ impl Work {
         let outer = core.outer_eval_frames;
         let live = self.frames.len();
         if self.frames.capacity() > live.saturating_mul(2) {
-            self.frames.shrink_to_fit();
+            try_shrink_to_fit(&mut self.frames);
         }
         core.outer_eval_frames = outer.checked_add(live).ok_or(Fail::Nodes)?;
         let result = core.eval(term, scope);
@@ -807,4 +852,130 @@ pub(super) fn spine(core: &mut Core<'_>, term: TermId, scope: &Scope, entry: Ent
         result = memo.finish(core, &scope, result);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::{ACTIVE_FRAME, ENTRY_HEADER, FarKey, SPILL_HEADER, SPILL_WORDS, SpillStamp, Val};
+    use crate::nbe::library::Library;
+    use crate::nbe::model::script::LIMITS;
+    use crate::nbe::state::Core;
+    use crate::nbe::{Switches, Tables};
+
+    fn exact_copy(src: &[u32]) -> Vec<u32> {
+        let mut out = Vec::new();
+        let _ = out.try_reserve_exact(src.len());
+        out.extend_from_slice(src);
+        out
+    }
+
+    const fn far_key(id: u32, root: u32, needed: usize) -> FarKey {
+        FarKey {
+            first: super::TermId(id),
+            root,
+            near: 0xfff,
+            far_end: 0,
+            needed,
+        }
+    }
+
+    #[test]
+    fn spill_stamp_save_preserves_state_on_reservation_failure() -> super::Res<()> {
+        let tables = Tables::new(LIMITS, LIMITS.max_nodes);
+        let library = Library::new(Vec::new());
+        let mut core = Core::new(&tables, &library, LIMITS, Switches::ALL, true, None);
+        let ty = core
+            .heap
+            .make(super::Cell::Sort(crate::level::LevelId(0)))?;
+        let mut scope = super::Scope::empty();
+        for level in 0_u32..12 {
+            let local = core.heap.local(level, ty)?;
+            scope = core.heap.bind(&scope, local)?;
+        }
+        let stamp = SpillStamp {
+            live_words: 3,
+            other_live_words: 0,
+            evictions: 42,
+        };
+        let key_small = far_key(7, 11, 14);
+        let mut buf = Vec::new();
+        buf.push(ACTIVE_FRAME | 3);
+        let before_empty = buf.clone();
+        stamp.save_with(&mut buf, Val(99), &key_small, &core.heap, &scope, |_, _| {
+            false
+        });
+        assert_eq!(buf, before_empty);
+        assert_eq!(stamp.find(&buf, &key_small, &core.heap, &scope), Val::NONE);
+
+        stamp.save(&mut buf, Val(99), &key_small, &core.heap, &scope);
+        assert_eq!(stamp.find(&buf, &key_small, &core.heap, &scope), Val(99));
+
+        let key_second = far_key(8, 12, 14);
+        let mut buf_exact = exact_copy(&buf);
+        assert_eq!(buf_exact.capacity(), buf.len());
+        stamp.save_with(
+            &mut buf_exact,
+            Val(100),
+            &key_second,
+            &core.heap,
+            &scope,
+            |_, _| false,
+        );
+        assert_eq!(buf_exact, buf);
+        assert_eq!(
+            stamp.find(&buf_exact, &key_small, &core.heap, &scope),
+            Val(99)
+        );
+        assert_eq!(
+            stamp.find(&buf_exact, &key_second, &core.heap, &scope),
+            Val::NONE
+        );
+
+        let stamp_fresh = SpillStamp {
+            live_words: 4,
+            other_live_words: 0,
+            evictions: 43,
+        };
+        let mut key_split = far_key(8, 12, 13);
+        key_split.near = 0xfff & !0b100;
+        let mut buf_fresh = exact_copy(&buf);
+        stamp_fresh.save_with(
+            &mut buf_fresh,
+            Val(101),
+            &key_split,
+            &core.heap,
+            &scope,
+            |_, _| false,
+        );
+        assert_eq!(buf_fresh, buf_exact);
+        assert_eq!(
+            stamp.find(&buf_fresh, &key_small, &core.heap, &scope),
+            Val(99)
+        );
+
+        let key_overflow = far_key(
+            9,
+            13,
+            SPILL_WORDS
+                .saturating_add(SPILL_HEADER)
+                .saturating_add(ENTRY_HEADER),
+        );
+        let mut buf_over_exact = exact_copy(&buf);
+        stamp.save_with(
+            &mut buf_over_exact,
+            Val(102),
+            &key_overflow,
+            &core.heap,
+            &scope,
+            |_, _| false,
+        );
+        assert_eq!(buf_over_exact, buf);
+        assert_eq!(
+            stamp.find(&buf_over_exact, &key_small, &core.heap, &scope),
+            Val(99)
+        );
+        Ok(())
+    }
 }
