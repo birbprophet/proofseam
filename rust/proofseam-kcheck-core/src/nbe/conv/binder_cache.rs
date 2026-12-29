@@ -845,7 +845,7 @@ fn try_box_far_run_with(
 ) -> Option<Box<[FarRun; 1]>> {
     let mut buf = Vec::new();
     reserve(&mut buf)?;
-    if buf.capacity() == 0 {
+    if buf.capacity() != 1 {
         return None;
     }
     buf.push(run);

@@ -31,6 +31,7 @@
       "entry": [
         "src/driver-catch-guard.ts",
         "src/eager-import-guard.ts",
+        "src/kcheck-alloc-guard.ts",
         "src/specs-anchor-guard.ts",
         "src/workflow-hygiene-guard.ts"
       ],

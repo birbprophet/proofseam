@@ -232,7 +232,7 @@ impl Core<'_> {
                     if origin.is_none() {
                         origin = Some((head, self.args.len()));
                     }
-                    head = self.unstack(head);
+                    head = self.unstack(head)?;
                 }
                 Cell::Lam { term, .. } => {
                     if self.args.len() <= base {
@@ -718,12 +718,12 @@ impl Core<'_> {
 
     pub(super) fn spread(&mut self, at: Val) -> Res<Val> {
         self.walk(self.arity(at))?;
-        Ok(self.unstack(at))
+        self.unstack(at)
     }
 
-    fn unstack(&mut self, at: Val) -> Val {
-        self.heap.extend_args(at, &mut self.args);
-        self.heap.head(at)
+    fn unstack(&mut self, at: Val) -> Res<Val> {
+        self.heap.extend_args(at, &mut self.args)?;
+        Ok(self.heap.head(at))
     }
 
     pub(super) fn head_const(&self, at: Val) -> Option<(NameId, u32)> {

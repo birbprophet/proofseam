@@ -103,8 +103,8 @@ fn reference_spines(core: &mut Core<'_>, a: Val, b: Val, name: NameId) -> Res<bo
     core.walk(count)?;
     let mut skip = core.constant(name).map_or(0, |c| c.skip);
     let (mut la, mut ra) = (Vec::new(), Vec::new());
-    core.heap.extend_args(a, &mut la);
-    core.heap.extend_args(b, &mut ra);
+    core.heap.extend_args(a, &mut la)?;
+    core.heap.extend_args(b, &mut ra)?;
     for at in (0..count).rev() {
         let pair = la.get(at).copied().zip(ra.get(at).copied());
         let (left, right) = pair.ok_or(Fail::Invalid)?;
@@ -141,7 +141,7 @@ fn reference_spine(core: &mut Core<'_>, at: Val) -> Res<TermId> {
     let mut term = core.quote(core.heap.head(at))?;
     core.spend(u64::try_from(count.saturating_sub(1)).map_err(|_| Fail::Nodes)?)?;
     let mut args = Vec::new();
-    core.heap.extend_args(at, &mut args);
+    core.heap.extend_args(at, &mut args)?;
     for past in (0..count).rev() {
         let arg = reference_quote(core, args.get(past).copied().ok_or(Fail::Invalid)?)?;
         term = core.heap.terms.app(term, arg)?;
@@ -151,7 +151,7 @@ fn reference_spine(core: &mut Core<'_>, at: Val) -> Res<TermId> {
 
 fn expected_term(core: &mut Core<'_>, at: Val) -> Res<TermId> {
     let mut args = Vec::new();
-    core.heap.extend_args(at, &mut args);
+    core.heap.extend_args(at, &mut args)?;
     let mut term = core.quote(core.heap.head(at))?;
     for &arg in args.iter().rev() {
         let arg = core.quote(arg)?;

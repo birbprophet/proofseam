@@ -309,8 +309,11 @@ fn val_tree_eq(left: &Core<'_>, a: Val, right: &Core<'_>, b: Val) -> bool {
             }
             (Cell::App { .. } | Cell::AppStep { .. }, Cell::App { .. } | Cell::AppStep { .. }) => {
                 let (mut xs, mut ys) = (Vec::new(), Vec::new());
-                left.heap.extend_args(x, &mut xs);
-                right.heap.extend_args(y, &mut ys);
+                if left.heap.extend_args(x, &mut xs).is_err()
+                    || right.heap.extend_args(y, &mut ys).is_err()
+                {
+                    return false;
+                }
                 if xs.len() != ys.len() {
                     return false;
                 }

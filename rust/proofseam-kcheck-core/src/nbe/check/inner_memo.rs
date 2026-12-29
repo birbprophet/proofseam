@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::{Key, WIDE};
-use super::super::table::{Memo, hash1, index, pair};
+use super::super::table::{Memo, hash1, index, pair, try_box};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Heap, Scope, Val};
@@ -53,17 +53,14 @@ impl LocalCache {
     ) -> Option<Box<[Self; 1]>> {
         let mut slots = Vec::new();
         reserve(&mut slots, INITIAL_LOCAL_SLOTS)?;
-        if slots.capacity() < INITIAL_LOCAL_SLOTS {
+        if slots.capacity() != INITIAL_LOCAL_SLOTS {
             return None;
         }
         slots.resize(INITIAL_LOCAL_SLOTS, 0);
-        let mut boxed = Vec::new();
-        boxed.try_reserve_exact(1).ok()?;
-        boxed.push(Self {
+        try_box(Self {
             slots: slots.into_boxed_slice(),
             len: 0,
-        });
-        boxed.into_boxed_slice().try_into().ok()
+        })
     }
 
     fn clear(&mut self) {
@@ -131,7 +128,7 @@ impl LocalCache {
             return false;
         }
         let mut grown = Vec::new();
-        if reserve(&mut grown, next).is_none() || grown.capacity() < next {
+        if reserve(&mut grown, next).is_none() || grown.capacity() != next {
             return false;
         }
         grown.resize(next, 0);
@@ -539,7 +536,7 @@ impl<'a> Lookup<'a, '_> {
 fn ensure_slots(slots: &mut Option<Box<[Entry; SLOTS]>>) -> Option<&mut [Entry; SLOTS]> {
     if slots.is_none() {
         let mut table = Vec::new();
-        if table.try_reserve_exact(SLOTS).is_err() {
+        if table.try_reserve_exact(SLOTS).is_err() || table.capacity() != SLOTS {
             return None;
         }
         table.resize(SLOTS, Entry::default());

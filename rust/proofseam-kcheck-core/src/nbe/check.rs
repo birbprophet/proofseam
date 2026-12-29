@@ -393,7 +393,7 @@ impl<'a> TelHost<'a> for Core<'a> {
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)> {
         self.ready(node, term, scope)
     }
-    fn tel_peel_steps(&mut self, cur: Val) -> (Val, Val, usize) {
+    fn tel_peel_steps(&mut self, cur: Val) -> Res<(Val, Val, usize)> {
         self.heap
             .peel_app_steps_chunk(cur, &mut self.args, |v| self.caches.get(Side::Type, v))
     }

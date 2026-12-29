@@ -213,7 +213,7 @@ pub(super) trait TelHost<'a> {
     fn tel_fixed_set(&mut self, term: TermId, val: Val);
     fn tel_type_get(&self, val: Val) -> Val;
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)>;
-    fn tel_peel_steps(&mut self, cur: Val) -> (Val, Val, usize);
+    fn tel_peel_steps(&mut self, cur: Val) -> Res<(Val, Val, usize)>;
     fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val>;
     fn tel_list_at(&mut self, list: u32, root: u32) -> Res<u32>;
     fn tel_const_root(&mut self, name: NameId, list: u32) -> Res<u32>;
@@ -1070,7 +1070,7 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
 pub(super) fn infer_app_entry<'a, H: TelHost<'a>>(host: &mut H, at: Val, base: usize) -> Res<Val> {
     let (mut cur, mut known) = (at, Val::NONE);
     while known == Val::NONE && matches!(host.tel_heap().cell(cur), Cell::AppStep { .. }) {
-        let (next, ty, n) = host.tel_peel_steps(cur);
+        let (next, ty, n) = host.tel_peel_steps(cur)?;
         if n == 8 {
             host.tel_walk(8)?;
         }
@@ -1081,7 +1081,7 @@ pub(super) fn infer_app_entry<'a, H: TelHost<'a>>(host: &mut H, at: Val, base: u
     }
     let (heap, args, _, _) = host.tel_parts();
     let (count, root) = (heap.app_arity(cur), heap.head(cur));
-    heap.extend_args(cur, args);
+    heap.extend_args(cur, args)?;
     host.tel_walk(count)?;
     if let Cell::Const { name, levels } = host.tel_heap().cell(root)
         && host.tel_enabled(0)
@@ -1925,7 +1925,7 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
         ProjSlot::Hit(entry) => entry,
         ProjSlot::Miss => {
             let mut vars = Vec::new();
-            host.heap_ref().extend_args(ty, &mut vars);
+            host.heap_ref().extend_args(ty, &mut vars)?;
             vars.reverse();
             ProjEntry {
                 key,

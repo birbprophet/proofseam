@@ -139,7 +139,7 @@ fn canonical_app_and_app_step_agree_in_conv_quote_and_infer() -> Made<()> {
                         assert!(matches!(core.heap.cell(direct), Cell::AppStep { .. }));
                     }
                     let mut collected = Vec::with_capacity(arity);
-                    core.heap.extend_args(direct, &mut collected);
+                    core.heap.extend_args(direct, &mut collected)?;
                     assert_eq!(collected.as_slice(), args.as_slice());
                     for (past, &expected) in args.iter().enumerate() {
                         assert_eq!(core.heap.app_arg(direct, past), Some(expected));
