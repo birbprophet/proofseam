@@ -33,6 +33,7 @@ export {
   AnalyzeErrorKind,
   AnalyzeFinding,
   AnalyzeFix,
+  AnalyzeLang,
   AnalyzeMode,
   type AnalyzeOptions,
   AnalyzeReport,
@@ -163,7 +164,7 @@ Commands:
   check [--cwd DIR] [--config PATH] [--json] [--tui] [--strict]  run every enabled tier
   profile [PATH] [--json] [--strict]         list modeled fragments and scan Rust and JS/TS
   watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]  live watch TUI (non-TTY safe)
-  analyze [--cwd DIR] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]  scan, fix, and ratchet seam diagnostics
+  analyze [--cwd DIR] [--lang ts|rust|auto] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]  scan, fix, and ratchet seam diagnostics
   formal [--gpu] [--mutate]                  delegate to @milkenjoyer/formal
   realize audit|verify|trace-* ...           delegate to proofseam-realize
   trace-diff --ref-* ... --port-* ...        lockstep trace diff (realize trace-diff)
@@ -391,6 +392,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
         "analyze",
         {
           cwd: optS("cwd"),
+          lang: optS("lang"),
           preview: boolF("preview"),
           fix: boolF("fix"),
           dryRun: boolF("dry-run"),
@@ -405,8 +407,15 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
             const bm = g(c.baseline);
             if (bm !== undefined && bm !== "init" && bm !== "update")
               return yield* cf("usage", `Invalid --baseline: ${bm}`);
+            const lang = g(c.lang);
+            if (lang !== undefined && !S.is(Az.AnalyzeLang)(lang))
+              return yield* cf(
+                "usage",
+                `Invalid --lang: ${lang} (expected ts, rust, or auto)`
+              );
             const ran = yield* Az.runAnalyzeReport({
               cwd: g(c.cwd) ?? ".",
+              ...(lang === undefined ? {} : { lang }),
               preview: c.preview,
               fix: c.fix,
               dryRun: c.dryRun,

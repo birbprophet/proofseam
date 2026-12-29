@@ -27,11 +27,15 @@ import {
   analyzeObligations,
   type ObligationFindingKind,
 } from "./obligation-tautology.ts";
+import {
+  AnalyzeLang,
+  collectRustStdDiagnostics,
+  shouldSkipRelForLang,
+  skipDirsForLang,
+  sourceReForLang,
+} from "./rust-std-analyze.ts";
 import { analyzeZeroMagicConstantSource } from "./zero-magic-constant.ts";
 
-const SKIP = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/;
-const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
-const SRC_RE = /\.(?:lean|[cm]?[jt]sx?)$/;
 const JS_RE = /\.[cm]?[jt]sx?$/;
 
 const WS_Y = /[ \t\r\n]+/y;
@@ -433,6 +437,7 @@ const GATE_REFUSALS: ReadonlySet<C.ZeroMagicConstantViolationCode> = new Set([
 interface DiagnosticInput {
   readonly source: string;
   readonly filename: string;
+  readonly lang?: AnalyzeLang | undefined;
   readonly mathPaths?: ReadonlyArray<string> | undefined;
   readonly governedConfigModules?: ReadonlyArray<string> | undefined;
   readonly liveStateCalls?: ReadonlyArray<string> | undefined;
@@ -572,6 +577,18 @@ export const collectDiagnostics = (
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
     )(out);
   }
+  if (
+    (i.lang === "rust" || i.lang === "auto") &&
+    Str.endsWith(".rs")(i.filename)
+  ) {
+    out.push(
+      ...collectRustStdDiagnostics({ source: i.source, filename: i.filename })
+    );
+    appendMagic();
+    return A.sort(
+      Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
+    )(out);
+  }
   appendMagic();
   return A.sort(
     Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
@@ -608,6 +625,7 @@ const AnalyzeErrorCode = S.Literals([
   "invalid-operation",
   "conflicting-operation",
   "invalid-scope",
+  "invalid-lang",
   "io",
 ]);
 type AnalyzeErrorCode = typeof AnalyzeErrorCode.Type;
@@ -616,7 +634,10 @@ export class AnalyzeError extends S.TaggedError<
   { readonly brand: unique symbol }
 >()("AnalyzeError", { code: AnalyzeErrorCode, message: S.String }) {}
 export type AnalyzeOperation = "preview" | "check" | "init" | "update";
-export type RunAnalyzeInput = C.SourceScope & RunAnalyzeOperation;
+export type RunAnalyzeInput = C.SourceScope &
+  RunAnalyzeOperation & {
+    readonly lang?: AnalyzeLang | undefined;
+  };
 type RunAnalyzeOperation =
   | {
       readonly cwd: string;
@@ -702,6 +723,7 @@ export const AnalysisReport = S.Struct({
   ok: S.Boolean,
   message: S.String,
   scannedFiles: S.Int,
+  lang: S.optionalKey(AnalyzeLang),
   scope: S.optionalKey(SourceScopeInput),
   findings: S.Array(
     S.Struct({
@@ -735,6 +757,14 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
 ) {
   const operation = yield* resolveAnalyzeOperation(o);
   const scope = yield* decodeSourceScope(o);
+  if (o.lang !== undefined && !S.is(AnalyzeLang)(o.lang))
+    return yield* AnalyzeError.make({
+      code: "invalid-lang",
+      message: `Invalid --lang: ${String(o.lang)} (expected ts, rust, or auto)`,
+    });
+  const lang: AnalyzeLang = o.lang ?? "ts";
+  const srcRe = sourceReForLang(lang);
+  const skipDirs = skipDirsForLang(lang);
   const root = p.resolve(o.cwd);
   const bf = p.resolve(root, "proofseam-baseline.json");
   const rootReal = yield* analyzeIo(() => unlinkedPath(root));
@@ -750,7 +780,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       const name = ent.name;
       const nextRel = rel === "" ? name : p.join(rel, name);
       if (ent.isDirectory()) {
-        if (SKIP_DIRS.has(name)) continue;
+        if (skipDirs.has(name)) continue;
         const nextReal = p.join(curReal, name);
         ancestors.add(nextReal);
         walk(p.join(dir, name), nextRel, nextReal);
@@ -758,14 +788,17 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
         continue;
       }
       if (ent.isSymbolicLink()) {
-        if (SKIP_DIRS.has(name)) continue;
+        if (skipDirs.has(name)) continue;
         const full = p.join(dir, name);
         const st = fs.statSync(full, { throwIfNoEntry: false });
         if (st === undefined) {
-          if (SRC_RE.test(name)) fs.statSync(full);
+          if (srcRe.test(name) && !shouldSkipRelForLang({ lang, rel: nextRel }))
+            fs.statSync(full);
           continue;
         }
         const targetReal = fs.realpathSync.native(full);
+        if (st.isFile() && shouldSkipRelForLang({ lang, rel: nextRel }))
+          continue;
         if (!inRoot(targetReal))
           throw new Error(
             `Symlinked ${st.isDirectory() ? "directory" : "file"} escapes root: ${toDisp(nextRel)}`
@@ -777,11 +810,19 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
           ancestors.delete(targetReal);
           continue;
         }
-        if (st.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
+        if (
+          st.isFile() &&
+          srcRe.test(name) &&
+          !shouldSkipRelForLang({ lang, rel: nextRel })
+        )
           files.push(toDisp(nextRel));
         continue;
       }
-      if (ent.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
+      if (
+        ent.isFile() &&
+        srcRe.test(name) &&
+        !shouldSkipRelForLang({ lang, rel: nextRel })
+      )
         files.push(toDisp(nextRel));
     }
   };
@@ -794,6 +835,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       collectDiagnostics({
         source: readUtf8Strict(fs.realpathSync.native(p.resolve(root, file))),
         filename: file,
+        lang,
       })
     )
   );
@@ -804,6 +846,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       ok: exitCode === 0,
       message,
       scannedFiles: scanned.length,
+      ...(o.lang === undefined ? {} : { lang }),
       ...(C.formatSourceScope(scope) === "" ? {} : { scope }),
       findings: fs0,
     };
@@ -813,10 +856,12 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       analysis,
     };
   };
+  const refusals = A.filter(fs0, (f) => !C.isBaselinable(f.code));
   const hasB = yield* analyzeIo(
     () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined
   );
   if (operation === "init") {
+    if (refusals.length > 0) return done(fmt(refusals), 2);
     if (hasB) return done(`Baseline exists: ${bf}`, 2);
     const m = yield* E.fromResult(
       C.makeBaselineManifest(
@@ -829,13 +874,33 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   if (operation === "update" || (operation === "check" && hasB)) {
     if (!hasB) return done(`Baseline not found: ${bf}`, 2);
     const baseline = yield* analyzeIo(() => readUtf8Strict(bf));
+    const decodedBase = yield* decB(baseline);
+    const foundFiles = new Set(
+      A.map(fs0, (f) => C.toSourcePath({ path: f.file, separator: p.sep }))
+    );
+    const inLang = (file: string) =>
+      (srcRe.test(file) && !shouldSkipRelForLang({ lang, rel: file })) ||
+      foundFiles.has(file);
+    const scopedEntries = A.filter(decodedBase.entries, (e) =>
+      inLang(C.toSourcePath({ path: e.file, separator: p.sep }))
+    );
+    const preservedEntries = A.filter(
+      decodedBase.entries,
+      (e) => !inLang(C.toSourcePath({ path: e.file, separator: p.sep }))
+    );
+    const scopedBase = yield* E.fromResult(
+      C.makeBaselineManifest(scopedEntries)
+    );
     const r = C.ratchetBaseline({
-      baseline: yield* decB(baseline),
+      baseline: scopedBase,
       findings: fs0,
       scope,
       separator: p.sep,
     });
-    const nx = yield* E.fromResult(r.next);
+    const rNext = yield* E.fromResult(r.next);
+    const nx = yield* E.fromResult(
+      C.makeBaselineManifest([...rNext.entries, ...preservedEntries])
+    );
     if (operation === "update" && r.ok) yield* wr(bf, `${yield* encB(nx)}\n`);
     return done(
       r.ok
@@ -844,7 +909,12 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       r.ok ? 0 : 2
     );
   }
-  return done(fmt(fs0), operation === "preview" || fs0.length === 0 ? 0 : 2);
+  return done(
+    fmt(fs0),
+    fs0.length === 0 || (operation === "preview" && refusals.length === 0)
+      ? 0
+      : 2
+  );
 });
 type R = ReadonlyArray<string>;
 const COMP_SFX = new Set(

@@ -79,6 +79,7 @@ import {
   mkEnv,
   type Rt,
 } from "./runtime.ts";
+import { AnalyzeLang } from "./rust-std-analyze.ts";
 
 const mentioned = (pr: string, f: DeclFinding) => {
   const has = (x: string) => {
@@ -337,6 +338,22 @@ export type {
   ObligationFindingKind,
 } from "./obligation-tautology.ts";
 export {
+  AnalyzeLang,
+  analyzeRustStdSource,
+  collectRustStdDiagnostics,
+  RustStdFindingKind,
+  skipDirsForLang,
+  skipReForLang,
+  sourceReForLang,
+  tokenizeRustSource,
+} from "./rust-std-analyze.ts";
+export type {
+  RustLexResult,
+  RustStdFinding,
+  RustToken,
+  RustTokenKind,
+} from "./rust-std-analyze.ts";
+export {
   analyzeZeroMagicConstantSource,
   evaluateZeroMagicConstantGate,
   evaluateZeroMagicConstantGateJson,
@@ -421,7 +438,7 @@ export const evaluateSeamDependencies = (input: SeamDepsInput) => {
 
 const HELP = `proofseam-witness BASE HEAD [--project DIR] [--lean-path PATH] [--spec-root PREFIX] [--timeout MS] [--json] [--gate]
   [--pr-title TEXT] [--pr-body TEXT] or --immutability [--theorem NAME]
-proofseam-witness analyze [--cwd DIR] [--preview | --baseline init|update] [--include GLOB]... [--exclude GLOB]... [--json]
+proofseam-witness analyze [--cwd DIR] [--lang ts|rust|auto] [--preview | --baseline init|update] [--include GLOB]... [--exclude GLOB]... [--json]
 proofseam-witness explain CODE
 
 Use --base PATH and --head PATH in place of positional paths.
@@ -429,7 +446,7 @@ Exit 0 on success, 1 on error, 2 on a blocked gate or failed analysis.`;
 
 const VALUE_FLAGS = new Set(
   Str.split(" ")(
-    "--base --head --project --pr-title --pr-body --lean-path --theorem --spec-root --baseline --cwd --timeout --include --exclude"
+    "--base --head --project --pr-title --pr-body --lean-path --theorem --spec-root --baseline --cwd --timeout --include --exclude --lang"
   )
 );
 const BOOL_FLAGS = new Set(
@@ -534,6 +551,7 @@ const SHARED_FLAGS = {
   specRoot: Flag.String("spec-root").pipe(Flag.atLeast(0)),
   include: Flag.String("include").pipe(Flag.atLeast(0)),
   exclude: Flag.String("exclude").pipe(Flag.atLeast(0)),
+  lang: Flag.String("lang").pipe(Flag.optional),
   baseline: Flag.String("baseline").pipe(Flag.optional),
   cwd: Flag.String("cwd").pipe(Flag.optional),
   timeout: Flag.String("timeout").pipe(Flag.optional),
@@ -599,6 +617,11 @@ export const runCli = E.fn("Witness.runCli")(function* (
       else if (bm === undefined && f.baselineUpdate) bm = "update";
       if (bm !== undefined && bm !== "init" && bm !== "update")
         return yield* fail(`Invalid --baseline: ${bm}`);
+      const langOpt = Option.getOrUndefined(f.lang);
+      if (langOpt !== undefined && !S.is(AnalyzeLang)(langOpt))
+        return yield* fail(
+          `Invalid --lang: ${langOpt} (expected ts, rust, or auto)`
+        );
       const operation = yield* resolveAnalyzeOperation({
         preview: f.preview,
         baselineMode: bm,
@@ -606,6 +629,7 @@ export const runCli = E.fn("Witness.runCli")(function* (
       const ran = yield* runAnalyze({
         cwd: Option.getOrUndefined(f.cwd) ?? ".",
         operation,
+        ...(langOpt === undefined ? {} : { lang: langOpt }),
         ...(f.include.length > 0 ? { include: f.include } : {}),
         ...(f.exclude.length > 0 ? { exclude: f.exclude } : {}),
       }).pipe(E.mapError((e) => fail(String(e))));
@@ -620,6 +644,7 @@ export const runCli = E.fn("Witness.runCli")(function* (
       E.gen(function* () {
         if (cfg.include.length + cfg.exclude.length > 0)
           return yield* fail("--include and --exclude need analyze");
+        if (Option.isSome(cfg.lang)) return yield* fail("--lang needs analyze");
         const timeoutMs = parseTimeout(Option.getOrUndefined(cfg.timeout));
         if (typeof timeoutMs === "string")
           return yield* fail(`Invalid --timeout: ${timeoutMs}`);

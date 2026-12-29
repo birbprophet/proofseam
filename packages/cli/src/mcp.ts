@@ -9,7 +9,11 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import { remediationForCode, runAnalyzeReport } from "./analyze.ts";
+import {
+  AnalyzeLang,
+  remediationForCode,
+  runAnalyzeReport,
+} from "./analyze.ts";
 import * as B from "./boundary-gate.ts";
 import { CLI_VERSION, decJson, encJson, isRec, STRICT } from "./cli-shared.ts";
 import * as Audit from "./mcp-audit.ts";
@@ -18,6 +22,7 @@ export const MCP_PROTOCOL_VERSION = "2024-11-05";
 const ExplainArgs = S.Struct({ code: S.String });
 const AnalyzeArgs = S.Struct({
   cwd: S.optionalKey(S.String),
+  lang: S.optionalKey(AnalyzeLang),
   preview: S.optionalKey(S.Boolean),
   fix: S.optionalKey(S.Boolean),
   dryRun: S.optionalKey(S.Boolean),
@@ -132,6 +137,7 @@ const handleAnalyze = (args: unknown) =>
     const ran = yield* E.result(
       runAnalyzeReport({
         cwd: o.cwd ?? ".",
+        lang: o.lang,
         preview: o.preview,
         fix: o.fix,
         dryRun: o.dryRun,

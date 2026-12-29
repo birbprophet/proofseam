@@ -28,11 +28,14 @@ export const CLI_VERSION = "1.4.0";
 export const STRICT = { onExcessProperty: "error" } as const;
 export const UNPINNED = "unpinned";
 
-export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix]
+export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--lang ts|rust|auto] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix]
   [--dry-run] [--baseline init|update] [--json]
 Scan source files for PROOFSEAM_* diagnostics, optionally preview or apply safe
 mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratchet
 (proofseam-baseline.json).
+--lang selects the static analyzer tier: ts (default, JS/TS and Lean), rust (std Rust crates
+skipping target/, detecting HashMap/HashSet nondeterminism, wall-clock/OS RNG, float equality/NaN,
+and global mutable state), or auto (scans JS/TS, Lean, and Rust together).
 --include and --exclude take globs relative to DIR: * and ? stay inside one path segment,
 ** spans any number of segments. Each flag replaces witness.include or witness.exclude from
 proofseam.json. An include glob that matches no source file, or globs that leave none, exit 1.
@@ -454,7 +457,7 @@ export const assayRefusalMessage = (i: {
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude --math-path"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude --math-path --lang"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"
