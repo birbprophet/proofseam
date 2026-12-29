@@ -173,6 +173,12 @@ struct Context {
     level: u32,
 }
 
+#[derive(Clone, Copy)]
+enum LinkPlan {
+    Existing(u32),
+    New { at: usize, ctx: Context },
+}
+
 impl Context {
     #[inline]
     const fn level(self) -> u32 {
@@ -1637,26 +1643,73 @@ impl<'a> Heap<'a> {
     ) -> Result<Scope, Code> {
         self.live(frame)?;
         let frame_count = frame.count.checked_add(1).ok_or(Fail::Nodes)?;
-        let same = frame.context == scope.context;
-        let start = self.vars.len();
-        let next = self.deepen(scope, value)?;
-        let context = if same {
-            next.context
+        let count = self.next_count(scope, value)?;
+        let need = vars_push_need(scope, self.vars.len())?;
+        let (context, frame_context) = if frame.context == scope.context {
+            reserve_vars(&mut self.vars, need)?;
+            let context = if scope.context == UNKNOWN {
+                UNKNOWN
+            } else {
+                self.link(scope.context, value)?
+            };
+            (context, context)
+        } else if scope.context == UNKNOWN {
+            reserve_vars(&mut self.vars, need)?;
+            let frame_context = self.link(frame.context, value)?;
+            (UNKNOWN, frame_context)
         } else if frame.context == UNKNOWN {
-            UNKNOWN
+            reserve_vars(&mut self.vars, need)?;
+            let context = self.link(scope.context, value)?;
+            (context, UNKNOWN)
         } else {
-            match self.link(frame.context, value) {
-                Ok(context) => context,
-                Err(err) => {
-                    self.truncate_vars(start);
-                    return Err(err);
-                }
+            let first = self.prepare_link(scope.context, value)?;
+            let second = self.prepare_link(frame.context, value)?;
+            let first_is_new = matches!(first, LinkPlan::New { .. });
+            let second_is_new = matches!(second, LinkPlan::New { .. });
+            let new_slots = usize::from(first_is_new).saturating_add(usize::from(second_is_new));
+            let promote = self
+                .anchor_ancestors_pair(self.plan_anchor_root(first), self.plan_anchor_root(second));
+            if self
+                .mandatory_contexts()
+                .saturating_add(promote)
+                .saturating_add(new_slots)
+                > self.max_nodes()
+            {
+                return Err(Fail::Nodes.into());
             }
+            let base_id = if new_slots > 0 {
+                let total = self
+                    .contexts
+                    .len()
+                    .checked_add(new_slots)
+                    .ok_or(Fail::Nodes)?;
+                if total > index(ID_LIMIT) {
+                    return Err(Fail::Nodes.into());
+                }
+                let base_id = u32::try_from(self.contexts.len()).map_err(|_| Fail::Nodes)?;
+                if new_slots > self.contexts.capacity().wrapping_sub(self.contexts.len()) {
+                    #[cfg(test)]
+                    if heap_reserve_probe::take(heap_reserve_probe::Target::Contexts) {
+                        return Err(Fail::Nodes.into());
+                    }
+                    grow_vec(&mut self.contexts, new_slots)?;
+                }
+                base_id
+            } else {
+                0
+            };
+            reserve_vars(&mut self.vars, need)?;
+            let context = self.commit_link_plan(first, true, base_id);
+            let second_id = base_id.wrapping_add(u32::from(first_is_new));
+            let frame_context = self.commit_link_plan(second, !first_is_new, second_id);
+            (context, frame_context)
         };
-        frame.top = next.top;
+        let mut inner = *scope;
+        self.push_reserved(&mut inner, count, value);
+        frame.top = inner.top;
         frame.count = frame_count;
-        frame.context = context;
-        Ok(next)
+        frame.context = frame_context;
+        Ok(Scope { context, ..inner })
     }
 
     #[inline]
@@ -1733,6 +1786,129 @@ impl<'a> Heap<'a> {
             at = ctx.parent;
         }
         count
+    }
+
+    fn anchor_ancestors_pair(&self, mut a: u32, mut b: u32) -> usize {
+        let mut count = 0_usize;
+        while a != 0 || b != 0 {
+            let ca = if a != 0 {
+                self.contexts.get(index(a)).filter(|ctx| ctx.is_anchor())
+            } else {
+                None
+            };
+            let cb = if b != 0 {
+                self.contexts.get(index(b)).filter(|ctx| ctx.is_anchor())
+            } else {
+                None
+            };
+            match (ca, cb) {
+                (None, None) => break,
+                (Some(xa), None) => {
+                    count = count.saturating_add(1);
+                    a = xa.parent;
+                    b = 0;
+                }
+                (None, Some(xb)) => {
+                    count = count.saturating_add(1);
+                    a = 0;
+                    b = xb.parent;
+                }
+                (Some(xa), Some(xb)) => {
+                    count = count.saturating_add(1);
+                    if a == b {
+                        a = xa.parent;
+                        b = 0;
+                    } else if xa.depth >= xb.depth {
+                        a = xa.parent;
+                    } else {
+                        b = xb.parent;
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    fn plan_anchor_root(&self, plan: LinkPlan) -> u32 {
+        match plan {
+            LinkPlan::Existing(id) => {
+                if self
+                    .contexts
+                    .get(index(id))
+                    .is_some_and(|ctx| ctx.is_anchor())
+                {
+                    id
+                } else {
+                    0
+                }
+            }
+            LinkPlan::New { ctx, .. } => ctx.parent,
+        }
+    }
+
+    fn prepare_link(&self, parent: u32, value: Val) -> Result<LinkPlan, Code> {
+        match self.known_contexts.seek(parent, value.0) {
+            Ok(id) => Ok(LinkPlan::Existing(id)),
+            Err(at) => {
+                let id = self.contexts.len();
+                if id >= index(ID_LIMIT) {
+                    return Err(Fail::Nodes.into());
+                }
+                let _ = u32::try_from(id).map_err(|_| Fail::Nodes)?;
+                let parent_ctx = self
+                    .contexts
+                    .get(index(parent))
+                    .copied()
+                    .ok_or(Fail::Invalid)?;
+                let depth = parent_ctx.depth.checked_add(1).ok_or(Fail::Nodes)?;
+                let jump = self.context_jump(parent, parent_ctx)?;
+                let own = if value == Val::NONE {
+                    0
+                } else {
+                    self.level(value)
+                };
+                let level = parent_ctx.level().max(own);
+                Ok(LinkPlan::New {
+                    at,
+                    ctx: Context {
+                        parent,
+                        jump,
+                        depth,
+                        value,
+                        level,
+                    },
+                })
+            }
+        }
+    }
+
+    fn commit_link_plan(&mut self, plan: LinkPlan, fresh_at: bool, id: u32) -> u32 {
+        match plan {
+            LinkPlan::Existing(existing) => {
+                if self
+                    .contexts
+                    .get(index(existing))
+                    .is_some_and(|ctx| ctx.is_anchor())
+                {
+                    self.mark_mandatory(existing);
+                }
+                existing
+            }
+            LinkPlan::New { at, ctx } => {
+                let at = if fresh_at {
+                    at
+                } else {
+                    match self.known_contexts.seek(ctx.parent, ctx.value.0) {
+                        Ok(existing) => return existing,
+                        Err(slot) => slot,
+                    }
+                };
+                self.mark_mandatory(ctx.parent);
+                self.contexts.push(ctx);
+                self.known_contexts.put(at, ctx.parent, ctx.value.0, id);
+                id
+            }
+        }
     }
 
     fn mark_mandatory(&mut self, mut at: u32) {
@@ -3164,10 +3340,10 @@ impl EtaSpine {
             #[cfg(test)]
             heap_reserve_probe::Target::EtaLocals,
         )?;
-        self.note(heap, domain, expected);
-        let level = self.level.checked_add(1).ok_or(Fail::Nodes)?;
-        let local = heap.local(self.level, domain)?;
-        self.level = level;
+        let current = self.level.max(heap.level(domain)).max(heap.level(expected));
+        let next = current.checked_add(1).ok_or(Fail::Nodes)?;
+        let local = heap.local(current, domain)?;
+        self.level = next;
         self.locals.push(local);
         Ok(local)
     }
@@ -4498,6 +4674,80 @@ mod tests {
         Ok(())
     }
 
+    fn check_deepen_pair_context_oom(
+        heap: &mut Heap<'_>,
+        base_scope: &Scope,
+        a: Val,
+        c: Val,
+    ) -> Result<(), Code> {
+        use super::heap_reserve_probe::Target;
+
+        let outer = heap.deepen(base_scope, a)?;
+        assert_ne!(outer.context, 0);
+        let promoted = heap.extend_chain(outer.context, &[c])?.ok_or(Fail::Nodes)?;
+        assert!(
+            heap.contexts
+                .get(index(promoted))
+                .is_some_and(|ctx| ctx.is_anchor())
+        );
+        let mut inner_frame = Scope::empty();
+        assert!(heap.known_contexts.seek(inner_frame.context, c.0).is_err());
+        fill_to_capacity(&mut heap.contexts, || super::Context {
+            parent: 0,
+            jump: 0,
+            depth: 0,
+            value: Val::NONE,
+            level: 0,
+        });
+        let mandatory_before = heap.mandatory_contexts();
+        let vars_before = heap.vars.len();
+        expect_oom(heap, Target::Contexts, |hp| {
+            hp.deepen_pair(&outer, &mut inner_frame, c)
+        });
+        assert_eq!(heap.mandatory_contexts(), mandatory_before);
+        assert_eq!(heap.vars.len(), vars_before);
+        assert!(
+            heap.contexts
+                .get(index(promoted))
+                .is_some_and(|ctx| ctx.is_anchor())
+        );
+        assert_eq!(inner_frame.context, 0);
+        assert_eq!(inner_frame.count, 0);
+        assert!(heap.known_contexts.seek(inner_frame.context, c.0).is_err());
+        let deepened = heap.deepen_pair(&outer, &mut inner_frame, c)?;
+        assert_eq!(deepened.context, promoted);
+        assert!(
+            heap.contexts
+                .get(index(promoted))
+                .is_some_and(|ctx| !ctx.is_anchor())
+        );
+        assert!(heap.known_contexts.seek(0, c.0).is_ok());
+        assert_eq!(inner_frame.count, 1);
+        Ok(())
+    }
+
+    fn check_eta_spine_slots_oom(heap: &mut Heap<'_>, h: Val, a: Val, b: Val) {
+        use super::heap_reserve_probe::Target;
+
+        let mut spine = super::EtaSpine::new(heap, h, a, h);
+        assert_eq!(spine.level, 2);
+        fill_to_capacity(&mut heap.slots, || super::Slot {
+            cell: Cell::Sort(LevelId(0)),
+            level: 0,
+            head: Val::NONE,
+        });
+        let slots_before = heap.slots.len();
+        super::heap_reserve_probe::set_fail_next(Some(Target::Slots));
+        assert_eq!(spine.push(heap, b, h), Err(Fail::Nodes.into()));
+        assert!(!super::heap_reserve_probe::take(Target::Slots));
+        assert_eq!(heap.slots.len(), slots_before);
+        assert_eq!(spine.level, 2);
+        assert_eq!(spine.locals.len(), 0);
+        assert!(spine.push(heap, b, h).is_ok());
+        assert_eq!(spine.level, 4);
+        assert_eq!(spine.locals.len(), 1);
+    }
+
     #[test]
     fn heap_buffer_joined_vars_roots_contexts_and_eta_oom_fail_atomically() -> Result<(), Code> {
         use super::heap_reserve_probe::Target;
@@ -4557,6 +4807,9 @@ mod tests {
         assert!(heap.known_contexts.seek(anchor, b.0).is_err());
         assert!(usize::try_from(heap.link(anchor, b)?).unwrap_or(0) >= linked_before);
 
+        let c = heap.local(3, h)?;
+        check_deepen_pair_context_oom(&mut heap, &base_scope, a, c)?;
+
         let mut spine = super::EtaSpine::new(&heap, h, a, h);
         let before_eta = (heap.slots.len(), spine.level, spine.locals.len());
         super::heap_reserve_probe::set_fail_next(Some(Target::EtaLocals));
@@ -4567,6 +4820,8 @@ mod tests {
         );
         assert!(spine.push(&mut heap, h, h).is_ok());
         assert_eq!(spine.locals.len(), 1);
+
+        check_eta_spine_slots_oom(&mut heap, h, a, b);
         Ok(())
     }
 }
