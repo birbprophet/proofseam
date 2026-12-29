@@ -66,30 +66,27 @@ const toPosix = (rel: string): string =>
 
 const findForbiddenKey = (value: unknown): string | undefined => {
   const seen = new Set<unknown>();
-  const walk = (node: unknown, loc: string): string | undefined => {
-    if (typeof node !== "object" || node === null) return undefined;
-    if (seen.has(node)) return undefined;
+  const hits: Array<string> = [];
+  const walk = (node: unknown, loc: string): void => {
+    if (typeof node !== "object" || node === null) return;
+    if (seen.has(node)) return;
     seen.add(node);
     if (A.isArray(node)) {
       for (let i = 0; i < node.length; i += 1) {
-        const hit = walk(node[i], `${loc}[${String(i)}]`);
-        if (hit !== undefined) return hit;
+        walk(node[i], `${loc}[${String(i)}]`);
       }
-      return undefined;
+      return;
     }
-    if (!Sh.isRec(node)) return undefined;
-    for (const key of Rec.keys(node)) {
-      if (FORBIDDEN_KEYS.has(key))
-        return `Forbidden prototype-pollution key "${key}" at ${loc}`;
-      const hit = walk(
-        Object.getOwnPropertyDescriptor(node, key)?.value,
-        `${loc}.${key}`
-      );
-      if (hit !== undefined) return hit;
+    if (!Sh.isRec(node)) return;
+    for (const key of A.sort(Rec.keys(node), Ord.String)) {
+      if (FORBIDDEN_KEYS.has(key)) hits.push(`"${key}" at ${loc}`);
+      walk(Object.getOwnPropertyDescriptor(node, key)?.value, `${loc}.${key}`);
     }
-    return undefined;
   };
-  return walk(value, "$");
+  walk(value, "$");
+  if (hits.length === 0) return undefined;
+  const sorted = A.sort(A.dedupe(hits), Ord.String);
+  return `Forbidden prototype-pollution key(s): ${A.join(sorted, ", ")}`;
 };
 
 const readConfinedOptional = E.fnUntraced(function* (input: {
@@ -252,6 +249,10 @@ const collectMatchedSources = E.fnUntraced(function* (
         if (st === undefined) {
           if (isSupportedSource(ent.name) && anyMatches(posix))
             throw new Error(`Dangling symlink matched boundary glob: ${posix}`);
+          if (anyGlobReachesDir(posix))
+            throw new Error(
+              `Dangling symlink reachable by boundary glob: ${posix}`
+            );
           continue;
         }
         const real = fs.realpathSync.native(full);

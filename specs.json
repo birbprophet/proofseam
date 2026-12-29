@@ -26332,8 +26332,8 @@
         },
         {
           "file": "packages/core/src/witness/coverage.ts",
-          "find": "        stack.push(curAttrs.cfgTest ? \"skip\" : \"mod\");",
-          "replace": "        stack.push(\"mod\");",
+          "find": "        if (curAttrs.cfgTest) {\n          stack.push({ kind: \"skip\", visible: false });\n        } else {\n          stack.push({\n            kind: \"mod\",\n            name: modName,",
+          "replace": "        if (false && curAttrs.cfgTest) {\n          stack.push({ kind: \"skip\", visible: false });\n        } else {\n          stack.push({\n            kind: \"mod\",\n            name: modName,",
           "killedBy": "lexes Rust exports cleanly across comments, raw strings, lifetimes, attributes, and visibility modifiers"
         },
         {

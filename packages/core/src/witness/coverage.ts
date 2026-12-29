@@ -30,36 +30,38 @@ const isRec = (v: unknown): v is Record<string, unknown> =>
 
 const hasForbiddenKey = (value: unknown): string | undefined => {
   const seen = new Set<unknown>();
-  const walk = (node: unknown, loc: string): string | undefined => {
-    if (typeof node !== "object" || node === null) return undefined;
-    if (seen.has(node)) return undefined;
+  const hits: Array<string> = [];
+  const walk = (node: unknown, loc: string): void => {
+    if (typeof node !== "object" || node === null) return;
+    if (seen.has(node)) return;
     seen.add(node);
     if (A.isArray(node)) {
       for (let i = 0; i < node.length; i += 1) {
-        const hit = walk(node[i], `${loc}[${String(i)}]`);
-        if (hit !== undefined) return hit;
+        walk(node[i], `${loc}[${String(i)}]`);
       }
-      return undefined;
+      return;
     }
-    if (!isRec(node)) return undefined;
-    const keys = Rec.keys(node);
-    for (const key of keys) {
-      if (FORBIDDEN_KEYS.has(key))
-        return `Forbidden prototype-pollution key "${key}" at ${loc}`;
-      const hit = walk(
-        Object.getOwnPropertyDescriptor(node, key)?.value,
-        `${loc}.${key}`
-      );
-      if (hit !== undefined) return hit;
+    if (!isRec(node)) return;
+    for (const key of A.sort(Rec.keys(node), Ord.String)) {
+      if (FORBIDDEN_KEYS.has(key)) hits.push(`"${key}" at ${loc}`);
+      walk(Object.getOwnPropertyDescriptor(node, key)?.value, `${loc}.${key}`);
     }
-    return undefined;
   };
-  return walk(value, "$");
+  walk(value, "$");
+  if (hits.length === 0) return undefined;
+  const sorted = A.sort(A.dedupe(hits), Ord.String);
+  return `Forbidden prototype-pollution key(s): ${A.join(sorted, ", ")}`;
 };
 
 const NonBlank = C.WellFormedString.check(
-  S.makeFilter((s: string) => Str.trim(s) !== "" || "value must not be blank")
+  S.makeFilter((s: string) => {
+    if (Str.includes("\0")(s)) return "value must not contain NUL character";
+    return Str.trim(s) !== "" || "value must not be blank";
+  })
 );
+
+const isValidTextField = (v: unknown): v is string =>
+  typeof v === "string" && Str.trim(v) !== "" && !Str.includes("\0")(v);
 
 const isConfinedPath = (p: string): boolean =>
   !Str.startsWith("/")(p) &&
@@ -324,13 +326,21 @@ export const isTsCoverageFile = (file: string): boolean =>
 export const isRustCoverageFile = (file: string): boolean =>
   /\.rs$/iu.test(file);
 
-const byExport = Ord.combine(
-  Ord.mapInput(Ord.String, (e: CoverageDiscoveredExport) => e.file),
+interface LocatedExport {
+  readonly export: CoverageDiscoveredExport;
+  readonly col: number;
+}
+
+const byLocatedExport = Ord.combine(
+  Ord.mapInput(Ord.String, (e: LocatedExport) => e.export.file),
   Ord.combine(
-    Ord.mapInput(Ord.Number, (e: CoverageDiscoveredExport) => e.line),
+    Ord.mapInput(Ord.Number, (e: LocatedExport) => e.export.line),
     Ord.combine(
-      Ord.mapInput(Ord.String, (e: CoverageDiscoveredExport) => e.symbol),
-      Ord.mapInput(Ord.String, (e: CoverageDiscoveredExport) => e.kind)
+      Ord.mapInput(Ord.Number, (e: LocatedExport) => e.col),
+      Ord.combine(
+        Ord.mapInput(Ord.String, (e: LocatedExport) => e.export.symbol),
+        Ord.mapInput(Ord.String, (e: LocatedExport) => e.export.kind)
+      )
     )
   )
 );
@@ -367,15 +377,16 @@ const byIssue = Ord.combine(
 );
 
 const dedupeExports = (
-  items: ReadonlyArray<CoverageDiscoveredExport>
+  items: ReadonlyArray<LocatedExport>
 ): ReadonlyArray<CoverageDiscoveredExport> => {
   const seen = new Set<string>();
   const out: Array<CoverageDiscoveredExport> = [];
-  for (const item of A.sort(items, byExport)) {
-    const key = `${item.file}\0${String(item.line)}\0${item.symbol}\0${item.kind}`;
+  for (const item of A.sort(items, byLocatedExport)) {
+    const exp = item.export;
+    const key = `${exp.file}\0${String(exp.line)}\0${String(item.col)}\0${exp.symbol}\0${exp.kind}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(item);
+    out.push(exp);
   }
   return out;
 };
@@ -392,6 +403,18 @@ const lineOf = (node: unknown): number => {
     : 1;
 };
 
+const colOf = (node: unknown): number => {
+  if (!isRec(node)) return 1;
+  const loc = node["loc"];
+  if (!isRec(loc)) return 1;
+  const start = loc["start"];
+  if (!isRec(start)) return 1;
+  const column = start["column"];
+  return typeof column === "number" && Number.isInteger(column) && column >= 0
+    ? column + 1
+    : 1;
+};
+
 const strField = (node: unknown, key: string): string | null => {
   if (!isRec(node)) return null;
   const val = node[key];
@@ -400,13 +423,18 @@ const strField = (node: unknown, key: string): string | null => {
 
 const collectPatternBindings = (
   pattern: unknown,
-  out: Array<{ readonly name: string; readonly line: number }>
+  out: Array<{
+    readonly name: string;
+    readonly line: number;
+    readonly col: number;
+  }>
 ): void => {
   if (!isRec(pattern)) return;
   const type = strField(pattern, "type");
   if (type === "Identifier") {
     const name = strField(pattern, "name");
-    if (name !== null) out.push({ name, line: lineOf(pattern) });
+    if (name !== null)
+      out.push({ name, line: lineOf(pattern), col: colOf(pattern) });
     return;
   }
   if (type === "AssignmentPattern") {
@@ -499,64 +527,142 @@ export const extractTsExports = (input: {
   const program = parsed.success["program"];
   if (!isRec(program) || !A.isArray(program["body"]))
     return R.fail(`Parse error in ${file}: missing program body`);
-  const found: Array<CoverageDiscoveredExport> = [];
+  const found: Array<LocatedExport> = [];
   const push = (
     symbol: string,
     kind: CoverageExportKind,
-    line: number
+    line: number,
+    col: number
   ): void => {
-    found.push({ file, symbol, kind, line, attributes: [] });
+    found.push({
+      export: { file, symbol, kind, line, attributes: [] },
+      col,
+    });
   };
+  const localTypeNames = new Set<string>();
+  const localValueNames = new Set<string>();
+  const recordDeclBindings = (
+    decl: Record<string, unknown>,
+    isAmbientOrType: boolean
+  ): void => {
+    const dType = strField(decl, "type");
+    const target = (ambient: boolean) =>
+      ambient ? localTypeNames : localValueNames;
+    if (
+      dType === "TSInterfaceDeclaration" ||
+      dType === "TSTypeAliasDeclaration" ||
+      dType === "TSDeclareFunction"
+    ) {
+      const name = exportNameOf(decl["id"]);
+      if (name !== null) localTypeNames.add(name);
+    } else if (
+      dType === "FunctionDeclaration" ||
+      dType === "ClassDeclaration" ||
+      dType === "TSEnumDeclaration" ||
+      dType === "TSModuleDeclaration"
+    ) {
+      const name = exportNameOf(decl["id"]);
+      if (name !== null) target(isAmbientOrType).add(name);
+    } else if (dType === "VariableDeclaration") {
+      const decls = decl["declarations"];
+      if (A.isArray(decls)) {
+        const bindings: Array<{
+          readonly name: string;
+          readonly line: number;
+          readonly col: number;
+        }> = [];
+        for (const d of decls) {
+          if (isRec(d)) collectPatternBindings(d["id"], bindings);
+        }
+        for (const b of bindings) target(isAmbientOrType).add(b.name);
+      }
+    } else if (dType === "TSImportEqualsDeclaration") {
+      const name = exportNameOf(decl["id"]);
+      const isType = isAmbientOrType || strField(decl, "importKind") === "type";
+      if (name !== null) target(isType).add(name);
+    }
+  };
+  for (const stmt of program["body"]) {
+    if (!isRec(stmt)) continue;
+    const type = strField(stmt, "type");
+    if (type === "ImportDeclaration") {
+      const importIsType = strField(stmt, "importKind") === "type";
+      const specs = stmt["specifiers"];
+      if (A.isArray(specs)) {
+        for (const spec of specs) {
+          if (!isRec(spec)) continue;
+          const name = exportNameOf(spec["local"]);
+          if (name === null) continue;
+          const specIsType =
+            importIsType || strField(spec, "importKind") === "type";
+          (specIsType ? localTypeNames : localValueNames).add(name);
+        }
+      }
+    } else if (type === "ExportNamedDeclaration") {
+      const decl = stmt["declaration"];
+      if (isRec(decl)) {
+        recordDeclBindings(
+          decl,
+          strField(stmt, "exportKind") === "type" || decl["declare"] === true
+        );
+      }
+    } else {
+      recordDeclBindings(stmt, stmt["declare"] === true);
+    }
+  }
   for (const stmt of program["body"]) {
     if (!isRec(stmt)) continue;
     const type = strField(stmt, "type");
     if (type === "ExportNamedDeclaration") {
       const exportKind = strField(stmt, "exportKind");
+      const hasSource = stmt["source"] !== null && stmt["source"] !== undefined;
       const decl = stmt["declaration"];
       if (isRec(decl)) {
         const dType = strField(decl, "type");
         const dLine = lineOf(decl);
+        const dCol = colOf(decl);
+        const isDeclType = exportKind === "type" || decl["declare"] === true;
         if (dType === "FunctionDeclaration" || dType === "TSDeclareFunction") {
           const name = exportNameOf(decl["id"]);
           if (name !== null)
-            push(
-              name,
-              exportKind === "type" ? "ts_type" : "ts_function",
-              dLine
-            );
+            push(name, isDeclType ? "ts_type" : "ts_function", dLine, dCol);
         } else if (dType === "ClassDeclaration") {
           const name = exportNameOf(decl["id"]);
           if (name !== null)
-            push(name, exportKind === "type" ? "ts_type" : "ts_class", dLine);
+            push(name, isDeclType ? "ts_type" : "ts_class", dLine, dCol);
         } else if (dType === "VariableDeclaration") {
           const decls = decl["declarations"];
           if (A.isArray(decls)) {
             const bindings: Array<{
               readonly name: string;
               readonly line: number;
+              readonly col: number;
             }> = [];
             for (const d of decls) {
               if (isRec(d)) collectPatternBindings(d["id"], bindings);
             }
             for (const b of bindings)
-              push(
-                b.name,
-                exportKind === "type" ? "ts_type" : "ts_const",
-                b.line
-              );
+              push(b.name, isDeclType ? "ts_type" : "ts_const", b.line, b.col);
           }
         } else if (
           dType === "TSTypeAliasDeclaration" ||
           dType === "TSInterfaceDeclaration"
         ) {
           const name = exportNameOf(decl["id"]);
-          if (name !== null) push(name, "ts_type", dLine);
-        } else if (dType === "TSEnumDeclaration") {
+          if (name !== null) push(name, "ts_type", dLine, dCol);
+        } else if (
+          dType === "TSEnumDeclaration" ||
+          dType === "TSModuleDeclaration"
+        ) {
           const name = exportNameOf(decl["id"]);
-          if (name !== null) push(name, "ts_const", dLine);
-        } else if (dType === "TSModuleDeclaration") {
+          if (name !== null)
+            push(name, isDeclType ? "ts_type" : "ts_const", dLine, dCol);
+        } else if (dType === "TSImportEqualsDeclaration") {
           const name = exportNameOf(decl["id"]);
-          if (name !== null) push(name, "ts_const", dLine);
+          const isImportType =
+            isDeclType || strField(decl, "importKind") === "type";
+          if (name !== null)
+            push(name, isImportType ? "ts_type" : "ts_reexport", dLine, dCol);
         }
       }
       const specifiers = stmt["specifiers"];
@@ -568,33 +674,59 @@ export const extractTsExports = (input: {
           const isType = exportKind === "type" || specKind === "type";
           if (sType === "ExportSpecifier") {
             const name = exportNameOf(spec["exported"]);
+            const localName = exportNameOf(spec["local"]);
+            const isLocalTypeOnly =
+              !hasSource &&
+              localName !== null &&
+              localTypeNames.has(localName) &&
+              !localValueNames.has(localName);
             if (name !== null)
-              push(name, isType ? "ts_type" : "ts_reexport", lineOf(spec));
+              push(
+                name,
+                isType || isLocalTypeOnly ? "ts_type" : "ts_reexport",
+                lineOf(spec),
+                colOf(spec)
+              );
           } else if (sType === "ExportNamespaceSpecifier") {
             const name = exportNameOf(spec["exported"]);
             if (name !== null)
-              push(name, isType ? "ts_type" : "ts_reexport", lineOf(spec));
+              push(
+                name,
+                isType ? "ts_type" : "ts_reexport",
+                lineOf(spec),
+                colOf(spec)
+              );
           } else if (sType === "ExportDefaultSpecifier") {
             const name = exportNameOf(spec["exported"]);
             if (name !== null)
-              push(name, isType ? "ts_type" : "ts_default", lineOf(spec));
+              push(
+                name,
+                isType ? "ts_type" : "ts_default",
+                lineOf(spec),
+                colOf(spec)
+              );
           }
         }
       }
     } else if (type === "ExportDefaultDeclaration") {
       const decl = stmt["declaration"];
       const dType = isRec(decl) ? strField(decl, "type") : null;
-      if (dType === "TSInterfaceDeclaration") {
-        const name = exportNameOf(isRec(decl) ? decl["id"] : null) ?? "default";
-        push(name, "ts_type", lineOf(stmt));
-      } else {
-        const name = exportNameOf(isRec(decl) ? decl["id"] : null) ?? "default";
-        push(name, "ts_default", lineOf(stmt));
-      }
+      const name = exportNameOf(isRec(decl) ? decl["id"] : null) ?? "default";
+      const isTypeDefault =
+        dType === "TSInterfaceDeclaration" ||
+        (dType === "Identifier" &&
+          localTypeNames.has(name) &&
+          !localValueNames.has(name));
+      push(
+        name,
+        isTypeDefault ? "ts_type" : "ts_default",
+        lineOf(stmt),
+        colOf(stmt)
+      );
     } else if (type === "ExportAllDeclaration") {
       const isType = strField(stmt, "exportKind") === "type";
       const name = exportNameOf(stmt["exported"]) ?? "*";
-      push(name, isType ? "ts_type" : "ts_reexport", lineOf(stmt));
+      push(name, isType ? "ts_type" : "ts_reexport", lineOf(stmt), colOf(stmt));
     }
   }
   return R.succeed(dedupeExports(found));
@@ -605,28 +737,86 @@ type RustToken =
       readonly kind: "ident";
       readonly value: string;
       readonly line: number;
+      readonly col: number;
       readonly raw: boolean;
     }
-  | { readonly kind: "string"; readonly value: string; readonly line: number }
-  | { readonly kind: "punct"; readonly value: string; readonly line: number }
+  | {
+      readonly kind: "string";
+      readonly value: string;
+      readonly line: number;
+      readonly col: number;
+    }
+  | {
+      readonly kind: "punct";
+      readonly value: string;
+      readonly line: number;
+      readonly col: number;
+    }
   | {
       readonly kind: "lifetime";
       readonly value: string;
       readonly line: number;
+      readonly col: number;
     };
 
 const isUpper = Num.between({ minimum: 0x41, maximum: 0x5a });
 const isLower = Num.between({ minimum: 0x61, maximum: 0x7a });
 const isDigit = Num.between({ minimum: 0x30, maximum: 0x39 });
 
-const isRustIdentStart = (ch: number): boolean =>
-  isUpper(ch) || isLower(ch) || ch === 0x5f;
+const RUST_IDENT_START_RE = /^[\p{XID_Start}_]$/u;
+const RUST_IDENT_CONT_RE = /^\p{XID_Continue}$/u;
 
-const isRustIdentCont = (ch: number): boolean =>
-  isRustIdentStart(ch) || isDigit(ch);
+const codePointAt = (source: string, index: number): number =>
+  O.getOrElse(Str.codePointAt(index)(source), () => -1);
 
-const charCodeAt = (source: string, index: number): number =>
-  O.getOrElse(Str.charCodeAt(index)(source), () => -1);
+const codePointWidth = (cp: number): number => (cp > 0xffff ? 2 : 1);
+
+const isRustIdentStart = (cp: number): boolean => {
+  if (cp < 0) return false;
+  if (cp < 0x80) return isUpper(cp) || isLower(cp) || cp === 0x5f;
+  return RUST_IDENT_START_RE.test(String.fromCodePoint(cp));
+};
+
+const isRustIdentCont = (cp: number): boolean => {
+  if (cp < 0) return false;
+  if (cp < 0x80)
+    return isUpper(cp) || isLower(cp) || isDigit(cp) || cp === 0x5f;
+  return RUST_IDENT_CONT_RE.test(String.fromCodePoint(cp));
+};
+
+const expectedOpenDelimiter = (close: string): string | undefined => {
+  if (close === ")") return "(";
+  if (close === "]") return "[";
+  if (close === "}") return "{";
+  return undefined;
+};
+
+const checkBalancedDelimiters = (
+  file: string,
+  tokens: ReadonlyArray<RustToken>
+): R.Result<void, string> => {
+  const stack: Array<{ readonly open: string; readonly line: number }> = [];
+  for (const tok of tokens) {
+    if (tok.kind !== "punct") continue;
+    if (tok.value === "(" || tok.value === "[" || tok.value === "{") {
+      stack.push({ open: tok.value, line: tok.line });
+      continue;
+    }
+    const expected = expectedOpenDelimiter(tok.value);
+    if (expected === undefined) continue;
+    const top = stack.pop();
+    if (top === undefined || top.open !== expected)
+      return R.fail(
+        `Lex error in ${file}:${String(tok.line)}: unmatched delimiter "${tok.value}"`
+      );
+  }
+  const unclosed = stack.pop();
+  if (unclosed !== undefined)
+    return R.fail(
+      `Lex error in ${file}:${String(unclosed.line)}: unclosed delimiter "${unclosed.open}"`
+    );
+  return R.succeed(undefined);
+};
 
 const lexRust = (
   file: string,
@@ -636,19 +826,26 @@ const lexRust = (
   const len = source.length;
   let pos = 0;
   let line = 1;
+  let col = 1;
 
   const advance = (): number => {
-    const ch = charCodeAt(source, pos);
-    pos += 1;
-    if (ch === 0x0a) line += 1;
-    return ch;
+    const cp = codePointAt(source, pos);
+    pos += codePointWidth(cp);
+    if (cp === 0x0a) {
+      line += 1;
+      col = 1;
+    } else {
+      col += 1;
+    }
+    return cp;
   };
 
   const peek = (offset = 0): number =>
-    pos + offset < len ? charCodeAt(source, pos + offset) : -1;
+    pos + offset < len ? codePointAt(source, pos + offset) : -1;
 
   const skipLineComment = (): void => {
-    pos += 2;
+    advance();
+    advance();
     while (pos < len) {
       const ch = advance();
       if (ch === 0x0a) break;
@@ -657,16 +854,19 @@ const lexRust = (
 
   const skipBlockComment = (): R.Result<void, string> => {
     const startLine = line;
-    pos += 2;
+    advance();
+    advance();
     let depth = 1;
     while (pos < len && depth > 0) {
       const ch = peek(0);
       const nx = peek(1);
       if (ch === 0x2f && nx === 0x2a) {
-        pos += 2;
+        advance();
+        advance();
         depth += 1;
       } else if (ch === 0x2a && nx === 0x2f) {
-        pos += 2;
+        advance();
+        advance();
         depth -= 1;
       } else {
         advance();
@@ -690,11 +890,11 @@ const lexRust = (
             `Lex error in ${file}:${String(startLine)}: unterminated string escape`
           );
         const esc = advance();
-        out += String.fromCharCode(esc);
+        out += String.fromCodePoint(esc);
         continue;
       }
       if (ch === 0x22) return R.succeed(out);
-      out += String.fromCharCode(ch);
+      out += String.fromCodePoint(ch);
     }
     return R.fail(
       `Lex error in ${file}:${String(startLine)}: unterminated string literal`
@@ -704,6 +904,7 @@ const lexRust = (
   const tryRawString = (): R.Result<RustToken | null, string> => {
     const startPos = pos;
     const startLine = line;
+    const startCol = col;
     const c0 = peek(0);
     let offset = 0;
     if (c0 === 0x62 || c0 === 0x63) offset = 1;
@@ -715,7 +916,7 @@ const lexRust = (
       offset += 1;
     }
     if (peek(offset) !== 0x22) return R.succeed(null);
-    pos = startPos + offset + 1;
+    while (pos < startPos + offset + 1) advance();
     const contentStart = pos;
     while (pos < len) {
       const ch = advance();
@@ -724,8 +925,13 @@ const lexRust = (
         while (matched < hashes && peek(matched) === 0x23) matched += 1;
         if (matched === hashes) {
           const value = Str.slice(contentStart, pos - 1)(source);
-          pos += hashes;
-          return R.succeed({ kind: "string", value, line: startLine });
+          for (let h = 0; h < hashes; h += 1) advance();
+          return R.succeed({
+            kind: "string",
+            value,
+            line: startLine,
+            col: startCol,
+          });
         }
       }
     }
@@ -736,6 +942,7 @@ const lexRust = (
 
   const readCharOrLifetime = (): R.Result<RustToken, string> => {
     const startLine = line;
+    const startCol = col;
     advance();
     if (pos >= len)
       return R.fail(
@@ -761,19 +968,35 @@ const lexRust = (
           `Lex error in ${file}:${String(startLine)}: unterminated char literal`
         );
       advance();
-      return R.succeed({ kind: "string", value: "", line: startLine });
+      return R.succeed({
+        kind: "string",
+        value: "",
+        line: startLine,
+        col: startCol,
+      });
     }
     if (isRustIdentStart(first)) {
-      let end = pos + 1;
-      while (end < len && isRustIdentCont(charCodeAt(source, end))) end += 1;
-      if (end < len && charCodeAt(source, end) === 0x27 && end === pos + 1) {
-        const value = Str.slice(pos, end)(source);
-        pos = end + 1;
-        return R.succeed({ kind: "string", value, line: startLine });
+      const identStart = pos;
+      const firstEnd = identStart + codePointWidth(first);
+      advance();
+      while (pos < len && isRustIdentCont(peek(0))) advance();
+      if (pos === firstEnd && peek(0) === 0x27) {
+        const value = Str.slice(identStart, pos)(source);
+        advance();
+        return R.succeed({
+          kind: "string",
+          value,
+          line: startLine,
+          col: startCol,
+        });
       }
-      const value = Str.slice(pos, end)(source);
-      pos = end;
-      return R.succeed({ kind: "lifetime", value, line: startLine });
+      const value = Str.slice(identStart, pos)(source);
+      return R.succeed({
+        kind: "lifetime",
+        value,
+        line: startLine,
+        col: startCol,
+      });
     }
     const ch = advance();
     if (peek(0) !== 0x27)
@@ -783,8 +1006,9 @@ const lexRust = (
     advance();
     return R.succeed({
       kind: "string",
-      value: String.fromCharCode(ch),
+      value: String.fromCodePoint(ch),
       line: startLine,
+      col: startCol,
     });
   };
 
@@ -811,17 +1035,29 @@ const lexRust = (
     }
     if (ch === 0x22) {
       const startLine = line;
+      const startCol = col;
       const strRes = readNormalString(startLine);
       if (R.isFailure(strRes)) return R.fail(strRes.failure);
-      tokens.push({ kind: "string", value: strRes.success, line: startLine });
+      tokens.push({
+        kind: "string",
+        value: strRes.success,
+        line: startLine,
+        col: startCol,
+      });
       continue;
     }
     if ((ch === 0x62 || ch === 0x63) && peek(1) === 0x22) {
       const startLine = line;
+      const startCol = col;
       advance();
       const strRes = readNormalString(startLine);
       if (R.isFailure(strRes)) return R.fail(strRes.failure);
-      tokens.push({ kind: "string", value: strRes.success, line: startLine });
+      tokens.push({
+        kind: "string",
+        value: strRes.success,
+        line: startLine,
+        col: startCol,
+      });
       continue;
     }
     if (ch === 0x62 && peek(1) === 0x27) {
@@ -839,32 +1075,38 @@ const lexRust = (
     }
     if (ch === 0x72 && peek(1) === 0x23 && isRustIdentStart(peek(2))) {
       const startLine = line;
-      pos += 2;
+      const startCol = col;
+      advance();
+      advance();
       const start = pos;
-      while (pos < len && isRustIdentCont(peek(0))) pos += 1;
+      while (pos < len && isRustIdentCont(peek(0))) advance();
       tokens.push({
         kind: "ident",
         value: Str.slice(start, pos)(source),
         line: startLine,
+        col: startCol,
         raw: true,
       });
       continue;
     }
     if (isRustIdentStart(ch)) {
       const startLine = line;
+      const startCol = col;
       const start = pos;
-      while (pos < len && isRustIdentCont(peek(0))) pos += 1;
+      while (pos < len && isRustIdentCont(peek(0))) advance();
       tokens.push({
         kind: "ident",
         value: Str.slice(start, pos)(source),
         line: startLine,
+        col: startCol,
         raw: false,
       });
       continue;
     }
     if (ch === 0x3a && peek(1) === 0x3a) {
-      tokens.push({ kind: "punct", value: "::", line });
-      pos += 2;
+      tokens.push({ kind: "punct", value: "::", line, col });
+      advance();
+      advance();
       continue;
     }
     if (
@@ -880,14 +1122,23 @@ const lexRust = (
       ch === 0x3a ||
       ch === 0x2c ||
       ch === 0x3d ||
-      ch === 0x2a
+      ch === 0x2a ||
+      ch === 0x3c ||
+      ch === 0x3e
     ) {
-      tokens.push({ kind: "punct", value: String.fromCharCode(ch), line });
-      pos += 1;
+      tokens.push({
+        kind: "punct",
+        value: String.fromCodePoint(ch),
+        line,
+        col,
+      });
+      advance();
       continue;
     }
     advance();
   }
+  const balanced = checkBalancedDelimiters(file, tokens);
+  if (R.isFailure(balanced)) return R.fail(balanced.failure);
   return R.succeed(tokens);
 };
 
@@ -956,12 +1207,22 @@ const isNoMangleAttr = (inner: ReadonlyArray<RustToken>): boolean =>
     isIdent(inner[2], "no_mangle") &&
     isPunct(inner[3], ")"));
 
+interface RustUseTarget {
+  readonly name: string;
+  readonly line: number;
+  readonly col: number;
+}
+
 const parseUseTargets = (
   tokens: ReadonlyArray<RustToken>,
   start: number
-): ReadonlyArray<{ readonly name: string; readonly line: number }> => {
-  const out: Array<{ readonly name: string; readonly line: number }> = [];
-  const walkGroup = (idx: number, end: number): void => {
+): ReadonlyArray<RustUseTarget> => {
+  const out: Array<RustUseTarget> = [];
+  const walkGroup = (
+    idx: number,
+    end: number,
+    parent: string | undefined
+  ): void => {
     let i = idx;
     while (i < end) {
       if (isPunct(tokens[i], ",")) {
@@ -976,42 +1237,176 @@ const parseUseTargets = (
         else if (isPunct(tokens[j], ",") && depth === 0) break;
         j += 1;
       }
-      walkItem(i, j);
+      walkItem(i, j, parent);
       i = j + 1;
     }
   };
-  const walkItem = (idx: number, end: number): void => {
+  const walkItem = (
+    idx: number,
+    end: number,
+    parent: string | undefined
+  ): void => {
     let i = idx;
+    let lastSegment = parent;
     while (i < end) {
       const tok = tokens[i];
+      if (tok?.kind === "ident" && !isIdent(tok, "as")) {
+        lastSegment = tok.value;
+      }
       if (isPunct(tok, "{")) {
         const closeIdx = skipBalanced(tokens, i, "{", "}");
         if (closeIdx > i && closeIdx - 1 <= end) {
-          walkGroup(i + 1, closeIdx - 1);
+          walkGroup(i + 1, closeIdx - 1, lastSegment);
         }
         return;
       }
       if (isIdent(tok, "as") && i + 1 < end) {
         const alias = tokens[i + 1];
         if (alias?.kind === "ident" && alias.value !== "_")
-          out.push({ name: alias.value, line: alias.line });
+          out.push({ name: alias.value, line: alias.line, col: alias.col });
         return;
       }
       i += 1;
     }
     const last = tokens[end - 1];
     if (last === undefined) return;
-    if (last.kind === "ident" && last.value !== "self")
-      out.push({ name: last.value, line: last.line });
-    else if (isPunct(last, "*")) out.push({ name: "*", line: last.line });
+    if (last.kind === "ident") {
+      if (last.value === "self" && !last.raw) {
+        if (
+          parent !== undefined &&
+          parent !== "self" &&
+          parent !== "super" &&
+          parent !== "crate"
+        ) {
+          out.push({ name: parent, line: last.line, col: last.col });
+        }
+      } else {
+        out.push({ name: last.value, line: last.line, col: last.col });
+      }
+    } else if (isPunct(last, "*")) {
+      out.push({ name: "*", line: last.line, col: last.col });
+    }
   };
   let end = start;
   while (end < tokens.length && !isPunct(tokens[end], ";")) end += 1;
-  walkItem(start, end);
+  walkItem(start, end, undefined);
   return out;
 };
 
-type RustBlockKind = "mod" | "impl" | "wasm_impl" | "skip";
+const extractImplTarget = (
+  tokens: ReadonlyArray<RustToken>,
+  start: number,
+  end: number
+): string | null => {
+  let angle = 0;
+  let paren = 0;
+  let bracket = 0;
+  let targetStart = start;
+  let targetEnd = end;
+  for (let idx = start; idx < end; idx += 1) {
+    const tok = tokens[idx];
+    if (isPunct(tok, "<")) angle += 1;
+    else if (isPunct(tok, ">") && angle > 0) angle -= 1;
+    else if (isPunct(tok, "(")) paren += 1;
+    else if (isPunct(tok, ")") && paren > 0) paren -= 1;
+    else if (isPunct(tok, "[")) bracket += 1;
+    else if (isPunct(tok, "]") && bracket > 0) bracket -= 1;
+    else if (angle === 0 && paren === 0 && bracket === 0) {
+      if (isIdent(tok, "for")) {
+        targetStart = idx + 1;
+      } else if (isIdent(tok, "where")) {
+        targetEnd = idx;
+        break;
+      }
+    }
+  }
+  let idx = targetStart;
+  while (idx < targetEnd) {
+    const tok = tokens[idx];
+    if (isPunct(tok, "<")) {
+      let depth = 0;
+      while (idx < targetEnd) {
+        if (isPunct(tokens[idx], "<")) depth += 1;
+        else if (isPunct(tokens[idx], ">")) {
+          depth -= 1;
+          if (depth === 0) {
+            idx += 1;
+            break;
+          }
+        }
+        idx += 1;
+      }
+      continue;
+    }
+    if (
+      isIdent(tok, "const") ||
+      isIdent(tok, "mut") ||
+      isIdent(tok, "dyn") ||
+      tok?.kind === "lifetime"
+    ) {
+      idx += 1;
+      continue;
+    }
+    break;
+  }
+  const segments: Array<string> = [];
+  let depth = 0;
+  while (idx < targetEnd) {
+    const tok = tokens[idx];
+    if (isPunct(tok, "<")) {
+      depth += 1;
+      idx += 1;
+      continue;
+    }
+    if (isPunct(tok, ">")) {
+      if (depth > 0) depth -= 1;
+      idx += 1;
+      continue;
+    }
+    if (depth === 0) {
+      if (tok?.kind === "ident") {
+        segments.push(tok.value);
+      } else if (!isPunct(tok, "::")) {
+        break;
+      }
+    }
+    idx += 1;
+  }
+  return segments.length === 0 ? null : A.join(segments, "::");
+};
+
+type RustBlockFrame =
+  | {
+      readonly kind: "mod";
+      readonly name: string | null;
+      readonly visible: boolean;
+    }
+  | {
+      readonly kind: "impl" | "wasm_impl";
+      readonly target: string | null;
+      readonly visible: boolean;
+    }
+  | {
+      readonly kind: "skip";
+      readonly visible: false;
+    };
+
+const qualifyRustSymbol = (
+  stack: ReadonlyArray<RustBlockFrame>,
+  leaf: string
+): string => {
+  const parts: Array<string> = [];
+  for (const frame of stack) {
+    if (frame.kind === "mod" && frame.name !== null) parts.push(frame.name);
+    else if (
+      (frame.kind === "impl" || frame.kind === "wasm_impl") &&
+      frame.target !== null
+    )
+      parts.push(frame.target);
+  }
+  parts.push(leaf);
+  return A.join(parts, "::");
+};
 
 export const extractRustExports = (input: {
   readonly file: string;
@@ -1021,8 +1416,10 @@ export const extractRustExports = (input: {
   const lexed = lexRust(file, input.source);
   if (R.isFailure(lexed)) return R.fail(lexed.failure);
   const tokens = lexed.success;
-  const found: Array<CoverageDiscoveredExport> = [];
-  const stack: Array<RustBlockKind> = ["mod"];
+  const found: Array<LocatedExport> = [];
+  const stack: Array<RustBlockFrame> = [
+    { kind: "mod", name: null, visible: true },
+  ];
   let attrs: RustAttrSummary = {
     wasmBindgen: false,
     noMangle: false,
@@ -1031,25 +1428,37 @@ export const extractRustExports = (input: {
   const resetAttrs = (): void => {
     attrs = { wasmBindgen: false, noMangle: false, cfgTest: false };
   };
-  const currentBlock = (): RustBlockKind => stack[stack.length - 1] ?? "mod";
-  const inScannable = (): boolean => currentBlock() !== "skip";
+  const currentFrame = (): RustBlockFrame =>
+    stack[stack.length - 1] ?? { kind: "mod", name: null, visible: true };
+  const inScannable = (): boolean => currentFrame().kind !== "skip";
   const record = (
-    symbol: string,
+    leaf: string,
     baseKind: CoverageExportKind,
     line: number,
+    col: number,
     curAttrs: RustAttrSummary,
+    effectiveExternalPub: boolean,
     isExternalPub: boolean
   ): void => {
     const tagList: Array<string> = [];
-    if (curAttrs.wasmBindgen || currentBlock() === "wasm_impl")
-      tagList.push("wasm_bindgen");
+    const inWasmImpl = currentFrame().kind === "wasm_impl" && isExternalPub;
+    if (curAttrs.wasmBindgen || inWasmImpl) tagList.push("wasm_bindgen");
     if (curAttrs.noMangle) tagList.push("no_mangle");
     let kind: CoverageExportKind = baseKind;
-    if (!isExternalPub) {
+    if (!effectiveExternalPub) {
       if (tagList.includes("wasm_bindgen")) kind = "rust_wasm_bindgen";
       else if (tagList.includes("no_mangle")) kind = "rust_no_mangle";
     }
-    found.push({ file, symbol, kind, line, attributes: tagList });
+    found.push({
+      export: {
+        file,
+        symbol: qualifyRustSymbol(stack, leaf),
+        kind,
+        line,
+        attributes: tagList,
+      },
+      col,
+    });
   };
 
   let i = 0;
@@ -1075,7 +1484,7 @@ export const extractRustExports = (input: {
     }
 
     if (isPunct(tok, "{")) {
-      stack.push("skip");
+      stack.push({ kind: "skip", visible: false });
       resetAttrs();
       atStmtStart = true;
       i += 1;
@@ -1161,8 +1570,14 @@ export const extractRustExports = (input: {
     }
 
     const kw = tokens[j];
+    const parentVisible = currentFrame().visible;
+    const effectiveExternalPub = isExternalPub && parentVisible;
+    const inWasmImpl = currentFrame().kind === "wasm_impl" && isExternalPub;
     const shouldExport =
-      (isExternalPub || curAttrs.wasmBindgen || curAttrs.noMangle) &&
+      (effectiveExternalPub ||
+        curAttrs.wasmBindgen ||
+        curAttrs.noMangle ||
+        inWasmImpl) &&
       !curAttrs.cfgTest;
 
     if (isIdent(kw, "mod")) {
@@ -1175,7 +1590,16 @@ export const extractRustExports = (input: {
       )
         k += 1;
       if (isPunct(tokens[k], "{")) {
-        stack.push(curAttrs.cfgTest ? "skip" : "mod");
+        const modName = nameTok?.kind === "ident" ? nameTok.value : null;
+        if (curAttrs.cfgTest) {
+          stack.push({ kind: "skip", visible: false });
+        } else {
+          stack.push({
+            kind: "mod",
+            name: modName,
+            visible: parentVisible && isExternalPub,
+          });
+        }
         resetAttrs();
         atStmtStart = true;
         i = k + 1;
@@ -1198,10 +1622,15 @@ export const extractRustExports = (input: {
       )
         k += 1;
       if (isPunct(tokens[k], "{")) {
-        let nextKind: RustBlockKind = "impl";
-        if (curAttrs.cfgTest) nextKind = "skip";
-        else if (curAttrs.wasmBindgen) nextKind = "wasm_impl";
-        stack.push(nextKind);
+        if (curAttrs.cfgTest) {
+          stack.push({ kind: "skip", visible: false });
+        } else {
+          stack.push({
+            kind: curAttrs.wasmBindgen ? "wasm_impl" : "impl",
+            target: extractImplTarget(tokens, j + 1, k),
+            visible: parentVisible,
+          });
+        }
         resetAttrs();
         atStmtStart = true;
         i = k + 1;
@@ -1216,7 +1645,9 @@ export const extractRustExports = (input: {
           nameTok.value,
           "rust_pub_fn",
           nameTok.line,
+          nameTok.col,
           curAttrs,
+          effectiveExternalPub,
           isExternalPub
         );
       }
@@ -1233,7 +1664,9 @@ export const extractRustExports = (input: {
           nameTok.value,
           "rust_pub_const",
           nameTok.line,
+          nameTok.col,
           curAttrs,
+          effectiveExternalPub,
           isExternalPub
         );
       }
@@ -1251,7 +1684,9 @@ export const extractRustExports = (input: {
           nameTok.value,
           "rust_pub_static",
           nameTok.line,
+          nameTok.col,
           curAttrs,
+          effectiveExternalPub,
           isExternalPub
         );
       }
@@ -1271,13 +1706,21 @@ export const extractRustExports = (input: {
       if (
         shouldExport &&
         nameTok?.kind === "ident" &&
-        currentBlock() === "mod"
+        currentFrame().kind === "mod"
       ) {
         let baseKind: CoverageExportKind = "rust_pub_type";
         if (isIdent(kw, "struct")) baseKind = "rust_pub_struct";
         else if (isIdent(kw, "enum")) baseKind = "rust_pub_enum";
         else if (isIdent(kw, "trait")) baseKind = "rust_pub_trait";
-        record(nameTok.value, baseKind, nameTok.line, curAttrs, isExternalPub);
+        record(
+          nameTok.value,
+          baseKind,
+          nameTok.line,
+          nameTok.col,
+          curAttrs,
+          effectiveExternalPub,
+          isExternalPub
+        );
       }
       resetAttrs();
       atStmtStart = false;
@@ -1287,14 +1730,14 @@ export const extractRustExports = (input: {
 
     if (isIdent(kw, "use")) {
       if (
-        isExternalPub &&
+        effectiveExternalPub &&
         !isRestrictedPub &&
         !curAttrs.cfgTest &&
-        currentBlock() === "mod"
+        currentFrame().kind === "mod"
       ) {
         const targets = parseUseTargets(tokens, j + 1);
         for (const t of targets) {
-          record(t.name, "rust_pub_use", t.line, curAttrs, true);
+          record(t.name, "rust_pub_use", t.line, t.col, curAttrs, true, true);
         }
       }
       resetAttrs();
@@ -1339,43 +1782,47 @@ export const extractSeamsFromSpecsJson = (
   const root = parsed.success;
   if (!isRec(root)) return R.fail("Invalid specs.json: expected JSON object");
   const out: Array<CoverageSeamRef> = [];
-  const mbt = root["mbt"];
-  if (mbt !== undefined) {
-    if (!isRec(mbt)) return R.fail("Invalid specs.json: mbt must be an object");
-    for (const [suite, entry] of Rec.toEntries(mbt)) {
-      if (!isRec(entry)) continue;
+  const readSection = (
+    sectionName: "mbt" | "specs",
+    kind: "mbt" | "formal-spec"
+  ): R.Result<void, string> => {
+    const section = root[sectionName];
+    if (section === undefined) return R.succeed(undefined);
+    if (!isRec(section))
+      return R.fail(`Invalid specs.json: ${sectionName} must be an object`);
+    for (const [key, entry] of Rec.toEntries(section)) {
+      if (!isValidTextField(key))
+        return R.fail(
+          `Invalid specs.json: ${sectionName} key must be non-blank without NUL`
+        );
+      if (!isRec(entry))
+        return R.fail(
+          `Invalid specs.json: ${sectionName} entry "${key}" must be an object`
+        );
       const covers = entry["covers"];
-      if (!A.isArray(covers)) continue;
-      for (const file of covers) {
-        if (typeof file === "string" && Str.trim(file) !== "") {
-          out.push({
-            id: suite,
-            kind: "mbt",
-            file: normalizeRepoFile(file),
-          });
-        }
+      if (!A.isArray(covers))
+        return R.fail(
+          `Invalid specs.json: ${sectionName} entry "${key}" must declare covers array`
+        );
+      for (let idx = 0; idx < covers.length; idx += 1) {
+        const file = covers[idx];
+        if (!isValidTextField(file) || !isConfinedPath(file))
+          return R.fail(
+            `Invalid specs.json: ${sectionName} entry "${key}" covers[${String(idx)}] must be a valid confined path`
+          );
+        out.push({
+          id: key,
+          kind,
+          file: normalizeRepoFile(file),
+        });
       }
     }
-  }
-  const specs = root["specs"];
-  if (specs !== undefined) {
-    if (!isRec(specs))
-      return R.fail("Invalid specs.json: specs must be an object");
-    for (const [specFile, entry] of Rec.toEntries(specs)) {
-      if (!isRec(entry)) continue;
-      const covers = entry["covers"];
-      if (!A.isArray(covers)) continue;
-      for (const file of covers) {
-        if (typeof file === "string" && Str.trim(file) !== "") {
-          out.push({
-            id: specFile,
-            kind: "formal-spec",
-            file: normalizeRepoFile(file),
-          });
-        }
-      }
-    }
-  }
+    return R.succeed(undefined);
+  };
+  const mbtRes = readSection("mbt", "mbt");
+  if (R.isFailure(mbtRes)) return R.fail(mbtRes.failure);
+  const specsRes = readSection("specs", "formal-spec");
+  if (R.isFailure(specsRes)) return R.fail(specsRes.failure);
   return R.succeed(out);
 };
 
@@ -1391,51 +1838,91 @@ export const extractSeamsFromManifestJson = (
   const root = parsed.success;
   if (!isRec(root))
     return R.fail("Invalid seam manifest: expected JSON object");
+  if (root["manifest"] !== undefined && !isRec(root["manifest"]))
+    return R.fail("Invalid seam manifest: manifest must be an object");
   const manifestObj = isRec(root["manifest"]) ? root["manifest"] : root;
   const seams = manifestObj["seams"];
   if (!A.isArray(seams))
     return R.fail("Invalid seam manifest: expected seams array");
   const out: Array<CoverageSeamRef> = [];
-  for (const entry of seams) {
-    if (!isRec(entry)) continue;
-    const id = typeof entry["id"] === "string" ? entry["id"] : "";
-    if (id === "") continue;
+  for (let idx = 0; idx < seams.length; idx += 1) {
+    const entry = seams[idx];
+    if (!isRec(entry))
+      return R.fail(
+        `Invalid seam manifest: seams[${String(idx)}] must be an object`
+      );
+    const id = entry["id"];
+    if (!isValidTextField(id))
+      return R.fail(
+        `Invalid seam manifest: seams[${String(idx)}].id must be non-blank without NUL`
+      );
     const entrypoints = entry["entrypoints"];
-    if (A.isArray(entrypoints)) {
-      for (const ep of entrypoints) {
-        if (!isRec(ep)) continue;
-        const file = typeof ep["file"] === "string" ? ep["file"] : "";
-        const symbol = typeof ep["symbol"] === "string" ? ep["symbol"] : "";
-        if (file !== "" && symbol !== "") {
-          out.push({
-            id,
-            kind: "seam-manifest",
-            file: normalizeRepoFile(file),
-            symbol,
-          });
-        }
+    if (entrypoints !== undefined) {
+      if (!A.isArray(entrypoints))
+        return R.fail(
+          `Invalid seam manifest: seams[${String(idx)}].entrypoints must be an array`
+        );
+      for (let epIdx = 0; epIdx < entrypoints.length; epIdx += 1) {
+        const ep = entrypoints[epIdx];
+        if (!isRec(ep))
+          return R.fail(
+            `Invalid seam manifest: seams[${String(idx)}].entrypoints[${String(epIdx)}] must be an object`
+          );
+        const file = ep["file"];
+        const symbol = ep["symbol"];
+        if (!isValidTextField(file) || !isConfinedPath(file))
+          return R.fail(
+            `Invalid seam manifest: seams[${String(idx)}].entrypoints[${String(epIdx)}].file must be a valid confined path`
+          );
+        if (!isValidTextField(symbol))
+          return R.fail(
+            `Invalid seam manifest: seams[${String(idx)}].entrypoints[${String(epIdx)}].symbol must be non-blank without NUL`
+          );
+        out.push({
+          id,
+          kind: "seam-manifest",
+          file: normalizeRepoFile(file),
+          symbol,
+        });
       }
     }
     const parity = entry["parity"];
-    if (A.isArray(parity)) {
-      for (const p of parity) {
-        if (!isRec(p)) continue;
-        const stream = typeof p["stream"] === "string" ? p["stream"] : "";
-        const rustFile = typeof p["rustFile"] === "string" ? p["rustFile"] : "";
-        const tsFile = typeof p["tsFile"] === "string" ? p["tsFile"] : "";
-        const seamId = stream === "" ? id : `${id}:${stream}`;
-        if (rustFile !== "")
-          out.push({
-            id: seamId,
-            kind: "seam-manifest",
-            file: normalizeRepoFile(rustFile),
-          });
-        if (tsFile !== "")
-          out.push({
-            id: seamId,
-            kind: "seam-manifest",
-            file: normalizeRepoFile(tsFile),
-          });
+    if (parity !== undefined) {
+      if (!A.isArray(parity))
+        return R.fail(
+          `Invalid seam manifest: seams[${String(idx)}].parity must be an array`
+        );
+      for (let pIdx = 0; pIdx < parity.length; pIdx += 1) {
+        const p = parity[pIdx];
+        if (!isRec(p))
+          return R.fail(
+            `Invalid seam manifest: seams[${String(idx)}].parity[${String(pIdx)}] must be an object`
+          );
+        const stream = p["stream"];
+        const rustFile = p["rustFile"];
+        const tsFile = p["tsFile"];
+        if (!isValidTextField(stream))
+          return R.fail(
+            `Invalid seam manifest: seams[${String(idx)}].parity[${String(pIdx)}].stream must be non-blank without NUL`
+          );
+        if (!isValidTextField(rustFile) || !isConfinedPath(rustFile))
+          return R.fail(
+            `Invalid seam manifest: seams[${String(idx)}].parity[${String(pIdx)}].rustFile must be a valid confined path`
+          );
+        if (!isValidTextField(tsFile) || !isConfinedPath(tsFile))
+          return R.fail(
+            `Invalid seam manifest: seams[${String(idx)}].parity[${String(pIdx)}].tsFile must be a valid confined path`
+          );
+        out.push({
+          id,
+          kind: "seam-manifest",
+          file: normalizeRepoFile(rustFile),
+        });
+        out.push({
+          id,
+          kind: "seam-manifest",
+          file: normalizeRepoFile(tsFile),
+        });
       }
     }
   }
@@ -1524,6 +2011,7 @@ export const evaluateCoverage = (
     const seamMatch = rule.seamMatch ?? "file-or-symbol";
     const includeHitFiles = new Set<string>();
     const excludeGlobs = rule.exclude ?? [];
+    let groupHasIssue = false;
 
     for (const glob of rule.include) {
       let matched = 0;
@@ -1537,6 +2025,7 @@ export const evaluateCoverage = (
         matched += 1;
       }
       if (matched === 0 && rule.allowEmptyFiles !== true) {
+        groupHasIssue = true;
         issues.push({
           code: "empty-glob",
           boundary,
@@ -1548,7 +2037,6 @@ export const evaluateCoverage = (
     const matchedFiles = A.sort([...includeHitFiles], Ord.String);
     let groupTotal = 0;
     let groupCovered = 0;
-    let groupHasIssue = false;
 
     for (const file of matchedFiles) {
       scannedSet.add(file);

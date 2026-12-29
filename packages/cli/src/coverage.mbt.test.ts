@@ -267,6 +267,7 @@ it.live(
               "no-coverage-section",
               "symlink-escape",
               "dangling-symlink",
+              "dangling-dir-symlink",
               "symlink-inside",
               "bad-utf8",
               "dup-key",
@@ -324,6 +325,11 @@ it.live(
                     path.join(cwd, "src/missing.ts"),
                     path.join(cwd, "src/dangling.ts")
                   );
+                } else if (caseKind === "dangling-dir-symlink") {
+                  fs.symlinkSync(
+                    path.join(cwd, "src/missing-dir"),
+                    path.join(cwd, "src/generated")
+                  );
                 } else if (caseKind === "symlink-inside") {
                   put("real.ts", "export function realFn() {}\n");
                   fs.symlinkSync(
@@ -354,6 +360,143 @@ it.live(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+it.live(
+  "fails closed on root dangling dir symlink, unbalanced Rust delimiters, malformed specs, and emits permutation-invariant prototype-key errors",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const danglingRoot = fs.mkdtempSync(path.join(dir, "dangling-root-"));
+        putFile(danglingRoot)(
+          "proofseam.json",
+          JSON.stringify({
+            version: 1,
+            coverage: { boundaries: { all: { include: ["**/*.ts"] } } },
+          })
+        );
+        fs.symlinkSync(
+          path.join(danglingRoot, "missing"),
+          path.join(danglingRoot, "generated")
+        );
+        const danglingRes = yield* Effect.result(
+          runCli(["coverage", "--cwd", danglingRoot])
+        );
+        assert.isTrue(Result.isFailure(danglingRes));
+
+        const shallowDangling = fs.mkdtempSync(path.join(dir, "shallow-d-"));
+        putFile(shallowDangling)(
+          "proofseam.json",
+          JSON.stringify({
+            version: 1,
+            coverage: { boundaries: { flat: { include: ["src/*.ts"] } } },
+          })
+        );
+        fs.mkdirSync(path.join(shallowDangling, "src"), { recursive: true });
+        fs.symlinkSync(
+          path.join(shallowDangling, "src/missing.ts"),
+          path.join(shallowDangling, "src/dangling.ts")
+        );
+        const shallowRes = yield* Effect.result(
+          runCli(["coverage", "--cwd", shallowDangling])
+        );
+        assert.isTrue(Result.isFailure(shallowRes));
+        if (Result.isFailure(shallowRes)) {
+          assert.include(
+            shallowRes.failure.message,
+            "Dangling symlink matched boundary glob"
+          );
+        }
+
+        const unrelatedCwd = fs.mkdtempSync(path.join(dir, "unrelated-"));
+        putFile(unrelatedCwd)(
+          "proofseam.json",
+          JSON.stringify({
+            version: 1,
+            coverage: {
+              boundaries: { srcOnly: { include: ["src/**/*.ts"] } },
+              seams: [],
+            },
+          })
+        );
+        putFile(unrelatedCwd)(
+          "specs.json",
+          JSON.stringify({
+            mbt: { "s.mbt.test.ts": { covers: ["src/a.ts"] } },
+          })
+        );
+        putFile(unrelatedCwd)("src/a.ts", "export function ok() {}\n");
+        fs.mkdirSync(path.join(unrelatedCwd, "docs"), { recursive: true });
+        fs.symlinkSync(
+          path.join(unrelatedCwd, "docs/missing"),
+          path.join(unrelatedCwd, "docs/broken")
+        );
+        const unrelatedRes = yield* runCli(["coverage", "--cwd", unrelatedCwd]);
+        assert.strictEqual(unrelatedRes.exitCode, 0, unrelatedRes.output);
+
+        const unbalancedCwd = fs.mkdtempSync(path.join(dir, "unbal-"));
+        putFile(unbalancedCwd)(
+          "proofseam.json",
+          JSON.stringify({
+            version: 1,
+            coverage: { boundaries: { rs: { include: ["src/**/*.rs"] } } },
+          })
+        );
+        putFile(unbalancedCwd)(
+          "src/lib.rs",
+          "pub fn ok() {} fn broken() { pub fn lost() {}\n"
+        );
+        const unbalRes = yield* runCli([
+          "coverage",
+          "--cwd",
+          unbalancedCwd,
+          "--json",
+        ]);
+        assert.strictEqual(unbalRes.exitCode, 2, unbalRes.output);
+        assert.isTrue(
+          A.some(
+            unbalRes.coverage?.issues ?? [],
+            (i) => i.code === "parse-error"
+          )
+        );
+
+        const badSpecsCwd = fs.mkdtempSync(path.join(dir, "bad-specs-"));
+        putFile(badSpecsCwd)(
+          "proofseam.json",
+          JSON.stringify({
+            version: 1,
+            coverage: { boundaries: { a: { include: ["src/**/*.ts"] } } },
+          })
+        );
+        putFile(badSpecsCwd)(
+          "specs.json",
+          '{"mbt":{"":{"covers":["src/a.ts"]}}}'
+        );
+        putFile(badSpecsCwd)("src/a.ts", "export function ok() {}\n");
+        const badSpecsRes = yield* Effect.result(
+          runCli(["coverage", "--cwd", badSpecsCwd])
+        );
+        assert.isTrue(Result.isFailure(badSpecsRes));
+
+        const perm1 = fs.mkdtempSync(path.join(dir, "perm1-"));
+        const perm2 = fs.mkdtempSync(path.join(dir, "perm2-"));
+        putFile(perm1)(
+          "proofseam.json",
+          '{"version":1,"constructor":1,"prototype":2,"coverage":{"boundaries":{"a":{"include":["src/*.ts"]}}}}'
+        );
+        putFile(perm2)(
+          "proofseam.json",
+          '{"version":1,"prototype":2,"constructor":1,"coverage":{"boundaries":{"a":{"include":["src/*.ts"]}}}}'
+        );
+        const r1 = yield* Effect.result(runCli(["coverage", "--cwd", perm1]));
+        const r2 = yield* Effect.result(runCli(["coverage", "--cwd", perm2]));
+        assert.isTrue(Result.isFailure(r1) && Result.isFailure(r2));
+        if (Result.isFailure(r1) && Result.isFailure(r2)) {
+          assert.strictEqual(r1.failure.message, r2.failure.message);
+        }
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   60_000
