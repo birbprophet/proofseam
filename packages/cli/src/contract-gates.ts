@@ -948,3 +948,42 @@ export const evaluateHostPremiseWitnessOnDisk = ({
     sources,
   });
 };
+
+const MAX_ENV_BINDING_SOURCE_BYTES = C.MAX_ENV_BINDING_SOURCE_CHARS * 4;
+
+export const evaluateEnvBindingOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.EnvBindingVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseEnvBindingSeam(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeEnvBindingInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseEnvBindingSeam(decoded.failure);
+  const sources: Array<C.EnvBindingSource> = [];
+  for (const file of C.envBindingSourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_ENV_BINDING_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseEnvBindingSeam(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateEnvBindingSeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
