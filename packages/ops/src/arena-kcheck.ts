@@ -213,6 +213,13 @@ class HashError extends Schema.TaggedError<
   cause: Schema.Unknown,
 }) {}
 
+class CorpusError extends Schema.TaggedError<
+  CorpusError,
+  { readonly brand: unique symbol }
+>()("CorpusError", {
+  message: Schema.String,
+}) {}
+
 const sha256File = (filePath: string): Promise<string> =>
   Effect.runPromise(
     Effect.callback<string, HashError>((resume) => {
@@ -493,7 +500,7 @@ const diffUsage = (): string =>
   "usage: arena-kcheck diff --ref <path> [--bin <path>] [--repo <dir>] [--out-dir <dir>] [--cache-dir <dir>] [--corpuses <init,std,mathlib>] [--corpus <name|path>] [--input <name>=<path>]... [--period <n>] [--event <perf-event>] [--top <n>] [--jobs <n>] [--allow-axiom <name>]... [--strict-axioms] [--parse-only] [--extra-arg <arg>]... [--] [kcheck-args...]\n";
 
 const limitsUsage = (): string =>
-  "usage: arena-kcheck limits --ref <path> [--bin <path>] [--repo <dir>] [--out-dir <dir>] [--cache-dir <dir>] [--corpus <arena|round-2026-12|all|path>] [--corpus-dir <dir>] [--round-dir <dir>] [--round-archive <path>] [--files <path>...] [--sample <n>] [--flags <steps,depth,nodes>] [--max-cap <n>] [--timeout-ms <n>] [--jobs <n>] [--allow-axiom <name>]... [--strict-axioms] [--extra-arg <arg>]... [--fail-on-regression|--no-fail-on-regression]\n";
+  "usage: arena-kcheck limits --ref <path> [--bin <path>] [--repo <dir>] [--out-dir <dir>] [--cache-dir <dir>] [--corpus <arena|round-2026-12|all|path>] [--corpus-dir <dir>] [--round-dir <dir>] [--round-archive <path>] [--files <path>...] [--sample <n>] [--flags <steps,depth,nodes>] [--max-cap <n>] [--timeout-ms <n>] [--file-timeout-ms <n>] [--jobs <1,64>] [--allow-axiom <name>]... [--strict-axioms] [--extra-arg <arg>]... [--fail-on-regression|--no-fail-on-regression]\n";
 
 const resolveProfdata = (
   host: string,
@@ -575,8 +582,96 @@ interface TrainerResult {
   readonly errorMessage: string;
 }
 
+const readMonotonicNanos = (): bigint =>
+  Effect.runSync(Clock.monotonicTimeNanos);
+
 const elapsedMs = (startNanos: bigint, endNanos: bigint): number =>
   Math.round(Number(endNanos - startNanos) / 1e6);
+
+const killChildProcess = (
+  child: ReturnType<typeof spawn>,
+  signal: NodeJS.Signals = "SIGKILL",
+  detached = false
+): void => {
+  const pid = child.pid;
+  if (
+    detached &&
+    process.platform !== "win32" &&
+    pid !== undefined &&
+    pid > 0
+  ) {
+    try {
+      process.kill(-pid, signal);
+      return;
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {
+        return;
+      }
+      return;
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    return;
+  }
+};
+
+interface ChildTracker {
+  readonly register: (
+    child: ReturnType<typeof spawn>,
+    detached?: boolean
+  ) => void;
+  readonly unregister: (child: ReturnType<typeof spawn>) => void;
+  readonly onAbort: (fn: () => void) => () => void;
+  readonly isAborted: () => boolean;
+  readonly reason: () => string | null;
+  readonly abort: (reason: string) => void;
+}
+
+const createChildTracker = (): ChildTracker => {
+  const active = new Map<ReturnType<typeof spawn>, boolean>();
+  const listeners = new Set<() => void>();
+  let aborted = false;
+  let abortReason: string | null = null;
+  return {
+    register: (child, detached = false) => {
+      active.set(child, detached);
+      if (aborted) {
+        killChildProcess(child, "SIGKILL", detached);
+      }
+    },
+    unregister: (child) => {
+      active.delete(child);
+    },
+    onAbort: (fn) => {
+      if (aborted) {
+        fn();
+        return () => undefined;
+      }
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    isAborted: () => aborted,
+    reason: () => abortReason,
+    abort: (reason) => {
+      if (aborted) return;
+      aborted = true;
+      abortReason = reason;
+      for (const [child, detached] of active) {
+        killChildProcess(child, "SIGKILL", detached);
+      }
+      for (const fn of listeners) {
+        fn();
+      }
+      listeners.clear();
+    },
+  };
+};
 
 const runTrainer = (options: {
   readonly label: "init" | "std";
@@ -1662,14 +1757,18 @@ const walkFiles = (
   return Arr.sort(collected, Str.Order);
 };
 
-const extractTarArchive = (archivePath: string, targetDir: string): void => {
+const extractTarArchive = (
+  archivePath: string,
+  targetDir: string,
+  onError: (message: string) => never = fail
+): void => {
   mkdirSync(targetDir, { recursive: true });
   const res = spawnSync("tar", ["-xzf", archivePath, "-C", targetDir], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (res.error || res.status !== 0) {
-    return fail(
+    return onError(
       `failed to extract archive ${archivePath}: ${res.error?.message ?? res.stderr}`
     );
   }
@@ -1679,20 +1778,21 @@ const verifyArchiveDigest = async (
   archivePath: string,
   expectedMap: ReadonlyMap<string, string>,
   pinnedSha256: string | undefined,
-  label: string
+  label: string,
+  onError: (message: string) => never = fail
 ): Promise<string> => {
   if (archivePath === "") return "";
   if (!isReadableNonEmptyFile(archivePath))
-    return fail(`corpus archive is missing or empty: ${archivePath}`);
+    return onError(`corpus archive is missing or empty: ${archivePath}`);
   const actual = await sha256File(archivePath);
   if (pinnedSha256 !== undefined && actual !== pinnedSha256) {
-    return fail(
+    return onError(
       `${label} archive sha256 mismatch: expected pinned ${pinnedSha256}, got ${actual}`
     );
   }
   const expectedFromFile = expectedMap.get(basename(archivePath));
   if (expectedFromFile !== undefined && actual !== expectedFromFile) {
-    return fail(
+    return onError(
       `${label} archive sha256 mismatch vs SHA256SUMS: expected ${expectedFromFile}, got ${actual}`
     );
   }
@@ -1706,27 +1806,52 @@ const runOneParityCase = (options: {
   readonly expected: ParityExpected;
   readonly flags: ReadonlyArray<string>;
   readonly timeoutMs: number;
+  readonly tracker?: ChildTracker;
 }): Promise<ParityCaseResult> =>
   Effect.runPromise(
     Effect.gen(function* () {
       const started = yield* Clock.monotonicTimeNanos;
+      if (options.tracker?.isAborted() === true) {
+        return {
+          path: options.casePath,
+          expected: options.expected,
+          outcome: "signal" as const,
+          exitCode: null,
+          stdoutSha256: sha256Text(""),
+          stderrTail: `aborted by ${options.tracker.reason() ?? "signal"}`,
+          durationMs: 0,
+        };
+      }
       const runChild = Effect.callback<Omit<ParityCaseResult, "durationMs">>(
         (resume) => {
           const stdoutHash = createHash("sha256");
           const stderrChunks: Array<Buffer> = [];
           let settled = false;
+          let unsubscribeAbort: (() => void) | undefined;
 
+          const detached =
+            process.platform !== "win32" && options.tracker !== undefined;
           const child = spawn(
             options.bin,
             [...options.flags, options.fullPath],
             {
               stdio: ["ignore", "pipe", "pipe"],
+              detached,
             }
           );
+
+          const cleanup = (): void => {
+            if (unsubscribeAbort !== undefined) {
+              unsubscribeAbort();
+              unsubscribeAbort = undefined;
+            }
+            options.tracker?.unregister(child);
+          };
 
           const finish = (exitCode: number | null, errText: string): void => {
             if (settled) return;
             settled = true;
+            cleanup();
             const stderrAll =
               errText !== ""
                 ? errText
@@ -1759,17 +1884,58 @@ const runOneParityCase = (options: {
           child.on("close", (code) => {
             finish(code, "");
           });
+          child.on("exit", (code) => {
+            if (options.tracker?.isAborted() === true) {
+              finish(
+                code,
+                `aborted by ${options.tracker.reason() ?? "signal"}`
+              );
+            }
+          });
+
+          options.tracker?.register(child, detached);
+          if (options.tracker !== undefined) {
+            unsubscribeAbort = options.tracker.onAbort(() => {
+              killChildProcess(child, "SIGKILL", detached);
+            });
+          }
 
           return Effect.sync(() => {
             if (!settled) {
               settled = true;
-              child.kill("SIGKILL");
+              cleanup();
+              killChildProcess(child, "SIGKILL", detached);
             }
           });
         }
       );
 
-      const maybeResult = yield* runChild.pipe(
+      const trackedChild =
+        options.tracker === undefined
+          ? runChild
+          : Effect.raceFirst(
+              runChild,
+              Effect.callback<void>((resume) => {
+                const unsub = options.tracker?.onAbort(() => {
+                  resume(Effect.void);
+                });
+                return Effect.sync(() => {
+                  unsub?.();
+                });
+              }).pipe(
+                Effect.andThen(Effect.sleep(250)),
+                Effect.map(() => ({
+                  path: options.casePath,
+                  expected: options.expected,
+                  outcome: "signal" as const,
+                  exitCode: null,
+                  stdoutSha256: sha256Text(""),
+                  stderrTail: `aborted by ${options.tracker?.reason() ?? "signal"}`,
+                }))
+              )
+            );
+
+      const maybeResult = yield* trackedChild.pipe(
         Effect.timeoutOption(options.timeoutMs)
       );
       const finished = yield* Clock.monotonicTimeNanos;
@@ -1823,7 +1989,8 @@ const loadCorpusCases = async (
   name: string,
   pinnedCounts:
     | { readonly total: number; readonly good: number; readonly bad: number }
-    | undefined
+    | undefined,
+  onError: (message: string) => never = fail
 ): Promise<{
   readonly cases: ReadonlyArray<{
     readonly path: string;
@@ -1836,7 +2003,7 @@ const loadCorpusCases = async (
 }> => {
   const files = Arr.filter(walkFiles(corpusDir), Str.endsWith(".ndjson"));
   if (files.length === 0) {
-    return fail(`no .ndjson files found in corpus ${name}: ${corpusDir}`);
+    return onError(`no .ndjson files found in corpus ${name}: ${corpusDir}`);
   }
   const cases: Array<{
     readonly path: string;
@@ -1854,7 +2021,7 @@ const loadCorpusCases = async (
       expected = "reject";
       badCount += 1;
     } else {
-      return fail(
+      return onError(
         `unexpected .ndjson outside good/ or bad/ in corpus ${name}: ${rel}`
       );
     }
@@ -1866,7 +2033,7 @@ const loadCorpusCases = async (
       goodCount !== pinnedCounts.good ||
       badCount !== pinnedCounts.bad)
   ) {
-    return fail(
+    return onError(
       `corpus ${name} count mismatch: expected ${String(pinnedCounts.total)} (${String(pinnedCounts.good)} good, ${String(pinnedCounts.bad)} bad), got ${String(cases.length)} (${String(goodCount)} good, ${String(badCount)} bad)`
     );
   }
@@ -2372,6 +2539,8 @@ const runParity = async (args: ReadonlyArray<string>): Promise<void> => {
 export const DEFAULT_DIFF_PERIOD = 1_000_000;
 export const DEFAULT_DIFF_EVENT = "instructions:u";
 export const DEFAULT_DIFF_TOP = 30;
+export const DEFAULT_SAMPLE_FILE_TIMEOUT_MS = 60_000;
+export const MAX_LIMITS_JOBS = 64;
 
 export type LimitFlag = "max-steps" | "max-depth" | "max-nodes";
 
@@ -2426,6 +2595,7 @@ export interface LimitsCliOptions {
   readonly flags: ReadonlyArray<LimitFlag>;
   readonly maxCap: number | undefined;
   readonly timeoutMs: number;
+  readonly fileTimeoutMs: number | undefined;
   readonly jobs: string;
   readonly extraArgs: ReadonlyArray<string>;
   readonly failOnRegression: boolean;
@@ -2477,22 +2647,31 @@ export type LimitSearchResult =
         | "invalid_cap"
         | "cap_exceeded"
         | "non_monotonic"
-        | "probe_error";
+        | "probe_error"
+        | "budget_exceeded"
+        | "aborted";
       readonly detail: string;
       readonly probes: number;
     };
 
-export type LimitRowStatus = "IMPROVED" | "SAME" | "REGRESSED";
+export type LimitRowStatus =
+  | "IMPROVED"
+  | "SAME"
+  | "REGRESSED"
+  | "TIMEOUT"
+  | "BUDGET"
+  | "ERROR";
 
 export interface LimitComparisonRow {
   readonly file: string;
   readonly flag: LimitFlag;
-  readonly refMin: number;
-  readonly candMin: number;
-  readonly delta: number;
+  readonly refMin: number | null;
+  readonly candMin: number | null;
+  readonly delta: number | null;
   readonly status: LimitRowStatus;
   readonly refProbes: number;
   readonly candProbes: number;
+  readonly detail?: string;
 }
 
 export interface LimitComparisonSummary {
@@ -2500,6 +2679,10 @@ export interface LimitComparisonSummary {
   readonly improved: number;
   readonly same: number;
   readonly regressed: number;
+  readonly timedOut: number;
+  readonly budgeted: number;
+  readonly errored: number;
+  readonly aborted: boolean;
   readonly maxRegression: number;
   readonly ok: boolean;
   readonly failureReason: string | null;
@@ -2851,6 +3034,12 @@ export const parseDiffArgs = (
   };
 };
 
+const isForwardedJobsArg = (arg: string): boolean =>
+  arg === "-j" ||
+  arg === "--jobs" ||
+  Str.startsWith("-j")(arg) ||
+  Str.startsWith("--jobs=")(arg);
+
 export const parseLimitsArgs = (
   args: ReadonlyArray<string>
 ): ParseResult<LimitsCliOptions> => {
@@ -2868,6 +3057,7 @@ export const parseLimitsArgs = (
   let sawFlags = false;
   let maxCapRaw = "";
   let timeoutMsRaw = String(DEFAULT_TIMEOUT_MS);
+  let fileTimeoutMsRaw = "";
   let jobsRaw = "1";
   let failOnRegression = true;
   const files: Array<string> = [];
@@ -2968,6 +3158,11 @@ export const parseLimitsArgs = (
       if (!val.ok) return val;
       timeoutMsRaw = val.value;
       i += 1;
+    } else if (arg === "--file-timeout-ms") {
+      const val = readArgValue(args, i, arg);
+      if (!val.ok) return val;
+      fileTimeoutMsRaw = val.value;
+      i += 1;
     } else if (arg === "--jobs") {
       const val = readArgValue(args, i, arg);
       if (!val.ok) return val;
@@ -2983,6 +3178,12 @@ export const parseLimitsArgs = (
     } else if (arg === "--extra-arg") {
       const val = readArgValue(args, i, arg);
       if (!val.ok) return val;
+      if (isForwardedJobsArg(val.value)) {
+        return {
+          ok: false,
+          error: `--extra-arg cannot override child concurrency (${val.value}); use --jobs instead`,
+        };
+      }
       extraArgs.push(val.value);
       i += 1;
     } else if (arg === "--fail-on-regression") {
@@ -3015,6 +3216,31 @@ export const parseLimitsArgs = (
       ok: false,
       error: `--jobs must be a positive integer: ${jobsRaw}`,
     };
+  }
+  const jobsCount = Number(jobsRaw);
+  if (!Number.isSafeInteger(jobsCount) || jobsCount > MAX_LIMITS_JOBS) {
+    return {
+      ok: false,
+      error: `--jobs must be between 1 and ${String(MAX_LIMITS_JOBS)}: ${jobsRaw}`,
+    };
+  }
+
+  let fileTimeoutMs: number | undefined;
+  if (fileTimeoutMsRaw !== "") {
+    if (!positiveIntPattern.test(fileTimeoutMsRaw)) {
+      return {
+        ok: false,
+        error: `--file-timeout-ms must be a positive integer: ${fileTimeoutMsRaw}`,
+      };
+    }
+    const parsedFileTimeoutMs = Number(fileTimeoutMsRaw);
+    if (!Number.isSafeInteger(parsedFileTimeoutMs)) {
+      return {
+        ok: false,
+        error: `--file-timeout-ms exceeds safe integer range: ${fileTimeoutMsRaw}`,
+      };
+    }
+    fileTimeoutMs = parsedFileTimeoutMs;
   }
 
   let sample: number | undefined;
@@ -3071,6 +3297,7 @@ export const parseLimitsArgs = (
       flags,
       maxCap,
       timeoutMs,
+      fileTimeoutMs,
       jobs: jobsRaw,
       extraArgs,
       failOnRegression,
@@ -3100,6 +3327,35 @@ export const classifyLimitProbe = (options: {
   };
 };
 
+const searchErrorResult = (
+  limit: number,
+  reason: string,
+  probes: number
+): LimitSearchResult => {
+  if (reason === "budget_exceeded") {
+    return {
+      ok: false,
+      reason: "budget_exceeded",
+      detail: `limit ${String(limit)}: ${reason}`,
+      probes,
+    };
+  }
+  if (reason === "aborted") {
+    return {
+      ok: false,
+      reason: "aborted",
+      detail: `limit ${String(limit)}: ${reason}`,
+      probes,
+    };
+  }
+  return {
+    ok: false,
+    reason: "probe_error",
+    detail: `limit ${String(limit)}: ${reason}`,
+    probes,
+  };
+};
+
 export const findMinAcceptedLimit = async (options: {
   readonly cap: number;
   readonly probe: (limit: number) => Promise<LimitProbeResult>;
@@ -3124,12 +3380,7 @@ export const findMinAcceptedLimit = async (options: {
     const res = await probe(current);
     probes += 1;
     if (res.status === "error") {
-      return {
-        ok: false,
-        reason: "probe_error",
-        detail: `limit ${String(current)}: ${res.reason}`,
-        probes,
-      };
+      return searchErrorResult(current, res.reason, probes);
     }
     if (res.status === "accept") {
       firstAccept = current;
@@ -3156,12 +3407,7 @@ export const findMinAcceptedLimit = async (options: {
     const res = await probe(mid);
     probes += 1;
     if (res.status === "error") {
-      return {
-        ok: false,
-        reason: "probe_error",
-        detail: `limit ${String(mid)}: ${res.reason}`,
-        probes,
-      };
+      return searchErrorResult(mid, res.reason, probes);
     }
     if (res.status === "accept") {
       if (res.stdoutSha256 !== acceptSha) {
@@ -3183,12 +3429,7 @@ export const findMinAcceptedLimit = async (options: {
     const nextRes = await probe(hi + 1);
     probes += 1;
     if (nextRes.status === "error") {
-      return {
-        ok: false,
-        reason: "probe_error",
-        detail: `limit ${String(hi + 1)}: ${nextRes.reason}`,
-        probes,
-      };
+      return searchErrorResult(hi + 1, nextRes.reason, probes);
     }
     if (nextRes.status === "limit_reject") {
       return {
@@ -3216,122 +3457,336 @@ export const findMinAcceptedLimit = async (options: {
   };
 };
 
+export const formatLimitRow = (row: LimitComparisonRow): string => {
+  const refText = row.refMin === null ? "-" : String(row.refMin);
+  const candText = row.candMin === null ? "-" : String(row.candMin);
+  const deltaText = row.delta === null ? "-" : formatSigned(row.delta, 0);
+  const statusText =
+    row.detail === undefined || row.detail === ""
+      ? row.status
+      : `${row.status} (${row.detail})`;
+  return Arr.join(
+    [row.file, row.flag, refText, candText, deltaText, statusText],
+    "\t"
+  );
+};
+
+const failureStatusForSearch = (
+  res: Extract<LimitSearchResult, { readonly ok: false }>
+): "TIMEOUT" | "BUDGET" | "ERROR" => {
+  if (res.reason === "budget_exceeded") return "BUDGET";
+  if (res.reason === "probe_error" && Str.endsWith(": timeout")(res.detail)) {
+    return "TIMEOUT";
+  }
+  return "ERROR";
+};
+
 export const compareLimits = async (options: {
   readonly files: ReadonlyArray<string>;
   readonly flags: ReadonlyArray<LimitFlag>;
   readonly caps?: Partial<Record<LimitFlag, number>>;
   readonly failOnRegression?: boolean;
+  readonly jobs?: number;
+  readonly fileTimeoutMs?: number;
+  readonly isAborted?: () => boolean;
+  readonly abortReason?: () => string | null;
+  readonly onRow?: (row: LimitComparisonRow) => void;
   readonly probe: (req: {
     readonly side: RunLabel;
     readonly file: string;
     readonly flag: LimitFlag;
     readonly limit: number;
+    readonly remainingFileMs?: number;
   }) => Promise<LimitProbeResult>;
 }): Promise<LimitComparisonSummary> => {
   const failOnRegression = options.failOnRegression ?? true;
-  const rows: Array<LimitComparisonRow> = [];
-  let improved = 0;
-  let same = 0;
-  let regressed = 0;
-  let maxRegression = 0;
+  const requestedJobs = options.jobs ?? 1;
+  const workerCount = Num.clamp(requestedJobs, {
+    minimum: 1,
+    maximum: Math.max(1, options.files.length),
+  });
+  const fileTimeoutMs = options.fileTimeoutMs;
+  const taggedRows: Array<{
+    readonly fileIdx: number;
+    readonly flagIdx: number;
+    readonly row: LimitComparisonRow;
+  }> = [];
+  interface LimitRunState {
+    checked: number;
+    improved: number;
+    same: number;
+    regressed: number;
+    timedOut: number;
+    budgeted: number;
+    errored: number;
+    maxRegression: number;
+    firstFailure: string | null;
+    nextFileIndex: number;
+    sawAborted: boolean;
+  }
+  const state: LimitRunState = {
+    checked: 0,
+    improved: 0,
+    same: 0,
+    regressed: 0,
+    timedOut: 0,
+    budgeted: 0,
+    errored: 0,
+    maxRegression: 0,
+    firstFailure: null,
+    nextFileIndex: 0,
+    sawAborted: false,
+  };
+  const isRunAborted = (): boolean =>
+    state.sawAborted || options.isAborted?.() === true;
 
-  for (const file of options.files) {
-    for (const flag of options.flags) {
+  const recordRow = (
+    fileIdx: number,
+    flagIdx: number,
+    row: LimitComparisonRow
+  ): void => {
+    taggedRows.push({ fileIdx, flagIdx, row });
+    if (row.status === "IMPROVED") {
+      state.checked += 1;
+      state.improved += 1;
+    } else if (row.status === "SAME") {
+      state.checked += 1;
+      state.same += 1;
+    } else if (row.status === "REGRESSED") {
+      state.checked += 1;
+      state.regressed += 1;
+      if (row.delta !== null && row.delta > state.maxRegression) {
+        state.maxRegression = row.delta;
+      }
+    } else if (row.status === "TIMEOUT") {
+      state.timedOut += 1;
+      state.firstFailure ??= row.detail ?? `timeout ${row.file} --${row.flag}`;
+    } else if (row.status === "BUDGET") {
+      state.budgeted += 1;
+      state.firstFailure ??= row.detail ?? `budget ${row.file} --${row.flag}`;
+    } else {
+      state.errored += 1;
+      state.firstFailure ??= row.detail ?? `error ${row.file} --${row.flag}`;
+    }
+    options.onRow?.(row);
+  };
+
+  const runFile = async (fileIdx: number, file: string): Promise<void> => {
+    const fileStarted = readMonotonicNanos();
+    const deadlineNanos =
+      fileTimeoutMs === undefined
+        ? undefined
+        : fileStarted + BigInt(fileTimeoutMs) * 1_000_000n;
+    const isFileBudgetExpired = (): boolean =>
+      deadlineNanos !== undefined && readMonotonicNanos() >= deadlineNanos;
+    const getRemainingFileMs = (): number | undefined => {
+      if (fileTimeoutMs === undefined) return undefined;
+      const usedMs = elapsedMs(fileStarted, readMonotonicNanos());
+      return Math.max(0, fileTimeoutMs - usedMs);
+    };
+
+    const guardedProbe = async (
+      side: RunLabel,
+      flag: LimitFlag,
+      limit: number
+    ): Promise<LimitProbeResult> => {
+      if (isRunAborted()) {
+        state.sawAborted = true;
+        return { status: "error", reason: "aborted" };
+      }
+      const remainingFileMs = getRemainingFileMs();
+      if (
+        (remainingFileMs !== undefined && remainingFileMs <= 0) ||
+        isFileBudgetExpired()
+      ) {
+        return { status: "error", reason: "budget_exceeded" };
+      }
+      const probeReq =
+        remainingFileMs === undefined
+          ? { side, file, flag, limit }
+          : { side, file, flag, limit, remainingFileMs };
+      const res = await options.probe(probeReq);
+      if (
+        isRunAborted() ||
+        (res.status === "error" && res.reason === "aborted")
+      ) {
+        state.sawAborted = true;
+        return { status: "error", reason: "aborted" };
+      }
+      if (isFileBudgetExpired()) {
+        return { status: "error", reason: "budget_exceeded" };
+      }
+      return res;
+    };
+
+    for (let flagIdx = 0; flagIdx < options.flags.length; flagIdx += 1) {
+      if (isRunAborted()) return;
+      const flag = options.flags[flagIdx];
+      if (flag === undefined) continue;
+      const remainingBeforeFlag = getRemainingFileMs();
+      if (
+        (remainingBeforeFlag !== undefined && remainingBeforeFlag <= 0) ||
+        isFileBudgetExpired()
+      ) {
+        recordRow(fileIdx, flagIdx, {
+          file,
+          flag,
+          refMin: null,
+          candMin: null,
+          delta: null,
+          status: "BUDGET",
+          refProbes: 0,
+          candProbes: 0,
+          detail: `exceeded file_timeout_ms=${String(fileTimeoutMs)}`,
+        });
+        return;
+      }
+
       const cap = options.caps?.[flag] ?? DEFAULT_LIMIT_CAPS[flag];
       const refRes = await findMinAcceptedLimit({
         cap,
-        probe: (limit) => options.probe({ side: "ref", file, flag, limit }),
+        probe: (limit) => guardedProbe("ref", flag, limit),
       });
       if (!refRes.ok) {
-        return {
-          checked: rows.length,
-          improved,
-          same,
-          regressed,
-          maxRegression,
-          ok: false,
-          failureReason: `ref ${file} --${flag}: ${refRes.reason} (${refRes.detail})`,
-          rows,
-        };
+        if (refRes.reason === "aborted" || isRunAborted()) {
+          state.sawAborted = true;
+          return;
+        }
+        const status = failureStatusForSearch(refRes);
+        const detail =
+          status === "BUDGET" && fileTimeoutMs !== undefined
+            ? `ref ${file} --${flag}: exceeded file_timeout_ms=${String(fileTimeoutMs)}`
+            : `ref ${file} --${flag}: ${refRes.reason} (${refRes.detail})`;
+        recordRow(fileIdx, flagIdx, {
+          file,
+          flag,
+          refMin: null,
+          candMin: null,
+          delta: null,
+          status,
+          refProbes: refRes.probes,
+          candProbes: 0,
+          detail,
+        });
+        if (status === "BUDGET" || status === "TIMEOUT") return;
+        continue;
       }
 
       const candRes = await findMinAcceptedLimit({
         cap,
-        probe: (limit) => options.probe({ side: "cand", file, flag, limit }),
+        probe: (limit) => guardedProbe("cand", flag, limit),
       });
       if (!candRes.ok) {
-        return {
-          checked: rows.length,
-          improved,
-          same,
-          regressed,
-          maxRegression,
-          ok: false,
-          failureReason: `cand ${file} --${flag}: ${candRes.reason} (${candRes.detail})`,
-          rows,
-        };
+        if (candRes.reason === "aborted" || isRunAborted()) {
+          state.sawAborted = true;
+          return;
+        }
+        const status = failureStatusForSearch(candRes);
+        const detail =
+          status === "BUDGET" && fileTimeoutMs !== undefined
+            ? `cand ${file} --${flag}: exceeded file_timeout_ms=${String(fileTimeoutMs)}`
+            : `cand ${file} --${flag}: ${candRes.reason} (${candRes.detail})`;
+        recordRow(fileIdx, flagIdx, {
+          file,
+          flag,
+          refMin: refRes.minAccepted,
+          candMin: null,
+          delta: null,
+          status,
+          refProbes: refRes.probes,
+          candProbes: candRes.probes,
+          detail,
+        });
+        if (status === "BUDGET" || status === "TIMEOUT") return;
+        continue;
       }
 
       if (candRes.minAccepted > refRes.minAccepted) {
-        const refAtCand = await options.probe({
-          side: "ref",
-          file,
-          flag,
-          limit: candRes.minAccepted,
-        });
+        const refAtCand = await guardedProbe("ref", flag, candRes.minAccepted);
+        if (isRunAborted()) return;
+        if (refAtCand.status === "error") {
+          if (refAtCand.reason === "aborted") {
+            state.sawAborted = true;
+            return;
+          }
+          let status: "TIMEOUT" | "BUDGET" | "ERROR" = "ERROR";
+          if (refAtCand.reason === "budget_exceeded") {
+            status = "BUDGET";
+          } else if (refAtCand.reason === "timeout") {
+            status = "TIMEOUT";
+          }
+          const detail =
+            status === "BUDGET" && fileTimeoutMs !== undefined
+              ? `ref ${file} --${flag}: exceeded file_timeout_ms=${String(fileTimeoutMs)}`
+              : `ref ${file} --${flag}: probe_error (limit ${String(candRes.minAccepted)}: ${refAtCand.reason})`;
+          recordRow(fileIdx, flagIdx, {
+            file,
+            flag,
+            refMin: refRes.minAccepted,
+            candMin: candRes.minAccepted,
+            delta: candRes.minAccepted - refRes.minAccepted,
+            status,
+            refProbes: refRes.probes + 1,
+            candProbes: candRes.probes,
+            detail,
+          });
+          if (status === "BUDGET" || status === "TIMEOUT") return;
+          continue;
+        }
         if (refAtCand.status !== "accept") {
-          return {
-            checked: rows.length,
-            improved,
-            same,
-            regressed,
-            maxRegression,
-            ok: false,
-            failureReason: `ref ${file} --${flag}: non_monotonic at cand_min=${String(candRes.minAccepted)}`,
-            rows,
-          };
+          recordRow(fileIdx, flagIdx, {
+            file,
+            flag,
+            refMin: refRes.minAccepted,
+            candMin: candRes.minAccepted,
+            delta: candRes.minAccepted - refRes.minAccepted,
+            status: "ERROR",
+            refProbes: refRes.probes + 1,
+            candProbes: candRes.probes,
+            detail: `ref ${file} --${flag}: non_monotonic at cand_min=${String(candRes.minAccepted)}`,
+          });
+          continue;
         }
         if (refAtCand.stdoutSha256 !== candRes.stdoutSha256) {
-          return {
-            checked: rows.length,
-            improved,
-            same,
-            regressed,
-            maxRegression,
-            ok: false,
-            failureReason: `stdout_mismatch ${file} --${flag} at cand_min=${String(candRes.minAccepted)}`,
-            rows,
-          };
+          recordRow(fileIdx, flagIdx, {
+            file,
+            flag,
+            refMin: refRes.minAccepted,
+            candMin: candRes.minAccepted,
+            delta: candRes.minAccepted - refRes.minAccepted,
+            status: "ERROR",
+            refProbes: refRes.probes + 1,
+            candProbes: candRes.probes,
+            detail: `stdout_mismatch ${file} --${flag} at cand_min=${String(candRes.minAccepted)}`,
+          });
+          continue;
         }
       }
 
       if (refRes.stdoutSha256 !== candRes.stdoutSha256) {
-        return {
-          checked: rows.length,
-          improved,
-          same,
-          regressed,
-          maxRegression,
-          ok: false,
-          failureReason: `stdout_mismatch ${file} --${flag} (ref_min=${String(refRes.minAccepted)}, cand_min=${String(candRes.minAccepted)})`,
-          rows,
-        };
+        recordRow(fileIdx, flagIdx, {
+          file,
+          flag,
+          refMin: refRes.minAccepted,
+          candMin: candRes.minAccepted,
+          delta: candRes.minAccepted - refRes.minAccepted,
+          status: "ERROR",
+          refProbes: refRes.probes,
+          candProbes: candRes.probes,
+          detail: `stdout_mismatch ${file} --${flag} (ref_min=${String(refRes.minAccepted)}, cand_min=${String(candRes.minAccepted)})`,
+        });
+        continue;
       }
 
       const delta = candRes.minAccepted - refRes.minAccepted;
-      let status: LimitRowStatus = "SAME";
+      let status: "IMPROVED" | "SAME" | "REGRESSED" = "SAME";
       if (delta < 0) {
         status = "IMPROVED";
-        improved += 1;
       } else if (delta > 0) {
         status = "REGRESSED";
-        regressed += 1;
-        if (delta > maxRegression) maxRegression = delta;
-      } else {
-        same += 1;
       }
 
-      rows.push({
+      recordRow(fileIdx, flagIdx, {
         file,
         flag,
         refMin: refRes.minAccepted,
@@ -3342,22 +3797,99 @@ export const compareLimits = async (options: {
         candProbes: candRes.probes,
       });
     }
+  };
+
+  const runWorker = async (): Promise<void> => {
+    for (;;) {
+      if (isRunAborted()) return;
+      const idx = state.nextFileIndex;
+      if (idx >= options.files.length) return;
+      state.nextFileIndex += 1;
+      const file = options.files[idx];
+      if (file !== undefined) {
+        await runFile(idx, file);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+  const sortedRows = Arr.map(
+    Arr.sort(
+      taggedRows,
+      Order.make(
+        (
+          a: {
+            readonly fileIdx: number;
+            readonly flagIdx: number;
+            readonly row: LimitComparisonRow;
+          },
+          b: {
+            readonly fileIdx: number;
+            readonly flagIdx: number;
+            readonly row: LimitComparisonRow;
+          }
+        ) => {
+          if (a.fileIdx < b.fileIdx) return -1;
+          if (a.fileIdx > b.fileIdx) return 1;
+          if (a.flagIdx < b.flagIdx) return -1;
+          if (a.flagIdx > b.flagIdx) return 1;
+          return 0;
+        }
+      )
+    ),
+    (entry) => entry.row
+  );
+
+  const aborted = isRunAborted();
+  const abortReason = aborted ? (options.abortReason?.() ?? "signal") : null;
+  const ok =
+    !aborted &&
+    state.timedOut === 0 &&
+    state.budgeted === 0 &&
+    state.errored === 0 &&
+    (!failOnRegression || state.regressed === 0);
+
+  let failureReason: string | null = null;
+  if (!ok) {
+    if (aborted) {
+      failureReason = `interrupted by ${abortReason ?? "signal"}`;
+    } else if (state.firstFailure !== null) {
+      const extras: Array<string> = [];
+      if (state.timedOut > 0) {
+        extras.push(`timed_out=${String(state.timedOut)}`);
+      }
+      if (state.budgeted > 0) {
+        extras.push(`budgeted=${String(state.budgeted)}`);
+      }
+      if (state.errored > 0) {
+        extras.push(`errors=${String(state.errored)}`);
+      }
+      if (failOnRegression && state.regressed > 0) {
+        extras.push(`regressions=${String(state.regressed)}`);
+      }
+      failureReason =
+        extras.length === 0
+          ? state.firstFailure
+          : `${state.firstFailure}; ${Arr.join(extras, " ")}`;
+    } else {
+      failureReason = `regressions=${String(state.regressed)} max_regression=${String(state.maxRegression)}`;
+    }
   }
 
-  const ok = !failOnRegression || regressed === 0;
-  const failureReason = ok
-    ? null
-    : `regressions=${String(regressed)} max_regression=${String(maxRegression)}`;
-
   return {
-    checked: rows.length,
-    improved,
-    same,
-    regressed,
-    maxRegression,
+    checked: state.checked,
+    improved: state.improved,
+    same: state.same,
+    regressed: state.regressed,
+    timedOut: state.timedOut,
+    budgeted: state.budgeted,
+    errored: state.errored,
+    aborted,
+    maxRegression: state.maxRegression,
     ok,
     failureReason,
-    rows,
+    rows: sortedRows,
   };
 };
 
@@ -3690,7 +4222,16 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
     return fail(`reference binary is not executable: ${refBin}`);
   }
 
-  const work = mkdtempSync(join(tmpdir(), "arena-limits-"));
+  const exitWithError = (message: string, code = 1): void => {
+    process.stderr.write(`error: ${message}\n`);
+    process.exitCode = code;
+  };
+
+  const throwCorpusError = (message: string): never => {
+    throw CorpusError.make({ message });
+  };
+
+  let work: string | undefined;
   try {
     const selectedFiles: Array<string> = [];
 
@@ -3698,19 +4239,22 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
       for (const item of opts.files) {
         const resolved = resolve(item);
         if (!isReadableFile(resolved)) {
-          return fail(`file is not readable: ${resolved}`);
+          exitWithError(`file is not readable: ${resolved}`);
+          return;
         }
         selectedFiles.push(resolved);
       }
     } else if (opts.corpusDirFlag !== "") {
       const resolvedDir = resolve(opts.corpusDirFlag);
       if (!isReadableDir(resolvedDir)) {
-        return fail(`--corpus-dir is not readable: ${resolvedDir}`);
+        exitWithError(`--corpus-dir is not readable: ${resolvedDir}`);
+        return;
       }
       const loaded = await loadCorpusCases(
         resolvedDir,
         basename(resolvedDir),
-        undefined
+        undefined,
+        throwCorpusError
       );
       for (const item of loaded.cases) {
         if (item.expected === "accept") selectedFiles.push(item.fullPath);
@@ -3725,7 +4269,7 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
       const addCorpusFromCache = async (
         name: "arena" | typeof DEFAULT_ROUND_NAME,
         required: boolean
-      ): Promise<void> => {
+      ): Promise<boolean> => {
         const dirFlag = name === DEFAULT_ROUND_NAME ? opts.roundDirFlag : "";
         const archiveFlag =
           name === DEFAULT_ROUND_NAME ? opts.roundArchiveFlag : "";
@@ -3744,42 +4288,47 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
         const hasArchive = isReadableNonEmptyFile(archivePath);
         if (!hasDir && !hasArchive) {
           if (required) {
-            return fail(
+            exitWithError(
               `corpus ${name} not found (checked ${targetDir} and ${archivePath})`
             );
+            return false;
           }
-          return;
+          return true;
         }
         if (hasArchive) {
           await verifyArchiveDigest(
             archivePath,
             expectedSums,
             name === "arena" ? PINNED_ARENA_TARBALL_SHA256 : undefined,
-            name
+            name,
+            throwCorpusError
           );
         }
         let dirPath = targetDir;
         if (!hasDir) {
+          work ??= mkdtempSync(join(tmpdir(), "arena-limits-"));
           dirPath = join(work, name);
-          extractTarArchive(archivePath, dirPath);
+          extractTarArchive(archivePath, dirPath, throwCorpusError);
         }
         const loaded = await loadCorpusCases(
           dirPath,
           name,
-          name === "arena" ? PINNED_ARENA_COUNTS : undefined
+          name === "arena" ? PINNED_ARENA_COUNTS : undefined,
+          throwCorpusError
         );
         for (const item of loaded.cases) {
           if (item.expected === "accept") selectedFiles.push(item.fullPath);
         }
+        return true;
       };
 
       if (mode === "arena") {
-        await addCorpusFromCache("arena", true);
+        if (!(await addCorpusFromCache("arena", true))) return;
       } else if (mode === DEFAULT_ROUND_NAME) {
-        await addCorpusFromCache(DEFAULT_ROUND_NAME, true);
+        if (!(await addCorpusFromCache(DEFAULT_ROUND_NAME, true))) return;
       } else if (mode === "all") {
-        await addCorpusFromCache("arena", true);
-        await addCorpusFromCache(DEFAULT_ROUND_NAME, false);
+        if (!(await addCorpusFromCache("arena", true))) return;
+        if (!(await addCorpusFromCache(DEFAULT_ROUND_NAME, false))) return;
       } else {
         const resolved = resolve(mode);
         if (isReadableFile(resolved)) {
@@ -3788,23 +4337,26 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
           const loaded = await loadCorpusCases(
             resolved,
             basename(resolved),
-            undefined
+            undefined,
+            throwCorpusError
           );
           for (const item of loaded.cases) {
             if (item.expected === "accept") selectedFiles.push(item.fullPath);
           }
         } else {
-          return fail(
+          exitWithError(
             `unknown --corpus value (expected arena, ${DEFAULT_ROUND_NAME}, all, or readable path): ${mode}`,
             2
           );
+          return;
         }
       }
     }
 
     const sortedUnique = Arr.sort([...new Set(selectedFiles)], Str.Order);
     if (sortedUnique.length === 0) {
-      return fail("no files selected for limits check", 2);
+      exitWithError("no files selected for limits check", 2);
+      return;
     }
     const finalFiles =
       opts.sample === undefined || opts.sample >= sortedUnique.length
@@ -3820,72 +4372,124 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
             "max-nodes": opts.maxCap,
           };
 
+    const jobsCount = Number(opts.jobs);
+    const effectiveFileTimeoutMs =
+      opts.fileTimeoutMs ??
+      (opts.sample !== undefined ? DEFAULT_SAMPLE_FILE_TIMEOUT_MS : undefined);
+
     process.stdout.write(`bin=${bin}\n`);
     process.stdout.write(`ref=${refBin}\n`);
     process.stdout.write(`files=${String(finalFiles.length)}\n`);
     process.stdout.write(`flags=${Arr.join(opts.flags, ",")}\n`);
+    process.stdout.write(`jobs=${opts.jobs}\n`);
     process.stdout.write(`timeout_ms=${String(opts.timeoutMs)}\n`);
+    process.stdout.write(
+      `file_timeout_ms=${effectiveFileTimeoutMs === undefined ? "none" : String(effectiveFileTimeoutMs)}\n`
+    );
     process.stdout.write(
       `fail_on_regression=${String(opts.failOnRegression)}\n`
     );
-
-    const summary = await compareLimits({
-      files: finalFiles,
-      flags: opts.flags,
-      caps,
-      failOnRegression: opts.failOnRegression,
-      probe: async ({ side, file, flag, limit }) => {
-        const targetBin = side === "ref" ? refBin : bin;
-        const result = await runOneParityCase({
-          bin: targetBin,
-          casePath: basename(file),
-          fullPath: file,
-          expected: "accept",
-          flags: [
-            "--jobs",
-            opts.jobs,
-            ...opts.extraArgs,
-            `--${flag}`,
-            String(limit),
-          ],
-          timeoutMs: opts.timeoutMs,
-        });
-        return classifyLimitProbe({
-          exitCode: result.exitCode,
-          timedOut: result.outcome === "timeout",
-          stdoutSha256: result.stdoutSha256,
-        });
-      },
-    });
-
     process.stdout.write("file\tflag\tref\tcand\tdelta\tstatus\n");
-    for (const row of summary.rows) {
-      process.stdout.write(
-        Arr.join(
-          [
-            row.file,
-            row.flag,
-            String(row.refMin),
-            String(row.candMin),
-            formatSigned(row.delta, 0),
-            row.status,
-          ],
-          "\t"
-        ) + "\n"
-      );
+
+    const tracker = createChildTracker();
+    const onSigint = (): void => {
+      tracker.abort("SIGINT");
+    };
+    const onSigterm = (): void => {
+      tracker.abort("SIGTERM");
+    };
+    process.on("SIGINT", onSigint);
+    process.on("SIGTERM", onSigterm);
+
+    let summary: LimitComparisonSummary;
+    try {
+      summary = await compareLimits({
+        files: finalFiles,
+        flags: opts.flags,
+        caps,
+        failOnRegression: opts.failOnRegression,
+        jobs: jobsCount,
+        ...(effectiveFileTimeoutMs === undefined
+          ? {}
+          : { fileTimeoutMs: effectiveFileTimeoutMs }),
+        isAborted: tracker.isAborted,
+        abortReason: tracker.reason,
+        onRow: (row) => {
+          process.stdout.write(`${formatLimitRow(row)}\n`);
+        },
+        probe: async ({ side, file, flag, limit, remainingFileMs }) => {
+          if (tracker.isAborted()) {
+            return { status: "error", reason: "aborted" };
+          }
+          if (remainingFileMs !== undefined && remainingFileMs <= 0) {
+            return { status: "error", reason: "budget_exceeded" };
+          }
+          const hitFileBudget =
+            remainingFileMs !== undefined && remainingFileMs < opts.timeoutMs;
+          const effectiveTimeoutMs =
+            remainingFileMs === undefined
+              ? opts.timeoutMs
+              : Math.min(opts.timeoutMs, remainingFileMs);
+          const targetBin = side === "ref" ? refBin : bin;
+          const result = await runOneParityCase({
+            bin: targetBin,
+            casePath: basename(file),
+            fullPath: file,
+            expected: "accept",
+            flags: [
+              ...opts.extraArgs,
+              "--jobs",
+              "1",
+              `--${flag}`,
+              String(limit),
+            ],
+            timeoutMs: effectiveTimeoutMs,
+            tracker,
+          });
+          if (tracker.isAborted()) {
+            return { status: "error", reason: "aborted" };
+          }
+          if (result.outcome === "timeout" && hitFileBudget) {
+            return { status: "error", reason: "budget_exceeded" };
+          }
+          return classifyLimitProbe({
+            exitCode: result.exitCode,
+            timedOut: result.outcome === "timeout",
+            stdoutSha256: result.stdoutSha256,
+          });
+        },
+      });
+    } finally {
+      process.off("SIGINT", onSigint);
+      process.off("SIGTERM", onSigterm);
     }
+
     process.stdout.write(
-      `checked=${String(summary.checked)} improved=${String(summary.improved)} same=${String(summary.same)} regressed=${String(summary.regressed)} max_regression=${String(summary.maxRegression)}\n`
+      `checked=${String(summary.checked)} improved=${String(summary.improved)} same=${String(summary.same)} regressed=${String(summary.regressed)} max_regression=${String(summary.maxRegression)} timed_out=${String(summary.timedOut)} budgeted=${String(summary.budgeted)} errors=${String(summary.errored)}\n`
     );
     process.stdout.write(
       `status=${summary.ok ? "ok" : `fail (${summary.failureReason ?? "unknown"})`}\n`
     );
 
-    if (!summary.ok) {
-      process.exit(1);
+    if (summary.aborted) {
+      const reason = tracker.reason();
+      process.exitCode = reason === "SIGTERM" ? 143 : 130;
+      return;
     }
+    if (!summary.ok) {
+      process.exitCode = 1;
+      return;
+    }
+  } catch (err) {
+    if (Schema.is(CorpusError)(err)) {
+      exitWithError(err.message);
+      return;
+    }
+    throw err;
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    if (work !== undefined) {
+      rmSync(work, { recursive: true, force: true });
+    }
   }
 };
 
