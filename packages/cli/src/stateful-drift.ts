@@ -512,7 +512,7 @@ const Mig = S.Struct({
   invariant: S.optionalKey(S.Record(Key, W.Interval)),
   offset: S.optionalKey(S.Record(Key, S.Int)),
 });
-const Input = S.Union([Mig, W.Aggregate]);
+const Input = S.Union([Mig, W.Aggregate, W.KeyedIsolation, W.LatchedProperty]);
 const toSchema = (fs: typeof Shape.Type) =>
   S.Struct(
     D.map(fs, (f) =>
@@ -651,7 +651,7 @@ const runAgg = E.fnUntraced(function* (m: typeof W.Aggregate.Type) {
   return hit;
 });
 
-const dig = (v: S.Json) => C.sha256Digest(C.canonicalJson(v));
+const dig = (v: S.Json) => C.sha256Digest(W.canonicalJsonSignedZero(v));
 const mkV = (v: C.GateVerdictInput) => E.fromResult(C.makeGateVerdict(v));
 const Int = S.Int.check(
   S.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })
@@ -683,10 +683,41 @@ const AggCtrl = S.Struct({
   head: S.optionalKey(MacPatch),
   transition: S.optionalKey(Tr),
 });
+const KeyedCtrl = S.Struct({
+  kind: S.optionalKey(S.Literal("keyed-isolation")),
+  seamId: S.optionalKey(C.WellFormedString),
+  keyMapPath: S.optionalKey(W.SafeDotPath),
+  targetKeyPath: S.optionalKey(W.SafeDotPath),
+  initialState: S.optionalKey(S.Json),
+  steps: S.optionalKey(
+    S.NonEmptyArray(W.KeyedIsolationStep).check(S.isMaxLength(256))
+  ),
+  step: S.optionalKey(W.KeyedIsolationStep),
+});
+const LatchedCtrl = S.Struct({
+  kind: S.optionalKey(S.Literal("latched-property")),
+  seamId: S.optionalKey(C.WellFormedString),
+  predicate: S.optionalKey(W.StatePredicate),
+  projection: S.optionalKey(W.StateProjection),
+  resetEvent: S.optionalKey(W.EventMatcher),
+  initialState: S.optionalKey(S.Json),
+  steps: S.optionalKey(
+    S.NonEmptyArray(W.LatchedPropertyStep).check(S.isMaxLength(256))
+  ),
+  step: S.optionalKey(W.LatchedPropertyStep),
+});
+const hasTopProtoKey = (raw: unknown): boolean =>
+  isRec(raw) &&
+  A.some(
+    Object.getOwnPropertyNames(raw),
+    (k) => k === "__proto__" || k === "constructor" || k === "prototype"
+  );
 const negCtrl = E.fnUntraced(function* (
   primary: typeof Input.Type,
   raw: unknown
 ) {
+  if (W.hasForbiddenProtoKey(raw))
+    return yield* err("config", "prototype-polluting key in negativeControl");
   if (primary.kind === "migration") {
     const c = yield* S.decodeUnknownEffect(MigPatch)(raw, STRICT);
     const inv = c.invariant ?? primary.invariant;
@@ -699,6 +730,46 @@ const negCtrl = E.fnUntraced(function* (
         head: c.head ?? primary.head,
         ...(inv === undefined ? {} : { invariant: inv }),
         ...(off === undefined ? {} : { offset: off }),
+      },
+      STRICT
+    );
+  }
+  if (primary.kind === "keyed-isolation") {
+    const c = yield* S.decodeUnknownEffect(KeyedCtrl)(raw, STRICT);
+    const keyMapPath = c.keyMapPath ?? primary.keyMapPath;
+    const targetKeyPath = c.targetKeyPath ?? primary.targetKeyPath;
+    const baseSteps = c.steps ?? primary.steps;
+    const steps = c.step === undefined ? baseSteps : [...baseSteps, c.step];
+    const [first, ...rest] = steps;
+    return yield* S.decodeEffect(W.KeyedIsolation)(
+      {
+        kind: "keyed-isolation",
+        seamId: c.seamId ?? primary.seamId,
+        ...(keyMapPath === undefined ? {} : { keyMapPath }),
+        ...(targetKeyPath === undefined ? {} : { targetKeyPath }),
+        initialState:
+          c.initialState === undefined ? primary.initialState : c.initialState,
+        steps: [first, ...rest],
+      },
+      STRICT
+    );
+  }
+  if (primary.kind === "latched-property") {
+    const c = yield* S.decodeUnknownEffect(LatchedCtrl)(raw, STRICT);
+    const resetEvent = c.resetEvent ?? primary.resetEvent;
+    const baseSteps = c.steps ?? primary.steps;
+    const steps = c.step === undefined ? baseSteps : [...baseSteps, c.step];
+    const [first, ...rest] = steps;
+    return yield* S.decodeEffect(W.LatchedProperty)(
+      {
+        kind: "latched-property",
+        seamId: c.seamId ?? primary.seamId,
+        predicate: c.predicate ?? primary.predicate,
+        projection: c.projection ?? primary.projection,
+        ...(resetEvent === undefined ? {} : { resetEvent }),
+        initialState:
+          c.initialState === undefined ? primary.initialState : c.initialState,
+        steps: [first, ...rest],
       },
       STRICT
     );
@@ -738,24 +809,52 @@ const negCtrl = E.fnUntraced(function* (
     STRICT
   );
 });
+const specDigestPayload = (
+  m: typeof Input.Type,
+  side: "base" | "head"
+): S.Json => {
+  if (m.kind === "aggregate") return m[side].invariant;
+  if (m.kind === "migration")
+    return [
+      D.map(m[side], (f) => ("min" in f ? f : A.sort(A.dedupe(f), Ord.String))),
+      m.invariant ?? {},
+    ];
+  if (m.kind === "keyed-isolation")
+    return {
+      keyMapPath: m.keyMapPath ?? null,
+      targetKeyPath: m.targetKeyPath ?? null,
+    };
+  return {
+    predicate: m.predicate,
+    projection:
+      m.projection.kind === "paths"
+        ? {
+            kind: "paths",
+            paths: A.sort(A.dedupe(m.projection.paths), Ord.String),
+          }
+        : m.projection,
+    resetEvent: m.resetEvent ?? null,
+  };
+};
 const evalOne = E.fnUntraced(function* (m: typeof Input.Type) {
-  const hit = m.kind === "aggregate" ? yield* runAgg(m) : yield* runMig(m);
+  let hit: C.WitnessEnvelope | undefined;
+  let rung: (typeof C.ASSURANCE_RUNGS)[number] = "SMT-Bounded";
+  if (m.kind === "aggregate") hit = yield* runAgg(m);
+  else if (m.kind === "migration") hit = yield* runMig(m);
+  else if (m.kind === "keyed-isolation") {
+    hit = W.checkKeyedIsolation(m);
+    rung = "Differential";
+  } else {
+    hit = W.checkLatchedProperty(m);
+    rung = "Differential";
+  }
   const solid = (side: "base" | "head") =>
     C.solidSpecHash({
       moduleName: m.seamId,
       specSources: [
         {
           path: m.kind,
-          digest: dig(
-            m.kind === "aggregate"
-              ? m[side].invariant
-              : [
-                  D.map(m[side], (f) =>
-                    "min" in f ? f : A.sort(A.dedupe(f), Ord.String)
-                  ),
-                  m.invariant ?? {},
-                ]
-          ),
+          digest: dig(specDigestPayload(m, side)),
         },
       ],
       theorems: [],
@@ -764,6 +863,11 @@ const evalOne = E.fnUntraced(function* (m: typeof Input.Type) {
     baseSolidSpecHash: solid("base"),
     headSolidSpecHash: solid("head"),
   };
+  if (m.kind === "latched-property" && hit?.property === "vacuous-latch-check")
+    return yield* mkV({
+      verdict: "VACUOUS_CHECK",
+      reason: `latched-property check was vacuous for ${m.seamId}`,
+    });
   if (pair.baseSolidSpecHash !== pair.headSolidSpecHash)
     return hit
       ? yield* mkV({ verdict: "BOUNDARY_CHANGE", ...pair, witnesses: [hit] })
@@ -774,12 +878,17 @@ const evalOne = E.fnUntraced(function* (m: typeof Input.Type) {
         verdict: "PASS_SEALED",
         ...pair,
         manifestDigest: dig(m),
-        rung: "SMT-Bounded",
-        requiredRung: "SMT-Bounded",
+        rung,
+        requiredRung: rung,
       });
 });
 const evalAll = E.fnUntraced(function* (raw: unknown) {
-  const ctrl = isRec(raw) ? raw["negativeControl"] : undefined;
+  if (hasTopProtoKey(raw))
+    return yield* err("config", "prototype-polluting key in input");
+  const ctrl =
+    isRec(raw) && D.has(raw, "negativeControl")
+      ? raw["negativeControl"]
+      : undefined;
   const m = yield* S.decodeUnknownEffect(Input)(
     isRec(raw) ? D.remove(raw, "negativeControl") : raw,
     STRICT
@@ -792,6 +901,31 @@ const evalAll = E.fnUntraced(function* (raw: unknown) {
       verdict: "VACUOUS_CHECK",
       reason: `negative control unexpectedly passed for ${m.seamId}`,
     });
+  if (m.kind === "keyed-isolation") {
+    if (
+      cv.verdict !== "IMPL_VIOLATION" ||
+      cv.counterexample.property !== "keyed-isolation-violation"
+    )
+      return yield* err(
+        "config",
+        `invalid negativeControl for ${m.seamId}: expected keyed-isolation-violation, got ${
+          cv.verdict === "IMPL_VIOLATION"
+            ? cv.counterexample.property
+            : cv.verdict
+        }`
+      );
+  } else if (m.kind === "latched-property") {
+    const prop =
+      cv.verdict === "IMPL_VIOLATION" ? cv.counterexample.property : undefined;
+    if (
+      prop !== "latched-projection-drift" &&
+      prop !== "unlatched-without-reset"
+    )
+      return yield* err(
+        "config",
+        `invalid negativeControl for ${m.seamId}: expected latched-projection-drift or unlatched-without-reset, got ${prop ?? cv.verdict}`
+      );
+  }
   return yield* evalOne(m);
 });
 export const statefulDrift = (input: unknown) =>

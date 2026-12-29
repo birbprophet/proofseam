@@ -932,13 +932,13 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
             });
       return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
-    const json = Sh.decJson(raw.success);
-    if (R.isFailure(json))
-      return yield* gf({
-        code: "schema",
-        message: `Invalid JSON: ${json.failure.message}`,
-      });
     if (mode.gate === "stateful-drift") {
+      const json = C.parseStrictJson(raw.success);
+      if (R.isFailure(json))
+        return yield* gf({
+          code: "schema",
+          message: `Invalid JSON: ${json.failure.message}`,
+        });
       const v = yield* statefulDrift(json.success);
       const kv = mode.knownViolations;
       if (kv === undefined)
@@ -956,6 +956,12 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
           : { ...gateRep(name, app.ok, v), knownViolations: app.annotations }
       );
     }
+    const json = Sh.decJson(raw.success);
+    if (R.isFailure(json))
+      return yield* gf({
+        code: "schema",
+        message: `Invalid JSON: ${json.failure.message}`,
+      });
     const ev = evalGate(mode.gate, json.success);
     return R.isFailure(ev)
       ? yield* gf({ code: "schema", message: ev.failure })
