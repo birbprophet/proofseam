@@ -11,7 +11,7 @@ use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
 use super::state::{Core, Spare, Switches};
-use super::table::{Kept, index};
+use super::table::{Kept, index, try_box};
 use super::tables::Tables;
 use super::term::TermId;
 use super::words::WORDS;
@@ -40,7 +40,7 @@ enum Task {
         ty: TermId,
         body: Body,
     },
-    Family(Box<Block>),
+    Family(Box<[Block; 1]>),
 }
 
 #[derive(Debug)]
@@ -61,7 +61,7 @@ pub struct Checker {
     identity: Identity,
     counts: EnvCounts,
     failed: bool,
-    spare: Option<Box<Spare>>,
+    spare: Option<Box<[Spare; 1]>>,
     #[cfg(test)]
     pub(super) steps: u64,
 }
@@ -234,6 +234,7 @@ impl Inspector<'_> {
             }
             Task::Family(block) => {
                 core.look_back(index(item.visible));
+                let [block] = block.as_ref();
                 let certified = admit_family(core, block)?;
                 let foretold = core.library.holds(&core.own, core.visible);
                 if certified.is_some() || !foretold {
@@ -325,7 +326,7 @@ impl Checker {
     fn worker_over<'a>(
         &'a self,
         tables: &'a Tables,
-        spare: Option<Box<Spare>>,
+        spare: Option<Box<[Spare; 1]>>,
     ) -> Result<Worker<'a>, KernelError> {
         if self.failed {
             return Err(KernelError::InvalidExpr);
@@ -343,7 +344,7 @@ impl Checker {
     fn inspector_over<'a>(
         &'a self,
         tables: &'a Tables,
-        spare: Option<Box<Spare>>,
+        spare: Option<Box<[Spare; 1]>>,
     ) -> Result<Inspector<'a>, KernelError> {
         if !tables.belongs_to(&self.identity) {
             return Err(KernelError::InvalidExpr);
@@ -570,7 +571,7 @@ impl Checker {
         draft.affordable().map_err(|code| refuse(tables, code))?;
         let mut certified = None;
         let task = if foretold == Ok(true) {
-            Task::Family(Box::new(block))
+            Task::Family(try_box(block).ok_or_else(|| refuse(tables, Fail::Nodes.into()))?)
         } else {
             let spare = self.spare.take();
             let mut core = self.inspector_over(tables, spare)?.core;

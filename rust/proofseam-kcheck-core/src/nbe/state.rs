@@ -13,7 +13,7 @@ use super::fail::{Code, Fail, Res};
 use super::infer::infer_pi_memo::InferPiCache;
 use super::library::{Certified, Draft, Library, Meter, Own};
 use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
-use super::table::{Kept, Memo, Paged, hash1, index, stacked};
+use super::table::{Kept, Memo, Paged, hash1, index, stacked, try_box};
 use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{self, Cell, EPOCH, Heap, Val};
@@ -794,12 +794,19 @@ impl<'a> Core<'a> {
         limits: Limits,
         on: Switches,
         v320: bool,
-        spare: Option<Box<Spare>>,
+        spare: Option<Box<[Spare; 1]>>,
     ) -> Self {
-        let spare = match spare {
-            Some(spare) if spare.caches.switches == on => spare,
-            _ => Box::new(Spare::new(on)),
-        };
+        let spare = spare.map_or_else(
+            || Spare::new(on),
+            |spare| {
+                let [spare] = *spare;
+                if spare.caches.switches == on {
+                    spare
+                } else {
+                    Spare::new(on)
+                }
+            },
+        );
         let (nodes, terms) = (limits.max_nodes, &tables.terms);
         let levels = spare.levels.map_or_else(
             || tables.levels.clone(),
@@ -852,14 +859,14 @@ impl<'a> Core<'a> {
         Self::new(self.tables, self.library, self.limits, on, self.v320, None)
     }
 
-    pub(super) fn retire(self) -> Option<Box<Spare>> {
+    pub(super) fn retire(self) -> Option<Box<[Spare; 1]>> {
         let (a, b) = (self.heap.tables_size(), self.caches.tables_size());
         let (c, d) = (self.quote_map.size(), self.import_cache.size());
         let size = a.saturating_add(b).saturating_add(c).saturating_add(d);
         if self.caches.pending.is_some() || size > MOST_SPARED {
             return None;
         }
-        Some(Box::new(Spare {
+        try_box(Spare {
             heap: self.heap.retire(),
             levels: Some(self.levels),
             caches: self.caches,
@@ -871,7 +878,7 @@ impl<'a> Core<'a> {
             list_buffer: self.list_buffer,
             quote_map: self.quote_map,
             import_cache: self.import_cache,
-        }))
+        })
     }
 
     pub(super) fn renew(&mut self, terms: Range<usize>, kept: Kept) {

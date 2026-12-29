@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 
 use super::super::fail::{Code, Fail};
 use super::super::layer::Layer;
-use super::super::table::index;
+use super::super::table::{index, try_shrink_to_fit};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
 const UNSET: u32 = u32::MAX;
@@ -593,7 +593,7 @@ fn try_merge_sorted(
     if let Some(rest) = b.get(j..) {
         out.extend_from_slice(rest);
     }
-    out.shrink_to_fit();
+    try_shrink_to_fit(&mut out);
     budget.charge(out.capacity())?;
     Ok(out)
 }
@@ -1059,7 +1059,7 @@ fn walk_spill_bounded(
             [] => Ok(Resolved::Set(0)),
             [name] => Ok(Resolved::One(*name)),
             _ => {
-                names.shrink_to_fit();
+                try_shrink_to_fit(&mut names);
                 Ok(Resolved::Owned(names))
             }
         },
@@ -1150,7 +1150,7 @@ fn collect_uncached(
             .map_or(Resolved::Set(0), Resolved::One),
         _ => {
             let mut names: Vec<NameId> = collected.into_iter().collect();
-            names.shrink_to_fit();
+            try_shrink_to_fit(&mut names);
             Resolved::Owned(names)
         }
     })
@@ -1276,7 +1276,7 @@ fn walk_dag(
                     return match merged {
                         Merge::Reuse(existing) => finalize(existing, cache),
                         Merge::New(mut names) => {
-                            names.shrink_to_fit();
+                            try_shrink_to_fit(&mut names);
                             Ok(Resolved::Owned(names))
                         }
                     };

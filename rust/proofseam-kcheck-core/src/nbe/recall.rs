@@ -1,7 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::table::{Memo, Paged, Val, hash1, index, pair, split};
+use super::table::{Memo, Paged, Val, hash1, index, pair, split, try_vec};
 use super::term::TermId;
 
 #[derive(Clone, Debug, Default)]
@@ -895,6 +895,19 @@ impl SoftFar {
         value: Val,
         pending: bool,
     ) -> bool {
+        self.insert_with(
+            (at, span, (hash, key_len), value, pending),
+            |words, n| words.try_reserve(n).is_ok(),
+            |noted, n| noted.try_reserve(n).is_ok(),
+        )
+    }
+
+    fn insert_with(
+        &mut self,
+        (at, span, (hash, key_len), value, pending): (usize, (usize, usize), (u32, u32), Val, bool),
+        reserve_words: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+        reserve_noted: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+    ) -> bool {
         let Ok(off) = u32::try_from(self.words.len()) else {
             return false;
         };
@@ -911,6 +924,19 @@ impl SoftFar {
         let Ok(slot) = u32::try_from(at) else {
             return false;
         };
+        if pending
+            && self.noted.len() == self.noted.capacity()
+            && !reserve_noted(&mut self.noted, 1)
+        {
+            return false;
+        }
+        let need_words = key.len();
+        if self.words.capacity().saturating_sub(self.words.len()) < need_words
+            && (!reserve_words(&mut self.words, need_words)
+                || self.words.capacity().saturating_sub(self.words.len()) < need_words)
+        {
+            return false;
+        }
         if pending && self.mark.is_none() {
             self.mark = Some(self.words.len());
         }
@@ -939,26 +965,52 @@ impl SoftFar {
 
     #[cold]
     fn grow(&mut self) -> bool {
+        self.grow_with(|next| try_vec(next, [0; 4]))
+    }
+
+    #[cold]
+    fn grow_with(&mut self, mut alloc: impl FnMut(usize) -> Option<Vec<[u32; 4]>>) -> bool {
         let mut next = if self.slots.is_empty() {
             FAR_START
         } else {
-            self.slots.len().saturating_mul(2)
+            let Some(doubled) = self.slots.len().checked_mul(2) else {
+                return false;
+            };
+            doubled
         };
         while next <= FAR_CAP {
-            if let Some((slots, live)) = self.rehash(next) {
-                let dropped = live < self.len;
-                self.slots = slots;
-                self.len = live;
-                self.noted.clear();
-                return dropped;
+            match self.rehash_with(next, &mut alloc) {
+                Ok((slots, live)) => {
+                    let dropped = live < self.len;
+                    self.slots = slots;
+                    self.len = live;
+                    self.noted.clear();
+                    return dropped;
+                }
+                Err(true) => return false,
+                Err(false) => {
+                    let Some(doubled) = next.checked_mul(2) else {
+                        return false;
+                    };
+                    next = doubled;
+                }
             }
-            next = next.saturating_mul(2);
         }
         false
     }
 
-    fn rehash(&self, next: usize) -> Option<(Vec<[u32; 4]>, usize)> {
-        let mut slots = vec![[0; 4]; next];
+    fn rehash_with(
+        &self,
+        next: usize,
+        alloc: impl FnOnce(usize) -> Option<Vec<[u32; 4]>>,
+    ) -> Result<(Vec<[u32; 4]>, usize), bool> {
+        if !next.is_power_of_two() || next == 0 {
+            return Err(true);
+        }
+        let mut slots = alloc(next).ok_or(true)?;
+        if slots.len() != next {
+            return Err(true);
+        }
         let mask = next.wrapping_sub(1);
         let window = next.min(FAR_PROBE);
         let mut live = 0_usize;
@@ -969,11 +1021,12 @@ impl SoftFar {
             let home = index(entry[0]) & mask;
             let at = (0..window)
                 .map(|offset| home.wrapping_add(offset) & mask)
-                .find(|&at| slots.get(at).is_some_and(|dst| far_len(dst) == 0))?;
-            *slots.get_mut(at)? = *entry;
+                .find(|&at| slots.get(at).is_some_and(|dst| far_len(dst) == 0))
+                .ok_or(false)?;
+            *slots.get_mut(at).ok_or(false)? = *entry;
             live = live.saturating_add(1);
         }
-        Some((slots, live))
+        Ok((slots, live))
     }
 
     #[cfg(test)]
@@ -1209,16 +1262,32 @@ impl Recall {
     }
 
     fn store_cell(&mut self, at: Val, found: Found, pending: bool) -> bool {
+        self.store_cell_with(at, found, pending, |noted, n| noted.try_reserve(n).is_ok())
+    }
+
+    fn store_cell_with(
+        &mut self,
+        at: Val,
+        found: Found,
+        pending: bool,
+        reserve_noted: impl FnOnce(&mut Vec<u64>, usize) -> bool,
+    ) -> bool {
         let old = self.find_cell(at);
         let value = found.value.some().unwrap_or(old.value);
         let ty = found.ty.some().unwrap_or(old.ty);
         let at = u64::from(at.0);
         let at_cap = self.cells.size() >= MOST.saturating_mul(2);
-        self.cells.set(at, pair(value.0, ty.0));
-        if pending {
+        if pending
+            && self.noted.len() == self.noted.capacity()
+            && !reserve_noted(&mut self.noted, 1)
+        {
+            return at_cap;
+        }
+        let stored = self.cells.try_set(at, pair(value.0, ty.0));
+        if pending && stored {
             self.noted.push(at);
         }
-        at_cap || old.displaced_by(found)
+        at_cap || (stored && old.displaced_by(found))
     }
 
     #[cfg(test)]
@@ -1794,5 +1863,92 @@ mod tests {
         }
         big.clear();
         assert_eq!((big.size(), big.held()), (0, 0));
+    }
+
+    #[test]
+    fn soft_far_and_noted_preserve_invariants_on_reservation_failure() {
+        use super::{FAR_CAP, FAR_START, FarTier, Found, Recall, SoftFar, Val};
+
+        let mut sf = SoftFar::new(FarTier::Far);
+        let mut calls = 0_usize;
+        assert!(!sf.grow_with(|_| {
+            calls = calls.saturating_add(1);
+            None
+        }));
+        assert_eq!(calls, 1);
+        assert_eq!(sf.slots.len(), 0);
+        assert_eq!(sf.len, 0);
+
+        assert!(sf.rehash_with(3, |n| super::try_vec(n, [0; 4])).is_err());
+        assert!(sf.rehash_with(0, |n| super::try_vec(n, [0; 4])).is_err());
+        assert!(!sf.grow());
+        assert_eq!(sf.slots.len(), FAR_START);
+        assert!(sf.slots.len() <= FAR_CAP);
+
+        sf.buf.extend_from_slice(&[10, 20, 30]);
+        assert!(!sf.insert_with(
+            (0, (0, 3), (7, 3), Val(5), true),
+            |w, n| w.try_reserve_exact(n).is_ok(),
+            |_, _| false,
+        ));
+        assert_eq!(
+            (sf.len, sf.words.len(), sf.noted.len(), sf.mark),
+            (0, 0, 0, None)
+        );
+        assert_eq!(sf.slots.first().copied(), Some([0; 4]));
+
+        assert!(!sf.insert_with(
+            (0, (0, 3), (7, 3), Val(5), true),
+            |_, _| false,
+            |noted, n| noted.try_reserve(n).is_ok(),
+        ));
+        assert_eq!(
+            (sf.len, sf.words.len(), sf.noted.len(), sf.mark),
+            (0, 0, 0, None)
+        );
+        assert_eq!(sf.slots.first().copied(), Some([0; 4]));
+
+        assert!(!sf.insert_with(
+            (0, (0, 3), (7, 3), Val(5), true),
+            |w, n| w.try_reserve_exact(n).is_ok(),
+            |noted, n| noted.try_reserve(n).is_ok(),
+        ));
+        assert_eq!((sf.len, sf.words.len(), sf.noted.len()), (1, 3, 1));
+        assert!(sf.mark.is_some());
+        sf.forget_noted();
+        assert_eq!(
+            (sf.len, sf.words.len(), sf.noted.len(), sf.mark),
+            (0, 0, 0, None)
+        );
+
+        let mut recall = Recall::new();
+        recall.store_cell(
+            Val(1),
+            Found {
+                value: Val(10),
+                ty: Val(20),
+            },
+            false,
+        );
+        assert!(!recall.store_cell_with(
+            Val(2),
+            Found {
+                value: Val(30),
+                ty: Val(40),
+            },
+            true,
+            |_, _| false,
+        ));
+        assert_eq!(recall.noted.len(), 0);
+        assert_eq!(recall.find_cell(Val(2)).value, Val::NONE);
+        assert_eq!(
+            (recall.find_cell(Val(1)).value, recall.find_cell(Val(1)).ty),
+            (Val(10), Val(20))
+        );
+        recall.forget_noted();
+        assert_eq!(
+            (recall.find_cell(Val(1)).value, recall.find_cell(Val(1)).ty),
+            (Val(10), Val(20))
+        );
     }
 }

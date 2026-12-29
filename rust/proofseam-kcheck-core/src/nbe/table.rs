@@ -335,7 +335,9 @@ impl<const CAP: usize> PairL1<CAP> {
 
     #[cold]
     fn allocate(&mut self) {
-        self.slots.resize(CAP, PairSlot::EMPTY);
+        if let Some(slots) = try_vec(CAP, PairSlot::EMPTY) {
+            self.slots = slots;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -407,7 +409,9 @@ impl<const CAP: usize> TaggedPairL1<CAP> {
 
     #[cold]
     fn allocate(&mut self) {
-        self.slots.resize(CAP, TaggedPairSlot::EMPTY);
+        if let Some(slots) = try_vec(CAP, TaggedPairSlot::EMPTY) {
+            self.slots = slots;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -711,11 +715,56 @@ struct OutlineEntry {
 
 const _: () = assert!(core::mem::size_of::<OutlineEntry>() == 20);
 
-fn try_vec<T: Copy>(len: usize, value: T) -> Option<Vec<T>> {
+pub(super) fn try_vec_with<T: Copy>(
+    len: usize,
+    value: T,
+    reserve: impl FnOnce(&mut Vec<T>, usize) -> bool,
+) -> Option<Vec<T>> {
     let mut out = Vec::new();
-    out.try_reserve_exact(len).ok()?;
+    if !reserve(&mut out, len) || out.capacity() < len {
+        return None;
+    }
     out.resize(len, value);
     Some(out)
+}
+
+pub(super) fn try_vec<T: Copy>(len: usize, value: T) -> Option<Vec<T>> {
+    try_vec_with(len, value, |buf, n| buf.try_reserve_exact(n).is_ok())
+}
+
+pub(super) fn try_box<T>(value: T) -> Option<alloc::boxed::Box<[T; 1]>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(1).ok()?;
+    if out.capacity() != 1 {
+        return None;
+    }
+    out.push(value);
+    out.into_boxed_slice().try_into().ok()
+}
+
+pub(super) fn try_shrink_to_fit_with<T>(
+    buf: &mut Vec<T>,
+    reserve: impl FnOnce(&mut Vec<T>, usize) -> bool,
+) {
+    let len = buf.len();
+    if buf.capacity() <= len {
+        return;
+    }
+    if len == 0 {
+        *buf = Vec::new();
+        return;
+    }
+    let mut fresh = Vec::new();
+    if reserve(&mut fresh, len) && fresh.capacity() == len {
+        fresh.append(buf);
+        *buf = fresh;
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn try_shrink_to_fit<T>(buf: &mut Vec<T>) {
+    try_shrink_to_fit_with(buf, |fresh, len| fresh.try_reserve_exact(len).is_ok());
 }
 
 #[cold]
@@ -1473,16 +1522,45 @@ impl Memo {
             .count()
     }
 
+    #[inline]
     pub fn set(&mut self, key: u64, value: u64) {
+        let _ = self.try_set(key, value);
+    }
+
+    #[inline]
+    pub fn try_set(&mut self, key: u64, value: u64) -> bool {
+        self.try_set_with(
+            key,
+            value,
+            |buf, n| buf.try_reserve_exact(n).is_ok(),
+            |buf, n| buf.try_reserve_exact(n).is_ok(),
+            |buf, n| buf.try_reserve_exact(n).is_ok(),
+        )
+    }
+
+    #[inline]
+    fn try_set_with(
+        &mut self,
+        key: u64,
+        value: u64,
+        reserve_slots: impl FnOnce(&mut Vec<MemoSlot>, usize) -> bool,
+        reserve_high: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+        reserve_high_grow: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+    ) -> bool {
         if !self.enabled || key == EMPTY {
-            return;
-        }
-        if self.len.wrapping_mul(2) >= self.slots.len() {
-            self.grow();
+            return false;
         }
         let (hi, lo) = split(value);
-        if hi != 0 && self.high.len() < self.slots.len() {
-            self.high.resize(self.slots.len(), 0);
+        if self.len.wrapping_mul(2) >= self.slots.len() {
+            let need_high = hi != 0 || !self.high.is_empty();
+            if !self.try_grow_with(need_high, reserve_slots, reserve_high, reserve_high_grow) {
+                return self.update_existing(key, value);
+            }
+        } else if hi != 0
+            && self.high.len() < self.slots.len()
+            && !self.try_grow_high(reserve_high_grow)
+        {
+            return false;
         }
         let high = if self.high.is_empty() {
             &mut []
@@ -1492,20 +1570,107 @@ impl Memo {
         if place(&mut self.slots, high, self.stamp, key, lo, hi) {
             self.len = self.len.saturating_add(1);
         }
+        true
     }
 
-    fn grow(&mut self) {
-        if self.len >= self.limit {
-            self.clear();
-            return;
+    #[cold]
+    fn try_grow_high(
+        &mut self,
+        reserve_high_grow: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+    ) -> bool {
+        let need = self.slots.len().saturating_sub(self.high.len());
+        if self.high.capacity() < self.slots.len()
+            && (!reserve_high_grow(&mut self.high, need) || self.high.capacity() < self.slots.len())
+        {
+            return false;
         }
-        let size = self.slots.len().wrapping_mul(2).max(START);
-        let old = replace_retaining_capacity(&mut self.slots, size, MemoSlot::EMPTY);
-        let old_high = if self.high.is_empty() {
-            Vec::new()
+        self.high.resize(self.slots.len(), 0);
+        true
+    }
+
+    #[cold]
+    fn update_existing(&mut self, key: u64, value: u64) -> bool {
+        if self.len == 0 || self.slots.is_empty() {
+            return false;
+        }
+        let (hi, lo) = split(value);
+        let mask = self.slots.len().wrapping_sub(1);
+        let mut at = index(hash1(key)) & mask;
+        for _ in 0..self.slots.len() {
+            let Some(slot) = self.slots.get_mut(at) else {
+                return false;
+            };
+            if slot.stamp != self.stamp {
+                return false;
+            }
+            if slot.key == key {
+                if hi != 0 && self.high.len() <= at {
+                    return false;
+                }
+                slot.value = lo;
+                if let Some(hi_slot) = self.high.get_mut(at) {
+                    *hi_slot = hi;
+                }
+                return true;
+            }
+            at = at.wrapping_add(1) & mask;
+        }
+        false
+    }
+
+    #[cold]
+    fn try_grow_with(
+        &mut self,
+        need_high: bool,
+        reserve_slots: impl FnOnce(&mut Vec<MemoSlot>, usize) -> bool,
+        reserve_high: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+        reserve_high_grow: impl FnOnce(&mut Vec<u32>, usize) -> bool,
+    ) -> bool {
+        if self.len >= self.limit {
+            if self.slots.is_empty() {
+                return false;
+            }
+            if need_high
+                && self.high.len() < self.slots.len()
+                && !self.try_grow_high(reserve_high_grow)
+            {
+                return false;
+            }
+            self.clear();
+            return true;
+        }
+        let size = if self.slots.is_empty() {
+            START
         } else {
-            core::mem::replace(&mut self.high, vec![0; size])
+            let Some(next) = self.slots.len().checked_mul(2) else {
+                return false;
+            };
+            next
         };
+        if !size.is_power_of_two() || size <= self.slots.len() {
+            return false;
+        }
+        let cap = self.slots.capacity().max(size);
+        let mut next_slots = Vec::new();
+        if !reserve_slots(&mut next_slots, cap) || next_slots.capacity() < size {
+            return false;
+        }
+        next_slots.resize(size, MemoSlot::EMPTY);
+        let next_high = if !need_high {
+            Vec::new()
+        } else if self.high.is_empty() {
+            let Some(fresh) = try_vec_with(size, 0, reserve_high_grow) else {
+                return false;
+            };
+            fresh
+        } else {
+            let Some(fresh) = try_vec_with(size, 0, reserve_high) else {
+                return false;
+            };
+            fresh
+        };
+        let old = core::mem::replace(&mut self.slots, next_slots);
+        let old_high = core::mem::replace(&mut self.high, next_high);
         for (at, slot) in old.into_iter().enumerate() {
             if slot.stamp == self.stamp {
                 let hi = old_high.get(at).copied().unwrap_or(0);
@@ -1517,6 +1682,7 @@ impl Memo {
                 place(&mut self.slots, high, self.stamp, slot.key, slot.value, hi);
             }
         }
+        true
     }
 
     pub fn clear(&mut self) {
@@ -1995,6 +2161,144 @@ mod tests {
                 assert_eq!(far.get(k), None);
             }
             model.clear();
+        }
+    }
+
+    #[test]
+    fn fallible_memo_shrink_and_box_preserve_state_on_oom() {
+        use super::{START, try_box, try_shrink_to_fit_with};
+
+        let mut memo = Memo::new(1 << 10, true);
+        assert!(!memo.try_set_with(
+            1,
+            pair(1, 2),
+            |_, _| false,
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+        ));
+        assert_eq!((memo.held(), memo.get(1), memo.slots.len()), (0, None, 0));
+
+        assert!(memo.try_set(1, pair(0, 11)));
+        assert_eq!(memo.slots.len(), START);
+        assert!(!memo.try_set_with(
+            2,
+            pair(9, 22),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |_, _| false,
+        ));
+        assert_eq!(memo.get(1), Some(pair(0, 11)));
+        assert_eq!(memo.get(2), None);
+        assert_eq!(memo.high.len(), 0);
+
+        assert!(memo.try_set(2, pair(9, 22)));
+        assert_eq!(memo.high.len(), START);
+        let fill_to = START.wrapping_shr(1);
+        for key in 3..=u64::try_from(fill_to).unwrap_or(0) {
+            assert!(memo.try_set(key, pair(7, u32::try_from(key).unwrap_or(0))));
+        }
+        let fresh_key = u64::try_from(fill_to.saturating_add(1)).unwrap_or(0);
+        assert!(!memo.try_set_with(
+            fresh_key,
+            pair(5, 99),
+            |_, _| false,
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+        ));
+        assert_eq!(memo.slots.len(), START);
+        assert_eq!(memo.get(fresh_key), None);
+        assert_eq!(memo.get(2), Some(pair(9, 22)));
+
+        assert!(!memo.try_set_with(
+            fresh_key,
+            pair(5, 99),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |_, _| false,
+            |b, n| b.try_reserve_exact(n).is_ok(),
+        ));
+        assert_eq!(memo.slots.len(), START);
+        assert_eq!(memo.high.len(), START);
+        assert_eq!(memo.get(fresh_key), None);
+        assert_eq!(memo.get(2), Some(pair(9, 22)));
+
+        assert!(memo.try_set_with(
+            1,
+            pair(0, 77),
+            |_, _| false,
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+        ));
+        assert_eq!(memo.get(1), Some(pair(0, 77)));
+
+        let mut buf: Vec<u32> = Vec::new();
+        assert!(buf.try_reserve_exact(64).is_ok());
+        buf.extend_from_slice(&[1, 2, 3, 4]);
+        let before_cap = buf.capacity();
+        try_shrink_to_fit_with(&mut buf, |_, _| false);
+        assert_eq!(buf.as_slice(), &[1, 2, 3, 4]);
+        assert_eq!(buf.capacity(), before_cap);
+        try_shrink_to_fit_with(&mut buf, |fresh, len| fresh.try_reserve_exact(len).is_ok());
+        assert_eq!(buf.as_slice(), &[1, 2, 3, 4]);
+        assert_eq!(buf.capacity(), 4);
+        buf.clear();
+        try_shrink_to_fit_with(&mut buf, |_, _| false);
+        assert_eq!(buf.capacity(), 0);
+
+        let boxed = try_box(123_u32);
+        assert_eq!(boxed.as_deref(), Some(&[123_u32]));
+    }
+
+    #[test]
+    fn memo_first_high_word_oom_preserves_entries_at_and_below_cap() {
+        use super::START;
+
+        let mut capped = Memo::new(32, true);
+        for key in 1..=32_u64 {
+            assert!(capped.try_set(key, pair(0, u32::try_from(key).unwrap_or(0))));
+        }
+        assert_eq!(capped.slots.len(), START);
+        assert_eq!(capped.high.len(), 0);
+        assert_eq!(capped.held(), 32);
+        assert!(!capped.try_set_with(
+            1,
+            pair(1, 1),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |_, _| false,
+        ));
+        assert_eq!(capped.slots.len(), START);
+        assert_eq!(capped.high.len(), 0);
+        assert_eq!(capped.held(), 32);
+        for key in 1..=32_u64 {
+            assert_eq!(
+                capped.get(key),
+                Some(pair(0, u32::try_from(key).unwrap_or(0)))
+            );
+        }
+
+        let mut growing = Memo::new(1 << 10, true);
+        for key in 1..=32_u64 {
+            assert!(growing.try_set(key, pair(0, u32::try_from(key).unwrap_or(0))));
+        }
+        assert_eq!(growing.slots.len(), START);
+        assert_eq!(growing.high.len(), 0);
+        assert_eq!(growing.held(), 32);
+        assert!(!growing.try_set_with(
+            33,
+            pair(1, 33),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |b, n| b.try_reserve_exact(n).is_ok(),
+            |_, _| false,
+        ));
+        assert_eq!(growing.slots.len(), START);
+        assert_eq!(growing.high.len(), 0);
+        assert_eq!(growing.held(), 32);
+        assert_eq!(growing.get(33), None);
+        for key in 1..=32_u64 {
+            assert_eq!(
+                growing.get(key),
+                Some(pair(0, u32::try_from(key).unwrap_or(0)))
+            );
         }
     }
 }
