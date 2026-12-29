@@ -337,6 +337,13 @@ export type {
   ObligationFinding,
   ObligationFindingKind,
 } from "./obligation-tautology.ts";
+export { analyzePolicyFieldReads } from "./policy-field-read.ts";
+export type {
+  PolicyFieldReadCode,
+  PolicyFieldReadDiagnostic,
+  PolicyFieldReadInput,
+  PolicyFieldReadReport,
+} from "./policy-field-read.ts";
 export {
   AnalyzeLang,
   analyzeRustStdSource,
