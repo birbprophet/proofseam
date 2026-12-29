@@ -1689,6 +1689,59 @@ const routeFiles = (
       if (isDogfoodFullTrigger(f)) flags.fullDogfood = true;
       return true;
     }
+    if (
+      f === "packages/ops/src/tcb-manifest-guard.ts" ||
+      f === "packages/ops/src/tcb-manifest-guard/tcb.manifest.json" ||
+      (below(f, "packages/ops/src/tcb-manifest-guard") && CODE_FILE.test(f)) ||
+      f === "packages/ops/src/eager-import-guard.ts" ||
+      (below(f, "packages/ops/src/eager-import-guard") && CODE_FILE.test(f)) ||
+      f === "packages/ops/src/kcheck-alloc-guard.ts"
+    ) {
+      add("packages");
+      if (canScopeCore && CODE_FILE.test(f)) {
+        const candidateSet = new Set(context.coreCandidates);
+        const reached = reverseClosureOf([f], dependents);
+        if ([...reached].some((dep) => candidateSet.has(dep))) {
+          add("core-mbt");
+          coreRoots.add(f);
+        }
+      }
+      return true;
+    }
+    if (
+      f === "packages/ops/src/driver-catch-guard.ts" ||
+      (below(f, "packages/ops/src/driver-catch-guard") && CODE_FILE.test(f))
+    ) {
+      add("core-mbt");
+      if (
+        canScopeCore &&
+        context.coreCandidates.includes(
+          "packages/ops/src/driver-catch-guard.mbt.test.ts"
+        )
+      ) {
+        coreRoots.add(f);
+        if (f === "packages/ops/src/driver-catch-guard.ts")
+          coreRoots.add("packages/ops/src/driver-catch-guard.mbt.test.ts");
+      } else flags.fullCore = true;
+      return true;
+    }
+    if (
+      f === "packages/ops/src/kcheck-self-check.ts" ||
+      (below(f, "packages/ops/src/kcheck-optimize-gate") && CODE_FILE.test(f))
+    ) {
+      if (!fromClosure) add("lean");
+      add("packages", "core-mbt");
+      if (
+        canScopeCore &&
+        context.coreCandidates.includes(
+          "packages/ops/src/kcheck-realize.mbt.test.ts"
+        )
+      ) {
+        coreRoots.add(f);
+        coreRoots.add("packages/ops/src/kcheck-realize.mbt.test.ts");
+      } else flags.fullCore = true;
+      return true;
+    }
     if (below(f, "packages/core/src/realize")) {
       add("packages");
       return true;
@@ -2145,7 +2198,7 @@ export const runCli = (
   const event = env["EVENT_NAME"] ?? "";
   const base = env["BASE"] ?? "";
   const canDiff =
-    event === "pull_request" &&
+    (event === "pull_request" || event === "push") &&
     /^[0-9a-f]{40,64}$/iu.test(base) &&
     !/^0+$/u.test(base);
   const git = (args: ReadonlyArray<string>, trim = true): string => {
@@ -2166,7 +2219,11 @@ export const runCli = (
     coreCandidates = coreMbtFiles(tree);
     leanModules = allLeanModules(tree);
     if (canDiff) {
-      const mb = git(["merge-base", base, "HEAD"]);
+      if (event === "push") git(["merge-base", "--is-ancestor", base, "HEAD"]);
+      const mb =
+        event === "push"
+          ? base.toLowerCase()
+          : git(["merge-base", base, "HEAD"]);
       const sidecars = [...tree.files].some((f) =>
         f.toLowerCase().endsWith(".spec.json")
       );
