@@ -17,6 +17,7 @@ import { CACHE_USAGE, executeCache } from "./cache.ts";
 import * as Ch from "./cli-check.ts";
 import * as Cmd from "./cli-commands.ts";
 import * as Sh from "./cli-shared.ts";
+import * as Cov from "./coverage.ts";
 import * as Env from "./env.ts";
 import { runFormalCommand } from "./formal-runner.ts";
 import * as Kv from "./known-violations.ts";
@@ -111,6 +112,15 @@ export {
   WATCH_USAGE,
 } from "./cli-shared.ts";
 export {
+  COVERAGE_USAGE,
+  CoverageCliError,
+  CoverageErrorKind,
+  type CoverageOptions,
+  type CoverageRunResult,
+  encodeCoverageReport,
+  runCoverageReport,
+} from "./coverage.ts";
+export {
   ENV_USAGE,
   EnvBinary,
   EnvBinaryName,
@@ -165,6 +175,7 @@ Commands:
   profile [PATH] [--json] [--strict]         list modeled fragments and scan Rust and JS/TS
   watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]  live watch TUI (non-TTY safe)
   analyze [--cwd DIR] [--lang ts|rust|auto] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix] [--dry-run] [--baseline init|update] [--json]  scan, fix, and ratchet seam diagnostics
+  coverage [--cwd DIR] [--config PATH] [--specs PATH] [--seam-manifest PATH] [--json]  detect unseamed exported boundaries fail-closed
   formal [--gpu] [--mutate]                  delegate to @milkenjoyer/formal
   realize audit|verify|trace-* ...           delegate to proofseam-realize
   trace-diff --ref-* ... --port-* ...        lockstep trace diff (realize trace-diff)
@@ -200,6 +211,7 @@ const SUB_USAGES = new Map([
   ],
   ["watch", Sh.WATCH_USAGE],
   ["analyze", Sh.ANALYZE_USAGE],
+  ["coverage", Cov.COVERAGE_USAGE],
   ["verify", `${Sh.VERIFY_USAGE}\n${VERIFY_DEPS_USAGE}`],
   ["gate", Sh.GATE_USAGE],
   ["lock", Sh.LOCK_USAGE],
@@ -387,6 +399,47 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           json: boolF("json"),
         },
         (c) => executeCache(c).pipe(E.tap(tap(st)))
+      ),
+      Command.make(
+        "coverage",
+        {
+          cwd: optS("cwd"),
+          config: optS("config"),
+          specs: optS("specs"),
+          seamManifest: optS("seam-manifest"),
+          json: boolF("json"),
+        },
+        (c) =>
+          E.gen(function* () {
+            const ran = yield* Cov.runCoverageReport({
+              cwd: g(c.cwd) ?? ".",
+              config: g(c.config),
+              specs: g(c.specs),
+              seamManifest: g(c.seamManifest),
+            }).pipe(
+              E.mapError((e) =>
+                cf(
+                  e.code === "usage" ||
+                    e.code === "io" ||
+                    e.code === "config" ||
+                    e.code === "encode"
+                    ? e.code
+                    : "schema",
+                  e.message
+                )
+              )
+            );
+            const output = c.json
+              ? yield* Cov.encodeCoverageReport(ran.report).pipe(
+                  E.mapError((e) => cf("encode", e.message))
+                )
+              : W.renderCoverageReport(ran.report);
+            st.result = {
+              output,
+              exitCode: ran.exitCode,
+              coverage: ran.report,
+            };
+          })
       ),
       Command.make(
         "analyze",

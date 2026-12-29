@@ -49,7 +49,7 @@ A scoped run keeps baseline entries outside the scope.
 Exit 0 on clean/preview/updated baseline, 1 on usage, IO, or schema error, 2 on findings or regression.`;
 export const MCP_USAGE = `proofseam mcp
 Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
-Exposes tools: proofseam_explain, proofseam_analyze, proofseam_gate_boundary, audit_assumptions, spec_audit.
+Exposes tools: proofseam_explain, proofseam_analyze, proofseam_coverage, proofseam_gate_boundary, audit_assumptions, spec_audit.
 Exit 0 on clean EOF, 1 on usage or transport error.`;
 export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
   [--assay-samples N] [--json] [--tui]
@@ -457,7 +457,7 @@ export const assayRefusalMessage = (i: {
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude --math-path --lang"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude --math-path --lang --specs --seam-manifest"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"
