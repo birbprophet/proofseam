@@ -860,3 +860,327 @@ it.effect(
     }),
   TIMEOUT
 );
+
+it.effect(
+  "isolates lexical scopes, handles raw identifiers, checks sort ordering, and closes R1 precision gaps",
+  () =>
+    Effect.gen(function* () {
+      const fnHash =
+        "fn f() {\n  use std::collections::HashMap as M;\n  let _ = M::<u8, u8>::new();\n}\n";
+      const fnBTree =
+        "fn g() {\n  use std::collections::BTreeMap as M;\n  let _ = M::<u8, u8>::new();\n}\n";
+      const aliasOrderVerdict = yield* exhaustive({
+        axes: {
+          order: [
+            { name: "f-then-g", source: `${fnHash}${fnBTree}`, line: 3 },
+            { name: "g-then-f", source: `${fnBTree}${fnHash}`, line: 7 },
+          ] as const,
+        },
+        prop: ({ order }) =>
+          Effect.sync(() => {
+            const hits = kindsOf(order.source);
+            assert.deepStrictEqual(
+              hits,
+              [
+                [
+                  order.line,
+                  "hashmap-nondeterminism",
+                  "PROOFSEAM_NONDETERMINISM",
+                ],
+              ],
+              order.name
+            );
+          }),
+      });
+      assert.strictEqual(
+        aliasOrderVerdict._tag,
+        "Passed",
+        JSON.stringify(aliasOrderVerdict)
+      );
+
+      const flaggedCases = [
+        {
+          name: "observe-before-sort-println",
+          source:
+            'use std::collections::HashMap;\nfn f(m: &HashMap<u8, u8>) {\n  let mut v: Vec<_> = m.keys().collect();\n  println!("{:?}", v);\n  v.sort();\n}\n',
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "observe-before-sort-borrow",
+          source:
+            "use std::collections::HashMap;\nfn f(m: &HashMap<u8, u8>) {\n  let mut v: Vec<_> = m.keys().collect();\n  let _r = &v;\n  v.sort();\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "conditional-sort",
+          source:
+            "use std::collections::HashMap;\nfn f(m: &HashMap<u8, u8>, flag: bool) {\n  let mut v: Vec<_> = m.keys().collect();\n  if flag { v.sort(); }\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "sort-by-observes-self",
+          source:
+            "use std::collections::HashMap;\nfn f(m: &HashMap<u8, u8>) {\n  let mut v: Vec<_> = m.keys().collect();\n  v.sort_by(|a, _b| v.len().cmp(a));\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "raw-ident-r-use-instant",
+          source: "fn f() {\n  let r#use = std::time::Instant::now();\n}\n",
+          line: 2,
+          kind: "wall-clock-or-os-rng" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "raw-ident-r-use-hashmap",
+          source:
+            "use std::collections::HashMap;\nfn f() {\n  let r#use = HashMap::new();\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "pub-crate-use-alias",
+          source:
+            "pub(crate) use std::collections::HashMap as M;\nfn f() {\n  let _ = M::<u8, u8>::new();\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "hashmap-default-trait",
+          source:
+            "use std::collections::HashMap;\nfn f() {\n  let _m: HashMap<u8, u8> = Default::default();\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "hashset-default-trait",
+          source:
+            "use std::collections::HashSet;\nfn f() {\n  let _s: HashSet<u8> = std::default::Default::default();\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "hashmap-default-method",
+          source:
+            "use std::collections::HashMap;\nfn f() {\n  let _m: HashMap<u8, u8> = HashMap::default();\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "hashset-default-method",
+          source:
+            "use std::collections::HashSet;\nfn f() {\n  let _s: HashSet<u8> = HashSet::default();\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "hashmap-into-keys",
+          source:
+            "use std::collections::HashMap;\nfn f(m: HashMap<u8, u8>) -> Vec<u8> {\n  m.into_keys().collect()\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "hashmap-into-values",
+          source:
+            "use std::collections::HashMap;\nfn f(m: HashMap<u8, u8>) -> Vec<u8> {\n  m.into_values().collect()\n}\n",
+          line: 3,
+          kind: "hashmap-nondeterminism" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "f64-partial-cmp-unwrap",
+          source:
+            "fn f(a: f64, b: f64) -> std::cmp::Ordering {\n  f64::partial_cmp(&a, &b).unwrap()\n}\n",
+          line: 2,
+          kind: "float-equality-or-nan" as const,
+          code: "PROOFSEAM_UNSAFE_CODE" as const,
+        },
+        {
+          name: "f32-partial-cmp-unwrap",
+          source:
+            "fn f(a: f32, b: f32) -> std::cmp::Ordering {\n  f32::partial_cmp(&a, &b).unwrap()\n}\n",
+          line: 2,
+          kind: "float-equality-or-nan" as const,
+          code: "PROOFSEAM_UNSAFE_CODE" as const,
+        },
+        {
+          name: "partial-ord-float-unwrap",
+          source:
+            "fn f(x: f64, y: f64) -> std::cmp::Ordering {\n  PartialOrd::partial_cmp(&x, &y).unwrap()\n}\n",
+          line: 2,
+          kind: "float-equality-or-nan" as const,
+          code: "PROOFSEAM_UNSAFE_CODE" as const,
+        },
+        {
+          name: "std-rng-try-from-os-rng",
+          source: "fn f() {\n  let _ = StdRng::try_from_os_rng();\n}\n",
+          line: 2,
+          kind: "wall-clock-or-os-rng" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "small-rng-try-from-os-rng",
+          source: "fn f() {\n  let _ = SmallRng::try_from_os_rng();\n}\n",
+          line: 2,
+          kind: "wall-clock-or-os-rng" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "seedable-rng-try-from-os-rng",
+          source: "fn f() {\n  let _ = SeedableRng::try_from_os_rng();\n}\n",
+          line: 2,
+          kind: "wall-clock-or-os-rng" as const,
+          code: "PROOFSEAM_NONDETERMINISM" as const,
+        },
+        {
+          name: "type-alias-oncelock-mutex",
+          source:
+            "type Lock = std::sync::Mutex<u32>;\nstatic S: std::sync::OnceLock<Lock> = std::sync::OnceLock::new();\n",
+          line: 2,
+          kind: "global-mutable-state" as const,
+          code: "PROOFSEAM_UNSAFE_CODE" as const,
+        },
+        {
+          name: "nested-type-alias-oncelock-mutex",
+          source:
+            "type Inner = std::sync::Mutex<u32>;\ntype Outer = std::sync::OnceLock<Inner>;\nstatic S: Outer = std::sync::OnceLock::new();\n",
+          line: 3,
+          kind: "global-mutable-state" as const,
+          code: "PROOFSEAM_UNSAFE_CODE" as const,
+        },
+      ] as const;
+
+      const flagVerdict = yield* exhaustive({
+        axes: { item: flaggedCases },
+        prop: ({ item }) =>
+          Effect.sync(() => {
+            const hits = kindsOf(item.source);
+            assert.isTrue(
+              Arr.some(
+                hits,
+                ([ln, kind, code]) =>
+                  ln === item.line && kind === item.kind && code === item.code
+              ),
+              `${item.name}: ${JSON.stringify(hits)}`
+            );
+          }),
+      });
+      assert.strictEqual(
+        flagVerdict._tag,
+        "Passed",
+        JSON.stringify(flagVerdict)
+      );
+
+      const cleanCases = [
+        {
+          name: "sort-before-println",
+          source:
+            'use std::collections::HashMap;\nfn f(m: &HashMap<u8, u8>) {\n  let mut v: Vec<_> = m.keys().collect();\n  v.sort();\n  println!("{:?}", v);\n}\n',
+        },
+        {
+          name: "sort-by-before-println",
+          source:
+            'use std::collections::HashMap;\nfn f(m: &HashMap<u8, u8>) {\n  let mut v: Vec<_> = m.keys().collect();\n  v.sort_by(|a, b| a.cmp(b));\n  println!("{:?}", v);\n}\n',
+        },
+        {
+          name: "sort-unstable-before-println",
+          source:
+            'use std::collections::HashMap;\nfn f(m: &HashMap<u8, u8>) {\n  let mut v: Vec<_> = m.keys().collect();\n  v.sort_unstable();\n  println!("{:?}", v);\n}\n',
+        },
+        {
+          name: "into-keys-sorted",
+          source:
+            "use std::collections::HashMap;\nfn f(m: HashMap<u8, u8>) -> Vec<u8> {\n  let mut v: Vec<u8> = m.into_keys().collect();\n  v.sort();\n  v\n}\n",
+        },
+        {
+          name: "btreemap-default-trait",
+          source:
+            "use std::collections::BTreeMap;\nfn f() { let _m: BTreeMap<u8, u8> = Default::default(); }\n",
+        },
+        {
+          name: "option-hashmap-default-none",
+          source:
+            "use std::collections::HashMap;\nfn f() { let _m: Option<HashMap<u8, u8>> = Default::default(); }\n",
+        },
+        {
+          name: "scoped-float-param-does-not-poison-int",
+          source:
+            "fn f(x: f64) { let _ = x; }\nfn g(x: u32, y: u32) -> bool { x == y }\n",
+        },
+        {
+          name: "scoped-hashmap-param-does-not-poison-btreemap",
+          source:
+            "use std::collections::{BTreeMap, HashMap};\nfn f(m: &HashMap<u8, u8>) -> Option<u8> { m.get(&1).copied() }\nfn g(m: &BTreeMap<u8, u8>) { for (k, v) in m { let _ = (k, v); } }\n",
+        },
+        {
+          name: "shadowed-float-param-with-int",
+          source: "fn f(x: f64) { let x: u32 = 1; let _ = x == 2; }\n",
+        },
+        {
+          name: "int-literal-partial-cmp-unwrap",
+          source:
+            "fn f() -> std::cmp::Ordering { 1i32.partial_cmp(&2).unwrap() }\n",
+        },
+        {
+          name: "int-param-partial-cmp-unwrap",
+          source:
+            "fn f(a: u32, b: u32) -> std::cmp::Ordering { a.partial_cmp(&b).unwrap() }\n",
+        },
+        {
+          name: "partial-ord-int-literal-unwrap",
+          source:
+            "fn f() -> std::cmp::Ordering { PartialOrd::partial_cmp(&1i32, &2i32).unwrap() }\n",
+        },
+        {
+          name: "system-time-unix-epoch",
+          source:
+            "use std::time::{Duration, SystemTime};\nfn f() -> SystemTime { SystemTime::UNIX_EPOCH + Duration::from_secs(5) }\n",
+        },
+        {
+          name: "cyclic-type-alias-terminates",
+          source: "type A = B;\ntype B = A;\nstatic S: A = 0;\n",
+        },
+        {
+          name: "scoped-type-alias-isolated",
+          source:
+            "fn f() { type Lock = std::sync::Mutex<u32>; }\nfn g() { type Lock = u32; static S: Lock = 0; }\n",
+        },
+      ] as const;
+
+      const cleanVerdict = yield* exhaustive({
+        axes: { item: cleanCases },
+        prop: ({ item }) =>
+          Effect.sync(() => {
+            assert.deepStrictEqual(kindsOf(item.source), [], item.name);
+          }),
+      });
+      assert.strictEqual(
+        cleanVerdict._tag,
+        "Passed",
+        JSON.stringify(cleanVerdict)
+      );
+
+      const lex = tokenizeRustSource("let r#use = use;");
+      assert.isTrue(lex.closed);
+      assert.strictEqual(lex.tokens[1]?.text, "use");
+      assert.strictEqual(lex.tokens[1]?.isRaw, true);
+      assert.strictEqual(lex.tokens[3]?.text, "use");
+      assert.strictEqual(lex.tokens[3]?.isRaw, undefined);
+    }),
+  TIMEOUT
+);

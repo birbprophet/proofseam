@@ -43,6 +43,7 @@ export interface RustToken {
   readonly line: number;
   readonly column: number;
   readonly isFloat?: boolean | undefined;
+  readonly isRaw?: boolean | undefined;
 }
 
 export interface RustLexResult {
@@ -296,6 +297,7 @@ export const tokenizeRustSource = (source: string): RustLexResult => {
           text: Str.slice(idStart, i)(source),
           line: startLine,
           column: startCol,
+          isRaw: true,
         });
         continue;
       }
@@ -502,11 +504,161 @@ export const tokenizeRustSource = (source: string): RustLexResult => {
   return { tokens, closed: true };
 };
 
-interface UseContext {
-  readonly aliases: ReadonlyMap<string, ReadonlyArray<string>>;
-  readonly wildcards: ReadonlySet<string>;
+interface TypeAliasDef {
+  readonly rhs: ReadonlyArray<RustToken>;
+  readonly scopeId: number;
+}
+
+type VarKind = "hash" | "float" | "nonfloat" | "other";
+
+interface ScopeNode {
+  readonly parent: number;
+  readonly aliases: Map<string, ReadonlyArray<string>>;
+  readonly wildcards: Set<string>;
+  readonly typeAliases: Map<string, TypeAliasDef>;
+  readonly vars: Map<string, VarKind>;
+  readonly hashFields: Set<string>;
+}
+
+interface ScopeTable {
+  readonly nodes: ReadonlyArray<ScopeNode>;
+  readonly tokenScope: ReadonlyArray<number>;
   readonly useRanges: ReadonlyArray<readonly [number, number]>;
 }
+
+interface UseContext {
+  readonly scopes: ScopeTable;
+  readonly scopeId: number;
+}
+
+const MAX_TYPE_ALIAS_DEPTH = 16;
+
+const isKw = (tok: RustToken | undefined, kw: string): boolean =>
+  tok?.kind === "ident" && tok.isRaw !== true && tok.text === kw;
+
+const isPubVisEnd = (
+  tokens: ReadonlyArray<RustToken>,
+  closeParenIdx: number
+): boolean => {
+  const closeTok = tokens[closeParenIdx];
+  if (closeTok?.kind !== "punct" || closeTok.text !== ")") return false;
+  let depth = 0;
+  for (let k = closeParenIdx; k >= 0; k -= 1) {
+    const t = tokens[k];
+    if (t?.kind !== "punct") continue;
+    if (t.text === ")") depth += 1;
+    else if (t.text === "(") {
+      depth -= 1;
+      if (depth === 0) return isKw(tokens[k - 1], "pub");
+    }
+  }
+  return false;
+};
+
+const isItemOrStmtStart = (
+  tokens: ReadonlyArray<RustToken>,
+  idx: number
+): boolean => {
+  const prev = tokens[idx - 1];
+  if (prev === undefined) return true;
+  if (
+    prev.kind === "punct" &&
+    (prev.text === ";" ||
+      prev.text === "{" ||
+      prev.text === "}" ||
+      prev.text === "]")
+  )
+    return true;
+  if (isKw(prev, "pub")) return true;
+  if (prev.kind === "punct" && prev.text === ")")
+    return isPubVisEnd(tokens, idx - 1);
+  return false;
+};
+
+const makeScopeNode = (parent: number): ScopeNode => ({
+  parent,
+  aliases: new Map(),
+  wildcards: new Set(),
+  typeAliases: new Map(),
+  vars: new Map(),
+  hashFields: new Set(),
+});
+
+const lookupAlias = (
+  ctx: UseContext,
+  name: string
+): ReadonlyArray<string> | undefined => {
+  for (let s = ctx.scopeId; s >= 0;) {
+    const node = ctx.scopes.nodes[s];
+    if (node === undefined) break;
+    const hit = node.aliases.get(name);
+    if (hit !== undefined) return hit;
+    s = node.parent;
+  }
+  return undefined;
+};
+
+const hasAlias = (ctx: UseContext, name: string): boolean =>
+  lookupAlias(ctx, name) !== undefined;
+
+const hasWildcard = (ctx: UseContext, target: string): boolean => {
+  for (let s = ctx.scopeId; s >= 0;) {
+    const node = ctx.scopes.nodes[s];
+    if (node === undefined) break;
+    if (node.wildcards.has(target)) return true;
+    s = node.parent;
+  }
+  return false;
+};
+
+const lookupTypeAlias = (
+  ctx: UseContext,
+  name: string
+): TypeAliasDef | undefined => {
+  for (let s = ctx.scopeId; s >= 0;) {
+    const node = ctx.scopes.nodes[s];
+    if (node === undefined) break;
+    const hit = node.typeAliases.get(name);
+    if (hit !== undefined) return hit;
+    s = node.parent;
+  }
+  return undefined;
+};
+
+const lookupVarKind = (ctx: UseContext, name: string): VarKind | undefined => {
+  for (let s = ctx.scopeId; s >= 0;) {
+    const node = ctx.scopes.nodes[s];
+    if (node === undefined) break;
+    const hit = node.vars.get(name);
+    if (hit !== undefined) return hit;
+    s = node.parent;
+  }
+  return undefined;
+};
+
+const isHashVar = (ctx: UseContext, name: string): boolean =>
+  lookupVarKind(ctx, name) === "hash";
+
+const isFloatVar = (ctx: UseContext, name: string): boolean =>
+  lookupVarKind(ctx, name) === "float";
+
+const isNonFloatVar = (ctx: UseContext, name: string): boolean =>
+  lookupVarKind(ctx, name) === "nonfloat";
+
+const hasHashField = (ctx: UseContext, name: string): boolean => {
+  for (let s = ctx.scopeId; s >= 0;) {
+    const node = ctx.scopes.nodes[s];
+    if (node === undefined) break;
+    if (node.hashFields.has(name)) return true;
+    s = node.parent;
+  }
+  return false;
+};
+
+const scopeCtx = (scopes: ScopeTable, tokenIdx: number): UseContext => ({
+  scopes,
+  scopeId: scopes.tokenScope[tokenIdx] ?? 0,
+});
 
 const findMatchingClose = (
   tokens: ReadonlyArray<RustToken>,
@@ -551,12 +703,20 @@ const skipAngleGenerics = (
   return -1;
 };
 
-const collectUseImports = (tokens: ReadonlyArray<RustToken>): UseContext => {
-  const aliases = new Map<string, ReadonlyArray<string>>();
-  const wildcards = new Set<string>();
+const buildScopeTable = (tokens: ReadonlyArray<RustToken>): ScopeTable => {
+  const nodes: Array<ScopeNode> = [makeScopeNode(-1)];
+  const tokenScope: Array<number> = A.makeBy(tokens.length, () => 0);
   const useRanges: Array<readonly [number, number]> = [];
+  const stack: Array<number> = [0];
+  const fnParams: Array<{
+    readonly paramStart: number;
+    readonly paramEnd: number;
+    readonly bodyBraceIdx: number;
+  }> = [];
+  const structBraces = new Set<number>();
 
-  const parseTree = (
+  const parseUseTree = (
+    node: ScopeNode,
     start: number,
     end: number,
     prefix: ReadonlyArray<string>
@@ -569,7 +729,7 @@ const collectUseImports = (tokens: ReadonlyArray<RustToken>): UseContext => {
       const t = tokens[i];
       if (t === undefined) break;
       if (t.kind === "punct" && t.text === "*") {
-        if (segs.length > 0) wildcards.add(A.join(segs, "::"));
+        if (segs.length > 0) node.wildcards.add(A.join(segs, "::"));
         return i + 1;
       }
       if (t.kind === "punct" && t.text === "{") {
@@ -577,7 +737,7 @@ const collectUseImports = (tokens: ReadonlyArray<RustToken>): UseContext => {
         const limit = close >= 0 && close < end ? close : end;
         let k = i + 1;
         while (k < limit) {
-          const nextK = parseTree(k, limit, segs);
+          const nextK = parseUseTree(node, k, limit, segs);
           k = nextK;
           if (
             k < limit &&
@@ -590,20 +750,19 @@ const collectUseImports = (tokens: ReadonlyArray<RustToken>): UseContext => {
         return close >= 0 ? close + 1 : end;
       }
       if (t.kind === "ident") {
-        if (t.text === "self") {
+        if (isKw(t, "self")) {
           i += 1;
           if (
             i < end &&
-            tokens[i]?.kind === "ident" &&
-            tokens[i]?.text === "as" &&
+            isKw(tokens[i], "as") &&
             tokens[i + 1]?.kind === "ident"
           ) {
             const alias = tokens[i + 1]?.text ?? "";
-            if (alias !== "_" && segs.length > 0) aliases.set(alias, segs);
+            if (alias !== "_" && segs.length > 0) node.aliases.set(alias, segs);
             return i + 2;
           }
           const last = segs[segs.length - 1];
-          if (last !== undefined) aliases.set(last, segs);
+          if (last !== undefined) node.aliases.set(last, segs);
           return i;
         }
         segs.push(t.text);
@@ -618,16 +777,15 @@ const collectUseImports = (tokens: ReadonlyArray<RustToken>): UseContext => {
         }
         if (
           i < end &&
-          tokens[i]?.kind === "ident" &&
-          tokens[i]?.text === "as" &&
+          isKw(tokens[i], "as") &&
           tokens[i + 1]?.kind === "ident"
         ) {
           const alias = tokens[i + 1]?.text ?? "";
-          if (alias !== "_") aliases.set(alias, segs);
+          if (alias !== "_") node.aliases.set(alias, segs);
           return i + 2;
         }
         const leaf = segs[segs.length - 1];
-        if (leaf !== undefined) aliases.set(leaf, segs);
+        if (leaf !== undefined) node.aliases.set(leaf, segs);
         return i;
       }
       break;
@@ -636,30 +794,374 @@ const collectUseImports = (tokens: ReadonlyArray<RustToken>): UseContext => {
   };
 
   for (let i = 0; i < tokens.length; i += 1) {
+    const curScope = stack[stack.length - 1] ?? 0;
+    const node = nodes[curScope];
     const t = tokens[i];
-    if (t?.kind !== "ident" || t.text !== "use") continue;
-    const prev = tokens[i - 1];
-    if (prev?.kind === "punct" && (prev.text === "." || prev.text === "::"))
-      continue;
-    let semi = i + 1;
-    let braceDepth = 0;
-    while (semi < tokens.length) {
-      const cur = tokens[semi];
-      if (cur?.kind === "punct") {
-        if (cur.text === "{") braceDepth += 1;
-        else if (cur.text === "}") braceDepth = Math.max(0, braceDepth - 1);
-        else if (cur.text === ";" && braceDepth === 0) break;
+    if (t === undefined || node === undefined) continue;
+    tokenScope[i] = curScope;
+
+    if (isKw(t, "use") && isItemOrStmtStart(tokens, i)) {
+      let semi = i + 1;
+      let braceDepth = 0;
+      while (semi < tokens.length) {
+        const cur = tokens[semi];
+        if (cur?.kind === "punct") {
+          if (cur.text === "{") braceDepth += 1;
+          else if (cur.text === "}") braceDepth = Math.max(0, braceDepth - 1);
+          else if (cur.text === ";" && braceDepth === 0) break;
+        }
+        semi += 1;
       }
-      semi += 1;
+      if (semi < tokens.length) {
+        parseUseTree(node, i + 1, semi, []);
+        useRanges.push([i, semi]);
+        for (let k = i; k <= semi; k += 1) tokenScope[k] = curScope;
+        i = semi;
+        continue;
+      }
     }
-    if (semi < tokens.length) {
-      parseTree(i + 1, semi, []);
-      useRanges.push([i, semi]);
-      i = semi;
+
+    if (isKw(t, "type") && isItemOrStmtStart(tokens, i)) {
+      const nameTok = tokens[i + 1];
+      if (nameTok?.kind === "ident" && nameTok.text !== "_") {
+        let k = i + 2;
+        if (tokens[k]?.kind === "punct" && tokens[k]?.text === "<") {
+          const closeG = skipAngleGenerics(tokens, k);
+          if (closeG >= 0) k = closeG + 1;
+        }
+        if (tokens[k]?.kind === "punct" && tokens[k]?.text === "=") {
+          let semi = k + 1;
+          let depth = 0;
+          while (semi < tokens.length) {
+            const cur = tokens[semi];
+            if (cur?.kind === "punct") {
+              if (
+                cur.text === "(" ||
+                cur.text === "[" ||
+                cur.text === "{" ||
+                cur.text === "<"
+              )
+                depth += 1;
+              else if (cur.text === ">>") depth = Math.max(0, depth - 2);
+              else if (
+                cur.text === ")" ||
+                cur.text === "]" ||
+                cur.text === "}" ||
+                cur.text === ">"
+              )
+                depth = Math.max(0, depth - 1);
+              else if (cur.text === ";" && depth === 0) break;
+            }
+            semi += 1;
+          }
+          if (semi > k + 1) {
+            node.typeAliases.set(nameTok.text, {
+              rhs: tokens.slice(k + 1, semi),
+              scopeId: curScope,
+            });
+          }
+        }
+      }
+    }
+
+    if (isKw(t, "fn")) {
+      let k = i + 1;
+      if (tokens[k]?.kind === "ident") {
+        k += 1;
+        if (tokens[k]?.kind === "punct" && tokens[k]?.text === "<") {
+          const closeG = skipAngleGenerics(tokens, k);
+          if (closeG >= 0) k = closeG + 1;
+        }
+        if (tokens[k]?.kind === "punct" && tokens[k]?.text === "(") {
+          const closeP = findMatchingClose(tokens, k, "(", ")");
+          if (closeP > k) {
+            let scan = closeP + 1;
+            let pDepth = 0;
+            let aDepth = 0;
+            while (scan < tokens.length) {
+              const st = tokens[scan];
+              if (st?.kind === "punct") {
+                if (st.text === "(" || st.text === "[") pDepth += 1;
+                else if (st.text === ")" || st.text === "]")
+                  pDepth = Math.max(0, pDepth - 1);
+                else if (st.text === "<") aDepth += 1;
+                else if (st.text === ">>") aDepth = Math.max(0, aDepth - 2);
+                else if (st.text === ">") aDepth = Math.max(0, aDepth - 1);
+                else if (pDepth === 0 && aDepth === 0 && st.text === ";") break;
+                else if (pDepth === 0 && aDepth === 0 && st.text === "{") {
+                  fnParams.push({
+                    paramStart: k + 1,
+                    paramEnd: closeP,
+                    bodyBraceIdx: scan,
+                  });
+                  break;
+                }
+              }
+              scan += 1;
+            }
+          }
+        }
+      }
+    }
+
+    if (isKw(t, "struct")) {
+      let k = i + 1;
+      if (tokens[k]?.kind === "ident") {
+        k += 1;
+        let scan = k;
+        let pDepth = 0;
+        let aDepth = 0;
+        while (scan < tokens.length) {
+          const st = tokens[scan];
+          if (st?.kind === "punct") {
+            if (st.text === "(" || st.text === "[") pDepth += 1;
+            else if (st.text === ")" || st.text === "]")
+              pDepth = Math.max(0, pDepth - 1);
+            else if (st.text === "<") aDepth += 1;
+            else if (st.text === ">>") aDepth = Math.max(0, aDepth - 2);
+            else if (st.text === ">") aDepth = Math.max(0, aDepth - 1);
+            else if (pDepth === 0 && aDepth === 0 && st.text === ";") break;
+            else if (pDepth === 0 && aDepth === 0 && st.text === "{") {
+              structBraces.add(scan);
+              break;
+            }
+          }
+          scan += 1;
+        }
+      }
+    }
+
+    if (t.kind === "punct" && t.text === "{") {
+      const childId = nodes.length;
+      nodes.push(makeScopeNode(curScope));
+      stack.push(childId);
+      tokenScope[i] = childId;
+    } else if (t.kind === "punct" && t.text === "}") {
+      tokenScope[i] = curScope;
+      if (stack.length > 1) stack.pop();
     }
   }
 
-  return { aliases, wildcards, useRanges };
+  const scopes: ScopeTable = { nodes, tokenScope, useRanges };
+  const recordFieldScope = new Set<number>();
+  for (const braceIdx of structBraces) {
+    const sid = tokenScope[braceIdx];
+    if (sid !== undefined) recordFieldScope.add(sid);
+  }
+
+  const scanTypeAt = (
+    toks: ReadonlyArray<RustToken>,
+    start: number,
+    ctx: UseContext,
+    allowWrapper = true,
+    visited: ReadonlySet<string> = new Set(),
+    depth = 0
+  ): VarKind => {
+    if (depth > MAX_TYPE_ALIAS_DEPTH) return "other";
+    let i = start;
+    while (
+      i < toks.length &&
+      ((toks[i]?.kind === "punct" && toks[i]?.text === "&") ||
+        toks[i]?.kind === "lifetime" ||
+        isKw(toks[i], "mut"))
+    ) {
+      i += 1;
+    }
+    const p = readPathAt(toks, i);
+    if (p === undefined) return "other";
+    const resolved = resolvePath(p.segments, ctx);
+    const leaf = resolved[resolved.length - 1];
+    if (leaf === "f64" || leaf === "f32") return "float";
+    if (isHashTypePath(resolved, ctx)) return "hash";
+    if (
+      leaf !== undefined &&
+      (FLOAT_NON_FLOAT_CAST_TYPES.has(leaf) ||
+        leaf === "str" ||
+        leaf === "String")
+    )
+      return "nonfloat";
+    if (p.segments.length === 1) {
+      const name = p.segments[0] ?? "";
+      const alias = lookupTypeAlias(ctx, name);
+      if (alias !== undefined) {
+        const visitKey = `${String(alias.scopeId)}:${name}`;
+        if (!visited.has(visitKey)) {
+          const nextVisited = new Set(visited);
+          nextVisited.add(visitKey);
+          return scanTypeAt(
+            alias.rhs,
+            0,
+            { scopes: ctx.scopes, scopeId: alias.scopeId },
+            allowWrapper,
+            nextVisited,
+            depth + 1
+          );
+        }
+      }
+    }
+    if (
+      allowWrapper &&
+      (leaf === "Option" ||
+        leaf === "Result" ||
+        leaf === "Box" ||
+        leaf === "Arc" ||
+        leaf === "Rc" ||
+        leaf === "Mutex" ||
+        leaf === "RwLock" ||
+        leaf === "RefCell") &&
+      toks[p.end + 1]?.kind === "punct" &&
+      toks[p.end + 1]?.text === "<"
+    ) {
+      const inner = scanTypeAt(toks, p.end + 2, ctx, true, visited, depth + 1);
+      if (inner === "hash") return "hash";
+    }
+    return "other";
+  };
+
+  for (const fp of fnParams) {
+    const bodyScopeId = tokenScope[fp.bodyBraceIdx] ?? 0;
+    const bodyNode = nodes[bodyScopeId];
+    if (bodyNode === undefined) continue;
+    const ctx: UseContext = { scopes, scopeId: bodyScopeId };
+    let depth = 0;
+    let atParamStart = true;
+    for (let i = fp.paramStart; i < fp.paramEnd; i += 1) {
+      const cur = tokens[i];
+      if (cur?.kind === "punct") {
+        if (cur.text === "(" || cur.text === "[" || cur.text === "{")
+          depth += 1;
+        else if (cur.text === ")" || cur.text === "]" || cur.text === "}")
+          depth = Math.max(0, depth - 1);
+        else if (cur.text === "," && depth === 0) {
+          atParamStart = true;
+          continue;
+        }
+      }
+      if (depth === 0 && atParamStart) {
+        let k = i;
+        if (isKw(tokens[k], "mut")) k += 1;
+        const nameTok = tokens[k];
+        if (
+          nameTok?.kind === "ident" &&
+          tokens[k + 1]?.kind === "punct" &&
+          tokens[k + 1]?.text === ":"
+        ) {
+          bodyNode.vars.set(nameTok.text, scanTypeAt(tokens, k + 2, ctx));
+          atParamStart = false;
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (inRanges(useRanges, i)) continue;
+    const t = tokens[i];
+    if (t?.kind !== "ident") continue;
+    const sid = tokenScope[i] ?? 0;
+    const node = nodes[sid];
+    if (node === undefined) continue;
+    const ctx: UseContext = { scopes, scopeId: sid };
+    if (tokens[i + 1]?.kind === "punct" && tokens[i + 1]?.text === ":") {
+      const prev = tokens[i - 1];
+      const looksLikeDecl =
+        prev === undefined ||
+        (prev.kind === "punct" &&
+          (prev.text === "(" ||
+            prev.text === "," ||
+            prev.text === "{" ||
+            prev.text === ";")) ||
+        isKw(prev, "let") ||
+        isKw(prev, "mut") ||
+        isKw(prev, "pub") ||
+        isKw(prev, "static") ||
+        isKw(prev, "const");
+      if (looksLikeDecl) {
+        const ty = scanTypeAt(tokens, i + 2, ctx);
+        if (recordFieldScope.has(sid)) {
+          if (ty === "hash") node.hashFields.add(t.text);
+        } else if (
+          isKw(prev, "let") ||
+          isKw(prev, "mut") ||
+          isKw(prev, "static") ||
+          isKw(prev, "const")
+        ) {
+          node.vars.set(t.text, ty);
+        }
+      }
+    }
+  }
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (inRanges(useRanges, i)) continue;
+      if (!isKw(tokens[i], "let")) continue;
+      const sid = tokenScope[i] ?? 0;
+      const node = nodes[sid];
+      if (node === undefined) continue;
+      const ctx: UseContext = { scopes, scopeId: sid };
+      let k = i + 1;
+      if (isKw(tokens[k], "mut")) k += 1;
+      const nameTok = tokens[k];
+      if (nameTok?.kind !== "ident") continue;
+      if (node.vars.has(nameTok.text)) continue;
+      let eqIdx = k + 1;
+      while (
+        eqIdx < tokens.length &&
+        !(tokens[eqIdx]?.kind === "punct" && tokens[eqIdx]?.text === "=") &&
+        !(tokens[eqIdx]?.kind === "punct" && tokens[eqIdx]?.text === ";")
+      ) {
+        eqIdx += 1;
+      }
+      if (tokens[eqIdx]?.kind !== "punct" || tokens[eqIdx]?.text !== "=")
+        continue;
+      let semi = eqIdx + 1;
+      let depth = 0;
+      while (semi < tokens.length) {
+        const cur = tokens[semi];
+        if (cur?.kind === "punct") {
+          if (cur.text === "(" || cur.text === "[" || cur.text === "{")
+            depth += 1;
+          else if (cur.text === ")" || cur.text === "]" || cur.text === "}")
+            depth = Math.max(0, depth - 1);
+          else if (cur.text === ";" && depth === 0) break;
+        }
+        semi += 1;
+      }
+      const initSlice = tokens.slice(eqIdx + 1, semi);
+      if (initSlice.length === 0) continue;
+      if (classifyFloatExpr(initSlice, ctx)) {
+        node.vars.set(nameTok.text, "float");
+        continue;
+      }
+      const initPath = readPathAt(initSlice, 0);
+      if (initPath !== undefined) {
+        const resolved = resolvePath(initPath.segments, ctx);
+        const owner = resolved.slice(0, -1);
+        if (isHashTypePath(owner, ctx)) {
+          node.vars.set(nameTok.text, "hash");
+          continue;
+        }
+      }
+      for (let j = 0; j < initSlice.length; j += 1) {
+        if (
+          isKw(initSlice[j], "collect") &&
+          initSlice[j + 1]?.kind === "punct" &&
+          initSlice[j + 1]?.text === "::" &&
+          initSlice[j + 2]?.kind === "punct" &&
+          initSlice[j + 2]?.text === "<"
+        ) {
+          const tp = readPathAt(initSlice, j + 3);
+          if (
+            tp !== undefined &&
+            isHashTypePath(resolvePath(tp.segments, ctx), ctx)
+          )
+            node.vars.set(nameTok.text, "hash");
+        }
+      }
+    }
+  }
+
+  return scopes;
 };
 
 const inRanges = (
@@ -713,7 +1215,7 @@ const resolvePath = (
 ): ReadonlyArray<string> => {
   const [first, ...rest] = segments;
   if (first === undefined) return segments;
-  const mapped = ctx.aliases.get(first);
+  const mapped = lookupAlias(ctx, first);
   return mapped === undefined ? segments : [...mapped, ...rest];
 };
 
@@ -724,6 +1226,8 @@ const HASH_ITER_METHODS = new Set([
   "iter",
   "iter_mut",
   "into_iter",
+  "into_keys",
+  "into_values",
   "keys",
   "values",
   "values_mut",
@@ -859,10 +1363,10 @@ const isHashTypePath = (
   if (leaf === undefined || !HASH_CONTAINERS.has(leaf)) return false;
   if (resolved.length === 1) {
     return (
-      !ctx.aliases.has(leaf) ||
-      ctx.wildcards.has("std::collections") ||
-      ctx.wildcards.has("std::collections::hash_map") ||
-      ctx.wildcards.has("std::collections::hash_set")
+      !hasAlias(ctx, leaf) ||
+      hasWildcard(ctx, "std::collections") ||
+      hasWildcard(ctx, "std::collections::hash_map") ||
+      hasWildcard(ctx, "std::collections::hash_set")
     );
   }
   const head = resolved[0] ?? "";
@@ -897,8 +1401,11 @@ const isInteriorMutTokens = (
   tokens: ReadonlyArray<RustToken>,
   start: number,
   end: number,
-  ctx: UseContext
+  ctx: UseContext,
+  visited: ReadonlySet<string> = new Set(),
+  depth = 0
 ): boolean => {
+  if (depth > MAX_TYPE_ALIAS_DEPTH) return false;
   for (let i = start; i <= end; i += 1) {
     const t = tokens[i];
     if (t?.kind !== "ident") continue;
@@ -906,6 +1413,28 @@ const isInteriorMutTokens = (
     if (p === undefined) continue;
     const resolved = resolvePath(p.segments, ctx);
     if (A.some(resolved, (seg) => INTERIOR_MUT_TYPES.has(seg))) return true;
+    if (p.segments.length === 1) {
+      const name = p.segments[0] ?? "";
+      const alias = lookupTypeAlias(ctx, name);
+      if (alias !== undefined) {
+        const visitKey = `${String(alias.scopeId)}:${name}`;
+        if (!visited.has(visitKey)) {
+          const nextVisited = new Set(visited);
+          nextVisited.add(visitKey);
+          if (
+            isInteriorMutTokens(
+              alias.rhs,
+              0,
+              alias.rhs.length - 1,
+              { scopes: ctx.scopes, scopeId: alias.scopeId },
+              nextVisited,
+              depth + 1
+            )
+          )
+            return true;
+        }
+      }
+    }
     i = p.end;
   }
   return false;
@@ -981,7 +1510,6 @@ const ARITH_OPS = new Set(["+", "-", "*", "/", "%"]);
 
 const classifyFloatExpr = (
   rawSlice: ReadonlyArray<RustToken>,
-  floatVars: ReadonlySet<string>,
   ctx: UseContext
 ): boolean => {
   const slice = unwrapParens(rawSlice);
@@ -989,7 +1517,7 @@ const classifyFloatExpr = (
   const last = slice[slice.length - 1];
   const prev = slice[slice.length - 2];
 
-  if (prev?.kind === "ident" && prev.text === "as" && last?.kind === "ident") {
+  if (isKw(prev, "as") && last?.kind === "ident") {
     if (last.text === "f64" || last.text === "f32") return true;
     if (FLOAT_NON_FLOAT_CAST_TYPES.has(last.text)) return false;
   }
@@ -998,7 +1526,7 @@ const classifyFloatExpr = (
     const only = slice[0];
     if (only === undefined) return false;
     if (only.kind === "number") return only.isFloat === true;
-    if (only.kind === "ident") return floatVars.has(only.text);
+    if (only.kind === "ident") return isFloatVar(ctx, only.text);
     return false;
   }
 
@@ -1012,17 +1540,15 @@ const classifyFloatExpr = (
   ) {
     const second = slice[1];
     const rest =
-      head.text === "&" && second?.kind === "ident" && second.text === "mut"
+      head.text === "&" && isKw(second, "mut")
         ? slice.slice(2)
         : slice.slice(1);
-    return classifyFloatExpr(rest, floatVars, ctx);
+    return classifyFloatExpr(rest, ctx);
   }
 
   const arithParts = hasTopLevelOperator(slice, ARITH_OPS);
   if (arithParts !== undefined) {
-    return A.some(arithParts, (part) =>
-      classifyFloatExpr(part, floatVars, ctx)
-    );
+    return A.some(arithParts, (part) => classifyFloatExpr(part, ctx));
   }
 
   if (last?.kind === "punct" && last.text === ")") {
@@ -1083,11 +1609,7 @@ const classifyFloatExpr = (
           fnTok.text === "clamp" ||
           fnTok.text === "signum"
         ) {
-          return classifyFloatExpr(
-            slice.slice(0, fnNameIdx - 1),
-            floatVars,
-            ctx
-          );
+          return classifyFloatExpr(slice.slice(0, fnNameIdx - 1), ctx);
         }
         return false;
       }
@@ -1112,7 +1634,7 @@ const classifyFloatExpr = (
   }
 
   if (last?.kind === "ident" && prev?.kind === "punct" && prev.text === ".") {
-    return floatVars.has(last.text);
+    return isFloatVar(ctx, last.text);
   }
 
   const fullPath = readPathAt(slice, 0);
@@ -1124,10 +1646,10 @@ const classifyFloatExpr = (
     if (
       resolved.length === 1 &&
       FLOAT_HAZARD_CONSTS.has(leaf) &&
-      (ctx.wildcards.has("std::f64") ||
-        ctx.wildcards.has("std::f32") ||
-        ctx.wildcards.has("core::f64") ||
-        ctx.wildcards.has("core::f32"))
+      (hasWildcard(ctx, "std::f64") ||
+        hasWildcard(ctx, "std::f32") ||
+        hasWildcard(ctx, "core::f64") ||
+        hasWildcard(ctx, "core::f32"))
     )
       return true;
   }
@@ -1136,17 +1658,39 @@ const classifyFloatExpr = (
 };
 
 const isDefiniteNonFloatExpr = (
-  rawSlice: ReadonlyArray<RustToken>
+  rawSlice: ReadonlyArray<RustToken>,
+  ctx?: UseContext,
+  allowIntLiteral = false
 ): boolean => {
   const slice = unwrapParens(rawSlice);
   if (slice.length === 0) return false;
+  const head = slice[0];
+  if (
+    allowIntLiteral &&
+    head?.kind === "punct" &&
+    (head.text === "&" ||
+      head.text === "*" ||
+      head.text === "-" ||
+      head.text === "+")
+  ) {
+    const rest =
+      head.text === "&" && isKw(slice[1], "mut")
+        ? slice.slice(2)
+        : slice.slice(1);
+    return isDefiniteNonFloatExpr(rest, ctx, allowIntLiteral);
+  }
   if (slice.length === 1) {
     const only = slice[0];
     if (only === undefined) return false;
     if (only.kind === "str" || only.kind === "char") return true;
+    if (isKw(only, "true") || isKw(only, "false")) return true;
+    if (allowIntLiteral && only.kind === "number" && only.isFloat !== true)
+      return true;
     if (
+      allowIntLiteral &&
       only.kind === "ident" &&
-      (only.text === "true" || only.text === "false")
+      ctx !== undefined &&
+      isNonFloatVar(ctx, only.text)
     )
       return true;
     return false;
@@ -1154,8 +1698,7 @@ const isDefiniteNonFloatExpr = (
   const last = slice[slice.length - 1];
   const prev = slice[slice.length - 2];
   if (
-    prev?.kind === "ident" &&
-    prev.text === "as" &&
+    isKw(prev, "as") &&
     last?.kind === "ident" &&
     FLOAT_NON_FLOAT_CAST_TYPES.has(last.text)
   )
@@ -1169,6 +1712,28 @@ const isDefiniteNonFloatExpr = (
   )
     return true;
   return false;
+};
+
+const splitTopLevelCommas = (
+  slice: ReadonlyArray<RustToken>
+): ReadonlyArray<ReadonlyArray<RustToken>> => {
+  const parts: Array<ReadonlyArray<RustToken>> = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < slice.length; i += 1) {
+    const t = slice[i];
+    if (t?.kind === "punct") {
+      if (t.text === "(" || t.text === "[" || t.text === "{") depth += 1;
+      else if (t.text === ")" || t.text === "]" || t.text === "}")
+        depth = Math.max(0, depth - 1);
+      else if (t.text === "," && depth === 0) {
+        parts.push(slice.slice(start, i));
+        start = i + 1;
+      }
+    }
+  }
+  if (start < slice.length) parts.push(slice.slice(start));
+  return parts;
 };
 
 const CMP_BOUNDARY_PUNCT = new Set([
@@ -1291,140 +1856,89 @@ const extractRhsOperand = (
   return tokens.slice(opIdx + 1, end);
 };
 
-const collectBindings = (
+const isDirectHashAnnotatedLet = (
   tokens: ReadonlyArray<RustToken>,
+  callIdx: number,
   ctx: UseContext
-): {
-  readonly hashVars: ReadonlySet<string>;
-  readonly floatVars: ReadonlySet<string>;
-} => {
-  const hashVars = new Set<string>();
-  const floatVars = new Set<string>();
-
-  const scanTypeAt = (start: number): "hash" | "float" | undefined => {
-    let i = start;
-    while (
-      i < tokens.length &&
-      ((tokens[i]?.kind === "punct" && tokens[i]?.text === "&") ||
-        tokens[i]?.kind === "lifetime" ||
-        (tokens[i]?.kind === "ident" && tokens[i]?.text === "mut"))
-    ) {
-      i += 1;
-    }
-    const p = readPathAt(tokens, i);
-    if (p === undefined) return undefined;
-    const resolved = resolvePath(p.segments, ctx);
-    const leaf = resolved[resolved.length - 1];
-    if (leaf === "f64" || leaf === "f32") return "float";
-    if (isHashTypePath(resolved, ctx)) return "hash";
+): string | undefined => {
+  let letIdx = -1;
+  for (let k = callIdx - 1; k >= 0; k -= 1) {
+    const kt = tokens[k];
     if (
-      (leaf === "Option" ||
-        leaf === "Result" ||
-        leaf === "Box" ||
-        leaf === "Arc" ||
-        leaf === "Rc" ||
-        leaf === "Mutex" ||
-        leaf === "RwLock" ||
-        leaf === "RefCell") &&
-      tokens[p.end + 1]?.kind === "punct" &&
-      tokens[p.end + 1]?.text === "<"
-    ) {
-      const inner = scanTypeAt(p.end + 2);
-      if (inner === "hash") return "hash";
+      kt?.kind === "punct" &&
+      (kt.text === ";" || kt.text === "{" || kt.text === "}")
+    )
+      break;
+    if (isKw(kt, "let")) {
+      letIdx = k;
+      break;
     }
+  }
+  if (letIdx < 0) return undefined;
+  let nmIdx = letIdx + 1;
+  if (isKw(tokens[nmIdx], "mut")) nmIdx += 1;
+  const nmTok = tokens[nmIdx];
+  if (
+    nmTok?.kind !== "ident" ||
+    tokens[nmIdx + 1]?.kind !== "punct" ||
+    tokens[nmIdx + 1]?.text !== ":"
+  )
     return undefined;
+  let ti = nmIdx + 2;
+  while (
+    ti < callIdx &&
+    ((tokens[ti]?.kind === "punct" && tokens[ti]?.text === "&") ||
+      tokens[ti]?.kind === "lifetime" ||
+      isKw(tokens[ti], "mut"))
+  ) {
+    ti += 1;
+  }
+  const tp = readPathAt(tokens, ti);
+  if (tp === undefined) return undefined;
+  const check = (
+    p: { readonly segments: ReadonlyArray<string> },
+    c: UseContext,
+    visited: ReadonlySet<string>,
+    depth: number
+  ): boolean => {
+    if (depth > MAX_TYPE_ALIAS_DEPTH) return false;
+    const res = resolvePath(p.segments, c);
+    if (isHashTypePath(res, c)) return true;
+    if (p.segments.length === 1) {
+      const name = p.segments[0] ?? "";
+      const alias = lookupTypeAlias(c, name);
+      if (alias !== undefined) {
+        const key = `${String(alias.scopeId)}:${name}`;
+        if (!visited.has(key)) {
+          const next = new Set(visited);
+          next.add(key);
+          const ap = readPathAt(alias.rhs, 0);
+          if (ap !== undefined)
+            return check(
+              ap,
+              { scopes: c.scopes, scopeId: alias.scopeId },
+              next,
+              depth + 1
+            );
+        }
+      }
+    }
+    return false;
   };
-
-  for (let i = 0; i < tokens.length; i += 1) {
-    if (inRanges(ctx.useRanges, i)) continue;
-    const t = tokens[i];
-    if (t?.kind !== "ident") continue;
-    if (tokens[i + 1]?.kind === "punct" && tokens[i + 1]?.text === ":") {
-      const prev = tokens[i - 1];
-      const looksLikeDecl =
-        prev === undefined ||
-        (prev.kind === "punct" &&
-          (prev.text === "(" ||
-            prev.text === "," ||
-            prev.text === "{" ||
-            prev.text === ";")) ||
-        (prev.kind === "ident" &&
-          (prev.text === "let" ||
-            prev.text === "mut" ||
-            prev.text === "pub" ||
-            prev.text === "static" ||
-            prev.text === "const"));
-      if (looksLikeDecl) {
-        const ty = scanTypeAt(i + 2);
-        if (ty === "hash") hashVars.add(t.text);
-        else if (ty === "float") floatVars.add(t.text);
-      }
-    }
-  }
-
-  for (let pass = 0; pass < 2; pass += 1) {
-    for (let i = 0; i < tokens.length; i += 1) {
-      if (inRanges(ctx.useRanges, i)) continue;
-      if (tokens[i]?.kind !== "ident" || tokens[i]?.text !== "let") continue;
-      let k = i + 1;
-      if (tokens[k]?.kind === "ident" && tokens[k]?.text === "mut") k += 1;
-      const nameTok = tokens[k];
-      if (nameTok?.kind !== "ident") continue;
-      let eqIdx = k + 1;
-      while (
-        eqIdx < tokens.length &&
-        !(tokens[eqIdx]?.kind === "punct" && tokens[eqIdx]?.text === "=") &&
-        !(tokens[eqIdx]?.kind === "punct" && tokens[eqIdx]?.text === ";")
-      ) {
-        eqIdx += 1;
-      }
-      if (tokens[eqIdx]?.kind !== "punct" || tokens[eqIdx]?.text !== "=")
-        continue;
-      let semi = eqIdx + 1;
-      let depth = 0;
-      while (semi < tokens.length) {
-        const cur = tokens[semi];
-        if (cur?.kind === "punct") {
-          if (cur.text === "(" || cur.text === "[" || cur.text === "{")
-            depth += 1;
-          else if (cur.text === ")" || cur.text === "]" || cur.text === "}")
-            depth = Math.max(0, depth - 1);
-          else if (cur.text === ";" && depth === 0) break;
-        }
-        semi += 1;
-      }
-      const initSlice = tokens.slice(eqIdx + 1, semi);
-      if (initSlice.length === 0) continue;
-      if (classifyFloatExpr(initSlice, floatVars, ctx))
-        floatVars.add(nameTok.text);
-      const initPath = readPathAt(initSlice, 0);
-      if (initPath !== undefined) {
-        const resolved = resolvePath(initPath.segments, ctx);
-        const owner = resolved.slice(0, -1);
-        if (isHashTypePath(owner, ctx)) hashVars.add(nameTok.text);
-      }
-      for (let j = 0; j < initSlice.length; j += 1) {
-        if (
-          initSlice[j]?.kind === "ident" &&
-          initSlice[j]?.text === "collect" &&
-          initSlice[j + 1]?.kind === "punct" &&
-          initSlice[j + 1]?.text === "::" &&
-          initSlice[j + 2]?.kind === "punct" &&
-          initSlice[j + 2]?.text === "<"
-        ) {
-          const tp = readPathAt(initSlice, j + 3);
-          if (
-            tp !== undefined &&
-            isHashTypePath(resolvePath(tp.segments, ctx), ctx)
-          )
-            hashVars.add(nameTok.text);
-        }
-      }
-    }
-  }
-
-  return { hashVars, floatVars };
+  return check(tp, ctx, new Set(), 0) ? nmTok.text : undefined;
 };
+
+const SORT_FLOW_KEYWORDS = new Set([
+  "if",
+  "else",
+  "match",
+  "loop",
+  "while",
+  "for",
+  "return",
+  "break",
+  "continue",
+]);
 
 const statementEnd = (
   tokens: ReadonlyArray<RustToken>,
@@ -1451,8 +1965,7 @@ const isCollectedIntoSortedVar = (
 ): boolean => {
   for (let i = iterIdx; i < stmtEndIdx; i += 1) {
     if (
-      tokens[i]?.kind === "ident" &&
-      tokens[i]?.text === "collect" &&
+      isKw(tokens[i], "collect") &&
       tokens[i + 1]?.kind === "punct" &&
       tokens[i + 1]?.text === "::" &&
       tokens[i + 2]?.kind === "punct" &&
@@ -1471,36 +1984,59 @@ const isCollectedIntoSortedVar = (
       (t.text === ";" || t.text === "{" || t.text === "}")
     )
       break;
-    if (t?.kind === "ident" && t.text === "let") {
+    if (isKw(t, "let")) {
       letIdx = i;
       break;
     }
   }
   if (letIdx < 0) return false;
   let nameIdx = letIdx + 1;
-  if (tokens[nameIdx]?.kind === "ident" && tokens[nameIdx]?.text === "mut")
-    nameIdx += 1;
-  const boundName =
-    tokens[nameIdx]?.kind === "ident" ? tokens[nameIdx]?.text : undefined;
-  if (boundName === undefined) return false;
-  let braceDepth = 0;
+  if (isKw(tokens[nameIdx], "mut")) nameIdx += 1;
+  const boundTok = tokens[nameIdx];
+  if (boundTok?.kind !== "ident") return false;
+  const boundName = boundTok.text;
+  const endTok = tokens[stmtEndIdx];
+  if (endTok?.kind !== "punct" || endTok.text !== ";") return false;
   for (let i = stmtEndIdx + 1; i < tokens.length; i += 1) {
     const t = tokens[i];
-    if (t?.kind === "punct") {
-      if (t.text === "{") braceDepth += 1;
-      else if (t.text === "}") {
-        if (braceDepth === 0) break;
-        braceDepth -= 1;
-      }
-    }
+    if (t === undefined) return false;
+    if (t.kind === "punct" && (t.text === "{" || t.text === "}")) return false;
     if (
-      t?.kind === "ident" &&
-      t.text === boundName &&
-      tokens[i + 1]?.kind === "punct" &&
-      tokens[i + 1]?.text === "." &&
-      tokens[i + 2]?.kind === "ident" &&
-      SORT_METHODS.has(tokens[i + 2]?.text ?? "")
-    ) {
+      t.kind === "ident" &&
+      t.isRaw !== true &&
+      SORT_FLOW_KEYWORDS.has(t.text)
+    )
+      return false;
+    if (t.kind === "ident" && t.text === boundName) {
+      const prev = tokens[i - 1];
+      if (prev?.kind === "punct" && (prev.text === "." || prev.text === "::"))
+        continue;
+      const isSortStmt =
+        prev?.kind === "punct" &&
+        prev.text === ";" &&
+        tokens[i + 1]?.kind === "punct" &&
+        tokens[i + 1]?.text === "." &&
+        tokens[i + 2]?.kind === "ident" &&
+        tokens[i + 2]?.isRaw !== true &&
+        SORT_METHODS.has(tokens[i + 2]?.text ?? "") &&
+        tokens[i + 3]?.kind === "punct" &&
+        tokens[i + 3]?.text === "(";
+      if (!isSortStmt) return false;
+      const closeArgs = findMatchingClose(tokens, i + 3, "(", ")");
+      if (closeArgs < 0) return false;
+      for (let a = i + 4; a < closeArgs; a += 1) {
+        const at = tokens[a];
+        const aprev = tokens[a - 1];
+        if (
+          at?.kind === "ident" &&
+          at.text === boundName &&
+          !(
+            aprev?.kind === "punct" &&
+            (aprev.text === "." || aprev.text === "::")
+          )
+        )
+          return false;
+      }
       return true;
     }
   }
@@ -1548,16 +2084,16 @@ export const analyzeRustStdSource = (input: {
   }
 
   const tokens = lex.tokens;
-  const ctx = collectUseImports(tokens);
-  const { hashVars, floatVars } = collectBindings(tokens, ctx);
+  const scopes = buildScopeTable(tokens);
   const macroRanges: Array<readonly [number, number]> = [];
 
   for (let i = 0; i < tokens.length; i += 1) {
-    if (inRanges(ctx.useRanges, i)) continue;
+    if (inRanges(scopes.useRanges, i)) continue;
     const tok = tokens[i];
     if (tok === undefined) continue;
+    const ctx = scopeCtx(scopes, i);
 
-    if (tok.kind === "ident" && tok.text === "static") {
+    if (isKw(tok, "static")) {
       if (inRanges(macroRanges, i)) continue;
       const next = tokens[i + 1];
       if (next?.kind === "ident" && next.text === "mut") {
@@ -1735,8 +2271,9 @@ export const analyzeRustStdSource = (input: {
                   if (tokens[f]?.kind !== "ident") continue;
                   const fp = readPathAt(tokens, f);
                   if (fp === undefined) continue;
-                  const resolved = resolvePath(fp.segments, ctx);
-                  if (isHashTypePath(resolved, ctx)) {
+                  const fCtx = scopeCtx(scopes, f);
+                  const resolved = resolvePath(fp.segments, fCtx);
+                  if (isHashTypePath(resolved, fCtx)) {
                     record({
                       kind: "hashmap-nondeterminism",
                       code: "PROOFSEAM_NONDETERMINISM",
@@ -1785,14 +2322,14 @@ export const analyzeRustStdSource = (input: {
         }
         const t0 = tokens[targetIdx];
         let matchedName: string | undefined;
-        if (t0?.kind === "ident" && hashVars.has(t0.text)) {
+        if (t0?.kind === "ident" && isHashVar(ctx, t0.text)) {
           matchedName = t0.text;
         } else if (
           t0?.kind === "ident" &&
           tokens[targetIdx + 1]?.kind === "punct" &&
           tokens[targetIdx + 1]?.text === "." &&
           tokens[targetIdx + 2]?.kind === "ident" &&
-          hashVars.has(tokens[targetIdx + 2]?.text ?? "")
+          hasHashField(ctx, tokens[targetIdx + 2]?.text ?? "")
         ) {
           matchedName = `${t0.text}.${tokens[targetIdx + 2]?.text ?? ""}`;
         }
@@ -1830,16 +2367,19 @@ export const analyzeRustStdSource = (input: {
         tokens[closeArgs + 3]?.kind === "punct" &&
         tokens[closeArgs + 3]?.text === "("
       ) {
-        const unwrapName = tokens[closeArgs + 2]?.text ?? "unwrap";
-        record({
-          kind: "float-equality-or-nan",
-          code: "PROOFSEAM_UNSAFE_CODE",
-          file: filename,
-          line: tokens[i + 1]?.line ?? tok.line,
-          column: tokens[i + 1]?.column ?? tok.column,
-          symbol: `partial_cmp.${unwrapName}`,
-          message: `[rust:float-equality-or-nan] .partial_cmp(...).${unwrapName}() panics on NaN; use .total_cmp(...) or handle None explicitly`,
-        });
+        const recv = extractLhsOperand(tokens, i);
+        if (!isDefiniteNonFloatExpr(recv, ctx, true)) {
+          const unwrapName = tokens[closeArgs + 2]?.text ?? "unwrap";
+          record({
+            kind: "float-equality-or-nan",
+            code: "PROOFSEAM_UNSAFE_CODE",
+            file: filename,
+            line: tokens[i + 1]?.line ?? tok.line,
+            column: tokens[i + 1]?.column ?? tok.column,
+            symbol: `partial_cmp.${unwrapName}`,
+            message: `[rust:float-equality-or-nan] .partial_cmp(...).${unwrapName}() panics on NaN; use .total_cmp(...) or handle None explicitly`,
+          });
+        }
       }
       continue;
     }
@@ -1853,7 +2393,7 @@ export const analyzeRustStdSource = (input: {
       tokens[i + 2]?.text === "("
     ) {
       const recv = tokens[i - 1];
-      if (recv?.kind === "ident" && hashVars.has(recv.text)) {
+      if (recv?.kind === "ident" && isHashVar(ctx, recv.text)) {
         const endIdx = statementEnd(tokens, i);
         if (!isCollectedIntoSortedVar(tokens, i, endIdx)) {
           const method = tokens[i + 1]?.text ?? "iter";
@@ -1903,40 +2443,17 @@ export const analyzeRustStdSource = (input: {
         tokens[i + 2]?.kind === "punct" &&
         tokens[i + 2]?.text === "("
       ) {
-        let letIdx = -1;
-        for (let k = i - 1; k >= 0; k -= 1) {
-          const kt = tokens[k];
-          if (
-            kt?.kind === "punct" &&
-            (kt.text === ";" || kt.text === "{" || kt.text === "}")
-          )
-            break;
-          if (kt?.kind === "ident" && kt.text === "let") {
-            letIdx = k;
-            break;
-          }
-        }
-        if (letIdx >= 0) {
-          let nmIdx = letIdx + 1;
-          if (tokens[nmIdx]?.kind === "ident" && tokens[nmIdx]?.text === "mut")
-            nmIdx += 1;
-          const nmTok = tokens[nmIdx];
-          if (
-            nmTok?.kind === "ident" &&
-            tokens[nmIdx + 1]?.kind === "punct" &&
-            tokens[nmIdx + 1]?.text === ":" &&
-            hashVars.has(nmTok.text)
-          ) {
-            record({
-              kind: "hashmap-nondeterminism",
-              code: "PROOFSEAM_NONDETERMINISM",
-              file: filename,
-              line: tokens[i + 1]?.line ?? tok.line,
-              column: tokens[i + 1]?.column ?? tok.column,
-              symbol: `collect:${nmTok.text}`,
-              message: `[rust:hashmap-nondeterminism] Collecting into HashMap/HashSet ${nmTok.text} uses nondeterministic RandomState hashing; use BTreeMap/BTreeSet`,
-            });
-          }
+        const nm = isDirectHashAnnotatedLet(tokens, i, ctx);
+        if (nm !== undefined) {
+          record({
+            kind: "hashmap-nondeterminism",
+            code: "PROOFSEAM_NONDETERMINISM",
+            file: filename,
+            line: tokens[i + 1]?.line ?? tok.line,
+            column: tokens[i + 1]?.column ?? tok.column,
+            symbol: `collect:${nm}`,
+            message: `[rust:hashmap-nondeterminism] Collecting into HashMap/HashSet ${nm} uses nondeterministic RandomState hashing; use BTreeMap/BTreeSet`,
+          });
         }
       }
       continue;
@@ -1946,10 +2463,9 @@ export const analyzeRustStdSource = (input: {
       const lhs = extractLhsOperand(tokens, i);
       const rhs = extractRhsOperand(tokens, i);
       if (
-        !isDefiniteNonFloatExpr(lhs) &&
-        !isDefiniteNonFloatExpr(rhs) &&
-        (classifyFloatExpr(lhs, floatVars, ctx) ||
-          classifyFloatExpr(rhs, floatVars, ctx))
+        !isDefiniteNonFloatExpr(lhs, ctx) &&
+        !isDefiniteNonFloatExpr(rhs, ctx) &&
+        (classifyFloatExpr(lhs, ctx) || classifyFloatExpr(rhs, ctx))
       ) {
         record({
           kind: "float-equality-or-nan",
@@ -2005,7 +2521,7 @@ export const analyzeRustStdSource = (input: {
 
       if (
         last === "partial_cmp" &&
-        prevSeg === "PartialOrd" &&
+        (prevSeg === "PartialOrd" || prevSeg === "f64" || prevSeg === "f32") &&
         nextTok?.kind === "punct" &&
         nextTok.text === "("
       ) {
@@ -2016,17 +2532,29 @@ export const analyzeRustStdSource = (input: {
           tokens[closeArgs + 1]?.text === "." &&
           tokens[closeArgs + 2]?.kind === "ident" &&
           (tokens[closeArgs + 2]?.text === "unwrap" ||
-            tokens[closeArgs + 2]?.text === "expect")
+            tokens[closeArgs + 2]?.text === "expect") &&
+          tokens[closeArgs + 3]?.kind === "punct" &&
+          tokens[closeArgs + 3]?.text === "("
         ) {
-          record({
-            kind: "float-equality-or-nan",
-            code: "PROOFSEAM_UNSAFE_CODE",
-            file: filename,
-            line: pathHit.line,
-            column: pathHit.column,
-            symbol: `PartialOrd::partial_cmp.${tokens[closeArgs + 2]?.text ?? "unwrap"}`,
-            message: `[rust:float-equality-or-nan] PartialOrd::partial_cmp(...).${tokens[closeArgs + 2]?.text ?? "unwrap"}() panics on NaN; use total_cmp`,
-          });
+          const args = splitTopLevelCommas(
+            tokens.slice(pathHit.end + 2, closeArgs)
+          );
+          const isKnownNonFloatCall =
+            prevSeg === "PartialOrd" &&
+            args.length > 0 &&
+            A.every(args, (arg) => isDefiniteNonFloatExpr(arg, ctx, true));
+          if (!isKnownNonFloatCall) {
+            const unwrapName = tokens[closeArgs + 2]?.text ?? "unwrap";
+            record({
+              kind: "float-equality-or-nan",
+              code: "PROOFSEAM_UNSAFE_CODE",
+              file: filename,
+              line: pathHit.line,
+              column: pathHit.column,
+              symbol: `${prevSeg}::partial_cmp.${unwrapName}`,
+              message: `[rust:float-equality-or-nan] ${prevSeg}::partial_cmp(...).${unwrapName}() panics on NaN; use total_cmp`,
+            });
+          }
         }
       }
 
@@ -2046,10 +2574,10 @@ export const analyzeRustStdSource = (input: {
       } else if (
         resolved.length === 1 &&
         FLOAT_HAZARD_CONSTS.has(last) &&
-        (ctx.wildcards.has("std::f64") ||
-          ctx.wildcards.has("std::f32") ||
-          ctx.wildcards.has("core::f64") ||
-          ctx.wildcards.has("core::f32"))
+        (hasWildcard(ctx, "std::f64") ||
+          hasWildcard(ctx, "std::f32") ||
+          hasWildcard(ctx, "core::f64") ||
+          hasWildcard(ctx, "core::f32"))
       ) {
         record({
           kind: "float-equality-or-nan",
@@ -2103,6 +2631,21 @@ export const analyzeRustStdSource = (input: {
         }
       }
 
+      if (prevSeg === "Default" && last === "default") {
+        const nm = isDirectHashAnnotatedLet(tokens, i, ctx);
+        if (nm !== undefined) {
+          record({
+            kind: "hashmap-nondeterminism",
+            code: "PROOFSEAM_NONDETERMINISM",
+            file: filename,
+            line: pathHit.line,
+            column: pathHit.column,
+            symbol: `Default::default:${nm}`,
+            message: `[rust:hashmap-nondeterminism] Default-initializing HashMap/HashSet ${nm} uses nondeterministic RandomState hashing; use BTreeMap/BTreeSet`,
+          });
+        }
+      }
+
       if (prevSeg === "RandomState" && (last === "new" || last === "default")) {
         record({
           kind: "hashmap-nondeterminism",
@@ -2124,7 +2667,7 @@ export const analyzeRustStdSource = (input: {
         if (closeArgs > pathHit.end + 1) {
           for (let a = pathHit.end + 2; a < closeArgs; a += 1) {
             const at = tokens[a];
-            if (at?.kind === "ident" && hashVars.has(at.text)) {
+            if (at?.kind === "ident" && isHashVar(ctx, at.text)) {
               record({
                 kind: "hashmap-nondeterminism",
                 code: "PROOFSEAM_NONDETERMINISM",
@@ -2140,10 +2683,14 @@ export const analyzeRustStdSource = (input: {
         }
       }
 
+      const isTypeAnnotation =
+        prev?.kind === "punct" && (prev.text === "->" || prev.text === ":");
       const isWallClock =
         (last === "SystemTime" &&
+          !isTypeAnnotation &&
           (resolved.length === 1 || prevSeg === "time")) ||
         (prevSeg === "SystemTime" &&
+          last !== "UNIX_EPOCH" &&
           (resolved.length === 2 ||
             resolved[resolved.length - 3] === "time")) ||
         (last === "Instant" && (resolved.length === 1 || prevSeg === "time")) ||
@@ -2157,6 +2704,7 @@ export const analyzeRustStdSource = (input: {
         prevSeg === "OsRng" ||
         last === "from_entropy" ||
         last === "from_os_rng" ||
+        last === "try_from_os_rng" ||
         (prevSeg === "rand" &&
           isCallOrPath &&
           (last === "rng" ||
@@ -2170,7 +2718,7 @@ export const analyzeRustStdSource = (input: {
             last === "random_bool" ||
             last === "random_range" ||
             last === "random_iter") &&
-          ctx.wildcards.has("rand") &&
+          hasWildcard(ctx, "rand") &&
           nextTok?.kind === "punct" &&
           (nextTok.text === "(" || nextTok.text === "::")) ||
         (prevSeg === "getrandom" && isCallOrPath) ||

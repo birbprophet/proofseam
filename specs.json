@@ -26201,7 +26201,7 @@
         },
         {
           "file": "packages/core/src/witness/rust-std-analyze.ts",
-          "find": "        (classifyFloatExpr(lhs, floatVars, ctx) ||\n          classifyFloatExpr(rhs, floatVars, ctx))",
+          "find": "        (classifyFloatExpr(lhs, ctx) || classifyFloatExpr(rhs, ctx))",
           "replace": "        false",
           "killedBy": "detects float equality, partial_cmp().unwrap(), and NaN/INFINITY hazards while permitting integer equality and total_cmp/to_bits"
         },

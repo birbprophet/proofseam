@@ -864,13 +864,31 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   if (operation === "update" || (operation === "check" && hasB)) {
     if (!hasB) return done(`Baseline not found: ${bf}`, 2);
     const baseline = yield* analyzeIo(() => readUtf8Strict(bf));
+    const decodedBase = yield* decB(baseline);
+    const foundFiles = new Set(
+      A.map(fs0, (f) => C.toSourcePath({ path: f.file, separator: p.sep }))
+    );
+    const inLang = (file: string) => srcRe.test(file) || foundFiles.has(file);
+    const scopedEntries = A.filter(decodedBase.entries, (e) =>
+      inLang(C.toSourcePath({ path: e.file, separator: p.sep }))
+    );
+    const preservedEntries = A.filter(
+      decodedBase.entries,
+      (e) => !inLang(C.toSourcePath({ path: e.file, separator: p.sep }))
+    );
+    const scopedBase = yield* E.fromResult(
+      C.makeBaselineManifest(scopedEntries)
+    );
     const r = C.ratchetBaseline({
-      baseline: yield* decB(baseline),
+      baseline: scopedBase,
       findings: fs0,
       scope,
       separator: p.sep,
     });
-    const nx = yield* E.fromResult(r.next);
+    const rNext = yield* E.fromResult(r.next);
+    const nx = yield* E.fromResult(
+      C.makeBaselineManifest([...rNext.entries, ...preservedEntries])
+    );
     if (operation === "update" && r.ok) yield* wr(bf, `${yield* encB(nx)}\n`);
     return done(
       r.ok

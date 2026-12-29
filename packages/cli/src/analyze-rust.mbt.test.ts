@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -74,6 +75,9 @@ const decodeAnalyze = Schema.decodeUnknownEffect(
 );
 const decodeWitness = Schema.decodeUnknownEffect(
   Schema.fromJsonString(W.AnalysisReport)
+);
+const decodeBaseline = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(C.BaselineManifest)
 );
 
 const expectedForLang = (lang: "omitted" | "ts" | "rust" | "auto") => {
@@ -433,6 +437,129 @@ it.live(
         const ratRep = yield* decodeAnalyze(ratcheted.output);
         assert.strictEqual(ratRep.baseline.entryCount, 0);
         assert.deepStrictEqual(ratRep.baseline.resolved, ["src/a.rs"]);
+
+        const langScopeVerdict = yield* exhaustive({
+          axes: {
+            via: ["cli", "witness"] as const,
+            updateLang: ["rust", "ts"] as const,
+          },
+          prop: ({ via, updateLang }) =>
+            Effect.gen(function* () {
+              const mixed = plant(dir, {
+                "a.ts": TS_DIRTY,
+                "b.rs": RUST_DIRTY,
+              });
+              const fixedFile = updateLang === "rust" ? "b.rs" : "a.ts";
+              const keptFile = updateLang === "rust" ? "a.ts" : "b.rs";
+              const fixedSrc =
+                updateLang === "rust" ? RUST_CLEAN : "export const ok = 1;\n";
+
+              if (via === "cli") {
+                const initAuto = yield* runCli([
+                  "analyze",
+                  "--cwd",
+                  mixed,
+                  "--lang",
+                  "auto",
+                  "--baseline",
+                  "init",
+                  "--json",
+                ]);
+                assert.strictEqual(initAuto.exitCode, 0);
+                const initAutoRep = yield* decodeAnalyze(initAuto.output);
+                assert.strictEqual(initAutoRep.baseline.entryCount, 2);
+
+                putFile(mixed)(fixedFile, fixedSrc);
+                const upd = yield* runCli([
+                  "analyze",
+                  "--cwd",
+                  mixed,
+                  "--lang",
+                  updateLang,
+                  "--baseline",
+                  "update",
+                  "--json",
+                ]);
+                assert.strictEqual(upd.exitCode, 0);
+                const updRep = yield* decodeAnalyze(upd.output);
+                assert.strictEqual(updRep.baseline.entryCount, 1);
+                assert.deepStrictEqual(updRep.baseline.resolved, [fixedFile]);
+
+                const verifyAuto = yield* runCli([
+                  "analyze",
+                  "--cwd",
+                  mixed,
+                  "--lang",
+                  "auto",
+                  "--json",
+                ]);
+                assert.strictEqual(verifyAuto.exitCode, 0);
+                const verifyAutoRep = yield* decodeAnalyze(verifyAuto.output);
+                assert.strictEqual(verifyAutoRep.baseline.entryCount, 1);
+                const rawBase = yield* decodeBaseline(
+                  fs.readFileSync(
+                    path.join(mixed, "proofseam-baseline.json"),
+                    "utf8"
+                  )
+                );
+                assert.deepStrictEqual(
+                  Arr.map(rawBase.entries, (e) => e.file),
+                  [keptFile]
+                );
+                return;
+              }
+
+              const initW = yield* W.runCli([
+                "analyze",
+                "--cwd",
+                mixed,
+                "--lang",
+                "auto",
+                "--baseline",
+                "init",
+                "--json",
+              ]);
+              assert.strictEqual(initW.exitCode, 0);
+
+              putFile(mixed)(fixedFile, fixedSrc);
+              const updW = yield* W.runCli([
+                "analyze",
+                "--cwd",
+                mixed,
+                "--lang",
+                updateLang,
+                "--baseline",
+                "update",
+                "--json",
+              ]);
+              assert.strictEqual(updW.exitCode, 0);
+              const rawBase = yield* decodeBaseline(
+                fs.readFileSync(
+                  path.join(mixed, "proofseam-baseline.json"),
+                  "utf8"
+                )
+              );
+              assert.deepStrictEqual(
+                Arr.map(rawBase.entries, (e) => e.file),
+                [keptFile]
+              );
+
+              const verifyW = yield* W.runCli([
+                "analyze",
+                "--cwd",
+                mixed,
+                "--lang",
+                "auto",
+                "--json",
+              ]);
+              assert.strictEqual(verifyW.exitCode, 0);
+            }),
+        });
+        assert.strictEqual(
+          langScopeVerdict._tag,
+          "Passed",
+          JSON.stringify(langScopeVerdict)
+        );
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT

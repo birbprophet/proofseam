@@ -618,13 +618,35 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     const b = yield* decBase(rawBase).pipe(
       E.mapError((e) => fail("schema", `Invalid baseline: ${String(e)}`))
     );
+    const langRe = W.sourceReForLang(lang);
+    const foundFiles = new Set(
+      A.map(raw, (f) => C.toSourcePath({ path: f.file, separator: path.sep }))
+    );
+    const inLang = (file: string) =>
+      langRe.test(file) ||
+      (math.mathPaths !== undefined &&
+        C.isMathPathMatch({ mathPaths: math.mathPaths, file })) ||
+      foundFiles.has(file);
+    const scopedEntries = A.filter(b.entries, (e) =>
+      inLang(C.toSourcePath({ path: e.file, separator: path.sep }))
+    );
+    const preservedEntries = A.filter(
+      b.entries,
+      (e) => !inLang(C.toSourcePath({ path: e.file, separator: path.sep }))
+    );
+    const scopedBase = yield* E.fromResult(
+      C.makeBaselineManifest(scopedEntries)
+    ).pipe(E.mapError(schemaFail));
     const rat = C.ratchetBaseline({
-      baseline: b,
+      baseline: scopedBase,
       findings: raw,
       scope,
       separator: path.sep,
     });
-    const next = yield* E.fromResult(rat.next).pipe(E.mapError(schemaFail));
+    const ratNext = yield* E.fromResult(rat.next).pipe(E.mapError(schemaFail));
+    const next = yield* E.fromResult(
+      C.makeBaselineManifest([...ratNext.entries, ...preservedEntries])
+    ).pipe(E.mapError(schemaFail));
     const regs = A.map(rat.regressions, (f) => enrich(f, fxLines));
     const wrote = operation === "update" && rat.ok;
     if (wrote) yield* saveBase(basePath, next);
