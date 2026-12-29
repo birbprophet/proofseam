@@ -388,6 +388,7 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           observed: optS("observed"),
           cwd: optS("cwd"),
           script: Flag.String("script").pipe(Flag.atLeast(0)),
+          governance: Flag.String("governance").pipe(Flag.atLeast(0)),
           replace: Flag.String("replace").pipe(Flag.atLeast(0)),
           allowContinueOnError: boolF("allow-continue-on-error"),
           json: boolF("json"),
