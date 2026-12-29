@@ -10,7 +10,7 @@ use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::layer::Layer;
 use super::source::{Source, hash_nat};
-use super::table::{Interner, Kept, Memo, hash2, index, pair, split};
+use super::table::{Interner, Kept, Memo, hash2, index, pair};
 use crate::level::{LevelArena, LevelId, NameId};
 use crate::nat::Nat;
 
@@ -438,15 +438,15 @@ impl<'a> Meta<'a> {
             return Ok(b);
         }
         let key = pair(a, b);
-        if let Some(known) = self.unions.get(key) {
-            return Ok(split(known).1);
+        if let Some(known) = self.unions.find(key) {
+            return Ok(known);
         }
         let mut set = self.sets.get(a).ok_or(Fail::Invalid)?.to_vec();
         set.extend(self.sets.get(b).ok_or(Fail::Invalid)?);
         set.sort_unstable();
         set.dedup();
         let id = self.param_set(set)?;
-        self.unions.set(key, pair(0, id));
+        self.unions.keep(key, id);
         Ok(id)
     }
 
@@ -748,9 +748,6 @@ impl<'a> Terms<'a> {
 
     #[inline]
     pub fn first_copy(&mut self, term: TermId, info: &Term) -> TermId {
-        if !term.is_base() || info.closed() || info.uses_far() {
-            return term;
-        }
         self.copies.first_known(self.base, term, info)
     }
 

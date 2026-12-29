@@ -56,11 +56,11 @@ impl Copies {
             let first = split(entry).1 & !COPIED;
             return TermId(if first == VARIABLE { term.0 } else { first });
         }
-        if !self.enabled || skippable(info) || index(term.0) >= terms.len() {
-            return term;
-        }
         if let Some(first) = self.far.get(term.0) {
             return TermId(first);
+        }
+        if !self.enabled || skippable(info) || index(term.0) >= terms.len() {
+            return term;
         }
         TermId(self.enter(terms, term.0, info))
     }

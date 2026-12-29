@@ -4,7 +4,7 @@ mod shared;
 use super::fail::{Fail, Res};
 use super::recall::{Found, Key};
 use super::state::{Core, STRIDE_BITS, Side};
-use super::table::{index, pair, split};
+use super::table::{index, pair};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
 use super::value::{Cell, SHORT_APP, Scope, Shape, Val};
@@ -38,8 +38,8 @@ impl Core<'_> {
             if known != Val::NONE {
                 return Ok(known);
             }
-        } else if let Some(known) = self.caches.rooted.get(pair(term.0, root)) {
-            return Ok(Val(split(known).1));
+        } else if let Some(known) = self.caches.rooted.find(pair(term.0, root)) {
+            return Ok(Val(known));
         }
         self.eval_closed(term, info, scope)
     }
@@ -51,7 +51,7 @@ impl Core<'_> {
 
     fn store_closed(&mut self, term: TermId, key: Option<u64>, value: Val) {
         if let Some(key) = key {
-            self.caches.rooted.set(key, pair(0, value.0));
+            self.caches.rooted.keep(key, value.0);
         } else if self.caches.enabled(7) {
             self.fixed.set(term, value);
         }
@@ -107,8 +107,8 @@ impl Core<'_> {
         self.charge(info.node)?;
         let value = match info.node {
             Node::App(..) => return Err(Fail::Invalid.into()),
-            Node::Lam(..) => self.heap.close(Shape::Lam, term, scope)?,
-            Node::Pi(..) => self.heap.close(Shape::Pi, term, scope)?,
+            Node::Lam(..) => self.heap.close_of(Shape::Lam, term, &info, scope)?,
+            Node::Pi(..) => self.heap.close_of(Shape::Pi, term, &info, scope)?,
             Node::Const { name, levels } => self.constant_at(name, levels, scope)?,
             Node::Sort(level) => {
                 let level = self.level_at(level, scope.root())?;
@@ -637,8 +637,8 @@ impl Core<'_> {
         if root == 0 {
             return Ok(level);
         }
-        if let Some(known) = self.caches.levels.get(pair(level.0, root)) {
-            return Ok(LevelId(split(known).1));
+        if let Some(known) = self.caches.levels.find(pair(level.0, root)) {
+            return Ok(LevelId(known));
         }
         let (params, list) = self.heap.root_parts(root).ok_or(Fail::Invalid)?;
         self.spend(u64::try_from(self.library.params(params)?.len()).unwrap_or(u64::MAX))?;
@@ -652,8 +652,8 @@ impl Core<'_> {
             return Ok(list);
         }
         let key = pair(list, root);
-        if let Some(known) = self.caches.lists.get(key) {
-            return Ok(split(known).1);
+        if let Some(known) = self.caches.lists.find(key) {
+            return Ok(known);
         }
         let mut levels = core::mem::take(&mut self.list_buffer);
         levels.clear();
@@ -668,21 +668,30 @@ impl Core<'_> {
         })();
         self.list_buffer = levels;
         let value = result?;
-        self.caches.lists.set(key, pair(0, value));
+        self.caches.lists.keep(key, value);
         Ok(value)
     }
 
     pub(super) fn const_root(&mut self, name: NameId, list: u32) -> Res<u32> {
-        let constant = *self.constant(name).ok_or(Fail::Unknown(name))?;
+        let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
+        let (params, arity) = (constant.params, constant.arity);
+        if list == 0 && arity == 0 {
+            return Ok(0);
+        }
+        if let Some(root) = self.heap.known_root(params, list) {
+            return Ok(root);
+        }
+        self.fresh_root(name, params, arity, list)
+    }
+
+    #[inline(never)]
+    fn fresh_root(&mut self, name: NameId, params: u32, arity: usize, list: u32) -> Res<u32> {
         let levels = self.heap.terms.levels(list);
-        if levels.len() != constant.arity {
+        if levels.len() != arity {
             self.fault = u32::try_from(levels.len()).unwrap_or(u32::MAX);
             return Err(Fail::Arity(name, self.fault).into());
         }
-        if list == 0 {
-            return Ok(0);
-        }
-        let names = self.params(constant.params)?;
+        let names = self.params(params)?;
         if names.len() != levels.len() {
             return Err(Fail::Invalid.into());
         }
@@ -692,10 +701,13 @@ impl Core<'_> {
         let identity = levels.iter().zip(names).all(|(&level, &name)| {
             self.levels.get(level) == Some(crate::level::Level::Param(name))
         });
-        if identity {
-            return Ok(0);
-        }
-        self.root(constant.params, list)
+        let root = if identity {
+            0
+        } else {
+            self.root(params, list)?
+        };
+        self.heap.note_root(params, list, root);
+        Ok(root)
     }
 }
 
@@ -790,3 +802,5 @@ mod eval_level_dag_test;
 mod eval_shared_test;
 #[cfg(test)]
 mod eval_spine_test;
+#[cfg(test)]
+mod root_memo_test;
