@@ -1890,6 +1890,16 @@ it.effect(
       assert.isTrue(arenaOut.packages);
       assert.isFalse(arenaOut.rust);
 
+      const kcheckBenchPlan = selectPlan({
+        files: ["packages/ops/src/kcheck-bench.ts"],
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual([...kcheckBenchPlan.ids], ["packages"]);
+      assert.isFalse(kcheckBenchPlan.fullFormal);
+      assert.isUndefined(kcheckBenchPlan.coreFiles);
+      assert.deepStrictEqual(kcheckBenchPlan.dogfoodModules, []);
+
       const manifest = yield* loadSpecsManifest(
         path.join(REPO_ROOT, "specs.json")
       );
