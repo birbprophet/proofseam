@@ -25719,8 +25719,8 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "if (ctx === \"active\") activeResets.push(hit);\n    else deadBranchResets.push(hit);",
-          "replace": "activeResets.push(hit);",
+          "find": "if (ctx === \"active\") targetList.push(hit);\n    else deadBranchResets.push(hit);",
+          "replace": "targetList.push(hit);",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
         },
         {
@@ -25779,8 +25779,8 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "isSavedOriginalRestore(bindings, node[\"right\"], hit.target)",
-          "replace": "true",
+          "find": "            isSavedOriginalRestore(\n              bindings,\n              node[\"right\"],\n              hit.target,\n              suitePath\n            )",
+          "replace": "            true",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
         },
         {
@@ -25797,14 +25797,14 @@
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "    (r) => r.kind === \"unmock\" && r.target === target",
-          "replace": "    (r) => r.kind === \"unmock\"",
+          "find": "Arr.some(covering, (r) => r.kind === \"unmock\" && r.target === target)",
+          "replace": "Arr.some(covering, (r) => r.kind === \"unmock\")",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
         },
         {
           "file": "packages/core/src/contract/test-receipt-integrity-seam.ts",
-          "find": "      scanNode(node[\"params\"], hook, \"dead\", true);\n      scanNode(node[\"body\"], hook, hook === null ? ctx : \"dead\", true);",
-          "replace": "      scanNode(node[\"body\"], hook, hook === null ? ctx : \"dead\", true);",
+          "find": "      scanNode(\n        node[\"params\"],\n        hook,\n        \"dead\",\n        true,\n        suitePath,\n        nextShadows,\n        null\n      );\n      scanNode(\n        node[\"body\"],\n        hook,\n        hook === null ? ctx : \"dead\",\n        true,\n        suitePath,\n        nextShadows,\n        null\n      );",
+          "replace": "      scanNode(\n        node[\"body\"],\n        hook,\n        hook === null ? ctx : \"dead\",\n        true,\n        suitePath,\n        nextShadows,\n        null\n      );",
           "killedBy": "rejects shared-worker global/env/mock leaks, comment spoofs, and dead-branch resets"
         },
         {

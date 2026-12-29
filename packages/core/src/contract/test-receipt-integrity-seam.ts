@@ -310,17 +310,32 @@ const checkSourcesBounds = (
     return `sources exceeds limit (${String(sources.length)} > ${String(MAX_TEST_RECEIPT_SOURCES)})`;
   }
   const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  const oversized = new Map<string, number>();
   for (const s of sources) {
     if (seen.has(s.path)) {
-      return `duplicate source path: ${s.path}`;
+      duplicates.add(s.path);
+    } else {
+      seen.add(s.path);
     }
-    seen.add(s.path);
     if (
       s.content !== null &&
       s.content.length > MAX_TEST_RECEIPT_SOURCE_CHARS
     ) {
-      return `source ${s.path} exceeds limit (${String(s.content.length)} > ${String(MAX_TEST_RECEIPT_SOURCE_CHARS)})`;
+      const prev = oversized.get(s.path) ?? 0;
+      if (s.content.length > prev) oversized.set(s.path, s.content.length);
     }
+  }
+  if (duplicates.size > 0) {
+    const sorted = sortStrings([...duplicates]);
+    return sorted.length === 1
+      ? `duplicate source path: ${sorted[0]}`
+      : `duplicate source paths: ${Arr.join(", ")(sorted)}`;
+  }
+  if (oversized.size > 0) {
+    const first = sortStrings([...oversized.keys()])[0] ?? "";
+    const len = oversized.get(first) ?? 0;
+    return `source ${first} exceeds limit (${String(len)} > ${String(MAX_TEST_RECEIPT_SOURCE_CHARS)})`;
   }
   return undefined;
 };
@@ -613,6 +628,15 @@ const isGlobalObjectExpr = (node: unknown): boolean => {
   return p !== null && p.length === 1 && isGlobalRoot(p[0] ?? "");
 };
 
+const isProcessExpr = (node: unknown): boolean => {
+  const p = memberPath(node);
+  if (p === null) return false;
+  return (
+    (p.length === 1 && p[0] === "process") ||
+    (p.length === 2 && isGlobalRoot(p[0] ?? "") && p[1] === "process")
+  );
+};
+
 const isProcessEnvExpr = (node: unknown): boolean => {
   const p = memberPath(node);
   if (p === null) return false;
@@ -625,6 +649,36 @@ const isProcessEnvExpr = (node: unknown): boolean => {
   );
 };
 
+const IDENT_SEG = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
+
+const formatSegment = (part: string): string =>
+  IDENT_SEG.test(part) ? `.${part}` : `[${canonicalJson(part)}]`;
+
+const formatStaticPath = (
+  prefix: string,
+  rest: ReadonlyArray<string>
+): string | null => {
+  if (rest.length === 0) return null;
+  let out = prefix;
+  for (const part of rest) {
+    if (part === "*") return null;
+    out += formatSegment(part);
+  }
+  return out;
+};
+
+const pathsOverlap = (a: string, b: string): boolean =>
+  a === b ||
+  Str.startsWith(`${b}.`)(a) ||
+  Str.startsWith(`${b}[`)(a) ||
+  Str.startsWith(`${a}.`)(b) ||
+  Str.startsWith(`${a}[`)(b);
+
+const suiteCovers = (hookSuite: string, mutationSuite: string): boolean =>
+  hookSuite === "" ||
+  mutationSuite === hookSuite ||
+  Str.startsWith(`${hookSuite}/`)(mutationSuite);
+
 const targetOfGlobalMember = (
   node: unknown
 ): {
@@ -634,25 +688,22 @@ const targetOfGlobalMember = (
   const p = memberPath(node);
   if (p === null || p.length < 2) return null;
   const head = p[0] ?? "";
-  if (p[0] === "process" && p[1] === "env" && p.length >= 3) {
-    const key = p[2] ?? "*";
+  if (head === "process" && p[1] === "env") {
     return {
       kind: "process-env-assign",
-      target: key === "*" ? null : `process.env.${key}`,
+      target: formatStaticPath("process.env", p.slice(2)),
     };
   }
   if (isGlobalRoot(head)) {
-    if (p[1] === "process" && p[2] === "env" && p.length >= 4) {
-      const key = p[3] ?? "*";
+    if (p[1] === "process" && p[2] === "env") {
       return {
         kind: "process-env-assign",
-        target: key === "*" ? null : `process.env.${key}`,
+        target: formatStaticPath("process.env", p.slice(3)),
       };
     }
-    const key = p[1] ?? "*";
     return {
       kind: "global-assign",
-      target: key === "*" ? null : `globalThis.${key}`,
+      target: formatStaticPath("globalThis", p.slice(1)),
     };
   }
   return null;
@@ -782,47 +833,60 @@ const collectVitestAliases = (body: ReadonlyArray<unknown>): VitestAliases => {
   return { viNames, namespaceNames, hookAliases, describeNames };
 };
 
-const viMethodOf = (callee: unknown, aliases: VitestAliases): string | null => {
+const EMPTY_STRINGS: ReadonlySet<string> = new Set();
+
+const viMethodOf = (
+  callee: unknown,
+  aliases: VitestAliases,
+  shadowed: ReadonlySet<string> = EMPTY_STRINGS
+): string | null => {
   const p = memberPath(callee);
   if (p === null) return null;
-  if (p.length === 2 && aliases.viNames.has(p[0] ?? "")) return p[1] ?? null;
-  if (
-    p.length === 3 &&
-    isGlobalRoot(p[0] ?? "") &&
-    aliases.viNames.has(p[1] ?? "")
-  )
+  const head = p[0] ?? "";
+  if (shadowed.has(head)) return null;
+  if (p.length === 2 && aliases.viNames.has(head)) return p[1] ?? null;
+  if (p.length === 3 && isGlobalRoot(head) && aliases.viNames.has(p[1] ?? ""))
     return p[2] ?? null;
-  if (p.length === 3 && aliases.namespaceNames.has(p[0] ?? "") && p[1] === "vi")
+  if (p.length === 3 && aliases.namespaceNames.has(head) && p[1] === "vi")
     return p[2] ?? null;
   return null;
 };
 
 const hookKindOf = (
   callee: unknown,
-  aliases: VitestAliases
+  aliases: VitestAliases,
+  shadowed: ReadonlySet<string> = EMPTY_STRINGS
 ): TeardownHookKind | null => {
   const p = memberPath(callee);
   if (p === null) return null;
-  if (p.length === 1) return aliases.hookAliases.get(p[0] ?? "") ?? null;
-  if (p.length === 2 && aliases.namespaceNames.has(p[0] ?? "")) {
+  const head = p[0] ?? "";
+  if (shadowed.has(head)) return null;
+  if (p.length === 1) return aliases.hookAliases.get(head) ?? null;
+  if (p.length === 2 && aliases.namespaceNames.has(head)) {
     const method = p[1] ?? "";
     if (method === "afterEach" || method === "afterAll") return method;
   }
-  if (p.length === 2 && isGlobalRoot(p[0] ?? "")) {
+  if (p.length === 2 && isGlobalRoot(head)) {
     return aliases.hookAliases.get(p[1] ?? "") ?? null;
   }
   return null;
 };
 
-const isDescribeCall = (callee: unknown, aliases: VitestAliases): boolean => {
+const isDescribeCall = (
+  callee: unknown,
+  aliases: VitestAliases,
+  shadowed: ReadonlySet<string> = EMPTY_STRINGS
+): boolean => {
   const p = memberPath(callee);
   if (p === null) return false;
-  if (p.length === 1) return aliases.describeNames.has(p[0] ?? "");
-  if (p.length === 2 && aliases.namespaceNames.has(p[0] ?? "")) {
+  const head = p[0] ?? "";
+  if (shadowed.has(head)) return false;
+  if (p.length === 1) return aliases.describeNames.has(head);
+  if (p.length === 2 && aliases.namespaceNames.has(head)) {
     const method = p[1] ?? "";
     return method === "describe" || method === "suite";
   }
-  if (p.length === 2 && isGlobalRoot(p[0] ?? "")) {
+  if (p.length === 2 && isGlobalRoot(head)) {
     return aliases.describeNames.has(p[1] ?? "");
   }
   return false;
@@ -868,7 +932,7 @@ const isGlobalOrEnvObjectCall = (
         : propKeyName(args[1], true);
     return {
       kind: isObjDef ? "global-define" : "global-assign",
-      target: key === null ? null : `globalThis.${key}`,
+      target: key === null ? null : formatStaticPath("globalThis", [key]),
       isDelete,
     };
   }
@@ -879,7 +943,43 @@ const isGlobalOrEnvObjectCall = (
         : propKeyName(args[1], true);
     return {
       kind: "process-env-assign",
-      target: key === null ? null : `process.env.${key}`,
+      target: key === null ? null : formatStaticPath("process.env", [key]),
+      isDelete,
+    };
+  }
+  if (isProcessExpr(first)) {
+    const key =
+      method === "defineProperties" || method === "assign"
+        ? null
+        : propKeyName(args[1], true);
+    if (key === "env" || method === "defineProperties" || method === "assign") {
+      return {
+        kind: "process-env-assign",
+        target: null,
+        isDelete: false,
+      };
+    }
+    return null;
+  }
+  const nested = targetOfGlobalMember(first);
+  if (nested !== null) {
+    const key =
+      method === "defineProperties" || method === "assign"
+        ? null
+        : propKeyName(args[1], true);
+    const fullTarget =
+      nested.target === null || key === null
+        ? null
+        : `${nested.target}${formatSegment(key)}`;
+    let nestedKind: GlobalOrMockMutationKind = "global-assign";
+    if (nested.kind === "process-env-assign") {
+      nestedKind = "process-env-assign";
+    } else if (isObjDef) {
+      nestedKind = "global-define";
+    }
+    return {
+      kind: nestedKind,
+      target: fullTarget,
       isDelete,
     };
   }
@@ -891,7 +991,7 @@ const resetKindOfViMethod = (method: string): TeardownResetKind | null => {
   if (method === "unstubAllGlobals") return "unstub-all-globals";
   if (method === "unstubAllEnvs") return "unstub-all-envs";
   if (method === "restoreAllMocks") return "restore-all-mocks";
-  if (method === "unmock" || method === "doUnmock") return "unmock";
+  if (method === "doUnmock") return "unmock";
   return null;
 };
 
@@ -913,106 +1013,133 @@ const branchExecCtx = (
   return downgrade(ctx, "conditional");
 };
 
-const definitelyTerminates = (node: unknown): boolean => {
+type ExitKind = "always" | "may" | "none";
+
+const exitsBeyond = (
+  node: unknown,
+  caughtLabels: ReadonlySet<string>,
+  catchesUnlabeled: boolean
+): ExitKind => {
   if (Arr.isArray(node)) {
-    return Arr.some(node, definitelyTerminates);
+    let sawMay = false;
+    for (const item of node) {
+      const e = exitsBeyond(item, caughtLabels, catchesUnlabeled);
+      if (e === "always") return "always";
+      if (e === "may") sawMay = true;
+    }
+    return sawMay ? "may" : "none";
   }
-  if (!isRec(node)) return false;
+  if (!isRec(node)) return "none";
   const t = node["type"];
-  if (t === "ReturnStatement" || t === "ThrowStatement") return true;
-  if (t === "BlockStatement") return definitelyTerminates(node["body"]);
+  if (t === "ReturnStatement" || t === "ThrowStatement") return "always";
+  if (t === "BreakStatement") {
+    const label = strProp(node["label"], "name");
+    if (label === null) return catchesUnlabeled ? "none" : "always";
+    return caughtLabels.has(label) ? "none" : "always";
+  }
+  if (t === "ContinueStatement") {
+    const label = strProp(node["label"], "name");
+    if (label === null) return catchesUnlabeled ? "none" : "always";
+    return caughtLabels.has(label) ? "none" : "always";
+  }
+  if (t === "BlockStatement") {
+    return exitsBeyond(node["body"], caughtLabels, catchesUnlabeled);
+  }
   if (t === "IfStatement") {
     const cond = evalConstBool(node["test"]);
-    if (cond === true) return definitelyTerminates(node["consequent"]);
-    if (cond === false) return definitelyTerminates(node["alternate"]);
-    return (
-      definitelyTerminates(node["consequent"]) &&
-      definitelyTerminates(node["alternate"])
-    );
+    if (cond === true) {
+      return exitsBeyond(node["consequent"], caughtLabels, catchesUnlabeled);
+    }
+    if (cond === false) {
+      return node["alternate"] !== null && node["alternate"] !== undefined
+        ? exitsBeyond(node["alternate"], caughtLabels, catchesUnlabeled)
+        : "none";
+    }
+    const c = exitsBeyond(node["consequent"], caughtLabels, catchesUnlabeled);
+    const a =
+      node["alternate"] !== null && node["alternate"] !== undefined
+        ? exitsBeyond(node["alternate"], caughtLabels, catchesUnlabeled)
+        : "none";
+    if (c === "always" && a === "always") return "always";
+    if (c !== "none" || a !== "none") return "may";
+    return "none";
   }
   if (t === "TryStatement") {
-    if (definitelyTerminates(node["finalizer"])) return true;
-    const tryTerm = definitelyTerminates(node["block"]);
+    const fin =
+      node["finalizer"] !== null && node["finalizer"] !== undefined
+        ? exitsBeyond(node["finalizer"], caughtLabels, catchesUnlabeled)
+        : "none";
+    if (fin === "always") return "always";
+    const blk = exitsBeyond(node["block"], caughtLabels, catchesUnlabeled);
     const handler = node["handler"];
-    if (!isRec(handler)) return tryTerm;
-    return tryTerm && definitelyTerminates(handler["body"]);
-  }
-  if (t === "LabeledStatement") return definitelyTerminates(node["body"]);
-  return false;
-};
-
-const mayTerminate = (node: unknown): boolean => {
-  if (Arr.isArray(node)) return Arr.some(node, mayTerminate);
-  if (!isRec(node)) return false;
-  const t = node["type"];
-  if (t === "ReturnStatement" || t === "ThrowStatement") return true;
-  if (t === "BlockStatement") return mayTerminate(node["body"]);
-  if (t === "IfStatement") {
-    const cond = evalConstBool(node["test"]);
-    if (cond === true) return mayTerminate(node["consequent"]);
-    if (cond === false) return mayTerminate(node["alternate"]);
-    return mayTerminate(node["consequent"]) || mayTerminate(node["alternate"]);
+    let base: ExitKind = blk;
+    if (isRec(handler)) {
+      const hdl = exitsBeyond(handler["body"], caughtLabels, catchesUnlabeled);
+      if (blk === "always" && hdl === "always") base = "always";
+      else if (blk !== "none" || hdl !== "none") base = "may";
+      else base = "none";
+    }
+    if (base === "none" && fin === "may") return "may";
+    return base;
   }
   if (t === "SwitchStatement") {
     const cases = node["cases"];
-    return (
-      Arr.isArray(cases) &&
-      Arr.some(cases, (c) => isRec(c) && mayTerminate(c["consequent"]))
-    );
-  }
-  if (t === "TryStatement") {
-    return (
-      mayTerminate(node["block"]) ||
-      (isRec(node["handler"]) && mayTerminate(node["handler"]["body"])) ||
-      mayTerminate(node["finalizer"])
-    );
+    if (!Arr.isArray(cases)) return "none";
+    for (const c of cases) {
+      if (
+        isRec(c) &&
+        exitsBeyond(c["consequent"], caughtLabels, true) !== "none"
+      ) {
+        return "may";
+      }
+    }
+    return "none";
   }
   if (
     t === "ForStatement" ||
     t === "ForInStatement" ||
     t === "ForOfStatement" ||
     t === "WhileStatement" ||
-    t === "DoWhileStatement" ||
-    t === "LabeledStatement"
+    t === "DoWhileStatement"
   ) {
-    return mayTerminate(node["body"]);
+    return exitsBeyond(node["body"], caughtLabels, true) !== "none"
+      ? "may"
+      : "none";
   }
-  return false;
+  if (t === "LabeledStatement") {
+    const label = strProp(node["label"], "name");
+    if (label === null) {
+      return exitsBeyond(node["body"], caughtLabels, catchesUnlabeled);
+    }
+    const nextCaught = new Set<string>(caughtLabels);
+    nextCaught.add(label);
+    return exitsBeyond(node["body"], nextCaught, catchesUnlabeled);
+  }
+  return "none";
 };
 
-interface BindingTracker {
-  readonly savedOriginals: Map<string, string>;
-  readonly poisoned: Set<string>;
-  readonly declaredCount: Map<string, number>;
-}
-
-const poisonBinding = (tracker: BindingTracker, name: string): void => {
-  tracker.savedOriginals.delete(name);
-  tracker.poisoned.add(name);
-};
-
-const poisonPattern = (tracker: BindingTracker, pattern: unknown): void => {
+const collectPatternNames = (pattern: unknown, out: Set<string>): void => {
   if (Arr.isArray(pattern)) {
-    for (const item of pattern) poisonPattern(tracker, item);
+    for (const item of pattern) collectPatternNames(item, out);
     return;
   }
   if (!isRec(pattern)) return;
   const t = pattern["type"];
   if (t === "Identifier") {
     const name = strProp(pattern, "name");
-    if (name !== null) poisonBinding(tracker, name);
+    if (name !== null) out.add(name);
     return;
   }
   if (t === "AssignmentPattern") {
-    poisonPattern(tracker, pattern["left"]);
+    collectPatternNames(pattern["left"], out);
     return;
   }
   if (t === "RestElement") {
-    poisonPattern(tracker, pattern["argument"]);
+    collectPatternNames(pattern["argument"], out);
     return;
   }
   if (t === "ArrayPattern") {
-    poisonPattern(tracker, pattern["elements"]);
+    collectPatternNames(pattern["elements"], out);
     return;
   }
   if (t === "ObjectPattern") {
@@ -1020,20 +1147,261 @@ const poisonPattern = (tracker: BindingTracker, pattern: unknown): void => {
     if (Arr.isArray(props)) {
       for (const prop of props) {
         if (!isRec(prop)) continue;
-        if (prop["type"] === "RestElement")
-          poisonPattern(tracker, prop["argument"]);
-        else poisonPattern(tracker, prop["value"]);
+        if (prop["type"] === "RestElement") {
+          collectPatternNames(prop["argument"], out);
+        } else {
+          collectPatternNames(prop["value"], out);
+        }
       }
     }
   }
 };
 
+const scanPatternTargets = (
+  pattern: unknown,
+  onTarget: (target: unknown) => void,
+  onExpr: (expr: unknown) => void
+): void => {
+  if (Arr.isArray(pattern)) {
+    for (const item of pattern) scanPatternTargets(item, onTarget, onExpr);
+    return;
+  }
+  if (!isRec(pattern)) return;
+  const t = pattern["type"];
+  if (t === "MemberExpression" || t === "Identifier") {
+    onTarget(pattern);
+    return;
+  }
+  if (
+    t === "ParenthesizedExpression" ||
+    t === "TSAsExpression" ||
+    t === "TSSatisfiesExpression" ||
+    t === "TSNonNullExpression" ||
+    t === "TSTypeAssertion"
+  ) {
+    scanPatternTargets(pattern["expression"], onTarget, onExpr);
+    return;
+  }
+  if (t === "AssignmentPattern") {
+    scanPatternTargets(pattern["left"], onTarget, onExpr);
+    onExpr(pattern["right"]);
+    return;
+  }
+  if (t === "RestElement") {
+    scanPatternTargets(pattern["argument"], onTarget, onExpr);
+    return;
+  }
+  if (t === "ArrayPattern") {
+    scanPatternTargets(pattern["elements"], onTarget, onExpr);
+    return;
+  }
+  if (t === "ObjectPattern") {
+    const props = pattern["properties"];
+    if (Arr.isArray(props)) {
+      for (const prop of props) {
+        if (!isRec(prop)) continue;
+        if (prop["type"] === "RestElement") {
+          scanPatternTargets(prop["argument"], onTarget, onExpr);
+        } else {
+          if (prop["computed"] === true) onExpr(prop["key"]);
+          scanPatternTargets(prop["value"], onTarget, onExpr);
+        }
+      }
+    }
+  }
+};
+
+const collectHoistedShadows = (node: unknown, out: Set<string>): void => {
+  if (Arr.isArray(node)) {
+    for (const item of node) collectHoistedShadows(item, out);
+    return;
+  }
+  if (!isRec(node)) return;
+  const t = node["type"];
+  if (isFunctionNode(node)) {
+    if (t === "FunctionDeclaration" && isRec(node["id"])) {
+      const name = strProp(node["id"], "name");
+      if (name !== null) out.add(name);
+    }
+    return;
+  }
+  if (t === "VariableDeclaration" && node["kind"] === "var") {
+    const decls = node["declarations"];
+    if (Arr.isArray(decls)) {
+      for (const d of decls) {
+        if (isRec(d)) collectPatternNames(d["id"], out);
+      }
+    }
+    return;
+  }
+  if (t === "ClassDeclaration" || t === "ImportDeclaration") return;
+  for (const k in node) {
+    if (!isMetaKey(k) && Rec.has(node, k)) {
+      collectHoistedShadows(node[k], out);
+    }
+  }
+};
+
+const collectDirectShadows = (
+  stmts: ReadonlyArray<unknown>,
+  isProgram: boolean
+): Set<string> => {
+  const out = new Set<string>();
+  for (const stmt of stmts) {
+    if (!isRec(stmt)) continue;
+    const t = stmt["type"];
+    if (isProgram && t === "ImportDeclaration") {
+      const src = strProp(stmt["source"], "value");
+      if (src !== "vitest" && stmt["importKind"] !== "type") {
+        const specs = stmt["specifiers"];
+        if (Arr.isArray(specs)) {
+          for (const spec of specs) {
+            if (!isRec(spec) || spec["importKind"] === "type") continue;
+            const local = strProp(spec["local"], "name");
+            if (local !== null) out.add(local);
+          }
+        }
+      }
+      continue;
+    }
+    if (t === "VariableDeclaration") {
+      const decls = stmt["declarations"];
+      if (Arr.isArray(decls)) {
+        for (const d of decls) {
+          if (isRec(d)) collectPatternNames(d["id"], out);
+        }
+      }
+      continue;
+    }
+    if (t === "FunctionDeclaration" || t === "ClassDeclaration") {
+      const name = strProp(stmt["id"], "name");
+      if (name !== null) out.add(name);
+      continue;
+    }
+    if (
+      isProgram &&
+      t === "ExportNamedDeclaration" &&
+      isRec(stmt["declaration"])
+    ) {
+      const inner = stmt["declaration"];
+      const it = inner["type"];
+      if (it === "VariableDeclaration" && Arr.isArray(inner["declarations"])) {
+        for (const d of inner["declarations"]) {
+          if (isRec(d)) collectPatternNames(d["id"], out);
+        }
+      } else if (it === "FunctionDeclaration" || it === "ClassDeclaration") {
+        const name = strProp(inner["id"], "name");
+        if (name !== null) out.add(name);
+      }
+    }
+  }
+  return out;
+};
+
+const mergeShadows = (
+  base: ReadonlySet<string>,
+  extra: ReadonlySet<string>
+): ReadonlySet<string> => {
+  if (extra.size === 0) return base;
+  if (base.size === 0) return extra;
+  const next = new Set<string>(base);
+  for (const name of extra) next.add(name);
+  return next;
+};
+
+interface SavedOriginalInfo {
+  readonly target: string;
+  readonly pos: number;
+  readonly suitePath: string;
+}
+
+interface BindingTracker {
+  readonly savedOriginals: Map<string, SavedOriginalInfo>;
+  readonly poisoned: Set<string>;
+  readonly declaredCount: Map<string, number>;
+  readonly firstMutations: Map<string, number>;
+  wildGlobalMutatedAt: number | undefined;
+  wildEnvMutatedAt: number | undefined;
+}
+
+const recordMutationAt = (
+  tracker: BindingTracker,
+  kind: GlobalOrMockMutationKind,
+  target: string | null,
+  pos: number
+): void => {
+  if (
+    kind === "global-assign" ||
+    kind === "global-define" ||
+    kind === "vi-stub-global"
+  ) {
+    if (target === null) {
+      if (
+        tracker.wildGlobalMutatedAt === undefined ||
+        pos < tracker.wildGlobalMutatedAt
+      ) {
+        tracker.wildGlobalMutatedAt = pos;
+      }
+      return;
+    }
+  } else if (kind === "process-env-assign" || kind === "vi-stub-env") {
+    if (target === null) {
+      if (
+        tracker.wildEnvMutatedAt === undefined ||
+        pos < tracker.wildEnvMutatedAt
+      ) {
+        tracker.wildEnvMutatedAt = pos;
+      }
+      return;
+    }
+  } else {
+    return;
+  }
+  const prev = tracker.firstMutations.get(target);
+  if (prev === undefined || pos < prev) {
+    tracker.firstMutations.set(target, pos);
+  }
+};
+
+const isMutatedBeforeOrAt = (
+  tracker: BindingTracker,
+  kind: "global-assign" | "process-env-assign",
+  target: string,
+  pos: number
+): boolean => {
+  const wild =
+    kind === "process-env-assign"
+      ? tracker.wildEnvMutatedAt
+      : tracker.wildGlobalMutatedAt;
+  if (wild !== undefined && wild <= pos) return true;
+  for (const [mutTarget, mutPos] of tracker.firstMutations) {
+    if (mutPos <= pos && pathsOverlap(mutTarget, target)) return true;
+  }
+  return false;
+};
+
+const poisonBinding = (tracker: BindingTracker, name: string): void => {
+  tracker.savedOriginals.delete(name);
+  tracker.poisoned.add(name);
+};
+
+const poisonPattern = (tracker: BindingTracker, pattern: unknown): void => {
+  const names = new Set<string>();
+  collectPatternNames(pattern, names);
+  for (const name of names) poisonBinding(tracker, name);
+};
+
 const recordBindingCandidate = (
   tracker: BindingTracker,
   name: string,
-  target: string | null
+  hit: {
+    readonly kind: "global-assign" | "process-env-assign";
+    readonly target: string | null;
+  } | null,
+  pos: number,
+  suitePath: string
 ): void => {
-  if (tracker.poisoned.has(name) || target === null) {
+  if (tracker.poisoned.has(name) || hit === null || hit.target === null) {
     poisonBinding(tracker, name);
     return;
   }
@@ -1041,7 +1409,11 @@ const recordBindingCandidate = (
     poisonBinding(tracker, name);
     return;
   }
-  tracker.savedOriginals.set(name, target);
+  if (isMutatedBeforeOrAt(tracker, hit.kind, hit.target, pos)) {
+    poisonBinding(tracker, name);
+    return;
+  }
+  tracker.savedOriginals.set(name, { target: hit.target, pos, suitePath });
 };
 
 const collectSavedOriginals = (
@@ -1052,15 +1424,41 @@ const collectSavedOriginals = (
     savedOriginals: new Map(),
     poisoned: new Set(),
     declaredCount: new Map(),
+    firstMutations: new Map(),
+    wildGlobalMutatedAt: undefined,
+    wildEnvMutatedAt: undefined,
+  };
+  let seq = 0;
+  let nextSuiteId = 0;
+  const nextPos = (): number => {
+    const p = seq;
+    seq += 1;
+    return p;
   };
 
-  const walk = (node: unknown, insideHook: boolean): void => {
+  const progShadows = new Set<string>();
+  for (const n of collectDirectShadows(body, true)) progShadows.add(n);
+  collectHoistedShadows(body, progShadows);
+
+  const walk = (
+    node: unknown,
+    insideHook: boolean,
+    suitePath: string,
+    shadowed: ReadonlySet<string>
+  ): void => {
     if (Arr.isArray(node)) {
-      for (const item of node) walk(item, insideHook);
+      for (const item of node) walk(item, insideHook, suitePath, shadowed);
       return;
     }
     if (!isRec(node)) return;
     const t = node["type"];
+
+    if (t === "BlockStatement") {
+      const stmts = Arr.isArray(node["body"]) ? node["body"] : [];
+      const localShadows = collectDirectShadows(stmts, false);
+      walk(stmts, insideHook, suitePath, mergeShadows(shadowed, localShadows));
+      return;
+    }
 
     if (
       t === "ImportSpecifier" ||
@@ -1075,6 +1473,9 @@ const collectSavedOriginals = (
     if (t === "VariableDeclarator") {
       const id = node["id"];
       const init = node["init"];
+      if (init !== null && init !== undefined) {
+        walk(init, insideHook, suitePath, shadowed);
+      }
       if (isRec(id) && id["type"] === "Identifier") {
         const name = strProp(id, "name");
         if (name !== null) {
@@ -1085,7 +1486,7 @@ const collectSavedOriginals = (
           } else if (init !== null && init !== undefined) {
             const hit = targetOfGlobalMember(init);
             if (hit !== null && hit.target !== null) {
-              recordBindingCandidate(tracker, name, hit.target);
+              recordBindingCandidate(tracker, name, hit, nextPos(), suitePath);
             } else {
               poisonBinding(tracker, name);
             }
@@ -1094,28 +1495,71 @@ const collectSavedOriginals = (
       } else {
         poisonPattern(tracker, id);
       }
-      if (init !== null && init !== undefined) walk(init, insideHook);
       return;
     }
 
     if (t === "AssignmentExpression") {
       const left = node["left"];
       const right = node["right"];
+      walk(right, insideHook, suitePath, shadowed);
+      const pos = nextPos();
       if (isRec(left) && left["type"] === "Identifier") {
         const name = strProp(left, "name");
         if (name !== null) {
           const hit =
             node["operator"] === "=" ? targetOfGlobalMember(right) : null;
           if (!insideHook && hit !== null && hit.target !== null) {
-            recordBindingCandidate(tracker, name, hit.target);
+            recordBindingCandidate(tracker, name, hit, pos, suitePath);
           } else {
             poisonBinding(tracker, name);
           }
         }
       } else {
-        poisonPattern(tracker, left);
+        scanPatternTargets(
+          left,
+          (tgt) => {
+            if (isRec(tgt) && tgt["type"] === "Identifier") {
+              const name = strProp(tgt, "name");
+              if (name !== null) poisonBinding(tracker, name);
+            } else {
+              const hit = targetOfGlobalMember(tgt);
+              if (hit !== null)
+                recordMutationAt(tracker, hit.kind, hit.target, pos);
+            }
+          },
+          (expr) => {
+            walk(expr, insideHook, suitePath, shadowed);
+          }
+        );
       }
-      walk(right, insideHook);
+      return;
+    }
+
+    if (t === "ForInStatement" || t === "ForOfStatement") {
+      const left = node["left"];
+      const pos = nextPos();
+      if (isRec(left) && left["type"] !== "VariableDeclaration") {
+        scanPatternTargets(
+          left,
+          (tgt) => {
+            if (isRec(tgt) && tgt["type"] === "Identifier") {
+              const name = strProp(tgt, "name");
+              if (name !== null) poisonBinding(tracker, name);
+            } else {
+              const hit = targetOfGlobalMember(tgt);
+              if (hit !== null)
+                recordMutationAt(tracker, hit.kind, hit.target, pos);
+            }
+          },
+          (expr) => {
+            walk(expr, insideHook, suitePath, shadowed);
+          }
+        );
+      } else {
+        walk(left, insideHook, suitePath, shadowed);
+      }
+      walk(node["right"], insideHook, suitePath, shadowed);
+      walk(node["body"], insideHook, suitePath, shadowed);
       return;
     }
 
@@ -1124,74 +1568,216 @@ const collectSavedOriginals = (
       if (isRec(arg) && arg["type"] === "Identifier") {
         const name = strProp(arg, "name");
         if (name !== null) poisonBinding(tracker, name);
+      } else {
+        const hit = targetOfGlobalMember(arg);
+        if (hit !== null)
+          recordMutationAt(tracker, hit.kind, hit.target, nextPos());
       }
-      walk(arg, insideHook);
+      walk(arg, insideHook, suitePath, shadowed);
+      return;
+    }
+
+    if (t === "UnaryExpression" && node["operator"] === "delete") {
+      const hit = targetOfGlobalMember(node["argument"]);
+      if (hit !== null)
+        recordMutationAt(tracker, hit.kind, hit.target, nextPos());
+      walk(node["argument"], insideHook, suitePath, shadowed);
       return;
     }
 
     if (t === "CatchClause") {
-      poisonPattern(tracker, node["param"]);
-      walk(node["body"], insideHook);
+      const paramNames = new Set<string>();
+      collectPatternNames(node["param"], paramNames);
+      for (const name of paramNames) poisonBinding(tracker, name);
+      walk(
+        node["body"],
+        insideHook,
+        suitePath,
+        mergeShadows(shadowed, paramNames)
+      );
       return;
     }
 
     if (t === "CallExpression") {
       const callee = node["callee"];
       const args = Arr.isArray(node["arguments"]) ? node["arguments"] : [];
-      const detectedHook = hookKindOf(callee, aliases);
-      if (detectedHook !== null && args.length > 0) {
+      const detectedHook = hookKindOf(callee, aliases, shadowed);
+      if (detectedHook !== null && !insideHook && args.length > 0) {
         for (let i = 0; i < args.length; i += 1) {
-          walk(args[i], i === 0 ? true : insideHook);
+          walk(args[i], i === 0 ? true : insideHook, suitePath, shadowed);
         }
         return;
       }
-      walk(callee, insideHook);
-      for (const arg of args) walk(arg, insideHook);
+      if (
+        isDescribeCall(callee, aliases, shadowed) &&
+        !insideHook &&
+        args.length >= 2
+      ) {
+        walk(callee, insideHook, suitePath, shadowed);
+        const childSuite = `${suitePath}/${String(nextSuiteId)}`;
+        nextSuiteId += 1;
+        for (let i = 0; i < args.length; i += 1) {
+          walk(
+            args[i],
+            insideHook,
+            i === args.length - 1 ? childSuite : suitePath,
+            shadowed
+          );
+        }
+        return;
+      }
+      const viMethod = viMethodOf(callee, aliases, shadowed);
+      if (viMethod === "stubGlobal" || viMethod === "stubEnv") {
+        const key = propKeyName(args[0], true);
+        const kind: GlobalOrMockMutationKind =
+          viMethod === "stubGlobal" ? "vi-stub-global" : "vi-stub-env";
+        const target =
+          key === null
+            ? null
+            : formatStaticPath(
+                viMethod === "stubGlobal" ? "globalThis" : "process.env",
+                [key]
+              );
+        recordMutationAt(tracker, kind, target, nextPos());
+      } else {
+        const objHit = isGlobalOrEnvObjectCall(callee, args);
+        if (objHit !== null) {
+          recordMutationAt(tracker, objHit.kind, objHit.target, nextPos());
+        }
+      }
+      walk(callee, insideHook, suitePath, shadowed);
+      for (const arg of args) walk(arg, insideHook, suitePath, shadowed);
       return;
     }
 
     if (isFunctionNode(node)) {
+      const fnShadows = new Set<string>();
       if (isRec(node["id"]) && node["id"]["type"] === "Identifier") {
         const fnName = strProp(node["id"], "name");
-        if (fnName !== null) poisonBinding(tracker, fnName);
+        if (fnName !== null) {
+          poisonBinding(tracker, fnName);
+          fnShadows.add(fnName);
+        }
       }
-      poisonPattern(tracker, node["params"]);
-      walk(node["params"], insideHook);
-      walk(node["body"], insideHook);
+      collectPatternNames(node["params"], fnShadows);
+      for (const name of fnShadows) poisonBinding(tracker, name);
+      collectHoistedShadows(node["body"], fnShadows);
+      const nextShadows = mergeShadows(shadowed, fnShadows);
+      walk(node["params"], insideHook, suitePath, nextShadows);
+      walk(node["body"], insideHook, suitePath, nextShadows);
       return;
     }
 
     for (const k in node) {
       if (!isMetaKey(k) && Rec.has(node, k)) {
-        walk(node[k], insideHook);
+        walk(node[k], insideHook, suitePath, shadowed);
       }
     }
   };
 
-  walk(body, false);
+  walk(body, false, "", progShadows);
   return tracker;
 };
 
 const isSavedOriginalRestore = (
   tracker: BindingTracker,
   rhs: unknown,
-  target: string | null
+  target: string | null,
+  hookSuitePath: string = ""
 ): boolean => {
   if (target === null) return false;
   const inner = unwrapExpr(rhs);
   if (!isRec(inner) || inner["type"] !== "Identifier") return false;
   const name = strProp(inner, "name");
   if (name === null || tracker.poisoned.has(name)) return false;
-  return tracker.savedOriginals.get(name) === target;
+  const saved = tracker.savedOriginals.get(name);
+  if (saved === undefined || saved.target !== target) return false;
+  return suiteCovers(saved.suitePath, hookSuitePath);
 };
 
-export const scanTestSourceHygiene = ({
+interface ScopedMutationHit extends TestSourceMutationHit {
+  readonly suitePath: string;
+}
+
+interface ScopedResetHit extends TestSourceResetHit {
+  readonly suitePath: string;
+}
+
+interface InternalHygieneScan {
+  readonly parseErrors: ReadonlyArray<string>;
+  readonly mutations: ReadonlyArray<ScopedMutationHit>;
+  readonly activeResets: ReadonlyArray<ScopedResetHit>;
+  readonly deadBranchResets: ReadonlyArray<ScopedResetHit>;
+  readonly outsideTeardownResets: ReadonlyArray<ScopedResetHit>;
+}
+
+const EMPTY_LABELS: ReadonlySet<string> = new Set();
+
+const invalidateRestoresForMutation = (
+  resets: Array<ScopedResetHit>,
+  kind: GlobalOrMockMutationKind,
+  target: string | null,
+  mutSuitePath: string,
+  matchAnySuiteOverlap: boolean
+): void => {
+  for (let i = resets.length - 1; i >= 0; i -= 1) {
+    const r = resets[i];
+    if (r === undefined) continue;
+    if (
+      matchAnySuiteOverlap &&
+      !suiteCovers(r.suitePath, mutSuitePath) &&
+      !suiteCovers(mutSuitePath, r.suitePath)
+    ) {
+      continue;
+    }
+    let invalidated = false;
+    if (
+      r.kind === "explicit-global-restore" &&
+      (kind === "global-assign" ||
+        kind === "global-define" ||
+        kind === "vi-stub-global")
+    ) {
+      if (target === null) {
+        invalidated =
+          r.target === null || Str.startsWith("globalThis")(r.target);
+      } else {
+        invalidated = r.target !== null && pathsOverlap(r.target, target);
+      }
+    } else if (
+      r.kind === "explicit-global-restore" &&
+      (kind === "process-env-assign" || kind === "vi-stub-env")
+    ) {
+      if (target === null) {
+        invalidated =
+          r.target === null || Str.startsWith("process.env")(r.target);
+      } else {
+        invalidated = r.target !== null && pathsOverlap(r.target, target);
+      }
+    } else if (r.kind === "unstub-all-globals" && kind === "vi-stub-global") {
+      invalidated = true;
+    } else if (r.kind === "unstub-all-envs" && kind === "vi-stub-env") {
+      invalidated = true;
+    } else if (r.kind === "restore-all-mocks" && kind === "vi-spy-global") {
+      invalidated = true;
+    } else if (
+      r.kind === "unmock" &&
+      (kind === "vi-mock" || kind === "vi-do-mock")
+    ) {
+      invalidated = target === null || r.target === target;
+    }
+    if (invalidated) {
+      resets.splice(i, 1);
+    }
+  }
+};
+
+const scanTestSourceHygieneInternal = ({
   source,
   filePath = "test.ts",
 }: {
   readonly source: string;
   readonly filePath?: string | undefined;
-}): TestSourceHygieneScan => {
+}): InternalHygieneScan => {
   let programBody: ReadonlyArray<unknown>;
   try {
     const parsed = parse(source, parserOptionsFor(filePath));
@@ -1209,26 +1795,64 @@ export const scanTestSourceHygiene = ({
 
   const aliases = collectVitestAliases(programBody);
   const bindings = collectSavedOriginals(programBody, aliases);
-  const mutations: Array<TestSourceMutationHit> = [];
-  const activeResets: Array<TestSourceResetHit> = [];
-  const deadBranchResets: Array<TestSourceResetHit> = [];
-  const outsideTeardownResets: Array<TestSourceResetHit> = [];
+  const mutations: Array<ScopedMutationHit> = [];
+  const activeResets: Array<ScopedResetHit> = [];
+  const deadBranchResets: Array<ScopedResetHit> = [];
+  const outsideTeardownResets: Array<ScopedResetHit> = [];
   const hoistedLines: Array<number> = [];
-  const scanState = { hasAnyMock: false };
+  const scanState = { hasAnyMock: false, nextSuiteId: 0 };
+
+  const progShadows = new Set<string>();
+  for (const n of collectDirectShadows(programBody, true)) progShadows.add(n);
+  collectHoistedShadows(programBody, progShadows);
+
+  const pushMutation = (
+    kind: GlobalOrMockMutationKind,
+    target: string | null,
+    line: number,
+    suitePath: string,
+    hook: TeardownHookKind | null,
+    ctx: ExecCtx,
+    insideDeferredFn: boolean,
+    hookResets: Array<ScopedResetHit> | null
+  ): void => {
+    mutations.push({ kind, target, line, suitePath });
+    if (hook !== null && !insideDeferredFn && ctx !== "dead") {
+      if (hookResets !== null) {
+        invalidateRestoresForMutation(
+          hookResets,
+          kind,
+          target,
+          suitePath,
+          false
+        );
+      }
+      invalidateRestoresForMutation(
+        activeResets,
+        kind,
+        target,
+        suitePath,
+        true
+      );
+    }
+  };
 
   const recordReset = (
     kind: TeardownResetKind,
     target: string | null,
     line: number,
     hook: TeardownHookKind | null,
-    ctx: ExecCtx
+    ctx: ExecCtx,
+    suitePath: string,
+    hookResets: Array<ScopedResetHit> | null
   ): void => {
-    const hit: TestSourceResetHit = { kind, target, hook, line };
+    const hit: ScopedResetHit = { kind, target, hook, line, suitePath };
     if (hook === null) {
       outsideTeardownResets.push(hit);
       return;
     }
-    if (ctx === "active") activeResets.push(hit);
+    const targetList = hookResets ?? activeResets;
+    if (ctx === "active") targetList.push(hit);
     else deadBranchResets.push(hit);
   };
 
@@ -1236,16 +1860,28 @@ export const scanTestSourceHygiene = ({
     node: unknown,
     hook: TeardownHookKind | null,
     ctx: ExecCtx,
-    insideDeferredFn: boolean
+    insideDeferredFn: boolean,
+    suitePath: string,
+    shadowed: ReadonlySet<string>,
+    hookResets: Array<ScopedResetHit> | null
   ): void => {
     if (Arr.isArray(node)) {
       let curCtx: ExecCtx = ctx;
       for (let i = 0; i < node.length; i += 1) {
         const item = node[i];
-        scanNode(item, hook, curCtx, insideDeferredFn);
-        if (definitelyTerminates(item)) {
+        scanNode(
+          item,
+          hook,
+          curCtx,
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
+        const term = exitsBeyond(item, EMPTY_LABELS, false);
+        if (term === "always") {
           curCtx = "dead";
-        } else if (mayTerminate(item)) {
+        } else if (term === "may") {
           curCtx = downgrade(curCtx, "conditional");
         }
       }
@@ -1256,34 +1892,100 @@ export const scanTestSourceHygiene = ({
     const line = lineOf(node);
 
     if (t === "BlockStatement") {
-      scanNode(node["body"], hook, ctx, insideDeferredFn);
+      const stmts = Arr.isArray(node["body"]) ? node["body"] : [];
+      const localShadows = collectDirectShadows(stmts, false);
+      scanNode(
+        stmts,
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        mergeShadows(shadowed, localShadows),
+        hookResets
+      );
       return;
     }
 
     if (t === "IfStatement") {
-      scanNode(node["test"], hook, ctx, insideDeferredFn);
+      scanNode(
+        node["test"],
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       const cond = evalConstBool(node["test"]);
       const consCtx = branchExecCtx(cond, ctx, true);
       const altCtx = branchExecCtx(cond, ctx, false);
-      scanNode(node["consequent"], hook, consCtx, insideDeferredFn);
+      scanNode(
+        node["consequent"],
+        hook,
+        consCtx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       if (node["alternate"] !== null && node["alternate"] !== undefined) {
-        scanNode(node["alternate"], hook, altCtx, insideDeferredFn);
+        scanNode(
+          node["alternate"],
+          hook,
+          altCtx,
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
       }
       return;
     }
 
     if (t === "ConditionalExpression") {
-      scanNode(node["test"], hook, ctx, insideDeferredFn);
+      scanNode(
+        node["test"],
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       const cond = evalConstBool(node["test"]);
       const consCtx = branchExecCtx(cond, ctx, true);
       const altCtx = branchExecCtx(cond, ctx, false);
-      scanNode(node["consequent"], hook, consCtx, insideDeferredFn);
-      scanNode(node["alternate"], hook, altCtx, insideDeferredFn);
+      scanNode(
+        node["consequent"],
+        hook,
+        consCtx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
+      scanNode(
+        node["alternate"],
+        hook,
+        altCtx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       return;
     }
 
     if (t === "LogicalExpression") {
-      scanNode(node["left"], hook, ctx, insideDeferredFn);
+      scanNode(
+        node["left"],
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       const op = node["operator"];
       let rightCtx: ExecCtx = downgrade(ctx, "conditional");
       if (op === "&&") {
@@ -1299,7 +2001,15 @@ export const scanTestSourceHygiene = ({
         if (n === false) rightCtx = downgrade(ctx, "dead");
         else if (n === true) rightCtx = ctx;
       }
-      scanNode(node["right"], hook, rightCtx, insideDeferredFn);
+      scanNode(
+        node["right"],
+        hook,
+        rightCtx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       return;
     }
 
@@ -1308,28 +2018,73 @@ export const scanTestSourceHygiene = ({
         node["block"],
         hook,
         downgrade(ctx, "conditional"),
-        insideDeferredFn
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
       );
       if (node["handler"] !== null && node["handler"] !== undefined) {
         scanNode(
           node["handler"],
           hook,
           downgrade(ctx, "conditional"),
-          insideDeferredFn
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
         );
       }
       if (node["finalizer"] !== null && node["finalizer"] !== undefined) {
-        scanNode(node["finalizer"], hook, ctx, insideDeferredFn);
+        scanNode(
+          node["finalizer"],
+          hook,
+          ctx,
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
       }
       return;
     }
 
+    if (t === "CatchClause") {
+      const paramNames = new Set<string>();
+      collectPatternNames(node["param"], paramNames);
+      scanNode(
+        node["body"],
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        mergeShadows(shadowed, paramNames),
+        hookResets
+      );
+      return;
+    }
+
     if (t === "SwitchStatement") {
-      scanNode(node["discriminant"], hook, ctx, insideDeferredFn);
+      scanNode(
+        node["discriminant"],
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       const cases = node["cases"];
       if (Arr.isArray(cases)) {
         for (const c of cases) {
-          scanNode(c, hook, downgrade(ctx, "conditional"), insideDeferredFn);
+          scanNode(
+            c,
+            hook,
+            downgrade(ctx, "conditional"),
+            insideDeferredFn,
+            suitePath,
+            shadowed,
+            hookResets
+          );
         }
       }
       return;
@@ -1349,61 +2104,308 @@ export const scanTestSourceHygiene = ({
             ? downgrade(ctx, "dead")
             : downgrade(ctx, "conditional");
         if (t === "ForStatement") {
-          scanNode(node["init"], hook, ctx, insideDeferredFn);
-          scanNode(node["test"], hook, ctx, insideDeferredFn);
-          scanNode(node["update"], hook, bodyCtx, insideDeferredFn);
+          scanNode(
+            node["init"],
+            hook,
+            ctx,
+            insideDeferredFn,
+            suitePath,
+            shadowed,
+            hookResets
+          );
+          scanNode(
+            node["test"],
+            hook,
+            ctx,
+            insideDeferredFn,
+            suitePath,
+            shadowed,
+            hookResets
+          );
+          scanNode(
+            node["update"],
+            hook,
+            bodyCtx,
+            insideDeferredFn,
+            suitePath,
+            shadowed,
+            hookResets
+          );
         } else {
-          scanNode(node["test"], hook, ctx, insideDeferredFn);
+          scanNode(
+            node["test"],
+            hook,
+            ctx,
+            insideDeferredFn,
+            suitePath,
+            shadowed,
+            hookResets
+          );
         }
-        scanNode(node["body"], hook, bodyCtx, insideDeferredFn);
+        scanNode(
+          node["body"],
+          hook,
+          bodyCtx,
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
+        return;
+      }
+      if (t === "ForInStatement" || t === "ForOfStatement") {
+        const left = node["left"];
+        if (isRec(left) && left["type"] !== "VariableDeclaration") {
+          scanPatternTargets(
+            left,
+            (tgt) => {
+              const hit = targetOfGlobalMember(tgt);
+              if (hit !== null) {
+                pushMutation(
+                  hit.kind,
+                  hit.target,
+                  lineOf(tgt),
+                  suitePath,
+                  hook,
+                  ctx,
+                  insideDeferredFn,
+                  hookResets
+                );
+              }
+            },
+            (expr) => {
+              scanNode(
+                expr,
+                hook,
+                ctx,
+                insideDeferredFn,
+                suitePath,
+                shadowed,
+                hookResets
+              );
+            }
+          );
+        } else {
+          scanNode(
+            left,
+            hook,
+            ctx,
+            insideDeferredFn,
+            suitePath,
+            shadowed,
+            hookResets
+          );
+        }
+        scanNode(
+          node["right"],
+          hook,
+          ctx,
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
+        scanNode(
+          node["body"],
+          hook,
+          downgrade(ctx, "conditional"),
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
         return;
       }
       scanNode(
         node["body"],
         hook,
         downgrade(ctx, "conditional"),
-        insideDeferredFn
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
+      scanNode(
+        node["test"],
+        hook,
+        downgrade(ctx, "conditional"),
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
       );
       return;
     }
 
     if (t === "AssignmentExpression") {
-      const hit = targetOfGlobalMember(node["left"]);
-      if (hit !== null) {
-        const isValidRestore =
-          hook !== null &&
-          !insideDeferredFn &&
-          node["operator"] === "=" &&
-          isSavedOriginalRestore(bindings, node["right"], hit.target);
-        if (isValidRestore) {
-          recordReset("explicit-global-restore", hit.target, line, hook, ctx);
-        } else {
-          mutations.push({ kind: hit.kind, target: hit.target, line });
+      const left = node["left"];
+      const leftUnwrapped = unwrapExpr(left);
+      if (
+        isRec(leftUnwrapped) &&
+        (leftUnwrapped["type"] === "MemberExpression" ||
+          leftUnwrapped["type"] === "Identifier")
+      ) {
+        const hit = targetOfGlobalMember(leftUnwrapped);
+        if (hit !== null) {
+          const isValidRestore =
+            hook !== null &&
+            !insideDeferredFn &&
+            node["operator"] === "=" &&
+            isSavedOriginalRestore(
+              bindings,
+              node["right"],
+              hit.target,
+              suitePath
+            );
+          if (isValidRestore) {
+            recordReset(
+              "explicit-global-restore",
+              hit.target,
+              line,
+              hook,
+              ctx,
+              suitePath,
+              hookResets
+            );
+          } else {
+            pushMutation(
+              hit.kind,
+              hit.target,
+              line,
+              suitePath,
+              hook,
+              ctx,
+              insideDeferredFn,
+              hookResets
+            );
+          }
         }
+        if (leftUnwrapped["type"] === "MemberExpression") {
+          scanNode(
+            leftUnwrapped["object"],
+            hook,
+            ctx,
+            insideDeferredFn,
+            suitePath,
+            shadowed,
+            hookResets
+          );
+          if (leftUnwrapped["computed"] === true) {
+            scanNode(
+              leftUnwrapped["property"],
+              hook,
+              ctx,
+              insideDeferredFn,
+              suitePath,
+              shadowed,
+              hookResets
+            );
+          }
+        }
+      } else {
+        scanPatternTargets(
+          left,
+          (tgt) => {
+            const hit = targetOfGlobalMember(tgt);
+            if (hit !== null) {
+              pushMutation(
+                hit.kind,
+                hit.target,
+                lineOf(tgt),
+                suitePath,
+                hook,
+                ctx,
+                insideDeferredFn,
+                hookResets
+              );
+            }
+          },
+          (expr) => {
+            scanNode(
+              expr,
+              hook,
+              ctx,
+              insideDeferredFn,
+              suitePath,
+              shadowed,
+              hookResets
+            );
+          }
+        );
       }
-      scanNode(node["right"], hook, ctx, insideDeferredFn);
+      scanNode(
+        node["right"],
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       return;
     }
 
     if (t === "UpdateExpression") {
       const hit = targetOfGlobalMember(node["argument"]);
       if (hit !== null) {
-        mutations.push({ kind: hit.kind, target: hit.target, line });
+        pushMutation(
+          hit.kind,
+          hit.target,
+          line,
+          suitePath,
+          hook,
+          ctx,
+          insideDeferredFn,
+          hookResets
+        );
       }
-      scanNode(node["argument"], hook, ctx, insideDeferredFn);
+      scanNode(
+        node["argument"],
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       return;
     }
 
     if (t === "UnaryExpression" && node["operator"] === "delete") {
       const hit = targetOfGlobalMember(node["argument"]);
       if (hit !== null) {
-        if (hook !== null && !insideDeferredFn) {
-          recordReset("explicit-global-restore", hit.target, line, hook, ctx);
+        if (hook !== null && !insideDeferredFn && hit.target !== null) {
+          recordReset(
+            "explicit-global-restore",
+            hit.target,
+            line,
+            hook,
+            ctx,
+            suitePath,
+            hookResets
+          );
         } else {
-          mutations.push({ kind: hit.kind, target: hit.target, line });
+          pushMutation(
+            hit.kind,
+            hit.target,
+            line,
+            suitePath,
+            hook,
+            ctx,
+            insideDeferredFn,
+            hookResets
+          );
         }
       }
-      scanNode(node["argument"], hook, ctx, insideDeferredFn);
+      scanNode(
+        node["argument"],
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       return;
     }
 
@@ -1411,39 +2413,117 @@ export const scanTestSourceHygiene = ({
       const callee = node["callee"];
       const args = Arr.isArray(node["arguments"]) ? node["arguments"] : [];
 
-      const detectedHook = hookKindOf(callee, aliases);
+      const detectedHook = hookKindOf(callee, aliases, shadowed);
       if (detectedHook !== null && hook === null && args.length > 0) {
         const hookCtx: ExecCtx = insideDeferredFn ? "dead" : ctx;
         const fn = args[0];
         if (isFunctionNode(fn) && isRec(fn)) {
-          scanNode(fn["params"], detectedHook, "dead", true);
-          scanNode(fn["body"], detectedHook, hookCtx, false);
+          const fnShadows = new Set<string>();
+          if (isRec(fn["id"]) && fn["id"]["type"] === "Identifier") {
+            const fnName = strProp(fn["id"], "name");
+            if (fnName !== null) fnShadows.add(fnName);
+          }
+          collectPatternNames(fn["params"], fnShadows);
+          collectHoistedShadows(fn["body"], fnShadows);
+          const nextShadows = mergeShadows(shadowed, fnShadows);
+          const localHookResets: Array<ScopedResetHit> = [];
+          scanNode(
+            fn["params"],
+            detectedHook,
+            "dead",
+            true,
+            suitePath,
+            nextShadows,
+            null
+          );
+          scanNode(
+            fn["body"],
+            detectedHook,
+            hookCtx,
+            false,
+            suitePath,
+            nextShadows,
+            localHookResets
+          );
+          for (const r of localHookResets) activeResets.push(r);
+        } else {
+          scanNode(fn, null, ctx, insideDeferredFn, suitePath, shadowed, null);
         }
         for (let i = 1; i < args.length; i += 1) {
-          scanNode(args[i], null, ctx, insideDeferredFn);
+          scanNode(
+            args[i],
+            null,
+            ctx,
+            insideDeferredFn,
+            suitePath,
+            shadowed,
+            null
+          );
         }
         return;
       }
 
       if (
-        isDescribeCall(callee, aliases) &&
+        isDescribeCall(callee, aliases, shadowed) &&
         hook === null &&
         args.length >= 2
       ) {
-        scanNode(callee, hook, ctx, insideDeferredFn);
+        scanNode(
+          callee,
+          hook,
+          ctx,
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
+        const childSuite = `${suitePath}/${String(scanState.nextSuiteId)}`;
+        scanState.nextSuiteId += 1;
         for (let i = 0; i < args.length; i += 1) {
           const arg = args[i];
           if (i === args.length - 1 && isFunctionNode(arg) && isRec(arg)) {
-            scanNode(arg["params"], hook, "dead", true);
-            scanNode(arg["body"], hook, ctx, insideDeferredFn);
+            const fnShadows = new Set<string>();
+            if (isRec(arg["id"]) && arg["id"]["type"] === "Identifier") {
+              const fnName = strProp(arg["id"], "name");
+              if (fnName !== null) fnShadows.add(fnName);
+            }
+            collectPatternNames(arg["params"], fnShadows);
+            collectHoistedShadows(arg["body"], fnShadows);
+            const nextShadows = mergeShadows(shadowed, fnShadows);
+            scanNode(
+              arg["params"],
+              hook,
+              "dead",
+              true,
+              childSuite,
+              nextShadows,
+              hookResets
+            );
+            scanNode(
+              arg["body"],
+              hook,
+              ctx,
+              insideDeferredFn,
+              childSuite,
+              nextShadows,
+              hookResets
+            );
           } else {
-            scanNode(arg, hook, ctx, insideDeferredFn);
+            scanNode(
+              arg,
+              hook,
+              ctx,
+              insideDeferredFn,
+              suitePath,
+              shadowed,
+              hookResets
+            );
           }
         }
         return;
       }
 
-      const viMethod = viMethodOf(callee, aliases);
+      const viMethod = viMethodOf(callee, aliases, shadowed);
       if (viMethod !== null) {
         const resetKind = resetKindOfViMethod(viMethod);
         if (resetKind !== null) {
@@ -1454,51 +2534,80 @@ export const scanTestSourceHygiene = ({
             resetTarget,
             line,
             insideDeferredFn ? null : hook,
-            ctx
+            ctx,
+            suitePath,
+            hookResets
           );
         } else if (viMethod === "stubGlobal") {
           const target = propKeyName(args[0], true);
-          mutations.push({
-            kind: "vi-stub-global",
-            target: target === null ? null : `globalThis.${target}`,
+          pushMutation(
+            "vi-stub-global",
+            target === null ? null : formatStaticPath("globalThis", [target]),
             line,
-          });
+            suitePath,
+            hook,
+            ctx,
+            insideDeferredFn,
+            hookResets
+          );
         } else if (viMethod === "stubEnv") {
           const target = propKeyName(args[0], true);
-          mutations.push({
-            kind: "vi-stub-env",
-            target: target === null ? null : `process.env.${target}`,
+          pushMutation(
+            "vi-stub-env",
+            target === null ? null : formatStaticPath("process.env", [target]),
             line,
-          });
+            suitePath,
+            hook,
+            ctx,
+            insideDeferredFn,
+            hookResets
+          );
         } else if (viMethod === "spyOn") {
           if (
             args.length > 0 &&
             (isGlobalObjectExpr(args[0]) || isProcessEnvExpr(args[0]))
           ) {
             const target = propKeyName(args[1], true);
-            mutations.push({
-              kind: "vi-spy-global",
-              target:
-                target === null
-                  ? null
-                  : `${isProcessEnvExpr(args[0]) ? "process.env" : "globalThis"}.${target}`,
+            pushMutation(
+              "vi-spy-global",
+              target === null
+                ? null
+                : formatStaticPath(
+                    isProcessEnvExpr(args[0]) ? "process.env" : "globalThis",
+                    [target]
+                  ),
               line,
-            });
+              suitePath,
+              hook,
+              ctx,
+              insideDeferredFn,
+              hookResets
+            );
           }
         } else if (viMethod === "mock") {
           scanState.hasAnyMock = true;
-          mutations.push({
-            kind: "vi-mock",
-            target: propKeyName(args[0], true),
+          pushMutation(
+            "vi-mock",
+            propKeyName(args[0], true),
             line,
-          });
+            suitePath,
+            hook,
+            ctx,
+            insideDeferredFn,
+            hookResets
+          );
         } else if (viMethod === "doMock") {
           scanState.hasAnyMock = true;
-          mutations.push({
-            kind: "vi-do-mock",
-            target: propKeyName(args[0], true),
+          pushMutation(
+            "vi-do-mock",
+            propKeyName(args[0], true),
             line,
-          });
+            suitePath,
+            hook,
+            ctx,
+            insideDeferredFn,
+            hookResets
+          );
         } else if (viMethod === "hoisted") {
           hoistedLines.push(line);
         }
@@ -1506,44 +2615,113 @@ export const scanTestSourceHygiene = ({
 
       const objHit = isGlobalOrEnvObjectCall(callee, args);
       if (objHit !== null) {
-        if (hook !== null && !insideDeferredFn && objHit.isDelete) {
+        if (
+          hook !== null &&
+          !insideDeferredFn &&
+          objHit.isDelete &&
+          objHit.target !== null
+        ) {
           recordReset(
             "explicit-global-restore",
             objHit.target,
             line,
             hook,
-            ctx
+            ctx,
+            suitePath,
+            hookResets
           );
         } else {
-          mutations.push({ kind: objHit.kind, target: objHit.target, line });
+          pushMutation(
+            objHit.kind,
+            objHit.target,
+            line,
+            suitePath,
+            hook,
+            ctx,
+            insideDeferredFn,
+            hookResets
+          );
         }
       }
 
-      scanNode(callee, hook, ctx, insideDeferredFn);
+      scanNode(
+        callee,
+        hook,
+        ctx,
+        insideDeferredFn,
+        suitePath,
+        shadowed,
+        hookResets
+      );
       for (const arg of args) {
-        scanNode(arg, hook, ctx, insideDeferredFn);
+        scanNode(
+          arg,
+          hook,
+          ctx,
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
       }
       return;
     }
 
     if (isFunctionNode(node)) {
-      scanNode(node["params"], hook, "dead", true);
-      scanNode(node["body"], hook, hook === null ? ctx : "dead", true);
+      const fnShadows = new Set<string>();
+      if (isRec(node["id"]) && node["id"]["type"] === "Identifier") {
+        const fnName = strProp(node["id"], "name");
+        if (fnName !== null) fnShadows.add(fnName);
+      }
+      collectPatternNames(node["params"], fnShadows);
+      collectHoistedShadows(node["body"], fnShadows);
+      const nextShadows = mergeShadows(shadowed, fnShadows);
+      scanNode(
+        node["params"],
+        hook,
+        "dead",
+        true,
+        suitePath,
+        nextShadows,
+        null
+      );
+      scanNode(
+        node["body"],
+        hook,
+        hook === null ? ctx : "dead",
+        true,
+        suitePath,
+        nextShadows,
+        null
+      );
       return;
     }
 
     for (const k in node) {
       if (!isMetaKey(k) && Rec.has(node, k)) {
-        scanNode(node[k], hook, ctx, insideDeferredFn);
+        scanNode(
+          node[k],
+          hook,
+          ctx,
+          insideDeferredFn,
+          suitePath,
+          shadowed,
+          hookResets
+        );
       }
     }
   };
 
-  scanNode(programBody, null, "active", false);
+  scanNode(programBody, null, "active", false, "", progShadows, null);
 
   if (hoistedLines.length > 0 && scanState.hasAnyMock) {
     for (const line of hoistedLines) {
-      mutations.push({ kind: "vi-hoisted-mock", target: null, line });
+      mutations.push({
+        kind: "vi-hoisted-mock",
+        target: null,
+        line,
+        suitePath: "",
+      });
     }
   }
 
@@ -1553,6 +2731,39 @@ export const scanTestSourceHygiene = ({
     activeResets,
     deadBranchResets,
     outsideTeardownResets,
+  };
+};
+
+export const scanTestSourceHygiene = (args: {
+  readonly source: string;
+  readonly filePath?: string | undefined;
+}): TestSourceHygieneScan => {
+  const internal = scanTestSourceHygieneInternal(args);
+  return {
+    parseErrors: internal.parseErrors,
+    mutations: Arr.map(internal.mutations, (m) => ({
+      kind: m.kind,
+      target: m.target,
+      line: m.line,
+    })),
+    activeResets: Arr.map(internal.activeResets, (r) => ({
+      kind: r.kind,
+      target: r.target,
+      hook: r.hook,
+      line: r.line,
+    })),
+    deadBranchResets: Arr.map(internal.deadBranchResets, (r) => ({
+      kind: r.kind,
+      target: r.target,
+      hook: r.hook,
+      line: r.line,
+    })),
+    outsideTeardownResets: Arr.map(internal.outsideTeardownResets, (r) => ({
+      kind: r.kind,
+      target: r.target,
+      hook: r.hook,
+      line: r.line,
+    })),
   };
 };
 
@@ -1576,26 +2787,41 @@ const isEnvMutation = (k: GlobalOrMockMutationKind): boolean =>
 const isMockMutation = (k: GlobalOrMockMutationKind): boolean =>
   k === "vi-mock" || k === "vi-do-mock" || k === "vi-hoisted-mock";
 
+const resetKindCoversSuite = (
+  activeResets: ReadonlyArray<ScopedResetHit>,
+  kind: TeardownResetKind,
+  suitePath: string
+): boolean =>
+  Arr.some(
+    activeResets,
+    (r) => r.kind === kind && suiteCovers(r.suitePath, suitePath)
+  );
+
 const explicitRestoreCovers = (
-  activeResets: ReadonlyArray<TestSourceResetHit>,
-  target: string | null
+  activeResets: ReadonlyArray<ScopedResetHit>,
+  target: string | null,
+  suitePath: string
 ): boolean => {
   if (target === null) return false;
+  const covering = Arr.filter(activeResets, (r) =>
+    suiteCovers(r.suitePath, suitePath)
+  );
   return Arr.some(
-    activeResets,
+    covering,
     (r) => r.kind === "explicit-global-restore" && r.target === target
   );
 };
 
 const unmockCovers = (
-  activeResets: ReadonlyArray<TestSourceResetHit>,
-  target: string | null
+  activeResets: ReadonlyArray<ScopedResetHit>,
+  target: string | null,
+  suitePath: string
 ): boolean => {
   if (target === null) return false;
-  return Arr.some(
-    activeResets,
-    (r) => r.kind === "unmock" && r.target === target
+  const covering = Arr.filter(activeResets, (r) =>
+    suiteCovers(r.suitePath, suitePath)
   );
+  return Arr.some(covering, (r) => r.kind === "unmock" && r.target === target);
 };
 
 const checkHygieneSource = (input: {
@@ -1657,7 +2883,7 @@ const checkHygieneSource = (input: {
   const scanned =
     sourceText === undefined
       ? undefined
-      : scanTestSourceHygiene({
+      : scanTestSourceHygieneInternal({
           source: sourceText,
           filePath: input.lookupPath,
         });
@@ -1675,15 +2901,26 @@ const checkHygieneSource = (input: {
   const mutationHits: Array<{
     readonly kind: GlobalOrMockMutationKind;
     readonly target: string | null;
+    readonly suitePath: string;
     readonly fromSource: boolean;
   }> = [];
   if (scanned !== undefined) {
     for (const m of scanned.mutations) {
-      mutationHits.push({ kind: m.kind, target: m.target, fromSource: true });
+      mutationHits.push({
+        kind: m.kind,
+        target: m.target,
+        suitePath: m.suitePath,
+        fromSource: true,
+      });
     }
   }
   for (const k of input.declaredMutations) {
-    mutationHits.push({ kind: k, target: null, fromSource: false });
+    mutationHits.push({
+      kind: k,
+      target: null,
+      suitePath: "",
+      fromSource: false,
+    });
   }
 
   if (mutationHits.length === 0) return { mutating: false };
@@ -1700,7 +2937,12 @@ const checkHygieneSource = (input: {
 
   const hasDeadReset =
     scanned !== undefined && scanned.deadBranchResets.length > 0;
-  const hasResetModules = activeResetKinds.has("reset-modules");
+  const hasResetModules =
+    scanned !== undefined
+      ? Arr.every(mutationHits, (m) =>
+          resetKindCoversSuite(activeSourceResets, "reset-modules", m.suitePath)
+        )
+      : activeResetKinds.has("reset-modules");
 
   if (!hasResetModules) {
     input.violations.push({
@@ -1720,29 +2962,70 @@ const checkHygieneSource = (input: {
   const needsGlobalRestore = Arr.filter(mutationHits, (m) =>
     isGlobalMutation(m.kind)
   );
-  const hasStubGlobal = Arr.some(
+  const stubGlobalMutations = Arr.filter(
     mutationHits,
     (m) => m.kind === "vi-stub-global"
   );
+  const hasStubGlobal = stubGlobalMutations.length > 0;
   const needsEnvRestore = Arr.filter(mutationHits, (m) =>
     isEnvMutation(m.kind)
   );
-  const hasStubEnv = Arr.some(mutationHits, (m) => m.kind === "vi-stub-env");
-  const hasSpyGlobal = Arr.some(
+  const stubEnvMutations = Arr.filter(
+    mutationHits,
+    (m) => m.kind === "vi-stub-env"
+  );
+  const hasStubEnv = stubEnvMutations.length > 0;
+  const spyGlobalMutations = Arr.filter(
     mutationHits,
     (m) => m.kind === "vi-spy-global"
   );
+  const hasSpyGlobal = spyGlobalMutations.length > 0;
   const mockMutations = Arr.filter(mutationHits, (m) => isMockMutation(m.kind));
 
-  const hasUnstubAllGlobals = activeResetKinds.has("unstub-all-globals");
-  const hasUnstubAllEnvs = activeResetKinds.has("unstub-all-envs");
-  const hasRestoreAllMocks = activeResetKinds.has("restore-all-mocks");
+  const hasUnstubAllGlobals =
+    scanned !== undefined
+      ? Arr.every(stubGlobalMutations, (m) =>
+          resetKindCoversSuite(
+            activeSourceResets,
+            "unstub-all-globals",
+            m.suitePath
+          )
+        )
+      : activeResetKinds.has("unstub-all-globals");
+  const hasUnstubAllEnvs =
+    scanned !== undefined
+      ? Arr.every(stubEnvMutations, (m) =>
+          resetKindCoversSuite(
+            activeSourceResets,
+            "unstub-all-envs",
+            m.suitePath
+          )
+        )
+      : activeResetKinds.has("unstub-all-envs");
+  const hasRestoreAllMocks =
+    scanned !== undefined
+      ? Arr.every(spyGlobalMutations, (m) =>
+          resetKindCoversSuite(
+            activeSourceResets,
+            "restore-all-mocks",
+            m.suitePath
+          )
+        )
+      : activeResetKinds.has("restore-all-mocks");
   const hasUnmock = activeResetKinds.has("unmock");
 
   const stubGlobalUncovered = hasStubGlobal && !hasUnstubAllGlobals;
   const directGlobalUncovered = Arr.some(needsGlobalRestore, (m) => {
-    if (!m.fromSource) return !activeResetKinds.has("explicit-global-restore");
-    return !explicitRestoreCovers(activeSourceResets, m.target);
+    if (!m.fromSource) {
+      return scanned !== undefined
+        ? !resetKindCoversSuite(
+            activeSourceResets,
+            "explicit-global-restore",
+            ""
+          )
+        : !activeResetKinds.has("explicit-global-restore");
+    }
+    return !explicitRestoreCovers(activeSourceResets, m.target, m.suitePath);
   });
   if (stubGlobalUncovered || directGlobalUncovered) {
     input.violations.push({
@@ -1754,8 +3037,16 @@ const checkHygieneSource = (input: {
 
   const stubEnvUncovered = hasStubEnv && !hasUnstubAllEnvs;
   const directEnvUncovered = Arr.some(needsEnvRestore, (m) => {
-    if (!m.fromSource) return !activeResetKinds.has("explicit-global-restore");
-    return !explicitRestoreCovers(activeSourceResets, m.target);
+    if (!m.fromSource) {
+      return scanned !== undefined
+        ? !resetKindCoversSuite(
+            activeSourceResets,
+            "explicit-global-restore",
+            ""
+          )
+        : !activeResetKinds.has("explicit-global-restore");
+    }
+    return !explicitRestoreCovers(activeSourceResets, m.target, m.suitePath);
   });
   if (stubEnvUncovered || directEnvUncovered) {
     input.violations.push({
@@ -1774,15 +3065,21 @@ const checkHygieneSource = (input: {
   }
 
   const mockUncovered = Arr.some(mockMutations, (m) => {
-    if (!m.fromSource) return !hasUnmock;
-    if (m.kind === "vi-hoisted-mock") return !hasUnmock;
-    return !unmockCovers(activeSourceResets, m.target);
+    if (!m.fromSource) {
+      return scanned !== undefined
+        ? !resetKindCoversSuite(activeSourceResets, "unmock", "")
+        : !hasUnmock;
+    }
+    if (m.kind === "vi-hoisted-mock") {
+      return !resetKindCoversSuite(activeSourceResets, "unmock", m.suitePath);
+    }
+    return !unmockCovers(activeSourceResets, m.target, m.suitePath);
   });
   if (mockUncovered) {
     input.violations.push({
       code: "missing-mock-restore-in-teardown",
       filePath: input.filePath,
-      message: `Shared-worker test ${input.filePath} mocks modules without matching vi.unmock()/vi.doUnmock() in afterEach/afterAll`,
+      message: `Shared-worker test ${input.filePath} mocks modules without matching vi.doUnmock() in afterEach/afterAll`,
     });
   }
 
