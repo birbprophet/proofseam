@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -15,6 +15,8 @@ import {
   DEFAULT_DIFF_TOP,
   DEFAULT_LIMIT_CAPS,
   DEFAULT_LIMIT_FLAGS,
+  DEFAULT_SAMPLE_FILE_TIMEOUT_MS,
+  MAX_LIMITS_JOBS,
   PINNED_ARENA_COUNTS,
   PINNED_ARENA_TARBALL,
   PINNED_ARENA_TARBALL_SHA256,
@@ -29,6 +31,7 @@ import {
   diffPerfSamples,
   evaluateParityVerdict,
   findMinAcceptedLimit,
+  formatLimitRow,
   normalizeRustSymbol,
   parseDiffArgs,
   parseLimitsArgs,
@@ -532,6 +535,8 @@ it("parseDiffArgs and parseLimitsArgs validate options and fail closed on invali
     assert.isTrue(limMin.value.failOnRegression);
     assert.isUndefined(limMin.value.sample);
     assert.isUndefined(limMin.value.maxCap);
+    assert.isUndefined(limMin.value.fileTimeoutMs);
+    assert.strictEqual(limMin.value.jobs, "1");
   }
 
   const limFull = parseLimitsArgs([
@@ -552,6 +557,8 @@ it("parseDiffArgs and parseLimitsArgs validate options and fail closed on invali
     "4096",
     "--timeout-ms",
     "5000",
+    "--file-timeout-ms",
+    "15000",
     "--jobs",
     "4",
     "--no-fail-on-regression",
@@ -571,9 +578,20 @@ it("parseDiffArgs and parseLimitsArgs validate options and fail closed on invali
     ]);
     assert.strictEqual(limFull.value.maxCap, 4096);
     assert.strictEqual(limFull.value.timeoutMs, 5000);
+    assert.strictEqual(limFull.value.fileTimeoutMs, 15000);
     assert.strictEqual(limFull.value.jobs, "4");
     assert.isFalse(limFull.value.failOnRegression);
   }
+
+  const limMaxJobs = parseLimitsArgs([
+    "--ref",
+    "/bin/ref",
+    "--jobs",
+    String(MAX_LIMITS_JOBS),
+  ]);
+  assert.isTrue(limMaxJobs.ok && !limMaxJobs.help);
+  assert.strictEqual(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, 60_000);
+  assert.strictEqual(MAX_LIMITS_JOBS, 64);
 
   const limReEnable = parseLimitsArgs([
     "--ref",
@@ -596,7 +614,16 @@ it("parseDiffArgs and parseLimitsArgs validate options and fail closed on invali
     ["--ref", "/bin/ref", "--max-cap", "0"],
     ["--ref", "/bin/ref", "--max-cap", "99999999999999999999"],
     ["--ref", "/bin/ref", "--timeout-ms", "0"],
+    ["--ref", "/bin/ref", "--file-timeout-ms", "0"],
+    ["--ref", "/bin/ref", "--file-timeout-ms", "-10"],
+    ["--ref", "/bin/ref", "--file-timeout-ms", "abc"],
+    ["--ref", "/bin/ref", "--file-timeout-ms", "99999999999999999999"],
+    ["--ref", "/bin/ref", "--jobs", "0"],
     ["--ref", "/bin/ref", "--jobs", "-1"],
+    ["--ref", "/bin/ref", "--jobs", "1.5"],
+    ["--ref", "/bin/ref", "--jobs", "abc"],
+    ["--ref", "/bin/ref", "--jobs", String(MAX_LIMITS_JOBS + 1)],
+    ["--ref", "/bin/ref", "--jobs", "999999"],
     ["--ref", "/bin/ref", "--unknown"],
   ];
   for (const argv of badLimitsCases) {
@@ -1024,6 +1051,235 @@ it.effect(
         refNonMonoAtCand.failureReason !== null &&
           Str.includes("non_monotonic")(refNonMonoAtCand.failureReason)
       );
+      assert.strictEqual(refNonMonoAtCand.errored, 1);
+      assert.strictEqual(refNonMonoAtCand.rows[0]?.status, "ERROR");
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "compareLimits streams rows live, enforces bounded --jobs concurrency, reports TIMEOUT/BUDGET/ERROR fail-closed, and stops cleanly on abort",
+  () =>
+    Effect.gen(function* () {
+      const events: Array<string> = [];
+      const streamed = yield* Effect.promise(() =>
+        compareLimits({
+          files: ["f1.ndjson", "f2.ndjson", "f3.ndjson"],
+          flags: ["max-steps", "max-depth"],
+          caps: { "max-steps": 16, "max-depth": 16 },
+          jobs: 1,
+          onRow: (row) => {
+            events.push(`row:${row.file}:${row.flag}`);
+          },
+          probe: ({ file, flag, limit }) => {
+            const key = `probe:${file}:${flag}`;
+            if (!events.includes(key)) events.push(key);
+            return Promise.resolve(
+              limit >= 3
+                ? { status: "accept", stdoutSha256: "ok" }
+                : { status: "limit_reject" }
+            );
+          },
+        })
+      );
+      assert.isTrue(streamed.ok);
+      assert.strictEqual(streamed.checked, 6);
+      assert.deepStrictEqual(
+        Arr.map(streamed.rows, (r) => `${r.file}:${r.flag}`),
+        [
+          "f1.ndjson:max-steps",
+          "f1.ndjson:max-depth",
+          "f2.ndjson:max-steps",
+          "f2.ndjson:max-depth",
+          "f3.ndjson:max-steps",
+          "f3.ndjson:max-depth",
+        ]
+      );
+      assert.isTrue(
+        events.indexOf("row:f1.ndjson:max-steps") <
+          events.indexOf("probe:f2.ndjson:max-steps")
+      );
+      assert.isTrue(
+        events.indexOf("row:f2.ndjson:max-depth") <
+          events.indexOf("probe:f3.ndjson:max-steps")
+      );
+
+      for (const jobs of [1, 2, 3]) {
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const activeFiles = new Set<string>();
+        const releaseQueue: Array<() => void> = [];
+        const flushBarriers = (): void => {
+          const target = Math.min(jobs, 6);
+          if (activeFiles.size >= target) {
+            const pending = releaseQueue.splice(0, releaseQueue.length);
+            for (const fn of pending) fn();
+          }
+        };
+        const parallelFiles = [
+          "p0.ndjson",
+          "p1.ndjson",
+          "p2.ndjson",
+          "p3.ndjson",
+          "p4.ndjson",
+          "p5.ndjson",
+        ];
+        const parRows: Array<string> = [];
+        const parSummary = yield* Effect.promise(() =>
+          compareLimits({
+            files: parallelFiles,
+            flags: ["max-steps"],
+            caps: { "max-steps": 8 },
+            jobs,
+            onRow: (row) => {
+              parRows.push(`${row.file}:${row.flag}`);
+            },
+            probe: async ({ file, limit }) => {
+              inFlight += 1;
+              if (inFlight > maxInFlight) maxInFlight = inFlight;
+              if (!activeFiles.has(file)) {
+                activeFiles.add(file);
+                flushBarriers();
+                if (jobs > 1 && activeFiles.size < jobs) {
+                  await new Promise<void>((resolveBarrier) => {
+                    releaseQueue.push(resolveBarrier);
+                  });
+                }
+              }
+              await Promise.resolve();
+              inFlight -= 1;
+              return limit >= 2
+                ? { status: "accept", stdoutSha256: "ok" }
+                : { status: "limit_reject" };
+            },
+          })
+        );
+        assert.isTrue(parSummary.ok);
+        assert.strictEqual(parSummary.checked, 6);
+        assert.strictEqual(parRows.length, 6);
+        assert.isTrue(maxInFlight <= jobs);
+        if (jobs > 1) {
+          assert.strictEqual(maxInFlight, jobs);
+        } else {
+          assert.strictEqual(maxInFlight, 1);
+        }
+        assert.deepStrictEqual(
+          Arr.map(parSummary.rows, (r) => r.file),
+          parallelFiles
+        );
+      }
+
+      const mixedSummary = yield* Effect.promise(() =>
+        compareLimits({
+          files: ["ok.ndjson", "slow.ndjson", "huge.ndjson", "err.ndjson"],
+          flags: ["max-steps", "max-depth"],
+          caps: { "max-steps": 16, "max-depth": 16 },
+          failOnRegression: false,
+          onRow: () => undefined,
+          probe: ({ file, flag, limit }) => {
+            if (file === "slow.ndjson" && flag === "max-steps") {
+              return Promise.resolve({ status: "error", reason: "timeout" });
+            }
+            if (file === "huge.ndjson" && flag === "max-steps") {
+              return Promise.resolve({
+                status: "error",
+                reason: "budget_exceeded",
+              });
+            }
+            if (file === "err.ndjson" && flag === "max-steps") {
+              return Promise.resolve({ status: "limit_reject" });
+            }
+            return Promise.resolve(
+              limit >= 4
+                ? { status: "accept", stdoutSha256: "ok" }
+                : { status: "limit_reject" }
+            );
+          },
+        })
+      );
+      assert.isFalse(mixedSummary.ok);
+      assert.strictEqual(mixedSummary.checked, 3);
+      assert.strictEqual(mixedSummary.timedOut, 1);
+      assert.strictEqual(mixedSummary.budgeted, 1);
+      assert.strictEqual(mixedSummary.errored, 1);
+      assert.strictEqual(mixedSummary.rows.length, 6);
+      assert.strictEqual(
+        Arr.filter(mixedSummary.rows, (r) => r.status === "TIMEOUT").length,
+        1
+      );
+      assert.strictEqual(
+        Arr.filter(mixedSummary.rows, (r) => r.status === "BUDGET").length,
+        1
+      );
+      assert.strictEqual(
+        Arr.filter(mixedSummary.rows, (r) => r.status === "ERROR").length,
+        1
+      );
+      const formattedNormal = formatLimitRow({
+        file: "ok.ndjson",
+        flag: "max-steps",
+        refMin: 4,
+        candMin: 4,
+        delta: 0,
+        status: "SAME",
+        refProbes: 3,
+        candProbes: 3,
+      });
+      assert.strictEqual(
+        formattedNormal,
+        "ok.ndjson\tmax-steps\t4\t4\t0\tSAME"
+      );
+      const formattedBudget = formatLimitRow({
+        file: "huge.ndjson",
+        flag: "max-steps",
+        refMin: null,
+        candMin: null,
+        delta: null,
+        status: "BUDGET",
+        refProbes: 1,
+        candProbes: 0,
+        detail: "exceeded file_timeout_ms=500",
+      });
+      assert.strictEqual(
+        formattedBudget,
+        "huge.ndjson\tmax-steps\t-\t-\t-\tBUDGET (exceeded file_timeout_ms=500)"
+      );
+
+      let abortedFlag = false;
+      const abortedRows: Array<string> = [];
+      const probedFiles: Array<string> = [];
+      const abortSummary = yield* Effect.promise(() =>
+        compareLimits({
+          files: ["a.ndjson", "b.ndjson", "c.ndjson"],
+          flags: ["max-steps"],
+          caps: { "max-steps": 8 },
+          isAborted: () => abortedFlag,
+          abortReason: () => "SIGTERM",
+          onRow: (row) => {
+            abortedRows.push(row.file);
+          },
+          probe: ({ file, limit }) => {
+            if (!probedFiles.includes(file)) probedFiles.push(file);
+            if (file === "b.ndjson") {
+              abortedFlag = true;
+              return Promise.resolve({ status: "error", reason: "aborted" });
+            }
+            return Promise.resolve(
+              limit >= 2
+                ? { status: "accept", stdoutSha256: "ok" }
+                : { status: "limit_reject" }
+            );
+          },
+        })
+      );
+      assert.isFalse(abortSummary.ok);
+      assert.isTrue(abortSummary.aborted);
+      assert.strictEqual(abortSummary.timedOut, 0);
+      assert.strictEqual(abortSummary.budgeted, 0);
+      assert.strictEqual(abortSummary.errored, 0);
+      assert.deepStrictEqual(abortedRows, ["a.ndjson"]);
+      assert.deepStrictEqual(probedFiles, ["a.ndjson", "b.ndjson"]);
+      assert.strictEqual(abortSummary.failureReason, "interrupted by SIGTERM");
     }),
   TIMEOUT
 );
@@ -1319,6 +1575,450 @@ it.effect(
           assert.isTrue(
             Str.includes("stdout mismatch")(diffMismatchRes.stderr)
           );
+        }),
+      (dir) =>
+        Effect.sync(() => {
+          fs.rmSync(dir, { recursive: true, force: true });
+        })
+    ),
+  TIMEOUT
+);
+
+const isPidAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const waitUntil = async (
+  predicate: () => boolean,
+  timeoutMs: number
+): Promise<boolean> => {
+  const deadline = process.hrtime.bigint() + BigInt(timeoutMs) * 1_000_000n;
+  while (process.hrtime.bigint() < deadline) {
+    if (predicate()) return true;
+    await new Promise<void>((r) => {
+      setTimeout(r, 20);
+    });
+  }
+  return predicate();
+};
+
+it.effect(
+  "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT",
+  () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() =>
+        fs.realpathSync(
+          fs.mkdtempSync(path.join(os.tmpdir(), "arena-limits-stream-mbt-"))
+        )
+      ),
+      (dir) =>
+        Effect.promise(async () => {
+          const makeStub = (name: string, body: string): string => {
+            const p = path.join(dir, name);
+            fs.writeFileSync(p, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+            return p;
+          };
+
+          const f1 = path.join(dir, "01-fast.ndjson");
+          const f2 = path.join(dir, "02-gated.ndjson");
+          const marker = path.join(dir, "released.marker");
+          fs.writeFileSync(f1, "{}\n");
+          fs.writeFileSync(f2, "{}\n");
+
+          const streamBin = makeStub(
+            "stream.sh",
+            Arr.join(
+              [
+                'for a in "$@"; do f="$a"; done',
+                'case "$f" in',
+                "  *02-gated.ndjson)",
+                "    i=0",
+                `    while [ ! -f "${marker}" ] && [ "$i" -lt 200 ]; do`,
+                "      sleep 0.05",
+                "      i=$((i+1))",
+                "    done",
+                `    if [ ! -f "${marker}" ]; then echo "marker timeout" >&2; exit 2; fi`,
+                "    ;;",
+                "esac",
+                'echo "ok"',
+                "exit 0",
+              ],
+              "\n"
+            )
+          );
+
+          const streamChild = spawn(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              streamBin,
+              "--bin",
+              streamBin,
+              "--files",
+              f1,
+              f2,
+              "--flags",
+              "steps",
+              "--max-cap",
+              "8",
+              "--jobs",
+              "1",
+            ],
+            { stdio: ["ignore", "pipe", "pipe"] }
+          );
+          let streamOut = "";
+          let sawRowBeforeFooter = false;
+          streamChild.stdout.on("data", (chunk: Buffer) => {
+            streamOut += chunk.toString("utf8");
+            if (
+              !sawRowBeforeFooter &&
+              Str.includes("01-fast.ndjson\tmax-steps\t1\t1\t0\tSAME")(
+                streamOut
+              ) &&
+              !Str.includes("checked=")(streamOut)
+            ) {
+              sawRowBeforeFooter = true;
+              fs.writeFileSync(marker, "go\n");
+            }
+          });
+          const streamCode = await new Promise<number | null>((resolveExit) => {
+            streamChild.on("close", (code) => {
+              resolveExit(code);
+            });
+          });
+          assert.isTrue(sawRowBeforeFooter);
+          assert.strictEqual(streamCode, 0);
+          assert.isTrue(
+            Str.includes("02-gated.ndjson\tmax-steps\t1\t1\t0\tSAME")(streamOut)
+          );
+          assert.isTrue(Str.includes("checked=2")(streamOut));
+
+          const readyA = path.join(dir, "ready-a");
+          const readyB = path.join(dir, "ready-b");
+          const parA = path.join(dir, "par-a.ndjson");
+          const parB = path.join(dir, "par-b.ndjson");
+          fs.writeFileSync(parA, "{}\n");
+          fs.writeFileSync(parB, "{}\n");
+          const barrierBin = makeStub(
+            "barrier.sh",
+            Arr.join(
+              [
+                'for a in "$@"; do f="$a"; done',
+                'case "$f" in',
+                `  *par-a.ndjson) me="${readyA}"; other="${readyB}";;`,
+                `  *par-b.ndjson) me="${readyB}"; other="${readyA}";;`,
+                `  *) echo "ok"; exit 0;;`,
+                "esac",
+                'echo ok > "$me"',
+                "i=0",
+                'while [ ! -f "$other" ] && [ "$i" -lt 100 ]; do',
+                "  sleep 0.05",
+                "  i=$((i+1))",
+                "done",
+                'if [ ! -f "$other" ]; then echo "not parallel" >&2; exit 2; fi',
+                'echo "ok"',
+                "exit 0",
+              ],
+              "\n"
+            )
+          );
+          const parRes = spawnSync(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              barrierBin,
+              "--bin",
+              barrierBin,
+              "--files",
+              parA,
+              parB,
+              "--flags",
+              "steps",
+              "--max-cap",
+              "8",
+              "--jobs",
+              "2",
+            ],
+            { encoding: "utf8" }
+          );
+          assert.strictEqual(parRes.status, 0, parRes.stdout + parRes.stderr);
+          assert.isTrue(Str.includes("jobs=2")(parRes.stdout));
+          assert.isTrue(Str.includes("checked=2")(parRes.stdout));
+
+          const makeHangBin = (name: string, pidFile: string): string =>
+            makeStub(
+              name,
+              Arr.join(
+                [
+                  'for a in "$@"; do f="$a"; done',
+                  'case "$f" in',
+                  "  *hang.ndjson)",
+                  "    sleep 60 &",
+                  "    child=$!",
+                  `    printf "%s %s\\n" "$$" "$child" > "${pidFile}"`,
+                  '    wait "$child"',
+                  "    exit 1",
+                  "    ;;",
+                  "esac",
+                  'echo "ok"',
+                  "exit 0",
+                ],
+                "\n"
+              )
+            );
+
+          const hangFile = path.join(dir, "02-hang.ndjson");
+          fs.writeFileSync(hangFile, "{}\n");
+
+          const budgetPidFile = path.join(dir, "budget.pids");
+          const budgetBin = makeHangBin("budget.sh", budgetPidFile);
+          const budgetRes = spawnSync(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              budgetBin,
+              "--bin",
+              budgetBin,
+              "--files",
+              f1,
+              hangFile,
+              "--flags",
+              "steps,depth",
+              "--max-cap",
+              "1",
+              "--timeout-ms",
+              "10000",
+              "--file-timeout-ms",
+              "500",
+              "--no-fail-on-regression",
+            ],
+            { encoding: "utf8" }
+          );
+          assert.strictEqual(
+            budgetRes.status,
+            1,
+            budgetRes.stdout + budgetRes.stderr
+          );
+          assert.isTrue(
+            Str.includes("01-fast.ndjson\tmax-steps\t1\t1\t0\tSAME")(
+              budgetRes.stdout
+            ),
+            budgetRes.stdout
+          );
+          assert.isTrue(
+            Str.includes("02-hang.ndjson\tmax-steps\t-\t-\t-\tBUDGET")(
+              budgetRes.stdout
+            ),
+            budgetRes.stdout
+          );
+          assert.isTrue(
+            Str.includes("budgeted=1")(budgetRes.stdout),
+            budgetRes.stdout
+          );
+          assert.isTrue(
+            Str.includes("file_timeout_ms=500")(budgetRes.stdout),
+            budgetRes.stdout
+          );
+          const budgetPids = Arr.map(
+            Arr.filter(
+              Str.split(/\s+/u)(
+                Str.trim(fs.readFileSync(budgetPidFile, "utf8"))
+              ),
+              (s) => s !== ""
+            ),
+            (s) => Number(s)
+          );
+          assert.isTrue(budgetPids.length === 2);
+          const budgetDead = await waitUntil(
+            () => Arr.every(budgetPids, (pid) => !isPidAlive(pid)),
+            2000
+          );
+          assert.isTrue(budgetDead);
+
+          const timeoutPidFile = path.join(dir, "timeout.pids");
+          const timeoutBin = makeHangBin("timeout.sh", timeoutPidFile);
+          const timeoutRes = spawnSync(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              timeoutBin,
+              "--bin",
+              timeoutBin,
+              "--files",
+              f1,
+              hangFile,
+              "--flags",
+              "steps,depth",
+              "--max-cap",
+              "1",
+              "--timeout-ms",
+              "400",
+              "--no-fail-on-regression",
+            ],
+            { encoding: "utf8" }
+          );
+          assert.strictEqual(
+            timeoutRes.status,
+            1,
+            timeoutRes.stdout + timeoutRes.stderr
+          );
+          assert.isTrue(
+            Str.includes("01-fast.ndjson\tmax-steps\t1\t1\t0\tSAME")(
+              timeoutRes.stdout
+            ),
+            timeoutRes.stdout
+          );
+          assert.isTrue(
+            Str.includes("02-hang.ndjson\tmax-steps\t-\t-\t-\tTIMEOUT")(
+              timeoutRes.stdout
+            ),
+            timeoutRes.stdout
+          );
+          assert.isTrue(
+            Str.includes("timed_out=1")(timeoutRes.stdout),
+            timeoutRes.stdout
+          );
+          const timeoutPids = Arr.map(
+            Arr.filter(
+              Str.split(/\s+/u)(
+                Str.trim(fs.readFileSync(timeoutPidFile, "utf8"))
+              ),
+              (s) => s !== ""
+            ),
+            (s) => Number(s)
+          );
+          assert.isTrue(timeoutPids.length === 2);
+          const timeoutDead = await waitUntil(
+            () => Arr.every(timeoutPids, (pid) => !isPidAlive(pid)),
+            2000
+          );
+          assert.isTrue(timeoutDead);
+
+          const corpusDir = path.join(dir, "corpus");
+          fs.mkdirSync(path.join(corpusDir, "good"), { recursive: true });
+          fs.writeFileSync(path.join(corpusDir, "good", "x.ndjson"), "{}\n");
+          const sampleRes = spawnSync(
+            "bun",
+            [
+              "run",
+              SCRIPT,
+              "limits",
+              "--ref",
+              streamBin,
+              "--bin",
+              streamBin,
+              "--corpus-dir",
+              corpusDir,
+              "--sample",
+              "1",
+              "--flags",
+              "steps",
+              "--max-cap",
+              "8",
+            ],
+            { encoding: "utf8" }
+          );
+          assert.strictEqual(sampleRes.status, 0, sampleRes.stderr);
+          assert.isTrue(
+            Str.includes(
+              `file_timeout_ms=${String(DEFAULT_SAMPLE_FILE_TIMEOUT_MS)}`
+            )(sampleRes.stdout)
+          );
+
+          for (const sig of ["SIGTERM", "SIGINT"] as const) {
+            const sigPidFile = path.join(dir, `sig-${sig}.pids`);
+            const sigBin = makeHangBin(`sig-${sig}.sh`, sigPidFile);
+            const proc = spawn(
+              "bun",
+              [
+                "run",
+                SCRIPT,
+                "limits",
+                "--ref",
+                sigBin,
+                "--bin",
+                sigBin,
+                "--files",
+                f1,
+                hangFile,
+                "--flags",
+                "steps",
+                "--max-cap",
+                "8",
+                "--timeout-ms",
+                "30000",
+              ],
+              { stdio: ["ignore", "pipe", "pipe"] }
+            );
+            let sigOut = "";
+            proc.stdout.on("data", (chunk: Buffer) => {
+              sigOut += chunk.toString("utf8");
+            });
+            const ready = await waitUntil(
+              () =>
+                Str.includes("01-fast.ndjson\tmax-steps\t1\t1\t0\tSAME")(
+                  sigOut
+                ) &&
+                fs.existsSync(sigPidFile) &&
+                Arr.filter(
+                  Str.split(/\s+/u)(
+                    Str.trim(fs.readFileSync(sigPidFile, "utf8"))
+                  ),
+                  (s) => s !== ""
+                ).length === 2,
+              5000
+            );
+            assert.isTrue(ready, `hang stub did not start for ${sig}`);
+            const spawnedPids = Arr.map(
+              Arr.filter(
+                Str.split(/\s+/u)(
+                  Str.trim(fs.readFileSync(sigPidFile, "utf8"))
+                ),
+                (s) => s !== ""
+              ),
+              (s) => Number(s)
+            );
+            proc.kill(sig);
+            const exitCode = await new Promise<number | null>((resolveExit) => {
+              proc.on("close", (code) => {
+                resolveExit(code);
+              });
+            });
+            const expectedCode = sig === "SIGTERM" ? 143 : 130;
+            assert.strictEqual(exitCode, expectedCode, sigOut);
+            assert.isTrue(
+              Str.includes("01-fast.ndjson\tmax-steps\t1\t1\t0\tSAME")(sigOut)
+            );
+            assert.isTrue(
+              Str.includes(`interrupted by ${sig}`)(sigOut),
+              sigOut
+            );
+            const allDead = await waitUntil(
+              () => Arr.every(spawnedPids, (pid) => !isPidAlive(pid)),
+              2000
+            );
+            assert.isTrue(
+              allDead,
+              `leftover child PIDs after ${sig}: ${JSON.stringify(spawnedPids)}`
+            );
+          }
         }),
       (dir) =>
         Effect.sync(() => {
