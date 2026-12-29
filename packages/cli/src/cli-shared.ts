@@ -54,7 +54,8 @@ Exposes tools: proofseam_explain, proofseam_analyze, proofseam_coverage, proofse
 Exit 0 on clean EOF, 1 on usage or transport error.`;
 export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
   [--assay-samples N] [--audit-timeout-ms MS] [--json] [--tui]
-Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
+Runs formal, witness, realize, and verifier tiers that are enabled for DIR,
+plus gates, contractLocks, and traceChecks declared in proofseam.json.
 verifier.leanRoots in proofseam.json lists the Lake projects to verify (default ["lean"]).
 verifier.antiTheater lists bindings whose anti-theater receipts are minted and validated each run.
 Assay flags apply to every listed project. A verifier block whose lakefile.toml is missing fails.
@@ -210,6 +211,23 @@ export const TierOutcome = S.Struct({
   antiTheater: S.optionalKey(S.Array(AntiTheaterEvidence)),
 });
 export type TierOutcome = typeof TierOutcome.Type;
+export const DeclaredCheckKind = S.Literals([
+  "gate:boundary",
+  "gate:seam-manifest",
+  "contract-lock",
+  "trace-diff",
+  "trace-audit",
+]);
+export type DeclaredCheckKind = typeof DeclaredCheckKind.Type;
+export const DeclaredCheckOutcome = S.Struct({
+  kind: DeclaredCheckKind,
+  id: S.String,
+  ok: S.Boolean,
+  exitCode: S.Number,
+  summary: S.String,
+  report: S.optionalKey(S.Unknown),
+});
+export type DeclaredCheckOutcome = typeof DeclaredCheckOutcome.Type;
 export const CheckReport = S.Struct({
   tool: S.Literal("proofseam"),
   command: S.Literal("check"),
@@ -219,6 +237,7 @@ export const CheckReport = S.Struct({
   ran: S.Array(Tier),
   skipped: S.Array(Tier),
   tiers: S.Array(TierOutcome),
+  checks: S.optionalKey(S.Array(DeclaredCheckOutcome)),
 });
 export type CheckReport = typeof CheckReport.Type;
 export const GateName = S.Literals([

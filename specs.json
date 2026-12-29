@@ -27230,6 +27230,155 @@
           "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
         }
       ]
+    },
+    "packages/core/src/contract/proofseam-config-declared.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "const isStrictConfinedPath = (p: string): boolean =>\n  isConfinedPath(p) &&\n  !hasControlChars(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "replace": "const isStrictConfinedPath = (p: string): boolean =>\n  isConfinedPath(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "  !hasControlChars(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "replace": "  !hasControlChars(p);",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.negativeControlEntry !== undefined &&\n      d.negativeControlTrace === undefined &&\n      d.negativeControlCmd === undefined\n    )\n      return \"negativeControlEntry requires negativeControlTrace or negativeControlCmd\";",
+          "replace": "    if (false)\n      return \"negativeControlEntry requires negativeControlTrace or negativeControlCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(gs, configuredGateKey)) ||\n          \"duplicate gate declaration\"",
+          "replace": "          true || \"duplicate gate declaration\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(ls, (l) => l.manifest)) ||\n          \"duplicate contract lock manifest\"",
+          "replace": "          true || \"duplicate contract lock manifest\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if ((d.refTrace === undefined) === (d.refCmd === undefined))\n      return \"traceChecks.diffs entry needs exactly one of refTrace or refCmd\";",
+          "replace": "    if (false)\n      return \"traceChecks.diffs entry needs exactly one of refTrace or refCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if ((d.portTrace === undefined) === (d.portCmd === undefined))\n      return \"traceChecks.diffs entry needs exactly one of portTrace or portCmd\";",
+          "replace": "    if (false)\n      return \"traceChecks.diffs entry needs exactly one of portTrace or portCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.float32 === true &&\n      (d.tolerance === undefined || !Str.startsWith(\"ulp:\")(d.tolerance))\n    )\n      return \"float32 requires a ulp tolerance\";",
+          "replace": "    if (false)\n      return \"float32 requires a ulp tolerance\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.minTicks !== undefined &&\n      d.maxTicks !== undefined &&\n      d.minTicks > d.maxTicks\n    )\n      return \"minTicks must be <= maxTicks\";",
+          "replace": "    if (false)\n      return \"minTicks must be <= maxTicks\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.outReceipt !== undefined &&\n      d.outVector !== undefined &&\n      d.outReceipt === d.outVector\n    )\n      return \"outReceipt and outVector must differ\";",
+          "replace": "    if (false)\n      return \"outReceipt and outVector must differ\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      F((rs) => isUnique(rs) || \"duplicate trace audit receipt path\")",
+          "replace": "      F(() => true || \"duplicate trace audit receipt path\")",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      t.diffs !== undefined ||\n      t.audits !== undefined ||\n      \"traceChecks must declare diffs or audits\"",
+          "replace": "      true || \"traceChecks must declare diffs or audits\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(ds, (d) => d.seam)) ||\n          \"duplicate traceChecks.diffs seam\"",
+          "replace": "          true || \"duplicate traceChecks.diffs seam\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(as, (a) => a.manifest)) ||\n          \"duplicate traceChecks.audits manifest\"",
+          "replace": "          true || \"duplicate traceChecks.audits manifest\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        }
+      ]
+    },
+    "packages/cli/src/check-declared-checks.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "      if (\n        targetCwd !== cwd &&\n        Sh.insideCwd({ cwd, file: targetCwd }) === undefined\n      )",
+          "replace": "      if (false)",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "      const verdict = evaluateSeamManifestOnDisk({\n        cwd,\n        raw,\n        baseManifestPath,\n      });",
+          "replace": "      const verdict = evaluateSeamManifestOnDisk({\n        cwd,\n        raw,\n        baseManifestPath: undefined,\n      });",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "    if (st.isSymbolicLink())\n      return E.fail(\n        cf(\"config\", `Output path must not traverse a symlink: ${rel}`)\n      );",
+          "replace": "    if (false)\n      return E.fail(\n        cf(\"config\", `Output path must not traverse a symlink: ${rel}`)\n      );",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "        if (Sh.insideCwd({ cwd, file: abs }) === undefined)\n          return yield* cf(\n            \"config\",\n            `Trace audit entrypoint escapes repo root: ${entry}`\n          );",
+          "replace": "        if (false)\n          return yield* cf(\n            \"config\",\n            `Trace audit entrypoint escapes repo root: ${entry}`\n          );",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "  const timeoutMs = auditTimeoutMs ?? diff.auditTimeoutMs;",
+          "replace": "  const timeoutMs = diff.auditTimeoutMs;",
+          "killedBy": "check propagates --audit-timeout-ms to traceChecks and reports timeout without skipping other checks"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "  if (checks.length === 0) {\n    if (tiers.length === 0 && verdicts.length === 0)\n      verdicts.push({ kind: \"undecided\", reason: \"missing-evidence\" });\n  }",
+          "replace": "  if (true) {\n    if (tiers.length === 0 && verdicts.length === 0)\n      verdicts.push({ kind: \"undecided\", reason: \"missing-evidence\" });\n  }",
+          "killedBy": "check executes gates, contractLocks, and traceChecks end-to-end and omits checks when absent"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "      A.every(tiers, (t) => t.ok) &&\n      A.every(checks, (c) => c.ok) &&\n      A.every(verdicts, C.gatePasses(true)),",
+          "replace": "      A.every(tiers, (t) => t.ok) &&\n      A.every(verdicts, C.gatePasses(true)),",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        }
+      ]
     }
   }
 }

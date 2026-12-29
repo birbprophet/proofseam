@@ -403,6 +403,21 @@ export const buildCheckSnapshot = (i: {
             ),
           })
     ),
+    ...A.filterMap(i.report.checks ?? [], (c) =>
+      c.ok
+        ? R.fail(undefined)
+        : R.succeed({
+            title: `${c.kind} (${c.id}) failure (exit ${c.exitCode})`,
+            source: c.kind,
+            verdict: "DRIFT",
+            diff: udiff(
+              `expected/${c.kind}/${c.id}`,
+              `observed/${c.kind}/${c.id}`,
+              "PASS (exit 0)",
+              c.summary === "" ? `FAIL (exit ${c.exitCode})` : c.summary
+            ),
+          })
+    ),
     ...A.flatMap(receipts, (r) =>
       A.filterMap(r.claims, (c) =>
         c.status === "proven"
