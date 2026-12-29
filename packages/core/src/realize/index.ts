@@ -13,6 +13,47 @@ export const canonicalizeVectors = (
 ): ReadonlyArray<ConformanceVector> => Arr.sort(vectors, vectorOrder);
 
 export {
+  buildDiagnosticEnvelope,
+  DEFAULT_AUDIT_TIMEOUT_MS,
+  DEFAULT_DIAGNOSTIC_HEAD_BYTES,
+  DEFAULT_DIAGNOSTIC_TAIL_BYTES,
+  type DiagnosticEnvelope,
+  extractFailingTests,
+  extractUniqueAuditTimeoutFlag,
+  FailingTestFramework,
+  FailingTestItem,
+  FailingTestSummary,
+  MAX_AUDIT_TIMEOUT_MS,
+  MAX_FAILING_TEST_LINE_CHARS,
+  MAX_FAILING_TESTS,
+  MIN_AUDIT_TIMEOUT_MS,
+  parseAuditTimeoutMs,
+  truncateDiagnosticTail,
+  type TruncateDiagnosticOptions,
+  TruncatedDiagnostic,
+  validateAuditTimeoutMs,
+} from "./audit-diagnostics.ts";
+export {
+  AuditControlStatus,
+  type AuditControlSpec,
+  type AuditTimeoutConfig,
+  type ControlAttemptRecord,
+  type ControlBatchReport,
+  type ControlExecutionReceipt,
+  type ControlRunContext,
+  type ControlRunResult,
+  formatControlBatchMarkdown,
+  formatControlBatchText,
+  MAX_TIMEOUT_RETRIES,
+  type ResolvedAuditTimeoutConfig,
+  resolveAuditTimeoutConfig,
+  runIsolatedControl,
+  runIsolatedControls,
+  runWithProgressWatchdog,
+  TimeoutKind,
+  type WatchdogOutcome,
+} from "./audit-runner.ts";
+export {
   auditRustCrate,
   CrateAllowlist,
   crateAllowlistDigest,
@@ -195,6 +236,7 @@ export {
 } from "./trace-diff.ts";
 export {
   auditTraceSeamCoverage,
+  auditTraceSeamCoverageIsolated,
   decodeTraceDiffReceiptWithCoverage,
   decodeTraceSeamCoverageManifest,
   formatTraceAuditMarkdown,
@@ -202,6 +244,7 @@ export {
   formatTraceDiffMarkdown,
   formatTraceDiffText,
   toleranceAtLeastAsStrict,
+  type TraceSeamAuditIsolatedResult,
   type TraceSeamAuditRefusal,
   TraceSeamAuditRefusalReason,
   type TraceSeamAuditResult,

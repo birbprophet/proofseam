@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import { dual } from "effect/Function";
+import * as Num from "effect/Number";
 import * as O from "effect/Option";
 import * as Order from "effect/Order";
 import * as R from "effect/Record";
@@ -32,6 +33,12 @@ import {
   type TraceTolerance,
   TRACE_VECTOR_SCHEMA_VERSION,
 } from "../contract/index.ts";
+import {
+  buildDiagnosticEnvelope,
+  MAX_AUDIT_TIMEOUT_MS,
+  validateAuditTimeoutMs,
+} from "./audit-diagnostics.ts";
+import { runIsolatedControl } from "./audit-runner.ts";
 import { errMsg, isRec, lst, runProcAsync, sortedUnique } from "./proc.ts";
 import { withControl } from "./trace-negative-control.ts";
 
@@ -162,6 +169,10 @@ export interface TraceCommandOptions extends Omit<
   readonly reference: TraceCommandSide;
   readonly port: TraceCommandSide;
   readonly timeoutMs?: number;
+  readonly auditTimeoutMs?: number | undefined;
+  readonly stallTimeoutMs?: number | undefined;
+  readonly maxTimeoutMs?: number | undefined;
+  readonly maxTimeoutRetries?: 0 | 1 | undefined;
 }
 export interface TraceCommandRun extends TraceCommandSide {
   readonly cwd: string;
@@ -169,6 +180,10 @@ export interface TraceCommandRun extends TraceCommandSide {
   readonly seed?: number | string | undefined;
   readonly maxTicks?: number | undefined;
   readonly timeoutMs?: number | undefined;
+  readonly auditTimeoutMs?: number | undefined;
+  readonly stallTimeoutMs?: number | undefined;
+  readonly maxTimeoutMs?: number | undefined;
+  readonly maxTimeoutRetries?: 0 | 1 | undefined;
 }
 export interface TraceSideSteps {
   readonly entry: TraceEntrypoint;
@@ -801,22 +816,102 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
       ? {}
       : { PROOFSEAM_TRACE_MAX_TICKS: String(o.maxTicks) }),
   };
-  const res = yield* runProcAsync({
-    cmd: argv[0] ?? "",
-    args: A.drop(argv, 1),
-    cwd: o.cwd,
-    env,
-    identity: "fresh",
-    timeoutMs: o.timeoutMs ?? DEFAULT_TRACE_COMMAND_TIMEOUT_MS,
-  }).pipe(
-    E.mapError((e) => err("command", `${o.label} command: ${e.message}`))
+  const loadAware =
+    o.auditTimeoutMs !== undefined ||
+    o.stallTimeoutMs !== undefined ||
+    o.maxTimeoutMs !== undefined ||
+    o.maxTimeoutRetries !== undefined;
+  if (o.auditTimeoutMs !== undefined) {
+    const valid = validateAuditTimeoutMs(o.auditTimeoutMs);
+    if (Res.isFailure(valid)) return yield* err("usage", valid.failure);
+  }
+  const baseTimeout =
+    o.auditTimeoutMs ?? o.timeoutMs ?? DEFAULT_TRACE_COMMAND_TIMEOUT_MS;
+  const stallTimeoutMs = o.stallTimeoutMs ?? baseTimeout;
+  const maxTimeoutMs =
+    o.maxTimeoutMs ??
+    (loadAware
+      ? Num.clamp(stallTimeoutMs * 2, {
+          minimum: baseTimeout,
+          maximum: MAX_AUDIT_TIMEOUT_MS,
+        })
+      : baseTimeout);
+  const maxTimeoutRetries: 0 | 1 = loadAware ? (o.maxTimeoutRetries ?? 1) : 0;
+  let capturedStdout = "";
+  let capturedStderr = "";
+  const receipt = yield* runIsolatedControl(
+    {
+      id: `${o.label}:trace-cmd`,
+      run: (ctx) =>
+        E.suspend(() => {
+          capturedStdout = "";
+          capturedStderr = "";
+          return runProcAsync({
+            cmd: argv[0] ?? "",
+            args: A.drop(argv, 1),
+            cwd: o.cwd,
+            env,
+            identity: "fresh",
+            timeoutMs: maxTimeoutMs,
+            ...(loadAware
+              ? {
+                  stallTimeoutMs,
+                  maxTimeoutMs,
+                  onProgress: (bytes: number) => ctx.reportProgress({ bytes }),
+                }
+              : {}),
+          }).pipe(
+            E.map((res) => {
+              capturedStdout = res.stdout;
+              capturedStderr = res.stderr;
+              return {
+                status: res.code === 0 ? ("PASS" as const) : ("FAIL" as const),
+                exitCode: res.code,
+                stdout: res.stdout,
+                stderr: res.stderr,
+              };
+            }),
+            E.catch((e) => {
+              const timedOut =
+                e.timedOut === true ||
+                S.includes("timed out")(S.toLowerCase(e.message));
+              return E.succeed({
+                status: timedOut
+                  ? ("TIMEOUT" as const)
+                  : ("INFRA_ERROR" as const),
+                exitCode: null,
+                stderr: e.message,
+                timedOut,
+                timeoutKind:
+                  e.timeoutKind ??
+                  (timedOut ? ("stalled" as const) : ("none" as const)),
+              });
+            })
+          );
+        }),
+    },
+    {
+      timeoutMs: baseTimeout,
+      stallTimeoutMs,
+      maxTimeoutMs,
+      maxTimeoutRetries,
+    }
   );
-  if (res.code !== 0)
-    return yield* err(
-      "command",
-      `${o.label} command exited ${String(res.code)}: ${S.slice(-400)(res.stderr)}`
-    );
-  const steps = yield* E.fromResult(parseTraceJsonl(res.stdout)).pipe(
+  if (receipt.status !== "PASS") {
+    const diag = buildDiagnosticEnvelope({
+      stdout: capturedStdout,
+      stderr: capturedStderr !== "" ? capturedStderr : receipt.errorTail,
+    });
+    const summary =
+      diag.failingTests.failedCount > 0
+        ? ` [failing: ${String(diag.failingTests.failedCount)}]`
+        : "";
+    const detail = receipt.timedOut
+      ? `timed out (${receipt.timeoutKind}) after ${String(receipt.attempts)} attempt(s): ${receipt.errorTail}`
+      : `exited ${String(receipt.exitCode ?? 1)}${summary}: ${diag.diagnostic.text}`;
+    return yield* err("command", `${o.label} command ${detail}`);
+  }
+  const steps = yield* E.fromResult(parseTraceJsonl(capturedStdout)).pipe(
     E.mapError((e) => err("parse", `${o.label} trace ${e.message}`))
   );
   return { entry, steps } satisfies TraceSideSteps;
@@ -832,6 +927,10 @@ export const runTraceDiffCommands = E.fn("Realize.runTraceDiffCommands")(
         seed: o.seed,
         maxTicks: o.maxTicks,
         timeoutMs: o.timeoutMs,
+        auditTimeoutMs: o.auditTimeoutMs,
+        stallTimeoutMs: o.stallTimeoutMs,
+        maxTimeoutMs: o.maxTimeoutMs,
+        maxTimeoutRetries: o.maxTimeoutRetries,
       });
     const [ref, port] = yield* E.all(
       [side(o.reference, "reference"), side(o.port, "port")],

@@ -189,20 +189,42 @@ const verifyArgs = E.fnUntraced(function* (
     ...(crate.excludeCfgTest === true ? ["--exclude-cfg-test"] : []),
   ];
 });
-const runRealize = (cwd: string, file: string, cfg: RealizeConfig) =>
+const runRealize = (
+  cwd: string,
+  file: string,
+  cfg: RealizeConfig,
+  auditTimeoutMs?: number
+) =>
   runTier(
     "realize",
     1,
     E.gen(function* () {
       const Rl = yield* E.promise(() => import("@proofseam/core/realize/cli"));
-      const common = ["--cwd", cwd, "--config", file];
+      const common = [
+        "--cwd",
+        cwd,
+        "--config",
+        file,
+        ...(auditTimeoutMs === undefined
+          ? []
+          : ["--audit-timeout-ms", String(auditTimeoutMs)]),
+      ];
       const audit = yield* Rl.runCli(["audit", ...common]);
       if (cfg.check !== "verify") return [audit];
       const verified = yield* E.forEach(
         cfg.crates,
         (crate) =>
           E.flatMap(verifyArgs(cwd, crate), (args) =>
-            Rl.runCli([...args, ...common])
+            Rl.runCli([...args, "--cwd", cwd, "--config", file])
+          ).pipe(
+            E.catch((e) =>
+              E.succeed({
+                output: `verify: ${crate.path} error: ${e.message}`,
+                exitCode: 1 as const,
+                audit: undefined,
+                verify: undefined,
+              })
+            )
           ),
         { concurrency: 1 }
       );
@@ -261,71 +283,121 @@ const runLeanRoot = (
       "verifier",
       2,
       E.gen(function* () {
+        type AssayModuleEntry =
+          | {
+              readonly moduleName: string;
+              readonly ok: boolean;
+              readonly audit: V.LeanAuditReport;
+              readonly targets: ReadonlyArray<string>;
+              readonly assayReports: ReadonlyArray<V.AssayReport>;
+              readonly errorMessage?: undefined;
+            }
+          | {
+              readonly moduleName: string;
+              readonly ok: false;
+              readonly audit?: undefined;
+              readonly targets: ReadonlyArray<string>;
+              readonly assayReports: ReadonlyArray<V.AssayReport>;
+              readonly errorMessage: string;
+            };
+        const isolateAssay = (
+          moduleName: string,
+          eff: E.Effect<
+            AssayModuleEntry,
+            V.VerifierError | Sh.ProofseamCliError,
+            Sh.CliServices
+          >
+        ): E.Effect<AssayModuleEntry, never, Sh.CliServices> =>
+          E.exit(eff).pipe(
+            E.map((ex): AssayModuleEntry =>
+              Exit.isSuccess(ex)
+                ? ex.value
+                : {
+                    moduleName,
+                    ok: false,
+                    targets: [],
+                    assayReports: [],
+                    errorMessage: Sh.errorMessage(ex.cause),
+                  }
+            )
+          );
         const rootResults = yield* E.forEach(
           roots,
           (moduleName) =>
-            E.gen(function* () {
-              const req = requestFor(moduleName);
-              const audit = yield* Sh.auditModuleStrict({
-                config,
-                request: req,
-              });
-              const targets = V.resolveAssayTargets({
-                audit,
-                moduleName,
-                assayTargets,
-                checkEmitters,
-              });
-              if (targets.length === 0) {
+            isolateAssay(
+              moduleName,
+              E.gen(function* () {
+                const req = requestFor(moduleName);
+                const audit = yield* Sh.auditModuleStrict({
+                  config,
+                  request: req,
+                });
+                const targets = V.resolveAssayTargets({
+                  audit,
+                  moduleName,
+                  assayTargets,
+                  checkEmitters,
+                });
+                if (targets.length === 0) {
+                  return {
+                    moduleName,
+                    ok: true,
+                    audit,
+                    targets,
+                    assayReports: [] as ReadonlyArray<V.AssayReport>,
+                  };
+                }
+                const choiceError = V.choiceTargetError({
+                  audit,
+                  moduleName,
+                  targets,
+                });
+                if (choiceError !== undefined) return yield* choiceError;
+                const pinnedSpecHash: V.VerifyRequest["specHash"] = S.is(
+                  C.Sha256Digest
+                )(audit.receipt.specHash)
+                  ? audit.receipt.specHash
+                  : Sh.UNPINNED;
+                const assay = yield* V.runModuleDefinitionHoleGate({
+                  config,
+                  request: { ...req, specHash: pinnedSpecHash },
+                  targets,
+                  samples,
+                });
+                const ok =
+                  assay.specHash === audit.receipt.specHash &&
+                  V.assayGatePassed(assay.reports);
                 return {
                   moduleName,
-                  ok: true,
+                  ok,
                   audit,
                   targets,
-                  assayReports: [] as ReadonlyArray<V.AssayReport>,
+                  assayReports: assay.reports,
                 };
-              }
-              const choiceError = V.choiceTargetError({
-                audit,
-                moduleName,
-                targets,
-              });
-              if (choiceError !== undefined) return yield* choiceError;
-              const pinnedSpecHash: V.VerifyRequest["specHash"] = S.is(
-                C.Sha256Digest
-              )(audit.receipt.specHash)
-                ? audit.receipt.specHash
-                : Sh.UNPINNED;
-              const assay = yield* V.runModuleDefinitionHoleGate({
-                config,
-                request: { ...req, specHash: pinnedSpecHash },
-                targets,
-                samples,
-              });
-              const ok =
-                assay.specHash === audit.receipt.specHash &&
-                V.assayGatePassed(assay.reports);
-              return {
-                moduleName,
-                ok,
-                audit,
-                targets,
-                assayReports: assay.reports,
-              };
-            }),
+              })
+            ),
           { concurrency: 1 }
         );
         if (!checkEmitters) return rootResults;
+        const okRoots = A.filter(
+          rootResults,
+          (
+            r
+          ): r is Extract<
+            AssayModuleEntry,
+            { readonly audit: V.LeanAuditReport }
+          > => r.audit !== undefined
+        );
         const imported = A.filter(
           A.dedupe(
-            A.flatMap(rootResults, ({ audit }) =>
+            A.flatMap(okRoots, ({ audit }) =>
               A.map(audit.elaboratedDefs ?? [], (d) => d.moduleName)
             )
           ),
           (m) =>
             !A.contains(roots, m) &&
             A.some(
-              rootResults,
+              okRoots,
               ({ audit }) =>
                 V.selectModuleEmitterTargets({ audit, moduleName: m }).length >
                 0
@@ -334,20 +406,23 @@ const runLeanRoot = (
         const importedResults = yield* E.forEach(
           imported,
           (moduleName) =>
-            E.map(
-              Sh.verifyModuleWithAssay({
-                config,
-                request: requestFor(moduleName),
-                checkEmitters: true,
-                samples,
-              }),
-              ({ ok, audit, targets, assay }) => ({
-                moduleName,
-                ok,
-                audit,
-                targets,
-                assayReports: assay?.reports ?? [],
-              })
+            isolateAssay(
+              moduleName,
+              E.map(
+                Sh.verifyModuleWithAssay({
+                  config,
+                  request: requestFor(moduleName),
+                  checkEmitters: true,
+                  samples,
+                }),
+                ({ ok, audit, targets, assay }): AssayModuleEntry => ({
+                  moduleName,
+                  ok,
+                  audit,
+                  targets,
+                  assayReports: assay?.reports ?? [],
+                })
+              )
             ),
           { concurrency: 1 }
         );
@@ -355,10 +430,13 @@ const runLeanRoot = (
       }),
       (results) => {
         const allAssayReports = A.flatMap(results, (r) => r.assayReports);
+        const hasError = A.some(results, (r) => r.errorMessage !== undefined);
         const ok =
           A.every(results, (r) => r.ok) && V.assayGatePassed(allAssayReports);
         const summary = A.join(
           A.map(results, (r) => {
+            if (r.audit === undefined)
+              return `${r.moduleName}: FAIL | ${r.errorMessage}`;
             const status = r.ok ? "PASS" : "FAIL";
             return `${r.moduleName}: ${status} | ${String(r.audit.receipt.theoremCount)} theorems | Assay ${Sh.formatAssaySummary(r.assayReports)}`;
           }),
@@ -368,16 +446,26 @@ const runLeanRoot = (
           "verifier",
           ok,
           ok ? 0 : 2,
-          allAssayReports.length === 0
+          allAssayReports.length === 0 && !hasError
             ? `${summary}\nAssay: no eligible emitters discovered`
             : summary,
-          A.map(results, (r) => ({
-            moduleName: r.moduleName,
-            ok: r.ok,
-            receipt: r.audit.receipt,
-            targets: r.targets,
-            assay: r.assayReports,
-          }))
+          A.map(results, (r) =>
+            r.audit === undefined
+              ? {
+                  moduleName: r.moduleName,
+                  ok: false,
+                  error: r.errorMessage,
+                  targets: r.targets,
+                  assay: r.assayReports,
+                }
+              : {
+                  moduleName: r.moduleName,
+                  ok: r.ok,
+                  receipt: r.audit.receipt,
+                  targets: r.targets,
+                  assay: r.assayReports,
+                }
+          )
         );
       }
     );
@@ -555,6 +643,7 @@ export interface RunCheckInput {
   readonly checkEmitters?: boolean | undefined;
   readonly assayTargets?: ReadonlyArray<string> | undefined;
   readonly samples?: number | undefined;
+  readonly auditTimeoutMs?: number | undefined;
   readonly onTier?: ((event: TierProgressEvent) => void) | undefined;
 }
 export const runCheck = E.fn("Proofseam.runCheck")(function* (
@@ -634,26 +723,34 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
   if (loaded?.config.realize !== undefined)
     yield* execTier(
       "realize",
-      runRealize(cwd, loaded.file, loaded.config.realize)
+      runRealize(cwd, loaded.file, loaded.config.realize, input.auditTimeoutMs)
     );
-  if (plan.verifier)
-    yield* execTier(
-      "verifier",
-      runVerifier(cwd, cfg, leanRoots, {
-        checkEmitters: input.checkEmitters,
-        assayTargets: input.assayTargets,
-        samples: input.samples,
-      }).pipe(
-        E.flatMap((verified) =>
-          withMints(
-            cwd,
-            A.map(leanRoots, (r) => r.root),
-            cfg?.verifier?.antiTheater ?? [],
-            verified
-          )
+  if (plan.verifier) {
+    const verifierEff = runVerifier(cwd, cfg, leanRoots, {
+      checkEmitters: input.checkEmitters,
+      assayTargets: input.assayTargets,
+      samples: input.samples,
+    }).pipe(
+      E.flatMap((verified) =>
+        withMints(
+          cwd,
+          A.map(leanRoots, (r) => r.root),
+          cfg?.verifier?.antiTheater ?? [],
+          verified
         )
       )
     );
+    yield* execTier(
+      "verifier",
+      input.auditTimeoutMs === undefined
+        ? verifierEff
+        : E.provideService(
+            verifierEff,
+            Sh.VerifyStepLimit,
+            input.auditTimeoutMs
+          )
+    );
+  }
   if (input.strict)
     for (const d of yield* scanProfile(cwd)) verdicts.push(outsideVerdict(d));
   if (tiers.length === 0 && verdicts.length === 0)

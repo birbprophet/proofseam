@@ -52,13 +52,14 @@ Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
 Exposes tools: proofseam_explain, proofseam_analyze, proofseam_coverage, proofseam_gate_boundary, audit_assumptions, spec_audit.
 Exit 0 on clean EOF, 1 on usage or transport error.`;
 export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
-  [--assay-samples N] [--json] [--tui]
+  [--assay-samples N] [--audit-timeout-ms MS] [--json] [--tui]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR.
 verifier.leanRoots in proofseam.json lists the Lake projects to verify (default ["lean"]).
 verifier.antiTheater lists bindings whose anti-theater receipts are minted and validated each run.
 Assay flags apply to every listed project. A verifier block whose lakefile.toml is missing fails.
 witness.mathPaths adds the Zero-Magic-Constant Formula Gate of proofseam analyze to the witness tier.
 realize.check "verify" adds a full crate realization of each crate's request to the static audit.
+--audit-timeout-ms MS overrides the per-step timeout (1..3600000 ms).
 --check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
 --check-emitters covers every library root and each local module it imports.
 Assay flags fail closed when a Lean root has no lakefile.toml or when --assay-samples has no active Assay flag.
@@ -71,7 +72,7 @@ export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source P
   [--sandbox strict|auto|off] [--spec-hash HASH] [--base-receipt PATH]
   [--base-statements PATH] [--closure-digest HASH] [--patch-digest HASH]
   [--forbid-decl NAME]... [--show] [--theorem NAME]...
-  [--assay DEF]... [--check-emitters] [--assay-samples N] [--allow-empty]
+  [--assay DEF]... [--check-emitters] [--assay-samples N] [--audit-timeout-ms MS] [--allow-empty]
   [--anti-theater BINDING] [--json]
 MODULE is a dotted Lean module name inside --project (default lean).
 --source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
@@ -462,8 +463,31 @@ export const assayRefusalMessage = (i: {
     ? `${i.moduleName} has no eligible Assay emitters`
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
+const MIN_AUDIT_TIMEOUT_MS = 1;
+const MAX_AUDIT_TIMEOUT_MS = 3_600_000;
+const AUDIT_TIMEOUT_INT = /^[1-9]\d*$/u;
+export const parseAuditTimeoutMs = (
+  raw: string | undefined
+): R.Result<number | undefined, string> => {
+  if (raw === undefined) return R.succeed(undefined);
+  if (!AUDIT_TIMEOUT_INT.test(raw))
+    return R.fail(
+      `Invalid --audit-timeout-ms: expected positive integer in ${String(MIN_AUDIT_TIMEOUT_MS)}..${String(MAX_AUDIT_TIMEOUT_MS)}, got ${raw}`
+    );
+  const n = Number(raw);
+  if (
+    !Number.isSafeInteger(n) ||
+    n < MIN_AUDIT_TIMEOUT_MS ||
+    n > MAX_AUDIT_TIMEOUT_MS
+  )
+    return R.fail(
+      `Out-of-range --audit-timeout-ms: expected ${String(MIN_AUDIT_TIMEOUT_MS)}..${String(MAX_AUDIT_TIMEOUT_MS)}, got ${raw}`
+    );
+  return R.succeed(n);
+};
+
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude --math-path --lang --specs --seam-manifest"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --audit-timeout-ms --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --replace --include --exclude --math-path --lang --specs --seam-manifest"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"
@@ -475,6 +499,7 @@ const BOOL_FLAGS = ws(
 export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];
   const bad = (message: string) => E.fail(fail({ code: "usage", message }));
+  let auditTimeoutCount = 0;
   for (let i = 0; i < av.length; i += 1) {
     const a = av[i] ?? "";
     if (a === "--") {
@@ -494,11 +519,26 @@ export const validateCliTokens = (av: ReadonlyArray<string>) => {
         const k = T.slice(0, eq.value)(a);
         if (!VAL_FLAGS.has(k) || BOOL_FLAGS.has(k))
           return bad(`Unknown option: ${a}`);
-        if (T.slice(eq.value + 1)(a) === "") return bad(`Missing value: ${k}`);
+        const val = T.slice(eq.value + 1)(a);
+        if (val === "") return bad(`Missing value: ${k}`);
+        if (k === "--audit-timeout-ms") {
+          auditTimeoutCount += 1;
+          if (auditTimeoutCount > 1)
+            return bad("Duplicate flag: --audit-timeout-ms");
+          const parsed = parseAuditTimeoutMs(val);
+          if (R.isFailure(parsed)) return bad(parsed.failure);
+        }
       } else if (VAL_FLAGS.has(a)) {
         const nx = av[i + 1];
         if (nx === undefined || nx === "" || T.startsWith("--")(nx))
           return bad(`Missing value: ${a}`);
+        if (a === "--audit-timeout-ms") {
+          auditTimeoutCount += 1;
+          if (auditTimeoutCount > 1)
+            return bad("Duplicate flag: --audit-timeout-ms");
+          const parsed = parseAuditTimeoutMs(nx);
+          if (R.isFailure(parsed)) return bad(parsed.failure);
+        }
         if (T.startsWith("-")(nx)) {
           out.push(`${a}=${nx}`);
           i += 1;

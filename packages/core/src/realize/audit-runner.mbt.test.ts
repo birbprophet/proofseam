@@ -1,0 +1,629 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { assert, it } from "@effect/vitest";
+import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
+import {
+  auditTraceSeamCoverageIsolated,
+  buildDiagnosticEnvelope,
+  DEFAULT_AUDIT_TIMEOUT_MS,
+  extractFailingTests,
+  extractUniqueAuditTimeoutFlag,
+  formatControlBatchMarkdown,
+  formatControlBatchText,
+  formatTraceDiffMarkdown,
+  MAX_AUDIT_TIMEOUT_MS,
+  parseAuditTimeoutMs,
+  runIsolatedControl,
+  runIsolatedControls,
+  runTraceCommand,
+  runWithProgressWatchdog,
+  truncateDiagnosticTail,
+  validateAuditTimeoutMs,
+} from "@proofseam/core/realize";
+import { runProcSafe } from "@proofseam/core/realize/proc";
+import * as A from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Result from "effect/Result";
+import * as Str from "effect/String";
+import { TestClock } from "effect/testing";
+
+const withTempDir = <X>(fn: (dir: string) => Effect.Effect<X, unknown>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => fs.mkdtempSync(path.join(os.tmpdir(), "audit-562-"))),
+    fn,
+    (dir) => Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
+  );
+
+it.effect(
+  "parseAuditTimeoutMs, validateAuditTimeoutMs, and extractUniqueAuditTimeoutFlag fail closed",
+  () =>
+    Effect.gen(function* () {
+      assert.isTrue(Result.isSuccess(parseAuditTimeoutMs(undefined)));
+      assert.strictEqual(
+        Result.getOrUndefined(parseAuditTimeoutMs(undefined)),
+        undefined
+      );
+
+      const validCases = [
+        ["1", 1],
+        ["500", 500],
+        [String(DEFAULT_AUDIT_TIMEOUT_MS), DEFAULT_AUDIT_TIMEOUT_MS],
+        [String(MAX_AUDIT_TIMEOUT_MS), MAX_AUDIT_TIMEOUT_MS],
+      ] as const;
+      for (const [raw, expected] of validCases) {
+        assert.deepStrictEqual(
+          parseAuditTimeoutMs(raw),
+          Result.succeed(expected)
+        );
+        assert.deepStrictEqual(
+          validateAuditTimeoutMs(expected),
+          Result.succeed(expected)
+        );
+      }
+
+      const invalidRaws = [
+        "",
+        " ",
+        "0",
+        "01",
+        "-1",
+        "-100",
+        "+10",
+        "1.5",
+        "1e3",
+        "NaN",
+        "Infinity",
+        "abc",
+        String(MAX_AUDIT_TIMEOUT_MS + 1),
+        "999999999999999999999",
+      ] as const;
+      const v1 = yield* exhaustive({
+        axes: { raw: invalidRaws },
+        prop: ({ raw }) =>
+          Effect.sync(() => {
+            assert.isTrue(Result.isFailure(parseAuditTimeoutMs(raw)), raw);
+          }),
+      });
+      assert.strictEqual(v1._tag, "Passed");
+
+      const invalidNums = [
+        0,
+        -1,
+        1.5,
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        MAX_AUDIT_TIMEOUT_MS + 1,
+      ] as const;
+      for (const n of invalidNums)
+        assert.isTrue(Result.isFailure(validateAuditTimeoutMs(n)), String(n));
+
+      assert.isTrue(
+        Result.isFailure(
+          extractUniqueAuditTimeoutFlag([
+            "--audit-timeout-ms",
+            "100",
+            "--audit-timeout-ms",
+            "200",
+          ])
+        )
+      );
+      assert.isTrue(
+        Result.isFailure(
+          extractUniqueAuditTimeoutFlag([
+            "--audit-timeout-ms=100",
+            "--audit-timeout-ms",
+            "200",
+          ])
+        )
+      );
+      assert.isTrue(
+        Result.isFailure(extractUniqueAuditTimeoutFlag(["--audit-timeout-ms"]))
+      );
+      assert.isTrue(
+        Result.isFailure(extractUniqueAuditTimeoutFlag(["--audit-timeout-ms="]))
+      );
+      assert.deepStrictEqual(
+        extractUniqueAuditTimeoutFlag(["--audit-timeout-ms=250"]),
+        Result.succeed(250)
+      );
+      assert.deepStrictEqual(
+        extractUniqueAuditTimeoutFlag([
+          "--",
+          "--audit-timeout-ms",
+          "0",
+          "--audit-timeout-ms",
+          "bad",
+        ]),
+        Result.succeed(undefined)
+      );
+    })
+);
+
+it.effect(
+  "truncateDiagnosticTail preserves error tail, UTF-8 boundaries, and exact byte counts",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x562_0001,
+        runs: 60,
+        gen: (t) => ({
+          noiseLen: t.int(200, 1200),
+          headBytes: t.int(0, 80),
+          tailBytes: t.int(40, 200),
+          withUtf8: t.int(0, 1) === 1,
+        }),
+        prop: ({ noiseLen, headBytes, tailBytes, withUtf8 }) =>
+          Effect.sync(() => {
+            const fill = withUtf8 ? "αβγ🚀" : "x";
+            const sentinel = "FINAL_BOOM_ERR";
+            const input = `${Str.repeat(noiseLen)("startup:")}${fill}\n${sentinel}`;
+            const res = truncateDiagnosticTail(input, { headBytes, tailBytes });
+            assert.isTrue(Str.includes(sentinel)(res.text));
+            assert.isFalse(Str.includes("\uFFFD")(res.text));
+            assert.strictEqual(res.headBytes + res.tailBytes, res.keptBytes);
+            assert.strictEqual(
+              res.keptBytes + res.truncatedBytes,
+              res.totalBytes
+            );
+            if (res.truncated) {
+              assert.isTrue(
+                Str.includes(
+                  `[... truncated ${String(res.truncatedBytes)} bytes ...]`
+                )(res.text)
+              );
+              if (headBytes === 0) assert.strictEqual(res.headBytes, 0);
+            } else {
+              assert.strictEqual(res.text, input);
+              assert.strictEqual(res.truncatedBytes, 0);
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed");
+
+      const zeroBoth = truncateDiagnosticTail("abcdef", {
+        headBytes: 0,
+        tailBytes: 0,
+      });
+      assert.isTrue(zeroBoth.truncated);
+      assert.strictEqual(zeroBoth.truncatedBytes, 6);
+      assert.strictEqual(zeroBoth.text, "[... truncated 6 bytes ...]");
+
+      const short = truncateDiagnosticTail("tiny", {
+        headBytes: 10,
+        tailBytes: 10,
+      });
+      assert.isFalse(short.truncated);
+      assert.strictEqual(short.text, "tiny");
+    })
+);
+
+it.effect(
+  "extractFailingTests parses Vitest, Jest, Cargo, Lean, TAP, and generic errors deterministically",
+  () =>
+    Effect.sync(() => {
+      const sample = [
+        "\u001b[31mFAIL\u001b[0m packages/core/src/a.test.ts",
+        " × suite > rejects zero",
+        " ● jest suite › handles empty",
+        "test math::overflow ... FAILED",
+        "failures:",
+        "    math::secondary_case",
+        "test result: FAILED. 3 passed; 2 failed;",
+        "error[E0308]: mismatched types",
+        "thread 'worker' panicked at src/lib.rs:42:9",
+        "Main.lean:12:4: error: type mismatch",
+        "not ok 7 - conservation invariant",
+        "AssertionError: expected 1 to equal 2",
+        "Tests  2 failed | 5 passed",
+      ];
+      const s1 = extractFailingTests(A.join(sample, "\n"), 32);
+      assert.strictEqual(s1.failedCount, 2);
+      assert.isFalse(s1.truncated);
+      const frameworks = new Set(A.map(s1.items, (i) => i.framework));
+      for (const fw of [
+        "vitest",
+        "jest",
+        "cargo",
+        "lean",
+        "tap",
+        "generic",
+      ] as const)
+        assert.isTrue(frameworks.has(fw), fw);
+      assert.isTrue(A.some(s1.items, (i) => i.name === "math::secondary_case"));
+      assert.isTrue(A.some(s1.items, (i) => i.name === "error[E0308]"));
+
+      const capped = extractFailingTests(A.join(sample, "\n"), 3);
+      assert.isTrue(capped.truncated);
+      assert.strictEqual(capped.items.length, 3);
+      assert.strictEqual(capped.totalDetected, s1.totalDetected);
+
+      const env = buildDiagnosticEnvelope({
+        stdout: `${Str.repeat(200)("boot log line\n")}Tests  1 failed | 2 passed\nFAIL a.test.ts`,
+        stderr: "",
+        headBytes: 20,
+        tailBytes: 120,
+      });
+      assert.isTrue(env.diagnostic.truncated);
+      assert.isTrue(Str.includes("FAIL a.test.ts")(env.errorTail));
+      assert.strictEqual(env.failingTests.failedCount, 1);
+
+      const rev = extractFailingTests(
+        A.join(
+          [
+            "not ok 1 - alpha",
+            "AssertionError: boom",
+            "FAIL b.test.ts",
+          ].reverse(),
+          "\n"
+        ),
+        32
+      );
+      const fwd = extractFailingTests(
+        A.join(
+          ["not ok 1 - alpha", "AssertionError: boom", "FAIL b.test.ts"],
+          "\n"
+        ),
+        32
+      );
+      assert.deepStrictEqual(rev, fwd);
+    })
+);
+
+it.effect(
+  "progress watchdog distinguishes stalled timeout from active progress and enforces hard ceiling",
+  () =>
+    Effect.gen(function* () {
+      const stalledFiber = yield* Effect.forkChild(
+        runWithProgressWatchdog({
+          stallTimeoutMs: 100,
+          maxTimeoutMs: 400,
+          pollIntervalMs: 25,
+          work: () => Effect.never,
+        })
+      );
+      yield* TestClock.adjust("150 millis");
+      const stalled = yield* Fiber.join(stalledFiber);
+      assert.isTrue(stalled.timedOut);
+      assert.strictEqual(stalled.timeoutKind, "stalled");
+      assert.strictEqual(stalled.value, null);
+
+      const progressOkFiber = yield* Effect.forkChild(
+        runWithProgressWatchdog({
+          stallTimeoutMs: 100,
+          maxTimeoutMs: 400,
+          pollIntervalMs: 20,
+          work: (ctx) =>
+            Effect.gen(function* () {
+              yield* Effect.sleep("60 millis");
+              yield* ctx.reportProgress({ bytes: 16 });
+              yield* Effect.sleep("60 millis");
+              yield* ctx.reportProgress({ bytes: 16 });
+              yield* Effect.sleep("60 millis");
+              return "recovered";
+            }),
+        })
+      );
+      for (let i = 0; i < 12; i += 1) yield* TestClock.adjust("25 millis");
+      const progressOk = yield* Fiber.join(progressOkFiber);
+      assert.isFalse(progressOk.timedOut);
+      assert.strictEqual(progressOk.timeoutKind, "none");
+      assert.strictEqual(progressOk.value, "recovered");
+      assert.strictEqual(progressOk.progressEvents, 2);
+
+      const hardFiber = yield* Effect.forkChild(
+        runWithProgressWatchdog({
+          stallTimeoutMs: 100,
+          maxTimeoutMs: 220,
+          pollIntervalMs: 20,
+          work: (ctx) =>
+            Effect.forever(
+              Effect.sleep("40 millis").pipe(
+                Effect.andThen(ctx.reportProgress({ bytes: 8 }))
+              )
+            ),
+        })
+      );
+      for (let i = 0; i < 15; i += 1) yield* TestClock.adjust("25 millis");
+      const hard = yield* Fiber.join(hardFiber);
+      assert.isTrue(hard.timedOut);
+      assert.strictEqual(hard.timeoutKind, "hard_ceiling");
+      assert.isAbove(hard.progressEvents, 0);
+    })
+);
+
+it.effect(
+  "runIsolatedControl retries at most once on timeout only and fails closed",
+  () =>
+    Effect.gen(function* () {
+      let seenPass = 0;
+      const recovered = yield* runIsolatedControl(
+        {
+          id: "timeout-then-pass",
+          run: () => {
+            seenPass += 1;
+            if (seenPass === 1)
+              return Effect.succeed({
+                status: "TIMEOUT" as const,
+                exitCode: null,
+                timedOut: true,
+                timeoutKind: "stalled" as const,
+                stderr: "slow attempt 1",
+              });
+            return Effect.succeed({
+              status: "PASS" as const,
+              exitCode: 0,
+              stdout: "ok",
+            });
+          },
+        },
+        { timeoutMs: 500, maxTimeoutRetries: 1 }
+      );
+      assert.strictEqual(recovered.status, "PASS");
+      assert.strictEqual(recovered.attempts, 2);
+      assert.isTrue(recovered.retriedOnTimeout);
+      assert.strictEqual(seenPass, 2);
+
+      let seenTimeout = 0;
+      const stillTimedOut = yield* runIsolatedControl(
+        {
+          id: "timeout-then-timeout",
+          run: () => {
+            seenTimeout += 1;
+            return Effect.succeed({
+              status: "TIMEOUT" as const,
+              exitCode: null,
+              timedOut: true,
+              timeoutKind: "hard_ceiling" as const,
+              stderr: `still stuck ${String(seenTimeout)}`,
+            });
+          },
+        },
+        { timeoutMs: 500, maxTimeoutRetries: 1 }
+      );
+      assert.strictEqual(stillTimedOut.status, "TIMEOUT");
+      assert.strictEqual(stillTimedOut.attempts, 2);
+      assert.isTrue(stillTimedOut.retriedOnTimeout);
+      assert.strictEqual(seenTimeout, 2);
+
+      let seenNoRetry = 0;
+      const noRetry = yield* runIsolatedControl(
+        {
+          id: "timeout-no-retry",
+          run: () => {
+            seenNoRetry += 1;
+            return Effect.succeed({
+              status: "TIMEOUT" as const,
+              exitCode: null,
+              timedOut: true,
+              stderr: "stuck",
+            });
+          },
+        },
+        { timeoutMs: 500, maxTimeoutRetries: 0 }
+      );
+      assert.strictEqual(noRetry.status, "TIMEOUT");
+      assert.strictEqual(noRetry.attempts, 1);
+      assert.isFalse(noRetry.retriedOnTimeout);
+      assert.strictEqual(seenNoRetry, 1);
+
+      let seenFail = 0;
+      const semanticFail = yield* runIsolatedControl(
+        {
+          id: "semantic-fail",
+          run: () => {
+            seenFail += 1;
+            return Effect.succeed({
+              status: "FAIL" as const,
+              exitCode: 1,
+              stderr: "AssertionError: bad math",
+            });
+          },
+        },
+        { timeoutMs: 500, maxTimeoutRetries: 1 }
+      );
+      assert.strictEqual(semanticFail.status, "FAIL");
+      assert.strictEqual(semanticFail.attempts, 1);
+      assert.isFalse(semanticFail.retriedOnTimeout);
+      assert.strictEqual(seenFail, 1);
+
+      const badCfg = yield* runIsolatedControl(
+        {
+          id: "bad-cfg",
+          run: () => Effect.succeed({ exitCode: 0 }),
+        },
+        { timeoutMs: 0 }
+      );
+      assert.strictEqual(badCfg.status, "INFRA_ERROR");
+    })
+);
+
+it.effect(
+  "runIsolatedControls isolates failures with zero cascade skips and order-invariant verdict digests",
+  () =>
+    Effect.gen(function* () {
+      const executed: Array<string> = [];
+      const specs = [
+        {
+          id: "ctrl-c",
+          run: () => {
+            executed.push("ctrl-c");
+            return Effect.succeed({
+              exitCode: 0,
+              stdout: "clean",
+            });
+          },
+        },
+        {
+          id: "ctrl-a",
+          run: () => {
+            executed.push("ctrl-a");
+            return Effect.die(new Error("boom crash"));
+          },
+        },
+        {
+          id: "ctrl-b",
+          run: () => {
+            executed.push("ctrl-b");
+            return Effect.succeed({
+              exitCode: 1,
+              stderr: "FAIL suite.test.ts\nAssertionError: broken invariant",
+            });
+          },
+        },
+      ] as const;
+
+      const r1 = yield* runIsolatedControls(specs, {
+        timeoutMs: 500,
+        maxTimeoutRetries: 0,
+      });
+      assert.deepStrictEqual(executed, ["ctrl-c", "ctrl-a", "ctrl-b"]);
+      assert.isFalse(r1.ok);
+      assert.strictEqual(r1.total, 3);
+      assert.strictEqual(r1.passed, 1);
+      assert.strictEqual(r1.failed, 1);
+      assert.strictEqual(r1.infraErrors, 1);
+      assert.deepStrictEqual(
+        A.map(r1.controls, (c) => c.id),
+        ["ctrl-a", "ctrl-b", "ctrl-c"]
+      );
+      assert.isTrue(Str.includes("ctrl-b")(formatControlBatchText(r1)));
+      assert.isTrue(Str.includes("ctrl-a")(formatControlBatchMarkdown(r1)));
+
+      const r2 = yield* runIsolatedControls([specs[1], specs[2], specs[0]], {
+        timeoutMs: 500,
+        maxTimeoutRetries: 0,
+      });
+      assert.strictEqual(r1.verdictDigest, r2.verdictDigest);
+
+      const empty = yield* runIsolatedControls([], { timeoutMs: 500 });
+      assert.isFalse(empty.ok);
+      assert.strictEqual(empty.total, 0);
+
+      const dup = yield* runIsolatedControls([specs[0], specs[0]], {
+        timeoutMs: 500,
+      });
+      assert.isFalse(dup.ok);
+      assert.strictEqual(dup.infraErrors, 1);
+      assert.strictEqual(dup.passed, 1);
+    })
+);
+
+it.live(
+  "runProcSafe and runTraceCommand enforce watchdog teardown, tail-preserving errors, and trace-audit isolation",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const stalled = yield* runProcSafe({
+          cmd: process.execPath,
+          args: ["-e", "setInterval(() => {}, 1000)"],
+          cwd: dir,
+          timeoutMs: 2_000,
+          stallTimeoutMs: 120,
+          maxTimeoutMs: 1_500,
+          pollIntervalMs: 20,
+        });
+        assert.isTrue(stalled.timedOut === true);
+        assert.strictEqual(stalled.timeoutKind, "stalled");
+
+        const noisyErr = yield* Effect.result(
+          runTraceCommand({
+            cwd: dir,
+            label: "noisy",
+            command: `${process.execPath} -e 'process.stderr.write("startup-noise-".repeat(600)+"\\nAssertionError: TAIL_SENTINEL_562\\n");process.exit(1)'`,
+          })
+        );
+        assert.isTrue(Result.isFailure(noisyErr));
+        if (Result.isFailure(noisyErr)) {
+          assert.isTrue(
+            Str.includes("TAIL_SENTINEL_562")(noisyErr.failure.message),
+            noisyErr.failure.message
+          );
+          assert.isTrue(
+            Str.includes("truncated")(noisyErr.failure.message),
+            noisyErr.failure.message
+          );
+        }
+
+        const bigVal = `${Str.repeat(300)("a")}END_SENTINEL`;
+        const receipt = C.sealTraceDiffReceipt({
+          schemaVersion: C.TRACE_DIFF_SCHEMA_VERSION,
+          seamId: "s1",
+          referenceEntrypoint: "r.ts",
+          referenceDigest: C.sha256Digest("r"),
+          portEntrypoint: "p.ts",
+          portDigest: C.sha256Digest("p"),
+          ticksChecked: 1,
+          expectedMinTicks: 1,
+          tolerance: { mode: "exact" },
+          verdict: "diverged",
+          firstDivergence: {
+            tick: 0,
+            phase: "state",
+            fieldPath: "state.msg",
+            refValue: bigVal,
+            portValue: "short",
+            minimalPrefixLength: 1,
+            message: "value differs",
+          },
+          minimalPrefix: [{ tick: 0, state: { msg: bigVal } }],
+        });
+        const md = formatTraceDiffMarkdown(receipt);
+        assert.isTrue(Str.includes("END_SENTINEL")(md), md);
+        assert.isTrue(Str.includes("truncated")(md), md);
+
+        const iso1 = yield* auditTraceSeamCoverageIsolated(
+          [
+            {
+              seamId: "seam-b",
+              referenceEntrypoint: "r.ts",
+              portEntrypoint: "p.ts",
+              minTicks: 1,
+              tolerance: { mode: "exact" },
+            },
+            {
+              seamId: "seam-a",
+              referenceEntrypoint: "r.ts",
+              portEntrypoint: "p.ts",
+              minTicks: 1,
+              tolerance: { mode: "exact" },
+            },
+          ],
+          [],
+          new Map()
+        );
+        const iso2 = yield* auditTraceSeamCoverageIsolated(
+          [
+            {
+              seamId: "seam-a",
+              referenceEntrypoint: "r.ts",
+              portEntrypoint: "p.ts",
+              minTicks: 1,
+              tolerance: { mode: "exact" },
+            },
+            {
+              seamId: "seam-b",
+              referenceEntrypoint: "r.ts",
+              portEntrypoint: "p.ts",
+              minTicks: 1,
+              tolerance: { mode: "exact" },
+            },
+          ],
+          [],
+          new Map()
+        );
+        assert.isFalse(iso1.audit.ok);
+        assert.isFalse(iso1.controls.ok);
+        assert.strictEqual(iso1.controls.failed, 2);
+        assert.strictEqual(
+          iso1.controls.verdictDigest,
+          iso2.controls.verdictDigest
+        );
+      })
+    ),
+  30_000
+);

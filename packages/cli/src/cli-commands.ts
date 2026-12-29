@@ -324,11 +324,22 @@ export const executeVerify = (
     readonly project: O.Option<string>;
     readonly cwd: O.Option<string>;
     readonly specHash: O.Option<string>;
+    readonly auditTimeoutMs?: O.Option<string>;
     readonly json: boolean;
   }
 ) =>
   E.gen(function* () {
     const g = O.getOrUndefined;
+    const auditTimeoutRes = Sh.parseAuditTimeoutMs(
+      cfg.auditTimeoutMs === undefined ? undefined : g(cfg.auditTimeoutMs)
+    );
+    if (R.isFailure(auditTimeoutRes))
+      return yield* cf("usage", auditTimeoutRes.failure);
+    const auditTimeoutMs = auditTimeoutRes.success;
+    const withLimit = <X, Err, Env>(eff: E.Effect<X, Err, Env>) =>
+      auditTimeoutMs === undefined
+        ? eff
+        : E.provideService(eff, Sh.VerifyStepLimit, auditTimeoutMs);
     const mod = g(cfg.moduleName);
     if (mod === undefined)
       return yield* cf(
@@ -442,13 +453,15 @@ export const executeVerify = (
     if (mode._tag === "Assay") {
       const { assayTargets, checkEmitters, samples } = mode;
       const ex = yield* E.exit(
-        Sh.verifyModuleWithAssay({
-          config,
-          request: { moduleName: mod, specHash: specPin.success, sourcePath },
-          assayTargets,
-          checkEmitters,
-          samples,
-        })
+        withLimit(
+          Sh.verifyModuleWithAssay({
+            config,
+            request: { moduleName: mod, specHash: specPin.success, sourcePath },
+            assayTargets,
+            checkEmitters,
+            samples,
+          })
+        )
       );
       if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
       const { ok, audit, targets, assay } = ex.value;
@@ -489,10 +502,12 @@ export const executeVerify = (
       } satisfies CliResult;
     }
     const ex = yield* E.exit(
-      Sh.auditModuleStrict({
-        config,
-        request: { moduleName: mod, specHash: specPin.success, sourcePath },
-      })
+      withLimit(
+        Sh.auditModuleStrict({
+          config,
+          request: { moduleName: mod, specHash: specPin.success, sourcePath },
+        })
+      )
     );
     if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
     const rec = ex.value.receipt;

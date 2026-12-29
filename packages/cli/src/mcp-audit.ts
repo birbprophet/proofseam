@@ -24,7 +24,12 @@ export const AssumptionArgs = S.Struct({
   ...common,
   evidence: S.optionalKey(S.Array(Evidence)),
 });
-export const SpecArgs = S.Struct(common);
+export const SpecArgs = S.Struct({
+  ...common,
+  auditTimeoutMs: S.optionalKey(
+    S.Int.check(S.isBetween({ minimum: 1, maximum: 3_600_000 }))
+  ),
+});
 const Kind = S.Literals(["axiom", "opaque", "ffi"]);
 const location = { id: text, file: text, name: text, line: S.Int };
 const Assumptions = S.Struct({
@@ -305,9 +310,13 @@ const diagnostics = (d: Decl) => {
   }
   return issues;
 };
-const inspect = (d: Decl, run: boolean) =>
+const inspect = (d: Decl, run: boolean, timeoutMs?: number) =>
   E.gen(function* () {
-    const input = { source: d.source, target: d.name };
+    const input = {
+      source: d.source,
+      target: d.name,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    };
     const issues = diagnostics(d);
     const checked = run
       ? yield* E.result(
@@ -387,7 +396,12 @@ export const runAudit = ({
     );
     const theorems = yield* E.forEach(
       chosen,
-      (d) => inspect(d, args.target !== undefined),
+      (d) =>
+        inspect(
+          d,
+          args.target !== undefined,
+          "auditTimeoutMs" in args ? args.auditTimeoutMs : undefined
+        ),
       { concurrency: 1 }
     );
     return yield* S.decodeEffect(Specs)(

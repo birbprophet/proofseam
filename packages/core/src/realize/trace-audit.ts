@@ -1,4 +1,5 @@
 import * as A from "effect/Array";
+import * as E from "effect/Effect";
 import * as Fn from "effect/Function";
 import * as Order from "effect/Order";
 import * as R from "effect/Record";
@@ -23,6 +24,11 @@ import {
   type TraceTolerance as Tol,
   WellFormedString,
 } from "../contract/index.ts";
+import { truncateDiagnosticTail } from "./audit-diagnostics.ts";
+import {
+  type ControlBatchReport,
+  runIsolatedControls,
+} from "./audit-runner.ts";
 import {
   baseOf,
   decodeTraceCoveragePolicy,
@@ -437,7 +443,9 @@ const code = (raw: string) =>
 const sv = (v: unknown) => {
   if (v === undefined) return "(missing)";
   const s = encJ(v);
-  return code(s.length > 160 ? `${S.slice(0, 160)(s)}...` : s);
+  return code(
+    truncateDiagnosticTail(s, { headBytes: 64, tailBytes: 160 }).text
+  );
 };
 const descTol = (t: Tol) => {
   let b = "exact";
@@ -540,6 +548,64 @@ export const toleranceAtLeastAsStrict: {
   (required: Tol): (candidate: Tol) => boolean;
   (candidate: Tol, required: Tol): boolean;
 } = Fn.dual(2, strictImpl);
+
+export interface TraceSeamAuditIsolatedResult {
+  readonly audit: TraceSeamAuditResult;
+  readonly controls: ControlBatchReport;
+}
+
+export const auditTraceSeamCoverageIsolated: {
+  (
+    receipts: ReadonlyArray<unknown>,
+    live: ReadonlyMap<string, string>
+  ): (
+    requirements: ReadonlyArray<TraceSeamCoverageRequirement>
+  ) => E.Effect<TraceSeamAuditIsolatedResult>;
+  (
+    requirements: ReadonlyArray<TraceSeamCoverageRequirement>,
+    receipts: ReadonlyArray<unknown>,
+    live: ReadonlyMap<string, string>
+  ): E.Effect<TraceSeamAuditIsolatedResult>;
+} = Fn.dual(
+  3,
+  (
+    requirements: ReadonlyArray<TraceSeamCoverageRequirement>,
+    receipts: ReadonlyArray<unknown>,
+    live: ReadonlyMap<string, string>
+  ): E.Effect<TraceSeamAuditIsolatedResult> =>
+    E.gen(function* () {
+      const audit = auditImpl(requirements, receipts, live);
+      const uniqueReqs = A.dedupeWith(
+        requirements,
+        (a, b) => a.seamId === b.seamId
+      );
+      const controls = yield* runIsolatedControls(
+        A.map(uniqueReqs, (req) => ({
+          id: req.seamId,
+          run: () =>
+            E.sync(() => {
+              const seamRefusals = A.filter(
+                audit.refusals,
+                (r) => r.seamId === req.seamId || r.seamId === "*"
+              );
+              const passed =
+                A.contains(audit.passedSeams, req.seamId) &&
+                seamRefusals.length === 0;
+              return {
+                status: passed ? ("PASS" as const) : ("FAIL" as const),
+                exitCode: passed ? 0 : 1,
+                stderr: A.join(
+                  A.map(seamRefusals, (r) => `${r.reason}: ${r.message}`),
+                  "\n"
+                ),
+              };
+            }),
+        })),
+        { maxTimeoutRetries: 0 }
+      );
+      return { audit, controls };
+    })
+);
 
 export const auditTraceSeamCoverage: {
   (

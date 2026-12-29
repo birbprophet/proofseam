@@ -27009,6 +27009,124 @@
           "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
         }
       ]
+    },
+    "packages/core/src/realize/audit-runner.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/audit-diagnostics.ts",
+        "packages/core/src/realize/audit-runner.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/trace-audit.ts",
+        "packages/core/src/realize/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/audit-diagnostics.ts",
+          "find": "if (count > 1) return Res.fail(`Duplicate flag: ${flag}`);",
+          "replace": "if (false && count > 1) return Res.fail(`Duplicate flag: ${flag}`);",
+          "killedBy": "parseAuditTimeoutMs, validateAuditTimeoutMs, and extractUniqueAuditTimeoutFlag fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/audit-diagnostics.ts",
+          "find": "  if (totalBytes <= maxBytes)",
+          "replace": "  if (true || totalBytes <= maxBytes)",
+          "killedBy": "truncateDiagnosticTail preserves error tail, UTF-8 boundaries, and exact byte counts"
+        },
+        {
+          "file": "packages/core/src/realize/audit-diagnostics.ts",
+          "find": "  const sorted = A.sort(found, byFailingItem);",
+          "replace": "  const sorted = found;",
+          "killedBy": "extractFailingTests parses Vitest, Jest, Cargo, Lean, TAP, and generic errors deterministically"
+        },
+        {
+          "file": "packages/core/src/realize/audit-diagnostics.ts",
+          "find": "  const tailSource = stderr !== \"\" ? stderr : stdout;",
+          "replace": "  const tailSource = stderr;",
+          "killedBy": "extractFailingTests parses Vitest, Jest, Cargo, Lean, TAP, and generic errors deterministically"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "        if (elapsed >= input.maxTimeoutMs) return \"hard_ceiling\" as const;",
+          "replace": "        if (elapsed >= input.maxTimeoutMs) return \"stalled\" as const;",
+          "killedBy": "progress watchdog distinguishes stalled timeout from active progress and enforces hard ceiling"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "        if (idle >= input.stallTimeoutMs) return \"stalled\" as const;",
+          "replace": "        if (idle >= input.stallTimeoutMs) return \"hard_ceiling\" as const;",
+          "killedBy": "progress watchdog distinguishes stalled timeout from active progress and enforces hard ceiling"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "      const shouldRetry =\n        first.timedOut &&\n        first.status === \"TIMEOUT\" &&\n        cfg.maxTimeoutRetries === 1;",
+          "replace": "      const shouldRetry = cfg.maxTimeoutRetries === 1;",
+          "killedBy": "runIsolatedControl retries at most once on timeout only and fails closed"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "    const ok = sorted.length > 0 && passed === sorted.length;",
+          "replace": "    const ok = passed === sorted.length;",
+          "killedBy": "runIsolatedControls isolates failures with zero cascade skips and order-invariant verdict digests"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "    const sorted = A.sort(results, byControlId);",
+          "replace": "    const sorted = results;",
+          "killedBy": "runIsolatedControls isolates failures with zero cascade skips and order-invariant verdict digests"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "    truncateDiagnosticTail(s, { headBytes: 64, tailBytes: 160 }).text",
+          "replace": "    s.length > 160 ? `${S.slice(0, 160)(s)}...` : s",
+          "killedBy": "runProcSafe and runTraceCommand enforce watchdog teardown, tail-preserving errors, and trace-audit isolation"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "      : `exited ${String(receipt.exitCode ?? 1)}${summary}: ${diag.diagnostic.text}`;",
+          "replace": "      : `exited ${String(receipt.exitCode ?? 1)}${summary}: ${S.slice(0, 100)(diag.diagnostic.text)}`;",
+          "killedBy": "runProcSafe and runTraceCommand enforce watchdog teardown, tail-preserving errors, and trace-audit isolation"
+        }
+      ]
+    },
+    "packages/cli/src/audit-timeout-cli.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/mcp.ts",
+        "packages/cli/src/mcp-audit.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/core/src/realize/cli.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "          if (auditTimeoutCount > 1)\n            return bad(\"Duplicate flag: --audit-timeout-ms\");\n          const parsed = parseAuditTimeoutMs(nx);",
+          "replace": "          const parsed = parseAuditTimeoutMs(nx);",
+          "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "  yield* useRes(extractUniqueAuditTimeoutFlag(av));",
+          "replace": "  void av;",
+          "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "              if (report !== undefined) return report;\n              const rejectedReport: CrateAuditReport = {",
+          "replace": "              if (report !== undefined) return report;\n              return yield* fail(\"audit\", ctrl.errorTail);\n              const rejectedReport: CrateAuditReport = {",
+          "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
+        },
+        {
+          "file": "packages/cli/src/mcp-audit.ts",
+          "find": "  auditTimeoutMs: S.optionalKey(\n    S.Int.check(S.isBetween({ minimum: 1, maximum: 3_600_000 }))\n  ),",
+          "replace": "  auditTimeoutMs: S.optionalKey(S.Unknown),",
+          "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
+        }
+      ]
     }
   }
 }
