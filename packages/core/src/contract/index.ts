@@ -959,3 +959,20 @@ export {
   TargetedMutationVerdict,
   TargetedMutationViolationCode,
 } from "./targeted-mutation.ts";
+export {
+  checkPolicySensitivity,
+  checkPolicySensitivityUnknown,
+  decodePolicySensitivityReport,
+  POLICY_SENSITIVITY_SCHEMA_VERSION,
+  PolicyFieldName,
+  PolicySensitivityChangeKind,
+  PolicySensitivityDiagnostic,
+  type PolicySensitivityEvaluator,
+  type PolicySensitivityInput,
+  type PolicySensitivityPerturbation,
+  PolicySensitivityReport,
+  PolicySensitivityViolationCode,
+  PolicySensitivityWitnessPair,
+  PolicyVerdict,
+  PolicyVerdictStatus,
+} from "./policy-sensitivity.ts";
