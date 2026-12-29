@@ -711,12 +711,15 @@ export const extractTsExports = (input: {
     } else if (type === "ExportDefaultDeclaration") {
       const decl = stmt["declaration"];
       const dType = isRec(decl) ? strField(decl, "type") : null;
-      const name = exportNameOf(isRec(decl) ? decl["id"] : null) ?? "default";
+      const identName =
+        dType === "Identifier" && isRec(decl) ? strField(decl, "name") : null;
+      const name =
+        identName ?? exportNameOf(isRec(decl) ? decl["id"] : null) ?? "default";
       const isTypeDefault =
         dType === "TSInterfaceDeclaration" ||
-        (dType === "Identifier" &&
-          localTypeNames.has(name) &&
-          !localValueNames.has(name));
+        (identName !== null &&
+          localTypeNames.has(identName) &&
+          !localValueNames.has(identName));
       push(
         name,
         isTypeDefault ? "ts_type" : "ts_default",
@@ -754,6 +757,12 @@ type RustToken =
     }
   | {
       readonly kind: "lifetime";
+      readonly value: string;
+      readonly line: number;
+      readonly col: number;
+    }
+  | {
+      readonly kind: "number";
       readonly value: string;
       readonly line: number;
       readonly col: number;
@@ -1109,6 +1118,47 @@ const lexRust = (
       advance();
       continue;
     }
+    const nextCh = peek(1);
+    if (
+      (ch === 0x2d && nextCh === 0x3e) ||
+      (ch === 0x3d && nextCh === 0x3e) ||
+      (ch === 0x3c && nextCh === 0x3d) ||
+      (ch === 0x3e && nextCh === 0x3d) ||
+      (ch === 0x3d && nextCh === 0x3d) ||
+      (ch === 0x21 && nextCh === 0x3d) ||
+      (ch === 0x26 && nextCh === 0x26) ||
+      (ch === 0x7c && nextCh === 0x7c)
+    ) {
+      tokens.push({
+        kind: "punct",
+        value: String.fromCodePoint(ch, nextCh),
+        line,
+        col,
+      });
+      advance();
+      advance();
+      continue;
+    }
+    if (isDigit(ch)) {
+      const startLine = line;
+      const startCol = col;
+      const start = pos;
+      while (pos < len) {
+        const cur = peek(0);
+        if (isDigit(cur) || isUpper(cur) || isLower(cur) || cur === 0x5f) {
+          advance();
+        } else {
+          break;
+        }
+      }
+      tokens.push({
+        kind: "number",
+        value: Str.slice(start, pos)(source),
+        line: startLine,
+        col: startCol,
+      });
+      continue;
+    }
     if (
       ch === 0x23 ||
       ch === 0x21 ||
@@ -1124,7 +1174,18 @@ const lexRust = (
       ch === 0x3d ||
       ch === 0x2a ||
       ch === 0x3c ||
-      ch === 0x3e
+      ch === 0x3e ||
+      ch === 0x2b ||
+      ch === 0x2d ||
+      ch === 0x2f ||
+      ch === 0x25 ||
+      ch === 0x26 ||
+      ch === 0x7c ||
+      ch === 0x5e ||
+      ch === 0x7e ||
+      ch === 0x2e ||
+      ch === 0x3f ||
+      ch === 0x40
     ) {
       tokens.push({
         kind: "punct",
@@ -1293,86 +1354,153 @@ const parseUseTargets = (
   return out;
 };
 
-const extractImplTarget = (
+const stepHeaderDelim = (
+  stack: Array<string>,
+  tok: RustToken | undefined
+): void => {
+  const top = stack[stack.length - 1];
+  if (isPunct(tok, "{")) stack.push("{");
+  else if (isPunct(tok, "}")) {
+    if (top === "{") stack.pop();
+  } else if (isPunct(tok, "(")) stack.push("(");
+  else if (isPunct(tok, ")")) {
+    if (top === "(") stack.pop();
+  } else if (isPunct(tok, "[")) stack.push("[");
+  else if (isPunct(tok, "]")) {
+    if (top === "[") stack.pop();
+  } else if (isPunct(tok, "<") && top !== "{") {
+    stack.push("<");
+  } else if (isPunct(tok, ">") && top === "<") {
+    stack.pop();
+  }
+};
+
+const findImplBodyOpen = (
+  tokens: ReadonlyArray<RustToken>,
+  start: number
+): number => {
+  const delimStack: Array<string> = [];
+  for (let k = start; k < tokens.length; k += 1) {
+    const tok = tokens[k];
+    if (delimStack.length === 0) {
+      if (isPunct(tok, "{")) return k;
+      if (isPunct(tok, ";")) return -1;
+    }
+    stepHeaderDelim(delimStack, tok);
+  }
+  return -1;
+};
+
+const skipLeadingImplGenerics = (
   tokens: ReadonlyArray<RustToken>,
   start: number,
   end: number
-): string | null => {
-  let angle = 0;
-  let paren = 0;
-  let bracket = 0;
-  let targetStart = start;
-  let targetEnd = end;
+): number => {
+  let idx = start;
+  if (isPunct(tokens[idx], "<")) {
+    const delimStack: Array<string> = [];
+    while (idx < end) {
+      stepHeaderDelim(delimStack, tokens[idx]);
+      idx += 1;
+      if (delimStack.length === 0) break;
+    }
+  }
+  return idx;
+};
+
+const tokenText = (tok: RustToken): string => {
+  if (tok.kind === "lifetime") return `'${tok.value}`;
+  if (tok.kind === "ident") return tok.raw ? `r#${tok.value}` : tok.value;
+  if (tok.kind === "string") return `"${tok.value}"`;
+  return tok.value;
+};
+
+const isWordLikeToken = (tok: RustToken): boolean =>
+  tok.kind === "ident" ||
+  tok.kind === "number" ||
+  tok.kind === "lifetime" ||
+  tok.kind === "string";
+
+const needsTokenSpace = (prev: RustToken, cur: RustToken): boolean =>
+  isWordLikeToken(prev) && isWordLikeToken(cur);
+
+const formatRustTokens = (
+  tokens: ReadonlyArray<RustToken>,
+  start: number,
+  end: number
+): string => {
+  let out = "";
+  let prev: RustToken | undefined;
   for (let idx = start; idx < end; idx += 1) {
     const tok = tokens[idx];
-    if (isPunct(tok, "<")) angle += 1;
-    else if (isPunct(tok, ">") && angle > 0) angle -= 1;
-    else if (isPunct(tok, "(")) paren += 1;
-    else if (isPunct(tok, ")") && paren > 0) paren -= 1;
-    else if (isPunct(tok, "[")) bracket += 1;
-    else if (isPunct(tok, "]") && bracket > 0) bracket -= 1;
-    else if (angle === 0 && paren === 0 && bracket === 0) {
-      if (isIdent(tok, "for")) {
-        targetStart = idx + 1;
-      } else if (isIdent(tok, "where")) {
-        targetEnd = idx;
+    if (tok === undefined) continue;
+    if (prev !== undefined && needsTokenSpace(prev, tok)) out += " ";
+    out += tokenText(tok);
+    prev = tok;
+  }
+  return out;
+};
+
+const resolveImplPath = (
+  modParts: ReadonlyArray<string>,
+  rawPath: string
+): string => {
+  if (Str.startsWith("crate::")(rawPath)) return Str.slice(7)(rawPath);
+  const mods = [...modParts];
+  let rest = rawPath;
+  while (Str.startsWith("super::")(rest) || Str.startsWith("self::")(rest)) {
+    if (Str.startsWith("super::")(rest)) {
+      rest = Str.slice(7)(rest);
+      if (mods.length > 0) mods.pop();
+    } else {
+      rest = Str.slice(6)(rest);
+    }
+  }
+  return mods.length === 0 ? rest : `${A.join(mods, "::")}::${rest}`;
+};
+
+const extractImplTarget = (
+  tokens: ReadonlyArray<RustToken>,
+  start: number,
+  end: number,
+  modParts: ReadonlyArray<string>
+): string | null => {
+  const delimStack: Array<string> = [];
+  let forIdx = -1;
+  let headerEnd = end;
+  for (let idx = start; idx < end; idx += 1) {
+    const tok = tokens[idx];
+    if (delimStack.length === 0) {
+      if (forIdx < 0 && isIdent(tok, "for")) {
+        forIdx = idx;
+        continue;
+      }
+      if (isIdent(tok, "where")) {
+        headerEnd = idx;
         break;
       }
     }
+    stepHeaderDelim(delimStack, tok);
   }
-  let idx = targetStart;
-  while (idx < targetEnd) {
-    const tok = tokens[idx];
-    if (isPunct(tok, "<")) {
-      let depth = 0;
-      while (idx < targetEnd) {
-        if (isPunct(tokens[idx], "<")) depth += 1;
-        else if (isPunct(tokens[idx], ">")) {
-          depth -= 1;
-          if (depth === 0) {
-            idx += 1;
-            break;
-          }
-        }
-        idx += 1;
-      }
-      continue;
-    }
-    if (
-      isIdent(tok, "const") ||
-      isIdent(tok, "mut") ||
-      isIdent(tok, "dyn") ||
-      tok?.kind === "lifetime"
-    ) {
-      idx += 1;
-      continue;
-    }
-    break;
+  if (forIdx >= 0) {
+    const traitStart = skipLeadingImplGenerics(tokens, start, forIdx);
+    const traitText = formatRustTokens(tokens, traitStart, forIdx);
+    const targetText = formatRustTokens(tokens, forIdx + 1, headerEnd);
+    if (targetText.length === 0) return null;
+    const resolvedTarget = resolveImplPath(modParts, targetText);
+    if (traitText.length === 0) return resolvedTarget;
+    const resolvedTrait =
+      Str.startsWith("crate::")(traitText) ||
+      Str.startsWith("super::")(traitText) ||
+      Str.startsWith("self::")(traitText)
+        ? resolveImplPath(modParts, traitText)
+        : traitText;
+    return `<${resolvedTarget} as ${resolvedTrait}>`;
   }
-  const segments: Array<string> = [];
-  let depth = 0;
-  while (idx < targetEnd) {
-    const tok = tokens[idx];
-    if (isPunct(tok, "<")) {
-      depth += 1;
-      idx += 1;
-      continue;
-    }
-    if (isPunct(tok, ">")) {
-      if (depth > 0) depth -= 1;
-      idx += 1;
-      continue;
-    }
-    if (depth === 0) {
-      if (tok?.kind === "ident") {
-        segments.push(tok.value);
-      } else if (!isPunct(tok, "::")) {
-        break;
-      }
-    }
-    idx += 1;
-  }
-  return segments.length === 0 ? null : A.join(segments, "::");
+  const targetStart = skipLeadingImplGenerics(tokens, start, headerEnd);
+  const targetText = formatRustTokens(tokens, targetStart, headerEnd);
+  if (targetText.length === 0) return null;
+  return resolveImplPath(modParts, targetText);
 };
 
 type RustBlockFrame =
@@ -1391,21 +1519,28 @@ type RustBlockFrame =
       readonly visible: false;
     };
 
+const currentModParts = (
+  stack: ReadonlyArray<RustBlockFrame>
+): ReadonlyArray<string> => {
+  const parts: Array<string> = [];
+  for (const frame of stack) {
+    if (frame.kind === "mod" && frame.name !== null) parts.push(frame.name);
+  }
+  return parts;
+};
+
 const qualifyRustSymbol = (
   stack: ReadonlyArray<RustBlockFrame>,
   leaf: string
 ): string => {
-  const parts: Array<string> = [];
-  for (const frame of stack) {
-    if (frame.kind === "mod" && frame.name !== null) parts.push(frame.name);
-    else if (
-      (frame.kind === "impl" || frame.kind === "wasm_impl") &&
-      frame.target !== null
-    )
-      parts.push(frame.target);
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    const frame = stack[i];
+    if (frame?.kind === "impl" || frame?.kind === "wasm_impl") {
+      return frame.target !== null ? `${frame.target}::${leaf}` : leaf;
+    }
   }
-  parts.push(leaf);
-  return A.join(parts, "::");
+  const parts = currentModParts(stack);
+  return parts.length === 0 ? leaf : `${A.join(parts, "::")}::${leaf}`;
 };
 
 export const extractRustExports = (input: {
@@ -1614,21 +1749,15 @@ export const extractRustExports = (input: {
     }
 
     if (isIdent(kw, "impl")) {
-      let k = j + 1;
-      while (
-        k < tokens.length &&
-        !isPunct(tokens[k], "{") &&
-        !isPunct(tokens[k], ";")
-      )
-        k += 1;
-      if (isPunct(tokens[k], "{")) {
+      const k = findImplBodyOpen(tokens, j + 1);
+      if (k >= 0) {
         if (curAttrs.cfgTest) {
           stack.push({ kind: "skip", visible: false });
         } else {
           stack.push({
             kind: curAttrs.wasmBindgen ? "wasm_impl" : "impl",
-            target: extractImplTarget(tokens, j + 1, k),
-            visible: parentVisible,
+            target: extractImplTarget(tokens, j + 1, k, currentModParts(stack)),
+            visible: true,
           });
         }
         resetAttrs();
