@@ -26257,7 +26257,7 @@
       "breaks": [
         {
           "file": "packages/core/src/witness/rust-std-analyze.ts",
-          "find": "export const skipDirsForLang = (lang: AnalyzeLang): ReadonlySet<string> =>\n  lang === \"ts\" ? TS_SKIP_DIRS : RUST_SKIP_DIRS;",
+          "find": "export const skipDirsForLang = (lang: AnalyzeLang): ReadonlySet<string> =>\n  lang === \"rust\" ? RUST_SKIP_DIRS : TS_SKIP_DIRS;",
           "replace": "export const skipDirsForLang = (_lang: AnalyzeLang): ReadonlySet<string> =>\n  TS_SKIP_DIRS;",
           "killedBy": "routes --lang ts, rust, auto, and default consistently across CLI, witness, and MCP while skipping target/"
         },

@@ -208,6 +208,12 @@ const resolveScope = E.fnUntraced(function* (
     },
   };
 });
+const shouldSkipRelForLang = (lang: W.AnalyzeLang, rel: string): boolean =>
+  lang === "auto"
+    ? W.skipReForLang("ts").test(rel) ||
+      (W.sourceReForLang("rust").test(rel) && W.skipReForLang("rust").test(rel))
+    : W.skipReForLang(lang).test(rel);
+
 const collectFiles = E.fnUntraced(function* (
   root: string,
   scope: C.SourceScope,
@@ -216,7 +222,6 @@ const collectFiles = E.fnUntraced(function* (
 ) {
   const SRC_RE = W.sourceReForLang(lang);
   const skipDirs = W.skipDirsForLang(lang);
-  const skipRe = W.skipReForLang(lang);
   const pre = T.endsWith(path.sep)(root) ? root : `${root}${path.sep}`;
   const escapes = (real: string) => real !== root && !T.startsWith(pre)(real);
   const files: Array<{ readonly rel: string; readonly sym: boolean }> = [];
@@ -262,7 +267,12 @@ const collectFiles = E.fnUntraced(function* (
       if (ent.isDirectory()) walk(full, next, viaSym);
       else if (ent.isSymbolicLink()) {
         const st = fs.statSync(full, { throwIfNoEntry: false });
-        if (st === undefined && isCandidate(ent.name, next)) fs.statSync(full);
+        if (
+          st === undefined &&
+          isCandidate(ent.name, next) &&
+          !shouldSkipRelForLang(lang, next)
+        )
+          fs.statSync(full);
         else if (st?.isDirectory()) {
           const tgt = fs.realpathSync.native(full);
           if (escapes(tgt))
@@ -287,15 +297,16 @@ const collectFiles = E.fnUntraced(function* (
         } else if (
           st?.isFile() &&
           isCandidate(ent.name, next) &&
-          !skipRe.test(next)
+          !shouldSkipRelForLang(lang, next)
         )
           add(next, full, true);
+        else if (st?.isFile() && shouldSkipRelForLang(lang, next)) continue;
         else if (st !== undefined && escapes(fs.realpathSync.native(full)))
           throw new Error(`Symlinked file escapes root: ${toPosix(next)}`);
       } else if (
         ent.isFile() &&
         isCandidate(ent.name, next) &&
-        !skipRe.test(next)
+        !shouldSkipRelForLang(lang, next)
       )
         add(next, full, viaSym);
     }
@@ -623,7 +634,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       A.map(raw, (f) => C.toSourcePath({ path: f.file, separator: path.sep }))
     );
     const inLang = (file: string) =>
-      langRe.test(file) ||
+      (langRe.test(file) && !shouldSkipRelForLang(lang, file)) ||
       (math.mathPaths !== undefined &&
         C.isMathPathMatch({ mathPaths: math.mathPaths, file })) ||
       foundFiles.has(file);

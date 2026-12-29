@@ -30,8 +30,8 @@ import {
 import {
   AnalyzeLang,
   collectRustStdDiagnostics,
+  shouldSkipRelForLang,
   skipDirsForLang,
-  skipReForLang,
   sourceReForLang,
 } from "./rust-std-analyze.ts";
 import { analyzeZeroMagicConstantSource } from "./zero-magic-constant.ts";
@@ -765,7 +765,6 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   const lang: AnalyzeLang = o.lang ?? "ts";
   const srcRe = sourceReForLang(lang);
   const skipDirs = skipDirsForLang(lang);
-  const skipRe = skipReForLang(lang);
   const root = p.resolve(o.cwd);
   const bf = p.resolve(root, "proofseam-baseline.json");
   const rootReal = yield* analyzeIo(() => unlinkedPath(root));
@@ -793,10 +792,13 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
         const full = p.join(dir, name);
         const st = fs.statSync(full, { throwIfNoEntry: false });
         if (st === undefined) {
-          if (srcRe.test(name)) fs.statSync(full);
+          if (srcRe.test(name) && !shouldSkipRelForLang({ lang, rel: nextRel }))
+            fs.statSync(full);
           continue;
         }
         const targetReal = fs.realpathSync.native(full);
+        if (st.isFile() && shouldSkipRelForLang({ lang, rel: nextRel }))
+          continue;
         if (!inRoot(targetReal))
           throw new Error(
             `Symlinked ${st.isDirectory() ? "directory" : "file"} escapes root: ${toDisp(nextRel)}`
@@ -808,11 +810,19 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
           ancestors.delete(targetReal);
           continue;
         }
-        if (st.isFile() && srcRe.test(name) && !skipRe.test(nextRel))
+        if (
+          st.isFile() &&
+          srcRe.test(name) &&
+          !shouldSkipRelForLang({ lang, rel: nextRel })
+        )
           files.push(toDisp(nextRel));
         continue;
       }
-      if (ent.isFile() && srcRe.test(name) && !skipRe.test(nextRel))
+      if (
+        ent.isFile() &&
+        srcRe.test(name) &&
+        !shouldSkipRelForLang({ lang, rel: nextRel })
+      )
         files.push(toDisp(nextRel));
     }
   };
@@ -868,7 +878,9 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     const foundFiles = new Set(
       A.map(fs0, (f) => C.toSourcePath({ path: f.file, separator: p.sep }))
     );
-    const inLang = (file: string) => srcRe.test(file) || foundFiles.has(file);
+    const inLang = (file: string) =>
+      (srcRe.test(file) && !shouldSkipRelForLang({ lang, rel: file })) ||
+      foundFiles.has(file);
     const scopedEntries = A.filter(decodedBase.entries, (e) =>
       inLang(C.toSourcePath({ path: e.file, separator: p.sep }))
     );

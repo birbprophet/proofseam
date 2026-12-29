@@ -113,6 +113,13 @@ it.live(
                 path.join(cwd, "nonexistent.rs"),
                 path.join(cwd, "crates/sim/target/dangling.rs")
               );
+              if (lang === "rust") {
+                const outside = fs.mkdtempSync(path.join(dir, "target-out-"));
+                fs.symlinkSync(
+                  outside,
+                  path.join(cwd, "crates/sim/target/ext")
+                );
+              }
               const expected = expectedForLang(lang);
               const expectedLang = lang === "omitted" ? undefined : lang;
               const flagArgs = lang === "omitted" ? [] : ["--lang", lang];
@@ -559,6 +566,85 @@ it.live(
           langScopeVerdict._tag,
           "Passed",
           JSON.stringify(langScopeVerdict)
+        );
+
+        const targetTsVerdict = yield* exhaustive({
+          axes: {
+            via: ["cli", "witness"] as const,
+          },
+          prop: ({ via }) =>
+            Effect.gen(function* () {
+              const mixed = plant(dir, {
+                "target/a.ts": TS_DIRTY,
+                "c.ts": TS_DIRTY,
+                "b.rs": RUST_CLEAN,
+                "crates/sim/target/gen.rs": RUST_DIRTY,
+              });
+              const run = (args: ReadonlyArray<string>) =>
+                via === "cli" ? runCli(args) : W.runCli(args);
+
+              const initTs = yield* run([
+                "analyze",
+                "--cwd",
+                mixed,
+                "--lang",
+                "ts",
+                "--baseline",
+                "init",
+                "--json",
+              ]);
+              assert.strictEqual(initTs.exitCode, 0, via);
+              const initBase = yield* decodeBaseline(
+                fs.readFileSync(
+                  path.join(mixed, "proofseam-baseline.json"),
+                  "utf8"
+                )
+              );
+              assert.deepStrictEqual(
+                Arr.map(initBase.entries, (e) => e.file),
+                ["c.ts", "target/a.ts"],
+                via
+              );
+
+              putFile(mixed)("c.ts", "export const ok = 1;\n");
+              const updAuto = yield* run([
+                "analyze",
+                "--cwd",
+                mixed,
+                "--lang",
+                "auto",
+                "--baseline",
+                "update",
+                "--json",
+              ]);
+              assert.strictEqual(updAuto.exitCode, 0, via);
+              const updBase = yield* decodeBaseline(
+                fs.readFileSync(
+                  path.join(mixed, "proofseam-baseline.json"),
+                  "utf8"
+                )
+              );
+              assert.deepStrictEqual(
+                Arr.map(updBase.entries, (e) => e.file),
+                ["target/a.ts"],
+                via
+              );
+
+              const checkTs = yield* run([
+                "analyze",
+                "--cwd",
+                mixed,
+                "--lang",
+                "ts",
+                "--json",
+              ]);
+              assert.strictEqual(checkTs.exitCode, 0, via);
+            }),
+        });
+        assert.strictEqual(
+          targetTsVerdict._tag,
+          "Passed",
+          JSON.stringify(targetTsVerdict)
         );
       })
     ).pipe(Effect.provide(NodeServices.layer)),
