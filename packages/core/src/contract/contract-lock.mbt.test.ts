@@ -1358,22 +1358,39 @@ it.effect(
       const decoded = C.decodeContractLockManifestJson(raw);
       assert.isTrue(Result.isSuccess(decoded));
       if (Result.isFailure(decoded)) return;
-      assert.isUndefined(decoded.success.governanceFiles);
-      assert.strictEqual(
-        C.computeContractLockDigest({
+      assert.isDefined(decoded.success.governanceFiles);
+      const legacyJson = JSON.stringify({
+        schemaVersion: decoded.success.schemaVersion,
+        workflows: decoded.success.workflows,
+        invariants: decoded.success.invariants,
+        manifestDigest: C.computeContractLockDigest({
           schemaVersion: decoded.success.schemaVersion,
           workflows: decoded.success.workflows,
           invariants: decoded.success.invariants,
         }),
-        decoded.success.manifestDigest
+      });
+      const legacyDecoded = C.decodeContractLockManifestJson(legacyJson);
+      assert.isTrue(Result.isSuccess(legacyDecoded));
+      if (Result.isFailure(legacyDecoded)) return;
+      assert.isUndefined(legacyDecoded.success.governanceFiles);
+      assert.strictEqual(
+        C.computeContractLockDigest({
+          schemaVersion: legacyDecoded.success.schemaVersion,
+          workflows: legacyDecoded.success.workflows,
+          invariants: legacyDecoded.success.invariants,
+        }),
+        legacyDecoded.success.manifestDigest
       );
       const legacy = yield* Effect.fromResult(
         C.makeContractLockManifest({
-          workflows: decoded.success.workflows,
-          invariants: decoded.success.invariants,
+          workflows: legacyDecoded.success.workflows,
+          invariants: legacyDecoded.success.invariants,
         })
       );
-      assert.strictEqual(legacy.manifestDigest, decoded.success.manifestDigest);
+      assert.strictEqual(
+        legacy.manifestDigest,
+        legacyDecoded.success.manifestDigest
+      );
       const legacyEval = C.evaluateContractLock({
         manifest: legacy,
         workflows: Rec.fromEntries(
