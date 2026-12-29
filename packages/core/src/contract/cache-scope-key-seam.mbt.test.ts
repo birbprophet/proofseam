@@ -653,14 +653,258 @@ it.effect(
               { name: "sign", dimension: "sign", binding: "dynamic" },
             ],
             stateTransitions: [
-              { state: "surplus_bal", severity: "surplus" },
-              { state: "deficit_bal", severity: "deficit" },
+              { state: "surplus_bal", severity: "surplus", sign: "positive" },
+              { state: "deficit_bal", severity: "deficit", sign: "negative" },
             ],
           },
         ],
       });
       assertValidVerdict(signSeparatedSurplusDeficit);
       assert.isTrue(signSeparatedSurplusDeficit.accepted);
+
+      const signSeparatedPosNeg = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [
+          VALID_QUOTE_CACHE,
+          {
+            id: "balance-alert",
+            kind: "dedup-fingerprint",
+            scopeId: "alert-dedup-scope",
+            encoding: "delimiter",
+            delimiter: "|",
+            template: "alert|${network}|${program}|${sign}",
+            components: [
+              { name: "network", dimension: "network", binding: "dynamic" },
+              { name: "program", dimension: "program", binding: "dynamic" },
+              { name: "sign", dimension: "sign", binding: "dynamic" },
+            ],
+            stateTransitions: [
+              { state: "pos_bal", severity: "positive", sign: "positive" },
+              { state: "neg_bal", severity: "negative", sign: "negative" },
+            ],
+          },
+        ],
+      });
+      assertValidVerdict(signSeparatedPosNeg);
+      assert.isTrue(signSeparatedPosNeg.accepted);
+
+      const severitySeparatedNoSign = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [
+          VALID_QUOTE_CACHE,
+          {
+            id: "balance-alert",
+            kind: "dedup-fingerprint",
+            scopeId: "alert-dedup-scope",
+            encoding: "delimiter",
+            delimiter: "|",
+            template: "alert|${network}|${program}|${severity}",
+            components: [
+              { name: "network", dimension: "network", binding: "dynamic" },
+              { name: "program", dimension: "program", binding: "dynamic" },
+              { name: "severity", dimension: "severity", binding: "dynamic" },
+            ],
+            stateTransitions: [
+              { state: "surplus_bal", severity: "surplus" },
+              { state: "deficit_bal", severity: "deficit" },
+            ],
+          },
+        ],
+      });
+      assertValidVerdict(severitySeparatedNoSign);
+      assert.isTrue(severitySeparatedNoSign.accepted);
+
+      const sameSignOppositeSeverity = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [
+          VALID_QUOTE_CACHE,
+          {
+            id: "balance-alert",
+            kind: "dedup-fingerprint",
+            scopeId: "alert-dedup-scope",
+            encoding: "delimiter",
+            delimiter: "|",
+            template: "alert|${network}|${program}|${sign}",
+            components: [
+              { name: "network", dimension: "network", binding: "dynamic" },
+              { name: "program", dimension: "program", binding: "dynamic" },
+              { name: "sign", dimension: "sign", binding: "dynamic" },
+            ],
+            stateTransitions: [
+              { state: "a", severity: "surplus", sign: "positive" },
+              { state: "b", severity: "deficit", sign: "positive" },
+            ],
+          },
+        ],
+      });
+      assertValidVerdict(sameSignOppositeSeverity);
+      assert.isFalse(sameSignOppositeSeverity.accepted);
+      assert.include(
+        codesOf(sameSignOppositeSeverity),
+        "severity-blind-fingerprint"
+      );
+      assert.include(codesOf(sameSignOppositeSeverity), "malformed-entry");
+
+      const signOnlyMissingBothSigns = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [
+          VALID_QUOTE_CACHE,
+          {
+            id: "balance-alert",
+            kind: "dedup-fingerprint",
+            scopeId: "alert-dedup-scope",
+            encoding: "delimiter",
+            delimiter: "|",
+            template: "alert|${network}|${program}|${sign}",
+            components: [
+              { name: "network", dimension: "network", binding: "dynamic" },
+              { name: "program", dimension: "program", binding: "dynamic" },
+              { name: "sign", dimension: "sign", binding: "dynamic" },
+            ],
+            stateTransitions: [
+              { state: "surplus_bal", severity: "surplus" },
+              { state: "deficit_bal", severity: "deficit" },
+            ],
+          },
+        ],
+      });
+      assertValidVerdict(signOnlyMissingBothSigns);
+      assert.isFalse(signOnlyMissingBothSigns.accepted);
+      assert.include(
+        codesOf(signOnlyMissingBothSigns),
+        "severity-blind-fingerprint"
+      );
+
+      const signOnlyPartialMissingSign = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [
+          VALID_QUOTE_CACHE,
+          {
+            id: "balance-alert",
+            kind: "dedup-fingerprint",
+            scopeId: "alert-dedup-scope",
+            encoding: "delimiter",
+            delimiter: "|",
+            template: "alert|${network}|${program}|${sign}",
+            components: [
+              { name: "network", dimension: "network", binding: "dynamic" },
+              { name: "program", dimension: "program", binding: "dynamic" },
+              { name: "sign", dimension: "sign", binding: "dynamic" },
+            ],
+            stateTransitions: [
+              { state: "surplus_bal", severity: "surplus", sign: "positive" },
+              { state: "deficit_bal", severity: "deficit" },
+            ],
+          },
+        ],
+      });
+      assertValidVerdict(signOnlyPartialMissingSign);
+      assert.isFalse(signOnlyPartialMissingSign.accepted);
+      assert.include(
+        codesOf(signOnlyPartialMissingSign),
+        "severity-blind-fingerprint"
+      );
+
+      const signOnlyThirdMissingSign = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [
+          VALID_QUOTE_CACHE,
+          {
+            id: "balance-alert",
+            kind: "dedup-fingerprint",
+            scopeId: "alert-dedup-scope",
+            encoding: "delimiter",
+            delimiter: "|",
+            template: "alert|${network}|${program}|${sign}",
+            components: [
+              { name: "network", dimension: "network", binding: "dynamic" },
+              { name: "program", dimension: "program", binding: "dynamic" },
+              { name: "sign", dimension: "sign", binding: "dynamic" },
+            ],
+            stateTransitions: [
+              { state: "surplus_bal", severity: "surplus", sign: "positive" },
+              { state: "deficit_neg", severity: "deficit", sign: "negative" },
+              { state: "deficit_unproven", severity: "deficit" },
+            ],
+          },
+        ],
+      });
+      assertValidVerdict(signOnlyThirdMissingSign);
+      assert.isFalse(signOnlyThirdMissingSign.accepted);
+      assert.include(
+        codesOf(signOnlyThirdMissingSign),
+        "severity-blind-fingerprint"
+      );
+
+      const contradictoryWithSeverity = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [
+          VALID_QUOTE_CACHE,
+          {
+            id: "balance-alert",
+            kind: "dedup-fingerprint",
+            scopeId: "alert-dedup-scope",
+            encoding: "delimiter",
+            delimiter: "|",
+            template: "alert|${network}|${program}|${severity}",
+            components: [
+              { name: "network", dimension: "network", binding: "dynamic" },
+              { name: "program", dimension: "program", binding: "dynamic" },
+              { name: "severity", dimension: "severity", binding: "dynamic" },
+            ],
+            stateTransitions: [
+              { state: "a", severity: "surplus", sign: "positive" },
+              { state: "b", severity: "deficit", sign: "positive" },
+            ],
+          },
+        ],
+      });
+      assertValidVerdict(contradictoryWithSeverity);
+      assert.isFalse(contradictoryWithSeverity.accepted);
+      assert.include(codesOf(contradictoryWithSeverity), "malformed-entry");
+
+      const contradictoryCases = [
+        {
+          state: "s_neg",
+          severity: "surplus" as const,
+          sign: "negative" as const,
+        },
+        {
+          state: "d_pos",
+          severity: "deficit" as const,
+          sign: "positive" as const,
+        },
+        {
+          state: "p_neg",
+          severity: "positive" as const,
+          sign: "negative" as const,
+        },
+        {
+          state: "n_pos",
+          severity: "negative" as const,
+          sign: "positive" as const,
+        },
+        {
+          state: "z_pos",
+          severity: "zero" as const,
+          sign: "positive" as const,
+        },
+      ];
+      for (const badT of contradictoryCases) {
+        const res = C.evaluateCacheScopeKeySeam({
+          ...VALID_INPUT,
+          entries: [
+            VALID_QUOTE_CACHE,
+            {
+              ...VALID_ALERT_DEDUP,
+              stateTransitions: [badT],
+            },
+          ],
+        });
+        assertValidVerdict(res);
+        assert.isFalse(res.accepted, badT.state);
+        assert.include(codesOf(res), "malformed-entry", badT.state);
+      }
 
       const signBlindSameSeverity = C.evaluateCacheScopeKeySeam({
         ...VALID_INPUT,
@@ -877,6 +1121,46 @@ it.effect(
       assertValidVerdict(hardcodedLit);
       assert.isFalse(hardcodedLit.accepted);
       assert.include(codesOf(hardcodedLit), "source-hardcoded-discriminator");
+
+      const templateRejectedSources = [
+        "export const buildQuoteKey = (network: string, program: string, pool: string) => `https://mainnet-beta/${quotePrefix}:${network}:${program}:${pool}`;\n",
+        "export const buildQuoteKey = (network: string, program: string, pool: string) => `\\`https://mainnet-beta/${quotePrefix}:${network}:${program}:${pool}\\``;\n",
+        "export const buildQuoteKey = (network: string, program: string, pool: string) => `${quotePrefix}:${network}:${program}:${pool}\\${ /* mainnet-beta */ }`;\n",
+        "export const buildQuoteKey = (network: string, program: string, pool: string) => `${/* ok */ `https://mainnet-beta/${quotePrefix}:${network}:${program}:${pool}`}`;\n",
+        'export const buildQuoteKey = (network: string, program: string, pool: string) => `${{ k: "}" }.k}https://mainnet-beta/${quotePrefix}:${network}:${program}:${pool}`;\n',
+        'export const buildQuoteKey = (network: string, program: string, pool: string) => `${network.replace(/https:\\/\\//, "")}:${quotePrefix}:${program}:${pool}:mainnet-beta`;\n',
+      ];
+      for (const content of templateRejectedSources) {
+        const res = C.evaluateCacheScopeKeySeamWithSources({
+          input: withSource,
+          sources: [
+            { path: "src/cache.ts", content },
+            { path: "src/alert.rs", content: validRs },
+          ],
+        });
+        assertValidVerdict(res);
+        assert.isFalse(res.accepted, content);
+        assert.include(codesOf(res), "source-hardcoded-discriminator", content);
+      }
+
+      const templateAcceptedSources = [
+        "export const buildQuoteKey = (network: string, program: string, pool: string) => `${quotePrefix}:${/* mainnet-beta */ network}:${program}:${pool}`;\n",
+        "export const buildQuoteKey = (network: string, program: string, pool: string) => `${quotePrefix}:${\n// mainnet-beta\nnetwork}:${program}:${pool}`;\n",
+        "export const buildQuoteKey = (network: string, program: string, pool: string) => `${/* mainnet-beta */ `${quotePrefix}:${network}:${program}:${pool}`}`;\n",
+        "export const buildQuoteKey = (network: string, program: string, pool: string) => `${quotePrefix}:${network}:${program}:${pool}\\\\`; // mainnet-beta\n",
+        'export const buildQuoteKey = (network: string, program: string, pool: string) => `${quotePrefix}:${network}:${program}:${pool}\\\\${ /* mainnet-beta */ "" }`;\n',
+      ];
+      for (const content of templateAcceptedSources) {
+        const res = C.evaluateCacheScopeKeySeamWithSources({
+          input: withSource,
+          sources: [
+            { path: "src/cache.ts", content },
+            { path: "src/alert.rs", content: validRs },
+          ],
+        });
+        assertValidVerdict(res);
+        assert.isTrue(res.accepted, `${content} => ${JSON.stringify(res)}`);
+      }
 
       const missingSource = C.evaluateCacheScopeKeySeamWithSources({
         input: withSource,
@@ -1360,5 +1644,97 @@ it.effect(
       assertValidVerdict(dupBad);
       assert.deepStrictEqual(dupBad.violations, badEncAB.violations);
       assert.strictEqual(dupBad.verdictDigest, badEncAB.verdictDigest);
+
+      const entryCtor = { ...entryA, id: "ctor-entry", constructor: 0 };
+      const entryProto = { ...entryA, id: "proto-entry", prototype: 0 };
+      const ctorThenProto = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [entryCtor, entryProto],
+      });
+      const protoThenCtor = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [entryProto, entryCtor],
+      });
+      assertValidVerdict(ctorThenProto);
+      assertValidVerdict(protoThenCtor);
+      assert.isFalse(ctorThenProto.accepted);
+      assert.include(codesOf(ctorThenProto), "invalid-input");
+      assert.include(
+        ctorThenProto.violations[0]?.message ?? "",
+        "constructor, prototype"
+      );
+      assert.deepStrictEqual(
+        ctorThenProto.violations,
+        protoThenCtor.violations
+      );
+      assert.strictEqual(
+        ctorThenProto.verdictDigest,
+        protoThenCtor.verdictDigest
+      );
+
+      const nestedAB = {
+        ...entryA,
+        constructor: { prototype: 0 },
+      };
+      const nestedBA = {
+        ...entryA,
+        prototype: { constructor: 0 },
+      };
+      const nestedResAB = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [nestedAB],
+      });
+      const nestedResBA = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [nestedBA],
+      });
+      assertValidVerdict(nestedResAB);
+      assertValidVerdict(nestedResBA);
+      assert.deepStrictEqual(nestedResAB.violations, nestedResBA.violations);
+      assert.strictEqual(nestedResAB.verdictDigest, nestedResBA.verdictDigest);
+
+      const withAllThree = (order: ReadonlyArray<string>) => {
+        const entries = Arr.map(order, (k, idx) => {
+          const obj = {
+            ...entryA,
+            id: `e-${String(idx)}`,
+          };
+          Object.defineProperty(obj, k, { value: 0, enumerable: false });
+          return obj;
+        });
+        return C.evaluateCacheScopeKeySeam({ ...VALID_INPUT, entries });
+      };
+      const permOrders = [
+        ["__proto__", "constructor", "prototype"],
+        ["__proto__", "prototype", "constructor"],
+        ["constructor", "__proto__", "prototype"],
+        ["constructor", "prototype", "__proto__"],
+        ["prototype", "__proto__", "constructor"],
+        ["prototype", "constructor", "__proto__"],
+      ] as const;
+      const baseAllThree = withAllThree(permOrders[0]);
+      assertValidVerdict(baseAllThree);
+      assert.isFalse(baseAllThree.accepted);
+      assert.include(
+        baseAllThree.violations[0]?.message ?? "",
+        "__proto__, constructor, prototype"
+      );
+      for (const order of permOrders) {
+        const actual = withAllThree(order);
+        assertValidVerdict(actual);
+        assert.deepStrictEqual(actual.violations, baseAllThree.violations);
+        assert.strictEqual(actual.verdictDigest, baseAllThree.verdictDigest);
+      }
+
+      const singleCtor = C.evaluateCacheScopeKeySeam({
+        ...VALID_INPUT,
+        entries: [entryCtor],
+      });
+      assertValidVerdict(singleCtor);
+      assert.isFalse(singleCtor.accepted);
+      assert.include(
+        singleCtor.violations[0]?.message ?? "",
+        "Forbidden prototype-pollution key: constructor"
+      );
     })
 );

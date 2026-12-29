@@ -299,13 +299,23 @@ export const CacheScopeKeyVerdict = St({
 );
 export type CacheScopeKeyVerdict = typeof CacheScopeKeyVerdict.Type;
 
-const findForbiddenKey = (root: unknown): string | undefined => {
+const MAX_FORBIDDEN_KEY_SCAN_NODES = 100_000;
+
+const findForbiddenKeys = (
+  root: unknown
+): { readonly keys: ReadonlyArray<string>; readonly truncated: boolean } => {
   const seen = new Set<object>();
+  const found = new Set<string>();
   const stack: Array<unknown> = [root];
+  let visited = 0;
   while (stack.length > 0) {
+    if (found.size === FORBIDDEN_KEYS.size) break;
     const cur = stack.pop();
     if (typeof cur !== "object" || cur === null) continue;
     if (seen.has(cur)) continue;
+    visited += 1;
+    if (visited > MAX_FORBIDDEN_KEY_SCAN_NODES)
+      return { keys: [], truncated: true };
     seen.add(cur);
     if (Arr.isArray(cur)) {
       for (const item of cur) stack.push(item);
@@ -313,12 +323,15 @@ const findForbiddenKey = (root: unknown): string | undefined => {
     }
     const keys = Object.getOwnPropertyNames(cur);
     for (const key of keys) {
-      if (FORBIDDEN_KEYS.has(key)) return key;
+      if (FORBIDDEN_KEYS.has(key)) found.add(key);
       const desc = Object.getOwnPropertyDescriptor(cur, key);
       if (desc !== undefined && "value" in desc) stack.push(desc.value);
     }
   }
-  return undefined;
+  return {
+    keys: sortStrings(Arr.fromIterable(found)),
+    truncated: false,
+  };
 };
 
 const SCHEMA_IDENT_PART = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -389,10 +402,17 @@ const rawDecodeStrict = (raw: unknown) =>
 export const decodeCacheScopeKeyInput = (
   raw: unknown
 ): Result.Result<CacheScopeKeyInput, { readonly message: string }> => {
-  const forbidden = findForbiddenKey(raw);
-  if (forbidden !== undefined)
+  const forbidden = findForbiddenKeys(raw);
+  if (forbidden.truncated)
     return Result.fail({
-      message: `Forbidden prototype-pollution key: ${forbidden}`,
+      message: "Input exceeded forbidden-key scan limit",
+    });
+  if (forbidden.keys.length > 0)
+    return Result.fail({
+      message:
+        forbidden.keys.length === 1
+          ? `Forbidden prototype-pollution key: ${forbidden.keys[0]}`
+          : `Forbidden prototype-pollution keys: ${Arr.join(forbidden.keys, ", ")}`,
     });
   return Result.mapError(rawDecodeStrict(raw), (err) => ({
     message: canonicalSchemaFailureMessage(err.issue),
@@ -852,23 +872,28 @@ const stripComments = (
     out.push(ch === "\n" ? "\n" : " ");
   };
 
+  const emit = (ch: string | undefined): void => {
+    if (stripStrings) pushBlank(ch);
+    else if (ch !== undefined) out.push(ch);
+  };
+
   while (i < n) {
-    if (stripStrings && inTemplate) {
+    if (inTemplate) {
       const ch = content[i];
       if (ch === "\\" && i + 1 < n) {
-        pushBlank(ch);
+        emit(ch);
         if (content[i + 1] === "\r" && content[i + 2] === "\n") {
-          pushBlank("\r");
-          pushBlank("\n");
+          emit("\r");
+          emit("\n");
           i += 3;
         } else {
-          pushBlank(content[i + 1]);
+          emit(content[i + 1]);
           i += 2;
         }
         continue;
       }
       if (ch === "`") {
-        pushBlank(ch);
+        emit(ch);
         i += 1;
         inTemplate = false;
         regexAllowed = false;
@@ -877,8 +902,8 @@ const stripComments = (
         continue;
       }
       if (ch === "$" && content[i + 1] === "{") {
-        pushBlank(ch);
-        pushBlank(content[i + 1]);
+        emit(ch);
+        emit(content[i + 1]);
         i += 2;
         inTemplate = false;
         templateBraceDepths.push(0);
@@ -887,7 +912,7 @@ const stripComments = (
         lastKeyword = "";
         continue;
       }
-      pushBlank(ch);
+      emit(ch);
       i += 1;
       continue;
     }
@@ -1105,8 +1130,8 @@ const stripComments = (
       continue;
     }
 
-    if (isTs && stripStrings && ch === "`") {
-      pushBlank(ch);
+    if (isTs && ch === "`") {
+      emit(ch);
       i += 1;
       inTemplate = true;
       regexAllowed = false;
@@ -1115,22 +1140,22 @@ const stripComments = (
       continue;
     }
 
-    if (isTs && stripStrings && ch === "/" && regexAllowed) {
-      pushBlank(ch);
+    if (isTs && ch === "/" && regexAllowed) {
+      emit(ch);
       i += 1;
       let inClass = false;
       while (i < n) {
         const c = content[i];
         if (c === "\n") break;
         if (c === "\\" && i + 1 < n) {
-          pushBlank(c);
-          pushBlank(content[i + 1]);
+          emit(c);
+          emit(content[i + 1]);
           i += 2;
           continue;
         }
         if (c === "[") inClass = true;
         else if (c === "]") inClass = false;
-        pushBlank(c);
+        emit(c);
         i += 1;
         if (c === "/" && !inClass) break;
       }
@@ -1158,9 +1183,9 @@ const stripComments = (
         const top = templateBraceDepths[templateBraceDepths.length - 1] ?? 0;
         if (top === 0) {
           templateBraceDepths.pop();
-          pushBlank(ch);
+          emit(ch);
           i += 1;
-          if (stripStrings) inTemplate = true;
+          inTemplate = true;
           continue;
         }
         templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
@@ -1279,6 +1304,46 @@ const isOppositeSignSeverityPair = (
   (a === "deficit" && b === "surplus") ||
   (a === "positive" && b === "negative") ||
   (a === "negative" && b === "positive");
+
+const expectedPolaritySign = (
+  severity: CacheScopeSeverityClass
+): CacheScopeSign | undefined => {
+  switch (severity) {
+    case "surplus":
+    case "positive":
+      return "positive";
+    case "deficit":
+    case "negative":
+      return "negative";
+    case "zero":
+      return "zero";
+    case "info":
+    case "warn":
+    case "error":
+    case "critical":
+    case "neutral":
+    case "ok":
+    case "breach":
+      return undefined;
+  }
+};
+
+const hasUnseparatedOppositeSeverity = (
+  transitions: ReadonlyArray<AlertStateTransition>
+): boolean => {
+  for (let i = 0; i < transitions.length; i += 1) {
+    const a = transitions[i];
+    if (a === undefined) continue;
+    for (let j = i + 1; j < transitions.length; j += 1) {
+      const b = transitions[j];
+      if (b === undefined) continue;
+      if (!isOppositeSignSeverityPair(a.severity, b.severity)) continue;
+      if (a.sign === undefined || b.sign === undefined || a.sign === b.sign)
+        return true;
+    }
+  }
+  return false;
+};
 
 const evaluateEntry = (
   entry: CacheScopeEntry,
@@ -1575,6 +1640,23 @@ const evaluateEntry = (
           });
         }
 
+        for (const t of sortedTransitions) {
+          const expectedSign = expectedPolaritySign(t.severity);
+          if (
+            t.sign !== undefined &&
+            expectedSign !== undefined &&
+            t.sign !== expectedSign
+          ) {
+            violations.push({
+              code: "malformed-entry",
+              entryId: entry.id,
+              scopeId: entry.scopeId,
+              symbol: t.state,
+              message: `Alert dedup entry ${entry.id} transition ${t.state} declares contradictory severity ${t.severity} and sign ${t.sign}`,
+            });
+          }
+        }
+
         const severities = Arr.dedupe(
           Arr.map(sortedTransitions, (t) => t.severity)
         );
@@ -1640,15 +1722,15 @@ const evaluateEntry = (
 
           if (
             hasOppositeSignSeverity &&
-            !hasDistinctExplicitSign &&
-            !validRoles.has("sign") &&
-            !validRoles.has("severity")
+            !validRoles.has("severity") &&
+            (!validRoles.has("sign") ||
+              hasUnseparatedOppositeSeverity(sortedTransitions))
           ) {
             violations.push({
               code: "severity-blind-fingerprint",
               entryId: entry.id,
               scopeId: entry.scopeId,
-              message: `Alert dedup fingerprint ${entry.id} spans opposite-sign states (surplus/deficit or positive/negative) without a severity or sign discriminator`,
+              message: `Alert dedup fingerprint ${entry.id} spans opposite-sign states (surplus/deficit or positive/negative) without a severity discriminator or distinct explicit signs on a dynamic sign discriminator`,
             });
           }
         }

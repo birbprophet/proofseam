@@ -25921,8 +25921,8 @@
         },
         {
           "file": "packages/core/src/contract/cache-scope-key-seam.ts",
-          "find": "if (FORBIDDEN_KEYS.has(key)) return key;",
-          "replace": "if (false) return key;",
+          "find": "if (FORBIDDEN_KEYS.has(key)) found.add(key);",
+          "replace": "if (false) found.add(key);",
           "killedBy": "fails closed on vacuous, duplicate, unknown, malformed, excess, and prototype-pollution inputs"
         },
         {
@@ -26011,7 +26011,7 @@
         },
         {
           "file": "packages/core/src/contract/cache-scope-key-seam.ts",
-          "find": "          if (\n            hasOppositeSignSeverity &&\n            !hasDistinctExplicitSign &&\n            !validRoles.has(\"sign\") &&\n            !validRoles.has(\"severity\")\n          )",
+          "find": "          if (\n            hasOppositeSignSeverity &&\n            !validRoles.has(\"severity\") &&\n            (!validRoles.has(\"sign\") ||\n              hasUnseparatedOppositeSeverity(sortedTransitions))\n          )",
           "replace": "          if (false)",
           "killedBy": "enforces severity and sign separation on alert dedup fingerprints to prevent surplus masking deficit"
         },
