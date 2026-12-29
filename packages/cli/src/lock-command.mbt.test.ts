@@ -957,7 +957,152 @@ it.effect(
         );
         assert.isFalse(linkedDirLock.ok);
         assert.include(Arr.join(linkedDirLock.refusals, "\n"), "symlink");
+
+        const beforeSelf = lockText(root);
+        const selfDefault = yield* lock(root, "--update", "--governance", LOCK);
+        assert.isFalse(selfDefault.ok);
+        assert.include(
+          Arr.join(selfDefault.refusals, "\n"),
+          "destination manifest"
+        );
+        assert.strictEqual(lockText(root), beforeSelf);
+
+        const customLockPath = path.join(root, "custom.lock.json");
+        const selfCustom = yield* lock(
+          root,
+          "--manifest",
+          customLockPath,
+          "--governance",
+          "custom.lock.json"
+        );
+        assert.isFalse(selfCustom.ok);
+        assert.include(
+          Arr.join(selfCustom.refusals, "\n"),
+          "destination manifest"
+        );
+        assert.isFalse(fs.existsSync(customLockPath));
+
+        const carriedSelf = yield* Effect.fromResult(
+          makeContractLockManifest({
+            workflows: lockOf(root).workflows,
+            invariants: lockOf(root).invariants,
+            governanceFiles: [
+              ...(lockOf(root).governanceFiles ?? []),
+              {
+                path: LOCK,
+                sha256: Str.repeat(64)("0"),
+              },
+            ],
+          })
+        );
+        fs.writeFileSync(path.join(root, LOCK), JSON.stringify(carriedSelf));
+        const carriedSelfUpdate = yield* lock(root, "--update");
+        assert.isFalse(carriedSelfUpdate.ok);
+        assert.include(
+          Arr.join(carriedSelfUpdate.refusals, "\n"),
+          "destination manifest"
+        );
+        assert.strictEqual(lockText(root), JSON.stringify(carriedSelf));
+        fs.writeFileSync(path.join(root, LOCK), beforeSelf);
+
+        assert.strictEqual(
+          yield* usageError([
+            "--governance",
+            GOV_AGENTS,
+            "--governance",
+            GOV_AGENTS,
+            "--cwd",
+            root,
+          ]),
+          "usage"
+        );
+        assert.strictEqual(
+          yield* usageError([
+            "--governance",
+            `./${GOV_AGENTS}`,
+            "--governance",
+            GOV_AGENTS,
+            "--cwd",
+            root,
+          ]),
+          "usage"
+        );
+        assert.strictEqual(
+          yield* usageError([
+            "--update",
+            "--replace",
+            `governance:${GOV_SKILL}`,
+            "--replace",
+            `governance:${GOV_SKILL}`,
+            "--cwd",
+            root,
+          ]),
+          "usage"
+        );
       })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+it.effect(
+  "lock creates governance-only manifest without .github/workflows and rejects oversized pretty-printed output",
+  () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() =>
+        fs.realpathSync(
+          fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-lock-govonly-"))
+        )
+      ),
+      (root) =>
+        Effect.gen(function* () {
+          put(root, GOV_AGENTS, "# Only governance\n");
+          assert.strictEqual(yield* usageError(["--cwd", root]), "io");
+          assert.isFalse(fs.existsSync(path.join(root, LOCK)));
+
+          const created = yield* lock(root, "--governance", GOV_AGENTS);
+          assert.isTrue(created.ok, JSON.stringify(created.refusals));
+          assert.deepStrictEqual(created.workflows, []);
+          assert.deepStrictEqual(created.governanceFiles, [GOV_AGENTS]);
+          assert.isTrue((yield* lock(root, "--check")).ok);
+
+          const bigRoot = fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-lock-oversized-"))
+          );
+          try {
+            const jobCount = 120;
+            const stepsPerJob = 160;
+            const yamlParts = [
+              "name: big",
+              "on: [push]",
+              "permissions: { contents: read }",
+              "concurrency: { group: big, cancel-in-progress: true }",
+              "jobs:",
+            ];
+            for (let j = 0; j < jobCount; j += 1) {
+              yamlParts.push(
+                `  j${String(j)}:`,
+                "    runs-on: ubuntu-latest",
+                "    permissions: { contents: read }",
+                "    steps:"
+              );
+              for (let s = 0; s < stepsPerJob; s += 1) {
+                yamlParts.push(
+                  `      - name: s${String(s)}`,
+                  `        run: echo ${String(j)}_${String(s)}`
+                );
+              }
+            }
+            put(bigRoot, CI, `${Arr.join(yamlParts, "\n")}\n`);
+            const bigResult = yield* lock(bigRoot);
+            assert.isFalse(bigResult.ok);
+            assert.include(Arr.join(bigResult.refusals, "\n"), "maximum size");
+            assert.isFalse(fs.existsSync(path.join(bigRoot, LOCK)));
+          } finally {
+            fs.rmSync(bigRoot, { recursive: true, force: true });
+          }
+        }),
+      (root) =>
+        Effect.sync(() => fs.rmSync(root, { recursive: true, force: true }))
     ).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );

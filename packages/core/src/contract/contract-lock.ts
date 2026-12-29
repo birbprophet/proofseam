@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
 import * as Arr from "effect/Array";
+import * as Num from "effect/Number";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
@@ -46,16 +47,176 @@ const FORBIDDEN_OBJECT_KEYS = new Set([
   "prototype",
 ]);
 
-const hasForbiddenKey = (value: unknown): boolean => {
+const hasForbiddenKey = (value: unknown, skipJobMapKeys = false): boolean => {
   if (typeof value !== "object" || value === null) return false;
-  if (Arr.isArray(value)) return Arr.some(value, hasForbiddenKey);
+  if (Arr.isArray(value))
+    return Arr.some(value, (item) => hasForbiddenKey(item, skipJobMapKeys));
   for (const key of Object.getOwnPropertyNames(value)) {
     if (FORBIDDEN_OBJECT_KEYS.has(key)) return true;
     const desc = Object.getOwnPropertyDescriptor(value, key);
-    if (desc !== undefined && hasForbiddenKey(desc.value)) return true;
+    if (desc === undefined) continue;
+    if (
+      skipJobMapKeys &&
+      key === "jobMaxPermissions" &&
+      typeof desc.value === "object" &&
+      desc.value !== null &&
+      !Arr.isArray(desc.value)
+    ) {
+      for (const jobKey of Object.getOwnPropertyNames(desc.value)) {
+        const jobDesc = Object.getOwnPropertyDescriptor(desc.value, jobKey);
+        if (jobDesc !== undefined && hasForbiddenKey(jobDesc.value))
+          return true;
+      }
+      continue;
+    }
+    if (hasForbiddenKey(desc.value)) return true;
   }
   return false;
 };
+
+const hasForbiddenManifestKey = (manifest: unknown): boolean => {
+  if (typeof manifest !== "object" || manifest === null) return false;
+  if (Arr.isArray(manifest)) return hasForbiddenKey(manifest);
+  const govDesc = Object.getOwnPropertyDescriptor(manifest, "governanceFiles");
+  const isLegacy = govDesc === undefined || govDesc.value === undefined;
+  if (!isLegacy) return hasForbiddenKey(manifest);
+  for (const key of Object.getOwnPropertyNames(manifest)) {
+    const desc = Object.getOwnPropertyDescriptor(manifest, key);
+    if (desc === undefined) continue;
+    if (key === "workflows") {
+      if (hasForbiddenKey(desc.value, true)) return true;
+      continue;
+    }
+    const probe = Object.defineProperty({}, key, {
+      value: desc.value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    if (hasForbiddenKey(probe)) return true;
+  }
+  return false;
+};
+
+const hasForbiddenGateInputKey = (input: unknown): boolean => {
+  if (typeof input !== "object" || input === null || Arr.isArray(input))
+    return hasForbiddenKey(input);
+  for (const key of Object.getOwnPropertyNames(input)) {
+    const desc = Object.getOwnPropertyDescriptor(input, key);
+    if (desc === undefined) continue;
+    if (key === "manifest" || key === "baseManifest") {
+      if (hasForbiddenManifestKey(desc.value)) return true;
+      continue;
+    }
+    const probe = Object.defineProperty({}, key, {
+      value: desc.value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    if (hasForbiddenKey(probe)) return true;
+  }
+  return false;
+};
+
+const manifestSizeExceeded = (
+  value: unknown,
+  maxBytes = MAX_CONTRACT_LOCK_MANIFEST_BYTES
+): boolean => {
+  let used = 0;
+  const active = new Set<object>();
+  const add = (n: number): boolean => {
+    used += n;
+    return used > maxBytes;
+  };
+  const visit = (v: unknown): boolean => {
+    if (v === null || typeof v === "boolean") return add(v === false ? 5 : 4);
+    if (typeof v === "number")
+      return add(Number.isFinite(v) ? String(v).length : 9);
+    if (typeof v === "string") {
+      if (v.length + 2 > maxBytes - used) return true;
+      return add(Buffer.byteLength(canonicalJson(v), "utf8"));
+    }
+    if (typeof v !== "object") return add(9);
+    if (active.has(v)) return true;
+    active.add(v);
+    if (Arr.isArray(v)) {
+      if (add(2)) {
+        active.delete(v);
+        return true;
+      }
+      for (let i = 0; i < v.length; i += 1) {
+        if (i > 0 && add(1)) {
+          active.delete(v);
+          return true;
+        }
+        const item = v[i];
+        if (item !== undefined && visit(item)) {
+          active.delete(v);
+          return true;
+        }
+        if (item === undefined && add(9)) {
+          active.delete(v);
+          return true;
+        }
+      }
+      active.delete(v);
+      return false;
+    }
+    if (add(2)) {
+      active.delete(v);
+      return true;
+    }
+    const keys = isUnknownObj(v) ? Rec.keys(v) : [];
+    let wrote = false;
+    for (const key of keys) {
+      const desc = Object.getOwnPropertyDescriptor(v, key);
+      if (desc === undefined || desc.value === undefined) continue;
+      if (wrote && add(1)) {
+        active.delete(v);
+        return true;
+      }
+      wrote = true;
+      if (key.length + 3 > maxBytes - used) {
+        active.delete(v);
+        return true;
+      }
+      if (add(Buffer.byteLength(canonicalJson(key), "utf8") + 1)) {
+        active.delete(v);
+        return true;
+      }
+      if (visit(desc.value)) {
+        active.delete(v);
+        return true;
+      }
+    }
+    active.delete(v);
+    return false;
+  };
+  return visit(value);
+};
+
+const canonicalizeKeys = (value: unknown): unknown => {
+  if (typeof value !== "object" || value === null) return value;
+  if (Arr.isArray(value)) return Arr.map(value, canonicalizeKeys);
+  if (!isUnknownObj(value)) return value;
+  const out: Record<string, unknown> = {};
+  const keys = Arr.sort(Rec.keys(value), Order.String);
+  for (const key of keys) {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (desc === undefined) continue;
+    Object.defineProperty(out, key, {
+      value: canonicalizeKeys(desc.value),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+};
+
+const manifestTooLargeMessage = (label = "ContractLockManifest"): string =>
+  `${label} exceeds maximum size of ${String(MAX_CONTRACT_LOCK_MANIFEST_BYTES)} bytes`;
 
 const confinedPath = (p: string): boolean =>
   !Str.startsWith("/")(p) &&
@@ -67,7 +228,11 @@ const confinedPath = (p: string): boolean =>
 const hasControlChar = (p: string): boolean => {
   for (let i = 0; i < p.length; i += 1) {
     const code = Str.charCodeAt(i)(p);
-    if (code._tag === "Some" && (code.value < 0x20 || code.value === 0x7f))
+    if (
+      code._tag === "Some" &&
+      (code.value <= 0x1f ||
+        Num.between(code.value, { minimum: 0x7f, maximum: 0x9f }))
+    )
       return true;
   }
   return false;
@@ -629,6 +794,61 @@ export const duplicateGovernanceFindings = (
   }));
 };
 
+const governanceEntryValidationFindings = (
+  rawManifest: unknown,
+  targetLabel = "<manifest>"
+): ReadonlyArray<ContractLockFinding> => {
+  if (!isUnknownObj(rawManifest) || !Rec.has(rawManifest, "governanceFiles"))
+    return [];
+  const entries = rawManifest["governanceFiles"];
+  if (entries === undefined) return [];
+  if (!Arr.isArray(entries)) {
+    return [
+      {
+        code: "invalid-manifest",
+        target: targetLabel,
+        message: "governanceFiles must be an array",
+      },
+    ];
+  }
+  const findings: Array<ContractLockFinding> = [];
+  for (const entry of entries) {
+    const decoded = S.decodeUnknownResult(GovernanceFileLock)(
+      canonicalizeKeys(entry),
+      strict
+    );
+    if (Result.isFailure(decoded)) {
+      const entryPath =
+        isUnknownObj(entry) &&
+        typeof entry["path"] === "string" &&
+        S.is(NE)(entry["path"])
+          ? entry["path"]
+          : targetLabel;
+      findings.push({
+        code: "invalid-manifest",
+        target: entryPath,
+        message: `Invalid governanceFiles entry: ${decoded.failure.message}`,
+      });
+    }
+  }
+  return Arr.dedupeWith(
+    Arr.sort(findings, findingOrder),
+    (a: ContractLockFinding, b: ContractLockFinding) =>
+      a.code === b.code &&
+      a.target === b.target &&
+      a.detail === b.detail &&
+      a.message === b.message
+  );
+};
+
+const governanceManifestFindings = (
+  rawManifest: unknown,
+  targetLabel: string
+): ReadonlyArray<ContractLockFinding> => [
+  ...duplicateGovernanceFindings(rawManifest),
+  ...governanceEntryValidationFindings(rawManifest, targetLabel),
+];
+
 const isJsonObj = (v: unknown): v is S.JsonObject =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
@@ -991,7 +1211,11 @@ const evaluateWorkflowRule = (input: {
       });
       continue;
     }
-    const jobBound = rule.jobMaxPermissions?.[jobId] ?? rule.maxPermissions;
+    const jobBound =
+      rule.jobMaxPermissions !== undefined &&
+      Rec.has(rule.jobMaxPermissions, jobId)
+        ? (rule.jobMaxPermissions[jobId] ?? rule.maxPermissions)
+        : rule.maxPermissions;
     const effectivePermissions = rule.requireExplicitJobPermissions
       ? jobVal["permissions"]
       : (jobVal["permissions"] ?? doc["permissions"]);
@@ -1134,7 +1358,7 @@ export const diffContractLockManifests = (input: {
   readonly head: ContractLockManifest;
 }): ContractLockVerdict => {
   const violations: Array<ContractLockFinding> = [];
-  if (hasForbiddenKey(input.base)) {
+  if (hasForbiddenManifestKey(input.base)) {
     return buildContractVerdict({
       checkedWorkflows: [],
       checkedInvariants: [],
@@ -1147,15 +1371,34 @@ export const diffContractLockManifests = (input: {
       ],
     });
   }
-  const baseDuplicates = duplicateGovernanceFindings(input.base);
-  if (baseDuplicates.length > 0) {
+  if (manifestSizeExceeded(input.base)) {
     return buildContractVerdict({
       checkedWorkflows: [],
       checkedInvariants: [],
-      violations: baseDuplicates,
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<base-manifest>",
+          message: manifestTooLargeMessage("Base ContractLockManifest"),
+        },
+      ],
     });
   }
-  const baseDec = S.decodeResult(ContractLockManifest)(input.base, strict);
+  const baseGovernance = governanceManifestFindings(
+    input.base,
+    "<base-manifest>"
+  );
+  if (baseGovernance.length > 0) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: baseGovernance,
+    });
+  }
+  const baseDec = S.decodeUnknownResult(ContractLockManifest)(
+    canonicalizeKeys(input.base),
+    strict
+  );
   if (Result.isFailure(baseDec)) {
     return buildContractVerdict({
       checkedWorkflows: [],
@@ -1169,7 +1412,7 @@ export const diffContractLockManifests = (input: {
       ],
     });
   }
-  if (hasForbiddenKey(input.head)) {
+  if (hasForbiddenManifestKey(input.head)) {
     return buildContractVerdict({
       baseManifestDigest: baseDec.success.manifestDigest,
       checkedWorkflows: [],
@@ -1183,16 +1426,36 @@ export const diffContractLockManifests = (input: {
       ],
     });
   }
-  const headDuplicates = duplicateGovernanceFindings(input.head);
-  if (headDuplicates.length > 0) {
+  if (manifestSizeExceeded(input.head)) {
     return buildContractVerdict({
       baseManifestDigest: baseDec.success.manifestDigest,
       checkedWorkflows: [],
       checkedInvariants: [],
-      violations: headDuplicates,
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<head-manifest>",
+          message: manifestTooLargeMessage("Head ContractLockManifest"),
+        },
+      ],
     });
   }
-  const headDec = S.decodeResult(ContractLockManifest)(input.head, strict);
+  const headGovernance = governanceManifestFindings(
+    input.head,
+    "<head-manifest>"
+  );
+  if (headGovernance.length > 0) {
+    return buildContractVerdict({
+      baseManifestDigest: baseDec.success.manifestDigest,
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: headGovernance,
+    });
+  }
+  const headDec = S.decodeUnknownResult(ContractLockManifest)(
+    canonicalizeKeys(input.head),
+    strict
+  );
   if (Result.isFailure(headDec)) {
     return buildContractVerdict({
       baseManifestDigest: baseDec.success.manifestDigest,
@@ -1274,8 +1537,16 @@ export const diffContractLockManifests = (input: {
     ]);
     for (const jobId of jobIds) {
       checkPermissionUpperBoundMonotonic({
-        base: bw.jobMaxPermissions?.[jobId] ?? bw.maxPermissions,
-        head: hw.jobMaxPermissions?.[jobId] ?? hw.maxPermissions,
+        base:
+          bw.jobMaxPermissions !== undefined &&
+          Rec.has(bw.jobMaxPermissions, jobId)
+            ? (bw.jobMaxPermissions[jobId] ?? bw.maxPermissions)
+            : bw.maxPermissions,
+        head:
+          hw.jobMaxPermissions !== undefined &&
+          Rec.has(hw.jobMaxPermissions, jobId)
+            ? (hw.jobMaxPermissions[jobId] ?? hw.maxPermissions)
+            : hw.maxPermissions,
         target: bw.id,
         label: `jobMaxPermissions.${jobId}`,
         violations,
@@ -1447,7 +1718,7 @@ export const diffContractLockManifests = (input: {
 export const evaluateContractLock = (
   input: ContractLockGateInput
 ): ContractLockVerdict => {
-  if (hasForbiddenKey(input)) {
+  if (hasForbiddenGateInputKey(input)) {
     return buildContractVerdict({
       checkedWorkflows: [],
       checkedInvariants: [],
@@ -1460,16 +1731,32 @@ export const evaluateContractLock = (
       ],
     });
   }
-  const dupGovernance = duplicateGovernanceFindings(input.manifest);
-  if (dupGovernance.length > 0) {
+  if (manifestSizeExceeded(input.manifest)) {
     return buildContractVerdict({
       checkedWorkflows: [],
       checkedInvariants: [],
-      violations: dupGovernance,
+      violations: [
+        {
+          code: "invalid-manifest",
+          target: "<manifest>",
+          message: manifestTooLargeMessage(),
+        },
+      ],
     });
   }
-  const manifestDec = S.decodeResult(ContractLockManifest)(
+  const manifestGovernance = governanceManifestFindings(
     input.manifest,
+    "<manifest>"
+  );
+  if (manifestGovernance.length > 0) {
+    return buildContractVerdict({
+      checkedWorkflows: [],
+      checkedInvariants: [],
+      violations: manifestGovernance,
+    });
+  }
+  const manifestDec = S.decodeUnknownResult(ContractLockManifest)(
+    canonicalizeKeys(input.manifest),
     strict
   );
   if (Result.isFailure(manifestDec)) {
@@ -1497,7 +1784,7 @@ export const evaluateContractLock = (
         {
           code: "invalid-manifest",
           target: "<manifest>",
-          message: `ContractLockManifest exceeds maximum size of ${String(MAX_CONTRACT_LOCK_MANIFEST_BYTES)} bytes`,
+          message: manifestTooLargeMessage(),
         },
       ],
     });
@@ -1720,22 +2007,31 @@ export const evaluateContractLock = (
   });
 };
 
+const CanonicalContractLockManifest = S.Unknown.check(
+  S.makeFilter(
+    (v: unknown) =>
+      !hasForbiddenManifestKey(v) ||
+      "ContractLockManifest contains forbidden key"
+  ),
+  S.makeFilter(
+    (v: unknown) => !manifestSizeExceeded(v) || manifestTooLargeMessage()
+  )
+).pipe(S.decodeTo(ContractLockManifest));
+
 export const decodeContractLockManifest = (input: unknown) =>
-  S.decodeUnknownResult(
-    S.Unknown.check(
-      S.makeFilter(
-        (v: unknown) =>
-          !hasForbiddenKey(v) || "ContractLockManifest contains forbidden key"
-      )
-    ).pipe(S.decodeTo(ContractLockManifest))
-  )(input, strict);
+  S.decodeUnknownResult(CanonicalContractLockManifest)(
+    hasForbiddenManifestKey(input) || manifestSizeExceeded(input)
+      ? input
+      : canonicalizeKeys(input),
+    strict
+  );
 
 const decodeManifestChecked = (
   raw: string
 ): Result.Result<ContractLockManifest, string> => {
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
-  if (hasForbiddenKey(parsed.success))
+  if (hasForbiddenManifestKey(parsed.success))
     return Result.fail("ContractLockManifest contains forbidden key");
   const decoded = decodeContractLockManifest(parsed.success);
   return Result.isFailure(decoded)
@@ -1767,7 +2063,7 @@ export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {
       ],
     });
   }
-  if (hasForbiddenKey(parsed.success)) {
+  if (hasForbiddenGateInputKey(parsed.success)) {
     return buildContractVerdict({
       checkedWorkflows: [],
       checkedInvariants: [],
@@ -1784,17 +2080,60 @@ export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {
     const rawManifest = hasOwn(parsed.success, "manifest")
       ? parsed.success["manifest"]
       : undefined;
-    const dupGovernance = duplicateGovernanceFindings(rawManifest);
-    if (dupGovernance.length > 0) {
+    if (manifestSizeExceeded(rawManifest)) {
       return buildContractVerdict({
         checkedWorkflows: [],
         checkedInvariants: [],
-        violations: dupGovernance,
+        violations: [
+          {
+            code: "invalid-manifest",
+            target: "<manifest>",
+            message: manifestTooLargeMessage(),
+          },
+        ],
       });
+    }
+    const manifestGovernance = governanceManifestFindings(
+      rawManifest,
+      "<manifest>"
+    );
+    if (manifestGovernance.length > 0) {
+      return buildContractVerdict({
+        checkedWorkflows: [],
+        checkedInvariants: [],
+        violations: manifestGovernance,
+      });
+    }
+    if (hasOwn(parsed.success, "baseManifest")) {
+      const rawBase = parsed.success["baseManifest"];
+      if (rawBase !== undefined && manifestSizeExceeded(rawBase)) {
+        return buildContractVerdict({
+          checkedWorkflows: [],
+          checkedInvariants: [],
+          violations: [
+            {
+              code: "invalid-manifest",
+              target: "<base-manifest>",
+              message: manifestTooLargeMessage("Base ContractLockManifest"),
+            },
+          ],
+        });
+      }
+      const baseGovernance = governanceManifestFindings(
+        rawBase,
+        "<base-manifest>"
+      );
+      if (baseGovernance.length > 0) {
+        return buildContractVerdict({
+          checkedWorkflows: [],
+          checkedInvariants: [],
+          violations: baseGovernance,
+        });
+      }
     }
   }
   const decoded = S.decodeUnknownResult(ContractLockGateInput)(
-    parsed.success,
+    canonicalizeKeys(parsed.success),
     strict
   );
   if (Result.isFailure(decoded)) {

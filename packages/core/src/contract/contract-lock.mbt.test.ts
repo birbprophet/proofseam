@@ -1291,6 +1291,9 @@ const INVALID_GOVERNANCE_PATHS = [
   "C:/AGENTS.md",
   "AGENTS.md\0",
   "AGENTS.md\n",
+  "a\u0080b",
+  "a\u0085b",
+  "a\u009fb",
   "__proto__",
   "constructor",
   "prototype",
@@ -1624,7 +1627,7 @@ it.effect(
                 );
                 return;
               case "oversizedManifest": {
-                const big = `{"schemaVersion":"contract-lock/1","pad":"${Str.repeat(C.MAX_CONTRACT_LOCK_MANIFEST_BYTES + 1)("a")}"}`;
+                const big = `${Str.repeat(C.MAX_CONTRACT_LOCK_MANIFEST_BYTES + 1)(" ")}${JSON.stringify(baseManifest)}`;
                 const dec = C.decodeContractLockManifestJson(big);
                 assert.isTrue(Result.isFailure(dec));
                 if (Result.isFailure(dec))
@@ -1803,6 +1806,263 @@ it.effect(
       });
       assert.deepStrictEqual(dupA.violations, dupB.violations);
       assert.strictEqual(dupA.verdictDigest, dupB.verdictDigest);
+
+      const c1Manifest = {
+        ...m1,
+        governanceFiles: [{ path: "a\u0085b", sha256: agentsSha }],
+      };
+      assert.isTrue(
+        Result.isFailure(
+          C.makeContractLockManifest({
+            governanceFiles: c1Manifest.governanceFiles,
+          })
+        )
+      );
+      assert.isTrue(Result.isFailure(C.decodeContractLockManifest(c1Manifest)));
+
+      const hugeDesc = Str.repeat(C.MAX_CONTRACT_LOCK_MANIFEST_BYTES)("x");
+      const oversizedInv = {
+        ...m1,
+        invariants: [
+          {
+            id: "inv-big",
+            category: "security" as const,
+            oracleDigest: agentsSha,
+            sourcePath: "AGENTS.md",
+            minAssertions: 1,
+            description: hugeDesc,
+          },
+        ],
+      };
+      const oversizedJson = JSON.stringify(oversizedInv);
+      const decOversizedObj = C.decodeContractLockManifest(oversizedInv);
+      assert.isTrue(Result.isFailure(decOversizedObj));
+      if (Result.isFailure(decOversizedObj))
+        assert.include(decOversizedObj.failure.message, "maximum size");
+      const decOversizedJson = C.decodeContractLockManifestJson(oversizedJson);
+      assert.isTrue(Result.isFailure(decOversizedJson));
+      if (Result.isFailure(decOversizedJson))
+        assert.include(decOversizedJson.failure, "maximum size");
+      const diffOversizedBase = C.diffContractLockManifests({
+        base: oversizedInv,
+        head: m1,
+      });
+      assert.isFalse(diffOversizedBase.accepted);
+      assert.include(
+        diffOversizedBase.violations[0]?.message ?? "",
+        "maximum size"
+      );
+      const diffOversizedHead = C.diffContractLockManifests({
+        base: m1,
+        head: oversizedInv,
+      });
+      assert.isFalse(diffOversizedHead.accepted);
+      assert.include(
+        diffOversizedHead.violations[0]?.message ?? "",
+        "maximum size"
+      );
+      const evalOversizedHead = C.evaluateContractLock({
+        manifest: oversizedInv,
+      });
+      assert.isFalse(evalOversizedHead.accepted);
+      assert.include(
+        evalOversizedHead.violations[0]?.message ?? "",
+        "maximum size"
+      );
+      const evalOversizedBase = C.evaluateContractLock({
+        manifest: m1,
+        baseManifest: oversizedInv,
+      });
+      assert.isFalse(evalOversizedBase.accepted);
+      assert.include(
+        evalOversizedBase.violations[0]?.message ?? "",
+        "maximum size"
+      );
+      const evalJsonOversizedHead = C.evaluateContractLockJson(
+        JSON.stringify({ manifest: oversizedInv })
+      );
+      assert.isFalse(evalJsonOversizedHead.accepted);
+      assert.include(
+        evalJsonOversizedHead.violations[0]?.message ?? "",
+        "maximum size"
+      );
+      const evalJsonOversizedBase = C.evaluateContractLockJson(
+        JSON.stringify({ manifest: m1, baseManifest: oversizedInv })
+      );
+      assert.isFalse(evalJsonOversizedBase.accepted);
+      assert.include(
+        evalJsonOversizedBase.violations[0]?.message ?? "",
+        "maximum size"
+      );
+
+      const excessA = { ...m1, z: 1, a: 2 } as C.ContractLockManifest;
+      const excessB = { ...m1, a: 2, z: 1 } as C.ContractLockManifest;
+      const decExcessA = C.decodeContractLockManifest(excessA);
+      const decExcessB = C.decodeContractLockManifest(excessB);
+      assert.isTrue(Result.isFailure(decExcessA));
+      assert.isTrue(Result.isFailure(decExcessB));
+      if (Result.isFailure(decExcessA) && Result.isFailure(decExcessB))
+        assert.strictEqual(
+          decExcessA.failure.message,
+          decExcessB.failure.message
+        );
+      const evalExcessA = C.evaluateContractLock({ manifest: excessA });
+      const evalExcessB = C.evaluateContractLock({ manifest: excessB });
+      assert.isFalse(evalExcessA.accepted);
+      assert.deepStrictEqual(evalExcessA.violations, evalExcessB.violations);
+      assert.strictEqual(evalExcessA.verdictDigest, evalExcessB.verdictDigest);
+      const diffExcessA = C.diffContractLockManifests({
+        base: excessA,
+        head: m1,
+      });
+      const diffExcessB = C.diffContractLockManifests({
+        base: excessB,
+        head: m1,
+      });
+      assert.deepStrictEqual(diffExcessA.violations, diffExcessB.violations);
+      assert.strictEqual(diffExcessA.verdictDigest, diffExcessB.verdictDigest);
+      const jsonExcessA = C.evaluateContractLockJson(
+        JSON.stringify({ manifest: excessA })
+      );
+      const jsonExcessB = C.evaluateContractLockJson(
+        JSON.stringify({ manifest: excessB })
+      );
+      assert.deepStrictEqual(jsonExcessA.violations, jsonExcessB.violations);
+      assert.strictEqual(jsonExcessA.verdictDigest, jsonExcessB.verdictDigest);
+
+      const badGovEntry1 = { path: "", sha256: Str.repeat(64)("a") };
+      const badGovEntry2 = { path: "b", sha256: "bad" };
+      const badGovA = {
+        ...m1,
+        governanceFiles: [badGovEntry1, badGovEntry2],
+      } as C.ContractLockManifest;
+      const badGovB = {
+        ...m1,
+        governanceFiles: [badGovEntry2, badGovEntry1],
+      } as C.ContractLockManifest;
+      const evalBadGovA = C.evaluateContractLock({ manifest: badGovA });
+      const evalBadGovB = C.evaluateContractLock({ manifest: badGovB });
+      assert.isFalse(evalBadGovA.accepted);
+      assert.strictEqual(evalBadGovA.violations.length, 2);
+      assert.deepStrictEqual(evalBadGovA.violations, evalBadGovB.violations);
+      assert.strictEqual(evalBadGovA.verdictDigest, evalBadGovB.verdictDigest);
+      const diffBadGovA = C.diffContractLockManifests({
+        base: badGovA,
+        head: m1,
+      });
+      const diffBadGovB = C.diffContractLockManifests({
+        base: badGovB,
+        head: m1,
+      });
+      assert.strictEqual(diffBadGovA.violations.length, 2);
+      assert.deepStrictEqual(diffBadGovA.violations, diffBadGovB.violations);
+      assert.strictEqual(diffBadGovA.verdictDigest, diffBadGovB.verdictDigest);
+      const jsonBadGovA = C.evaluateContractLockJson(
+        JSON.stringify({ manifest: badGovA })
+      );
+      const jsonBadGovB = C.evaluateContractLockJson(
+        JSON.stringify({ manifest: badGovB })
+      );
+      assert.strictEqual(jsonBadGovA.violations.length, 2);
+      assert.deepStrictEqual(jsonBadGovA.violations, jsonBadGovB.violations);
+      assert.strictEqual(jsonBadGovA.verdictDigest, jsonBadGovB.verdictDigest);
+
+      const legacyConstructorRule: C.WorkflowContractRule = {
+        ...wfRule,
+        jobMaxPermissions: Rec.fromEntries([
+          ["constructor", { contents: "read" as const }],
+        ]),
+      };
+      const legacyConstructor = yield* Effect.fromResult(
+        C.makeContractLockManifest({ workflows: [legacyConstructorRule] })
+      );
+      const legacyConstructorJson = JSON.stringify(legacyConstructor);
+      const decLegacyCtor = C.decodeContractLockManifest(legacyConstructor);
+      assert.isTrue(Result.isSuccess(decLegacyCtor));
+      const decLegacyCtorJson = C.decodeContractLockManifestJson(
+        legacyConstructorJson
+      );
+      assert.isTrue(Result.isSuccess(decLegacyCtorJson));
+      const evalLegacyCtor = C.evaluateContractLock({
+        manifest: legacyConstructor,
+        workflows: { [wfPath]: wfYaml },
+      });
+      assert.isTrue(evalLegacyCtor.accepted);
+      assert.isUndefined(evalLegacyCtor.checkedGovernanceFiles);
+      const evalLegacyCtorJson = C.evaluateContractLockJson(
+        JSON.stringify({
+          manifest: legacyConstructor,
+          workflows: { [wfPath]: wfYaml },
+        })
+      );
+      assert.isTrue(evalLegacyCtorJson.accepted);
+      const diffLegacyCtor = C.diffContractLockManifests({
+        base: legacyConstructor,
+        head: legacyConstructor,
+      });
+      assert.isTrue(diffLegacyCtor.accepted);
+
+      const emptyGov = yield* Effect.fromResult(
+        C.makeContractLockManifest({ workflows: [wfRule], governanceFiles: [] })
+      );
+      const omittedGov = yield* Effect.fromResult(
+        C.makeContractLockManifest({ workflows: [wfRule] })
+      );
+      assert.notStrictEqual(emptyGov.manifestDigest, omittedGov.manifestDigest);
+      assert.deepStrictEqual(
+        C.evaluateContractLock({
+          manifest: emptyGov,
+          workflows: { [wfPath]: wfYaml },
+        }).checkedGovernanceFiles,
+        []
+      );
+      assert.isUndefined(
+        C.evaluateContractLock({
+          manifest: omittedGov,
+          workflows: { [wfPath]: wfYaml },
+        }).checkedGovernanceFiles
+      );
+      const emptyGovCtor = {
+        ...emptyGov,
+        workflows: [legacyConstructorRule],
+      };
+      assert.isTrue(
+        Result.isFailure(C.decodeContractLockManifest(emptyGovCtor))
+      );
+      const govEntryPollution = {
+        ...m1,
+        governanceFiles: [
+          { path: "AGENTS.md", sha256: agentsSha, constructor: { bad: 1 } },
+        ],
+      };
+      assert.isTrue(
+        Result.isFailure(C.decodeContractLockManifest(govEntryPollution))
+      );
+      const evalGovEntryPollution = C.evaluateContractLock({
+        manifest: govEntryPollution,
+      });
+      assert.isFalse(evalGovEntryPollution.accepted);
+      assert.include(
+        evalGovEntryPollution.violations[0]?.message ?? "",
+        "forbidden"
+      );
+      const govEntryProtoRes = C.parseStrictJson(
+        `{"__proto__":{"polluted":true},"path":"AGENTS.md","sha256":"${agentsSha}"}`
+      );
+      assert.isTrue(Result.isSuccess(govEntryProtoRes));
+      if (Result.isFailure(govEntryProtoRes)) return;
+      const protoInGov = {
+        ...m1,
+        governanceFiles: [govEntryProtoRes.success],
+      };
+      assert.isTrue(
+        Result.isFailure(
+          C.decodeContractLockManifestJson(
+            `{"schemaVersion":"contract-lock/1","workflows":[],"invariants":[],"governanceFiles":[{"__proto__":{"polluted":true},"path":"AGENTS.md","sha256":"${agentsSha}"}],"manifestDigest":"${m1.manifestDigest}"}`
+          )
+        )
+      );
+      assert.isTrue(Result.isFailure(C.decodeContractLockManifest(protoInGov)));
     }),
   30_000
 );

@@ -76,6 +76,36 @@ const repoPath = (cwd: string, file: string) =>
 const workflowId = (file: string) =>
   Str.replace(/\.ya?ml$/u, "")(path.basename(file));
 
+const workflowsDirAbsent = (cwd: string): boolean => {
+  const checked = R.try(() => {
+    const githubStat = fs.lstatSync(path.join(cwd, ".github"), {
+      throwIfNoEntry: false,
+    });
+    if (githubStat === undefined) return true;
+    if (githubStat.isSymbolicLink() || !githubStat.isDirectory()) return false;
+    return (
+      fs.lstatSync(path.join(cwd, WORKFLOWS), { throwIfNoEntry: false }) ===
+      undefined
+    );
+  });
+  return R.isSuccess(checked) && checked.success;
+};
+
+const findDuplicates = (
+  items: ReadonlyArray<string>
+): ReadonlyArray<string> => {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const item of items) {
+    if (seen.has(item)) duplicates.add(item);
+    else seen.add(item);
+  }
+  return [...duplicates].sort();
+};
+
+const normalizeGovKey = (raw: string): string =>
+  path.posix.normalize(Str.replaceAll(path.sep, "/")(raw));
+
 const discover = (cwd: string): R.Result<ReadonlyArray<string>, string> =>
   R.mapBoth(
     R.try(() =>
@@ -288,6 +318,7 @@ const lockGovernanceFile = (
 const buildLock = (
   cfg: LockCliInput,
   cwd: string,
+  destinationFile: string,
   before: C.ContractLockManifest | undefined,
   requested: ReadonlyArray<string>
 ): R.Result<
@@ -363,9 +394,18 @@ const buildLock = (
       const locked = yield* C.lockPackageScript({ name, packageJson });
       invariants.push(locked.entry);
     }
+    const rejectSelfLock = (entryPath: string): R.Result<void, string> => {
+      if (path.resolve(cwd, entryPath) === destinationFile) {
+        return R.fail(
+          `Cannot lock destination manifest as a governance file: ${entryPath}`
+        );
+      }
+      return R.succeed(undefined);
+    };
     const governanceEntries: Array<C.GovernanceFileLock> = [];
     const seenGov = new Set<string>();
     for (const entry of before?.governanceFiles ?? []) {
+      yield* rejectSelfLock(entry.path);
       const replaced = Arr.contains(
         cfg.replace,
         `${GOVERNANCE_PREFIX}${entry.path}`
@@ -377,7 +417,8 @@ const buildLock = (
         governanceEntries.push(entry);
       }
     }
-    for (const file of Arr.dedupe(cfg.governance)) {
+    for (const file of cfg.governance) {
+      yield* rejectSelfLock(file);
       if (seenGov.has(file)) continue;
       seenGov.add(file);
       governanceEntries.push(yield* lockGovernanceFile(cwd, file));
@@ -418,6 +459,18 @@ export const executeLock = (cfg: LockCliInput) =>
       return yield* usage("--base-manifest requires --check");
     if (!cfg.update && (cfg.replace.length > 0 || O.isSome(cfg.observed)))
       return yield* usage("--replace and --observed require --update");
+    const duplicateGovernance = findDuplicates(
+      Arr.map(cfg.governance, normalizeGovKey)
+    );
+    if (duplicateGovernance.length > 0)
+      return yield* usage(
+        `Duplicate --governance path: ${Arr.join(duplicateGovernance, ", ")}`
+      );
+    const duplicateReplace = findDuplicates(cfg.replace);
+    if (duplicateReplace.length > 0)
+      return yield* usage(
+        `Duplicate --replace id: ${Arr.join(duplicateReplace, ", ")}`
+      );
     yield* orFail("io")(
       Sh.inspectUnlinkedPath({
         targetPath: path.dirname(file),
@@ -463,17 +516,21 @@ export const executeLock = (cfg: LockCliInput) =>
       return yield* usage(
         `--replace names no locked workflow, script, or governance file: ${Arr.join(unknown, ", ")}`
       );
-    const requested =
-      cfg.workflows.length > 0 || cfg.update
-        ? Arr.map(cfg.workflows, (given) => repoPath(cwd, given))
-        : yield* orFail("io")(discover(cwd));
+    let requested: ReadonlyArray<string>;
+    if (cfg.workflows.length > 0 || cfg.update) {
+      requested = Arr.map(cfg.workflows, (given) => repoPath(cwd, given));
+    } else if (cfg.governance.length > 0 && workflowsDirAbsent(cwd)) {
+      requested = [];
+    } else {
+      requested = yield* orFail("io")(discover(cwd));
+    }
     const given = O.isSome(cfg.observed)
       ? yield* orFail("io")(
           R.mapError(readObserved(cfg.observed.value), ([, message]) => message)
         )
       : [];
     const action = cfg.update ? "update" : "create";
-    const built = buildLock(cfg, cwd, before, requested);
+    const built = buildLock(cfg, cwd, file, before, requested);
     if (R.isFailure(built))
       return yield* finish(
         cfg,
@@ -488,9 +545,20 @@ export const executeLock = (cfg: LockCliInput) =>
         observedInvariants,
       },
     });
+    const serialized = `${encLock(manifest)}\n`;
+    if (
+      Buffer.byteLength(serialized, "utf8") > C.MAX_CONTRACT_LOCK_MANIFEST_BYTES
+    )
+      return yield* finish(
+        cfg,
+        reportOf(action, file, manifest, notes, [
+          ...describe(violations),
+          `ContractLockManifest exceeds maximum size of ${String(C.MAX_CONTRACT_LOCK_MANIFEST_BYTES)} bytes`,
+        ])
+      );
     const refusals = describe(violations);
     if (refusals.length === 0)
-      yield* orFail("io")(writeManifest(file, `${encLock(manifest)}\n`));
+      yield* orFail("io")(writeManifest(file, serialized));
     return yield* finish(
       cfg,
       reportOf(action, file, manifest, notes, refusals)
