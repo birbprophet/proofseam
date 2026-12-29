@@ -1110,3 +1110,46 @@ export const evaluateConfigParityOnDisk = ({
     sources,
   });
 };
+
+const MAX_TARGETED_MUTATION_SOURCE_BYTES =
+  C.MAX_TARGETED_MUTATION_SOURCE_CHARS * 4;
+
+export const evaluateTargetedMutationOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.TargetedMutationVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseTargetedMutation(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeTargetedMutationInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseTargetedMutation(decoded.failure);
+  const sources: Array<C.TargetedMutationSource> = [];
+  for (const file of C.targetedMutationSourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_TARGETED_MUTATION_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseTargetedMutationWithCode({
+        message: outcome.message,
+        code: "oversized-input",
+      });
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateTargetedMutationWithSources({
+    input: decoded.success,
+    sources,
+  });
+};

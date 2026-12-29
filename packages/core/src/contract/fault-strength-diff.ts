@@ -10,6 +10,7 @@ import * as Str from "effect/String";
 
 import { canonicalJson } from "./receipt.ts";
 import { parseStrictJson } from "./strict-json.ts";
+import { isAttributionToken } from "./targeted-mutation.ts";
 import {
   digestOf,
   Sha256Digest as H,
@@ -72,12 +73,22 @@ const NonBlankText = NE.check(
   )
 );
 
+const AttributionToken = NE.check(
+  S.makeFilter(
+    (s: string) =>
+      isAttributionToken(s) ||
+      "expectedInvariantId/expectedErrorCode must be a non-blank token without whitespace, control chars, or wildcards"
+  )
+);
+
 export const PlantedFault = St({
   file: SafeText,
   find: SafeText,
   replace: SafeText,
   expectCompileError: Opt(B),
   killedBy: Opt(NonBlankText),
+  expectedInvariantId: Opt(AttributionToken),
+  expectedErrorCode: Opt(AttributionToken),
 });
 export type PlantedFault = typeof PlantedFault.Type;
 
@@ -1186,8 +1197,19 @@ interface IndexedFault {
   readonly profile: FaultStrengthProfile;
 }
 
-const exactKey = (b: PlantedFault): string =>
+const baseExactKey = (b: PlantedFault): string =>
   canonicalJson([b.file, b.find, b.replace, b.expectCompileError ?? false]);
+
+const exactKey = (b: PlantedFault): string => {
+  const base = baseExactKey(b);
+  if (b.expectedInvariantId === undefined && b.expectedErrorCode === undefined)
+    return base;
+  return canonicalJson([
+    base,
+    b.expectedInvariantId ?? null,
+    b.expectedErrorCode ?? null,
+  ]);
+};
 
 const tripleKey = (b: PlantedFault): string =>
   canonicalJson([b.file, b.find, b.replace]);
@@ -1551,6 +1573,16 @@ const isStrengthWeakened = (
   base: IndexedFault,
   head: IndexedFault
 ): boolean => {
+  if (
+    base.fault.expectedInvariantId !== undefined &&
+    head.fault.expectedInvariantId !== base.fault.expectedInvariantId
+  )
+    return true;
+  if (
+    base.fault.expectedErrorCode !== undefined &&
+    head.fault.expectedErrorCode !== base.fault.expectedErrorCode
+  )
+    return true;
   if (head.profile.tier < base.profile.tier) return true;
   if (
     base.fault.find === head.fault.find &&

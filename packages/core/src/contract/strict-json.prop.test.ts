@@ -518,6 +518,7 @@ const BOUNDARIES = {
   seekEquivalence: C.evaluateSeekEquivalenceJson,
   solanaTxEnvelope: C.evaluateSolanaTxEnvelopeJson,
   statementImmutability: V.evaluateStatementImmutabilityJson,
+  targetedMutation: C.evaluateTargetedMutationJson,
   baseReceipt: receiptPair("baseReceiptJson"),
   headReceipt: receiptPair("headReceiptJson"),
   baseStatements: receiptPair("baseStatementsJson"),
