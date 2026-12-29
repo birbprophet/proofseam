@@ -163,6 +163,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/contract/host-premise-witness-seam.mbt.test.ts", 0.42],
   ["packages/core/src/contract/non-interference-seam.mbt.test.ts", 0.23],
   ["packages/core/src/contract/policy.mbt.test.ts", 0.81],
+  ["packages/core/src/contract/proofseam-config-declared.mbt.test.ts", 0.57],
   ["packages/core/src/contract/quorum.mbt.test.ts", 0.44],
   ["packages/core/src/contract/real-entrypoint-audit.mbt.test.ts", 0.51],
   ["packages/core/src/contract/receipt-hmac.mbt.test.ts", 0.25],
