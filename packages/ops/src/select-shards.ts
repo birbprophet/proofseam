@@ -1759,17 +1759,35 @@ export const rustTargetClosure = ({
   readonly crateSrcRoots?: ReadonlyArray<string>;
 }): ReadonlySet<string> => {
   const found = new Set<string>();
-  const queue = new Set([targetFile]);
-  const relocated = new Set<string>();
-  const ordinary = new Set<string>();
+  const queue: Array<string> = [];
+  const bases = new Map<string, string | undefined>();
+  const enqueue = (file: string, base?: string): void => {
+    if (bases.has(file)) {
+      if (bases.get(file) !== base)
+        throw new Error(`conflicting Rust module bases in ${file}`);
+      return;
+    }
+    bases.set(file, base);
+    queue.push(file);
+  };
   const roots = cargoRoots(tree, crateSrcRoots);
   for (const file of tree.files)
     if (
       file.endsWith(".rs") &&
       roots.some((root) => file.startsWith(root + "/"))
     )
-      queue.add(file);
-  for (const file of queue) {
+      queue.push(file);
+  for (const root of roots)
+    for (const name of ["lib.rs", "main.rs"]) {
+      const file = posix.join(root, name);
+      if (tree.files.has(file)) enqueue(file, root);
+    }
+  enqueue(targetFile, posix.dirname(targetFile));
+  const scanned = new Set<string>();
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (file === undefined || scanned.has(file)) continue;
+    scanned.add(file);
     const source = rustTokens(tree.read(file), file);
     const dir = posix.dirname(file);
     const resolveInput = (name: string): string => {
@@ -1797,35 +1815,25 @@ export const rustTargetClosure = ({
     for (const match of source.matchAll(includePattern)) {
       const path = resolveInput(match[2] ?? "");
       found.add(path);
-      if (match[1] === undefined) {
-        relocated.add(path);
-        queue.add(path);
-      }
+      if (match[1] === undefined) enqueue(path);
     }
     for (const match of source.matchAll(modPattern)) {
       if (match[1] !== undefined) {
-        const child = resolveInput(match[1]);
-        relocated.add(child);
-        queue.add(child);
+        enqueue(resolveInput(match[1]));
         continue;
       }
-      ordinary.add(file);
-      const base =
-        file === targetFile || /\/(?:main|lib|mod)\.rs$/u.test(file)
-          ? dir
-          : file.slice(0, -3);
+      const base = bases.get(file);
+      if (base === undefined)
+        throw new Error(`ambiguous Rust module base in ${file}`);
       const stem = posix.join(base, match[2] ?? "");
       const hits = [stem + ".rs", stem + "/mod.rs"].filter((path) =>
         tree.files.has(path)
       );
       if (hits.length !== 1 || hits[0] === undefined)
         throw new Error(`unresolved Rust module ${stem}`);
-      queue.add(hits[0]);
+      enqueue(hits[0], stem);
     }
   }
-  for (const file of ordinary)
-    if (relocated.has(file))
-      throw new Error(`ambiguous Rust module base in ${file}`);
   return found;
 };
 

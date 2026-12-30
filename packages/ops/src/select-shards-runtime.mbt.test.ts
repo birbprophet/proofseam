@@ -507,10 +507,8 @@ it.effect(
             "rust/proofseam-core/data.txt": "",
             "lean/proofseam/sdf.lean": "",
           });
-          const closure = rustTargetClosure({ tree, targetFile });
           for (const name of ["type.rs", "helper.rs", file]) {
             const input = dir + name;
-            assert.isTrue(closure.has(input), source);
             const plan = selectPlan({
               files: [input],
               triggers: new Set(),
@@ -518,6 +516,10 @@ it.effect(
             });
             assert.isFalse(plan.fullFormal, source);
             assert.include(plan.formalTargets ?? [], sdf, input);
+            assert.isTrue(
+              rustTargetClosure({ tree, targetFile }).has(input),
+              source
+            );
           }
           const runtime = deriveRuntimeDependents({ tree, suites });
           for (const input of [
@@ -621,6 +623,53 @@ it.effect(
         assert.isTrue(plan.fullFormal, reason);
         assert.include(plan.reason ?? "", reason);
         assert.isUndefined(plan.formalTargets);
+      }
+    })
+);
+
+it.effect(
+  "follows Rust module directories past decoy siblings at every depth",
+  () =>
+    Effect.sync(() => {
+      const dir = "rust/proofseam-core/examples/";
+      const targetFile = dir + "sdf_eval.rs";
+      const sdf = "packages/core/src/realize/sdf-equiv.mbt.test.ts";
+      for (const [prefix, name] of [
+        ["outer/", "lib"],
+        ["outer/", "main"],
+        ["outer/one/two/", "lib"],
+        ["outer/one/two/", "main"],
+        ["", "mod"],
+      ] as const) {
+        const parent = dir + prefix;
+        const child = parent + name + "/child.rs";
+        const decoy = parent + "child.rs";
+        const tree = makeTree({
+          ...BASE_FILES,
+          [targetFile]: name === "mod" ? "mod r#mod;" : "mod outer;",
+          ...(prefix === "outer/one/two/"
+            ? {
+                [dir + "outer/mod.rs"]: "mod one;",
+                [dir + "outer/one.rs"]: "mod two;",
+              }
+            : {}),
+          ...(prefix === "" ? {} : { [parent + "mod.rs"]: `mod ${name};` }),
+          [parent + name + ".rs"]: "mod child;",
+          [child]: "pub const VALUE:u8=1;",
+          [decoy]: "",
+          "rust/proofseam-core/src/lib.rs": "",
+          "lean/proofseam/sdf.lean": "",
+        });
+        const plan = selectPlan({
+          files: [child],
+          triggers: new Set(),
+          context: { tree, suites: [makeSuite(sdf)] },
+        });
+        assert.isFalse(plan.fullFormal, plan.reason);
+        assert.deepStrictEqual(plan.formalTargets, [sdf], child);
+        const closure = rustTargetClosure({ tree, targetFile });
+        assert.isTrue(closure.has(child), child);
+        assert.isFalse(closure.has(decoy), decoy);
       }
     })
 );

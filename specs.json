@@ -30316,8 +30316,8 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "if (match[1] === undefined) {\n        relocated.add(path);",
-          "replace": "if (false) {\n        relocated.add(path);",
+          "find": "if (match[1] === undefined) enqueue(path);",
+          "replace": "if (false) enqueue(path);",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
@@ -30400,8 +30400,8 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "if (relocated.has(file))",
-          "replace": "if (false)",
+          "find": "const base = bases.get(file);",
+          "replace": "const base = bases.get(file) ?? dir;",
           "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
         },
         {
@@ -30421,6 +30421,12 @@
           "find": "present([arithmetic])",
           "replace": "present([])",
           "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "enqueue(hits[0], stem);",
+          "replace": "enqueue(hits[0], posix.dirname(hits[0]));",
+          "killedBy": "follows Rust module directories past decoy siblings at every depth"
         }
       ]
     }
