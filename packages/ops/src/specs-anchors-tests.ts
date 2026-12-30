@@ -6,6 +6,7 @@ export const Test = S.Struct({
   title: S.String,
   mode: S.String,
   fails: S.Boolean,
+  contextSafe: S.Boolean,
 });
 export type Test = typeof Test.Type;
 export interface Reference {
@@ -44,6 +45,7 @@ export const referenceProblems = ({
     if (matches.length !== 1) return [`${label}: ${matches.length} matches`];
     if (test.fails || test.mode !== "run")
       return [`${label}: ${test.fails ? "fails" : test.mode}`];
+    if (!test.contextSafe) return [`${label}: cannot rule out runtime skip`];
     return [];
   });
 };

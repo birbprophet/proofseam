@@ -559,6 +559,12 @@ it.effect(
 
 const twin = "accepts exactly the legal seam-run traces as trajectory/1";
 const cases = {
+  runtime: ["target", "cannot rule out runtime skip"],
+  renamed: ["alias", "cannot rule out runtime skip"],
+  destructured: ["destructured", "cannot rule out runtime skip"],
+  helper: ["helper", "cannot rule out runtime skip"],
+  effect: ["effect", "cannot rule out runtime skip"],
+  opaque: ["opaque", "cannot rule out runtime skip"],
   nested: ["outer inner named", undefined],
   each: ["row 2", undefined],
   generated: ["computed 3", undefined],
@@ -587,6 +593,13 @@ it.effect(
         const sibling = "sibling.test.ts";
         const sources = {
           [suite]: `import {it,describe} from "@effect/vitest";
+ it("target", ctx => ctx.skip());
+ it("alias", renamed => {const context = renamed; context.skip()});
+ it("destructured", ({skip: omit}) => omit());
+ const forward = ctx => ctx.skip();
+ it("helper", value => forward(value));
+ it.effect("effect", ctx => ctx.skip());
+ it("opaque", forward.bind(null));
  const decoy="no such oracle";
  describe("outer",()=>describe("inner",()=>it.effect("named",()=>{})));
  it.each([1,2])("row %i",()=>{});
@@ -599,7 +612,10 @@ it.effect(
  it.skipIf(true)("condition",()=>{});
  describe.skip("parent",()=>it("inherited",()=>{}));
  it.effect.skip("${twin}",()=>{});`,
-          [focused]: `import {it} from "@effect/vitest"; it.only("focused",()=>{});it("other",()=>{});`,
+          [focused]: `import {it} from "@effect/vitest"; it.only("target", () => {});it("other",()=>{});`,
+          "shared.ts": `import {it} from "vitest"; it("target", () => {});`,
+          "first.test.ts": `import "./shared.ts"`,
+          "second.test.ts": `import "./shared.ts"`,
           [sibling]: `import "./suite.test.ts";`,
           [wrapper]: `import "./suite.test.ts";`,
         };
@@ -613,7 +629,21 @@ it.effect(
         const manifest = {
           mbt: {
             [suite]: { covers, breaks },
-            [focused]: { covers, breaks: [{ ...edit(20), killedBy: "other" }] },
+            [focused]: {
+              covers,
+              breaks: [
+                { ...edit(20), killedBy: "other" },
+                { ...edit(22), killedBy: "target" },
+              ],
+            },
+            "first.test.ts": {
+              covers,
+              breaks: [{ ...edit(23), killedBy: "target" }],
+            },
+            "second.test.ts": {
+              covers,
+              breaks: [{ ...edit(24), killedBy: "target" }],
+            },
             [sibling]: {
               covers,
               breaks: [{ ...edit(19), killedBy: "computed 3" }],
@@ -624,6 +654,10 @@ it.effect(
             },
           },
           specs: {
+            "runtime.spock": {
+              covers,
+              twinTestRef: { path: suite, test: "target" },
+            },
             "one.spock": {
               covers,
               twinTestRef: { path: suite, test: "computed 3" },
@@ -639,7 +673,7 @@ it.effect(
           root,
           file: "src/a.ts",
           text: Arr.join(
-            Arr.makeBy(22, (i) => edit(i).find),
+            Arr.makeBy(25, (i) => edit(i).find),
             ""
           ),
         });
@@ -656,6 +690,8 @@ it.effect(
       );
       expected.push(
         ["mbt focus.test.ts breaks[0] killedBy", "skip"],
+        ["focus.test.ts: target:", "Unexpected .only modifier"],
+        ["specs runtime.spock twinTestRef", "cannot rule out runtime skip"],
         ["specs two.spock twinTestRef", "skip"],
         ["specs three.spock twinTestRef", "no match"]
       );
@@ -672,13 +708,66 @@ it.effect(
             assert.isTrue(
               Arr.some(
                 problems,
-                (p) => Str.startsWith(at)(p) && Str.endsWith(reason)(p)
+                (p) =>
+                  Str.startsWith(at)(p) &&
+                  (at === "focus.test.ts: target:"
+                    ? Str.includes(reason)(p)
+                    : Str.endsWith(reason)(p))
               ),
               JSON.stringify(problems)
             );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "identifies the stalled entry before the collection deadline",
+  () =>
+    Effect.gen(function* () {
+      const stalled = "paused.test.ts";
+      const problems = yield* withRoot((root) => {
+        fs.symlinkSync(
+          path.join(ROOT, "node_modules"),
+          path.join(root, "node_modules")
+        );
+        seed(root);
+        write({
+          root,
+          file: "normal.test.ts",
+          text: `import {it} from "vitest"; it("target", () => {})`,
+        });
+        write({
+          root,
+          file: stalled,
+          text: `setInterval(() => {}, 1000); await new Promise(() => {});`,
+        });
+        writeSpecs({
+          root,
+          suites: {
+            "normal.test.ts": [{ ...edit(0), killedBy: "target" }],
+            [stalled]: [{ ...edit(1), killedBy: "target" }],
+          },
+        });
+        return problemsOf(checkSpecs({ root, configured: [] }));
+      });
+      assert.lengthOf(problems, 1, JSON.stringify(problems));
+      const result = yield* exhaustive({
+        axes: { file: [stalled, "normal.test.ts"] },
+        prop: ({ file }) =>
+          Effect.sync(() => {
+            const diagnostic = problems[0] ?? "";
+            assert.include(diagnostic, "collection timed out loading");
+            assert.strictEqual(
+              Str.includes(file)(diagnostic),
+              file === stalled,
+              diagnostic
+            );
+          }),
+      });
+      assert.strictEqual(result._tag, "Passed", JSON.stringify(result));
     }),
   TIMEOUT
 );

@@ -804,12 +804,14 @@ export const configuredRefs = (input: {
 };
 
 const decodeTests = S.decodeUnknownResult(
-  S.fromJsonString(S.Record(RepoFile, S.Array(Test)))
+  S.fromJsonString(
+    S.Struct({
+      errors: S.Array(S.String),
+      tests: S.Record(RepoFile, S.Array(Test)),
+    })
+  )
 );
-const collect = (
-  root: string,
-  files: ReadonlyArray<string>
-): Result.Result<ReadonlyMap<string, ReadonlyArray<Test>>, string> => {
+const collect = (root: string, files: ReadonlyArray<string>) => {
   const run = spawnSync(
     "node",
     [join(import.meta.dirname, "specs-anchors-collect.ts")],
@@ -817,17 +819,24 @@ const collect = (
       cwd: root,
       input: encodeJson(files),
       encoding: "utf8",
-      timeout: 180_000,
+      timeout: 50_000,
+      killSignal: "SIGKILL",
       maxBuffer: 16_777_216,
       env: { ...process.env, FORMAL_MUTANT_PLAN: "collect" },
     }
   );
-  if (run.status !== 0)
+  if (run.status !== 0 && !run.stdout)
     return Result.fail(
-      `Vitest could not collect test names: ${String(run.error ?? run.stderr)}`
+      `Vitest could not collect test names: ${String(run.error ?? "")} ${Arr.lastNonEmpty(Str.split("\n")(Str.trim(run.stderr)))}`
     );
   return Result.mapBoth(decodeTests(run.stdout), {
-    onSuccess: (tests) => new Map(R.toEntries(tests)),
+    onSuccess: ({ errors, tests }) => ({
+      errors:
+        run.status !== 0 && errors.length === 0
+          ? [`Vitest collection failed: ${run.stderr}`]
+          : errors,
+      files: new Map(R.toEntries(tests)),
+    }),
     onFailure: ({ message }) => `invalid Vitest collection: ${message}`,
   });
 };
@@ -869,10 +878,11 @@ const auditTests = (root: string, manifest: Manifest) =>
         readTarget({ root, file }),
         (problem) => `${file}: ${problem}`
       );
-    return referenceProblems({
-      references: refs,
-      files: yield* collect(root, files),
-    });
+    const collected = yield* collect(root, files);
+    return [
+      ...collected.errors,
+      ...referenceProblems({ references: refs, files: collected.files }),
+    ];
   });
 
 interface CheckInput {
