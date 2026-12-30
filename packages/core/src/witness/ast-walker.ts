@@ -829,6 +829,10 @@ class WalkContext<N> implements AstWalkContext<N> {
   }
 }
 
+function* each<T>(items: Iterable<T>) {
+  for (const item of items) yield item;
+}
+
 export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   const { adapter, classification, handlers, onHandled, onVisit, root } = input;
   const unhandled: Array<UnhandledAstNode<N>> = [];
@@ -841,15 +845,8 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   interface Frame {
     readonly node: N;
     readonly trail: Trail<N> | undefined;
-    readonly children: Iterator<AstChildEntry<N>>;
-    readonly next: Iterator<AstChildEntry<N>>["next"];
+    readonly children: Generator<AstChildEntry<N>, void>;
   }
-  type Cursor = { readonly next: Frame["next"] };
-  const applyNext: (
-    next: Frame["next"],
-    iterator: Frame["children"],
-    args: []
-  ) => IteratorResult<AstChildEntry<N>> = Reflect.apply;
   const pending: Array<Frame> = [];
   const visit = (node: N, trail: Trail<N> | undefined) => {
     const kind = adapter.kindOf(node);
@@ -895,15 +892,14 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
     if (role === "TraverseChildren") traversedCount += 1;
     if (active.has(node)) return;
     active.add(node);
-    const children: Cursor = adapter.childrenOf(node)[Symbol.iterator]();
-    pending.push({ node, trail, children, next: children.next });
+    pending.push({ node, trail, children: each(adapter.childrenOf(node)) });
   };
   visit(root, undefined);
   try {
     while (pending.length > 0) {
       const frame = pending.pop();
       if (frame === undefined) break;
-      const next = applyNext(frame.next, frame.children, []);
+      const next = frame.children.next();
       if (next.done) {
         active.delete(frame.node);
         continue;
@@ -920,7 +916,7 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   } catch (error) {
     for (const frame of pending.reverse()) {
       try {
-        frame.children.return?.();
+        frame.children.return(undefined);
       } catch {
         continue;
       }

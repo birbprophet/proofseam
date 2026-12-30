@@ -22384,8 +22384,8 @@
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "adapter.childrenOf(node)[Symbol.iterator]()",
-          "replace": "[...adapter.childrenOf(node)][Symbol.iterator]()",
+          "find": "each(adapter.childrenOf(node))",
+          "replace": "each([...adapter.childrenOf(node)])",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         },
         {
@@ -22408,14 +22408,14 @@
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "applyNext(frame.next, frame.children, [])",
-          "replace": "frame.children.next()",
+          "find": "for (const item of items) yield item;",
+          "replace": "const iterator = items[Symbol.iterator]();\n  let step = iterator.next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = iterator.next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "next: children.next",
-          "replace": "next: children.next.bind(children)",
+          "find": "for (const item of items) yield item;",
+          "replace": "const iterator = items[Symbol.iterator]();\n  const next = iterator.next.bind(iterator);\n  let step = next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         }
       ]
