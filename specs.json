@@ -22678,6 +22678,12 @@
           "find": "for (const item of items) yield item;",
           "replace": "const iterator = items[Symbol.iterator]();\n  const next = iterator.next.bind(iterator);\n  let step = next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "? items : iterate(items)",
+          "replace": "? [...items] : iterate(items)",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         }
       ]
     },
