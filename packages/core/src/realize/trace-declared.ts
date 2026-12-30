@@ -1,5 +1,6 @@
 import * as A from "effect/Array";
 import * as N from "effect/Number";
+import * as O from "effect/Option";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/String";
@@ -13,6 +14,7 @@ import { refusal, type DeclarationError } from "./declared-file.ts";
 import { isRec } from "./proc.ts";
 import {
   type Declaration,
+  domainWide,
   readTraceDeclarations,
   validValue,
 } from "./trace-declaration.ts";
@@ -130,9 +132,10 @@ const decode = (
     return rows;
   });
 
-const matches = (hit: Declaration["must_hit"][number], actual: unknown) => {
-  if (hit.op === undefined || hit.op === "eq")
-    return encodeTraceJson(actual) === encodeTraceJson(hit.value);
+const matches = (
+  hit: { readonly op?: string; readonly value: unknown },
+  actual: unknown
+) => {
   if (typeof actual === "string" && typeof hit.value === "string") {
     const x = BigInt(actual),
       y = BigInt(hit.value);
@@ -143,6 +146,46 @@ const matches = (hit: Declaration["must_hit"][number], actual: unknown) => {
     typeof hit.value === "number" &&
     (hit.op === "gte" ? actual >= hit.value : actual <= hit.value)
   );
+};
+const indexWitnesses = (rows: ReadonlyArray<Row>) => {
+  const indexes = new Map<
+    string,
+    (hit: Declaration["must_hit"][number]) => O.Option<Row>
+  >();
+  return (hit: Declaration["must_hit"][number]) => {
+    const { field } = hit;
+    const key = hit.op ?? "eq";
+    const id = key + ":" + field;
+    const cached = indexes.get(id);
+    if (cached) return cached(hit);
+    const first = new Map<string, Row>();
+    const records: Array<Row> = [];
+    for (const row of rows) {
+      const actual = row.state[field];
+      if (key === "eq") {
+        const value = encodeTraceJson(actual);
+        if (!first.has(value)) first.set(value, row);
+      } else {
+        const last = records.at(-1);
+        if (!last || matches({ op: key, value: last.state[field] }, actual))
+          records.push(row);
+      }
+    }
+    const find = (condition: typeof hit) => {
+      if (key === "eq")
+        return O.fromNullishOr(first.get(encodeTraceJson(condition.value)));
+      let lo = 0,
+        hi = records.length;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (matches(condition, records[mid]?.state[field])) hi = mid;
+        else lo = mid + 1;
+      }
+      return O.fromNullishOr(records[lo]);
+    };
+    indexes.set(id, find);
+    return find(hit);
+  };
 };
 const compare = (
   d: Declaration,
@@ -207,10 +250,12 @@ export const compareDeclaredTrace = (input: {
     const ref = yield* decode(d, input.reference, "reference");
     const port = yield* decode(d, input.candidate, "candidate");
     const witnesses = [];
+    const fields = new Map(A.map(d.fields, (f) => [f.name, f] as const));
+    const referenceHit = indexWitnesses(ref),
+      candidateHit = indexWitnesses(port);
     for (const hit of d.must_hit) {
-      const find = (rows: ReadonlyArray<Row>) =>
-        A.findFirst(rows, (r) => matches(hit, r.state[hit.field]));
-      const [r, p] = [find(ref), find(port)];
+      const [r, p] = [referenceHit(hit), candidateHit(hit)];
+      const f = fields.get(hit.field);
       if (r._tag === "None" || p._tag === "None")
         return yield* R.fail(
           refusal({
@@ -222,6 +267,7 @@ export const compareDeclaredTrace = (input: {
         );
       witnesses.push({
         name: hit.name,
+        ...(f && domainWide({ f, hit }) ? { domainWide: true } : {}),
         reference: r.value.tick,
         candidate: p.value.tick,
       });
@@ -259,7 +305,21 @@ export const compareDeclaredTrace = (input: {
             !S.startsWith(`state.${field}[`)(div.fieldPath))
         )
           return yield* reject(`undetected fault ${name} at ${field}`);
-        killed.push({ name, tick, field });
+        const f = fields.get(field);
+        killed.push({
+          name,
+          tick,
+          field,
+          ...(f?.comparator === "abs"
+            ? {
+                detectedAbsoluteDifference: measure({
+                  f,
+                  a: expected.state[field],
+                  b: value,
+                }).delta,
+              }
+            : {}),
+        });
       }
     }
     return {

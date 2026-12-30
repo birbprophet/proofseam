@@ -338,14 +338,14 @@ it.live(
             base + '{"end":3}\n'
           );
         assert.deepEqual(report(replay(fault)).killed, [
-          { name: "a", tick: 0, field: "x" },
+          { name: "a", tick: 0, field: "x", detectedAbsoluteDifference: 1 },
         ]);
         assert.deepEqual(
           report(
             replay(fault + ',{name="turn",tick=1,field="q",value=[0,1,0,0]}')
           ).killed,
           [
-            { name: "a", tick: 0, field: "x" },
+            { name: "a", tick: 0, field: "x", detectedAbsoluteDifference: 1 },
             { name: "turn", tick: 1, field: "q" },
           ]
         );

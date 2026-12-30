@@ -345,37 +345,37 @@
       "breaks": [
         {
           "file": "packages/core/src/realize/declared-file.ts",
-          "find": "checkNumber(token, integral.has(field))",
-          "replace": "undefined",
+          "find": "if (R.isFailure(value) || !Object.is(value.success, a))",
+          "replace": "if (false)",
           "killedBy": "TOML preserves every numeric token before decoding"
         },
         {
-          "file": "packages/core/src/realize/declared-file.ts",
+          "file": "packages/core/src/realize/trace-declaration.ts",
           "find": "integer && !/^-?\\d+$/u.test(literal)",
           "replace": "false",
           "killedBy": "TOML preserves every numeric token before decoding"
         },
         {
           "file": "packages/core/src/realize/declared-file.ts",
-          "find": "const key = keyOf(token);",
-          "replace": "const key = token;",
+          "find": "const key = Rec.keys(table)[0] ?? \"\";",
+          "replace": "const key = S.slice(2, -2)(line);",
           "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
         },
         {
           "file": "packages/core/src/realize/declared-file.ts",
-          "find": "field = keyOf(token);",
-          "replace": "field = token;",
+          "find": "current.set(key, position);",
+          "replace": "current.set(\"\", position);",
           "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
         },
         {
           "file": "packages/core/src/realize/declared-file.ts",
-          "find": "if (settings.has(field))",
+          "find": "if (settings.has(key))",
           "replace": "if (false)",
           "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
         },
         {
           "file": "packages/core/src/realize/declared-file.ts",
-          "find": "if (!sections.has(key))",
+          "find": "if (Rec.has(parsed, key) && !sections.has(key))",
           "replace": "if (false)",
           "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
         },

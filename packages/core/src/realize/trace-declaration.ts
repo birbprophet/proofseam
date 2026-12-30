@@ -1,4 +1,5 @@
 import * as A from "effect/Array";
+import * as O from "effect/Option";
 import * as R from "effect/Result";
 import * as T from "effect/Schema";
 import * as Issue from "effect/SchemaIssue";
@@ -6,7 +7,7 @@ import * as S from "effect/String";
 
 import { encodeTraceJson } from "../contract/index.ts";
 import { readDeclaredFile, refusal, type Section } from "./declared-file.ts";
-import { withinNorm } from "./trace-distance.ts";
+import { measure, withinNorm } from "./trace-distance.ts";
 
 const wireFloat = (x: unknown): x is number =>
   typeof x === "number" &&
@@ -18,7 +19,9 @@ const positive = T.Int.check(T.isBetween({ minimum: 1, maximum: 2147483647 }));
 const argv = T.NonEmptyArray(T.String.check(T.isPattern(/^[^\0]*$/u))).check(
   T.makeFilter((args) => S.trim(args[0]) !== "" || "missing executable")
 );
+const endpoint = T.Union([T.Finite, T.String]);
 const field = T.Struct({
+  range: T.optionalKey(T.Struct({ min: endpoint, max: endpoint })),
   name,
   type: T.Literals(["u64", "i64", "float", "quaternion", "boolean", "string"]),
   comparator: T.optionalKey(T.Literals(["exact", "abs", "rel", "angle"])),
@@ -54,7 +57,7 @@ const declaration = T.Struct({
 export type Declaration = typeof declaration.Type;
 export type Field = typeof field.Type;
 
-export const validValue = ({
+const typed = ({
   f,
   v,
 }: {
@@ -86,6 +89,43 @@ export const validValue = ({
       return typeof v === f.type;
   }
 };
+const numeric = (x: string | number) => (typeof x === "string" ? BigInt(x) : x);
+export const validValue = ({
+  f,
+  v,
+}: {
+  readonly f: Field;
+  readonly v: unknown;
+}) => {
+  if (!typed({ f, v })) return false;
+  if (!f.range) return true;
+  if (typeof v !== "string" && typeof v !== "number") return false;
+  const n = numeric(v);
+  return n >= numeric(f.range.min) && n <= numeric(f.range.max);
+};
+const bounds = {
+  u64: { min: "0", max: "18446744073709551615" },
+  i64: { min: "-9223372036854775808", max: "9223372036854775807" },
+  float: { min: Number.MIN_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER },
+};
+const ordered = (
+  f: Field
+): f is Field & { readonly type: keyof typeof bounds } =>
+  f.type === "u64" || f.type === "i64" || f.type === "float";
+export const domainWide = ({
+  f,
+  hit,
+}: {
+  readonly f: Field;
+  readonly hit: Declaration["must_hit"][number];
+}) => {
+  if (!ordered(f)) return false;
+  const range = f.range ?? bounds[f.type];
+  return (
+    (hit.op === "gte" && hit.value === range.min) ||
+    (hit.op === "lte" && hit.value === range.max)
+  );
+};
 const comparatorOk = (f: Field) => {
   const mode = f.comparator ?? "exact";
   if (mode === "exact") return f.epsilon === undefined;
@@ -98,17 +138,12 @@ const problem = (d: Declaration) => {
   if (typeof d.rows !== "number" && d.rows.min > d.rows.max)
     return "rows: min exceeds max";
   const max = typeof d.rows === "number" ? d.rows : d.rows.max;
+  const fields = new Map(A.map(d.fields, (f) => [f.name, f] as const));
   const targets = new Map<string, Set<string>>();
   for (const hit of d.must_hit) {
+    const f = fields.get(hit.field);
     if (hit.op !== undefined && hit.op !== "eq") {
-      if (
-        !A.some(
-          d.fields,
-          (f) =>
-            f.name === hit.field &&
-            (f.type === "float" || f.type === "u64" || f.type === "i64")
-        )
-      )
+      if (!f || !ordered(f))
         return `must_hit: ${hit.op} requires a numeric field for ${hit.name}`;
       continue;
     }
@@ -124,13 +159,28 @@ const problem = (d: Declaration) => {
       if (names.has(item.name)) return `${key}: duplicate ${item.name}`;
       names.add(item.name);
       if ("type" in item) {
+        if (item.range) {
+          const { min, max } = item.range;
+          if (
+            !ordered(item) ||
+            !typed({ f: item, v: min }) ||
+            !typed({ f: item, v: max }) ||
+            numeric(min) >= numeric(max)
+          )
+            return `fields: invalid range for ${item.name}`;
+          if (
+            item.comparator === "abs" &&
+            measure({ f: item, a: min, b: max }).equal
+          )
+            return `fields: abs tolerance must be smaller than the range of ${item.name}`;
+        }
         if (
           !comparatorOk(item) ||
           /^(?:constructor|prototype)$/u.test(item.name)
         )
           return `fields: invalid name, type or ${item.comparator ?? "exact"} tolerance for ${item.name}. Exact takes no epsilon, abs requires finite epsilon >= 0, rel requires [0, 1), angle requires [0, pi)`;
       } else {
-        const f = A.findFirst(d.fields, (x) => x.name === item.field);
+        const f = O.fromNullishOr(fields.get(item.field));
         if (f._tag === "None" || !validValue({ f: f.value, v: item.value }))
           return `${key}: unbound field or invalid value for ${item.name}`;
         if ("tick" in item && typeof item.tick === "number" && item.tick >= max)
@@ -138,6 +188,13 @@ const problem = (d: Declaration) => {
       }
     }
   }
+  if (
+    A.every(d.must_hit, (hit) => {
+      const f = fields.get(hit.field);
+      return f !== undefined && domainWide({ f, hit });
+    })
+  )
+    return "must_hit: at least one condition must be able to fail";
   for (const f of d.fields)
     if (
       f.comparator === "abs" &&
@@ -147,8 +204,25 @@ const problem = (d: Declaration) => {
   return undefined;
 };
 
-const readSection = ({ entries, positions }: Section) =>
+const readSection = ({ entries, positions, numbers }: Section) =>
   R.gen(function* () {
+    for (const { path, position, literal } of numbers) {
+      const field = path[2];
+      const integer =
+        field === "rows" ||
+        field === "timeout_ms" ||
+        field === "max_bytes" ||
+        (field === "faults" && path[4] === "tick");
+      if (integer && !/^-?\d+$/u.test(literal))
+        return yield* R.fail(
+          refusal({
+            code: "number",
+            field: String(path.at(-1)),
+            position,
+            reason: "expected an integer token",
+          })
+        );
+    }
     if (
       !A.isArray(entries) ||
       entries.length !== positions.length ||
