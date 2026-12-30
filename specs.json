@@ -29222,6 +29222,112 @@
           "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
+    },
+    "packages/core/src/changed-seams.mbt.test.ts": {
+      "covers": ["packages/core/src/changed-seams.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/changed-seams.ts",
+          "find": "if (!beforeIndex.complete || !afterIndex.complete) {",
+          "replace": "if (false) {",
+          "killedBy": "generated TypeScript edits never miss an affected seam and survive moves, splits, and reformatting"
+        },
+        {
+          "file": "packages/core/src/changed-seams.ts",
+          "find": "reason: \"symbol-deleted\",\n        message: `Bound symbol ${binding.name} was deleted`,",
+          "replace": "reason: \"unchanged\",\n        message: `Bound symbol ${binding.name} was deleted`,",
+          "killedBy": "generated TypeScript edits never miss an affected seam and survive moves, splits, and reformatting"
+        },
+        {
+          "file": "packages/core/src/changed-seams.ts",
+          "find": "if (envChange !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on missing symbols, unresolved imports, dynamic constructs, build settings, and unsupported languages"
+        },
+        {
+          "file": "packages/core/src/changed-seams.ts",
+          "find": "if (sym.dynamicReasons.length > 0) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on missing symbols, unresolved imports, dynamic constructs, build settings, and unsupported languages"
+        },
+        {
+          "file": "packages/core/src/changed-seams.ts",
+          "find": "if (parseErr !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on missing symbols, unresolved imports, dynamic constructs, build settings, and unsupported languages"
+        },
+        {
+          "file": "packages/core/src/changed-seams.ts",
+          "find": "if (LEAN_DYNAMIC_KEYWORDS.has(head.text)) {",
+          "replace": "if (false) {",
+          "killedBy": "handles Rust and Lean symbols, moves, macro/meta changes, and cyclic dependencies"
+        },
+        {
+          "file": "packages/core/src/changed-seams.ts",
+          "find": "if (!isConfinedPath(relPath)) {",
+          "replace": "if (false) {",
+          "killedBy": "reads confined source files from disk and rejects traversal or symlink escapes"
+        }
+      ]
+    },
+    "packages/core/src/build-store.mbt.test.ts": {
+      "covers": ["packages/core/src/build-store.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "if (actualDigest !== meta.digest) {",
+          "replace": "if (false) {",
+          "killedBy": "reports every kind of corruption, partial entry, foreign file, hard link, writable mode, and symlink as a miss"
+        },
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "if (bytes.byteLength !== meta.sizeBytes || artStat.size !== meta.sizeBytes) {",
+          "replace": "if (false) {",
+          "killedBy": "reports every kind of corruption, partial entry, foreign file, hard link, writable mode, and symlink as a miss"
+        },
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "if (metaStat.nlink !== 1 || artStat.nlink !== 1) {",
+          "replace": "if (false) {",
+          "killedBy": "reports every kind of corruption, partial entry, foreign file, hard link, writable mode, and symlink as a miss"
+        },
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "if (!isReadOnlyMode(metaStat.mode) || !isReadOnlyMode(artStat.mode)) {",
+          "replace": "if (false) {",
+          "killedBy": "reports every kind of corruption, partial entry, foreign file, hard link, writable mode, and symlink as a miss"
+        },
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "if (!expectedNames.has(name)) {",
+          "replace": "if (false) {",
+          "killedBy": "reports every kind of corruption, partial entry, foreign file, hard link, writable mode, and symlink as a miss"
+        },
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "if (remaining > input.maxBytes && !input.inUseKeys.has(entry.key)) {",
+          "replace": "if (remaining > input.maxBytes) {",
+          "killedBy": "enforces real POSIX read-only files, no links, lease-protected eviction, and tamper detection on disk"
+        },
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "const KEY_HEX_RE = /^sha256:([0-9a-f]{64})$/;",
+          "replace": "const KEY_HEX_RE = /^sha256:(.+)$/;",
+          "killedBy": "rejects every key or relative path that could leave the store and guarantees CoW vs copy parity"
+        },
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "if (!opts.srcIsExternal) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces real POSIX read-only files, no links, lease-protected eviction, and tamper detection on disk"
+        },
+        {
+          "file": "packages/core/src/build-store.ts",
+          "find": "code === \"EEXIST\" || code === \"ENOTEMPTY\";",
+          "replace": "false;",
+          "killedBy": "handles concurrent writer races on rename without exposing partial entries"
+        }
+      ]
     }
   }
 }
