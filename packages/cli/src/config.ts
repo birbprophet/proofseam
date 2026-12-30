@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
@@ -10,6 +11,27 @@ import * as Sh from "./cli-shared.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
+const hasToml = (p: string) =>
+  fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined;
+const checkPair = (cwd: string, jsonFile?: string) =>
+  E.gen(function* () {
+    const first = path.resolve(cwd, "proofseam.toml");
+    const second =
+      jsonFile === undefined
+        ? undefined
+        : path.resolve(path.dirname(jsonFile), "proofseam.toml");
+    if (!hasToml(first) && (second === undefined || !hasToml(second))) return;
+    const Rl = yield* E.promise(() => import("@proofseam/core/realize"));
+    const pair = Rl.validateConfigPairAt({
+      cwd,
+      ...(jsonFile === undefined ? {} : { jsonFile }),
+    });
+    if (R.isFailure(pair))
+      return yield* cf(
+        pair.failure.code === "io" ? "io" : "config",
+        pair.failure.message
+      );
+  });
 
 export interface LoadedConfig {
   readonly file: string;
@@ -32,8 +54,12 @@ export const readConfig = E.fnUntraced(function* (
     );
   const file = path.resolve(cwd, rel);
   const ok = yield* Sh.regularFile({ cwd, rel });
-  if (!ok && explicit === undefined) return undefined;
+  if (!ok && explicit === undefined) {
+    yield* checkPair(cwd);
+    return undefined;
+  }
   if (!ok) return yield* cf("config", `Config not found: ${explicit ?? ""}`);
+  yield* checkPair(cwd, file);
   const raw = yield* E.try({
     try: () => Sh.readUtf8Strict(file),
     catch: () => cf("io", `Config unreadable: ${file}`),

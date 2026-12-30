@@ -20,6 +20,7 @@ import {
   truncateDiagnosticTail,
 } from "./audit-diagnostics.ts";
 import { runIsolatedControl, runIsolatedControls } from "./audit-runner.ts";
+import { validateConfigPairAt } from "./config-pair.ts";
 import {
   auditRustCrate,
   CrateAuditReport,
@@ -49,6 +50,12 @@ import {
   type TraceSeamAuditRefusal,
   type TraceSeamAuditResult,
 } from "./trace-audit.ts";
+import {
+  type DeclaredTraceSuiteReport,
+  formatDeclaredTraceMarkdown,
+  formatDeclaredTraceText,
+  runDeclaredTraceSuite,
+} from "./trace-declared-runner.ts";
 import {
   diffTraceDetailed,
   hashEntrypointFile,
@@ -85,16 +92,19 @@ verify needs at least one conformance vector unless the request sets "vectorPoli
 "vectorPolicy": "kernel" also has the Lean kernel check each expected value against the spec.
 Expected pins also come from realize.toolchainPins in proofseam.json; a flag must agree with the config.
 The Charon pin must be the full 40-character lowercase commit; both pins must match exactly.
+proofseam-realize trace-diff --config PATH [--name NAME] [--cwd DIR] [--json | --markdown]
 proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD) ...
 proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--audit-timeout-ms MS] [--json | --markdown]
 Exit 0 on success, 1 on usage, IO, or config error, 2 on a blocked gate.
 trace-diff and trace-audit exit 1 on a non-equivalent verdict or a refused seam.`;
 
-export const TRACE_DIFF_USAGE = `proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD)
+export const TRACE_DIFF_USAGE = `proofseam-realize trace-diff --config PATH [--name NAME] [--cwd DIR] [--json | --markdown]
+proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD)
   [--seam ID] [--ref-entry PATH] [--port-entry PATH] [--negative-control-trace PATH | --negative-control-cmd CMD]
   [--negative-control-entry PATH] [--tolerance exact|ulp:N|abs:E] [--float32]
   [--field-tolerance PREFIX=SPEC,...] [--min-ticks N] [--max-ticks N] [--seed S] [--timeout-ms N]
   [--audit-timeout-ms MS] [--require-state-revisit] [--out-receipt PATH] [--out-vector PATH] [--cwd DIR] [--json | --markdown]
+With --config, runs declared [[trace-diff]] entries from proofseam.toml (or only --name NAME); legacy flags may not be mixed with --config.
 Steps both traces in lockstep and compares actions, then state, then events at every tick.
 Traces are JSONL: one {"tick","state","actions"?,"events"?} object per line.
 CMD runs without a shell; its stdout must be a JSONL trace. --seed and --max-ticks reach
@@ -190,6 +200,7 @@ export interface CliResult {
   readonly audit?: CrateAuditSummary | undefined;
   readonly verify?: CrateVerifySummary | undefined;
   readonly traceDiff?: TraceDiffReceiptWithCoverage | undefined;
+  readonly declaredTraceDiff?: DeclaredTraceSuiteReport | undefined;
   readonly traceAudit?: TraceSeamAuditResult | undefined;
 }
 
@@ -205,10 +216,24 @@ const writeOut = (file: string, data: string) =>
 const loadCfg = E.fnUntraced(function* (cwd: string, exp: string | undefined) {
   const file = path.resolve(cwd, exp ?? C.PROOFSEAM_CONFIG_FILE);
   const st = lst(file);
-  if (!st && exp === undefined) return undefined;
+  if (!st && exp === undefined) {
+    const pair = validateConfigPairAt({ cwd });
+    if (Res.isFailure(pair))
+      return yield* fail(
+        pair.failure.code === "io" ? "io" : "config",
+        pair.failure.message
+      );
+    return undefined;
+  }
   if (!st) return yield* fail("config", `Config not found: ${exp ?? ""}`);
   if (!st.isFile())
     return yield* fail("config", `Config is not a regular file: ${file}`);
+  const pair = validateConfigPairAt({ cwd, jsonFile: file });
+  if (Res.isFailure(pair))
+    return yield* fail(
+      pair.failure.code === "io" ? "io" : "config",
+      pair.failure.message
+    );
   const raw = yield* readText(file, "Config");
   const dec = C.decodeProofseamConfig(raw);
   if (Res.isFailure(dec))
@@ -721,6 +746,8 @@ const traceDiffCmd = (set: SetRes) =>
     "trace-diff",
     {
       ...outFlags,
+      config: oFlag("config"),
+      name: oFlag("name"),
       refTrace: oFlag("ref-trace"),
       portTrace: oFlag("port-trace"),
       refCmd: oFlag("ref-cmd"),
@@ -747,6 +774,72 @@ const traceDiffCmd = (set: SetRes) =>
     (cfg) =>
       E.gen(function* () {
         yield* chkFmt(cfg);
+        const configArg = ov(cfg.config);
+        const nameArg = ov(cfg.name);
+        if (configArg !== undefined) {
+          const hasLegacy =
+            ov(cfg.refTrace) !== undefined ||
+            ov(cfg.portTrace) !== undefined ||
+            ov(cfg.refCmd) !== undefined ||
+            ov(cfg.portCmd) !== undefined ||
+            ov(cfg.seam) !== undefined ||
+            ov(cfg.refEntry) !== undefined ||
+            ov(cfg.portEntry) !== undefined ||
+            ov(cfg.negativeControl) !== undefined ||
+            ov(cfg.negativeControlTrace) !== undefined ||
+            ov(cfg.negativeControlCmd) !== undefined ||
+            ov(cfg.negativeControlEntry) !== undefined ||
+            ov(cfg.tolerance) !== undefined ||
+            ov(cfg.fieldTolerance) !== undefined ||
+            ov(cfg.minTicks) !== undefined ||
+            ov(cfg.maxTicks) !== undefined ||
+            ov(cfg.seed) !== undefined ||
+            ov(cfg.timeoutMs) !== undefined ||
+            ov(cfg.auditTimeoutMs) !== undefined ||
+            ov(cfg.outReceipt) !== undefined ||
+            ov(cfg.outVector) !== undefined ||
+            cfg.float32 ||
+            cfg.requireStateRevisit;
+          if (hasLegacy)
+            return yield* fail(
+              "usage",
+              "--config cannot be combined with legacy trace-diff flags"
+            );
+          const cwd = path.resolve(ov(cfg.cwd) ?? ".");
+          const configPath = path.resolve(cwd, configArg);
+          const st = lst(configPath);
+          if (!st) return yield* fail("io", `Config not found: ${configArg}`);
+          if (!st.isFile())
+            return yield* fail(
+              "config",
+              `Config is not a regular file: ${configPath}`
+            );
+          const pair = validateConfigPairAt({ cwd, tomlFile: configPath });
+          if (Res.isFailure(pair))
+            return yield* fail(pair.failure.code, pair.failure.message);
+          const source = yield* readText(configPath, "Config");
+          const report = yield* runDeclaredTraceSuite({
+            source,
+            configPath: configArg,
+            cwd,
+            name: nameArg,
+          }).pipe(E.mapError((e) => fail(e.code, e.message)));
+          const output = fmtT(
+            report,
+            cfg.json,
+            cfg.markdown,
+            formatDeclaredTraceMarkdown,
+            formatDeclaredTraceText
+          );
+          set({
+            output,
+            exitCode: report.ok ? 0 : 1,
+            declaredTraceDiff: report,
+          });
+          return;
+        }
+        if (nameArg !== undefined)
+          return yield* fail("usage", "--name requires --config");
         const minTicks = yield* useRes(
           intOpt(ov(cfg.minTicks), "--min-ticks", 1)
         );

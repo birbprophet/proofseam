@@ -181,7 +181,7 @@ Commands:
   coverage [--cwd DIR] [--config PATH] [--specs PATH] [--seam-manifest PATH] [--json]  detect unseamed exported boundaries fail-closed
   formal [--gpu] [--mutate]                  delegate to @milkenjoyer/formal
   realize audit|verify|trace-* ...           delegate to proofseam-realize
-  trace-diff --ref-* ... --port-* ...        lockstep trace diff (realize trace-diff)
+  trace-diff --config PATH [--name NAME] | --ref-* ... --port-* ...  lockstep trace diff (realize trace-diff)
   trace-audit --manifest PATH [RECEIPT...]   trace seam receipt gate
   witness ...                                delegate to proofseam-witness
   verify MODULE [--project DIR] [--base-receipt PATH] ...  kernel-check a Lean module
@@ -635,6 +635,16 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
     return emit(await E.runPromiseExit(Rl.runCli([cmd, ...rest])), cmd);
   }
   if (cmd === "trace-diff") {
+    const end = rest.indexOf("--");
+    const head = end < 0 ? rest : rest.slice(0, end);
+    const hasFlag = (name: string) =>
+      A.some(head, (a) => a === name || T.startsWith(`${name}=`)(a));
+    if (hasFlag("--config") && hasFlag("--known-violations")) {
+      process.stderr.write(
+        "trace-diff: --config cannot be combined with --known-violations\n"
+      );
+      return 1;
+    }
     const Rl = await import("@proofseam/core/realize/cli");
     return withKnown(
       cmd,
