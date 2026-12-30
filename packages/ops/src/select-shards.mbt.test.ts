@@ -386,7 +386,7 @@ const EXACT_ROUTES = [
   ["apps/web/index.html", []],
   ["docs/overview.md", []],
   ["examples/demo.ts", []],
-  ["examples/quickstart/run.ts", ["core-mbt"]],
+  ["examples/quickstart/run.ts", ["packages", "core-mbt"]],
   ["README.md", []],
   ["packages/ops/src/lean-check.ts", ["lean"]],
   ["packages/core/src/realize/sdf-equiv.mbt.test.ts", ["lean"]],
@@ -770,6 +770,18 @@ it.effect(
       );
       const triggers = loadSpecsTriggers(path.join(REPO_ROOT, "specs.json"));
       assert.isTrue(triggers.size > 0);
+      const changed = ["examples/quickstart/src/risky.ts"];
+      const quickstart = selectPlan({ files: changed, triggers });
+      const { matrix } = buildSelectOutput({
+        ...quickstart,
+        changed,
+        suites: SUITES,
+      });
+      assert.isTrue(Arr.some(matrix, (job) => job.core_mbt));
+      assert.isTrue(
+        Arr.some(matrix, (job) => job.dogfood && job.dogfood_extras === true)
+      );
+
       for (const trig of triggers) {
         const res = selectShards({ files: [trig], triggers });
         assert.include(res, "formal", trig);
