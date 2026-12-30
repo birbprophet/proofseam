@@ -330,16 +330,18 @@ export const walkAst = (o: {
   readonly visit: (n: Record<string, unknown>) => void;
   readonly skip?: (n: Record<string, unknown>) => string;
 }): void => {
-  const go = (n: unknown): void => {
+  const pending = [o.node];
+  while (pending.length > 0) {
+    const n = pending.pop();
     if (A.isArray(n)) {
-      for (const c of n) go(c);
+      for (let i = n.length - 1; i >= 0; i -= 1) pending.push(n[i]);
     } else if (isRec(n)) {
       o.visit(n);
       const sk = o.skip?.(n) ?? "";
-      for (const [k, v] of D.toEntries(n)) if (k !== sk) go(v);
+      for (const [k, v] of D.toEntries(n).reverse())
+        if (k !== sk) pending.push(v);
     }
-  };
-  go(o.node);
+  }
 };
 
 export const decJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));

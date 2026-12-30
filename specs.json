@@ -13276,6 +13276,7 @@
     },
     "packages/cli/src/analyze-scope.mbt.test.ts": {
       "covers": [
+        "packages/core/src/witness/js-parse.ts",
         "packages/core/src/contract/source-glob.ts",
         "packages/core/src/contract/text.ts",
         "packages/core/src/witness/dx.ts",
@@ -13565,11 +13566,36 @@
           "find": "fmtSum(findings),\n        refusals",
           "replace": "fmtSum(refusals),\n        refusals",
           "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "`Baseline not found: ${basePath}\\n${fmtSum(findings)}`",
+          "replace": "`Baseline not found: ${basePath}`",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "`${missing}\\n${fmt(fs0)}`",
+          "replace": "missing",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "fmtSum(refusals.length > 0 ? findings : regs)",
+          "replace": "fmtSum(regs)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "fmt(refusals.length > 0 ? fs0 : r.regressions)",
+          "replace": "fmt(r.regressions)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
         }
       ]
     },
     "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
       "covers": [
+        "packages/core/src/witness/zero-magic-constant.ts",
         "packages/core/src/witness/obligation-tautology.ts",
         "packages/core/src/witness/obligation-syntax.ts",
         "packages/core/src/witness/obligation-values.ts",
@@ -13929,6 +13955,36 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (Number.isNaN(workLimit))",
           "replace": "if (Number.isNaN(workLimit) || workLimit === Number.POSITIVE_INFINITY)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "line,\n        severity: \"error\",\n        message: \"Diagnostic description unavailable\",",
+          "replace": "line: 1,\n        severity: \"error\",\n        message: \"Diagnostic description unavailable\",",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "Str.matchAll(src, /\\r\\n|[\\n\\r\\u2028\\u2029]/gu)",
+          "replace": "Str.matchAll(src, /\\n/gu)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "message: \"Math analysis failed before completion\",\n    });\n    return findings;",
+          "replace": "message: \"Math analysis failed before completion\",\n    });\n    return [];",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const key = `refusal:${String(line)}:${message}`;",
+          "replace": "const key = `refusal:${String(out.length)}:${String(line)}:${message}`;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "} catch {\n      recordUnsafe();\n      refuse();",
+          "replace": "} catch {\n      refuse();",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],
@@ -22586,6 +22642,42 @@
           "find": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (unhandled.length > 0)",
           "replace": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (false && unhandled.length > 0)",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "each(adapter.childrenOf(node))",
+          "replace": "each([...adapter.childrenOf(node)])",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "pending.push(frame);\n      visit(child.node, {",
+          "replace": "pending.push(frame);\n      if (child === undefined) continue;\n      visit(child.node, {",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "let context: WalkContext<N> | undefined;\n    if (onVisit) {\n      context = new WalkContext(kind, trail);\n      onVisit(node, role, context);\n    }\n    if (role === \"Handled\") {\n      handledCount += 1;\n      const control = handlers?.[kind]?.(",
+          "replace": "const early = role === \"Handled\" ? handlers?.[kind] : undefined;\n    let context: WalkContext<N> | undefined;\n    if (onVisit) {\n      context = new WalkContext(kind, trail);\n      onVisit(node, role, context);\n    }\n    if (role === \"Handled\") {\n      handledCount += 1;\n      const control = early?.call(handlers,",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "const control = handlers?.[kind]?.(",
+          "replace": "const detached = handlers?.[kind];\n      const control = detached?.(",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const item of items) yield item;",
+          "replace": "const iterator = items[Symbol.iterator]();\n  let step = iterator.next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = iterator.next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const item of items) yield item;",
+          "replace": "const iterator = items[Symbol.iterator]();\n  const next = iterator.next.bind(iterator);\n  let step = next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         }
       ]
     },

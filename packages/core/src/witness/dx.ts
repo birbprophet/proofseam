@@ -320,7 +320,8 @@ const memberChain = (v: unknown): ReadonlyArray<string> | null => {
 };
 const lineOffsets = (src: string): ReadonlyArray<number> => {
   const out = [0];
-  for (let i = 0; i < src.length; i += 1) if (src[i] === "\n") out.push(i + 1);
+  for (const match of Str.matchAll(src, /\r\n|[\n\r\u2028\u2029]/gu))
+    out.push((match.index ?? 0) + match[0].length);
   return out;
 };
 const lineForOffset = (starts: ReadonlyArray<number>, offset: number) => {
@@ -387,9 +388,15 @@ export interface JsProgramScanResult {
   readonly unhandled: ReadonlyArray<UnhandledAstNode<JsNode>>;
 }
 
-export const scanJsProgram = (root: unknown): JsProgramScanResult => {
+export const scanJsProgram = (root: unknown): JsProgramScanResult =>
+  scanProgram(root, []);
+
+const scanProgram = (
+  root: unknown,
+  unsafeOffsets: Array<number>
+): JsProgramScanResult => {
   const seen = new Set<string>();
-  const unsafeOffsets: Array<number> = [];
+
   if (!isRec(root) || A.isArray(root))
     return { hasNd: false, unsafeOffsets, unhandled: [] };
   const result = walkAst({
@@ -533,14 +540,17 @@ export const collectDiagnostics = (
 ): ReadonlyArray<C.DiagnosticFinding> => {
   const out: Array<C.DiagnosticFinding> = [];
   const seen = new Set<string>();
-  const refuse = () => {
+  const refuse = (line = 1, message = "Unresolved proof obligation") => {
+    const key = `refusal:${String(line)}:${message}`;
+    if (seen.has(key)) return;
+    seen.add(key);
     out.push({
       code: "PROOFSEAM_UNRESOLVED_OBLIGATION",
       severity: "error",
       file: i.filename,
-      line: 1,
+      line,
       refusal: true,
-      message: "Unresolved proof obligation",
+      message,
     });
   };
   const record = (line: number, code: C.ProofseamDiagnosticCode) => {
@@ -551,6 +561,13 @@ export const collectDiagnostics = (
       out.push(makeFinding(i.filename, line, code));
     } catch {
       refuse();
+      out.push({
+        code,
+        file: i.filename,
+        line,
+        severity: "error",
+        message: "Diagnostic description unavailable",
+      });
     }
   };
   const appendMagic = (parsed?: JsParseResult) => {
@@ -600,8 +617,13 @@ export const collectDiagnostics = (
       parsed.errors.length > 0 ||
       hasEscape ||
       mayHaveOblText(i.source);
+    const unsafeOffsets: Array<number> = [];
+    const recordUnsafe = () => {
+      for (const start of unsafeOffsets)
+        record(lineForOffset(startsOf(), start), "PROOFSEAM_UNSAFE_CODE");
+    };
     try {
-      const scan = scanJsProgram(parsed.program);
+      const scan = scanProgram(parsed.program, unsafeOffsets);
       if (scan.unhandled.length > 0) {
         const starts = startsOf();
         for (const u of scan.unhandled) {
@@ -619,12 +641,9 @@ export const collectDiagnostics = (
         }
       }
       if (mayNd && scan.hasNd) recordNd(parsed, startsOf());
-      if (scan.unsafeOffsets.length > 0) {
-        const starts = startsOf();
-        for (const start of scan.unsafeOffsets)
-          record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
-      }
+      recordUnsafe();
     } catch {
+      recordUnsafe();
       refuse();
     }
     if (mayObl) {
@@ -657,11 +676,13 @@ export const collectDiagnostics = (
               continue;
             }
             if (refusal === true) {
-              const line = lineForOffset(starts, offset);
-              out.push({
-                ...makeFinding(i.filename, line, OBLIGATION_CODES[kind]),
-                refusal,
-              });
+              const error = parsed.internalFailure
+                ? parsed.errors[0]
+                : undefined;
+              refuse(
+                lineForOffset(starts, error?.pos ?? offset),
+                error?.pos === undefined ? undefined : error.message
+              );
               continue;
             }
             record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
@@ -974,7 +995,10 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     return done(`Wrote ${bf} (${String(m.entries.length)}).`, 0);
   }
   if (operation === "update" || (operation === "check" && hasB)) {
-    if (!hasB) return done(`Baseline not found: ${bf}`, 2);
+    if (!hasB) {
+      const missing = `Baseline not found: ${bf}`;
+      return done(refusals.length > 0 ? `${missing}\n${fmt(fs0)}` : missing, 2);
+    }
     const baseline = yield* analyzeIo(() => readUtf8Strict(bf));
     const decodedBase = yield* decB(baseline);
     const foundFiles = new Set(
@@ -1007,7 +1031,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     return done(
       r.ok
         ? `Ratcheted: ${String(r.resolved.length)} resolved, ${String(nx.entries.length)} remaining.`
-        : fmt(r.regressions),
+        : fmt(refusals.length > 0 ? fs0 : r.regressions),
       r.ok ? 0 : 2
     );
   }

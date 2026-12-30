@@ -718,7 +718,10 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       return done(
         false,
         baseSum(act, false, false, 0),
-        `Baseline not found: ${basePath}`
+        refusals.length > 0
+          ? `Baseline not found: ${basePath}\n${fmtSum(findings)}`
+          : `Baseline not found: ${basePath}`,
+        refusals
       );
     const rawBase = yield* io(() => readUtf8Strict(basePath));
     const b = yield* decBase(rawBase).pipe(
@@ -758,7 +761,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     if (wrote) yield* saveBase(basePath, next);
     const msg = rat.ok
       ? `Ratcheted: ${rat.resolved.length} resolved, ${next.entries.length} remaining.`
-      : fmtSum(regs);
+      : fmtSum(refusals.length > 0 ? findings : regs);
     return done(
       rat.ok,
       baseSum(
