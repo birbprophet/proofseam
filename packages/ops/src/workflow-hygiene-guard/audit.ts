@@ -2015,18 +2015,43 @@ const auditScript = (input: {
 const ALLOWED_UBUNTU_RUNNER = "ubuntu-latest";
 const ALLOWED_MACOS_WORKFLOW = ".github/workflows/kcheck-release.yml";
 const ALLOWED_MACOS_JOB = "build";
+const ALLOWED_MACOS_TARGET = "aarch64-apple-darwin";
 const ALLOWED_MACOS_RUNNER = "macos-15";
+const KCHECK_ALLOWED_TRIGGERS = new Set(["push", "workflow_dispatch"]);
 
-const isAllowedRunner = (input: {
-  readonly file: string;
-  readonly jobId: string;
-  readonly label: string;
-}): boolean => {
-  if (input.label === ALLOWED_UBUNTU_RUNNER) return true;
-  return (
-    input.file === ALLOWED_MACOS_WORKFLOW &&
-    input.jobId === ALLOWED_MACOS_JOB &&
-    input.label === ALLOWED_MACOS_RUNNER
+const isNonEmptyStringArray = (value: unknown): boolean =>
+  Arr.isArray(value) &&
+  value.length > 0 &&
+  Arr.every(
+    value,
+    (item) => typeof item === "string" && Str.trim(item).length > 0
+  );
+
+const isTagOnlyPushTrigger = (push: unknown): boolean => {
+  if (!isRecord(push)) return false;
+  if (
+    hasKey(push, "branches") ||
+    hasKey(push, "branches-ignore") ||
+    hasKey(push, "tags-ignore")
+  ) {
+    return false;
+  }
+  return hasKey(push, "tags") && isNonEmptyStringArray(push["tags"]);
+};
+
+const isKcheckReleaseTagOnlyWorkflow = (
+  file: string,
+  root: JsonRecord
+): boolean => {
+  if (file !== ALLOWED_MACOS_WORKFLOW) return false;
+  if (!hasKey(root, "on")) return false;
+  const triggers: unknown = root["on"];
+  if (!isRecord(triggers)) return false;
+  if (!hasKey(triggers, "push") || !isTagOnlyPushTrigger(triggers["push"])) {
+    return false;
+  }
+  return Arr.every(Rec.keys(triggers), (key) =>
+    KCHECK_ALLOWED_TRIGGERS.has(key)
   );
 };
 
@@ -2034,6 +2059,7 @@ const auditRunners = (input: {
   readonly file: string;
   readonly jobId: string;
   readonly job: JsonRecord;
+  readonly allowKcheckMacosWorkflow: boolean;
 }): ReadonlyArray<HygieneFinding> => {
   const findings: Array<HygieneFinding> = [];
   const check = (value: string, where: string): void => {
@@ -2062,62 +2088,148 @@ const auditRunners = (input: {
   const strategy: unknown = hasKey(input.job, "strategy")
     ? input.job["strategy"]
     : undefined;
-  const matrix =
-    isRecord(strategy) &&
-    hasKey(strategy, "matrix") &&
-    isRecord(strategy["matrix"])
+  const rawMatrix: unknown =
+    isRecord(strategy) && hasKey(strategy, "matrix")
       ? strategy["matrix"]
       : undefined;
+  const matrix: JsonRecord | undefined = isRecord(rawMatrix)
+    ? rawMatrix
+    : undefined;
+
+  const allowKcheckMacosJob =
+    input.allowKcheckMacosWorkflow && input.jobId === ALLOWED_MACOS_JOB;
+
+  const checkResolvedMatrixValue = (ctx: {
+    readonly value: unknown;
+    readonly where: string;
+    readonly allowMacosEntry: boolean;
+  }): void => {
+    if (typeof ctx.value !== "string") {
+      if (Arr.isArray(ctx.value)) {
+        pushDisallowed(
+          `disallowed runner list in ${ctx.where} (only ubuntu-latest is allowed)`
+        );
+      } else if (isRecord(ctx.value)) {
+        pushDisallowed(
+          `disallowed runner object in ${ctx.where} (only ubuntu-latest is allowed)`
+        );
+      } else {
+        pushDisallowed(
+          `invalid runner value in ${ctx.where} (only ubuntu-latest is allowed)`
+        );
+      }
+      return;
+    }
+    if (Str.includes("${{")(ctx.value)) {
+      pushDisallowed(
+        `unresolvable runner expression "${ctx.value}" in ${ctx.where} (only ubuntu-latest is allowed)`
+      );
+      return;
+    }
+    if (ctx.value === ALLOWED_UBUNTU_RUNNER) return;
+    if (ctx.allowMacosEntry && ctx.value === ALLOWED_MACOS_RUNNER) return;
+    pushDisallowed(
+      `disallowed matrix runner "${ctx.value}" in ${ctx.where} (only ubuntu-latest is allowed, except ${ALLOWED_MACOS_TARGET} on ${ALLOWED_MACOS_RUNNER} in tag-only ${ALLOWED_MACOS_WORKFLOW})`
+    );
+  };
 
   if (!hasKey(input.job, "runs-on")) {
-    if (!hasKey(input.job, "uses")) {
-      pushDisallowed("missing runs-on (only ubuntu-latest is allowed)");
-    }
+    pushDisallowed("missing runs-on (only ubuntu-latest is allowed)");
   } else {
-    const runsOn = input.job["runs-on"];
+    const runsOn: unknown = input.job["runs-on"];
     if (typeof runsOn === "string") {
       check(runsOn, "runs-on");
-      const trimmed = Str.trim(runsOn);
-      if (Str.includes("${{")(trimmed)) {
-        const match = MATRIX_EXPR_RE.exec(trimmed);
+      if (Str.includes("${{")(runsOn)) {
+        const match = MATRIX_EXPR_RE.exec(runsOn);
         if (match === null || matrix === undefined) {
           pushDisallowed(
-            `unresolved dynamic runs-on "${trimmed}" (only ubuntu-latest is allowed)`
+            `unresolved dynamic runs-on "${runsOn}" (only ubuntu-latest is allowed)`
           );
         } else {
           const key = match[1] ?? "";
-          const resolved = matrixKeyValues(matrix, key);
-          if (!resolved.complete || resolved.values.length === 0) {
-            pushDisallowed(
-              `incomplete matrix runs-on "${trimmed}" (every matrix runner must resolve statically)`
+          const hasDirect = hasKey(matrix, key);
+          const hasInclude = hasKey(matrix, "include");
+          if (!hasDirect) {
+            const otherAxes = Arr.filter(
+              Rec.keys(matrix),
+              (k) => k !== "include" && k !== "exclude"
             );
-          } else {
-            for (const rawVal of resolved.values) {
-              const label = Str.trim(rawVal);
-              if (
-                Str.includes("${{")(label) ||
-                !isAllowedRunner({
-                  file: input.file,
-                  jobId: input.jobId,
-                  label,
-                })
-              ) {
+            if (otherAxes.length > 0 || !hasInclude) {
+              pushDisallowed(
+                `unresolvable matrix runs-on "${runsOn}" (only ubuntu-latest is allowed)`
+              );
+            } else {
+              const inc: unknown = matrix["include"];
+              if (!Arr.isArray(inc) || inc.length === 0) {
                 pushDisallowed(
-                  `disallowed matrix runner "${label}" in runs-on (only ubuntu-latest is allowed, except macos-15 in ${ALLOWED_MACOS_WORKFLOW} job ${ALLOWED_MACOS_JOB})`
+                  `unresolvable matrix include for "${runsOn}" (only ubuntu-latest is allowed)`
                 );
+              } else {
+                for (let idx = 0; idx < inc.length; idx += 1) {
+                  const entry: unknown = inc[idx];
+                  if (!isRecord(entry) || !hasKey(entry, key)) {
+                    pushDisallowed(
+                      `unresolvable matrix include[${String(idx)}] for "${runsOn}" (only ubuntu-latest is allowed)`
+                    );
+                    continue;
+                  }
+                  checkResolvedMatrixValue({
+                    value: entry[key],
+                    where: `strategy.matrix.include[${String(idx)}].${key}`,
+                    allowMacosEntry:
+                      allowKcheckMacosJob &&
+                      entry["target"] === ALLOWED_MACOS_TARGET,
+                  });
+                }
+              }
+            }
+          } else {
+            const direct: unknown = matrix[key];
+            if (!Arr.isArray(direct) || direct.length === 0) {
+              pushDisallowed(
+                `unresolvable matrix axis "${key}" for "${runsOn}" (only ubuntu-latest is allowed)`
+              );
+            } else {
+              for (let idx = 0; idx < direct.length; idx += 1) {
+                checkResolvedMatrixValue({
+                  value: direct[idx],
+                  where: `strategy.matrix.${key}[${String(idx)}]`,
+                  allowMacosEntry: false,
+                });
+              }
+              if (hasInclude) {
+                const inc: unknown = matrix["include"];
+                if (!Arr.isArray(inc)) {
+                  pushDisallowed(
+                    `unresolvable matrix include for "${runsOn}" (only ubuntu-latest is allowed)`
+                  );
+                } else {
+                  for (let idx = 0; idx < inc.length; idx += 1) {
+                    const entry: unknown = inc[idx];
+                    if (!isRecord(entry)) {
+                      pushDisallowed(
+                        `unresolvable matrix include[${String(idx)}] for "${runsOn}" (only ubuntu-latest is allowed)`
+                      );
+                      continue;
+                    }
+                    if (hasKey(entry, key)) {
+                      checkResolvedMatrixValue({
+                        value: entry[key],
+                        where: `strategy.matrix.include[${String(idx)}].${key}`,
+                        allowMacosEntry:
+                          allowKcheckMacosJob &&
+                          entry["target"] === ALLOWED_MACOS_TARGET,
+                      });
+                    }
+                  }
+                }
               }
             }
           }
         }
-      } else if (
-        !isAllowedRunner({
-          file: input.file,
-          jobId: input.jobId,
-          label: trimmed,
-        })
-      ) {
+      } else if (runsOn !== ALLOWED_UBUNTU_RUNNER) {
         pushDisallowed(
-          `disallowed runner "${trimmed}" in runs-on (only ubuntu-latest is allowed, except macos-15 in ${ALLOWED_MACOS_WORKFLOW} job ${ALLOWED_MACOS_JOB})`
+          `disallowed runner "${runsOn}" in runs-on (only ubuntu-latest is allowed, except ${ALLOWED_MACOS_TARGET} on ${ALLOWED_MACOS_RUNNER} in tag-only ${ALLOWED_MACOS_WORKFLOW})`
         );
       }
     } else if (Arr.isArray(runsOn)) {
@@ -2125,6 +2237,10 @@ const auditRunners = (input: {
         if (typeof label === "string") check(label, "runs-on");
       }
       pushDisallowed("array runs-on is not allowed (use ubuntu-latest)");
+    } else if (isRecord(runsOn)) {
+      pushDisallowed(
+        "runner group or label object runs-on is not allowed (use ubuntu-latest)"
+      );
     } else {
       pushDisallowed("non-string runs-on is not allowed (use ubuntu-latest)");
     }
@@ -2185,6 +2301,11 @@ export const auditWorkflow = (input: {
     ];
   }
 
+  const allowKcheckMacosWorkflow = isKcheckReleaseTagOnlyWorkflow(
+    input.file,
+    root
+  );
+
   return Arr.flatMap(
     Rec.toEntries(jobs),
     ([jobId, rawJob]): ReadonlyArray<HygieneFinding> => {
@@ -2206,6 +2327,7 @@ export const auditWorkflow = (input: {
         file: input.file,
         jobId,
         job: rawJob,
+        allowKcheckMacosWorkflow,
       });
 
       const rawSteps = hasKey(rawJob, "steps") ? rawJob["steps"] : undefined;
