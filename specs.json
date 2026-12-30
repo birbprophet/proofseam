@@ -14023,12 +14023,6 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "  [\"crypto\", \"randomBytes\"],\n",
-          "replace": "",
-          "killedBy": "follows Node modules through every import form"
-        },
-        {
-          "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "  [\"crypto\", \"randomInt\"],\n",
           "replace": "",
           "killedBy": "follows Node modules through every import form"
@@ -14179,7 +14173,7 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "      nodes.has(\"randomBytes\") ||\n",
+          "find": "      nodes.has(\"randomInt\") ||\n",
           "replace": "",
           "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
         },

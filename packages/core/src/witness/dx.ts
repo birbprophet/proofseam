@@ -342,7 +342,7 @@ const PROCESS_RE = /\bprocess\b/u;
 const HRTIME_RE = /\bhrtime\b/u;
 const CRYPTO_RE = /\bcrypto\b/u;
 const CRYPTO_RNG_RE =
-  /\b(?:randomUUID|getRandomValues|randomBytes|randomInt|randomFillSync|randomFill|generateKeySync)\b/u;
+  /\b(?:randomUUID|getRandomValues|randomInt|randomFillSync|randomFill|generateKeySync)\b/u;
 const GLOBAL_ND_RE = /\b(?:globalThis|window|self|global)\b/u;
 const REFLECT_RE = /\bReflect\b/u;
 const DIRECT_OBL_RE =

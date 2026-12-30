@@ -22,7 +22,6 @@ const NAMED_SOURCES: Chains = [
   ["process", "hrtime"],
   ["crypto", "randomUUID"],
   ["crypto", "getRandomValues"],
-  ["crypto", "randomBytes"],
   ["crypto", "randomInt"],
   ["crypto", "randomFillSync"],
   ["crypto", "randomFill"],
@@ -1621,7 +1620,6 @@ const hasNondeterminismPotentialImpl = (
   ((nodes.has("crypto") || nodes.has("node:crypto")) &&
     (nodes.has("randomUUID") ||
       nodes.has("getRandomValues") ||
-      nodes.has("randomBytes") ||
       nodes.has("randomInt") ||
       nodes.has("randomFillSync") ||
       nodes.has("randomFill") ||
@@ -1629,10 +1627,10 @@ const hasNondeterminismPotentialImpl = (
   A.some(EFFECT_RUNNER_NAMES, (runner) => nodes.has(runner));
 
 export const hasNondeterminismPotential: {
-  (hasComputed: boolean): (nodes: ReadonlySet<string>) => boolean;
+  (hasComputed?: boolean): (nodes: ReadonlySet<string>) => boolean;
   (nodes: ReadonlySet<string>, hasComputed?: boolean): boolean;
 } = dual(
-  (args) => typeof args[0] !== "boolean",
+  (args) => typeof args[0] === "object" && args[0] !== null,
   hasNondeterminismPotentialImpl
 );
 

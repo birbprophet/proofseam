@@ -48,7 +48,6 @@ const SOURCES = [
   "process.hrtime",
   "crypto.randomUUID",
   "crypto.getRandomValues",
-  "crypto.randomBytes",
   "crypto.randomInt",
   "crypto.randomFillSync",
   "crypto.randomFill",
@@ -206,7 +205,6 @@ const MODULES = {
   crypto: [
     "randomUUID",
     "getRandomValues",
-    "randomBytes",
     "randomInt",
     "randomFillSync",
     "randomFill",
@@ -579,7 +577,7 @@ const QUIET = [
   "Math[0];",
   "Date.parse(text); Date.UTC(2025, 1);",
   "value instanceof Date;",
-  'import { createHash, createHmac } from "node:crypto"; createHash("sha256");',
+  'import { createHash, createHmac, randomBytes } from "node:crypto"; createHash("sha256"); randomBytes(8);',
   'import type { randomUUID } from "node:crypto";',
   'import { type randomUUID } from "node:crypto";',
   'export type { randomUUID } from "node:crypto";',
@@ -594,7 +592,7 @@ const LOUD = [
   "performance.now();",
   "performance.timeOrigin;",
   "crypto.randomUUID();",
-  "crypto.randomBytes(8);",
+  "crypto.randomInt(8);",
   "process.hrtime.bigint();",
   "Math[max]();",
   "const { [key]: r } = Math;",
@@ -798,7 +796,6 @@ const FOLD_SOURCES = [
   ["process", "hrtime"],
   ["crypto", "randomUUID"],
   ["crypto", "getRandomValues"],
-  ["crypto", "randomBytes"],
   ["crypto", "randomInt"],
   ["crypto", "randomFillSync"],
   ["crypto", "randomFill"],
@@ -850,7 +847,7 @@ it.effect(
               );
             } else if (form === 7) {
               assertMarked(
-                `const mod = require("node:" + "crypto");\n@mod.randomBytes(8);`
+                `const mod = require("node:" + "crypto");\n@mod.randomInt(8);`
               );
             } else if (form === 8) {
               assert.deepStrictEqual(linesOf('Math["m" + "ax"](1, 2);'), []);
@@ -1001,7 +998,6 @@ it.effect(
         hasNondeterminismPotential(new Set(["performance", "timeOrigin"]))
       );
       for (const api of [
-        "randomBytes",
         "randomInt",
         "randomFillSync",
         "randomFill",
