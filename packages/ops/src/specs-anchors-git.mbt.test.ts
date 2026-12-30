@@ -416,6 +416,12 @@ const Manifest = S.fromJsonString(
   S.Struct({ guard: S.Struct({ steps: S.Array(S.Unknown) }) })
 );
 const RUNS = {
+  "untracked cover": {
+    base: "",
+    specs: { one: FIRST },
+    status: 1,
+    text: "3 triples",
+  },
   "no base": { base: "", specs: { one: FIRST }, status: 0, text: "3 triples" },
   kept: {
     base: "HEAD",
@@ -484,6 +490,7 @@ it.effect(
           },
         });
         place({ root, head: sha("base"), main: undefined });
+        git({ root, args: ["add", "src/a.ts"] });
         return exhaustive({
           axes: { run: R.keys(RUNS) },
           prop: ({ run }) =>
@@ -514,6 +521,16 @@ it.effect(
                   })
                 );
               writeSpecs({ root, suites: specs });
+              if (run === "untracked cover")
+                write({
+                  root,
+                  file: "specs.json",
+                  text: Str.replace(
+                    specsText(specs),
+                    '"covers":["src/a.ts"]',
+                    '"covers":["src/b.ts"]'
+                  ),
+                });
               const child = spawnSync("bun", ["run", SCRIPT, root], {
                 cwd: ROOT,
                 encoding: "utf8",

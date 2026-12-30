@@ -165,7 +165,8 @@
         "packages/core/src/realize/trace-distance.ts",
         "packages/core/src/realize/declared-file.ts",
         "packages/core/src/contract/transcript.ts",
-        "packages/core/src/contract/text.ts"
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
       ],
       "timeoutSeconds": 60,
       "breaks": [
@@ -285,7 +286,8 @@
         "packages/core/src/realize/trace-distance.ts",
         "packages/core/src/realize/declared-file.ts",
         "packages/core/src/contract/transcript.ts",
-        "packages/core/src/contract/text.ts"
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
       ],
       "timeoutSeconds": 60,
       "breaks": [
@@ -459,7 +461,8 @@
         "packages/core/src/realize/trace-distance.ts",
         "packages/core/src/realize/declared-file.ts",
         "packages/core/src/contract/transcript.ts",
-        "packages/core/src/contract/text.ts"
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
       ],
       "timeoutSeconds": 60,
       "breaks": [
@@ -966,7 +969,8 @@
         "packages/core/src/contract/verdict-lattice.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
-        "packages/core/src/verifier/vacuity-gate.ts"
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/lean-ts-conformance.jsonl"
       ],
       "breaks": [
         {
@@ -1470,7 +1474,11 @@
       ]
     },
     "packages/core/src/verifier/nanoda-quorum.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/nanoda-quorum.ts"],
+      "covers": [
+        "packages/core/src/verifier/nanoda-quorum.ts",
+        "rust/proofseam-kcheck/vectors/bytes320.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320.ndjson"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/nanoda-quorum.ts",
@@ -1542,7 +1550,12 @@
         "rust/proofseam-kcheck-core/src/nbe/check/inner_memo_test.rs",
         "rust/proofseam-kcheck-core/src/nbe/infer/projected_type_test.rs",
         "rust/proofseam-kcheck-core/src/nbe/value/keys_test.rs",
-        "rust/proofseam-kcheck-core/src/nbe/value.rs"
+        "rust/proofseam-kcheck-core/src/nbe/value.rs",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust-toolchain.toml",
+        "rust/proofseam-kcheck-core/Cargo.toml",
+        "rust/.cargo/config.toml"
       ],
       "breaks": [
         {
@@ -1575,7 +1588,9 @@
         "rust/proofseam-kcheck/src/json.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/cli.rs",
-        "rust/proofseam-kcheck/src/json/model.rs"
+        "rust/proofseam-kcheck/src/json/model.rs",
+        "rust/proofseam-kcheck/src/main.rs",
+        "rust/proofseam-kcheck/src/ndjson/vectors.rs"
       ],
       "breaks": [
         {
@@ -2188,7 +2203,9 @@
     "packages/core/src/realize/sdf-equiv.mbt.test.ts": {
       "covers": [
         "rust/proofseam-core/src/sdf.rs",
-        "rust/proofseam-core/examples/sdf_eval.rs"
+        "rust/proofseam-core/examples/sdf_eval.rs",
+        "lean/proofseam/sdf.lean",
+        "rust/proofseam-core/src/lib.rs"
       ],
       "breaks": [
         {
@@ -2268,7 +2285,7 @@
       ]
     },
     "packages/ops/src/select-shards.mbt.test.ts": {
-      "covers": ["packages/ops/src/select-shards.ts"],
+      "covers": ["packages/ops/src/select-shards.ts", "specs.json"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -2483,7 +2500,7 @@
       ]
     },
     "packages/ops/src/select-shards-imports.mbt.test.ts": {
-      "covers": ["packages/ops/src/select-shards.ts"],
+      "covers": ["packages/ops/src/select-shards.ts", "specs.json"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -2929,7 +2946,13 @@
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
-        "packages/ops/src/kcheck-optimize-gate/llbc.ts"
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2950,7 +2973,13 @@
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -3037,7 +3066,13 @@
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -3119,7 +3154,13 @@
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -3201,7 +3242,13 @@
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -3283,7 +3330,13 @@
         "packages/ops/src/kcheck-realize-4.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -3365,7 +3418,13 @@
         "packages/ops/src/kcheck-realize-4.mbt.test.ts",
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -3447,7 +3506,13 @@
         "packages/ops/src/kcheck-realize-4.mbt.test.ts",
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -3529,7 +3594,13 @@
         "packages/ops/src/kcheck-realize-4.mbt.test.ts",
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-7.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-7.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -3612,7 +3683,8 @@
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/whnf_boundary.rs",
         "rust/proofseam-kcheck/vectors/whnf-boundary.ndjson",
-        "rust/proofseam-kcheck/tests/support/xorshift.rs"
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "rust/proofseam-kcheck/tests/mirror/mod.rs"
       ],
       "breaks": [
         {
@@ -3702,7 +3774,9 @@
         "rust/proofseam-kcheck-core/src/nat.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
-        "packages/core/src/verifier/kcheck-arena-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-arena-2-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/arena_boundary.rs",
+        "rust/proofseam-kcheck/vectors/arena-boundary.ndjson"
       ],
       "breaks": [
         {
@@ -3753,7 +3827,9 @@
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3786,7 +3862,9 @@
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3820,7 +3898,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3860,7 +3940,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3894,7 +3976,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3934,7 +4018,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3968,7 +4054,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -4014,7 +4102,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -4045,7 +4135,10 @@
         "rust/proofseam-kcheck-core/src/defeq.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
-        "packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/session_boundary.rs",
+        "rust/proofseam-kcheck/tests/mirror/mod.rs",
+        "rust/proofseam-kcheck/vectors/session-boundary.ndjson"
       ],
       "breaks": [
         {
@@ -5979,7 +6072,10 @@
     "packages/core/src/contract/contract-lock.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/contract-lock.ts",
-        "packages/core/src/contract/workflow-yaml.ts"
+        "packages/core/src/contract/workflow-yaml.ts",
+        ".github/contract-lock.json",
+        ".github/workflows/ready.yml",
+        ".github/workflows/stitch-guard.yml"
       ],
       "breaks": [
         {
@@ -6487,7 +6583,8 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
-        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts"
+        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -6514,7 +6611,8 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
-        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts"
+        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -7003,7 +7101,8 @@
     "packages/cli/src/empty-check.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
-        "packages/cli/src/cli-check.ts"
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts"
       ],
       "breaks": [
         {
@@ -7680,7 +7779,10 @@
         "package.json",
         "packages/ops/src/vite-tasks.ts",
         "vite.config.ts",
-        "packages/ops/src/contract-lock-self-2.mbt.test.ts"
+        "packages/ops/src/contract-lock-self-2.mbt.test.ts",
+        "AGENTS.md",
+        "SECURITY.md",
+        "skills/proofseam/SKILL.md"
       ],
       "breaks": [
         {
@@ -7929,7 +8031,10 @@
         "package.json",
         "packages/ops/src/vite-tasks.ts",
         "vite.config.ts",
-        "packages/ops/src/contract-lock-self.mbt.test.ts"
+        "packages/ops/src/contract-lock-self.mbt.test.ts",
+        "AGENTS.md",
+        "SECURITY.md",
+        "skills/proofseam/SKILL.md"
       ],
       "breaks": [
         {
@@ -9594,7 +9699,10 @@
     "packages/core/src/verifier/assay-provision.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-provision.ts",
-        "packages/core/src/verifier/assay-libs.ts"
+        "packages/core/src/verifier/assay-libs.ts",
+        "lean/lakefile.toml",
+        "lean/lake-manifest.json",
+        "lean/lean-toolchain"
       ],
       "breaks": [
         {
@@ -9690,7 +9798,12 @@
         "packages/core/src/witness/driver.lean",
         "lean/lakefile.toml",
         "lean/lake-manifest.json",
-        "lean/lean-toolchain"
+        "lean/lean-toolchain",
+        "packages/core/package.json",
+        "packages/core/tsconfig.json",
+        "package.json",
+        "bun.lock",
+        "bunfig.toml"
       ],
       "breaks": [
         {
@@ -9779,7 +9892,8 @@
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
         "packages/cli/src/verify-refusal-3.mbt.test.ts",
-        "packages/cli/src/verify-refusal-4.mbt.test.ts"
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -9807,7 +9921,8 @@
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
         "packages/cli/src/verify-refusal.mbt.test.ts",
-        "packages/cli/src/verify-refusal-4.mbt.test.ts"
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -9833,7 +9948,8 @@
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
         "packages/cli/src/verify-refusal.mbt.test.ts",
-        "packages/cli/src/verify-refusal-3.mbt.test.ts"
+        "packages/cli/src/verify-refusal-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -9853,7 +9969,8 @@
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal.mbt.test.ts",
         "packages/cli/src/verify-refusal-3.mbt.test.ts",
-        "packages/cli/src/verify-refusal-4.mbt.test.ts"
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -16245,7 +16362,8 @@
     "packages/core/src/contract/coverage-drop.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/coverage-drop.ts",
-        "packages/core/src/tape-replay.fake.ts"
+        "packages/core/src/tape-replay.fake.ts",
+        "specs.json"
       ],
       "breaks": [
         {
@@ -18869,7 +18987,10 @@
       ]
     },
     "packages/core/src/contract/fault-strength-diff.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/fault-strength-diff.ts"],
+      "covers": [
+        "packages/core/src/contract/fault-strength-diff.ts",
+        "specs.json"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/fault-strength-diff.ts",
@@ -22472,6 +22593,12 @@
           "find": "  a.expectCompileError === b.expectCompileError;",
           "replace": "  a.expectCompileError === b.expectCompileError &&\n  a.killedBy === b.killedBy;",
           "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-guard.ts",
+          "find": "if (!tracked.has(cover)) {",
+          "replace": "if (false) {",
+          "killedBy": "runs in toolchain guard and exits with the verdict"
         }
       ],
       "timeoutSeconds": 120
@@ -24080,7 +24207,8 @@
         "packages/cli/src/analyze.ts",
         "packages/cli/src/config.ts",
         "packages/core/src/contract/text.ts",
-        "packages/cli/src/consumer-harness.fake.ts"
+        "packages/cli/src/consumer-harness.fake.ts",
+        "skills/proofseam/SKILL.md"
       ],
       "breaks": [
         {
@@ -25280,7 +25408,9 @@
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -25603,7 +25733,9 @@
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -25637,7 +25769,9 @@
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -25677,7 +25811,10 @@
         "rust/proofseam-kcheck-core/src/defeq.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
-        "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/session_boundary.rs",
+        "rust/proofseam-kcheck/tests/mirror/mod.rs",
+        "rust/proofseam-kcheck/vectors/session-boundary.ndjson"
       ],
       "breaks": [
         {
@@ -29098,7 +29235,8 @@
         "packages/ops/src/tcb-manifest-guard.ts",
         "packages/ops/src/tcb-manifest-guard/schema.ts",
         "packages/ops/src/tcb-manifest-guard/scan.ts",
-        "packages/ops/src/tcb-manifest-guard/check.ts"
+        "packages/ops/src/tcb-manifest-guard/check.ts",
+        "packages/core/src/verifier/lean-driver.ts"
       ],
       "timeoutSeconds": 60,
       "breaks": [
@@ -29194,7 +29332,8 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
-        "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts"
+        "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -29276,7 +29415,9 @@
         "rust/proofseam-kcheck-core/src/nat.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
-        "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/arena_boundary.rs",
+        "rust/proofseam-kcheck/vectors/arena-boundary.ndjson"
       ],
       "breaks": [
         {
@@ -29326,7 +29467,9 @@
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -29339,7 +29482,13 @@
       "timeoutSeconds": 120
     },
     "packages/core/src/witness/policy-field-read.mbt.test.ts": {
-      "covers": ["packages/core/src/witness/policy-field-read.ts"],
+      "covers": [
+        "packages/core/src/witness/policy-field-read.ts",
+        "packages/core/src/contract/quorum.ts",
+        "packages/core/src/contract/anti-theater.ts",
+        "packages/core/src/contract/policy.ts",
+        "packages/core/src/contract/revert-persistence-seam.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/witness/policy-field-read.ts",
@@ -29842,7 +29991,8 @@
     "packages/ops/src/bug-replay.mbt.test.ts": {
       "covers": [
         "packages/ops/src/bug-replay.ts",
-        "packages/ops/src/kcheck-bench.ts"
+        "packages/ops/src/kcheck-bench.ts",
+        "packages/ops/src/bug-replay.manifest.json"
       ],
       "breaks": [
         {
@@ -30085,6 +30235,245 @@
         }
       ]
     },
+    "packages/ops/src/select-shards-runtime.mbt.test.ts": {
+      "covers": ["packages/ops/src/select-shards.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    for (const match of source.matchAll(includePattern)) {",
+          "replace": "    for (const match of []) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    for (const match of source.matchAll(modPattern)) {",
+          "replace": "    for (const match of []) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "return names.split(/\\s+/u);",
+          "replace": "return names.split(/\\s+/u).slice(0,1);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "        (file.startsWith(\"packages/core/src/verifier/\") &&\n          file.endsWith(\".ts\") &&",
+          "replace": "        (false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      file.startsWith(\"packages/core/src/\") &&\n      CODE_FILE.test(file) &&",
+          "replace": "      false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      CONTRACT_LOCK_PATH,\n      \"governanceFiles\"",
+          "replace": "      CONTRACT_LOCK_PATH,\n      \"missingGovernanceFiles\"",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      BUG_REPLAY_MANIFEST_PATH,\n      \"mutations\",\n      \"file\"",
+          "replace": "      BUG_REPLAY_MANIFEST_PATH,\n      \"missingMutations\",\n      \"file\"",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "  addDirect(\n    SPECS_PATH,",
+          "replace": "  addDirect(\n    \"disabled-specs.json\",",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "(PKG_CODE.test(file) &&",
+          "replace": "(false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "!file.includes(\"/\") || /^(?:\\.github|apps|packages)\\//u.test(file)",
+          "replace": "!file.includes(\"/\") || /^(?:\\.github|packages)\\//u.test(file)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "  const includeFormalTargets =\n    (flags.usedSpecsDiff || flags.usedDerivedTargets || replay) &&\n    !flags.fullFormal;",
+          "replace": "  const includeFormalTargets = flags.usedSpecsDiff && !flags.fullFormal;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (/\\binclude(?:_str|_bytes)?\\b/u.test(rest))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      file.startsWith(\"rust/proofseam-kcheck/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-kcheck/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"rust/proofseam-kcheck-core/src/\") &&",
+          "replace": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"unrelated/proofseam-kcheck-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      file.startsWith(\"rust/proofseam-core/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (selected.has(\"formal\") && !flags.fullFormal) {",
+          "replace": "if (false) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!triggers.has(f)) reverseOnly = true;",
+          "replace": "reverseOnly = false;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "!suite.inputs.has(input)",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!/\\bimport\\b/u.test(line)) return [];",
+          "replace": "if (!/^import\\b/u.test(line)) return [];",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "mod|nested_mod|path)",
+          "replace": "mod|nested_mod)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (match[1] === undefined) enqueue(path);",
+          "replace": "if (false) enqueue(path);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "tree.files.has(dir + \"/build.rs\") ||",
+          "replace": "false ||",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "dirs.add(posix.join(dir, dep, \"src\"));",
+          "replace": "dirs.add(root);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!/\\bpath\\b/u.test(line)) continue;",
+          "replace": "continue;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (/\\bbuild\\b|\\\\/u.test(line))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    \"select-shards-imports-walk\",\n    (file) =>\n      CODE_FILE.test(file) &&",
+          "replace": "    \"select-shards-imports-walk\",\n    (file) =>",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "[\"packages/cli/src/runtime-loading.mbt.test.ts\"]",
+          "replace": "[]",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "file.startsWith(\"rust/.cargo/\")",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`missing Lean import ${dep} in ${file}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`missing Lean root ${rootFile}`);",
+          "replace": "return found;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`unresolved Lean import in ${file}`);",
+          "replace": "return [];",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`unresolved Rust module ${stem}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (tree.symlinks.has(file))\n      throw new Error(`symlinked Cargo manifest ${file}`);",
+          "replace": "if (tree.symlinks.has(file)) continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "(?:mod|nested_mod|path)",
+          "replace": "(?:nested_mod|path)",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const base = bases.get(file);",
+          "replace": "const base = bases.get(file) ?? dir;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "\\bmod\\s+(?:r#)?(\\w+)\\s*;",
+          "replace": "\\bmod\\s+(\\w+)\\s*;",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const source = rustTokens(tree.read(file), file);",
+          "replace": "const source = tree.read(file);",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "present([arithmetic])",
+          "replace": "present([])",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "enqueue(hits[0], stem);",
+          "replace": "enqueue(hits[0], posix.dirname(hits[0]));",
+          "killedBy": "follows Rust module directories past decoy siblings at every depth"
+        }
+      ]
+    },
     "packages/core/src/realize/strict-lean-audit.mbt.test.ts": {
       "covers": [
         "packages/core/src/realize/rust-crate-lean.ts",
@@ -30166,7 +30555,9 @@
         "rust/Cargo.lock",
         "rust/proofseam-core/Cargo.toml",
         "rust/proofseam-core/src/lib.rs",
-        "rust/proofseam-core/src/sdf.rs"
+        "rust/proofseam-core/src/sdf.rs",
+        "rust/proofseam-kcheck-core/Cargo.toml",
+        "rust/proofseam-kcheck/Cargo.toml"
       ],
       "breaks": [
         {
