@@ -33,7 +33,7 @@ const HOSTILE = {
   stowaway: ["unaudited-import", /Unaudited external import: Other/],
   withoutRange: [
     "olean-extension",
-    /missing declaration range for Dep\.forged/,
+    /missing declaration range for Dep\.fact/,
   ],
   forged: ["process-failed", /leanchecker failed: (?!Exited$)/],
 } as const satisfies Partial<

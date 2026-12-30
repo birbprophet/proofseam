@@ -53,7 +53,7 @@ const FORGERS = {
     "  writeModule",
     "  out := declRangeExt.insert out `Dep.forged default\n  writeModule"
   )(forger("`Dep.forged", "False", "True.intro")),
-  withoutRange: forger("`Dep.forged", "False", "True.intro"),
+  withoutRange: forger("`Dep.fact", "True", "True.intro"),
   misindexed: Str.replace(
     "  writeModule",
     `  out := Meta.simpExtension.addEntry out (.thm
