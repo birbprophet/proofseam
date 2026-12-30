@@ -29222,6 +29222,165 @@
           "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
+    },
+    "packages/core/src/contract/spec-code-twin-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/spec-code-twin-seam.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/test-receipt-integrity-seam.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/src/contract/source-glob.ts",
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "major === 0 &&\n    minor === 21",
+          "replace": "major === 0 &&\n    minor >= 0",
+          "killedBy": "enforces guarantees check via spock check, strict JSON, empty declaration, unread source, and version range"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (rawContent === undefined || rawContent === null) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces guarantees check via spock check, strict JSON, empty declaration, unread source, and version range"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (hit !== undefined && hit.digest !== sym.contentDigest) {",
+          "replace": "if (false && hit !== undefined && hit.digest !== sym.contentDigest) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (Option.isSome(renamedHit)) {",
+          "replace": "if (false && Option.isSome(renamedHit)) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (movedTo !== undefined) {",
+          "replace": "if (false && movedTo !== undefined) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "} else if (ctx.gitState.shallow) {",
+          "replace": "} else if (false && ctx.gitState.shallow) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "} else if (commitBySha.get(sym.commit) !== true) {",
+          "replace": "} else if (false && commitBySha.get(sym.commit) !== true) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (astMatches.length === 0) {",
+          "replace": "if (false && astMatches.length === 0) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "} else if (astMatches.length > 1) {",
+          "replace": "} else if (false && astMatches.length > 1) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (match?.skipped === true) {",
+          "replace": "if (false && match?.skipped === true) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (match?.focused === true || scan.anyFocused) {",
+          "replace": "if (false && (match?.focused === true || scan.anyFocused)) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "report.filtered === true ||",
+          "replace": "false ||",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "} else if (recordedDigest !== expectedDigest) {",
+          "replace": "} else if (false && recordedDigest !== expectedDigest) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (retried) {",
+          "replace": "if (false && retried) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (trace.timedOut === true) {",
+          "replace": "if (false && trace.timedOut === true) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (trace.steps.length === 0) {",
+          "replace": "if (false && trace.steps.length === 0) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (!trace.complete) {",
+          "replace": "if (false && !trace.complete) {",
+          "killedBy": "verifies complete spec-code-twin fixture with one isolated planted control per rule"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "ref.requireGuaranteesCheck !== false",
+          "replace": "false",
+          "killedBy": "enforces guarantees check via spock check, strict JSON, empty declaration, unread source, and version range"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (baseDigest === mutDigest) {",
+          "replace": "if (false && baseDigest === mutDigest) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and misattributed planted controls"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (seenPayloads.has(payloadKey)) {",
+          "replace": "if (false && seenPayloads.has(payloadKey)) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and misattributed planted controls"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (codes.length === 0) {",
+          "replace": "if (false && codes.length === 0) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and misattributed planted controls"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "} else if (codes.length !== 1 || codes[0] !== ctrl.targetRule) {",
+          "replace": "} else if (false && (codes.length !== 1 || codes[0] !== ctrl.targetRule)) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and misattributed planted controls"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (!coveredRules.has(rule)) {",
+          "replace": "if (false && !coveredRules.has(rule)) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and misattributed planted controls"
+        },
+        {
+          "file": "packages/core/src/contract/spec-code-twin-seam.ts",
+          "find": "if (input.specs.length === 0) {",
+          "replace": "if (false && input.specs.length === 0) {",
+          "killedBy": "enforces guarantees check via spock check, strict JSON, empty declaration, unread source, and version range"
+        }
+      ]
     }
   }
 }
