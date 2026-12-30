@@ -1656,6 +1656,12 @@
           "find": "Math.ceil(work / targetSeconds)",
           "replace": "Math.floor(work / targetSeconds)",
           "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const limit = maxShards === undefined ? desired : bounded;",
+          "replace": "const limit = work > 8500 ? 26 : maxShards === undefined ? desired : bounded;",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         }
       ]
     },

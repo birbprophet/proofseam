@@ -1182,15 +1182,24 @@ const assertBalanced = (suites: ReadonlyArray<FormalSuite>) => {
     0,
     (sum, suite) => sum + formalSuiteSeconds(suite)
   );
-  const average = work / shards.length;
+  const expectedCount = Math.max(
+    1,
+    Math.min(
+      suites.length,
+      MAX_FORMAL_SHARDS,
+      Math.ceil(work / FORMAL_SHARD_TARGET_SECONDS)
+    )
+  );
+  assert.strictEqual(shards.length, expectedCount);
+  const average = work / expectedCount;
   for (const { seconds } of shards) {
     assert.closeTo(seconds, average, BALANCE_SECONDS);
-    if (shards.length < MAX_FORMAL_SHARDS)
+    if (expectedCount < MAX_FORMAL_SHARDS)
       assert.closeTo(seconds, FORMAL_SHARD_TARGET_SECONDS, BALANCE_SECONDS);
   }
   assert.deepStrictEqual(
     Arr.map(shards, ({ slots }) => slots),
-    modelSchedule(suites, shards.length)
+    modelSchedule(suites, expectedCount)
   );
 };
 
