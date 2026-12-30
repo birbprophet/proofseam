@@ -29262,9 +29262,9 @@
         },
         {
           "file": "packages/core/src/contract/artifact-precondition.ts",
-          "find": "if (record === null) {\n    return refuse(",
-          "replace": "if (false && record === null) {\n    return refuse(",
-          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+          "find": "  if (record === null) {\n    return refuse(\n      \"unknown\",\n      \"unknown\",\n      \"input-digest-freshness\",\n      \"missing-build-record\",\n      \"no build record with recorded input digest is available\"\n    );\n  }",
+          "replace": "  if (record === null) {\n    return {\n      result: {\n        ...base,\n        status: \"ready\",\n        detailCode: \"ok\",\n        message: \"bypassed\",\n      },\n    };\n  }",
+          "killedBy": "reports all failing artifacts together, checks file kinds, and refuses empty or unread declarations"
         },
         {
           "file": "packages/core/src/contract/artifact-precondition.ts",

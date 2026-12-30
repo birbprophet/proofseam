@@ -613,6 +613,32 @@ it.effect(
       const base = makeFixture();
       const validVerdict = C.evaluateArtifactPreconditionSeam(base.seamInput);
       assert.isTrue(S.is(C.ArtifactPreconditionVerdict)(validVerdict));
+      assert.isFalse(
+        S.is(C.ArtifactPreconditionVerdict)({
+          ...validVerdict,
+          accepted: false,
+          ready: false,
+        })
+      );
+      assert.isFalse(
+        S.is(C.ArtifactPreconditionVerdict)({
+          ...validVerdict,
+          ready: false,
+        })
+      );
+      const noRecord = C.evaluateSingleArtifact({
+        checkId: "check-wasm",
+        declaration: base.declaration,
+        observation: {
+          ...base.observation,
+          buildRecord: null,
+        },
+        currentInputs: new Map(
+          Arr.map(base.inputs, (i) => [i.path, i] as const)
+        ),
+      });
+      assert.strictEqual(noRecord.result.status, "unknown");
+      assert.isDefined(noRecord.violation);
       assert.isTrue(validVerdict.accepted, JSON.stringify(validVerdict));
       assert.isTrue(validVerdict.ready);
       assert.strictEqual(validVerdict.totals.checks, 1);
