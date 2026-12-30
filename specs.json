@@ -18794,13 +18794,32 @@
         "packages/core/src/verifier/lean-audit.ts",
         "packages/cli/src/anti-theater-harness.fake.ts",
         "packages/cli/src/consumer-harness.fake.ts",
-        "packages/cli/src/policy-check-integration-2.mbt.test.ts"
+        "packages/cli/src/policy-check-integration-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/cli/src/cli-check.ts",
           "find": "...verified,\n                ok: false,",
           "replace": "...verified,"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "const verifierEff = additional",
+          "replace": "const verifierEff = false",
+          "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "(cfg?.verifier?.checkEmitters === true || input.checkEmitters === true);",
+          "replace": "cfg?.verifier?.checkEmitters === true;",
+          "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "additional ? { ...opts, checkEmitters: false } : opts",
+          "replace": "opts",
+          "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
         }
       ],
       "timeoutSeconds": 120
@@ -30836,6 +30855,300 @@
           "find": "def maxU64 : Nat := maxUint 64",
           "replace": "def maxU64 : Nat := maxUint 63",
           "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        }
+      ]
+    },
+    "packages/cli/src/strict-zero.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/strict-zero.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/config.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts",
+        "packages/cli/src/coverage.ts",
+        "packages/core/src/realize/cli.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (baseline.existed)",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode tracks baseline creation and removal at every observation across all commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "refusals.push(\"Analysis result missing findings array under --strict-zero\");",
+          "replace": "refusals.push();",
+          "killedBy": "strict-zero CLI mode refuses findings, empty scans, and malformed analysis payloads with matching text and JSON verdicts"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "scanned < 1",
+          "replace": "scanned < 0",
+          "killedBy": "strict-zero CLI mode refuses findings, empty scans, and malformed analysis payloads with matching text and JSON verdicts"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (raw[\"mode\"] !== \"gate\")",
+          "replace": "if (raw[\"mode\"] === undefined)",
+          "killedBy": "strict-zero CLI mode refuses every configured exception field in proofseam.json across analyze, check, and witness analyze"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "if (strictZero && !Sz.STRICT_ZERO_ACCEPTED_COMMANDS.has(first))",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode refuses --strict-zero on every unsupported command and accepts only analyze, check, and witness analyze"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "      if (preview)\n        return yield* fail(\n          \"usage\",\n          \"--strict-zero cannot be combined with --preview\"\n        );",
+          "replace": "      if (false)\n        return yield* fail(\n          \"usage\",\n          \"--strict-zero cannot be combined with --preview\"\n        );",
+          "killedBy": "strict-zero CLI mode rejects the full matrix of CLI exception flags across analyze, check, and witness analyze under --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "return checkKeys.has(name);",
+          "replace": "return name === \"future\" || checkKeys.has(name);",
+          "killedBy": "strict-zero CLI mode classifies every schema path for both values across all strict commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (raw[\"mode\"] !== \"gate\")",
+          "replace": "if (raw[\"mode\"] === \"advisory\")",
+          "killedBy": "strict-zero CLI mode requires explicit gate mode even when the decoder supplies a default"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "Sz.inspectStrictZeroEnvironment(cwd)",
+          "replace": "Sz.inspectStrictZeroEnvironment(cwd).pipe(E.catch(() => E.succeed({refusals: [], identity: {configDigest: null, configMode: null}, baseline: {path: Sz.DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false}})))",
+          "killedBy": "strict-zero CLI mode requires strict decoding before policy across all analysis entry points"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const after = observeBaseline(root);",
+          "replace": "const after = {path: DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false} as const;",
+          "killedBy": "strict-zero CLI mode tracks baseline creation and removal at every observation across all commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (tool === \"proofseam\" || tool === \"proofseam-witness\")",
+          "replace": "if (tool === \"proofseam\")",
+          "killedBy": "strict-zero CLI mode checks every field of the witness result against the clean report model"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (snap !== undefined && R.isFailure(snap.dec))",
+          "replace": "if (snap !== undefined && R.isFailure(snap.dec) && snap.raw?.[\"witness\"] === undefined)",
+          "killedBy": "strict-zero CLI mode prioritizes directory and schema errors over policy refusals"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (!isDir(path.resolve(root)))",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode prioritizes directory and schema errors over policy refusals"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "configDigest: snap?.digest ?? null",
+          "replace": "configDigest: null",
+          "killedBy": "strict-zero CLI mode reports the exact snapshot and uses it after the file changes"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "return command !== \"witness\";",
+          "replace": "return false;",
+          "killedBy": "strict-zero CLI mode retains generated findings and executes each admitted check"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"gates\", \"gates[].kind\", \"gates[].input\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"gates\", \"gates[].kind\", \"gates[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"contractLocks\", \"contractLocks[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"traceChecks.audits\", \"traceChecks.audits[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "crates.has(dir)",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "ref === port || (id !== undefined && id === traceIdentity(port))",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "id !== undefined && id === traceIdentity(port)",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && O.isSome(c.assaySamples ?? O.none())",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && (c.assay?.length ?? 0) > 0",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && O.isSome(c.auditTimeoutMs ?? O.none())",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "r.configDigest === undefined || r.formula?.configDigest !== undefined",
+          "replace": "r.configDigest === undefined",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        }
+      ]
+    },
+    "packages/core/src/verifier/preflight-lookup.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/tool-path.ts",
+        "packages/core/src/sandbox-diagnostics.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/rust-guard.ts",
+        "packages/core/src/realize/rust-toolchain.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/tool-path.ts",
+          "find": "P.isAbsolute(root) &&",
+          "replace": "",
+          "killedBy": "sandbox preflight and fallback tool lookup searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/tool-path.ts",
+          "find": "[...existing, ...fallback]",
+          "replace": "[...fallback, ...existing]",
+          "killedBy": "sandbox preflight and fallback tool lookup searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "if (APPARMOR_HINT_RE.test(i.detail)) return \"userns-apparmor\";",
+          "replace": "if (false) return \"userns-apparmor\";",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "return i.appArmorRestricted ? \"userns-apparmor\" : \"userns-blocked\";",
+          "replace": "return \"userns-blocked\";",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "Effect.timeout(Duration.seconds(5)),",
+          "replace": "Effect.timeout(Duration.millis(800)),",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/tool-path.ts",
+          "find": "env[\"CARGO_HOME\"], env[\"ELAN_HOME\"]",
+          "replace": "undefined, undefined",
+          "killedBy": "sandbox preflight and fallback tool lookup searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "        800\n      )",
+          "replace": "        5000\n      )",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "OS sandbox preflight timed out:",
+          "replace": "OS sandbox failed:",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "  userns,",
+          "replace": "  userns,X",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "exception at /etc/apparmor.d/bwrap",
+          "replace": "exception at /etc/example",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        }
+      ]
+    },
+    "packages/core/src/witness/effect-runner-nd.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (!collectsEffectImports(nodes)) return [];",
+          "replace": "if (true) return [];",
+          "killedBy": "Effect runner nondeterminism detection reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (svc === \"Clock\" && CLOCK_MEMBERS.has(mem) && !flags.clockFixed)",
+          "replace": "if (false)",
+          "killedBy": "Effect runner nondeterminism detection classifies generated Effect programs with and without nondeterminism at random depth"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (svc === \"Random\" && RANDOM_MEMBERS.has(mem) && !flags.randomFixed)",
+          "replace": "if (false)",
+          "killedBy": "Effect runner nondeterminism detection classifies generated Effect programs with and without nondeterminism at random depth"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "DATETIME_UNSAFE_MEMBERS.has(mem) ||",
+          "replace": "",
+          "killedBy": "Effect runner nondeterminism detection suppresses only the service category provided with a fixed clock or fixed seed"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "name === \"succeed\" ||",
+          "replace": "",
+          "killedBy": "Effect runner nondeterminism detection ignores pure effects, local Effect variables, and shadowed Effect bindings"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "const binding = bindingOf(node);",
+          "replace": "const binding = undefined;",
+          "killedBy": "Effect runner nondeterminism detection ignores pure effects, local Effect variables, and shadowed Effect bindings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "EFFECT_RUN_RE.test(s);",
+          "replace": "false;",
+          "killedBy": "Effect runner nondeterminism detection reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
         }
       ]
     }

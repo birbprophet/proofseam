@@ -478,7 +478,7 @@ export const resolveExpectedPins = (i: {
   });
 };
 
-const auditCmd = (set: SetRes) =>
+const auditCmd = (set: SetRes, snapshot?: C.ProofseamConfig) =>
   Command.make(
     "audit",
     {
@@ -497,7 +497,7 @@ const auditCmd = (set: SetRes) =>
           parseAuditTimeoutMs(ov(cfg.auditTimeoutMs))
         );
         const cwd = path.resolve(ov(cfg.cwd) ?? ".");
-        const config = yield* loadCfg(cwd, ov(cfg.config));
+        const config = snapshot ?? (yield* loadCfg(cwd, ov(cfg.config)));
         const gate = cfg.gate || config?.mode === "gate";
         const es = config?.realize?.crates ?? [];
         const dArg = ov(cfg.crateDir);
@@ -1010,8 +1010,9 @@ const CLI_CTX = E.runSync(
   )
 );
 
-export const runCli = E.fn("Realize.runCli")(function* (
-  av: ReadonlyArray<string>
+const execute = E.fn("Realize.runCli")(function* (
+  av: ReadonlyArray<string>,
+  snapshot?: C.ProofseamConfig
 ): E.fn.Return<CliResult, RealizeCliError> {
   yield* useRes(extractUniqueAuditTimeoutFlag(av));
   let result: CliResult | undefined;
@@ -1020,7 +1021,7 @@ export const runCli = E.fn("Realize.runCli")(function* (
   const set: SetRes = (r) => (result = r);
   const cmd = Command.make("proofseam-realize").pipe(
     Command.withSubcommands([
-      auditCmd(set),
+      auditCmd(set, snapshot),
       verifyCmd(set),
       traceDiffCmd(set),
       traceAuditCmd(set),
@@ -1049,3 +1050,30 @@ export const runCli = E.fn("Realize.runCli")(function* (
   if (helpPath) return { output: usageFor(helpPath), exitCode: 0 };
   return yield* fail("usage", `Missing subcommand\n${USAGE}`);
 });
+
+export const runCli = (av: ReadonlyArray<string>) => execute(av);
+export const runSnapshotAudit = ({
+  cwd,
+  crates,
+  auditTimeoutMs,
+}: {
+  cwd: string;
+  crates: NonNullable<C.ProofseamConfig["realize"]>["crates"];
+  auditTimeoutMs: number | undefined;
+}) =>
+  execute(
+    [
+      "audit",
+      "--gate",
+      "--cwd",
+      cwd,
+      ...(auditTimeoutMs === undefined
+        ? []
+        : ["--audit-timeout-ms", String(auditTimeoutMs)]),
+    ],
+    {
+      version: 1,
+      mode: "gate",
+      realize: { crates: A.map(crates, (crate) => ({ path: crate.path })) },
+    }
+  );
