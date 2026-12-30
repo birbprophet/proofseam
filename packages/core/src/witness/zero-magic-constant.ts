@@ -643,7 +643,10 @@ const tsMutatedNames = (root: unknown): ReadonlySet<string> => {
     if (isRec(node) && Str.endsWith("Pattern")(strProp(node, "type") ?? ""))
       for (const child of jsChildren(node)) target(child);
   };
-  const visit = (node: AstNode): void => {
+  const pending: Array<AstNode> = isRec(root) ? [root] : [];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node === undefined) break;
     const t = strProp(node, "type");
     if (t === "AssignmentExpression") target(node["left"]);
     else if (t === "UpdateExpression") target(node["argument"]);
@@ -660,13 +663,13 @@ const tsMutatedNames = (root: unknown): ReadonlySet<string> => {
       )
         target(listProp(node, "arguments")[0]);
     }
-    for (const child of jsChildren(node)) visit(child);
-  };
-  if (isRec(root)) visit(root);
+    for (const child of jsChildren(node)) pending.push(child);
+  }
   return new Set(out);
 };
 
 const analyzeTsSource = (input: {
+  readonly findings: Array<C.ZeroMagicConstantFinding>;
   readonly file: string;
   readonly source: string;
   readonly language: "typescript" | "javascript";
@@ -707,7 +710,7 @@ const analyzeTsSource = (input: {
     ];
   }
 
-  const findings: Array<C.ZeroMagicConstantFinding> = [];
+  const { findings } = input;
   const emitted = new Set<string>();
   const settled = new Set<unknown>();
   const walked = new Set<unknown>();
@@ -3618,13 +3621,25 @@ export const analyzeZeroMagicConstantSource = (input: {
       policy: input.policy,
     });
   }
-  return analyzeTsSource({
-    file: input.file,
-    source: input.source,
-    language: target,
-    policy: input.policy,
-    ...(input.parsed === undefined ? {} : { parsed: input.parsed }),
-  });
+  const findings: Array<C.ZeroMagicConstantFinding> = [];
+  try {
+    return analyzeTsSource({
+      findings,
+      file: input.file,
+      source: input.source,
+      language: target,
+      policy: input.policy,
+      ...(input.parsed === undefined ? {} : { parsed: input.parsed }),
+    });
+  } catch {
+    findings.push({
+      code: "analyzer-unavailable",
+      file: input.file,
+      category: "syntax-or-target",
+      message: "Math analysis failed before completion",
+    });
+    return findings;
+  }
 };
 
 export const evaluateZeroMagicConstantGate = (
