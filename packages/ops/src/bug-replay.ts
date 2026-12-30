@@ -1428,6 +1428,26 @@ const formatHoldoutReplay = (report: HoldoutReplayReport): string => {
   return `${Arr.join(lines, "\n")}\n`;
 };
 
+const usage = `Usage: bun run packages/ops/src/bug-replay.ts <command> [options]
+  --help
+  summary [--json]
+  export-manifest [--split dev|eval|all] [--out FILE]
+  verify [--source-root DIR] [--json]
+  replay --check-cmd CMD [--check-arg ARG]... [--timeout-ms MS] [--source-root DIR] [--json]
+
+Use --manifest FILE to select a public regression corpus. Neither dev nor eval
+measures overfitting. For verify and replay, choose --split dev|eval|all or
+--holdout-manifest FILE [--holdout-sha256 HEX] [--holdout-details].
+The optional pin is the file's SHA-256 in 64 lowercase hex digits.
+
+Create and keep a real holdout outside the repository and source root.
+Default output never names holdout entries. --holdout-details reveals them.
+Keep the file and logs private.
+Private JSON: {"version":1,"mutations":[...]} with at least one entry.
+Entry fields: id, sourceRef, provenance, subsystem, ladder, oracle,
+knownBadSoundness, file, find, replace, expectedOutcome.
+`;
+
 export const runBugReplayCli = (input: {
   readonly argv: ReadonlyArray<string>;
   readonly repoRoot?: string;
@@ -1438,12 +1458,15 @@ export const runBugReplayCli = (input: {
   readonly stderr: string;
 }> =>
   Effect.gen(function* () {
+    if (input.argv.length === 1 && input.argv[0] === "--help") {
+      return { exitCode: 0, stdout: usage, stderr: "" };
+    }
     const parsed = parseBugReplayArgs(input.argv);
     if (Result.isFailure(parsed)) {
       return {
         exitCode: 2,
         stdout: "",
-        stderr: `error: ${parsed.failure}\n`,
+        stderr: `error: ${parsed.failure}\n\n${usage}`,
       };
     }
     const command = parsed.success;

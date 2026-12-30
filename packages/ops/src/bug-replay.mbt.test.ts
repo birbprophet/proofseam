@@ -389,6 +389,55 @@ it.effect(
 );
 
 it.effect(
+  "CLI help and usage errors list every command and flag on the expected stream",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          request: ["help", "missing", "unknown", "bad_flag"] as const,
+        },
+        prop: ({ request }) =>
+          Effect.gen(function* () {
+            const argv = {
+              help: ["--help"],
+              missing: [],
+              unknown: ["unknown"],
+              bad_flag: ["verify", "--nope"],
+            }[request];
+            const res = yield* runBugReplayCli({ argv });
+            const help = request === "help";
+            assert.strictEqual(res.exitCode, help ? 0 : 2);
+            assert.strictEqual(help ? res.stderr : res.stdout, "");
+            const output = help ? res.stdout : res.stderr;
+            for (const token of [
+              "Usage:",
+              "summary",
+              "verify",
+              "export-manifest",
+              "replay",
+              "--help",
+              "--manifest",
+              "--source-root",
+              "--split",
+              "--out",
+              "--check-cmd",
+              "--check-arg",
+              "--timeout-ms",
+              "--json",
+              "--holdout-manifest",
+              "--holdout-sha256",
+              "--holdout-details",
+            ]) {
+              assert.strictEqual(Str.includes(token)(output), true, token);
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed");
+    }),
+  TIMEOUT
+);
+
+it.effect(
   "parseBugReplayArgs validates all subcommands and fails closed on invalid or legacy flags",
   () =>
     Effect.gen(function* () {
