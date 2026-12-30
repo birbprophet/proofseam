@@ -21958,8 +21958,8 @@
         },
         {
           "file": "packages/ops/src/specs-anchors-runner.ts",
-          "find": "task.mode !== \"run\" && task.mode !== \"queued\"",
-          "replace": "task.mode === \"todo\"",
+          "find": "if (task.mode !== \"run\" && task.mode !== \"queued\") return [];",
+          "replace": "if (task.mode !== \"run\" && task.mode !== \"queued\") return task.type === \"suite\" ? [task] : [];",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         },
         {
