@@ -179,6 +179,16 @@ it.effect(
                 `#!/bin/sh\necho property-sentinel >&2\n${failure}\n`,
                 { mode: 0o755 }
               );
+              fs.writeFileSync(
+                path.join(bin, "lean"),
+                "#!/bin/sh\necho 0123456789abcdef\n",
+                { mode: 0o755 }
+              );
+              fs.writeFileSync(
+                path.join(bin, "pbt.trace"),
+                '{"outputs":"0123456789abcdef"}'
+              );
+              fs.writeFileSync(path.join(bin, "pbt.hash"), "0123456789abcdef");
               const result = spawnSync("bun", [script], {
                 cwd: root,
                 encoding: "utf8",
@@ -204,6 +214,133 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  60_000
+);
+
+it.effect(
+  "lean:check rejects a restored passing binary after a failing rebuild in both modes",
+  () =>
+    Effect.gen(function* () {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "lean-restore-"));
+      try {
+        const script = "packages/ops/src/lean-check.ts";
+        const lean = path.join(root, "lean");
+        const source = path.join(lean, "pbt/plausiblecheck.lean");
+        const binary = path.join(lean, ".lake/build/bin/pbt");
+        const saved = path.join(root, "saved");
+        fs.mkdirSync(path.dirname(source), { recursive: true });
+        fs.mkdirSync(path.dirname(path.join(root, script)), {
+          recursive: true,
+        });
+        fs.symlinkSync(
+          path.join(REPO_ROOT, "node_modules"),
+          path.join(root, "node_modules")
+        );
+        for (const file of [script, "lean/lean-toolchain"]) {
+          fs.copyFileSync(path.join(REPO_ROOT, file), path.join(root, file));
+        }
+        fs.writeFileSync(
+          path.join(lean, "lakefile.toml"),
+          `name = "demo"
+[leanOptions]
+warningAsError = true
+autoImplicit = false
+relaxedAutoImplicit = false
+[[lean_lib]]
+name = "proofseam"
+[[lean_lib]]
+name = "Assay"
+[[lean_exe]]
+name = "pbt"
+srcDir = "pbt"
+root = "plausiblecheck"
+`
+        );
+        for (const name of ["proofseam", "Assay"]) {
+          fs.writeFileSync(path.join(lean, `${name}.lean`), "import Std\n");
+        }
+        fs.writeFileSync(
+          source,
+          'def main : IO Unit := do\n  IO.println "old-program"\n'
+        );
+        const args = ["build", "--wfail", "proofseam", "Assay", "pbt"];
+        let env = process.env;
+        let build = spawnSync("lake", args, { cwd: lean, encoding: "utf8" });
+        if (
+          build.error &&
+          "code" in build.error &&
+          build.error.code === "ENOENT"
+        ) {
+          const bin = path.join(root, "bin");
+          fs.mkdirSync(bin);
+          const tool = (name: string, body: string) =>
+            fs.writeFileSync(
+              path.join(bin, name),
+              `#!/bin/sh\nset -eu\n${body}\n`,
+              { mode: 0o755 }
+            );
+          tool("leanchecker", "exit 0");
+          tool("rustc", "exit 0");
+          tool("lean", "sha256sum .lake/build/bin/pbt | cut -c1-16");
+          tool(
+            "lake",
+            `src=pbt/plausiblecheck.lean
+out=.lake/build/bin/pbt
+lib=.lake/build/lib/lean
+mkdir -p .lake/build/bin "$lib"
+cmp -s "$src" "$lib/plausiblecheck.olean" && exit 0
+case "$*" in *--no-build*) exit 1 ;; esac
+cp "$src" "$lib/plausiblecheck.olean"
+touch "$lib/proofseam.olean" "$lib/Assay.olean"
+echo '#!/bin/sh' > "$out"
+echo 'echo old-program' >> "$out"
+if grep -q sentinel "$src"; then echo 'echo sentinel >&2; exit 1' >> "$out"; fi
+chmod +x "$out"
+hash=$(lean)
+printf '%s' "$hash" > "$out.hash"
+printf '{"outputs":"%s"}' "$hash" > "$out.trace"`
+          );
+          env = {
+            ...env,
+            ELAN_HOME: root,
+            PATH: `${bin}${path.delimiter}${env.PATH ?? ""}`,
+          };
+          build = spawnSync("lake", args, { cwd: lean, env, encoding: "utf8" });
+        }
+        assert.strictEqual(build.status, 0, build.stdout + build.stderr);
+        const copy = (from: string, to: string) => {
+          const result = spawnSync("cp", ["-p", from, to], {
+            encoding: "utf8",
+          });
+          assert.strictEqual(result.status, 0, result.stderr);
+        };
+        copy(binary, saved);
+        fs.appendFileSync(source, '  throw (IO.userError "sentinel")\n');
+        for (const restored of [false, true]) {
+          if (restored) copy(saved, binary);
+          const verdict = yield* exhaustive({
+            axes: { prebuilt: ["0", "1"] },
+            prop: ({ prebuilt }) =>
+              Effect.sync(() => {
+                const result = spawnSync("bun", [script], {
+                  cwd: root,
+                  encoding: "utf8",
+                  env: { ...env, PROOFSEAM_LEAN_PREBUILT: prebuilt },
+                });
+                assert.strictEqual(result.status, 1, result.stderr);
+                assert.include(
+                  result.stderr,
+                  restored ? "pbt differs from Lake link output" : "sentinel"
+                );
+                if (restored) assert.notInclude(result.stdout, "old-program");
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        }
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
     }),
   60_000
 );

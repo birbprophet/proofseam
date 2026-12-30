@@ -639,6 +639,19 @@ const runMain = async (): Promise<void> => {
     fail(`lean:check: stale olean modules ${Arr.join(stale, ", ")}`);
 
   const pbt = join(leanDir, ".lake", "build", "bin", "pbt");
+  const trace = Schema.decodeSync(
+    Schema.fromJsonString(Schema.Struct({ outputs: Schema.NonEmptyString }))
+  )(readFileSync(`${pbt}.trace`, "utf8"));
+  const actualHash = Str.trim(
+    await capture(
+      "lean",
+      ["--stdin"],
+      'import Lake.Build.Trace\n#eval show IO Unit from do IO.println (← Lake.computeFileHash ".lake/build/bin/pbt")\n',
+      60_000
+    )
+  );
+  if (actualHash !== trace.outputs)
+    fail("lean:check: pbt differs from Lake link output");
   process.stdout.write(await capture(pbt, [], undefined, 60_000));
 
   const targetNames = Arr.join(

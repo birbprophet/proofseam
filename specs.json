@@ -28228,6 +28228,12 @@
           "find": "process.stdout.write(await capture(pbt, [], undefined, 60_000));",
           "replace": "void pbt;",
           "killedBy": "lean:check propagates property program failures after normal and prebuilt builds"
+        },
+        {
+          "file": "packages/ops/src/lean-check.ts",
+          "find": "actualHash !== trace.outputs",
+          "replace": "readFileSync(`${pbt}.hash`, \"utf8\") !== trace.outputs",
+          "killedBy": "lean:check rejects a restored passing binary after a failing rebuild in both modes"
         }
       ]
     },
@@ -28412,6 +28418,18 @@
           "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
           "find": "if (!hasKey(matrix, \"exclude\")) return rows;",
           "replace": "if (true) return rows;",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "for (const row of rows) {",
+          "replace": "for (const row of Arr.filter(rows, (item) => hasKey(item, key))) {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "rows[i] = { ...rows[i], ...entry };",
+          "replace": "rows[i] = { ...rows[i] };",
           "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
         }
       ]

@@ -422,6 +422,20 @@ strategy:
         os: ${label}`,
     alwaysBad: false,
   },
+  matrixExtended: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {arch: [x64, arm], include: [{os: ${label}}]}`,
+    alwaysBad: false,
+  },
+  matrixMixed: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    arch: [x64, arm]
+    include: [{extra: a}, {arch: arm, os: ${label}}, {arch: x64, os: ubuntu-latest}, {extra: b}, {arch: other, os: ubuntu-latest}]`,
+    alwaysBad: false,
+  },
   matrixInherited: {
     render: (label: string) => `runs-on: \${{ matrix.os }}
 strategy:
@@ -559,6 +573,15 @@ strategy:
     os: [ubuntu-latest]
     include:
       - ubuntu-latest`,
+  missingAxis: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {arch: [x64, arm]}`,
+  missingFinalRunner: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {arch: [x64, arm], include: [{arch: x64, os: ubuntu-latest}, {extra: a}, {arch: other, os: ubuntu-latest}]}`,
+  standaloneAfterExtension: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {arch: [x64], include: [{os: ubuntu-latest}, {arch: arm}]}`,
   matrixIncludeWithOtherAxes: `runs-on: \${{ matrix.os }}
 strategy:
   matrix:
