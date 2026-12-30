@@ -7,11 +7,14 @@ import { assert, it } from "@effect/vitest";
 import { parseCliArgs } from "@milkenjoyer/formal/cli";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
+import * as R from "effect/Result";
+import * as S from "effect/Schema";
+import { init, Z3_lbool } from "z3-solver";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
-import manifest from "../package.json" with { type: "json" };
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
 import { isFormalHelp } from "./formal-runner.ts";
+import { makeZ3Runner } from "./stateful-drift.ts";
 
 it.live(
   "formal help selection agrees with the installed parser across flag combinations",
@@ -47,7 +50,56 @@ it.live(
     })
 );
 
+it.live("only explicit Z3 false establishes unsatisfiability", () =>
+  Effect.gen(function* () {
+    const api = yield* Effect.promise(() => init());
+    const verdict = yield* exhaustive({
+      axes: { status: [Z3_lbool.Z3_L_FALSE, Z3_lbool.Z3_L_UNDEF, -2, 2, 3] },
+      prop: ({ status }) =>
+        Effect.gen(function* () {
+          const runner = makeZ3Runner(() =>
+            Promise.resolve({
+              ...api,
+              Z3: {
+                ...api.Z3,
+                optimize_check: () => Promise.resolve(Number(status)),
+              },
+            })
+          );
+          const result = yield* Effect.result(
+            runner("(assert false)", 1, 60_000, String)
+          );
+          if (status === Z3_lbool.Z3_L_FALSE)
+            assert.deepStrictEqual(result, R.succeed(null));
+          else {
+            assert.isTrue(R.isFailure(result));
+            if (R.isFailure(result))
+              assert.include(result.failure, "Z3 unknown");
+          }
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+  })
+);
+
 const cli = fileURLToPath(new URL("../", import.meta.url));
+const decodeManifest = S.decodeUnknownSync(
+  S.fromJsonString(
+    S.Struct({
+      name: S.NonEmptyString,
+      version: S.NonEmptyString,
+      bin: S.Struct({
+        cli: S.NonEmptyString,
+        proofseam: S.NonEmptyString,
+        "proofseam-witness": S.NonEmptyString,
+      }),
+      files: S.NonEmptyArray(S.NonEmptyString),
+      type: S.Literal("module"),
+      exports: S.Record(S.String, S.Json),
+      dependencies: S.Record(S.String, S.NonEmptyString),
+    })
+  )
+);
 const omitted = new Set([
   "@effect/ui-opentui",
   "@milkenjoyer/formal",
@@ -64,6 +116,9 @@ it.live(
   () =>
     withConsumer((dir) =>
       Effect.gen(function* () {
+        const manifest = decodeManifest(
+          fs.readFileSync(path.join(cli, "package.json"), "utf8")
+        );
         const stage = path.join(dir, "stage");
         const consumer = path.join(dir, "consumer");
         fs.mkdirSync(consumer);
@@ -113,6 +168,17 @@ it.live(
             fs.existsSync(path.join(consumer, "node_modules", pkg))
           );
         putFile(consumer)("value.ts", "export const value = 1;\n");
+        putFile(consumer)("specs.json", "{}");
+        const shape = { x: { min: 0, max: 1 } };
+        putFile(consumer)(
+          "migration.json",
+          JSON.stringify({
+            kind: "migration",
+            seamId: "example",
+            base: shape,
+            head: shape,
+          })
+        );
         const verdict = yield* exhaustive({
           axes: {
             scenario: [
@@ -123,6 +189,16 @@ it.live(
                 args: ["analyze", "--include", "value.ts", "--json"],
                 code: 0,
                 match: '"scannedFiles":1',
+              },
+              {
+                args: ["check", "--json"],
+                code: 2,
+                match: "npm install @milkenjoyer/formal@",
+              },
+              {
+                args: ["gate", "stateful-drift", "migration.json", "--json"],
+                code: 1,
+                match: "npm install z3-solver@",
               },
               {
                 args: ["formal"],
@@ -144,7 +220,9 @@ it.live(
               assert.isUndefined(result.error);
               assert.strictEqual(result.status, scenario.code, result.stderr);
               assert.include(
-                scenario.code === 0 ? result.stdout : result.stderr,
+                scenario.args[0] === "formal" && scenario.code === 1
+                  ? result.stderr
+                  : result.stdout,
                 scenario.match
               );
             }),

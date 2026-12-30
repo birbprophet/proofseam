@@ -370,9 +370,9 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
           )
         );
         yield* checkZ3Error(Z3, session, fail);
-        if (status === Z3_lbool.Z3_L_UNDEF)
+        if (status === Z3_lbool.Z3_L_FALSE) return null;
+        if (status !== Z3_lbool.Z3_L_TRUE)
           return yield* E.fail(fail("Z3 unknown"));
-        if (status !== Z3_lbool.Z3_L_TRUE) return null;
         return yield* E.acquireUseRelease(
           E.gen(function* () {
             const model = yield* syncSession(session, fail, () =>

@@ -9143,6 +9143,12 @@
       ],
       "breaks": [
         {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "if (status !== Z3_lbool.Z3_L_TRUE)\n          return yield* E.fail(fail(\"Z3 unknown\"));",
+          "replace": "if (status !== Z3_lbool.Z3_L_TRUE) return null;",
+          "killedBy": "only explicit Z3 false establishes unsatisfiability"
+        },
+        {
           "file": "packages/cli/src/formal-runner.ts",
           "find": "R.isSuccess(parsed) && parsed.success.values.help === true",
           "replace": "false",
