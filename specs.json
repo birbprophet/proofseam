@@ -28659,6 +28659,12 @@
       "breaks": [
         {
           "file": "packages/ops/src/bug-replay.ts",
+          "find": "recorded !== row.actualOutcome",
+          "replace": "recorded === \"killed\" && recorded !== row.actualOutcome",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
           "find": "!digestsEqualConstantTime(manifestSha256, expectedSha256)",
           "replace": "false",
           "killedBy": "private holdout hook verifies and replays temp manifests with and without SHA-256 pin and refuses bad digests"

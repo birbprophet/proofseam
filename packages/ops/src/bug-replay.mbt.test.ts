@@ -605,6 +605,16 @@ it.effect(
 
       const summary: EscalationSummary = computeEscalationSummary(manifest);
       assert.strictEqual(summary.total, 25);
+      assert.strictEqual(
+        Arr.filter(manifest.mutations, (e) => e.recordedOutcome === "killed")
+          .length,
+        21
+      );
+      assert.strictEqual(
+        Arr.filter(manifest.mutations, (e) => e.recordedOutcome === "survived")
+          .length,
+        4
+      );
       assert.strictEqual(summary.devCount, 20);
       assert.strictEqual(summary.evalCount, 5);
       assert.strictEqual(summary.evalRatio, 0.2);
@@ -825,6 +835,55 @@ it.effect(
           },
         });
         assert.strictEqual(survivorCli.exitCode, 1);
+        const argv = [
+          "replay",
+          "--manifest",
+          manifestPath,
+          "--source-root",
+          dir,
+          "--split",
+          "all",
+          "--check-cmd",
+          "check",
+          "--compare-recorded",
+          "--json",
+        ];
+        const incomplete = yield* runBugReplayCli({ argv });
+        assert.strictEqual(incomplete.exitCode, 1);
+        assert.include(incomplete.stderr, "missing recorded outcome");
+        fs.writeFileSync(
+          manifestPath,
+          JSON.stringify({
+            ...sample,
+            mutations: Arr.map(sample.mutations, (entry) => ({
+              ...entry,
+              recordedOutcome: entry.id === first.id ? "survived" : "killed",
+            })),
+          })
+        );
+        for (const missed of [
+          [first.id],
+          [],
+          [first.id, "case-b"],
+          ["case-b"],
+        ]) {
+          const result = yield* runBugReplayCli({
+            argv,
+            deps: {
+              runCheck: ({ mutationId }) =>
+                observedCheck(
+                  Arr.findFirst(
+                    sample.mutations,
+                    (e) => e.id === mutationId && !missed.includes(e.id)
+                  ).pipe(Option.getOrUndefined)
+                ),
+            },
+          });
+          const matches = missed.length === 1 && missed[0] === first.id;
+          assert.strictEqual(result.exitCode, matches ? 0 : 1, result.stderr);
+          assert.include(result.stdout, '"survived": ' + String(missed.length));
+          if (matches) assert.include(result.stdout, '"mismatchedExpected": 1');
+        }
 
         for (const entry of sample.mutations) {
           const live = fs.readFileSync(path.join(dir, entry.file), "utf8");

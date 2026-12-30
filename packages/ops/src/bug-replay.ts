@@ -109,6 +109,7 @@ export type HoldoutEntry = typeof HoldoutEntrySchema.Type;
 export const BugReplayEntrySchema = S.Struct({
   ...BugReplayEntryCoreFields,
   split: BugSplitSchema,
+  recordedOutcome: S.optionalKey(ExpectedOutcomeSchema),
 });
 export type BugReplayEntry = typeof BugReplayEntrySchema.Type;
 
@@ -165,6 +166,7 @@ export const BugReplayRunCommandSchema = S.Struct({
     S.NonEmptyString.check(S.isPattern(SHA256_HEX_RE))
   ),
   holdoutDetails: S.optionalKey(S.Boolean),
+  compareRecorded: S.optionalKey(S.Boolean),
   checkCmd: S.NonEmptyString,
   checkArgs: S.Array(S.String),
   timeoutMs: PositiveInt,
@@ -258,6 +260,7 @@ interface HoldoutReplayReport {
 export interface BugReplayExecutionReport {
   readonly split: BugSplitFilter;
   readonly summary: EscalationSummary;
+  readonly changedOutcomes: ReadonlyArray<string>;
   readonly replay: MutationReplayReport;
   readonly byLadder: LadderTotals;
   readonly ok: boolean;
@@ -1069,13 +1072,17 @@ export const runBugReplay = (input: {
         );
         const raw = yield* readUtf8File(options.manifestPath);
         const manifest = yield* parseBugReplayManifest(raw);
+        if (options.compareRecorded && options.split !== "all")
+          return yield* Result.fail("--compare-recorded requires --split all");
         const projected = yield* toKcheckBenchManifest({
           manifest,
           split: options.split,
         });
         const summary = computeEscalationSummary(manifest);
-        const entriesById = new Map<string, HoldoutEntry>();
+        const entriesById = new Map<string, BugReplayEntry>();
         for (const entry of manifest.mutations) {
+          if (options.compareRecorded && entry.recordedOutcome === undefined)
+            return yield* Result.fail("missing recorded outcome");
           entriesById.set(entry.id, entry);
         }
         return { projected, summary, entriesById };
@@ -1091,12 +1098,25 @@ export const runBugReplay = (input: {
       ...(input.deps === undefined ? {} : { deps: input.deps }),
       redactErrors: false,
     });
+    const changedOutcomes = Arr.map(
+      Arr.filter(replay.results, (row) => {
+        const recorded = prepared.entriesById.get(row.id)?.recordedOutcome;
+        return recorded !== undefined && recorded !== row.actualOutcome;
+      }),
+      (row) => row.id
+    );
     return {
+      changedOutcomes,
       split: options.split,
       summary: prepared.summary,
       replay,
       byLadder,
-      ok: replay.ok,
+      ok:
+        replay.sourceUnchanged &&
+        replay.timedOut === 0 &&
+        replay.total === prepared.projected.mutations.length &&
+        changedOutcomes.length === 0 &&
+        (options.compareRecorded === true || replay.ok),
     };
   });
 
@@ -1201,6 +1221,7 @@ export const parseBugReplayArgs = (
     let checkCmd: string | undefined;
     const checkArgs: Array<string> = [];
     let timeoutMs: number | undefined;
+    let compareRecorded = false;
     let json = false;
 
     const allowHoldout = mode === "verify" || mode === "replay";
@@ -1290,6 +1311,14 @@ export const parseBugReplayArgs = (
         i += 1;
         continue;
       }
+      if (
+        mode === "replay" &&
+        arg === "--compare-recorded" &&
+        !compareRecorded
+      ) {
+        compareRecorded = true;
+        continue;
+      }
       if (arg === "--json") {
         json = true;
         continue;
@@ -1311,6 +1340,11 @@ export const parseBugReplayArgs = (
       );
     }
 
+    if (
+      compareRecorded &&
+      (holdoutManifestPath !== undefined || split !== "all")
+    )
+      return yield* Result.fail("--compare-recorded requires --split all");
     const resolvedManifest = manifestPath ?? DEFAULT_BUG_REPLAY_MANIFEST_PATH;
     if (mode === "summary") {
       return yield* Result.mapError(
@@ -1353,6 +1387,7 @@ export const parseBugReplayArgs = (
         ...(holdoutManifestPath === undefined ? {} : { holdoutManifestPath }),
         ...(holdoutSha256 === undefined ? {} : { holdoutSha256 }),
         ...(holdoutDetails ? { holdoutDetails: true } : {}),
+        ...(compareRecorded ? { compareRecorded } : {}),
         checkCmd,
         checkArgs,
         timeoutMs: timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -1435,6 +1470,9 @@ The trusted check runs unsandboxed with the operator's own rights.
 Run the same checks in each copy. Exit 0 with fd 3 empty on success.
 Only for a recognized failure, write JSON.stringify([ladder,oracle]) plus
 one newline to fd 3 and exit 1. Use another exit for infrastructure errors.
+Replay requires the expected outcome for each entry by default.
+Use --split all --compare-recorded to check every public recordedOutcome
+for changes in either direction. The nested replay still reports all misses.
 The unmodified baseline must pass. stdout and stderr are ignored.
 Private JSON: {"version":1,"mutations":[...]} with at least one entry.
 Entry fields: id, sourceRef, provenance, subsystem, ladder, oracle,
@@ -1620,7 +1658,7 @@ export const runBugReplayCli = (input: {
     }
     const stdout = command.json
       ? `${encodeJsonPretty(replayOutcome.success)}\n`
-      : `${formatEscalationSummary(replayOutcome.success.summary)}${formatMutationReport(replayOutcome.success.replay)}`;
+      : `${formatEscalationSummary(replayOutcome.success.summary)}${formatMutationReport(replayOutcome.success.replay)}changed_outcomes=${Arr.join(replayOutcome.success.changedOutcomes, ",")} ok=${String(replayOutcome.success.ok)}\n`;
     return {
       exitCode: replayOutcome.success.ok ? 0 : 1,
       stdout,
