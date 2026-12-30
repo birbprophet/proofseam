@@ -5,7 +5,7 @@ import * as vm from "node:vm";
 
 import { assert } from "@effect/vitest";
 import { checkTape, exploreModel } from "@milkenjoyer/formal/mbt";
-import type * as C from "@proofseam/core/contract";
+import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Num from "effect/Number";
@@ -19,6 +19,7 @@ import { exhaustive } from "../exhaustive.fake.ts";
 import { partitionControls } from "../split-suite.fake.ts";
 import { checkTapeRuns, type Tape } from "../tape-replay.fake.ts";
 import { collectDiagnostics, runAnalyze } from "./dx.ts";
+import { parseSourceSync } from "./js-parse.ts";
 import { controls } from "./obligation-controls.fake.ts";
 import * as W from "./obligation-tautology.ts";
 
@@ -4120,7 +4121,7 @@ it.effect(
             copiesEagerly,
           });
         const isSpent = (copiesEagerly: boolean, limit: number) =>
-          analyze(copiesEagerly, limit)[0]?.offset === 0;
+          analyze(copiesEagerly, limit)[0]?.budget !== undefined;
         const found = analyze(false);
         assert.deepStrictEqual(found, analyze(true), source);
         let [low, high] = [0, 1 << 20];
@@ -6639,13 +6640,233 @@ it.effect(
               source,
               workLimit,
             });
-            assert.deepStrictEqual(
-              findings,
-              workLimit === 0 ? [{ kind: "unresolved", offset: 0 }] : []
-            );
+            if (workLimit === 0) {
+              assert.strictEqual(findings.length, 1);
+              assert.strictEqual(findings[0]?.kind, "unresolved");
+              assert.strictEqual(findings[0]?.offset, 0);
+              assert.strictEqual(findings[0]?.budget?.workLimit, 0);
+              assert.isAbove(findings[0]?.budget?.steps ?? 0, 0);
+            } else assert.deepStrictEqual(findings, []);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   600_000
+);
+
+it.effect(
+  "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes",
+  () =>
+    Effect.gen(function* () {
+      const buildBudgetProgram = (depth: number, padLines: number) => {
+        const padding = Str.repeat(padLines)("\n");
+        const helper = Arr.join(
+          Arr.reverse(
+            Arr.makeBy(
+              depth,
+              (i) => `const f${i} = (x) => { f${i + 1}(x); f${i + 1}(x); };`
+            )
+          ),
+          "\n"
+        );
+        return `${IMPORTS}${padding}const f${depth} = (x) => x;\n${helper}\n${prop("f0(target);")}`;
+      };
+      const lineOfOffset = (source: string, offset: number): number =>
+        Str.split("\n")(Str.slice(0, offset)(source)).length;
+
+      const verdict = yield* exhaustive({
+        axes: {
+          depth: [4, 5],
+          padLines: [0, 3, 7],
+          workLimit: [250, 450],
+          eager: [0, 1],
+        },
+        prop: ({ depth, eager, padLines, workLimit }) =>
+          Effect.sync(() => {
+            const filename = "budget.mbt.test.ts";
+            const baseSource = buildBudgetProgram(depth, 0);
+            const source = buildBudgetProgram(depth, padLines);
+
+            const baseExhausted = W.detectTautologicalObligations({
+              filename,
+              source: baseSource,
+              workLimit,
+              copiesEagerly: eager === 1,
+            });
+            const exhausted = W.detectTautologicalObligations({
+              filename,
+              source,
+              workLimit,
+              copiesEagerly: eager === 1,
+            });
+            assert.strictEqual(exhausted.length, 1, source);
+            const finding = exhausted[0];
+            assert.isDefined(finding);
+            assert.strictEqual(finding.kind, "unresolved");
+            assert.isAbove(finding.offset, 0, source);
+            assert.strictEqual(
+              finding.offset,
+              (baseExhausted[0]?.offset ?? 0) + padLines,
+              source
+            );
+            assert.match(Str.slice(finding.offset)(source), /^f\d+\(/u);
+            assert.isDefined(finding.budget);
+            assert.strictEqual(finding.budget.workLimit, workLimit);
+            assert.isAbove(finding.budget.steps, workLimit);
+
+            const expectedLine = lineOfOffset(source, finding.offset);
+            assert.isAbove(expectedLine, 1);
+            const diags = collectDiagnostics({
+              filename,
+              source,
+              obligationWorkLimit: workLimit,
+            });
+            assert.strictEqual(diags.length, 1);
+            assert.strictEqual(diags[0]?.code, UNRESOLVED);
+            assert.strictEqual(diags[0]?.line, expectedLine);
+            assert.strictEqual(
+              diags[0]?.message,
+              C.formatObligationBudgetMessage(finding.budget)
+            );
+            assert.include(diags[0]?.message ?? "", "work-limit budget");
+            assert.include(
+              diags[0]?.message ?? "",
+              String(finding.budget.steps)
+            );
+            assert.include(diags[0]?.message ?? "", String(workLimit));
+
+            const resolved = W.detectTautologicalObligations({
+              filename,
+              source,
+              workLimit: 2_000_000,
+              copiesEagerly: eager === 1,
+            });
+            assert.deepStrictEqual(
+              Arr.map(resolved, (f) => ({ kind: f.kind, budget: f.budget })),
+              [{ kind: "vacuous-property", budget: undefined }]
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+      const baseSource = buildBudgetProgram(4, 2);
+      const zeroBudget = W.detectTautologicalObligations({
+        filename: "zero.mbt.test.ts",
+        source: baseSource,
+        workLimit: 0,
+      });
+      assert.strictEqual(zeroBudget.length, 1);
+      const zeroFinding = zeroBudget[0];
+      assert.isDefined(zeroFinding);
+      assert.strictEqual(zeroFinding.kind, "unresolved");
+      assert.strictEqual(zeroFinding.offset, 0);
+      assert.isDefined(zeroFinding.budget);
+      assert.strictEqual(zeroFinding.budget.workLimit, 0);
+      assert.isAbove(zeroFinding.budget.steps, 0);
+      const zeroDiags = collectDiagnostics({
+        filename: "zero.mbt.test.ts",
+        source: baseSource,
+        obligationWorkLimit: 0,
+      });
+      assert.strictEqual(zeroDiags.length, 1);
+      assert.strictEqual(zeroDiags[0]?.code, UNRESOLVED);
+      assert.strictEqual(zeroDiags[0]?.line, 1);
+      assert.strictEqual(
+        zeroDiags[0]?.message,
+        C.formatObligationBudgetMessage(zeroFinding.budget)
+      );
+
+      const nanFindings = W.detectTautologicalObligations({
+        filename: "nan.mbt.test.ts",
+        source: baseSource,
+        workLimit: Number.NaN,
+      });
+      assert.deepStrictEqual(nanFindings, [{ kind: "unresolved", offset: 0 }]);
+
+      const parseErrSource = "checkTape({ gen: (t) => 1, prop: (x) => {";
+      const parseFindings = W.detectTautologicalObligations({
+        filename: "parse.mbt.test.ts",
+        source: parseErrSource,
+      });
+      assert.deepStrictEqual(parseFindings, [
+        { kind: "unresolved", offset: 0 },
+      ]);
+      const parseDiags = collectDiagnostics({
+        filename: "parse.mbt.test.ts",
+        source: parseErrSource,
+      });
+      assert.strictEqual(parseDiags.length, 1);
+      assert.strictEqual(parseDiags[0]?.code, UNRESOLVED);
+      assert.strictEqual(parseDiags[0]?.line, 1);
+      assert.strictEqual(parseDiags[0]?.message, "Unresolved proof obligation");
+      assert.notInclude(parseDiags[0]?.message ?? "", "work-limit");
+      assert.notInclude(parseDiags[0]?.message ?? "", "budget");
+
+      const recipe = Option.getOrUndefined(C.explainDiagnostic(UNRESOLVED));
+      assert.isDefined(recipe);
+      assert.include(recipe.summary, "work-limit budget");
+
+      const crashSource =
+        "checkTape({ gen: () => 1, prop: (x) => assert(x === 1) });";
+      const makeCrashingParsed = (throwOn: number) => {
+        const realParsed = parseSourceSync({
+          filename: "crash.mbt.test.ts",
+          source: crashSource,
+        });
+        const body = realParsed.program["body"];
+        if (!Arr.isArray(body)) throw new Error("expected body array");
+        const stmt: unknown = body[0];
+        if (
+          typeof stmt !== "object" ||
+          stmt === null ||
+          !("expression" in stmt)
+        )
+          throw new Error("expected statement object");
+        const expr: unknown = stmt.expression;
+        if (typeof expr !== "object" || expr === null || !("arguments" in expr))
+          throw new Error("expected call expression object");
+        const args: unknown = expr.arguments;
+        let reads = 0;
+        let threw = false;
+        Object.defineProperty(expr, "arguments", {
+          configurable: true,
+          enumerable: true,
+          get: () => {
+            reads += 1;
+            if (reads === throwOn) {
+              threw = true;
+              throw new Error("synthetic analyzer crash");
+            }
+            return args;
+          },
+        });
+        return { parsed: realParsed, didThrow: () => threw };
+      };
+      const crashCase = makeCrashingParsed(7);
+      const crashFindings = W.analyzeObligations({
+        parsed: crashCase.parsed,
+        source: crashSource,
+        workLimit: 100_000,
+      });
+      assert.isTrue(crashCase.didThrow());
+      assert.deepStrictEqual(crashFindings, [
+        { kind: "unresolved", offset: 0 },
+      ]);
+
+      const dxCrash = makeCrashingParsed(8);
+      const crashDiags = collectDiagnostics({
+        filename: "crash.mbt.test.ts",
+        source: crashSource,
+        parsed: dxCrash.parsed,
+        obligationWorkLimit: 100_000,
+      });
+      assert.isTrue(dxCrash.didThrow());
+      assert.strictEqual(crashDiags.length, 1);
+      assert.strictEqual(crashDiags[0]?.code, UNRESOLVED);
+      assert.strictEqual(crashDiags[0]?.line, 1);
+      assert.strictEqual(crashDiags[0]?.message, "Unresolved proof obligation");
+      assert.notInclude(crashDiags[0]?.message ?? "", "work-limit");
+      assert.notInclude(crashDiags[0]?.message ?? "", "budget");
+    }),
+  60_000
 );

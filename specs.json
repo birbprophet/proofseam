@@ -12966,7 +12966,8 @@
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
         "packages/core/src/witness/obligation-controls.fake.ts",
-        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts",
+        "packages/core/src/contract/text.ts"
       ],
       "breaks": [
         {
@@ -13208,6 +13209,42 @@
           "find": "const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];",
           "replace": "const item = variant[0];",
           "killedBy": "checks representative falsifiable obligations at their replay seeds"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.offset = site === null ? 0 : X.startOf(site);",
+          "replace": "budgetState.offset = 0;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };",
+          "replace": "budgetState.hit = undefined;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit)) return [{ kind: \"unresolved\", offset: 0 }];",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit !== undefined",
+          "replace": "false",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (budget !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "`Unresolved proof obligation: work-limit budget exhausted (${String(detail.steps)} steps used, limit ${String(detail.workLimit)}). Split the file or simplify the obligation so analysis finishes within budget.`",
+          "replace": "\"Unresolved proof obligation\"",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],
       "timeoutSeconds": 120

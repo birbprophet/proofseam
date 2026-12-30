@@ -474,6 +474,7 @@ interface DiagnosticInput {
   readonly governedConfigModules?: ReadonlyArray<string> | undefined;
   readonly liveStateCalls?: ReadonlyArray<string> | undefined;
   readonly parsed?: JsParseResult | undefined;
+  readonly obligationWorkLimit?: number | undefined;
 }
 
 export const collectFormulaDiagnostics = (
@@ -606,10 +607,28 @@ export const collectDiagnostics = (
       const obligations = analyzeObligations({
         parsed,
         source: i.source,
+        ...(i.obligationWorkLimit === undefined
+          ? {}
+          : { workLimit: i.obligationWorkLimit }),
       });
       if (obligations.length > 0) {
         const starts = startsOf();
-        for (const { kind, offset } of obligations) {
+        for (const { kind, offset, budget } of obligations) {
+          if (budget !== undefined) {
+            const line = lineForOffset(starts, offset);
+            const code = OBLIGATION_CODES[kind];
+            const key = `${String(line)}:${code}:budget:${String(budget.workLimit)}:${String(budget.steps)}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({
+              code,
+              severity: "error",
+              file: i.filename,
+              line,
+              message: C.formatObligationBudgetMessage(budget),
+            });
+            continue;
+          }
           record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
         }
       }

@@ -51,9 +51,14 @@ export type ObligationFindingKind =
   | "vacuous-guard"
   | "vacuous-property"
   | "unresolved";
+export interface ObligationBudgetExhaustion {
+  readonly steps: number;
+  readonly workLimit: number;
+}
 export interface ObligationFinding {
   readonly kind: ObligationFindingKind;
   readonly offset: number;
+  readonly budget?: ObligationBudgetExhaustion | undefined;
 }
 
 interface Exit {
@@ -166,7 +171,11 @@ const DEFAULT_WORK_LIMIT = 40_000_000;
 class ObligationBudgetError extends S.TaggedError<
   ObligationBudgetError,
   { readonly brand: unique symbol }
->()("ObligationBudgetError", { steps: S.Number }) {}
+>()("ObligationBudgetError", {
+  steps: S.Number,
+  workLimit: S.Number,
+  offset: S.Number,
+}) {}
 
 const lookup = (scope: Scope, name: string): Binding | undefined => {
   let cur: Scope | null = scope;
@@ -255,11 +264,17 @@ const importedApi = (source: string, name: string): string | null => {
   return X.NAMED_APIS.has(name) ? name : null;
 };
 
-const evaluateProgram = (
+interface BudgetState {
+  hit: ObligationBudgetExhaustion | undefined;
+  offset: number;
+}
+
+const runProgram = (
   program: AstNode,
   source: string,
   workLimit: number,
-  copiesEagerly: boolean
+  copiesEagerly: boolean,
+  budgetState: BudgetState
 ): ReadonlyArray<ObligationFinding> => {
   const values = makeValues((work) => charge(work));
   const { fresh, lit } = values;
@@ -302,7 +317,15 @@ const evaluateProgram = (
 
   const charge = (work: number) => {
     steps += work;
-    if (steps > workLimit) throw ObligationBudgetError.make({ steps });
+    if (steps > workLimit) {
+      budgetState.offset = site === null ? 0 : X.startOf(site);
+      budgetState.hit = { steps, workLimit };
+      throw ObligationBudgetError.make({
+        steps,
+        workLimit,
+        offset: budgetState.offset,
+      });
+    }
   };
   const cloneState = (st: State): State => {
     charge(1 + st.heap.size);
@@ -3317,6 +3340,37 @@ const evaluateProgram = (
     [...findings.values(), ...unresolved.values()],
     Order.mapInput(Order.Number, (f: ObligationFinding) => f.offset)
   );
+};
+
+const evaluateProgram = (
+  program: AstNode,
+  source: string,
+  workLimit: number,
+  copiesEagerly: boolean
+): ReadonlyArray<ObligationFinding> => {
+  if (Number.isNaN(workLimit)) return [{ kind: "unresolved", offset: 0 }];
+  const budgetState: BudgetState = { hit: undefined, offset: 0 };
+  const out = runProgram(
+    program,
+    source,
+    workLimit,
+    copiesEagerly,
+    budgetState
+  );
+  if (
+    out.length === 1 &&
+    out[0]?.kind === "unresolved" &&
+    out[0].offset === 0 &&
+    budgetState.hit !== undefined
+  )
+    return [
+      {
+        kind: "unresolved",
+        offset: budgetState.offset,
+        budget: budgetState.hit,
+      },
+    ];
+  return out;
 };
 
 export const analyzeObligations = (input: {
