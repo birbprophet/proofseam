@@ -29240,8 +29240,8 @@
         },
         {
           "file": "packages/cli/src/strict-zero.ts",
-          "find": "if (!A.isArray(findings))",
-          "replace": "if (false)",
+          "find": "refusals.push(\"Analysis result missing findings array under --strict-zero\");",
+          "replace": "refusals.push();",
           "killedBy": "refuses findings, empty scans, and malformed analysis payloads with matching text and JSON verdicts"
         },
         {
@@ -29272,7 +29272,8 @@
     },
     "packages/core/src/verifier/preflight-lookup.mbt.test.ts": {
       "covers": [
-        "packages/core/src/staged-exec.ts",
+        "packages/core/src/tool-path.ts",
+        "packages/core/src/sandbox-diagnostics.ts",
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/realize/proc.ts",
         "packages/core/src/realize/rust-guard.ts",
@@ -29280,40 +29281,64 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/staged-exec.ts",
-          "find": "if (home === undefined || home === \"\" || !P.isAbsolute(home)) return [];",
-          "replace": "if (home === undefined || home === \"\") return [];",
+          "file": "packages/core/src/tool-path.ts",
+          "find": "P.isAbsolute(root) &&",
+          "replace": "",
           "killedBy": "searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
         },
         {
-          "file": "packages/core/src/staged-exec.ts",
-          "find": "Arr.dedupe([...existing, ...fallbackToolDirs(i.home)]),",
-          "replace": "Arr.dedupe([...fallbackToolDirs(i.home), ...existing]),",
+          "file": "packages/core/src/tool-path.ts",
+          "find": "[...existing, ...fallback]",
+          "replace": "[...fallback, ...existing]",
           "killedBy": "searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/sandbox-diagnostics.ts",
           "find": "if (APPARMOR_HINT_RE.test(i.detail)) return \"userns-apparmor\";",
           "replace": "if (false) return \"userns-apparmor\";",
           "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/sandbox-diagnostics.ts",
           "find": "return i.appArmorRestricted ? \"userns-apparmor\" : \"userns-blocked\";",
           "replace": "return \"userns-blocked\";",
           "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
-          "find": "Effect.timeout(Duration.millis(800)),",
-          "replace": "Effect.timeout(Duration.seconds(10)),",
+          "find": "Effect.timeout(Duration.seconds(5)),",
+          "replace": "Effect.timeout(Duration.millis(800)),",
           "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
         },
         {
-          "file": "packages/core/src/realize/proc.ts",
-          "find": "out[\"PATH\"] = src[\"PATH\"] ?? \"/usr/bin:/bin\";",
-          "replace": "out[\"PATH\"] = appendFallbackToolPath({ pathEnv: src[\"PATH\"] ?? \"/usr/bin:/bin\", home: src[\"HOME\"] });",
+          "file": "packages/core/src/tool-path.ts",
+          "find": "env[\"CARGO_HOME\"], env[\"ELAN_HOME\"]",
+          "replace": "undefined, undefined",
           "killedBy": "searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "        800\n      )",
+          "replace": "        5000\n      )",
+          "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "OS sandbox preflight timed out:",
+          "replace": "OS sandbox failed:",
+          "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "  userns,",
+          "replace": "  userns,X",
+          "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "exception at /etc/apparmor.d/bwrap",
+          "replace": "exception at /etc/example",
+          "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
         }
       ]
     },
@@ -29349,8 +29374,14 @@
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
-          "find": "if (shadowed.get(nm)?.has(node) === true) return [];",
-          "replace": "if (false) return [];",
+          "find": "name === \"succeed\" ||",
+          "replace": "",
+          "killedBy": "ignores pure effects, local Effect variables, and shadowed Effect bindings"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "const binding = bindingOf(node);",
+          "replace": "const binding = undefined;",
           "killedBy": "ignores pure effects, local Effect variables, and shadowed Effect bindings"
         },
         {
