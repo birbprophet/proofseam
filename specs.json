@@ -28773,6 +28773,60 @@
           "find": "if (timedOut || cancellation.aborted) stop();",
           "replace": "if (timedOut) stop();",
           "killedBy": "check cancellation stops the process group across every registration order"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "Arr.drop(input.entries, 1)",
+          "replace": "Arr.drop(input.entries, 2)",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "Arr.drop(input.entries, 1)",
+          "replace": "Arr.filter(Arr.drop(input.entries, 1), (e) => e.id !== \"pr590-fit-bvar-ignore-none\")",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...Arr.map(Arr.drop(input.entries, 1), project),",
+          "replace": "...Arr.map(Arr.drop(input.entries, 1), project), { ...project(first), id: \"new626\" },",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "expected: options.compareRecorded\n          ? recordedOutcomes",
+          "replace": "expected: options.compareRecorded\n          ? new Map(Arr.map(prepared.projected.mutations, (e) => [e.id,e] as const))",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "oracle: S.NonEmptyString.check(S.isPattern(/\\S/u))",
+          "replace": "oracle: S.NonEmptyString",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "ladder: S.Literals([\"WontCompile\", \"WontLint\", \"WontHold\"])",
+          "replace": "ladder: S.Literals([\"WontCompile\", \"WontLint\", \"WontHold\", \"WontRun\"])",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "rows: replay.results",
+          "replace": "rows: prepared.projected.mutations",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "check.exitCode !== 1",
+          "replace": "check.exitCode < 1",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "installCheckStop({ cancellation, stop, timedOut });",
+          "replace": "cancellation.stop = stop;",
+          "killedBy": "runner stops a child when interruption precedes stop registration"
         }
       ]
     },

@@ -73,7 +73,7 @@ export const MutationEntrySchema = S.Struct({
   replace: S.String,
   expectedOutcome: ExpectedOutcomeSchema,
   ladder: S.Literals(["WontCompile", "WontLint", "WontHold"]),
-  oracle: S.NonEmptyString,
+  oracle: S.NonEmptyString.check(S.isPattern(/\S/u)),
 });
 export type MutationEntry = typeof MutationEntrySchema.Type;
 

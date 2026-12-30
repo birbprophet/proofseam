@@ -1104,6 +1104,47 @@ const replayProjectedEntries = (input: {
     return { replay, byLadder };
   });
 
+export const publicReplayVerdict = ({
+  prepared,
+  replay,
+  options,
+}: {
+  readonly prepared: { readonly projected: MutationManifest };
+  readonly replay: MutationReplayReport;
+  readonly options: Pick<BugReplayRunCommand, "compareRecorded">;
+}): Pick<BugReplayExecutionReport, "changedOutcomes" | "ok"> => {
+  const changedOutcomes = Arr.map(
+    Arr.filter(replay.results, (row) => {
+      const recorded = recordedOutcomes.get(row.id);
+      return recorded !== undefined && recorded !== row.actualOutcome;
+    }),
+    (row) => row.id
+  );
+  return {
+    changedOutcomes,
+    ok:
+      replay.sourceUnchanged &&
+      replay.timedOut === 0 &&
+      replay.total === prepared.projected.mutations.length &&
+      matchesReplayIds({
+        rows: replay.results,
+        expected: options.compareRecorded
+          ? recordedOutcomes
+          : new Map(
+              Arr.map(prepared.projected.mutations, (e) => [e.id, e] as const)
+            ),
+      }) &&
+      (options.compareRecorded
+        ? changedOutcomes.length === 0
+        : replay.killed === replay.total),
+  };
+};
+
+export const matchesRecordedProjection = (
+  projected: MutationManifest
+): boolean =>
+  matchesReplayIds({ rows: projected.mutations, expected: recordedOutcomes });
+
 export const runBugReplay = (input: {
   readonly options: BugReplayRunCommand;
   readonly deps?: MutateRunnerDeps;
@@ -1137,6 +1178,10 @@ export const runBugReplay = (input: {
           return yield* Result.fail(
             "missing recorded outcome or unexpected mutation ID"
           );
+        if (options.compareRecorded && !matchesRecordedProjection(projected))
+          return yield* Result.fail(
+            "projected mutation IDs differ from recorded IDs"
+          );
         const entriesById = new Map<string, BugReplayEntry>();
         for (const entry of manifest.mutations) {
           entriesById.set(entry.id, entry);
@@ -1154,32 +1199,12 @@ export const runBugReplay = (input: {
       ...(input.deps === undefined ? {} : { deps: input.deps }),
       redactErrors: false,
     });
-    const changedOutcomes = Arr.map(
-      Arr.filter(replay.results, (row) => {
-        const recorded = recordedOutcomes.get(row.id);
-        return recorded !== undefined && recorded !== row.actualOutcome;
-      }),
-      (row) => row.id
-    );
     return {
-      changedOutcomes,
+      ...publicReplayVerdict({ prepared, replay, options }),
       split: options.split,
       summary: prepared.summary,
       replay,
       byLadder,
-      ok:
-        replay.sourceUnchanged &&
-        replay.timedOut === 0 &&
-        replay.total === prepared.projected.mutations.length &&
-        matchesReplayIds({
-          rows: replay.results,
-          expected: new Map(
-            Arr.map(prepared.projected.mutations, (e) => [e.id, e] as const)
-          ),
-        }) &&
-        (options.compareRecorded
-          ? changedOutcomes.length === 0
-          : replay.killed === replay.total),
     };
   });
 
