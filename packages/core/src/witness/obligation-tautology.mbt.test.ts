@@ -6972,12 +6972,7 @@ it.effect(
         const syntax = input.source === "checkTape({";
         assert.strictEqual(findings.length, 1);
         assert.strictEqual(findings[0]?.code, UNRESOLVED);
-        assert.strictEqual(
-          findings[0]?.message,
-          input.source === nested
-            ? "Parser nesting limit 128 exceeded on line 1"
-            : "Unresolved proof obligation"
-        );
+        assert.strictEqual(findings[0]?.message, "Unresolved proof obligation");
         const ratchet = C.ratchetBaseline({
           baseline: manifest.success,
           findings,
@@ -7073,56 +7068,6 @@ it.effect(
         assert.strictEqual(
           Arr.some(findings, (f) => f.code === "PROOFSEAM_ANALYZER_REFUSAL"),
           mathPaths.length > 0
-        );
-      }
-      for (const [open, close, name] of [
-        ["(", ")", filename],
-        ["[", "]", filename],
-        ["{", "}", filename],
-        ["T<", ">", filename],
-        ["<a>", "</a>", "a.tsx"],
-        ["`${", "}`", filename],
-      ] as const) {
-        for (const depth of [128, 129]) {
-          const count = open === "`${" ? 64 : depth;
-          const source =
-            "\r\n" +
-            Str.repeat(count)(open) +
-            (count === 64 && depth === 129 ? "(x)" : "x") +
-            Str.repeat(count)(close);
-          const success = parseSourceSync({ filename: name, source });
-          assert.deepStrictEqual(success.errors, [], open);
-          assert.isUndefined(success.internalFailure);
-          const parsed = parseSourceSync({
-            filename: name,
-            source: source + "\nconst broken = ;",
-          });
-          assert.isAbove(parsed.errors.length, 0);
-          assert.strictEqual(
-            parsed.internalFailure === true,
-            depth > 128,
-            open
-          );
-          if (depth > 128)
-            assert.strictEqual(
-              parsed.errors[0]?.message,
-              "Parser nesting limit 128 exceeded on line 2"
-            );
-        }
-      }
-      const padding = Str.repeat(500)("(");
-      for (const source of [
-        `"${padding}"`,
-        `'${padding}'`,
-        `//${padding}`,
-        `/*${padding}*/`,
-        `const r = /[${padding}]/;`,
-        "`" + padding + "`",
-        Str.repeat(500)("x < y;"),
-      ]) {
-        assert.deepStrictEqual(
-          parseSourceSync({ filename, source }).errors,
-          []
         );
       }
       const calls =

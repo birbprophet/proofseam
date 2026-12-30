@@ -781,6 +781,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               "missing",
               "getter",
               "receiver",
+              "next",
               "install",
               "stop",
               "error",
@@ -792,6 +793,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                 const events: Array<string> = [];
                 const entry = (node: string) => ({ node, edge: node });
                 const live = [entry("A"), entry("B")];
+                let replaceNext = () => {};
                 if (mode === "missing") {
                   live.length = 1;
                   live.length = 2;
@@ -815,6 +817,16 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                 }
                 const childrenOf = (node: string) => {
                   const children = tree.get(node) ?? [];
+                  if (mode === "next" && node === "root") {
+                    const iterator = children[Symbol.iterator]();
+                    Object.defineProperty(children, Symbol.iterator, {
+                      value: () => iterator,
+                    });
+                    replaceNext = () => {
+                      iterator.next = () => ({ done: true, value: undefined });
+                    };
+                    return children;
+                  }
                   Object.defineProperty(children, Symbol.iterator, {
                     value: function* () {
                       try {
@@ -834,6 +846,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                     events.push("A");
                     if (mode === "replace") live[1] = entry("unknown");
                     if (mode === "receiver") this.B();
+                    if (mode === "next") replaceNext();
                     if (mode === "stop") return "stop";
                     if (mode === "error") throw new Error("handler");
                   },

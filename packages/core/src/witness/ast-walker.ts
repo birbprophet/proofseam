@@ -813,6 +813,7 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
     readonly node: N;
     readonly trail: Trail | undefined;
     readonly children: Iterator<AstChildEntry<N>>;
+    readonly next: Iterator<AstChildEntry<N>>["next"];
   }
   const pending: Array<Frame> = [];
   const visit = (node: N, trail: Trail | undefined) => {
@@ -863,18 +864,15 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
     if (role === "TraverseChildren") traversedCount += 1;
     if (active.has(node)) return;
     active.add(node);
-    pending.push({
-      node,
-      trail,
-      children: adapter.childrenOf(node)[Symbol.iterator](),
-    });
+    const children = adapter.childrenOf(node)[Symbol.iterator]();
+    pending.push({ node, trail, children, next: children.next.bind(children) });
   };
   visit(root, undefined);
   try {
     while (pending.length > 0) {
       const frame = pending.pop();
       if (frame === undefined) break;
-      const next = frame.children.next();
+      const next = frame.next();
       if (next.done) {
         active.delete(frame.node);
         continue;

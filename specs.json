@@ -13296,24 +13296,6 @@
           "find": "fmt(refusals.length > 0 ? fs0 : r.regressions)",
           "replace": "fmt(r.regressions)",
           "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
-        },
-        {
-          "file": "packages/core/src/witness/js-parse.ts",
-          "find": "??\n      rawOverflow(source)",
-          "replace": "",
-          "killedBy": "both analyzers trust successful parses and refuse hidden nesting on syntax errors"
-        },
-        {
-          "file": "packages/core/src/witness/js-parse.ts",
-          "find": "result.errors.length > 0 &&\n    (result.internalFailure",
-          "replace": "result.errors.length >= 0 &&\n    (result.internalFailure",
-          "killedBy": "both analyzers trust successful parses and refuse hidden nesting on syntax errors"
-        },
-        {
-          "file": "packages/core/src/witness/js-parse.ts",
-          "find": "result.errors.length > 0 &&\n    (result.internalFailure",
-          "replace": "result.internalFailure &&\n    (result.internalFailure",
-          "killedBy": "both analyzers trust successful parses and refuse hidden nesting on syntax errors"
         }
       ]
     },
@@ -13709,12 +13691,6 @@
           "file": "packages/core/src/witness/dx.ts",
           "find": "} catch {\n      recordUnsafe();\n      refuse();",
           "replace": "} catch {\n      refuse();",
-          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
-        },
-        {
-          "file": "packages/core/src/witness/js-parse.ts",
-          "find": "stack.length > NESTING_LIMIT",
-          "replace": "stack.length > 4096",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],
@@ -22395,6 +22371,12 @@
           "file": "packages/core/src/witness/ast-walker.ts",
           "find": "const control = handlers?.[kind]?.(node, context);",
           "replace": "const detached = handlers?.[kind];\n        const control = detached?.(node, context);",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "frame.next()",
+          "replace": "frame.children.next()",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         }
       ]

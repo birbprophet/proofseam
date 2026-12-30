@@ -233,104 +233,6 @@ const makeParseResult = (
   });
 };
 
-const NESTING_LIMIT = 128;
-const expressionPrefix =
-  /^(?:return|throw|case|delete|void|typeof|yield|await|in|of|instanceof|else|do)$/u;
-
-const nestingOverflow = (source: string, jsx: boolean): number | undefined => {
-  const stack: Array<string> = [];
-  const tokens =
-    /\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|[\w$]+|=>|<=|<<(?=\s*\d)|&&|\|\||\+\+|--|./gu;
-  const regex = /\/(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^[/\\\r\n])+\/[a-z]*/uy;
-  const template = /\\[\s\S]|\$\{|`/gu;
-  const closeTag = />/gu;
-  const generic = /<\w+\s*(?:,|extends\b)/uy;
-  const text = /[<{]/gu;
-  let prefix = true;
-  while (tokens.lastIndex < source.length) {
-    const top = stack.at(-1);
-    let lexer = tokens;
-    if (top === "`") lexer = template;
-    if (top === "jsx") lexer = text;
-    lexer.lastIndex = tokens.lastIndex;
-    const match = lexer.exec(source);
-    if (!match) break;
-    tokens.lastIndex = lexer.lastIndex;
-    const token = match[0];
-    if (top === "`") {
-      if (token === "`") stack.pop();
-      else if (token === "${") stack.push("}");
-      prefix = token === "${";
-    } else if (/^(?:\s|\/\/|\/\*)/u.test(token)) continue;
-    else if (token === "/" && prefix && top !== "tag") {
-      regex.lastIndex = match.index;
-      if (regex.test(source)) {
-        tokens.lastIndex = regex.lastIndex;
-        prefix = false;
-      }
-    } else if (token === "`") stack.push("`");
-    else if (token === "(" || token === "[" || token === "{") {
-      if (token === "(") stack.push(")");
-      else stack.push(token === "[" ? "]" : "}");
-      prefix = true;
-    } else if (token === "<") {
-      if (top === "jsx" && source[tokens.lastIndex] === "/") {
-        stack.pop();
-        closeTag.lastIndex = tokens.lastIndex;
-        if (!closeTag.test(source)) break;
-        tokens.lastIndex = closeTag.lastIndex;
-        prefix = false;
-      } else {
-        generic.lastIndex = match.index;
-        stack.push(
-          jsx && (prefix || top === "jsx") && !generic.test(source)
-            ? "tag"
-            : ">"
-        );
-        prefix = true;
-      }
-    } else if (token === ">") {
-      if (top === "tag") {
-        stack.pop();
-        if (source[match.index - 1] !== "/") stack.push("jsx");
-      } else if (top === ">") stack.pop();
-      prefix = top !== "tag";
-    } else if (token === "&&" || token === "||") {
-      while (stack.at(-1) === ">") stack.pop();
-      prefix = true;
-    } else if (/^[)\]};]$/u.test(token)) {
-      while (stack.at(-1) === ">") stack.pop();
-      if (stack.at(-1) === token) stack.pop();
-      prefix = token === ";";
-    } else
-      prefix =
-        expressionPrefix.test(token) || !/^(?:[\w$'".]|\+\+|--)/u.test(token);
-    if (stack.length > NESTING_LIMIT) return match.index;
-  }
-  return undefined;
-};
-
-const rawOverflow = (source: string): number | undefined => {
-  let depth = 0;
-  for (let i = 0; i < source.length; i += 1) {
-    const c = source[i];
-    if (c === "(" || c === "[" || c === "{" || c === "<") {
-      depth += 1;
-      if (depth > NESTING_LIMIT) return i;
-    } else if (depth > 0 && (c === ")" || c === "]" || c === "}" || c === ">"))
-      depth -= 1;
-  }
-  return undefined;
-};
-
-const failedParse = (error: JsParseError, syntax: boolean): JsParseResult =>
-  Object.freeze({
-    ...(syntax ? {} : { internalFailure: true as const }),
-    errors: Object.freeze([error]),
-    module: EMPTY_MODULE,
-    program: EMPTY_PROGRAM,
-  });
-
 const parseJsInternal = (
   input: {
     readonly filename: string;
@@ -357,28 +259,12 @@ const parseJsInternal = (
         e.code === "BABEL_PARSER_SOURCETYPE_MODULE_REQUIRED") &&
       "reasonCode" in e &&
       typeof e.reasonCode === "string";
-    result = failedParse(toParseError(e), syntax);
-  }
-  if (
-    result.errors.length > 0 &&
-    (result.internalFailure || !/\.js$/iu.test(filename))
-  ) {
-    const overflow =
-      nestingOverflow(source, (modeKeyFor(filename) & 2) !== 0) ??
-      rawOverflow(source);
-    if (overflow !== undefined) {
-      const line = Str.split(
-        Str.slice(source, 0, overflow),
-        /\r\n|[\n\r\u2028\u2029]/u
-      ).length;
-      result = failedParse(
-        {
-          message: `Parser nesting limit ${String(NESTING_LIMIT)} exceeded on line ${String(line)}`,
-          pos: overflow,
-        },
-        false
-      );
-    }
+    result = Object.freeze({
+      ...(syntax ? {} : { internalFailure: true as const }),
+      errors: Object.freeze([toParseError(e)]),
+      module: EMPTY_MODULE,
+      program: EMPTY_PROGRAM,
+    });
   }
   PARSE_ORIGINS.set(result, {
     filename: logicalFilename,
