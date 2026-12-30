@@ -55,9 +55,21 @@ proofseam gate stateful-drift stateful.json --json
 proofseam lock --script test
 proofseam lock --check --base-manifest base-lock.json --json
 proofseam trace-diff --ref-cmd ./ref --port-cmd ./candidate --min-ticks 100 --max-ticks 100 --seed 1 --json
+proofseam trace-diff --config proofseam.toml --name accumulator_step --json
 ```
 
 See [skills/proofseam/SKILL.md](skills/proofseam/SKILL.md) for JSON input shapes and full flag details.
+
+### Configuration files
+
+Proofseam splits configuration across two files:
+
+- `proofseam.json` holds existing settings (`version`, `mode`, `witness`, `realize`, `verifier`, `gates`, `contractLocks`, `traceChecks`, and `coverage`).
+- `proofseam.toml` holds new declarative seams (`[[trace-diff]]`).
+
+A setting placed in the wrong file, or the same seam declared in both files, is refused (including by commands that only read `proofseam.json`) whenever a `proofseam.toml` exists. Projects without `proofseam.toml` see no change.
+
+See [examples/declared-trace-diff](examples/declared-trace-diff/README.md) for a TypeScript and Python example with a planted fault.
 
 ### Obligation analysis limits
 
