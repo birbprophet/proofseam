@@ -23,7 +23,7 @@ import {
   HELP,
   isFormalHelp,
 } from "./formal-runner.ts";
-import { checkVersion, solverAbi } from "./runtime.ts";
+import { checkVersion, recordedVersion, solverAbi } from "./runtime.ts";
 import { makeZ3Runner } from "./stateful-drift.ts";
 import { loadHost } from "./tui-host.ts";
 import { prepareTerminal, ProofseamWatchTui } from "./tui.ts";
@@ -126,58 +126,59 @@ const options = (cwd: string) => ({
   timeout: 30_000,
 });
 
+const installPacked = (dir: string, exclude: ReadonlySet<string>) => {
+  const manifest = decodeManifest(
+    fs.readFileSync(path.join(cli, "package.json"), "utf8")
+  );
+  const stage = path.join(dir, "stage");
+  const consumer = path.join(dir, "consumer");
+  fs.mkdirSync(consumer);
+  const dependencies: Record<string, string> = {};
+  for (const name of Rec.keys(manifest.dependencies)) {
+    if (!exclude.has(name))
+      dependencies[name] =
+        `file:${fs.realpathSync(path.join(cli, "node_modules", name))}`;
+  }
+  const { name, version, bin, files, type, exports } = manifest;
+  putFile(stage)(
+    "package.json",
+    JSON.stringify({
+      name,
+      version,
+      bin,
+      files,
+      type,
+      exports,
+      dependencies,
+    })
+  );
+  execFileSync(
+    "vp",
+    ["pack", "--no-dts", "--out-dir", path.join(stage, "dist")],
+    options(cli)
+  );
+  execFileSync("bun", ["pm", "pack", "--filename", "cli.tgz"], options(stage));
+  execFileSync(
+    "npm",
+    [
+      "install",
+      "--offline",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      path.join(stage, "cli.tgz"),
+    ],
+    options(consumer)
+  );
+  return { consumer, name, version, bin };
+};
+
 it.live(
   "packed CLI runs lightweight commands and refuses missing formal",
   () =>
     withConsumer((dir) =>
       Effect.gen(function* () {
-        const manifest = decodeManifest(
-          fs.readFileSync(path.join(cli, "package.json"), "utf8")
-        );
-        const stage = path.join(dir, "stage");
-        const consumer = path.join(dir, "consumer");
-        fs.mkdirSync(consumer);
-        const dependencies: Record<string, string> = {};
-        for (const name of Rec.keys(manifest.dependencies)) {
-          if (!omitted.has(name))
-            dependencies[name] =
-              `file:${fs.realpathSync(path.join(cli, "node_modules", name))}`;
-        }
-        const { name, version, bin, files, type, exports } = manifest;
-        putFile(stage)(
-          "package.json",
-          JSON.stringify({
-            name,
-            version,
-            bin,
-            files,
-            type,
-            exports,
-            dependencies,
-          })
-        );
-        execFileSync(
-          "vp",
-          ["pack", "--no-dts", "--out-dir", path.join(stage, "dist")],
-          options(cli)
-        );
-        execFileSync(
-          "bun",
-          ["pm", "pack", "--filename", "cli.tgz"],
-          options(stage)
-        );
-        execFileSync(
-          "npm",
-          [
-            "install",
-            "--offline",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            path.join(stage, "cli.tgz"),
-          ],
-          options(consumer)
-        );
+        const { consumer, name, version, bin } = installPacked(dir, omitted);
         for (const pkg of omitted)
           assert.isFalse(
             fs.existsSync(path.join(consumer, "node_modules", pkg))
@@ -444,4 +445,116 @@ it.live("only the installed pins and documented solver ABI are accepted", () =>
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
   })
+);
+
+it.live("native runtime records require each supported version", () =>
+  Effect.gen(function* () {
+    const verdict = yield* exhaustive({
+      axes: {
+        pkg: [
+          "@milkenjoyer/formal",
+          "z3-solver",
+          "@effect/ui-opentui",
+        ] as const,
+        record: [
+          "installed",
+          "absent",
+          "empty",
+          "old",
+          "new",
+          "malformed",
+        ] as const,
+      },
+      prop: ({ pkg, record }) =>
+        Effect.sync(() => {
+          const pin = decodePin(
+            fs.readFileSync(
+              path.join(cli, "node_modules", pkg, "package.json"),
+              "utf8"
+            )
+          ).version;
+          const values = {
+            installed: pin,
+            empty: "",
+            old: "0.0.1",
+            new: "99.0.0",
+            malformed: 1,
+          };
+          const versions = record === "absent" ? {} : { [pkg]: values[record] };
+          const result = R.try(() => recordedVersion(pkg)(versions));
+          assert.strictEqual(R.isSuccess(result), record === "installed");
+          if (R.isFailure(result))
+            assert.include(String(result.failure), `npm install ${pkg}@${pin}`);
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+  })
+);
+
+it.live(
+  "standalone native commands match the packed CLI outside the installation",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const { consumer, name, bin, version } = installPacked(dir, new Set());
+        const packed = path.join(consumer, "node_modules", name, bin.proofseam);
+        const native = path.join(dir, "bin", "proofseam");
+        const fixture = path.join(dir, "project");
+        const put = putFile(fixture);
+        put("specs.json", "{}");
+        const shape = { x: { min: 0, max: 1 } };
+        put(
+          "m.json",
+          JSON.stringify({
+            kind: "migration",
+            seamId: "example",
+            base: shape,
+            head: shape,
+          })
+        );
+        execFileSync("git", ["init", "-q"], options(fixture));
+        execFileSync("git", ["add", "specs.json", "m.json"], options(fixture));
+        execFileSync(
+          "bun",
+          [path.join(cli, "../ops/src/compile-native.ts"), "--outfile", native],
+          options(cli)
+        );
+        for (const folder of [fixture, path.dirname(native), dir])
+          assert.isFalse(fs.existsSync(path.join(folder, "node_modules")));
+        const verdict = yield* exhaustive({
+          axes: {
+            command: [
+              { args: ["--version"], match: version },
+              { args: ["formal", "doctor"], match: "0 manifest problems" },
+              {
+                args: ["check", "--json"],
+                match: '"tier":"formal","ok":true,"exitCode":0',
+              },
+              {
+                args: ["gate", "stateful-drift", "m.json", "--json"],
+                match: '"verdict":"PASS_SEALED"',
+              },
+            ] as const,
+          },
+          prop: ({ command }) =>
+            Effect.sync(() => {
+              const expected = spawnSync(
+                process.execPath,
+                [packed, ...command.args],
+                options(fixture)
+              );
+              const actual = spawnSync(native, command.args, options(fixture));
+              for (const result of [expected, actual]) {
+                assert.isUndefined(result.error);
+                assert.strictEqual(result.status, 0, result.stderr);
+                assert.include(result.stdout + result.stderr, command.match);
+              }
+              assert.strictEqual(actual.stdout, expected.stdout);
+              assert.strictEqual(actual.stderr, expected.stderr);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ),
+  120_000
 );

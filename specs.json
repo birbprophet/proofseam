@@ -9125,6 +9125,7 @@
     },
     "packages/cli/src/runtime-loading.mbt.test.ts": {
       "covers": [
+        "packages/ops/src/compile-native.ts",
         "packages/cli/src/runtime.ts",
         "packages/cli/package.json",
         "packages/cli/vite.config.ts",
@@ -9191,6 +9192,12 @@
           "find": "R.isSuccess(parsed) && parsed.success.values.help === true",
           "replace": "false",
           "killedBy": "formal help selection agrees with the installed parser across flag combinations"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "const version = Sh.isRec(versions) ? versions[name] : undefined;",
+          "replace": "const version = Sh.isRec(versions) ? versions[name] ?? supported[name] : undefined;",
+          "killedBy": "native runtime records require each supported version"
         }
       ]
     },
