@@ -1,5 +1,13 @@
-type CandidateInit = 1..5;
-type CandidateNext = 1..4;
+const NONEMPTY: Bool;
+const UNIQUE: Bool;
+const FORWARD: Bool;
+const CAP: Bool;
+const PERMANENT: Bool;
+const SHRINK: Bool;
+
+type CandidateInit = 1..5 where self >= 1;
+
+type CandidateNext = 1..4 where self >= 1;
 
 struct State {
     started: Bool,
@@ -10,36 +18,36 @@ struct State {
 
 impl State {
     action init() -> State {
-        State {
-            started: false,
-            candidates: 0,
-            rounds: 0,
-            sealed: false,
-        }
+        State { started: false, candidates: 0, rounds: 0, sealed: false, }
     }
 
-    action start(self, n: CandidateInit) -> State {
-        require(!self.started && n >= 1);
-        State {
-            started: true,
-            candidates: n,
-            rounds: 0,
-            sealed: false,
-        }
+    action start(self, n: CandidateInit) -> State
+        requires (!self.started || !PERMANENT) && n >= 1
+        ensures result.started && result.rounds == 0
+    {
+        State { started: true, candidates: if NONEMPTY { n } else { 0 }, rounds: 0, sealed: false, }
     }
 
-    action narrow(self, remaining: CandidateNext) -> State {
-        require(self.started && !self.sealed && self.rounds < 3 && remaining >= 1 && remaining < self.candidates);
+    action narrow(self, remaining: CandidateNext) -> State
+        requires self.started
+        && !self.sealed
+        && self.rounds < 3
+        && remaining >= 1
+        && remaining < self.candidates
+        ensures result.started && !result.sealed
+    {
         State {
             started: self.started,
-            candidates: remaining,
-            rounds: self.rounds + 1,
+            candidates: if SHRINK { remaining } else { self.candidates + 1 },
+            rounds: if FORWARD { self.rounds + (if CAP { 1 } else { 4 }) } else { self.rounds - 1 },
             sealed: false,
         }
     }
 
-    action seal(self) -> State {
-        require(self.started && !self.sealed && self.candidates == 1);
+    action seal(self) -> State
+        requires self.started && !self.sealed
+        ensures result.sealed && result.rounds == self.rounds
+    {
         State {
             started: self.started,
             candidates: self.candidates,
@@ -50,9 +58,20 @@ impl State {
 
     action next(self) -> State {
         any {
-            any n: CandidateInit { self.start(n) },
-            any r: CandidateNext { self.narrow(r) },
-            self.seal(),
+            {
+                require !self.started || (!PERMANENT && self.sealed);
+                any n: 1..5 {
+                    self.start(n)
+                }
+            },
+            any r: 1..4 {
+                require r < self.candidates && self.rounds < 3;
+                self.narrow(r)
+            },
+            {
+                require !self.sealed && (self.candidates == 1 || (!UNIQUE && self.candidates > 1));
+                self.seal()
+            },
         }
     }
 
@@ -73,7 +92,8 @@ impl State {
     }
 
     fn sealed_permanent(self, next: State) -> Bool {
-        !self.sealed || (next.sealed && next.candidates == self.candidates && next.rounds == self.rounds)
+        !self.sealed
+        || (next.sealed && next.candidates == self.candidates && next.rounds == self.rounds)
     }
 
     fn monotone_candidates(self, next: State) -> Bool {
@@ -82,6 +102,12 @@ impl State {
 }
 
 model seam_run {
+    const NONEMPTY = true;
+    const UNIQUE = true;
+    const FORWARD = true;
+    const CAP = true;
+    const PERMANENT = true;
+    const SHRINK = true;
     init = State::init;
     next = State::next;
     invariants = [
@@ -95,4 +121,41 @@ model seam_run {
         State::monotone_candidates,
     ];
     deadlock = false;
+    expect = ok;
+}
+
+model fault_nonempty {
+    ..seam_run;
+    const NONEMPTY = false;
+    expect = invariant(State::started_positive);
+}
+
+model fault_unique {
+    ..seam_run;
+    const UNIQUE = false;
+    expect = invariant(State::sealed_unique);
+}
+
+model fault_forward {
+    ..seam_run;
+    const FORWARD = false;
+    expect = invariant(State::rounds_non_negative);
+}
+
+model fault_cap {
+    ..seam_run;
+    const CAP = false;
+    expect = invariant(State::rounds_within_cap);
+}
+
+model fault_permanent {
+    ..seam_run;
+    const PERMANENT = false;
+    expect = step_property(State::sealed_permanent);
+}
+
+model fault_shrink {
+    ..seam_run;
+    const SHRINK = false;
+    expect = step_property(State::monotone_candidates);
 }

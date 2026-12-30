@@ -103,20 +103,20 @@ it.live(
       };
       const unscoped = (slots: string) => ({ scoped: false, slots, total: 3 });
       const cases = [
-        [`${WITNESS}/direct.ts`, " ", unscoped("2")],
-        [`${WITNESS}/second.ts`, " ", unscoped("2")],
-        [`${WITNESS}/cycle.ts`, " ", unscoped("2")],
-        [`${WITNESS}/aliased.ts`, " ", unscoped("3")],
+        [`${WITNESS}/direct.ts`, " ", unscoped("1 2 3"), undefined, true],
+        [`${WITNESS}/second.ts`, " ", unscoped("1 2 3"), undefined, true],
+        [`${WITNESS}/cycle.ts`, " ", unscoped("1 2 3"), undefined, true],
+        [`${WITNESS}/aliased.ts`, " ", unscoped("1 2 3"), undefined, true],
         [`${WITNESS}/cycle.ts`, 'import "./missing.ts";', unscoped("1 2 3")],
         ...Arr.map(
           UNLOADABLE_SOURCES,
           (source) =>
             [`${WITNESS}/cycle.ts`, source, unscoped("1 2 3")] as const
         ),
-        [`${WITNESS}/plain.js`, " ", unscoped("2")],
-        [`${WITNESS}/hidden.js`, " ", unscoped("2")],
-        [`${WITNESS}/plain.js`, undefined, unscoped("2")],
-        [`${WITNESS}/plain.ts`, undefined, unscoped("2")],
+        [`${WITNESS}/plain.js`, " ", unscoped("1 2 3"), undefined, true],
+        [`${WITNESS}/hidden.js`, " ", unscoped("1 2 3"), undefined, true],
+        [`${WITNESS}/plain.js`, undefined, unscoped("1 2 3")],
+        [`${WITNESS}/plain.ts`, undefined, unscoped("1 2 3")],
         [
           `${WITNESS}/plain.js`,
           'const helper = require("./opaque");',
@@ -238,7 +238,7 @@ it.live(
               );
               yield* Effect.forEach(
                 selected,
-                ({ entry: [file, extra, formal, setup], index }) =>
+                ({ entry: [file, extra, formal, setup, mismatch], index }) =>
                   Effect.gen(function* () {
                     const work = path.join(root, `work-${String(index)}`);
                     fs.cpSync(origin, work, {
@@ -287,7 +287,11 @@ it.live(
                         label: file,
                         from,
                       }),
-                      { fallback: formal?.slots === "1 2 3", formal },
+                      {
+                        fallback:
+                          formal?.slots === "1 2 3" && mismatch !== true,
+                        formal,
+                      },
                       file
                     );
                   }),
@@ -349,7 +353,9 @@ it.live(
           "docs/a.md": "a\n",
           "docs/b.md": "b\n",
           [script]: fs.readFileSync(path.join(REPO_ROOT, script), "utf8"),
-          [suite("wide")]: "export {};\n",
+          [suite("wide")]: 'import "./h.js";\n',
+          [`${WITNESS}/h.js`]: "export {};\n",
+          [`${WITNESS}/h.ts`]: "export {};\n",
           [suite("deep")]: "export {};\n",
           [suite("alias")]: "export {};\n",
           "specs.json": JSON.stringify({
@@ -414,6 +420,15 @@ it.live(
         );
         yield* git(sparse, "checkout", "-q", "main");
 
+        const deleted = path.join(root, "deleted");
+        const renamed = path.join(root, "renamed");
+        for (const cwd of [deleted, renamed]) {
+          fs.cpSync(repo, cwd, { recursive: true });
+          const helper = `${WITNESS}/h.js`;
+          if (cwd === deleted) yield* git(cwd, "rm", helper);
+          else yield* git(cwd, "mv", helper, `${WITNESS}/moved.js`);
+          yield* git(cwd, "commit", "-q", "-m", "remove one resolution");
+        }
         const rollbackRepo = path.join(root, "rollback");
         fs.cpSync(repo, rollbackRepo, { recursive: true });
         yield* git(rollbackRepo, "checkout", "-q", c0);
@@ -438,6 +453,7 @@ it.live(
           readonly cwd: string;
           readonly event: string;
           readonly base: string;
+          readonly ref?: string;
         }) =>
           Effect.map(
             Effect.promise(() =>
@@ -446,13 +462,17 @@ it.live(
                 env: {
                   ...env,
                   EVENT_NAME: input.event,
+                  GITHUB_REF: input.ref ?? "refs/heads/topic",
                   BASE: input.base,
                   GIT_NO_LAZY_FETCH: "1",
                 },
                 encoding: "utf8",
               })
             ),
-            ({ stdout }) => {
+            ({ stdout, stderr }) => {
+              assert.include(stderr, "formal ");
+              if (input.ref === "refs/heads/main")
+                assert.include(stderr, "main push");
               const matrix = decodeMatrix(
                 /^matrix=(.*)$/mu.exec(stdout)?.[1] ?? "[]"
               );
@@ -498,6 +518,28 @@ it.live(
         };
 
         const cases = [
+          {
+            label: "deleted helper with surviving resolution",
+            cwd: deleted,
+            event: "pull_request",
+            base: c2,
+            want: fullFallback,
+          },
+          {
+            label: "renamed helper with surviving resolution",
+            cwd: renamed,
+            event: "pull_request",
+            base: c2,
+            want: fullFallback,
+          },
+          {
+            label: "main push with valid ancestor",
+            cwd: repo,
+            event: "push",
+            ref: "refs/heads/main",
+            base: c0,
+            want: fullFallback,
+          },
           {
             label: "push ancestor c0..c2 full clone",
             cwd: repo,

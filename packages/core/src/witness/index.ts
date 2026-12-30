@@ -334,6 +334,7 @@ export type { AnalyzeOperation, DagNode, RunAnalyzeInput } from "./dx.ts";
 export { classifyTsProfile, parseJsSync } from "./js-parse.ts";
 export { detectTautologicalObligations } from "./obligation-tautology.ts";
 export type {
+  ObligationBudgetExhaustion,
   ObligationFinding,
   ObligationFindingKind,
 } from "./obligation-tautology.ts";
@@ -744,7 +745,7 @@ export const runCli = E.fn("Witness.runCli")(function* (
     E.gen(function* () {
       const services = yield* Layer.build(NodeServices.layer);
       yield* Command.runWith(rootCmd, {
-        version: "1.5.0",
+        version: "1.6.0",
         renderErrors: false,
       })(norm).pipe(
         E.provideService(CliOutput.Presenter, {

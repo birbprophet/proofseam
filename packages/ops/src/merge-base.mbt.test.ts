@@ -10,6 +10,12 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
 import { readAtBase } from "./merge-base.ts";
+import {
+  git,
+  importCommits,
+  place,
+  withRoot,
+} from "./specs-anchors-harness.fake.ts";
 
 const TIMEOUT = 60_000;
 const FILE = "lean/baseline.json";
@@ -189,6 +195,84 @@ it.effect(
                 fs.rmSync(root, { recursive: true, force: true })
               )
           ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "requires a readable main and full shared history before admitting a first file",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          history: [
+            "both absent",
+            "added",
+            "pushed",
+            "lost tree",
+            "unrelated",
+            "shallow",
+          ] as const,
+        },
+        prop: ({ history }) =>
+          withRoot((root) => {
+            const sha = importCommits({
+              root,
+              commits: {
+                bare: {},
+                branch: { parent: "bare", specs: "head" },
+                main: { parent: "bare", specs: "main" },
+                other: { specs: "other" },
+              },
+            });
+            const main = {
+              "both absent": "bare",
+              added: "main",
+              pushed: "branch",
+              "lost tree": "main",
+              unrelated: "other",
+              shallow: "bare",
+            }[history];
+            place({ root, head: sha("branch"), main: sha(main) });
+            if (history === "lost tree") {
+              const tree = Str.trim(
+                git({ root, args: ["rev-parse", "origin/main^{tree}"] })
+              );
+              fs.unlinkSync(
+                path.join(
+                  root,
+                  ".git/objects",
+                  Str.slice(0, 2)(tree),
+                  Str.slice(2)(tree)
+                )
+              );
+            }
+            if (history === "shallow")
+              fs.writeFileSync(
+                path.join(root, ".git/shallow"),
+                `${sha("bare")}\n`
+              );
+            const result = readAtBase({
+              root,
+              before: undefined,
+              file: "specs.json",
+            });
+            assert.strictEqual(
+              Result.isSuccess(result),
+              history === "both absent",
+              history
+            );
+            if (Result.isSuccess(result)) assert.isUndefined(result.success);
+            else if (history === "added" || history === "pushed")
+              assert.include(result.failure, "Update the branch from main");
+            else if (history === "lost tree")
+              assert.include(
+                result.failure,
+                "cannot list specs.json at origin/main"
+              );
+          }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),

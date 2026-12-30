@@ -299,20 +299,23 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
           "pub fn tuple_and_pubkey(pair: (u64, u64, u64, u64), key: [u8; 32], params: &Params) -> u64 { let _ = key; pair.0 + pair.3 + params.offset }",
         ] as const;
 
+        const jsAllowed = [
+          "export const midpoint = (a, b) => (a + b) / 2n;",
+          "export const delta = (x) => (x === 0 ? -1 : x * 2 + 1);",
+        ] as const;
         const tsExts = [".ts", ".mts", ".js", ".mjs"] as const;
+        const checkedExts = new Set<string>();
+        let completed = 0;
+        const samples = Arr.flatMap(tsExts, (ext) => {
+          const snippets =
+            ext === ".js" || ext === ".mjs" ? jsAllowed : tsAllowed;
+          return Arr.map(snippets, (snippet) => ({ ext, snippet }));
+        });
         const vTs = yield* exhaustive({
-          axes: {
-            ext: tsExts,
-            snippet: tsAllowed,
-          },
-          prop: ({ ext, snippet }) =>
+          axes: { sample: samples },
+          prop: ({ sample }) =>
             Effect.sync(() => {
-              if (
-                (ext === ".js" || ext === ".mjs") &&
-                (Str.includes(": ")(snippet) ||
-                  Str.includes("export type")(snippet))
-              )
-                return;
+              const { ext, snippet } = sample;
               const verdict = runGate([
                 { path: `src/math/ok${ext}`, source: `${snippet}\n` },
                 {
@@ -331,9 +334,16 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
               assert.deepStrictEqual(verdict.skippedFiles, [
                 "src/non-math/ignore.ts",
               ]);
+              checkedExts.add(ext);
+              completed += 1;
             }),
         });
         assert.strictEqual(vTs._tag, "Passed", JSON.stringify(vTs));
+        assert.strictEqual(
+          completed,
+          2 * tsAllowed.length + 2 * jsAllowed.length
+        );
+        assert.sameMembers([...checkedExts], [...tsExts]);
 
         const vRs = yield* exhaustive({
           axes: { snippet: rustAllowed },
@@ -2285,6 +2295,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         ] as const;
         const ops = ["+", "-", "*"] as const;
         let sawAccepted = 0;
+        const checkedLanguages = new Set<string>();
         let sawRejected = 0;
 
         const verdict = yield* checkTape({
@@ -2372,11 +2383,13 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                 assertValidVerdict(res);
                 assert.strictEqual(res.accepted, expectedPass, source);
               }
+              checkedLanguages.add(lang);
               if (expectedPass) sawAccepted += 1;
               else sawRejected += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.sameMembers([...checkedLanguages], ["ts", "rust"]);
         assert.isAbove(sawAccepted, 20);
         assert.isAbove(sawRejected, 100);
       }),
