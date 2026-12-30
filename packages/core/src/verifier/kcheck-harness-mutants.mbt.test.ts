@@ -49,6 +49,8 @@ const HARNESS = relative(
   fileURLToPath(new URL("./kcheck-mutant-harness.fake.ts", import.meta.url))
 );
 
+const ASSERTION_EXIT = 42;
+
 const COMPILE = `
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
@@ -73,6 +75,7 @@ childProcess.spawnSync = (command, args, options) => {
 };
 syncBuiltinESMExports();
 const { compileTarget } = await import(${JSON.stringify(`./${HARNESS}`)});
+try {
 const binary = compileTarget({ suite, optLevel });
 assert(invoked);
 assert(binary.startsWith(expected + sep), binary);
@@ -82,6 +85,11 @@ if (suite === "conformance" && process.platform === "linux") {
   assert(helper.pid);
   writeFileSync("survivor", String(helper.pid));
   helper.unref();
+}
+} catch (error) {
+  if (!(error instanceof assert.AssertionError)) throw error;
+  console.error(error);
+  process.exitCode = ${ASSERTION_EXIT};
 }
 `;
 
@@ -165,6 +173,8 @@ def run(root, children):
     while True:
         check(holder, deadline)
         statuses = [status(child) for child in children[1:]]
+        if any(statuses) and all(code in (None, 0, ${ASSERTION_EXIT}) for code in statuses):
+            sys.exit(${ASSERTION_EXIT})
         if any(statuses):
             raise RuntimeError(f"compile failed: {statuses}")
         if None not in statuses:
@@ -265,6 +275,10 @@ const contention = Effect.callback<void, HarnessLockError>((resume) => {
   const closed = new Promise<void>((resolve) => {
     child.once("close", (code) => {
       resolve();
+      if (code === ASSERTION_EXIT) {
+        resume(Effect.sync(() => expect(code, stderr).toBe(0)));
+        return;
+      }
       resume(
         code === 0
           ? Effect.void
