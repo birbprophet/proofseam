@@ -9132,8 +9132,8 @@
         },
         {
           "file": "packages/core/src/witness/runtime.ts",
-          "find": "      phase: \"resolve-deps\",\n      driver,",
-          "replace": "      phase: \"resolve-deps\",",
+          "find": "...(inCache ? [drvPath] : []),",
+          "replace": "",
           "killedBy": "runs the verified driver through lake resolveDeps without exposing driver cache siblings"
         },
         {
@@ -9237,6 +9237,12 @@
           "find": "const df = j(st, \"driver.lean\");\n    yield* wr({ f: df, c: src });",
           "replace": "const df = DRIVER;",
           "killedBy": "compiles the hashed driver source from a private staging copy"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "      phase: \"resolve-deps\",\n      driver,",
+          "replace": "      phase: \"resolve-deps\",",
+          "killedBy": "runs the verified driver through lake resolveDeps without exposing driver cache siblings"
         }
       ]
     },

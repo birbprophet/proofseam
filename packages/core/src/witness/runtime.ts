@@ -964,12 +964,16 @@ export const resolveDeps = ({
     };
     const own0 = li.own;
     const pr = own0?.pkgs ?? [];
-    const ro = own0
-      ? A.dedupe([
-          ...A.flatMap(pr, (x) => [x.root, ...lakeRo(x.root, own0.root)]),
-          ...lakeRo(own0.root, own0.root),
-        ])
-      : [];
+    const ro = A.dedupe([
+      ...(inCache ? [drvPath] : []),
+      ...(own0
+        ? [
+            ...A.flatMap(pr, (x) => [x.root, ...lakeRo(x.root, own0.root)]),
+            ...lakeRo(own0.root, own0.root),
+          ]
+        : []),
+    ]);
+    if (driver && !ro.includes(drvPath)) return fallback;
     const lpO = yield* runStagedSb({
       ctx,
       ca: lc,
