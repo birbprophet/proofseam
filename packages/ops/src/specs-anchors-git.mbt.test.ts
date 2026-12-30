@@ -559,12 +559,12 @@ it.effect(
 
 const twin = "accepts exactly the legal seam-run traces as trajectory/1";
 const cases = {
-  runtime: ["target", "cannot rule out runtime skip"],
-  renamed: ["alias", "cannot rule out runtime skip"],
-  destructured: ["destructured", "cannot rule out runtime skip"],
-  helper: ["helper", "cannot rule out runtime skip"],
-  effect: ["effect", "cannot rule out runtime skip"],
-  opaque: ["opaque", "cannot rule out runtime skip"],
+  runtime: ["target", undefined],
+  renamed: ["alias", undefined],
+  destructured: ["destructured", undefined],
+  helper: ["helper", undefined],
+  effect: ["effect", undefined],
+  opaque: ["opaque", undefined],
   nested: ["outer inner named", undefined],
   each: ["row 2", undefined],
   generated: ["computed 3", undefined],
@@ -691,7 +691,6 @@ it.effect(
       expected.push(
         ["mbt focus.test.ts breaks[0] killedBy", "skip"],
         ["focus.test.ts: target:", "Unexpected .only modifier"],
-        ["specs runtime.spock twinTestRef", "cannot rule out runtime skip"],
         ["specs two.spock twinTestRef", "skip"],
         ["specs three.spock twinTestRef", "no match"]
       );
@@ -768,6 +767,147 @@ it.effect(
           }),
       });
       assert.strictEqual(result._tag, "Passed", JSON.stringify(result));
+    }),
+  TIMEOUT
+);
+
+const runtime = {
+  beforeEach:
+    'beforeEach(ctx => ctx.skip()); it("target", () => expect(1).toBe(1))',
+  beforeAll:
+    'beforeAll(ctx => ctx.skip()); it("target", () => expect(1).toBe(1))',
+  afterEach: 'afterEach(c => c.skip()); it("target", () => expect(1).toBe(1))',
+  onTestFinished: 'it("target", () => {onTestFinished(c => c.skip())})',
+  onTestFailed:
+    'it("target", () => {onTestFailed(c => c.skip()); expect(1).toBe(2)})',
+  current: 'it("target", () => TestRunner.getCurrentTest().context.skip())',
+  row: 'it.each([1])("target", a => TestRunner.getCurrentTest().context.skip())',
+  direct: 'it("target", ctx => ctx.skip())',
+  renamed: 'it("target", renamed => {const context=renamed; context.skip()})',
+  destructured: 'it("target", ({skip: omit}) => omit())',
+  forwarded:
+    'const forward=ctx=>ctx.skip(); it("target", value=>forward(value))',
+  bound: 'const forward=ctx=>ctx.skip(); it("target", forward.bind(null))',
+  effect: 'it.effect("target", ctx=>ctx.skip())',
+  helper:
+    'const register=()=>beforeEach(ctx=>ctx.skip()); register(); describe("inner",()=>it("target",()=>{}))',
+  for: 'it.for([1])("target", (n,ctx)=>ctx.skip())',
+};
+const accepted = {
+  expect: 'it("target", ({expect})=>expect(1).toBe(1))',
+  signal: 'it("target", ({signal})=>expect(signal.aborted).toBe(false))',
+  ordinary: 'it("target", function(){expect(1).toBe(1)})',
+  pair: 'it.each([[1, 2]])("target", (a, b) => expect(a + b).toBe(3))',
+  task: 'it.live("target", ({task})=>Effect.sync(()=>expect(task.file.filepath).toContain("routes.test.ts")))',
+};
+
+const routes = "packages/ops/src/routes.test.ts";
+const runner = "packages/ops/src/specs-anchors-runner.ts";
+const runRoutes = (root: string, pattern: string, plan: string) => {
+  const output = path.join(root, "report.json");
+  fs.rmSync(output, { force: true });
+  const child = spawnSync(
+    "node",
+    [
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      routes,
+      "-t",
+      pattern,
+      "--reporter=json",
+      "--outputFile",
+      output,
+    ],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30000,
+      env: { ...process.env, FORMAL_MUTANT_PLAN: plan },
+    }
+  );
+  assert.isTrue(fs.existsSync(output), child.stderr + child.stdout);
+  const report = S.decodeSync(
+    S.fromJsonString(
+      S.Struct({
+        numPassedTests: S.Number,
+        numFailedTests: S.Number,
+        testResults: S.Array(S.Struct({ message: S.String })),
+      })
+    )
+  )(fs.readFileSync(output, "utf8"));
+  return {
+    status: child.status,
+    passed: report.numPassedTests,
+    failed: report.numFailedTests,
+    message: report.testResults[0]?.message ?? "",
+  };
+};
+
+it.effect(
+  "rejects runtime skips as suite errors and preserves filtered and passing tests",
+  () =>
+    Effect.gen(function* () {
+      const observed = yield* withRoot((root) => {
+        fs.symlinkSync(
+          path.join(ROOT, "node_modules"),
+          path.join(root, "node_modules")
+        );
+        for (const file of ["vite.config.ts", runner, "package.json"])
+          write({
+            root,
+            file,
+            text: fs.readFileSync(path.join(ROOT, file), "utf8"),
+          });
+        const groups = Arr.map(
+          R.toEntries({ ...runtime, ...accepted }),
+          ([name, body]) => `describe("${name}",()=>{${body}});`
+        );
+        const text = `import {it,expect,describe,beforeAll,beforeEach,afterEach,onTestFinished,onTestFailed,TestRunner} from "@effect/vitest";
+ import * as Effect from "effect/Effect";
+ ${Arr.join(groups, "\n")}`;
+        write({ root, file: routes, text });
+        seed(root);
+        writeSpecs({
+          root,
+          suites: {
+            [routes]: Arr.map(R.keys(accepted), (name, i) => ({
+              ...edit(i),
+              killedBy: name + " target",
+            })),
+          },
+        });
+        assert.deepStrictEqual(
+          problemsOf(checkSpecs({ root, configured: [] })),
+          []
+        );
+        const valid = Arr.join(R.keys(accepted), "|");
+        const plan = path.join(root, "plan");
+        const clean = runRoutes(root, valid, "");
+        const skipped = runRoutes(root, "target", plan);
+        const retry = runRoutes(root, valid, plan);
+        return { clean, skipped, retry };
+      });
+      const { clean, skipped, retry } = observed;
+      assert.strictEqual(clean.status, 0, clean.message);
+      assert.strictEqual(clean.passed, R.keys(accepted).length);
+      assert.strictEqual(skipped.status, 1);
+      assert.strictEqual(skipped.failed, 0, skipped.message);
+      assert.strictEqual(skipped.passed, clean.passed);
+      assert.strictEqual(retry.status, 1);
+      assert.strictEqual(retry.message, skipped.message);
+      const verdict = yield* exhaustive({
+        axes: { route: R.keys({ ...runtime, ...accepted }) },
+        prop: ({ route }) =>
+          Effect.sync(() => {
+            const label = `Runtime skip: ${routes} > ${route} > ${route === "helper" ? "inner > " : ""}target`;
+            assert.strictEqual(
+              Str.includes(label)(skipped.message),
+              Arr.some(R.keys(runtime), (key) => key === route),
+              skipped.message
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
 );

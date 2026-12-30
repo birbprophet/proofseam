@@ -21588,12 +21588,6 @@
           "find": "references.push({ file: path, at, name: test });",
           "replace": "references.slice(0);",
           "killedBy": "preserves the file and title of every break and model twin"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors-tests.ts",
-          "find": "if (!test.contextSafe)",
-          "replace": "if (!test.contextSafe && test.fails)",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
         }
       ],
       "timeoutSeconds": 120
@@ -21742,7 +21736,8 @@
         "toolchain.manifest.json",
         "packages/ops/src/specs-anchors-harness.fake.ts",
         "packages/ops/src/specs-anchors-collect.ts",
-        "packages/ops/src/specs-anchors-resolve.ts"
+        "packages/ops/src/specs-anchors-resolve.ts",
+        "packages/ops/src/specs-anchors-runner.ts"
       ],
       "breaks": [
         {
@@ -21932,18 +21927,6 @@
           "killedBy": "checks every break and Spock twin against registered Vitest tasks"
         },
         {
-          "file": "packages/ops/src/specs-anchors-resolve.ts",
-          "find": "fn.params.length <= data",
-          "replace": "fn.params.length <= data + 1",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors-resolve.ts",
-          "find": "if (Result.isFailure(parsed)) return false",
-          "replace": "if (Result.isFailure(parsed)) return true",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
           "file": "packages/ops/src/specs-anchors-collect.ts",
           "find": "collection timed out loading ${data}",
           "replace": "collection timed out loading unknown",
@@ -21966,6 +21949,30 @@
           "find": "test.result().errors ?? []",
           "replace": "[] as Array<Error>",
           "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-runner.ts",
+          "find": "task.mode === \"skip\" || task.result?.state === \"skip\"",
+          "replace": "task.mode === \"todo\"",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-runner.ts",
+          "find": "task.mode !== \"run\" && task.mode !== \"queued\"",
+          "replace": "task.mode === \"todo\"",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-runner.ts",
+          "find": "? selected(task) : [task]",
+          "replace": "? [] : [task]",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-runner.ts",
+          "find": "if (record)",
+          "replace": "if (record && messages.length > 0)",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         }
       ],
       "timeoutSeconds": 120

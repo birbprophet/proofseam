@@ -32,7 +32,6 @@ const vitest = await createVitest({
   ],
 });
 const progress = new BroadcastChannel("specs-anchors");
-const verified = S.is(S.Struct({ contextSafe: S.Literal(true) }));
 let timer: Fiber.Fiber<void> | undefined;
 progress.onmessage = ({ data }) => {
   if (typeof data !== "string") return;
@@ -67,7 +66,6 @@ try {
       file,
       Arr.map([...mod.children.allTests()], (test) => ({
         title: test.fullName,
-        contextSafe: verified(test.meta()),
         mode: test.options.mode,
         fails: test.options.fails === true,
       }))

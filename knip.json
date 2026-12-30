@@ -30,6 +30,7 @@
         "src/specs-anchor-guard.ts",
         "src/specs-anchors-collect.ts",
         "src/specs-anchors-resolve.ts",
+        "src/specs-anchors-runner.ts",
         "src/tcb-manifest-guard.ts",
         "src/workflow-hygiene-guard.ts"
       ],

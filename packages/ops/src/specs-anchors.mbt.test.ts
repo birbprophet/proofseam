@@ -866,7 +866,7 @@ const names = {
   missing: [undefined, false],
   blank: [" ", false],
 } as const;
-const states = ["run", "skip", "todo", "fails", "runtime"] as const;
+const states = ["run", "skip", "todo", "fails"] as const;
 
 it.effect(
   "resolves a formal probe to exactly one enabled test in its own file",
@@ -884,9 +884,8 @@ it.effect(
             const [query, matches] = names[name];
             const test = {
               title: "outer > inner > cost ($1) + [x]?",
-              mode: state === "fails" || state === "runtime" ? "run" : state,
+              mode: state === "fails" ? "run" : state,
               fails: state === "fails",
-              contextSafe: state !== "runtime",
             };
             const files = new Map([["elsewhere", [test]]]);
             if (collected)
