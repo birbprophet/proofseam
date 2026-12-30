@@ -264,13 +264,13 @@
     {
       "path": "packages/core/src/realize/rust-guard.ts",
       "language": "ts",
-      "maxLines": 246,
+      "maxLines": 234,
       "markers": {}
     },
     {
       "path": "packages/core/src/staged-exec.ts",
       "language": "ts",
-      "maxLines": 322,
+      "maxLines": 300,
       "markers": {}
     },
     {
@@ -373,7 +373,7 @@
     {
       "path": "packages/core/src/verifier/sandbox.ts",
       "language": "ts",
-      "maxLines": 1021,
+      "maxLines": 937,
       "markers": {}
     },
     {

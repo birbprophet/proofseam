@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import fsp from "node:fs/promises";
+import { homedir } from "node:os";
 import {
   basename,
   delimiter,
@@ -38,7 +39,6 @@ import * as Str from "effect/String";
 
 import { parseStrictJson } from "../contract/index.ts";
 import {
-  appendFallbackToolPath,
   bindAround,
   fillStage,
   isBelow,
@@ -55,6 +55,7 @@ import {
   type StagePlan,
   splitAliased,
 } from "../staged-exec.ts";
+import { toolDirs } from "../tool-path.ts";
 
 export const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !A.isArray(v);
@@ -115,7 +116,12 @@ export const sanitizedEnv = (
   const src: NodeJS.ProcessEnv = { ...process.env };
   const out: NodeJS.ProcessEnv = {};
   for (const k of ENV_ALLOW) if (src[k] !== undefined) out[k] = src[k];
-  out["PATH"] = src["PATH"] ?? "/usr/bin:/bin";
+  const home = out["HOME"] ?? homedir();
+  const elan = join(out["ELAN_HOME"] ?? join(home, ".elan"), "bin");
+  const cargo = join(out["CARGO_HOME"] ?? join(home, ".cargo"), "bin");
+  out["HOME"] = home;
+  out["PATH"] =
+    `${elan}${delimiter}${cargo}${delimiter}${src["PATH"] ?? "/usr/bin:/bin"}`;
   return { ...out, ...extra };
 };
 
@@ -338,11 +344,7 @@ const isRunnable = (path: string) =>
 const locateCommand = (i: ProcInput, env: NodeJS.ProcessEnv) => {
   const cwd = resolve(i.cwd);
   if (Str.includes("/")(i.cmd)) return resolve(cwd, i.cmd);
-  const search = appendFallbackToolPath({
-    pathEnv: env["PATH"] ?? "/usr/bin:/bin",
-    home: env["HOME"],
-  });
-  const dirs = A.filter(Str.split(delimiter)(search), Boolean);
+  const dirs = toolDirs({ ...env, PATH: env["PATH"] ?? "/usr/bin:/bin" });
   return Option.getOrElse(
     A.findFirst(
       A.map(dirs, (d) => resolve(cwd, d, i.cmd)),

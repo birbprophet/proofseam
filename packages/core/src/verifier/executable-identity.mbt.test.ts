@@ -21,9 +21,17 @@ const sha256Of = (buf: Buffer | string) =>
 const withTempRoot = <A>(fn: (root: string) => A): A => {
   const raw = fs.mkdtempSync(path.join(os.tmpdir(), "exec-id-mbt-"));
   const root = fs.realpathSync(raw);
+  const original = process.env;
   try {
+    process.env = {
+      ...original,
+      HOME: root,
+      ELAN_HOME: root,
+      CARGO_HOME: root,
+    };
     return fn(root);
   } finally {
+    process.env = original;
     fs.rmSync(root, { recursive: true, force: true });
   }
 };
@@ -211,7 +219,6 @@ it.effect(
                   c: {},
                   eh: path.join(root, "empty-elan"),
                   ep: "",
-                  home: "",
                 })
               );
               assert.throws(() =>
@@ -219,7 +226,6 @@ it.effect(
                   c: {},
                   eh: path.join(root, "empty-elan"),
                   ep: decoyDir,
-                  home: "",
                 })
               );
 

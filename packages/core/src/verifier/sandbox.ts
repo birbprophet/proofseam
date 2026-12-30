@@ -23,6 +23,7 @@ import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import { ChildProcess } from "effect/process";
@@ -43,8 +44,8 @@ import {
   type MemGuard,
   watchTree,
 } from "../mem.ts";
-import { appendFallbackToolPath } from "../staged-exec.ts";
-import { readUtf8Strict } from "../strict-utf8.ts";
+import { explainProbe, type ProbeFailure } from "../sandbox-diagnostics.ts";
+import { hostSearchPath } from "../tool-path.ts";
 import {
   type ActiveSandbox,
   type Args,
@@ -520,111 +521,38 @@ export const resolveExecutableIdentity = (i: {
   readonly searchPath?: string | undefined;
 }): Result.Result<ExecutableIdentity, VerifierError> => {
   const raw = i.command;
+  const reject = (msg: string, code: "invalid-input" | "process-failed") =>
+    Result.fail(mkErr({ m: "", msg, code }));
   if (raw === "" || raw === "." || raw === ".." || /[\0\r\n]/.test(raw))
-    return Result.fail(
-      mkErr({ m: "", msg: "Invalid executable command", code: "invalid-input" })
-    );
+    return reject("Invalid executable command", "invalid-input");
   if (P.isAbsolute(raw)) return verifyExecCandidate(raw);
   if (Str.includes("/")(raw) || Str.includes("\\")(raw))
-    return Result.fail(
-      mkErr({
-        m: "",
-        msg: `Executable path must be absolute: ${raw}`,
-        code: "invalid-input",
-      })
-    );
+    return reject(`Executable path must be absolute: ${raw}`, "invalid-input");
   const spVal = i.searchPath;
   if (spVal === undefined || spVal === "")
-    return Result.fail(
-      mkErr({
-        m: "",
-        msg: `Missing searchPath for executable: ${raw}`,
-        code: "process-failed",
-      })
+    return reject(
+      `Missing searchPath for executable: ${raw}`,
+      "process-failed"
     );
   for (const dir of Str.split(P.delimiter)(spVal)) {
     if (dir === "" || !P.isAbsolute(dir) || /[\0\r\n]/.test(dir)) continue;
     const hit = verifyExecCandidate(P.join(dir, raw));
     if (Result.isSuccess(hit)) return hit;
   }
-  return Result.fail(
-    mkErr({
-      m: "",
-      msg: `Executable unavailable: ${raw}`,
-      code: "process-failed",
-    })
-  );
+  return reject(`Executable unavailable: ${raw}`, "process-failed");
 };
 
 const pinExec = (command: string) =>
   Result.isSuccess(resolveExecutableIdentity({ command }));
 
-export const BWRAP_APPARMOR_PROFILE = `abi <abi/4.0>,
-include <tunables/global>
-
-profile bwrap /usr/bin/bwrap flags=(unconfined) {
-  userns,
-  include if exists <local/bwrap>
-}`;
-
-export type BwrapPreflightFailureKind =
-  | "missing"
-  | "userns-apparmor"
-  | "userns-blocked"
-  | "timeout"
-  | "other";
-
-const isAppArmorUsernsRestricted = (): boolean => {
-  if (process.platform !== "linux") return false;
-  const raw = Result.try(() =>
-    readUtf8Strict("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-  );
-  return Result.isSuccess(raw) && Str.trim(raw.success) === "1";
-};
-
-const USERNS_BLOCKED_RE =
-  /(?:creating new namespace failed|setting up uid map|no permissions to creat(?:e|ing) new namespace|unprivileged user namespace|operation not permitted|permission denied)/iu;
-const APPARMOR_HINT_RE = /(?:apparmor|unprivileged[_ ]userns|aa-status)/iu;
-const TIMEOUT_RE = /(?:timeout|timed out)/iu;
-
-export const classifyBwrapPreflightFailure = (i: {
-  readonly detail: string;
-  readonly appArmorRestricted: boolean;
-}): BwrapPreflightFailureKind => {
-  if (TIMEOUT_RE.test(i.detail)) return "timeout";
-  if (APPARMOR_HINT_RE.test(i.detail)) return "userns-apparmor";
-  if (USERNS_BLOCKED_RE.test(i.detail))
-    return i.appArmorRestricted ? "userns-apparmor" : "userns-blocked";
-  return "other";
-};
-
-export const formatSandboxPreflightFailure = (i: {
-  readonly kind: BwrapPreflightFailureKind;
-  readonly command: string;
-  readonly detail?: string | undefined;
-}): string => {
-  const det = i.detail === undefined || i.detail === "" ? "" : `: ${i.detail}`;
-  if (i.kind === "missing")
-    return `OS sandbox binary unavailable (bwrap missing): ${i.command}`;
-  if (i.kind === "userns-apparmor")
-    return `OS sandbox preflight failed: AppArmor is blocking unprivileged user namespaces for ${i.command} on Linux${det}\nAn administrator can install this profile at /etc/apparmor.d/bwrap and reload AppArmor (sudo apparmor_parser -r /etc/apparmor.d/bwrap):\n${BWRAP_APPARMOR_PROFILE}`;
-  if (i.kind === "userns-blocked")
-    return `OS sandbox preflight failed: ${i.command} is present, but user namespaces are blocked${det}`;
-  if (i.kind === "timeout")
-    return `OS sandbox preflight timed out: ${i.command}${det}`;
-  return `OS sandbox preflight failed (strict): ${i.detail ?? i.command}`;
-};
-
 export const resolveSb = ({
   s,
   c,
   ep,
-  appArmorRestricted,
 }: {
   readonly s: Spawner;
   readonly c: Cfg;
   readonly ep?: string | undefined;
-  readonly appArmorRestricted?: (() => boolean) | undefined;
 }) =>
   Effect.gen(function* () {
     const mode = c.sandboxMode ?? "strict";
@@ -635,12 +563,14 @@ export const resolveSb = ({
     if (cmd !== undefined && !P.isAbsolute(cmd))
       return yield* iv("sandboxCommand must be absolute");
     if (mode === "off") return [false] as const;
-    const orA = (msg: string) =>
-      mode === "strict"
+    const orA = (failure: ProbeFailure) => {
+      const msg = explainProbe(failure);
+      return mode === "strict"
         ? Effect.fail(mkErr({ m: "", msg, code: "sandbox-unavailable" }))
         : Effect.logWarning(
             `[proofseam/verifier] OS sandbox degraded in auto mode: ${msg}`
           ).pipe(Effect.as([false] as const));
+    };
     const p = process.platform;
     if (p !== "linux" && p !== "darwin")
       return yield* orA(`OS sandbox unsupported on platform ${p}`);
@@ -650,10 +580,7 @@ export const resolveSb = ({
       command: cmd ?? nm,
       ...(cmd === undefined ? { searchPath: search } : {}),
     });
-    if (Result.isFailure(ident))
-      return yield* orA(
-        formatSandboxPreflightFailure({ kind: "missing", command: cmd ?? nm })
-      );
+    if (Result.isFailure(ident)) return yield* orA({ command: cmd ?? nm });
     const raw = ident.success.path;
     const okPrimary = resolveExecutableIdentity({ command: "/usr/bin/true" });
     const okIdent = Result.isSuccess(okPrimary)
@@ -670,51 +597,36 @@ export const resolveSb = ({
             args: [],
           })
         : ["-p", MAC_PRE, "--", ok];
+    const warning = yield* Effect.forkChild(
+      Effect.delay(
+        Effect.logWarning(`OS sandbox preflight still waiting for ${raw}`),
+        800
+      )
+    );
     const pr = yield* execP({ s, c0: raw, a0: pA, o: { env: MIN_ENV } }).pipe(
-      Effect.timeout(Duration.millis(800)),
+      Effect.ensuring(Fiber.interrupt(warning)),
+      Effect.timeout(Duration.seconds(5)),
       Effect.mapError(errStr),
       Effect.result
     );
     if (pr._tag === "Success") return [true, raw, p] as const;
-    if (p === "linux") {
-      const restricted = (appArmorRestricted ?? isAppArmorUsernsRestricted)();
-      const kind = classifyBwrapPreflightFailure({
-        detail: pr.failure,
-        appArmorRestricted: restricted,
-      });
-      return yield* orA(
-        formatSandboxPreflightFailure({
-          kind,
-          command: raw,
-          detail: pr.failure,
-        })
-      );
-    }
-    return yield* orA(`OS sandbox preflight failed (strict): ${pr.failure}`);
+    return yield* orA({ command: raw, detail: pr.failure });
   });
-
-const readHomeEnv = (src: NodeJS.ProcessEnv): string | undefined => src["HOME"];
 
 export const resolveBins = ({
   c,
   eh,
   ep,
-  home,
 }: {
   readonly c: Pick<Cfg, "lakeCommand">;
   readonly eh: string;
   readonly ep: string | undefined;
-  readonly home?: string | undefined;
 }): Pair => {
   const ext = process.platform === "win32" ? ".exe" : "";
   const lc = c.lakeCommand;
   if (lc && !P.isAbsolute(lc)) fail({ msg: "lakeCommand must be absolute" });
   const tc = P.join(eh, KERNEL_PIN.elanBinDir);
   const dirs = lc ? [P.dirname(lc)] : [tc, P.join(eh, "bin")];
-  const searchPath = appendFallbackToolPath({
-    pathEnv: ep,
-    home: home ?? readHomeEnv(process.env),
-  });
   const pick = (b: string) => {
     const f = `${b}${ext}`;
     for (const d of dirs) {
@@ -722,7 +634,10 @@ export const resolveBins = ({
       if (Result.isSuccess(hit)) return hit.success.path;
     }
     if (lc) fail({ msg: `Missing ${b} in ${dirs[0]}` });
-    const hit = resolveExecutableIdentity({ command: f, searchPath });
+    const hit = resolveExecutableIdentity({
+      command: f,
+      searchPath: hostSearchPath(ep),
+    });
     if (Result.isFailure(hit)) fail({ msg: `Missing executable ${b}` });
     return hit.success.path;
   };

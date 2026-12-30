@@ -4,22 +4,24 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as A from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Logger from "effect/Logger";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { sanitizedEnv } from "../realize/proc.ts";
-import { appendFallbackToolPath, fallbackToolDirs } from "../staged-exec.ts";
+import { resolveExecutable } from "../realize/rust-guard.ts";
 import {
   BWRAP_APPARMOR_PROFILE,
   classifyBwrapPreflightFailure,
   formatSandboxPreflightFailure,
-  resolveBins,
-  resolveSb,
-} from "./sandbox.ts";
+} from "../sandbox-diagnostics.ts";
+import { toolDirs } from "../tool-path.ts";
+import { resolveBins, resolveSb } from "./sandbox.ts";
 
 const withTempDir = <A>(fn: (dir: string) => Promise<A> | A): Promise<A> => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ps-pf-")));
@@ -42,14 +44,17 @@ const LIVE_CLOCK = Clock.Clock.defaultValue();
 describe("sandbox preflight and fallback tool lookup", () => {
   it("classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables", async () => {
     await withTempDir(async (dir) => {
-      const runWith = (
-        sandboxCommand: string,
-        appArmorRestricted: () => boolean
-      ) =>
+      const warnings: Array<string> = [];
+      const capture = Logger.layer([
+        Logger.make(({ message }) => {
+          warnings.push(String(message));
+        }),
+      ]);
+      const runWith = (sandboxCommand: string) =>
         Effect.runPromise(
           Effect.gen(function* () {
             const s = yield* CPS.ChildProcessSpawner;
-            const started = LIVE_CLOCK.currentTimeNanosUnsafe();
+            const started = LIVE_CLOCK.monotonicTimeNanosUnsafe();
             const ex = yield* Effect.exit(
               resolveSb({
                 s,
@@ -59,22 +64,18 @@ describe("sandbox preflight and fallback tool lookup", () => {
                   sandboxMode: "strict",
                   sandboxCommand,
                 },
-                appArmorRestricted,
               })
             );
             return {
               ex,
               elapsedMs: Number(
-                (LIVE_CLOCK.currentTimeNanosUnsafe() - started) / 1_000_000n
+                (LIVE_CLOCK.monotonicTimeNanosUnsafe() - started) / 1_000_000n
               ),
             };
-          }).pipe(Effect.provide(NodeServices.layer))
+          }).pipe(Effect.provide(NodeServices.layer), Effect.provide(capture))
         );
 
-      const missing = await runWith(
-        path.join(dir, "missing-bwrap"),
-        () => false
-      );
+      const missing = await runWith(path.join(dir, "missing-bwrap"));
       assert.isTrue(Exit.isFailure(missing.ex));
       if (Exit.isFailure(missing.ex)) {
         const msg = String(missing.ex.cause);
@@ -86,7 +87,7 @@ describe("sandbox preflight and fallback tool lookup", () => {
         path.join(dir, "bwrap-ok"),
         "#!/bin/sh\nexit 0\n"
       );
-      const ok = await runWith(okBin, () => false);
+      const ok = await runWith(okBin);
       assert.isTrue(Exit.isSuccess(ok.ex));
       assert.isBelow(ok.elapsedMs, 1000);
       if (Exit.isSuccess(ok.ex)) {
@@ -98,53 +99,53 @@ describe("sandbox preflight and fallback tool lookup", () => {
         path.join(dir, "bwrap-userns"),
         "#!/bin/sh\necho 'bwrap: creating new namespace failed: Operation not permitted' >&2\nexit 1\n"
       );
-      const blockedNoAa = await runWith(usernsBin, () => false);
+      const blockedNoAa = await runWith(usernsBin);
       assert.isTrue(Exit.isFailure(blockedNoAa.ex));
       if (Exit.isFailure(blockedNoAa.ex)) {
         const msg = String(blockedNoAa.ex.cause);
-        assert.include(msg, "user namespaces are blocked");
-        assert.notInclude(msg, BWRAP_APPARMOR_PROFILE);
-      }
-
-      const blockedAa = await runWith(usernsBin, () => true);
-      assert.isTrue(Exit.isFailure(blockedAa.ex));
-      if (Exit.isFailure(blockedAa.ex)) {
-        const msg = String(blockedAa.ex.cause);
-        assert.include(msg, "AppArmor");
-        assert.include(msg, "/usr/bin/bwrap");
-        assert.include(msg, BWRAP_APPARMOR_PROFILE);
+        assert.match(
+          msg,
+          /user namespaces are possibly blocked|possible AppArmor/u
+        );
+        assert.notInclude(msg, "/etc/apparmor.d");
       }
 
       const explicitAaBin = writeExec(
         path.join(dir, "bwrap-aa"),
         "#!/bin/sh\necho 'apparmor denied unprivileged user namespace' >&2\nexit 1\n"
       );
-      const explicitAa = await runWith(explicitAaBin, () => false);
+      const explicitAa = await runWith(explicitAaBin);
       assert.isTrue(Exit.isFailure(explicitAa.ex));
       if (Exit.isFailure(explicitAa.ex)) {
         const msg = String(explicitAa.ex.cause);
-        assert.include(msg, "AppArmor");
-        assert.include(msg, "/usr/bin/bwrap");
-        assert.include(msg, "userns,");
+        assert.include(msg, "possible AppArmor");
+        assert.notInclude(msg, "/etc/apparmor.d");
       }
-
-      const slowBin = writeExec(
-        path.join(dir, "bwrap-slow"),
-        "#!/bin/sh\nsleep 2\nexit 0\n"
+      warnings.length = 0;
+      const slow = await runWith(
+        writeExec(path.join(dir, "slow"), "#!/bin/sh\nexec /bin/sleep 0.95\n")
       );
-      const timedOut = await runWith(slowBin, () => false);
+      assert.isTrue(Exit.isSuccess(slow.ex));
+      assert.isAtLeast(slow.elapsedMs, 900);
+      assert.isTrue(
+        A.some(warnings, Str.includes("OS sandbox preflight still waiting"))
+      );
+      const timedOut = await runWith(
+        writeExec(path.join(dir, "timeout"), "#!/bin/sh\nexec /bin/sleep 7\n")
+      );
       assert.isTrue(Exit.isFailure(timedOut.ex));
-      assert.isBelow(timedOut.elapsedMs, 1900);
-      if (Exit.isFailure(timedOut.ex)) {
-        const msg = String(timedOut.ex.cause);
-        assert.include(msg, "timed out");
-      }
+      assert.isAtLeast(timedOut.elapsedMs, 4900);
+      if (Exit.isFailure(timedOut.ex))
+        assert.include(
+          String(timedOut.ex.cause),
+          "OS sandbox preflight timed out:"
+        );
 
       const otherBin = writeExec(
         path.join(dir, "bwrap-other"),
         "#!/bin/sh\necho 'bwrap: unknown flag --bogus' >&2\nexit 1\n"
       );
-      const other = await runWith(otherBin, () => true);
+      const other = await runWith(otherBin);
       assert.isTrue(Exit.isFailure(other.ex));
       if (Exit.isFailure(other.ex)) {
         const msg = String(other.ex.cause);
@@ -166,14 +167,25 @@ describe("sandbox preflight and fallback tool lookup", () => {
         }),
         "userns-blocked"
       );
+      const advice = formatSandboxPreflightFailure({
+        kind: "userns-apparmor",
+        command: "/usr/bin/bwrap",
+        detail: "Permission denied",
+      });
+      assert.include(advice, "exception at /etc/apparmor.d/bwrap and reload");
       assert.include(
-        formatSandboxPreflightFailure({
-          kind: "userns-apparmor",
-          command: "/usr/bin/bwrap",
-          detail: "Permission denied",
-        }),
-        "/etc/apparmor.d/bwrap"
+        advice,
+        "(sudo apparmor_parser -r /etc/apparmor.d/bwrap):"
       );
+      assert.deepStrictEqual(Str.split("\n")(advice).slice(2), [
+        "abi <abi/4.0>,",
+        "include <tunables/global>",
+        "",
+        "profile bwrap /usr/bin/bwrap flags=(unconfined) {",
+        "  userns,",
+        "  include if exists <local/bwrap>",
+        "}",
+      ]);
     });
   });
 
@@ -197,78 +209,87 @@ describe("sandbox preflight and fallback tool lookup", () => {
       );
       writeExec(path.join(cargoBin, "cargo"), "#!/bin/sh\nexit 0\n");
 
-      const [foundLean, foundChk] = resolveBins({
-        c: {},
-        eh: emptyElan,
-        ep: pathDir,
-        home: homeDir,
-      });
-      assert.strictEqual(foundLean, fbLean);
-      assert.strictEqual(foundChk, fbChk);
-
-      const pathLean = writeExec(
-        path.join(pathDir, "lean"),
-        "#!/bin/sh\nexit 0\n"
-      );
-      const [prefLean, prefChk] = resolveBins({
-        c: {},
-        eh: emptyElan,
-        ep: pathDir,
-        home: homeDir,
-      });
-      assert.strictEqual(prefLean, pathLean);
-      assert.strictEqual(prefChk, fbChk);
-
-      const badHomes: ReadonlyArray<string | undefined> = [
-        undefined,
-        "",
-        "relative/home",
-        "./home",
-        path.join(dir, "bad\nhome"),
-      ];
-      for (const badHome of badHomes) {
-        assert.deepStrictEqual(fallbackToolDirs(badHome), []);
-        const resolved = appendFallbackToolPath({
-          pathEnv: pathDir,
-          home: badHome,
-        });
-        assert.strictEqual(resolved, pathDir);
-      }
-
-      const valid = appendFallbackToolPath({ pathEnv: pathDir, home: homeDir });
-      const parts = Str.split(path.delimiter)(valid);
-      assert.deepStrictEqual(parts, [pathDir, cargoBin, elanBin]);
-
-      const nonExecHome = path.join(dir, "nonexec-home");
-      const badLean = path.join(nonExecHome, ".elan", "bin", "lean");
-      const badChk = path.join(nonExecHome, ".elan", "bin", "leanchecker");
-      fs.mkdirSync(path.dirname(badLean), { recursive: true });
-      fs.writeFileSync(badLean, "not exec", { mode: 0o644 });
-      fs.writeFileSync(badChk, "not exec", { mode: 0o644 });
-      const thrown = Result.try(() =>
-        resolveBins({
+      const original = process.env;
+      try {
+        process.env = {
+          ...original,
+          HOME: homeDir,
+          PATH: pathDir,
+          ELAN_HOME: path.join(dir, "elan"),
+          CARGO_HOME: path.join(dir, "cargo"),
+        };
+        const [foundLean, foundChk] = resolveBins({
           c: {},
           eh: emptyElan,
-          ep: "",
-          home: nonExecHome,
-        })
-      );
-      assert.isTrue(Result.isFailure(thrown));
+          ep: pathDir,
+        });
+        assert.strictEqual(foundLean, fbLean);
+        assert.strictEqual(foundChk, fbChk);
+        const pathLean = writeExec(
+          path.join(pathDir, "lean"),
+          "#!/bin/sh\nexit 0\n"
+        );
+        const [prefLean, prefChk] = resolveBins({
+          c: {},
+          eh: emptyElan,
+          ep: pathDir,
+        });
+        assert.strictEqual(prefLean, pathLean);
+        assert.strictEqual(prefChk, fbChk);
 
-      const origHome = process.env["HOME"];
-      const origPath = process.env["PATH"];
-      try {
-        process.env["HOME"] = homeDir;
-        process.env["PATH"] = pathDir;
-        const env = sanitizedEnv();
-        assert.strictEqual(env["PATH"], pathDir);
-        assert.notInclude(env["PATH"] ?? "", cargoBin);
-        assert.notInclude(env["PATH"] ?? "", elanBin);
+        const badHomes: ReadonlyArray<string | undefined> = [
+          undefined,
+          "",
+          "relative/home",
+          "./home",
+          path.join(dir, "bad\nhome"),
+          path.join(dir, `bad${path.delimiter}home`),
+        ];
+        for (const badHome of badHomes)
+          assert.deepStrictEqual(toolDirs({ PATH: pathDir, HOME: badHome }), [
+            pathDir,
+          ]);
+        const customCargo = path.join(dir, "cargo", "bin");
+        const customElan = path.join(dir, "elan", "bin");
+        assert.deepStrictEqual(toolDirs(process.env), [
+          pathDir,
+          customCargo,
+          customElan,
+          cargoBin,
+          elanBin,
+        ]);
+        for (const [root, name] of [
+          [customCargo, "cargo"],
+          [customElan, "lake"],
+        ] as const) {
+          fs.mkdirSync(root, { recursive: true });
+          const binary = path.join(root, name);
+          fs.copyFileSync("/usr/bin/true", binary);
+          assert.strictEqual(resolveExecutable(name), binary);
+          fs.copyFileSync("/usr/bin/true", path.join(pathDir, name));
+          assert.strictEqual(resolveExecutable(name), binary);
+        }
+        assert.strictEqual(
+          sanitizedEnv()["PATH"],
+          A.join([customElan, customCargo, pathDir], path.delimiter)
+        );
+        const nonExecHome = path.join(dir, "nonexec-home");
+        const badLean = path.join(nonExecHome, ".elan", "bin", "lean");
+        const badChk = path.join(nonExecHome, ".elan", "bin", "leanchecker");
+        fs.mkdirSync(path.dirname(badLean), { recursive: true });
+        fs.writeFileSync(badLean, "not exec", { mode: 0o644 });
+        fs.writeFileSync(badChk, "not exec", { mode: 0o644 });
+        process.env["HOME"] = nonExecHome;
+        const thrown = Result.try(() =>
+          resolveBins({
+            c: {},
+            eh: emptyElan,
+            ep: "",
+          })
+        );
+        assert.isTrue(Result.isFailure(thrown));
       } finally {
-        if (origHome === undefined) delete process.env["HOME"];
-        else process.env["HOME"] = origHome;
-        if (origPath === undefined) delete process.env["PATH"];
-        else process.env["PATH"] = origPath;
+        process.env = original;
       }
     });
   });
