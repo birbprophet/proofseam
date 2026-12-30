@@ -171,8 +171,7 @@
         "packages/core/src/contract/strict-json.ts",
         "packages/core/src/contract/transcript.ts",
         "packages/core/src/contract/text.ts",
-        "examples/declared-trace-diff/proofseam.toml",
-        "examples/declared-trace-diff/reference.ts"
+        "examples/declared-trace-diff/proofseam.toml"
       ],
       "timeoutSeconds": 90,
       "breaks": [

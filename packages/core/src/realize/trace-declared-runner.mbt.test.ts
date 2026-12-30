@@ -344,7 +344,7 @@ const runFaultScenarios = (
               s.mode === "slow-timeout" ||
               s.mode === "silent-timeout" ||
               s.mode === "orphan-with-stdout"
-                ? 1500
+                ? 2500
                 : 4000,
             maxBytes,
           });

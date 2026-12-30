@@ -1,4 +1,5 @@
 import * as A from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as E from "effect/Effect";
 import * as R from "effect/Result";
 import * as S from "effect/String";
@@ -17,6 +18,7 @@ import {
   type TraceCapture,
 } from "./trace-declared.ts";
 
+const LIVE_CLOCK = Clock.Clock.defaultValue();
 export const MAX_DECLARED_STDERR_BYTES = 1024 * 1024;
 const STDERR_HEAD_BYTES = 512;
 const STDERR_TAIL_BYTES = 1024;
@@ -110,8 +112,8 @@ const shortStderr = (
   return { text: res.text, truncated: res.truncated || overflowed };
 };
 
-const elapsedSince = (start: bigint): number => {
-  const delta = process.hrtime.bigint() - start;
+const elapsedMsFrom = (start: bigint, end: bigint): number => {
+  const delta = end - start;
   if (delta <= 0n) return 0;
   return Number((delta + 999_999n) / 1_000_000n);
 };
@@ -135,104 +137,111 @@ export const runDeclaredProducer = (input: {
   readonly env: Record<string, string>;
   readonly side: "reference" | "candidate";
 }): E.Effect<DeclaredProducerRun> =>
-  E.suspend(() => {
+  E.gen(function* () {
     const stdoutChunks: Array<Uint8Array> = [];
     const stderrChunks: Array<Uint8Array> = [];
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    let stdoutOverflow = false;
-    let stderrOverflow = false;
-    const start = process.hrtime.bigint();
+    const state = {
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      stdoutOverflow: false,
+      stderrOverflow: false,
+    };
+    const start = yield* Clock.monotonicTimeNanos;
     const cmd = input.argv[0] ?? "";
     const args = A.drop(input.argv, 1);
-    return runProcAsync({
-      cmd,
-      args,
-      cwd: input.cwd,
-      env: input.env,
-      envMode: "sanitized",
-      identity: "fresh",
-      timeoutMs: input.timeoutMs,
-      maxStdoutBytes: input.maxBytes,
-      maxStderrBytes: MAX_DECLARED_STDERR_BYTES,
-      rejectLeftoverChildren: true,
-      onStdoutChunk: (chunk) => {
-        if (stdoutBytes + chunk.byteLength <= input.maxBytes) {
-          stdoutChunks.push(chunk.slice());
-          stdoutBytes += chunk.byteLength;
-        } else {
-          stdoutOverflow = true;
-        }
-      },
-      onStderrChunk: (chunk) => {
-        if (stderrBytes + chunk.byteLength <= MAX_DECLARED_STDERR_BYTES) {
-          stderrChunks.push(chunk.slice());
-          stderrBytes += chunk.byteLength;
-        } else {
-          stderrOverflow = true;
-        }
-      },
-    }).pipe(
-      E.map((res): DeclaredProducerRun => {
-        const elapsedMs = elapsedSince(start);
-        const err = shortStderr(stderrChunks, stderrOverflow);
-        return {
-          capture: {
-            stdout: concatBytes(stdoutChunks),
-            exitCode: res.code,
-            elapsedMs,
-            timedOut: false,
-            truncated: stdoutOverflow,
-          },
-          stderr: err.text,
-          stderrTruncated: err.truncated,
-          ...(res.code !== 0
-            ? {
-                failureReason: `${input.side}: exited with code ${String(res.code)}`,
-              }
-            : {}),
-        };
-      }),
-      E.catch((e): E.Effect<DeclaredProducerRun> => {
-        const elapsedMs = elapsedSince(start);
-        const timedOut = e.timedOut === true;
-        const truncated =
-          stdoutOverflow ||
-          (e.truncated === true && e.overflowStream === "stdout");
-        const errOverflow =
-          stderrOverflow ||
-          (e.truncated === true && e.overflowStream === "stderr");
-        const leftoverChildren = e.leftoverChildren === true;
-        const err = shortStderr(stderrChunks, errOverflow);
-        let failureReason = `${input.side}: ${e.message}`;
-        if (leftoverChildren)
-          failureReason = `${input.side}: left child process running`;
-        else if (timedOut)
-          failureReason = `${input.side}: timed out after ${String(input.timeoutMs)}ms`;
-        else if (truncated)
-          failureReason = `${input.side}: stdout exceeded max_bytes (${String(input.maxBytes)})`;
-        else if (errOverflow)
-          failureReason = `${input.side}: stderr exceeded ${String(MAX_DECLARED_STDERR_BYTES)} bytes`;
-        else if (e.signal !== undefined)
-          failureReason = `${input.side}: terminated by signal ${e.signal}`;
-        return E.succeed({
-          capture: {
-            stdout: concatBytes(stdoutChunks),
-            exitCode: null,
-            elapsedMs,
-            timedOut,
-            truncated,
-          },
-          stderr: err.text,
-          stderrTruncated: err.truncated,
-          failureReason,
-          ...(e.signal === undefined ? {} : { signal: e.signal }),
-          ...(leftoverChildren ? { leftoverChildren: true } : {}),
-          ...(errOverflow ? { stderrOverflow: true } : {}),
-        });
+    const out = yield* E.result(
+      runProcAsync({
+        cmd,
+        args,
+        cwd: input.cwd,
+        env: input.env,
+        envMode: "sanitized",
+        identity: "fresh",
+        timeoutMs: input.timeoutMs,
+        maxStdoutBytes: input.maxBytes,
+        maxStderrBytes: MAX_DECLARED_STDERR_BYTES,
+        rejectLeftoverChildren: true,
+        onStdoutChunk: (chunk) => {
+          if (state.stdoutBytes + chunk.byteLength <= input.maxBytes) {
+            stdoutChunks.push(chunk.slice());
+            state.stdoutBytes += chunk.byteLength;
+          } else {
+            state.stdoutOverflow = true;
+          }
+        },
+        onStderrChunk: (chunk) => {
+          if (
+            state.stderrBytes + chunk.byteLength <=
+            MAX_DECLARED_STDERR_BYTES
+          ) {
+            stderrChunks.push(chunk.slice());
+            state.stderrBytes += chunk.byteLength;
+          } else {
+            state.stderrOverflow = true;
+          }
+        },
       })
     );
-  });
+    const end = yield* Clock.monotonicTimeNanos;
+    const elapsedMs = elapsedMsFrom(start, end);
+    if (R.isSuccess(out)) {
+      const res = out.success;
+      const err = shortStderr(stderrChunks, state.stderrOverflow);
+      let failureReason: string | undefined;
+      if (res.code !== 0)
+        failureReason = `${input.side}: exited with code ${String(res.code)}`;
+      else if (elapsedMs > input.timeoutMs)
+        failureReason = `${input.side}: elapsed ${String(elapsedMs)}ms exceeded timeout_ms (${String(input.timeoutMs)})`;
+      return {
+        capture: {
+          stdout: concatBytes(stdoutChunks),
+          exitCode: res.code,
+          elapsedMs,
+          timedOut: false,
+          truncated: state.stdoutOverflow,
+        },
+        stderr: err.text,
+        stderrTruncated: err.truncated,
+        ...(failureReason === undefined ? {} : { failureReason }),
+      } satisfies DeclaredProducerRun;
+    }
+    const e = out.failure;
+    const timedOut = e.timedOut === true;
+    const truncated =
+      state.stdoutOverflow ||
+      (e.truncated === true && e.overflowStream === "stdout");
+    const errOverflow =
+      state.stderrOverflow ||
+      (e.truncated === true && e.overflowStream === "stderr");
+    const leftoverChildren = e.leftoverChildren === true;
+    const err = shortStderr(stderrChunks, errOverflow);
+    let failureReason = `${input.side}: ${e.message}`;
+    if (leftoverChildren)
+      failureReason = `${input.side}: left child process running`;
+    else if (timedOut)
+      failureReason = `${input.side}: timed out after ${String(input.timeoutMs)}ms`;
+    else if (truncated)
+      failureReason = `${input.side}: stdout exceeded max_bytes (${String(input.maxBytes)})`;
+    else if (errOverflow)
+      failureReason = `${input.side}: stderr exceeded ${String(MAX_DECLARED_STDERR_BYTES)} bytes`;
+    else if (e.signal !== undefined)
+      failureReason = `${input.side}: terminated by signal ${e.signal}`;
+    return {
+      capture: {
+        stdout: concatBytes(stdoutChunks),
+        exitCode: null,
+        elapsedMs,
+        timedOut,
+        truncated,
+      },
+      stderr: err.text,
+      stderrTruncated: err.truncated,
+      failureReason,
+      ...(e.signal === undefined ? {} : { signal: e.signal }),
+      ...(leftoverChildren ? { leftoverChildren: true } : {}),
+      ...(errOverflow ? { stderrOverflow: true } : {}),
+    } satisfies DeclaredProducerRun;
+  }).pipe(E.provideService(Clock.Clock, LIVE_CLOCK));
 
 const buildStderr = (
   ref: DeclaredProducerRun,
