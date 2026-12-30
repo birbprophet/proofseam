@@ -173,8 +173,8 @@
         },
         {
           "file": "packages/cli/src/boundary-values.ts",
-          "find": "start !== undefined && start <= offset(node, \"start\")",
-          "replace": "start === undefined",
+          "find": "info !== undefined &&",
+          "replace": "info === undefined &&",
           "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
         },
         {
@@ -401,14 +401,14 @@
         },
         {
           "file": "packages/cli/src/boundary-values.ts",
-          "find": "expose(scope, node[\"alternate\"]);",
-          "replace": "expose(scope, node[\"test\"]);",
+          "find": "expose(scope, node[\"alternate\"], write);",
+          "replace": "expose(scope, node[\"test\"], write);",
           "killedBy": "value histories retain facts exactly until a mutation or escape"
         },
         {
           "file": "packages/cli/src/boundary-values.ts",
-          "find": "expose(def.scope, def.init);",
-          "replace": "expose(def.scope, kind(def.init));",
+          "find": "expose(def.scope, def.init, write);",
+          "replace": "expose(def.scope, kind(def.init), write);",
           "killedBy": "value histories retain facts exactly until a mutation or escape"
         },
         {
@@ -497,8 +497,68 @@
         },
         {
           "file": "packages/cli/src/boundary-values.ts",
-          "find": "start <= offset(node, \"start\")",
-          "replace": "start <= offset(node, \"start\") + 1024",
+          "find": "info.start <= offset(node, \"start\")",
+          "replace": "info.start <= offset(node, \"start\") + 1024",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "(t !== \"VariableDeclarator\" || kind(child) === \"Identifier\")",
+          "replace": "true",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (base === \"crypto\" && key === \"webcrypto\") return [\"crypto\"];",
+          "replace": "if (base === \"crypto\" && key === \"webcrypto\") return [];",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "module process crypto perf_hooks",
+          "replace": "module process perf_hooks",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "else if (origin === \"process\")",
+          "replace": "else if (origin === \"proc\")",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "else if (origin === \"crypto\") emit(v, () => [\"crypto.randomBytes\"]);",
+          "replace": "else if (origin === \"crypto\") emit(v, () => []);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (joined.size >= 256 || a.length + b.length > 1026)",
+          "replace": "if (false)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "(t === \"ForInStatement\" || t === \"ForOfStatement\") &&",
+          "replace": "false &&",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "plainObject(init) ||",
+          "replace": "kind(init) === \"ObjectExpression\" ||",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (write) initialized.delete(value);",
+          "replace": "if (false) initialized.delete(value);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "info.owner === undefined || localScope(scope) === info.owner",
+          "replace": "true",
           "killedBy": "generated origins retain ambient findings and check each possible runtime target"
         }
       ]
@@ -550,8 +610,8 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "i.source[lineOffset + tok.col - 1] !== \"`\"",
-          "replace": "i.source[lineOffset + tok.col - 1] !== \"#\"",
+          "find": "i.source[tok.offset - 1] !== \"`\"",
+          "replace": "i.source[tok.offset - 1] !== \"#\"",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
@@ -586,14 +646,14 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "INTERPOLATORS.has(prefix.text)",
+          "find": "INTERPOLATORS.has(bang.text)",
           "replace": "true",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "if (expressions) push(\"\", \"str\", line, col);",
-          "replace": "if (expressions) literal = false;",
+          "find": "if (frame.expand) push(\"\", \"str\", line, col, i);",
+          "replace": "if (frame.expand) literal = false;",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
@@ -622,14 +682,50 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "messages.has(t.text)",
-          "replace": "messages.has(t.kind)",
+          "find": "messages.get(t.text)",
+          "replace": "messages.get(t.kind)",
           "killedBy": "reserved Lean components are reported independently of scope"
         },
         {
           "file": "packages/core/src/witness/dx.ts",
           "find": "Rename local uses",
           "replace": "Review local uses",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (need !== undefined) return args === need;",
+          "replace": "if (need !== undefined) return true;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (atLineStart) return false;",
+          "replace": "if (false) return false;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (c === '\"' && (bang !== undefined || expand)) {",
+          "replace": "if (c === '\"' && (expressions ? expand : bang !== undefined)) {",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "leanAdmitTacticLines(scanLeanTokens(i.source).tokens)",
+          "replace": "leanAdmitTacticLines(scan.tokens)",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "prev.col + 1 === startCol",
+          "replace": "true",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "offset: startOffset,",
+          "replace": "offset: (lineOffsets(src)[startLine - 1] ?? 0) + startCol,",
           "killedBy": "reserved Lean components are reported independently of scope"
         }
       ]

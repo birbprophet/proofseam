@@ -5,7 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Num from "effect/Number";
 import * as Str from "effect/String";
 
-import { collectDiagnostics } from "./dx.ts";
+import {
+  collectDiagnostics,
+  moduleDeclaresSpecRoot,
+  scanLeanTokens,
+} from "./dx.ts";
 
 const names = [
   "sorry",
@@ -77,11 +81,87 @@ it.effect(
             check(`${extra[layers.length % extra.length]}"{${name}}"`, [
               layers.length + 1,
             ]);
-            check(`(foo! "{${name}}", f s!"text" "{${name}}")`, []);
+            check(
+              `(foo! "{${name}}", foo!"{${name}}", f s!"text" "{${name}}")`,
+              []
+            );
             check("(`sorryAx, bv_decide?, «Lean.ofReduceNat»)", []);
             check(
               `(«sorry», «native_decide», «bv_decide», "${name}", r#"${name}"#, /-- ${name} -/ 0)`,
               [layers.length + 1]
+            );
+            const afterMsg =
+              `def f := do\n  throwErrorAt ref msg\n  pure "{"\ntheorem t : False := ${name}`;
+            assert.deepStrictEqual(
+              A.map(
+                collectDiagnostics({ filename: "Msg.lean", source: afterMsg }),
+                (f) => f.line ?? 0
+              ),
+              [4],
+              afterMsg
+            );
+            const lineStartMsg =
+              `def f := throwErrorAt ref\n"{"\ntheorem t : False := ${name}`;
+            assert.deepStrictEqual(
+              A.map(
+                collectDiagnostics({
+                  filename: "MsgStart.lean",
+                  source: lineStartMsg,
+                }),
+                (f) => f.line ?? 0
+              ),
+              [3],
+              lineStartMsg
+            );
+            const sameLineMsg =
+              `def f := throwErrorAt ref msg "{"\ntheorem t : False := ${name}`;
+            assert.deepStrictEqual(
+              A.map(
+                collectDiagnostics({
+                  filename: "MsgLine.lean",
+                  source: sameLineMsg,
+                }),
+                (f) => f.line ?? 0
+              ),
+              [2],
+              sameLineMsg
+            );
+            const unknownMacro =
+              `def f := foo!"hello {"}"}"\ntheorem t : False := ${name}`;
+            assert.deepStrictEqual(
+              A.map(
+                collectDiagnostics({
+                  filename: "Macro.lean",
+                  source: unknownMacro,
+                }),
+                (f) => f.line ?? 0
+              ),
+              [2],
+              unknownMacro
+            );
+            const admitInterp =
+              `theorem t : True := by\n  let x := s!"{\n0}"\n  admit`;
+            assert.deepStrictEqual(
+              A.map(
+                collectDiagnostics({
+                  filename: "Admit.lean",
+                  source: admitInterp,
+                }),
+                (f) => f.line ?? 0
+              ),
+              [4],
+              admitInterp
+            );
+            const panicSrc =
+              'def f := panic! "{"\ndef SpecRoot := 0\ndef g := "b}"';
+            assert.isTrue(scanLeanTokens(panicSrc).closed, panicSrc);
+            assert.isTrue(
+              moduleDeclaresSpecRoot(panicSrc, ["SpecRoot"]),
+              panicSrc
+            );
+            assert.isFalse(
+              moduleDeclaresSpecRoot(panicSrc, ["OtherRoot"]),
+              panicSrc
             );
           }),
       });
@@ -175,6 +255,24 @@ it.effect("reserved Lean components are reported independently of scope", () =>
           );
           check(`example (${x} : Nat) : True := by\n  skip\n  ${id}`, [1, 3]);
           check(`#check \`${id}`, []);
+          const crSrc = `-- \`\`\r\`\`\n#check ${id}`;
+          assert.deepStrictEqual(
+            A.map(
+              collectDiagnostics({ filename: "Cr.lean", source: crSrc }),
+              (h) => h.line ?? 0
+            ),
+            [2],
+            crSrc
+          );
+          const sepSrc = `-- \`\`\u2028\`\`\n#check ${id}\n#check \`${id}`;
+          assert.deepStrictEqual(
+            A.map(
+              collectDiagnostics({ filename: "Sep.lean", source: sepSrc }),
+              (h) => h.line ?? 0
+            ),
+            [2],
+            sepSrc
+          );
           check(
             A.join("\n")(A.map(extra, (form) => `#check ${form}"{${x}}"`)),
             A.makeBy(extra.length, Num.increment)

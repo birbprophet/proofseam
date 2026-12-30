@@ -12,6 +12,7 @@ interface Scope {
   readonly local: boolean;
   readonly linear: boolean;
   readonly exposed: Set<string>;
+  readonly mutated: Set<string>;
 }
 const globals = Sh.ws("globalThis global self window");
 const builtins = Sh.ws(
@@ -62,6 +63,7 @@ const moduleName = (spec: string) => {
 };
 const member = (base: string, key: string): ReadonlyArray<string> => {
   if (base === "perf_hooks" && key === "performance") return ["performance"];
+  if (base === "crypto" && key === "webcrypto") return ["crypto"];
   if (base === "object method" && key === "constructor") return ["own method"];
   if (base === "require" && key === "resolve") return ["module.require"];
   if (base === "globalThis") return ambient(key);
@@ -75,12 +77,27 @@ const member = (base: string, key: string): ReadonlyArray<string> => {
 };
 const lookup = (scope: Scope, id: string): Scope | undefined =>
   scope.names.has(id) ? scope : scope.outer && lookup(scope.outer, id);
+const localScope = (scope: Scope): Scope =>
+  scope.local || !scope.outer ? scope : localScope(scope.outer);
+const plainObject = (node: unknown) =>
+  Sh.isRec(node) &&
+  kind(node) === "ObjectExpression" &&
+  A.every(
+    list(node["properties"]),
+    (item) =>
+      Sh.isRec(item) &&
+      kind(item) === "Property" &&
+      text(item, "kind") === "init"
+  );
 
 export const visitBoundary = (input: {
   readonly program: unknown;
   readonly visit: (node: Node, values: ReadonlyArray<string>) => void;
 }) => {
-  const initialized = new Map<Value, number>();
+  const initialized = new Map<
+    Value,
+    { readonly start: number; readonly owner?: Scope }
+  >();
   const offset = (node: Node, k: string) =>
     typeof node[k] === "number" ? node[k] : 0;
   const fallback = (node: unknown, scope: Scope) => {
@@ -90,8 +107,12 @@ export const visitBoundary = (input: {
     if (
       bindings &&
       A.every(bindings, (binding) => {
-        const start = initialized.get(binding);
-        return start !== undefined && start <= offset(node, "start");
+        const info = initialized.get(binding);
+        return (
+          info !== undefined &&
+          info.start <= offset(node, "start") &&
+          (info.owner === undefined || localScope(scope) === info.owner)
+        );
       })
     )
       return [];
@@ -389,6 +410,7 @@ export const visitBoundary = (input: {
             outer,
             names: new Map(),
             exposed: new Set(),
+            mutated: new Set(),
             local: fn || t === "StaticBlock",
             linear:
               fn ||
@@ -441,7 +463,7 @@ export const visitBoundary = (input: {
           if (!base) return [];
           return key ? member(base, key) : [base];
         };
-        if (base) initialized.set(imported, 0);
+        if (base) initialized.set(imported, { start: 0 });
         bind(spec["local"], scope, imported);
         if (builtins.has(name(spec["local"])))
           emit(spec, () => fallback(spec["local"], scope));
@@ -452,7 +474,7 @@ export const visitBoundary = (input: {
     if (fn) {
       if (kind(v["id"]) === "Identifier") {
         const value = () => ["function"];
-        initialized.set(value, 0);
+        initialized.set(value, { start: 0 });
         definitions.set(value, { init: v, scope });
         bind(v["id"], t === "FunctionDeclaration" ? outer : scope, value);
       }
@@ -483,10 +505,15 @@ export const visitBoundary = (input: {
           (parent !== "var" || scope.linear) &&
           (functions.has(kind(init)) ||
             kind(init) === "Literal" ||
-            kind(init) === "ObjectExpression" ||
+            plainObject(init) ||
             kind(init) === "ArrayExpression")
         )
-          initialized.set(value, offset(v, "end"));
+          initialized.set(
+            value,
+            parent === "var"
+              ? { start: offset(v, "end"), owner: target }
+              : { start: offset(v, "end") }
+          );
         else if (builtins.has(name(v["id"])))
           emit(v, () => fallback(v["id"], target));
         definitions.set(value, { init: v["init"], scope });
@@ -504,10 +531,22 @@ export const visitBoundary = (input: {
         assignments.push(() =>
           bind(v["left"], scope, () => resolve(v["right"], scope), true)
         );
-    } else if (t === "Identifier") {
+    } else if (
+      (t === "ForInStatement" || t === "ForOfStatement") &&
+      kind(v["left"]) !== "VariableDeclaration"
+    )
+      assignments.push(() => bind(v["left"], scope, empty, true));
+    else if (t === "Identifier") {
       const id = name(v);
-      if (parent !== "SpreadElement" && parent !== "read" && parent !== "alias")
+      if (
+        parent !== "SpreadElement" &&
+        parent !== "read" &&
+        parent !== "alias"
+      ) {
         scope.exposed.add(id);
+        if (parent !== "call" && parent !== "MemberExpression")
+          scope.mutated.add(id);
+      }
       if (builtins.has(id)) emit(v, () => fallback(v, scope));
     } else if (t === "MemberExpression") emit(v, () => resolve(v, scope));
     else if (t === "NewExpression" || t === "CallExpression")
@@ -562,7 +601,8 @@ export const visitBoundary = (input: {
         syntax(child, scope);
       if (
         metadata.has(k) ||
-        k === "id" ||
+        (k === "id" &&
+          (t !== "VariableDeclarator" || kind(child) === "Identifier")) ||
         k === "exported" ||
         k === "label" ||
         (v["computed"] !== true && (k === "key" || k === "property")) ||
@@ -582,8 +622,10 @@ export const visitBoundary = (input: {
           role = "conditional var";
       }
 
-      if (t === "VariableDeclarator" && parent === "export")
+      if (t === "VariableDeclarator" && parent === "export") {
         scope.exposed.add(name(v["id"]));
+        scope.mutated.add(name(v["id"]));
+      }
       if (t === "ConditionalExpression" && k !== "test") role = parent;
       if (
         (k === "left" &&
@@ -594,7 +636,7 @@ export const visitBoundary = (input: {
           (t === "UpdateExpression" || v["operator"] === "delete")) ||
         t === "ObjectPattern" ||
         t === "ArrayPattern" ||
-        parent === "write"
+        (parent === "write" && !(t === "AssignmentPattern" && k === "right"))
       )
         role = "write";
       if (t === "MemberExpression" && k === "object" && role !== "write") {
@@ -645,35 +687,41 @@ export const visitBoundary = (input: {
   const root: Scope = {
     names: new Map(),
     exposed: new Set(),
+    mutated: new Set(),
     local: true,
     linear: true,
   };
   scopes.push(root);
   walk(input.program, root);
   for (const assign of assignments) assign();
-  const expose = (scope: Scope, node: unknown): void => {
+  const expose = (scope: Scope, node: unknown, write = false): void => {
     if (!Sh.isRec(node)) return;
     const t = kind(node);
-    if (wrappers.has(t)) return expose(scope, node["expression"]);
+    if (wrappers.has(t)) return expose(scope, node["expression"], write);
     if (t === "ConditionalExpression") {
-      expose(scope, node["consequent"]);
-      expose(scope, node["alternate"]);
+      expose(scope, node["consequent"], write);
+      expose(scope, node["alternate"], write);
     }
     if (t !== "Identifier") return;
-    invalidate(scope, name(node));
+    invalidate(scope, name(node), write);
   };
-  const invalidate = (scope: Scope, id: string): void => {
+  const invalidate = (scope: Scope, id: string, write = false): void => {
     const owner = lookup(scope, id);
     if (!owner) return;
     for (const value of owner.names.get(id) ?? []) {
       const def = definitions.get(value);
-      if (!def || functions.has(kind(def.init))) continue;
+      if (!def) continue;
+      if (write) initialized.delete(value);
+      if (functions.has(kind(def.init))) continue;
+      initialized.delete(value);
       definitions.delete(value);
-      expose(def.scope, def.init);
+      expose(def.scope, def.init, write);
     }
   };
   for (const scope of scopes)
-    for (const id of scope.exposed) invalidate(scope, id);
+    for (const id of scope.mutated) invalidate(scope, id, true);
+  for (const scope of scopes)
+    for (const id of scope.exposed) invalidate(scope, id, false);
   for (const check of receivers) check();
   cache.clear();
   for (const visit of pending) visit();

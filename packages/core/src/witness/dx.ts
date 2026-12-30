@@ -61,23 +61,38 @@ const INTERPOLATORS = new Set([
   "reportEMatchIssue",
 ]);
 const traced = new Set(["trace", "trace_goal", "Macro.trace"]);
-const messages = new Set([
-  "throwErrorAt",
-  "throwNamedError",
-  "throwNamedErrorAt",
-  "logNamedError",
-  "logNamedErrorAt",
-  "logNamedWarning",
-  "logNamedWarningAt",
+const messages = new Map([
+  ["throwErrorAt", 1],
+  ["throwNamedError", 1],
+  ["throwNamedErrorAt", 2],
+  ["logNamedError", 1],
+  ["logNamedErrorAt", 2],
+  ["logNamedWarning", 1],
+  ["logNamedWarningAt", 2],
 ]);
-const messageArgument = (tokens: ReadonlyArray<LeanToken>, depth: number) => {
+const messageArgument = (
+  tokens: ReadonlyArray<LeanToken>,
+  depth: number,
+  atLineStart: boolean
+) => {
+  if (atLineStart) return false;
+  let args = 0;
   for (let i = tokens.length - 1; i >= 0; i -= 1) {
     const t = tokens[i];
     if (!t || t.depth < depth) break;
     if (t.depth > depth) continue;
-    if (t.kind === "str" || t.text === ";" || t.text === "=" || t.text === ",")
+    const need = messages.get(t.text);
+    if (need !== undefined) return args === need;
+    if (
+      t.lineStart ||
+      t.kind === "str" ||
+      t.text === ";" ||
+      t.text === "=" ||
+      t.text === "," ||
+      args >= 2
+    )
       break;
-    if (messages.has(t.text)) return true;
+    args += 1;
   }
   return false;
 };
@@ -96,6 +111,7 @@ export interface LeanToken {
   readonly depth: number;
   readonly line: number;
   readonly col: number;
+  readonly offset: number;
 }
 
 export interface LeanScanResult {
@@ -144,9 +160,11 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
     depth: number;
     line: number;
     col: number;
+    offset: number;
     lineStart: boolean;
     start: number;
     index: number;
+    expand: boolean;
   }> = [];
   let literal = false;
   const tokens: Array<LeanToken> = [];
@@ -168,7 +186,8 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
     text: string,
     kind: LeanToken["kind"],
     startLine: number,
-    startCol: number
+    startCol: number,
+    startOffset: number
   ) => {
     tokens.push({
       text,
@@ -177,6 +196,7 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
       depth,
       line: startLine,
       col: startCol,
+      offset: startOffset,
     });
     lineStart = false;
     if (kind === "str") return;
@@ -197,11 +217,17 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
       literal = false;
       if (src[i] === '"') {
         frames.pop();
-        if (expressions) push("", "str", line, col);
+        if (frame.expand) push("", "str", line, col, i);
         else {
           tokens.length = frame.index;
           lineStart = frame.lineStart;
-          push(Str.slice(frame.start, i)(src), "str", frame.line, frame.col);
+          push(
+            Str.slice(frame.start, i)(src),
+            "str",
+            frame.line,
+            frame.col,
+            frame.offset
+          );
         }
         advancePos(i, i + 1);
         i += 1;
@@ -240,25 +266,29 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
     const bang =
       prev?.text === "!" &&
       prefix?.kind === "id" &&
-      (!expressions || INTERPOLATORS.has(prefix.text)) &&
       prefix.line === prev.line &&
-      prefix.col + prefix.text.length === prev.col;
-    if (
-      c === '"' &&
-      (bang ||
+      prefix.col + prefix.text.length === prev.col &&
+      prev.line === startLine &&
+      prev.col + 1 === startCol
+        ? prefix
+        : undefined;
+    const expand =
+      expressions &&
+      ((bang !== undefined && INTERPOLATORS.has(bang.text)) ||
         (prev?.kind === "id" && prev.text === "throwError") ||
-        (expressions &&
-          (prev?.text === "dbg_trace" ||
-            (prev?.text === "]" && traced.has(tokens.at(-4)?.text ?? "")) ||
-            messageArgument(tokens, depth))))
-    ) {
+        prev?.text === "dbg_trace" ||
+        (prev?.text === "]" && traced.has(tokens.at(-4)?.text ?? "")) ||
+        messageArgument(tokens, depth, lineStart));
+    if (c === '"' && (bang !== undefined || expand)) {
       frames.push({
         depth,
-        line,
-        col,
-        lineStart,
+        line: bang ? bang.line : line,
+        col: bang ? bang.col : col,
+        offset: bang ? bang.offset : i,
+        lineStart: bang ? bang.lineStart : lineStart,
         start: i + 1,
         index: tokens.length - (bang ? 2 : 0),
+        expand,
       });
       literal = true;
       advancePos(i, i + 1);
@@ -272,7 +302,7 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
         unclosedLine = startLine;
         break;
       }
-      push(raw.text, "str", startLine, startCol);
+      push(raw.text, "str", startLine, startCol, i);
       advancePos(i, raw.end);
       i = raw.end;
       continue;
@@ -285,14 +315,14 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
         break;
       }
       const end = STR_Y.lastIndex;
-      push(sm[1] ?? "", "str", startLine, startCol);
+      push(sm[1] ?? "", "str", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
     }
     if (c === "'" && at(CHAR_Y, src, i)) {
       const end = CHAR_Y.lastIndex;
-      push(Str.slice(i, end)(src), "other", startLine, startCol);
+      push(Str.slice(i, end)(src), "other", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
@@ -300,7 +330,7 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
     const nm = at(NUM_Y, src, i);
     if (nm) {
       const end = NUM_Y.lastIndex;
-      push(nm[0], "other", startLine, startCol);
+      push(nm[0], "other", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
@@ -308,12 +338,12 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
     const idm = at(ID_Y, src, i);
     if (idm) {
       const end = ID_Y.lastIndex;
-      push(idm[0], "id", startLine, startCol);
+      push(idm[0], "id", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
     }
-    push(c, "other", startLine, startCol);
+    push(c, "other", startLine, startCol, i);
     advancePos(i, i + 1);
     i += 1;
   }
@@ -614,20 +644,16 @@ export const collectDiagnostics = (
   };
   if (Str.endsWith(".lean")(i.filename)) {
     const scan = tokenizeLean(i.source, true);
-    const tacticAdmits = leanAdmitTacticLines(scan.tokens);
-    const starts = lineOffsets(i.source);
+    const tacticAdmits = leanAdmitTacticLines(scanLeanTokens(i.source).tokens);
     for (const tok of scan.tokens) {
       if (tok.kind !== "id") continue;
-      const lineOffset = starts[tok.line - 1] ?? 0;
       if (tok.text === "sorry" || tok.text === "debug.skipKernelTC")
         record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
       else if (
-        i.source[lineOffset + tok.col - 1] !== "`" &&
+        i.source[tok.offset - 1] !== "`" &&
         reservedName(
           tok.text +
-            (/[!?]/u.test(
-              i.source[lineOffset + tok.col + tok.text.length] ?? ""
-            )
+            (/[!?]/u.test(i.source[tok.offset + tok.text.length] ?? "")
               ? "?"
               : "")
         )

@@ -528,34 +528,81 @@ it.live(
           }) =>
             Effect.sync(() => {
               const api = `${prefix}perf_hooks`;
+              const cryptoMod = `${prefix}crypto`;
+              const processMod = `${prefix}process`;
               const alias = `v${index}`;
               const lines: Array<string> = [];
               const expected: Array<readonly [number, string]> = [];
-              const row = (source: string, code = "") => {
+              const row = (source: string, ...codes: ReadonlyArray<string>) => {
                 lines.push(source);
-                if (code) expected.push([lines.length, code]);
+                for (const c of codes)
+                  if (c) expected.push([lines.length, c]);
               };
               const [global, use, code] = origin;
               row(`import {performance as ${alias}} from "${api}";`);
               row(`${alias}.now();`, ambient);
+              row(`import {webcrypto as wc${index}} from "${cryptoMod}";`);
+              row(`wc${index}.getRandomValues(buf);`, ambient);
+              row(
+                `import {randomBytes as rb${index}} from "${cryptoMod}";`,
+                ambient
+              );
               row(
                 `export *${namespace === 1 ? " as Runtime" : ""} from "${module}";`,
                 ambient
               );
               row(`export type * from "${module}";`);
               row('export * as builtins from "node:module";', unsafe);
+              row(`export * from "${processMod}";`, unsafe, ambient);
+              row(`export * from "${cryptoMod}";`, ambient);
               row(`function pending(){var ${global};${use}}`, code);
               row(`function supplied(${global}){${use}}`, code);
               row(`function unknown(){const ${global}=read();${use}}`, code);
               row(`function known(){const ${global}=()=>0;${use}}`);
               row(`function hoisted(){{var ${global}=()=>0;}${use}}`);
               row(
+                `function hoistedCall(){run();var ${global}=()=>0;function run(){return ${use}}}`,
+                code
+              );
+              row(
+                `function loopOf(){let ${global}=()=>0;for(${global} of xs)${use}}`,
+                code
+              );
+              row(
+                `function loopIn(){let ${global}=()=>0;for(${global} in xs)${use}}`,
+                code
+              );
+              row(
+                `function spreadObj(){const ${global}={...ext};${use}}`,
+                code
+              );
+              row(
+                `function memberWriteObj(){const ${global}={};${global}.x=ext;${use}}`,
+                code
+              );
+              row(
+                `function memberWriteFn(){const ${global}=()=>0;${global}.x=ext;${use}}`,
+                code
+              );
+              row(
                 `function conditional(){if(flag){var ${global}=()=>0;}${use}}`,
                 code
               );
               row(`function maybe(){if(flag)var ${global}=()=>0;${use}}`, code);
               row(`function early(){${use};var ${global}=()=>0}`, code);
+              row(`{const {a=Date.now()}=obj;}`, ambient);
+              row(`{let [a=Math.random()]=arr;}`, ambient);
+              row(`{var {a=1.5}=obj;}`, "PROOFSEAM_FLOAT_ARITHMETIC");
+              row(`{const a=[${index}];const {b=new Date(...a)}=obj;}`);
               row(`{const {ignored,...rest}=globalThis;rest.eval('')}`, unsafe);
+              row(
+                `{const b2=flag?"a":"b",b4=b2+b2,b8=b4+b4,b16=b8+b8;(()=>0)[b16+b2]()}`,
+                unresolved
+              );
+              row(
+                `{const s="${Str.repeat(600)("a")}";(()=>0)[s+s]()}`,
+                unresolved
+              );
               row(
                 `{const r=other || Reflect;r.construct(Float${width}Array,[${index}])}`,
                 "PROOFSEAM_FLOAT_ARITHMETIC"
@@ -599,7 +646,10 @@ it.live(
               const result = evaluateBoundaryGate({
                 cwd,
                 roots: ["origin.ts"],
-                seamDependencies: { ["require"]: true, allow: [...allow, api] },
+                seamDependencies: {
+                  ["require"]: true,
+                  allow: [...allow, api, cryptoMod, processMod],
+                },
               });
               assert.isTrue(Result.isSuccess(result), source);
               if (Result.isSuccess(result))
