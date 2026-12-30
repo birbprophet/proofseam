@@ -440,6 +440,8 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.deepStrictEqual(linesOf('Math[("max")](1, 2);'), []);
+      assert.deepStrictEqual(linesOf("Math[`max`](1, 2);"), []);
     }),
   TIMEOUT
 );
