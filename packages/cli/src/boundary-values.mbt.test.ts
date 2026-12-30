@@ -572,6 +572,14 @@ it.live(
                 code
               );
               row(
+                `{let f=()=>0;for(f of xs){}const o={constructor:f};o.constructor()}`,
+                unresolved
+              );
+              row(
+                `{let f=()=>0;for(f in xs){}const o={constructor:f};o.constructor()}`,
+                unresolved
+              );
+              row(
                 `function spreadObj(){const ${global}={...ext};${use}}`,
                 code
               );
