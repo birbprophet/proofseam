@@ -26,7 +26,6 @@ import {
   parseSourceSync,
   resolveJsxFallback,
 } from "./js-parse.ts";
-import { leanBindings } from "./lean-bindings.ts";
 import {
   hasNondeterminismPotential,
   nondeterminismOffsets,
@@ -51,7 +50,37 @@ const LINE_CMT_Y = /--[^\n]*/y;
 const BLK_OPEN_Y = /\/-[-!]?/y;
 const BLK_STEP_G = /\/-|-\//g;
 const RAW_OPEN_Y = /r(#*)"/y;
-const INTERPOLATORS = new Set(["s", "m", "f"]);
+const INTERPOLATORS = new Set([
+  "s",
+  "m",
+  "f",
+  "v",
+  "println",
+  "reportIssue",
+  "reportDbgIssue",
+  "reportEMatchIssue",
+]);
+const traced = new Set(["trace", "trace_goal", "Macro.trace"]);
+const messages = new Set([
+  "throwErrorAt",
+  "throwNamedError",
+  "throwNamedErrorAt",
+  "logNamedError",
+  "logNamedErrorAt",
+  "logNamedWarning",
+  "logNamedWarningAt",
+]);
+const messageArgument = (tokens: ReadonlyArray<LeanToken>, depth: number) => {
+  for (let i = tokens.length - 1; i >= 0; i -= 1) {
+    const t = tokens[i];
+    if (!t || t.depth < depth) break;
+    if (t.depth > depth) continue;
+    if (t.kind === "str" || t.text === ";" || t.text === "=" || t.text === ",")
+      break;
+    if (messages.has(t.text)) return true;
+  }
+  return false;
+};
 const INTERP_TXT_Y = /[^"\\{]+/y;
 const STR_Y = /"((?:\\[\s\S]|[^"\\])*)"/y;
 const CHAR_Y = /'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|.)|[^\\'\n])'/uy;
@@ -216,7 +245,12 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
       prefix.col + prefix.text.length === prev.col;
     if (
       c === '"' &&
-      (bang || (prev?.kind === "id" && prev.text === "throwError"))
+      (bang ||
+        (prev?.kind === "id" && prev.text === "throwError") ||
+        (expressions &&
+          (prev?.text === "dbg_trace" ||
+            (prev?.text === "]" && traced.has(tokens.at(-4)?.text ?? "")) ||
+            messageArgument(tokens, depth))))
     ) {
       frames.push({
         depth,
@@ -517,24 +551,19 @@ export const collectFormulaDiagnostics = (
   return out;
 };
 
-const FORBIDDEN_NAMES = new Set([
+const RESERVED = new Set([
   "sorryAx",
-  "Lean.ofReduceBool",
-  "Lean.ofReduceNat",
+  "ofReduceBool",
+  "ofReduceNat",
   "trustCompiler",
-  "Lean.trustCompiler",
-  "debug.skipKernelTC",
+  "native_decide",
+  "bv_decide",
 ]);
-const forbiddenLean = (text: string) => {
-  if (text === "sorry" || text === "native_decide" || text === "bv_decide")
-    return true;
-  if (!Str.includes("«")(text) && !Str.startsWith("_root_.")(text))
-    return FORBIDDEN_NAMES.has(text);
+const reservedName = (text: string) => {
+  if (!Str.includes("«")(text) && !Str.includes(".")(text))
+    return RESERVED.has(text);
   const [, parts] = splitLeanSegs(text);
-  if (A.some(parts, Str.includes("."))) return false;
-  return FORBIDDEN_NAMES.has(
-    A.join(Str.startsWith("_root_.")(text) ? parts.slice(1) : parts, ".")
-  );
+  return A.some(parts, (part) => RESERVED.has(part));
 };
 
 export const collectDiagnostics = (
@@ -555,12 +584,18 @@ export const collectDiagnostics = (
       message,
     });
   };
-  const record = (line: number, code: C.ProofseamDiagnosticCode) => {
+  const record = (
+    line: number,
+    code: C.ProofseamDiagnosticCode,
+    message?: string
+  ) => {
     const key = `${String(line)}:${code}`;
     if (seen.has(key)) return;
     seen.add(key);
     try {
-      out.push(makeFinding(i.filename, line, code));
+      if (message !== undefined)
+        out.push({ ...makeFinding(i.filename, line, code), message });
+      else out.push(makeFinding(i.filename, line, code));
     } catch {
       refuse();
       out.push({
@@ -581,21 +616,27 @@ export const collectDiagnostics = (
     const scan = tokenizeLean(i.source, true);
     const tacticAdmits = leanAdmitTacticLines(scan.tokens);
     const starts = lineOffsets(i.source);
-    const bound = leanBindings(scan.tokens);
     for (const tok of scan.tokens) {
       if (tok.kind !== "id") continue;
       const lineOffset = starts[tok.line - 1] ?? 0;
-      if (
-        forbiddenLean(tok.text) &&
-        !bound.has(tok) &&
-        (tok.text === "sorry" ||
-          tok.text === "debug.skipKernelTC" ||
-          (i.source[lineOffset + tok.col - 1] !== "`" &&
-            !/[!?]/u.test(
-              i.source[lineOffset + tok.col + tok.text.length] ?? ""
-            )))
-      )
+      if (tok.text === "sorry" || tok.text === "debug.skipKernelTC")
         record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
+      else if (
+        i.source[lineOffset + tok.col - 1] !== "`" &&
+        reservedName(
+          tok.text +
+            (/[!?]/u.test(
+              i.source[lineOffset + tok.col + tok.text.length] ?? ""
+            )
+              ? "?"
+              : "")
+        )
+      )
+        record(
+          tok.line,
+          "PROOFSEAM_FORBIDDEN_SYNTAX",
+          "This name is reserved in checked Lean files. Rename local uses of this name."
+        );
       else if (tok.text === "admit" && tacticAdmits.has(tok.line))
         record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
     }

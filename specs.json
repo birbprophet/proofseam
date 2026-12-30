@@ -173,8 +173,8 @@
         },
         {
           "file": "packages/cli/src/boundary-values.ts",
-          "find": "lookup(scope, id) ? [] : ambient(id)",
-          "replace": "ambient(id)",
+          "find": "start !== undefined && start <= offset(node, \"start\")",
+          "replace": "start === undefined",
           "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
         },
         {
@@ -203,8 +203,8 @@
         },
         {
           "file": "packages/cli/src/boundary-values.ts",
-          "find": "constant(key, scope) ?? \"\"",
-          "replace": "\"\"",
+          "find": "T.slice(1)(value) : \"\"",
+          "replace": "T.slice(2)(value) : \"\"",
           "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
         },
         {
@@ -334,16 +334,16 @@
           "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
         },
         {
-          "file": "packages/cli/src/boundary-values.ts",
-          "find": "base === \"crypto parameter\"",
-          "replace": "base === \"crypto argument\"",
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "crypto.getRandomValues crypto.randomBytes",
+          "replace": "crypto.values crypto.randomBytes",
           "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
         },
         {
           "file": "packages/cli/src/boundary-values.ts",
-          "find": "base === \"require parameter\"",
-          "replace": "base === \"require argument\"",
-          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+          "find": "base === \"require\" && key === \"resolve\"",
+          "replace": "base === \"require\" && key === \"lookup\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
         },
         {
           "file": "packages/cli/src/boundary-gate.ts",
@@ -428,14 +428,83 @@
           "find": "text(item, \"kind\") === \"get\"",
           "replace": "text(item, \"kind\") === \"set\"",
           "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"TemplateLiteral\"",
+          "replace": "t === \"StringLiteral\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "kind(item) === \"RestElement\"",
+          "replace": "kind(item) === \"SpreadElement\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent === \"var\" || parent === \"conditional var\"",
+          "replace": "parent === \"let\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"LogicalExpression\"",
+          "replace": "t === \"BooleanExpression\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "module process crypto perf_hooks",
+          "replace": "module process crypto",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"ExportAllDeclaration\" &&",
+          "replace": "t === \"ExportNamedDeclaration\" &&",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "emit(v, () => [\"Effect.*\"])",
+          "replace": "emit(v, () => [\"Effect.succeed\"])",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "A.flatMap(keys, (value)",
+          "replace": "A.flatMap(A.take(keys, 1), (value)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "type: \"NewExpression\",",
+          "replace": "type: \"CallExpression\",",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(args, scope, nonempty)",
+          "replace": "stable(target, scope, nonempty)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "targets[0] !== \"Reflect.construct\"",
+          "replace": "targets[0] !== \"Reflect.apply\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "start <= offset(node, \"start\")",
+          "replace": "start <= offset(node, \"start\") + 1024",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
         }
       ]
     },
     "packages/core/src/witness/dx.mbt.test.ts": {
-      "covers": [
-        "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/lean-bindings.ts"
-      ],
+      "covers": ["packages/core/src/witness/dx.ts"],
       "breaks": [
         {
           "file": "packages/core/src/witness/dx.ts",
@@ -469,14 +538,14 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "text === \"native_decide\"",
-          "replace": "text === \"«native_decide»\"",
+          "find": "  \"native_decide\",",
+          "replace": "  \"otherName\",",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "text === \"bv_decide\"",
-          "replace": "text === \"«bv_decide»\"",
+          "find": "  \"bv_decide\",",
+          "replace": "  \"otherName\",",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
@@ -493,13 +562,13 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "  \"Lean.ofReduceBool\",",
+          "find": "  \"ofReduceBool\",",
           "replace": "  \"otherName\",",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "  \"Lean.ofReduceNat\",",
+          "find": "  \"ofReduceNat\",",
           "replace": "  \"otherName\",",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
@@ -511,8 +580,8 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "  \"Lean.trustCompiler\",",
-          "replace": "  \"otherName\",",
+          "find": "RESERVED.has(part)",
+          "replace": "RESERVED.has(text)",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
@@ -528,118 +597,40 @@
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "words(\"fun λ ∀ forall ∃\")",
-          "replace": "words(\"lambda λ ∀ forall ∃\")",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"println\",",
+          "replace": "\"print\",",
+          "killedBy": "reserved Lean components are reported independently of scope"
         },
         {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "def theorem lemma example abbrev",
-          "replace": "def proof lemma example abbrev",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "prev?.text === \"dbg_trace\"",
+          "replace": "prev?.text === \"trace\"",
+          "killedBy": "reserved Lean components are reported independently of scope"
         },
         {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "def theorem lemma example abbrev",
-          "replace": "definition theorem lemma example abbrev",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"throwErrorAt\",",
+          "replace": "\"errorAt\",",
+          "killedBy": "reserved Lean components are reported independently of scope"
         },
         {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "words(\"let have\")",
-          "replace": "words(\"bind have\")",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"trace\", \"trace_goal\"",
+          "replace": "\"tracing\", \"trace_goal\"",
+          "killedBy": "reserved Lean components are reported independently of scope"
         },
         {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "words(\"let have\")",
-          "replace": "words(\"let assume\")",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "messages.has(t.text)",
+          "replace": "messages.has(t.kind)",
+          "killedBy": "reserved Lean components are reported independently of scope"
         },
         {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "w === \"|\" && pattern(j)",
-          "replace": "w === \";\" && pattern(j)",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "w === \"=\" || w === \"←\"",
-          "replace": "w === \"=\" || w === \"→\"",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "words(\"( { [\")",
-          "replace": "words(\"( { ⟨\")",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "w === \"universe\" || w === \"universes\"",
-          "replace": "w === \"level\" || w === \"universes\"",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "w === \"variable\" || w === \"variables\"",
-          "replace": "w === \"parameter\" || w === \"variables\"",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "w === \"Type\" || w === \"Sort\"",
-          "replace": "w === \"Prop\" || w === \"Sort\"",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "const id = bare(t.text);",
-          "replace": "const id = bare(t.text + \" \");",
-          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "word(open) !== \"(\"",
-          "replace": "word(open) !== \"[\"",
-          "killedBy": "product patterns bind every component only in the selected body"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "depth(j) > base; j += 1",
-          "replace": "depth(j) === base + 1; j += 1",
-          "killedBy": "product patterns bind every component only in the selected body"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "products.set(index, start)",
-          "replace": "products.set(index, start + 1)",
-          "killedBy": "product patterns bind every component only in the selected body"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "head === \"|\" && products.has(i)",
-          "replace": "head === \"match\" && products.has(i)",
-          "killedBy": "product patterns bind every component only in the selected body"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "(head === \"|\" || (local && end > from))",
-          "replace": "(head === \"match\" || (local && end > from))",
-          "killedBy": "product patterns bind every component only in the selected body"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "let from = local ? tokens.length : i + 1",
-          "replace": "let from = local ? i + 1 : tokens.length",
-          "killedBy": "product patterns bind every component only in the selected body"
-        },
-        {
-          "file": "packages/core/src/witness/lean-bindings.ts",
-          "find": "tokens[open]?.kind === \"id\"",
-          "replace": "tokens[open]?.kind === \"str\"",
-          "killedBy": "product patterns bind every component only in the selected body"
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "Rename local uses",
+          "replace": "Review local uses",
+          "killedBy": "reserved Lean components are reported independently of scope"
         }
       ]
     },

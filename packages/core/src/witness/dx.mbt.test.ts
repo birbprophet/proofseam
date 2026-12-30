@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as A from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Num from "effect/Number";
 import * as Str from "effect/String";
 
 import { collectDiagnostics } from "./dx.ts";
@@ -19,6 +20,24 @@ const names = [
   "debug.skipKernelTC",
 ];
 const prefixes = ["s!", "m!", "f!", "throwError "];
+const extra = [
+  "println!",
+  "dbg_trace ",
+  "throwErrorAt (getRef x) ",
+  "trace[Meta.debug] ",
+  "Macro.trace[test] ",
+  "trace_goal[test] ",
+  "v!",
+  "reportIssue!",
+  "reportDbgIssue!",
+  "reportEMatchIssue!",
+  "throwNamedError foo ",
+  "throwNamedErrorAt ref foo ",
+  "logNamedError foo ",
+  "logNamedErrorAt ref foo ",
+  "logNamedWarning foo ",
+  "logNamedWarningAt ref foo ",
+];
 it.effect(
   "Lean diagnostics match generated expression positions across nested interpolated strings",
   () =>
@@ -51,11 +70,18 @@ it.effect(
               );
             };
             check(name, [layers.length + 1]);
+            check(
+              `(«sorry», warn.sorry.get, debug.skipKernelTC.get, "${name}", r#"{${name}}"#, /-- ${name} -/ 0)`,
+              []
+            );
+            check(`${extra[layers.length % extra.length]}"{${name}}"`, [
+              layers.length + 1,
+            ]);
             check(`(foo! "{${name}}", f s!"text" "{${name}}")`, []);
             check("(`sorryAx, bv_decide?, «Lean.ofReduceNat»)", []);
             check(
               `(«sorry», «native_decide», «bv_decide», "${name}", r#"${name}"#, /-- ${name} -/ 0)`,
-              []
+              [layers.length + 1]
             );
           }),
       });
@@ -63,79 +89,104 @@ it.effect(
     })
 );
 
-it.effect(
-  "Lean locals stay within their binder regions and preserve free occurrences",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* checkTape({
-        seed: 0x170_004,
-        runs: 200,
-        gen: (t) => ({
-          id:
-            t.pick([
-              "sorryAx",
-              "trustCompiler",
-              "native_decide",
-              "bv_decide",
-            ]) ?? "sorryAx",
-          quoted: t.int(0, 1),
-          prefix: t.pick(prefixes) ?? "s!",
+it.effect("reserved Lean components are reported independently of scope", () =>
+  Effect.gen(function* () {
+    const verdict = yield* checkTape({
+      seed: 0x170_004,
+      runs: 200,
+      gen: (t) => ({
+        id:
+          t.pick([
+            "sorryAx",
+            "trustCompiler",
+            "ofReduceBool",
+            "ofReduceNat",
+            "native_decide",
+            "bv_decide",
+          ]) ?? "sorryAx",
+        quoted: t.int(0, 1),
+        prefix: t.pick(prefixes) ?? "s!",
+      }),
+      prop: ({ id, quoted, prefix }) =>
+        Effect.sync(() => {
+          const x = quoted === 0 ? id : `«${id}»`;
+          const check = (term: string, lines: ReadonlyArray<number> = [1]) => {
+            const source = `${term}\n#check ${id}`;
+            const hits = collectDiagnostics({
+              filename: "Local.lean",
+              source,
+            });
+            for (const hit of hits) {
+              assert.include(hit.message, "reserved in checked Lean files");
+              assert.include(hit.message, "Rename");
+            }
+            assert.deepStrictEqual(
+              A.map(hits, (h) => h.line ?? 0),
+              [...lines, Str.split("\n")(source).length],
+              source
+            );
+          };
+          check(`def display := ${prefix}"{(fun ${x} => ${id}) true}"`);
+          check(`example (${x} : Bool) : ${id} = ${id} := rfl`);
+          check(`theorem sample {a : Nat} (${x} : Nat) : ${id} = ${id} := rfl`);
+          check(`def use [${x} : Inhabited Nat] := ${id}`);
+          check(`def sample := let ${x} := 1; ${id}`);
+          check(
+            `example : True := by\n  have ${x} : True := trivial\n  exact ${id}`,
+            [2, 3]
+          );
+          check(
+            `def sample := ${prefix}"{match n with | some ${x} => ${id} | none => 0}"`
+          );
+          check(
+            `def sample := do\n  let ${x} ← pure 1\n  return ${id}`,
+            [2, 3]
+          );
+          check(
+            `section\nvariable (${x} : Bool)\nexample : ${id} = ${id} := rfl\nend`,
+            [2, 3]
+          );
+          check(
+            `section\nuniverse ${x}\ndef use (t : Type ${id}) := t\nend`,
+            [2, 3]
+          );
+          check(`def bar.{${x}} (t : Type ${id}) := t`);
+          check(`def use := let ${x} := ${id}; ${id}`, [1]);
+          check(`def use := (fun ${x} => ${id}) ${id}`, [1]);
+          check(
+            `def use := match n with | some ${x} => ${id} | none => ${id}`,
+            [1]
+          );
+          check(`section\nuniverse ${x}\n#check ${id}\nend`, [2, 3]);
+          check(
+            `def use := ${prefix}"{(fun ${x} => ${id}) true} {${id}}"`,
+            [1]
+          );
+          check(`def use (${x} : Nat) := _root_.sorryAx Nat true`, [1]);
+          check(`def use := foo`, []);
+          check(`#check «_root_».Prefix.${x}.field`);
+          check(`#check ${x}.field`);
+          check(`#check «a.b».${x}`);
+          check(`structure Config where\n  ${x} : Bool`, [2]);
+          check(`inductive Flag | ${x} | other`);
+          check(
+            `section\nnamespace N\nvariable (${x} : Nat)\nend N\nend\n#check ${x}`,
+            [3, 6]
+          );
+          check(`example (${x} : Nat) : True := by\n  skip\n  ${id}`, [1, 3]);
+          check(`#check \`${id}`, []);
+          check(
+            A.join("\n")(A.map(extra, (form) => `#check ${form}"{${x}}"`)),
+            A.makeBy(extra.length, Num.increment)
+          );
         }),
-        prop: ({ id, quoted, prefix }) =>
-          Effect.sync(() => {
-            const x = quoted === 0 ? id : `«${id}»`;
-            const check = (term: string, lines: ReadonlyArray<number> = []) => {
-              const source = `${term}\n#check ${id}`;
-              const hits = collectDiagnostics({
-                filename: "Local.lean",
-                source,
-              });
-              assert.deepStrictEqual(
-                A.map(hits, (h) => h.line ?? 0),
-                [...lines, Str.split("\n")(source).length],
-                source
-              );
-            };
-            check(`def display := ${prefix}"{(fun ${x} => ${id}) true}"`);
-            check(`example (${x} : Bool) : ${id} = ${id} := rfl`);
-            check(
-              `theorem sample {a : Nat} (${x} : Nat) : ${id} = ${id} := rfl`
-            );
-            check(`def use [${x} : Inhabited Nat] := ${id}`);
-            check(`def sample := let ${x} := 1; ${id}`);
-            check(
-              `example : True := by\n  have ${x} : True := trivial\n  exact ${id}`
-            );
-            check(
-              `def sample := ${prefix}"{match n with | some ${x} => ${id} | none => 0}"`
-            );
-            check(`def sample := do\n  let ${x} ← pure 1\n  return ${id}`);
-            check(
-              `section\nvariable (${x} : Bool)\nexample : ${id} = ${id} := rfl\nend`
-            );
-            check(`section\nuniverse ${x}\ndef use (t : Type ${id}) := t\nend`);
-            check(`def bar.{${x}} (t : Type ${id}) := t`);
-            check(`def use := let ${x} := ${id}; ${id}`, [1]);
-            check(`def use := (fun ${x} => ${id}) ${id}`, [1]);
-            check(
-              `def use := match n with | some ${x} => ${id} | none => ${id}`,
-              [1]
-            );
-            check(`section\nuniverse ${x}\n#check ${id}\nend`, [3]);
-            check(
-              `def use := ${prefix}"{(fun ${x} => ${id}) true} {${id}}"`,
-              [1]
-            );
-            check(`def use (${x} : Nat) := _root_.sorryAx Nat true`, [1]);
-            check(`def use := foo`);
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    })
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+  })
 );
 
 it.effect(
-  "product patterns bind every component only in the selected body",
+  "reserved names in product patterns and expressions have the same policy",
   () =>
     Effect.gen(function* () {
       const verdict = yield* checkTape({
@@ -187,7 +238,7 @@ it.effect(
             });
             assert.deepStrictEqual(
               A.map(hits, (h) => h.line),
-              [5, 6, 7, 8, 9, 10, 11, 12],
+              A.makeBy(lines.length, Num.increment),
               source
             );
           }),

@@ -243,7 +243,25 @@ it.live(
                   ? body
                   : `${active || (shape !== 5 && shape !== 6) ? imports : ""};${Str.repeat(depth)("{")}${setup}${body}${Str.repeat(depth)("}")}`;
               check(program(use, true), code);
-              check(program(control, false), "");
+              if (shape === 19) {
+                check(
+                  `const ${alias}=process;${alias}.getBuiltinModule("node:path")`,
+                  unsafe
+                );
+                check(
+                  `const ${alias}={getBuiltinModule:()=>0};${alias}.getBuiltinModule()`,
+                  ""
+                );
+              }
+              check(
+                program(control, false),
+                shape === 2 || shape === 14 || shape === 19 ? unsafe : ""
+              );
+              if (shape === 2 || shape === 14)
+                check(
+                  program(`{const ${root}={};${root}["${key}"]}`, false),
+                  ""
+                );
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -469,4 +487,143 @@ it.live("value histories retain facts exactly until a mutation or escape", () =>
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     })
   )
+);
+
+it.live(
+  "generated origins retain ambient findings and check each possible runtime target",
+  () =>
+    withConsumer((cwd) =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x170_007,
+          runs: 300,
+          gen: (t) => ({
+            width: t.pick([32, 64]) ?? 32,
+            global:
+              t.pick([
+                "Date",
+                "Math",
+                "process",
+                "performance",
+                "Function",
+                "require",
+              ]) ?? "Date",
+            module:
+              t.pick(["effect/Effect", "effect/ManagedRuntime", "effect"]) ??
+              "effect",
+            prefix: t.pick(["", "node:"]) ?? "",
+            namespace: t.int(0, 1),
+            condition: t.int(0, 1),
+            index: t.int(0, 1000),
+          }),
+          prop: ({
+            width,
+            global,
+            module,
+            prefix,
+            namespace,
+            condition,
+            index,
+          }) =>
+            Effect.sync(() => {
+              const api = `${prefix}perf_hooks`;
+              const alias = `v${index}`;
+              const lines: Array<string> = [];
+              const expected: Array<readonly [number, string]> = [];
+              const row = (source: string, code = "") => {
+                lines.push(source);
+                if (code) expected.push([lines.length, code]);
+              };
+              const use = {
+                Date: "new Date()",
+                Math: "Math.random()",
+                process: "process.env",
+                performance: "performance.now()",
+                Function: "Function('')",
+                require: "require('lib')",
+              }[global];
+              const code =
+                global === "Function" || global === "require"
+                  ? unsafe
+                  : ambient;
+              row(`import {performance as ${alias}} from "${api}";`);
+              row(`${alias}.now();`, ambient);
+              row(
+                `export *${namespace === 1 ? " as Runtime" : ""} from "${module}";`,
+                ambient
+              );
+              row(`export type * from "${module}";`);
+              row('export * as builtins from "node:module";', unsafe);
+              row(`function pending(){var ${global};${use}}`, code);
+              row(`function supplied(${global}){${use}}`, code);
+              row(`function unknown(){const ${global}=read();${use}}`, code);
+              row(`function known(){const ${global}=()=>0;${use}}`);
+              row(`function hoisted(){{var ${global}=()=>0;}${use}}`);
+              row(
+                `function conditional(){if(flag){var ${global}=()=>0;}${use}}`,
+                code
+              );
+              row(`function maybe(){if(flag)var ${global}=()=>0;${use}}`, code);
+              row(`function early(){${use};var ${global}=()=>0}`, code);
+              row(`{const {ignored,...rest}=globalThis;rest.eval('')}`, unsafe);
+              row(
+                `{const r=other || Reflect;r.construct(Float${width}Array,[${index}])}`,
+                "PROOFSEAM_FLOAT_ARITHMETIC"
+              );
+              row(
+                `{const k="con";const f=()=>0;f[\`\${k}structor\`]('')}`,
+                unsafe
+              );
+              row("function resolver(require){const local=require;", unsafe);
+              row("local.resolve('pkg')}", unsafe);
+              row(
+                `{const prefix=flag?"con":"alt";(()=>1)[prefix+"structor"]("")}`,
+                unsafe
+              );
+              row(
+                '{const prefix=flag?"con":"alt";(()=>1)[`${prefix}structor`]("")}',
+                unsafe
+              );
+              row("{const a=[0],b=[1];Reflect.construct(Date,flag?a:b)}");
+              const alternative = condition === 1 ? "constructor" : "safe";
+              row(
+                `{let k="${alternative}";k="constructor";(()=>0)[k]('')}`,
+                unsafe
+              );
+              row(
+                `{const f=()=>0;f[flag?"constructor":"${alternative}"]('')}`,
+                unsafe
+              );
+              row(`{const f=()=>0;f[flag?"safe":"other"]('')}`);
+              row(
+                `{const R=Reflect;const args=[${index}];R.construct(Date,args)}`
+              );
+              row(`{const R=Reflect;R.construct(Date,[${index}])}`);
+              row(
+                `{const R=Reflect;R.construct(Date,flag?[]:[${index}])}`,
+                ambient
+              );
+              row(`{const R=Reflect;R.construct(Date,args)}`, ambient);
+              const source = A.join("\n")(lines);
+              putFile(cwd)("origin.ts", source);
+              const result = evaluateBoundaryGate({
+                cwd,
+                roots: ["origin.ts"],
+                seamDependencies: { ["require"]: true, allow: [...allow, api] },
+              });
+              assert.isTrue(Result.isSuccess(result), source);
+              if (Result.isSuccess(result))
+                assert.deepStrictEqual(
+                  A.map(result.success.diagnostics, (d) => [
+                    d.line ?? 0,
+                    d.code,
+                  ]),
+                  expected,
+                  source
+                );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    )
 );

@@ -10,6 +10,7 @@ interface Scope {
   readonly outer?: Scope;
   readonly names: Map<string, Array<Value>>;
   readonly local: boolean;
+  readonly linear: boolean;
   readonly exposed: Set<string>;
 }
 const globals = Sh.ws("globalThis global self window");
@@ -37,19 +38,32 @@ const ambient = (id: string) => {
   if (globals.has(id)) return ["globalThis"];
   return builtins.has(id) ? [id] : [];
 };
+const combine = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) => {
+  const joined = new Set<string>();
+  for (const a of left) {
+    if (a === "unknown keys") return [a];
+    if (!T.startsWith("=")(a)) continue;
+    for (const b of right) {
+      if (b === "unknown keys") return [b];
+      if (!T.startsWith("=")(b)) continue;
+      if (joined.size >= 256 || a.length + b.length > 1026)
+        return ["unknown keys"];
+      joined.add(a + T.slice(1)(b));
+    }
+  }
+  return [...joined];
+};
 const moduleName = (spec: string) => {
   if (spec === "effect") return "effect";
   if (spec === "effect/Effect") return "Effect";
   if (spec === "effect/ManagedRuntime") return "ManagedRuntime";
   const id = T.replace(/^node:/u, "")(spec);
-  return Sh.ws("module process crypto").has(id) ? id : "";
+  return Sh.ws("module process crypto perf_hooks").has(id) ? id : "";
 };
 const member = (base: string, key: string): ReadonlyArray<string> => {
+  if (base === "perf_hooks" && key === "performance") return ["performance"];
   if (base === "object method" && key === "constructor") return ["own method"];
-  if (base === "crypto parameter" && key === "getRandomValues")
-    return ["crypto.getRandomValues"];
-  if (base === "require parameter" && key === "resolve")
-    return ["module.require"];
+  if (base === "require" && key === "resolve") return ["module.require"];
   if (base === "globalThis") return ambient(key);
   if (base === "ManagedRuntime") return [base];
   if (key === "default") return [base];
@@ -66,6 +80,23 @@ export const visitBoundary = (input: {
   readonly program: unknown;
   readonly visit: (node: Node, values: ReadonlyArray<string>) => void;
 }) => {
+  const initialized = new Map<Value, number>();
+  const offset = (node: Node, k: string) =>
+    typeof node[k] === "number" ? node[k] : 0;
+  const fallback = (node: unknown, scope: Scope) => {
+    if (!Sh.isRec(node)) return [];
+    const id = name(node);
+    const bindings = lookup(scope, id)?.names.get(id);
+    if (
+      bindings &&
+      A.every(bindings, (binding) => {
+        const start = initialized.get(binding);
+        return start !== undefined && start <= offset(node, "start");
+      })
+    )
+      return [];
+    return ambient(id);
+  };
   const scopes: Array<Scope> = [];
   const definitions = new Map<Value, { init: unknown; scope: Scope }>();
   const stable = (
@@ -179,7 +210,9 @@ export const visitBoundary = (input: {
     if (t === "Identifier") {
       const id = name(v);
       const bindings = lookup(scope, id)?.names.get(id);
-      const values = bindings ? A.flatMap(bindings, read) : ambient(id);
+      const values = bindings ? A.flatMap(bindings, read) : [];
+      if (globals.has(id) || builtins.has(id))
+        values.push(...fallback(v, scope));
       if (A.contains(values, "object method") && !stable(v, scope, ownMethod))
         return A.filter(values, (x) => x !== "object method");
       return values;
@@ -187,27 +220,18 @@ export const visitBoundary = (input: {
     if (t === "Literal" && typeof v["value"] === "string")
       return ["=" + name(v)];
     if (t === "TemplateLiteral") {
-      let result = "";
+      let result = ["="];
       const expressions = list(v["expressions"]);
       for (const [i, q] of list(v["quasis"]).entries()) {
         if (!Sh.isRec(q)) return [];
-        result += text(q["value"], "cooked");
-        if (i < expressions.length) {
-          const part = constant(expressions[i], scope);
-          if (part === undefined) return [];
-          if (result.length + part.length > 1024) return [];
-          result += part;
-        }
+        result = combine(result, ["=" + text(q["value"], "cooked")]);
+        if (i < expressions.length)
+          result = combine(result, resolve(expressions[i], scope));
       }
-      return ["=" + result];
+      return result;
     }
-    if (t === "BinaryExpression" && v["operator"] === "+") {
-      const l = constant(v["left"], scope);
-      const r = constant(v["right"], scope);
-      return l === undefined || r === undefined || l.length + r.length > 1024
-        ? []
-        : ["=" + l + r];
-    }
+    if (t === "BinaryExpression" && v["operator"] === "+")
+      return combine(resolve(v["left"], scope), resolve(v["right"], scope));
     if (t === "MemberExpression")
       return property(v, v["property"], resolve(v["object"], scope), scope);
     if (t === "ConditionalExpression") {
@@ -239,7 +263,7 @@ export const visitBoundary = (input: {
     return [];
   };
   const constant = (v: unknown, scope: Scope) => {
-    const values = resolve(v, scope);
+    const values = A.dedupe(resolve(v, scope));
     const [value] = values;
     return values.length === 1 && value && T.startsWith("=")(value)
       ? T.slice(1)(value)
@@ -250,12 +274,20 @@ export const visitBoundary = (input: {
     key: unknown,
     bases: ReadonlyArray<string>,
     scope: Scope
-  ) =>
-    project(
-      bases,
-      node["computed"] === true ? (constant(key, scope) ?? "") : name(key),
-      node["computed"] === true
+  ) => {
+    if (node["computed"] !== true) return project(bases, name(key), false);
+    const keys = A.dedupe(resolve(key, scope));
+    if (keys.length === 0) return project(bases, "", true);
+    return A.flatMap(keys, (value) =>
+      value === "unknown keys"
+        ? ["unresolved member"]
+        : project(
+            bases,
+            T.startsWith("=")(value) ? T.slice(1)(value) : "",
+            true
+          )
     );
+  };
   const emit = (node: Node, value: Value) =>
     pending.push(() => input.visit(node, value()));
   const bind = (
@@ -305,6 +337,26 @@ export const visitBoundary = (input: {
         bind(pattern["argument"], scope, empty, assign);
     }
   };
+  const syntax = (node: unknown, scope: Scope) =>
+    Sh.walkAst({
+      node,
+      skip: (n) => {
+        if (n["computed"] === true) return "";
+        const t = kind(n);
+        if (t === "Property" || t === "MethodDefinition") return "key";
+        return t === "MemberExpression" ? "property" : "";
+      },
+      visit: (n) => {
+        const t = kind(n);
+        if (t === "Identifier" && builtins.has(name(n)))
+          emit(n, () => fallback(n, scope));
+        if (t === "Literal" || n["operator"] === "/" || n["operator"] === "/=")
+          emit(n, empty);
+        if (t === "MemberExpression") emit(n, () => resolve(n, scope));
+        if (t === "CallExpression" || t === "NewExpression")
+          emit(n, () => resolve(n["callee"], scope));
+      },
+    });
   const walk = (v: unknown, outer: Scope, parent = ""): void => {
     if (A.isArray(v)) {
       for (const child of v) walk(child, outer, parent);
@@ -312,9 +364,16 @@ export const visitBoundary = (input: {
     }
     if (!Sh.isRec(v)) return;
     const t = kind(v);
-    if (!t || v["declare"] === true) return;
-    if (wrappers.has(t)) return walk(v["expression"], outer, parent);
-    if (t === "TSImportEqualsDeclaration") return void emit(v, empty);
+    if (!t) return;
+    if (v["declare"] === true) return syntax(v, outer);
+    if (wrappers.has(t)) {
+      syntax(v["typeAnnotation"], outer);
+      return walk(v["expression"], outer, parent);
+    }
+    if (t === "TSImportEqualsDeclaration") {
+      emit(v, empty);
+      return syntax(v, outer);
+    }
     if (
       T.startsWith("TS")(t) &&
       t !== "TSEnumDeclaration" &&
@@ -322,7 +381,7 @@ export const visitBoundary = (input: {
       t !== "TSModuleBlock" &&
       t !== "TSParameterProperty"
     )
-      return;
+      return syntax(v, outer);
     const fn = functions.has(t);
     const scope: Scope =
       fn || blocks.has(t)
@@ -331,29 +390,61 @@ export const visitBoundary = (input: {
             names: new Map(),
             exposed: new Set(),
             local: fn || t === "StaticBlock",
+            linear:
+              fn ||
+              (outer.linear &&
+                t === "BlockStatement" &&
+                (parent === "BlockStatement" ||
+                  parent === "Program" ||
+                  functions.has(parent))),
           }
         : outer;
     if (scope !== outer) scopes.push(scope);
-    if (t === "ExportNamedDeclaration" && Sh.isRec(v["source"])) {
-      if (v["exportKind"] === "type") return;
+    if (
+      t === "ExportAllDeclaration" ||
+      (t === "ExportNamedDeclaration" && Sh.isRec(v["source"]))
+    ) {
+      if (t === "ExportAllDeclaration" && v["exportKind"] !== "type") {
+        const origin = moduleName(name(v["source"]));
+        if (
+          origin === "Effect" ||
+          origin === "effect" ||
+          origin === "ManagedRuntime"
+        )
+          emit(v, () => ["Effect.*"]);
+        else if (origin === "module") emit(v, () => ["module.createRequire"]);
+        else if (origin === "process")
+          emit(v, () => ["process.getBuiltinModule", "process.env"]);
+        else if (origin === "crypto") emit(v, () => ["crypto.randomBytes"]);
+      }
+      if (v["exportKind"] === "type") return syntax(v, scope);
       const base = moduleName(name(v["source"]));
       for (const spec of list(v["specifiers"])) {
+        syntax(spec, scope);
         if (!Sh.isRec(spec) || spec["exportKind"] === "type") continue;
         emit(spec, () => member(base, name(spec["local"])));
       }
       return;
     }
     if (t === "ImportDeclaration") {
-      if (v["importKind"] === "type") return;
+      if (v["importKind"] === "type") return syntax(v, scope);
       const base = moduleName(name(v["source"]));
       for (const spec of list(v["specifiers"])) {
-        if (!Sh.isRec(spec) || spec["importKind"] === "type") continue;
+        if (!Sh.isRec(spec)) continue;
+        syntax(spec["imported"], scope);
+        if (spec["importKind"] === "type") {
+          syntax(spec["local"], scope);
+          continue;
+        }
         const key = name(spec["imported"]);
         const imported = () => {
           if (!base) return [];
           return key ? member(base, key) : [base];
         };
+        if (base) initialized.set(imported, 0);
         bind(spec["local"], scope, imported);
+        if (builtins.has(name(spec["local"])))
+          emit(spec, () => fallback(spec["local"], scope));
         emit(spec, imported);
       }
       return;
@@ -361,19 +452,11 @@ export const visitBoundary = (input: {
     if (fn) {
       if (kind(v["id"]) === "Identifier") {
         const value = () => ["function"];
+        initialized.set(value, 0);
         definitions.set(value, { init: v, scope });
         bind(v["id"], t === "FunctionDeclaration" ? outer : scope, value);
       }
-      for (const param of list(v["params"])) {
-        const id = name(param);
-        bind(
-          param,
-          scope,
-          id === "crypto" || id === "require"
-            ? () => [`${id} parameter`]
-            : empty
-        );
-      }
+      for (const param of list(v["params"])) bind(param, scope, empty);
     } else if (
       t === "ClassDeclaration" ||
       t === "ClassExpression" ||
@@ -384,10 +467,28 @@ export const visitBoundary = (input: {
     else if (t === "CatchClause") bind(v["param"], scope, empty);
     else if (t === "VariableDeclarator") {
       let target = scope;
-      while (parent === "var" && target.outer && !target.local)
+      while (
+        (parent === "var" || parent === "conditional var") &&
+        target.outer &&
+        !target.local
+      )
         target = target.outer;
       const value = () => resolve(v["init"], scope);
       if (kind(v["id"]) === "Identifier") {
+        let init = v["init"];
+        while (Sh.isRec(init) && wrappers.has(kind(init)))
+          init = init["expression"];
+        if (
+          parent !== "conditional var" &&
+          (parent !== "var" || scope.linear) &&
+          (functions.has(kind(init)) ||
+            kind(init) === "Literal" ||
+            kind(init) === "ObjectExpression" ||
+            kind(init) === "ArrayExpression")
+        )
+          initialized.set(value, offset(v, "end"));
+        else if (builtins.has(name(v["id"])))
+          emit(v, () => fallback(v["id"], target));
         definitions.set(value, { init: v["init"], scope });
         if (name(v["id"]) === "require") emit(v, value);
       }
@@ -407,8 +508,7 @@ export const visitBoundary = (input: {
       const id = name(v);
       if (parent !== "SpreadElement" && parent !== "read" && parent !== "alias")
         scope.exposed.add(id);
-      if (builtins.has(id))
-        emit(v, () => (lookup(scope, id) ? [] : ambient(id)));
+      if (builtins.has(id)) emit(v, () => fallback(v, scope));
     } else if (t === "MemberExpression") emit(v, () => resolve(v, scope));
     else if (t === "NewExpression" || t === "CallExpression")
       emit(v, () => {
@@ -425,18 +525,41 @@ export const visitBoundary = (input: {
           )
         )
           return A.filter(callee, (x) => x !== "Date");
-        if (
-          A.some(
-            callee,
-            (x) => x === "Reflect.apply" || x === "Reflect.construct"
-          )
-        )
-          return resolve(list(v["arguments"])[0], scope);
+        const [target, args] = list(v["arguments"]);
+        if (A.some(callee, (x) => x === "Reflect.construct")) {
+          input.visit(
+            {
+              ...v,
+              type: "NewExpression",
+              arguments: stable(args, scope, nonempty) ? [args] : [],
+            },
+            resolve(target, scope)
+          );
+        }
+        if (A.some(callee, (x) => x === "Reflect.apply"))
+          return [...callee, ...resolve(target, scope)];
         return callee;
       });
     else if (t === "Literal" || v["operator"] === "/" || v["operator"] === "/=")
       emit(v, empty);
     for (const [k, child] of D.toEntries(v)) {
+      if (
+        k === "typeAnnotation" ||
+        k === "typeParameters" ||
+        k === "typeArguments" ||
+        k === "returnType" ||
+        k === "exported" ||
+        k === "label" ||
+        (t === "AssignmentPattern" &&
+          k === "left" &&
+          kind(child) === "Identifier") ||
+        (k === "id" && t !== "VariableDeclarator" && !fn) ||
+        (k === "key" &&
+          v["computed"] !== true &&
+          t !== "Property" &&
+          t !== "MethodDefinition")
+      )
+        syntax(child, scope);
       if (
         metadata.has(k) ||
         k === "id" ||
@@ -449,8 +572,16 @@ export const visitBoundary = (input: {
       )
         continue;
       let role = t;
-      if (t === "VariableDeclaration")
+      if (t === "VariableDeclaration") {
         role = parent === "ExportNamedDeclaration" ? "export" : text(v, "kind");
+        if (
+          role === "var" &&
+          parent !== "Program" &&
+          parent !== "BlockStatement"
+        )
+          role = "conditional var";
+      }
+
       if (t === "VariableDeclarator" && parent === "export")
         scope.exposed.add(name(v["id"]));
       if (t === "ConditionalExpression" && k !== "test") role = parent;
@@ -479,6 +610,29 @@ export const visitBoundary = (input: {
       }
       if (k === "callee" || k === "tag") role = "call";
       if (
+        t === "CallExpression" &&
+        k === "arguments" &&
+        A.isArray(child) &&
+        child.length >= 2
+      ) {
+        for (const [index, arg] of child.entries()) {
+          if (
+            index === 1 &&
+            (kind(arg) === "Identifier" ||
+              kind(arg) === "ConditionalExpression" ||
+              wrappers.has(kind(arg)))
+          ) {
+            receivers.push(() => {
+              const targets = resolve(v["callee"], scope);
+              if (targets.length !== 1 || targets[0] !== "Reflect.construct")
+                expose(scope, arg);
+            });
+            walk(arg, scope, "read");
+          } else walk(arg, scope, role);
+        }
+        continue;
+      }
+      if (
         t === "VariableDeclarator" &&
         parent === "const" &&
         k === "init" &&
@@ -488,7 +642,12 @@ export const visitBoundary = (input: {
       walk(child, scope, role);
     }
   };
-  const root: Scope = { names: new Map(), exposed: new Set(), local: true };
+  const root: Scope = {
+    names: new Map(),
+    exposed: new Set(),
+    local: true,
+    linear: true,
+  };
   scopes.push(root);
   walk(input.program, root);
   for (const assign of assignments) assign();

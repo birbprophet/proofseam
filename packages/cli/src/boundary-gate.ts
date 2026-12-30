@@ -149,7 +149,11 @@ const scanSource = (filename: string, src: string) => {
         else if (nm === "unresolved member")
           add(off, UNV, "Unresolved boundary member");
         else if (UNSAFE_IDS.has(nm)) add(off, U, `Unsafe ${nm}`);
-        else if (RUNNER.test(nm) || nm === "ManagedRuntime")
+        else if (
+          RUNNER.test(nm) ||
+          nm === "ManagedRuntime" ||
+          nm === "Effect.*"
+        )
           add(off, N, `Effect runtime ${nm}`);
         else if (NONDET_M.has(nm)) add(off, N, `Nondet ${nm}`);
         else if (FLOAT_M.has(nm) || nm === "NaN" || nm === "Infinity")
