@@ -4,6 +4,7 @@ import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
+import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -250,7 +251,14 @@ it.live(
           cwd: string,
           moduleName: string,
           flags: ReadonlyArray<string>
-        ) => runCli(["verify", moduleName, "--cwd", cwd, "--json", ...flags]);
+        ) =>
+          runCli(["verify", moduleName, "--cwd", cwd, "--json", ...flags]).pipe(
+            Effect.result,
+            Effect.map((result) => {
+              assert(Result.isSuccess(result), JSON.stringify(result));
+              return result.success;
+            })
+          );
         const refused = (output: string, says: string) =>
           Effect.map(S.decodeEffect(Contract)(output), ({ error }) => {
             assert.include(error.message, says);

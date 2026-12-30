@@ -5,6 +5,7 @@ import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
@@ -103,7 +104,10 @@ it.live(
                     accepted({ result, label: dir })
                   ),
                   inspect(dir, config).pipe(
-                    Effect.flatMap(Effect.fromResult),
+                    Effect.map((result) => {
+                      assert(Result.isSuccess(result), JSON.stringify(result));
+                      return result.success;
+                    }),
                     Effect.tap((shown) =>
                       Effect.sync(() => {
                         if (expectNoImports)

@@ -1076,13 +1076,13 @@
           "file": "packages/core/src/realize/index.ts",
           "find": "Arr.sort(vectors, vectorOrder)",
           "replace": "vectors",
-          "killedBy": "canonicalizes conformance vectors deterministically regardless of input order"
+          "killedBy": "orders every pair of distinct case identifiers in both directions"
         },
         {
           "file": "packages/core/src/realize/index.ts",
           "find": "Arr.sort(vectors, vectorOrder)",
           "replace": "[]",
-          "killedBy": "canonicalizes conformance vectors deterministically regardless of input order"
+          "killedBy": "orders every pair of distinct case identifiers in both directions"
         }
       ]
     },
