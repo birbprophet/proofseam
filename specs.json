@@ -404,6 +404,601 @@
         }
       ]
     },
+    "packages/cli/src/boundary-values.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/boundary-values.ts",
+        "packages/cli/src/boundary-gate.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "globalThis global self window",
+          "replace": "globalThis self window",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (base === \"globalThis\") return ambient(key);",
+          "replace": "if (base === \"globalThis\") return [];",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "info !== undefined &&",
+          "replace": "info === undefined &&",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "A.flatMap(bindings, read)",
+          "replace": "[]",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "emit(item, selected);",
+          "replace": "emit(item, empty);",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "...resolve(pattern[\"right\"], scope)",
+          "replace": "...empty()",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "for (const assign of assignments) assign();",
+          "replace": "assignments.length = 0;",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "T.slice(1)(value) : \"\"",
+          "replace": "T.slice(2)(value) : \"\"",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (spec === \"effect/Effect\") return \"Effect\";",
+          "replace": "if (spec === \"effect/Effect\") return \"\";",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (spec === \"effect/ManagedRuntime\") return \"ManagedRuntime\";",
+          "replace": "if (spec === \"effect/ManagedRuntime\") return \"\";",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "emit(spec, imported);",
+          "replace": "emit(spec, empty);",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "emit(spec, () => member(base, name(spec[\"local\"])));",
+          "replace": "emit(spec, empty);",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "values.push(\"unresolved member\");",
+          "replace": "values.push(\"\");",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "values.push(\"computed global\");",
+          "replace": "values.push(\"\");",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "base === \"function\" && key === \"constructor\"",
+          "replace": "base === \"function\" && key === \"prototype\"",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "x === \"Reflect.apply\"",
+          "replace": "x === \"Reflect.get\"",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "x === \"Reflect.construct\"",
+          "replace": "x === \"Reflect.set\"",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "RUNNER.test(nm)",
+          "replace": "nm === \"Effect.runSync\"",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "nm === \"ManagedRuntime\"",
+          "replace": "nm === \"Runtime\"",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "nm === \"unknown constructor\"",
+          "replace": "nm === \"unknown method\"",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "A.every(args, (arg) => ps(arg, \"type\") === \"SpreadElement\")",
+          "replace": "args.length === 0",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "module.createRequire process.getBuiltinModule",
+          "replace": "module.createRequire",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "module.require module.createRequire",
+          "replace": "module.require",
+          "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(arg[\"argument\"], scope, nonempty)",
+          "replace": "stable(arg[\"value\"], scope, nonempty)",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(item[\"argument\"], scope, nonempty, seen)",
+          "replace": "stable(item[\"value\"], scope, nonempty, seen)",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(v[\"alternate\"], scope, test, seen)",
+          "replace": "stable(v[\"test\"], scope, test, seen)",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "text(node, \"value\").length > 0",
+          "replace": "text(node, \"value\").length > 10",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "base === \"object method\"",
+          "replace": "base === \"object field\"",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "kind(node) !== \"ObjectExpression\"",
+          "replace": "kind(node) !== \"ObjectPattern\"",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "crypto.getRandomValues crypto.randomBytes",
+          "replace": "crypto.values crypto.randomBytes",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "base === \"require\" && key === \"resolve\"",
+          "replace": "base === \"require\" && key === \"lookup\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "if (nm === \"require\") add(off, U, \"Unsafe require\");",
+          "replace": "if (nm === \"require\") add(off, UNV, \"Unresolved loader\");",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (name(v[\"id\"]) === \"require\") emit(v, value);",
+          "replace": "if (name(v[\"id\"]) === \"require\") emit(v, () => [\"unresolved member\"]);",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent !== \"read\"",
+          "replace": "parent !== \"observe\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "k !== \"test\") role = parent",
+          "replace": "k !== \"alternate\") role = parent",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent === \"const\"",
+          "replace": "parent === \"let\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "role !== \"write\"",
+          "replace": "role !== \"assignment\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "v[\"operator\"] === \"delete\"",
+          "replace": "v[\"operator\"] === \"typeof\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (parent === \"call\")",
+          "replace": "if (parent === \"construct\")",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "constant(v[\"property\"], scope) !== \"constructor\"",
+          "replace": "constant(v[\"property\"], scope) !== \"method\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(scope, node[\"alternate\"], write);",
+          "replace": "expose(scope, node[\"test\"], write);",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(def.scope, def.init, write);",
+          "replace": "expose(def.scope, kind(def.init), write);",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent !== \"alias\"",
+          "replace": "parent !== \"CallExpression\" && parent !== \"alias\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "A.contains(arms, \"object method\")",
+          "replace": "A.contains(arms, \"own method\")",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "text(item, \"kind\") === \"get\"",
+          "replace": "text(item, \"kind\") === \"set\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"TemplateLiteral\"",
+          "replace": "t === \"StringLiteral\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "kind(item) === \"RestElement\"",
+          "replace": "kind(item) === \"SpreadElement\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent === \"var\" || parent === \"conditional var\"",
+          "replace": "parent === \"let\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"LogicalExpression\"",
+          "replace": "t === \"BooleanExpression\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "module process crypto perf_hooks",
+          "replace": "module process crypto",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"ExportAllDeclaration\" &&",
+          "replace": "t === \"ExportNamedDeclaration\" &&",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "emit(v, () => [\"Effect.*\"])",
+          "replace": "emit(v, () => [\"Effect.succeed\"])",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "A.flatMap(keys, (value)",
+          "replace": "A.flatMap(A.take(keys, 1), (value)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "type: \"NewExpression\",",
+          "replace": "type: \"CallExpression\",",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(args, scope, nonempty)",
+          "replace": "stable(target, scope, nonempty)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "targets[0] !== \"Reflect.construct\"",
+          "replace": "targets[0] !== \"Reflect.apply\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "info.start <= offset(node, \"start\")",
+          "replace": "info.start <= offset(node, \"start\") + 1024",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "(t !== \"VariableDeclarator\" || kind(child) === \"Identifier\")",
+          "replace": "true",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (base === \"crypto\" && key === \"webcrypto\") return [\"crypto\"];",
+          "replace": "if (base === \"crypto\" && key === \"webcrypto\") return [];",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "module process crypto perf_hooks",
+          "replace": "module process perf_hooks",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "else if (origin === \"process\")",
+          "replace": "else if (origin === \"proc\")",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "else if (origin === \"crypto\") emit(v, () => [\"crypto.randomBytes\"]);",
+          "replace": "else if (origin === \"crypto\") emit(v, () => []);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (joined.size >= 256 || a.length + b.length > 1026)",
+          "replace": "if (false)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "(t === \"ForInStatement\" || t === \"ForOfStatement\") &&",
+          "replace": "false &&",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "plainObject(init) ||",
+          "replace": "kind(init) === \"ObjectExpression\" ||",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (write) initialized.delete(value);",
+          "replace": "if (false) initialized.delete(value);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "info.owner === undefined || localScope(scope) === info.owner",
+          "replace": "true",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "name(item[\"key\"]) !== \"__proto__\"",
+          "replace": "true",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(scope, arg, true);",
+          "replace": "expose(scope, arg, false);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        }
+      ]
+    },
+    "packages/core/src/witness/dx.mbt.test.ts": {
+      "covers": ["packages/core/src/witness/dx.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const interp = scanLeanInterp(i.source);",
+          "replace": "const interp = base;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "prev.text === \"throwError\"",
+          "replace": "prev.text === \"message\"",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "depth === frame.depth + 1",
+          "replace": "depth === frame.depth + 2",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "else i += 2;",
+          "replace": "else i += 1;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const [, parts] = splitLeanSegs(text);",
+          "replace": "const parts = [text];",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"native_decide\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"bv_decide\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "i.source[pos - 1] !== \"`\"",
+          "replace": "i.source[pos - 1] !== \"#\"",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"sorryAx\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"ofReduceBool\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"ofReduceNat\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"trustCompiler\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "RESERVED.has(part)",
+          "replace": "RESERVED.has(text)",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "INTERPOLATORS.has(bang.text)",
+          "replace": "true",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (frame.expand) push(\"\", \"str\", line, col, i);",
+          "replace": "if (frame.expand) literal = false;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"println\",",
+          "replace": "\"print\",",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "prev?.text === \"dbg_trace\"",
+          "replace": "prev?.text === \"trace\"",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"throwErrorAt\",",
+          "replace": "\"errorAt\",",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"trace\", \"trace_goal\"",
+          "replace": "\"tracing\", \"trace_goal\"",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "messages.get(t.text)",
+          "replace": "messages.get(t.kind)",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "Rename local uses",
+          "replace": "Review local uses",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (need !== undefined) return args === need;",
+          "replace": "if (need !== undefined) return true;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (atLineStart) return false;",
+          "replace": "if (false) return false;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (c === '\"' && (bang !== undefined || expand)) {",
+          "replace": "if (c === '\"' && expand) {",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "leanAdmitTacticLines(base.tokens)",
+          "replace": "leanAdmitTacticLines(interp.tokens)",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "prev.col + 1 === startCol",
+          "replace": "true",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const pos = tok.offset;",
+          "replace": "const pos = (lineOffsets(i.source)[tok.line - 1] ?? 0) + tok.col;",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "for (const tok of base.tokens) {",
+          "replace": "for (const tok of [] as ReadonlyArray<LeanToken>) {",
+          "killedBy": "unexpanded Lean token findings are always a subset of diagnostics"
+        }
+      ]
+    },
     "packages/core/src/realize/trace-reader.mbt.test.ts": {
       "covers": [
         "packages/core/src/realize/trace-declaration.ts",
