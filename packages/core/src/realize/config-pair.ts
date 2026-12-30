@@ -84,7 +84,13 @@ export const validateConfigPairTexts = (input: {
           }
         }
       }
-    }
+    } else
+      return R.fail({
+        code: "config",
+        message: R.isFailure(parsedJson)
+          ? `Invalid proofseam.json: ${parsedJson.failure.message}`
+          : "Invalid proofseam.json: expected JSON object",
+      });
   }
   return R.succeed(declarations);
 };
@@ -107,31 +113,36 @@ export const validateConfigPairAt = (input: {
         ]);
   const existing = A.filter(candidates, (p) => lst(p) !== undefined);
   if (existing.length === 0) return R.succeed(undefined);
-  let last: ReadonlyArray<Declaration> | undefined;
+  const all: Array<Declaration> = [];
   for (const tomlPath of existing) {
     const tomlRes = readRegular(tomlPath);
     if (R.isFailure(tomlRes)) return R.fail(tomlRes.failure);
     const jsonCandidates =
       input.jsonFile !== undefined
         ? [path.resolve(input.jsonFile)]
-        : [path.join(path.dirname(tomlPath), PROOFSEAM_CONFIG_FILE)];
+        : A.dedupe([
+            path.resolve(input.cwd, PROOFSEAM_CONFIG_FILE),
+            path.join(path.dirname(tomlPath), PROOFSEAM_CONFIG_FILE),
+          ]);
     const existingJson = A.filter(jsonCandidates, (p) => lst(p) !== undefined);
+    let decls: ReadonlyArray<Declaration> = [];
     if (existingJson.length === 0) {
       const checked = validateConfigPairTexts({ tomlText: tomlRes.success });
       if (R.isFailure(checked)) return checked;
-      last = checked.success;
-      continue;
+      decls = checked.success;
+    } else {
+      for (const jsonPath of existingJson) {
+        const jsonRes = readRegular(jsonPath);
+        if (R.isFailure(jsonRes)) return R.fail(jsonRes.failure);
+        const checked = validateConfigPairTexts({
+          tomlText: tomlRes.success,
+          jsonText: jsonRes.success,
+        });
+        if (R.isFailure(checked)) return checked;
+        decls = checked.success;
+      }
     }
-    for (const jsonPath of existingJson) {
-      const jsonRes = readRegular(jsonPath);
-      if (R.isFailure(jsonRes)) return R.fail(jsonRes.failure);
-      const checked = validateConfigPairTexts({
-        tomlText: tomlRes.success,
-        jsonText: jsonRes.success,
-      });
-      if (R.isFailure(checked)) return checked;
-      last = checked.success;
-    }
+    all.push(...decls);
   }
-  return R.succeed(last);
+  return R.succeed(all);
 };

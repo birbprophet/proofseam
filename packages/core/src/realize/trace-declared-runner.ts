@@ -510,7 +510,8 @@ export const formatDeclaredTraceText = (
   return A.join(lines, "\n");
 };
 
-const mdCode = (s: string) => `\`${S.replaceAll("`", "'")(s)}\``;
+const mdCode = (s: string) =>
+  `\`${S.replace(/\r?\n|\r/gu, " ")(S.replaceAll("|", "\\|")(S.replaceAll("`", "'")(s)))}\``;
 
 export const formatDeclaredTraceMarkdown = (
   report: DeclaredTraceSuiteReport

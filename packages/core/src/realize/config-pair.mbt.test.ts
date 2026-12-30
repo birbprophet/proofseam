@@ -54,6 +54,7 @@ it.live(
       const jsonCases = {
         none: undefined,
         valid: JSON.stringify({ version: 1 }),
+        invalidJson: "{invalid",
         withTraceDiff: JSON.stringify({ version: 1, "trace-diff": [] }),
         withSameSeam: JSON.stringify({
           version: 1,
@@ -102,6 +103,7 @@ it.live(
           j: [
             "none",
             "valid",
+            "invalidJson",
             "withTraceDiff",
             "withSameSeam",
             "withOtherSeam",
@@ -189,6 +191,19 @@ it.live(
         if (R.isFailure(auditBadJson))
           assert.include(
             auditBadJson.failure.message,
+            "trace-diff belongs in proofseam.toml"
+          );
+
+        const sub = path.join(dir, "sub");
+        fs.mkdirSync(sub);
+        fs.writeFileSync(path.join(sub, "proofseam.toml"), VALID_TOML);
+        const subDiff = yield* E.result(
+          runCli(["trace-diff", "--cwd", dir, "--config", "sub/proofseam.toml"])
+        );
+        assert.isTrue(R.isFailure(subDiff));
+        if (R.isFailure(subDiff))
+          assert.include(
+            subDiff.failure.message,
             "trace-diff belongs in proofseam.toml"
           );
       })

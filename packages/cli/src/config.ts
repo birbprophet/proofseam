@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
+import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
@@ -13,14 +14,15 @@ const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
 const hasToml = (p: string) =>
   fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined;
-const checkPair = (cwd: string, jsonFile?: string) =>
+export const readDeclaredTraceDiffNames = (cwd: string, jsonFile?: string) =>
   E.gen(function* () {
     const first = path.resolve(cwd, "proofseam.toml");
     const second =
       jsonFile === undefined
         ? undefined
         : path.resolve(path.dirname(jsonFile), "proofseam.toml");
-    if (!hasToml(first) && (second === undefined || !hasToml(second))) return;
+    if (!hasToml(first) && (second === undefined || !hasToml(second)))
+      return [] as ReadonlyArray<string>;
     const Rl = yield* E.promise(() => import("@proofseam/core/realize"));
     const pair = Rl.validateConfigPairAt({
       cwd,
@@ -31,7 +33,10 @@ const checkPair = (cwd: string, jsonFile?: string) =>
         pair.failure.code === "io" ? "io" : "config",
         pair.failure.message
       );
+    return A.map(pair.success ?? [], (d) => d.name);
   });
+const checkPair = (cwd: string, jsonFile?: string) =>
+  E.asVoid(readDeclaredTraceDiffNames(cwd, jsonFile));
 
 export interface LoadedConfig {
   readonly file: string;

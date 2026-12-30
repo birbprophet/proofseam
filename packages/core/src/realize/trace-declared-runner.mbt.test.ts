@@ -656,6 +656,30 @@ it.live(
           formatDeclaredTraceMarkdown(oneRes.declaredTraceDiff),
           "PASS"
         );
+        const firstComparison = oneRes.declaredTraceDiff.comparisons[0];
+        assert.isDefined(firstComparison);
+        const mdEscaped = formatDeclaredTraceMarkdown({
+          ...oneRes.declaredTraceDiff,
+          config: "a|b\nc.toml",
+          comparisons: [
+            {
+              ...firstComparison,
+              name: "n|1\nline",
+              refusal: {
+                code: "producer",
+                reason: "err|pipe\r\nnext",
+                message: "err|pipe\r\nnext",
+              },
+            },
+          ],
+        });
+        assert.include(mdEscaped, "`a\\|b c.toml`");
+        assert.include(mdEscaped, "`n\\|1 line`");
+        assert.include(mdEscaped, "`err\\|pipe next`");
+        const tableLines = A.filter(S.split(mdEscaped, "\n"), (l) =>
+          S.startsWith("|")(l)
+        );
+        assert.lengthOf(tableLines, 3);
 
         const usageCases: ReadonlyArray<ReadonlyArray<string>> = [
           [

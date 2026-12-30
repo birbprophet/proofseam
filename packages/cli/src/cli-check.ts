@@ -23,7 +23,7 @@ import {
 import { describeMint, mintEvidence } from "./anti-theater.ts";
 import * as B from "./boundary-gate.ts";
 import * as Sh from "./cli-shared.ts";
-import { readConfig } from "./config.ts";
+import { readConfig, readDeclaredTraceDiffNames } from "./config.ts";
 import { evaluateSeamManifestOnDisk } from "./contract-gates.ts";
 import { runCoverageSnapshot } from "./coverage.ts";
 import { formalWithProver } from "./formal-runner.ts";
@@ -1240,6 +1240,11 @@ export interface TierProgressEvent {
   readonly status: "running" | "done";
   readonly outcome?: Sh.TierOutcome | undefined;
 }
+const NotRunDeclaration = S.Struct({
+  source: S.String,
+  names: S.Array(S.String),
+  command: S.String,
+});
 const CheckReport = S.Struct({
   ...Sh.CheckReport.fields,
   configDigest: S.optionalKey(S.NullOr(C.Sha256Digest)),
@@ -1249,6 +1254,7 @@ const CheckReport = S.Struct({
   baseline: S.optionalKey(StrictBaseline),
   refusals: S.optionalKey(S.Array(S.String)),
   verdicts: S.optionalKey(S.Array(C.ObligationVerdict)),
+  notRun: S.optionalKey(S.Array(NotRunDeclaration)),
 });
 type CheckReport = typeof CheckReport.Type;
 
@@ -1303,6 +1309,20 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     pre === undefined
       ? yield* loadConfig(cwd, input.config, rawCwd)
       : pre.loaded;
+  const declaredTraceDiffs =
+    pre === undefined
+      ? yield* readDeclaredTraceDiffNames(cwd, loaded?.file)
+      : [];
+  const notRun =
+    declaredTraceDiffs.length > 0
+      ? [
+          {
+            source: "proofseam.toml",
+            names: declaredTraceDiffs,
+            command: "proofseam trace-diff --config proofseam.toml",
+          },
+        ]
+      : undefined;
   const cfg = loaded?.config;
   const rootSpecs = yield* Sh.regularFile({ cwd, rel: "specs.json" });
   const formalSpecs = yield* Sh.regularFile({
@@ -1494,6 +1514,7 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
       : {}),
     ...(verdicts.length > 0 ? { verdicts } : {}),
     ...(checks.length > 0 ? { checks } : {}),
+    ...(notRun === undefined ? {} : { notRun }),
     tool: "proofseam",
     command: "check",
     mode: cfg?.mode ?? "advisory",
@@ -1552,6 +1573,11 @@ export const renderCheck = (r: CheckReport) =>
               ),
               "\n"
             )}`
+      ),
+      ...A.map(
+        r.notRun ?? [],
+        (n) =>
+          `  not run (${n.source}): ${fmtList(n.names)} (run with ${n.command})`
       ),
       `  ran: ${fmtList(r.ran)} | skipped: ${fmtList(r.skipped)}`,
     ],
