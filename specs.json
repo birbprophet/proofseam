@@ -2124,7 +2124,7 @@
           "file": "packages/core/src/realize/rust-ir.ts",
           "find": "if (t.kind === \"array\" && v.length !== t.length)",
           "replace": "if (false)",
-          "killedBy": "encodes arrays and slices as exact Rust literals and refuses any other length"
+          "killedBy": "checks Rust sequence literals and lengths across boundary bytes"
         },
         {
           "file": "packages/core/src/realize/rust-ir.ts",
@@ -2136,7 +2136,7 @@
           "file": "packages/core/src/realize/rust-ir.ts",
           "find": "t.kind === \"slice\" ? \"&\" : \"\"",
           "replace": "\"\"",
-          "killedBy": "encodes arrays and slices as exact Rust literals and refuses any other length"
+          "killedBy": "stages a linkable crate and binds every allowlist into the spec hash"
         },
         {
           "file": "packages/core/src/realize/rust-ir.ts",
@@ -2148,7 +2148,7 @@
           "file": "packages/core/src/realize/rust-ir.ts",
           "find": "(${AE}.Usize.ofNat ${String(t.length)})",
           "replace": "${String(t.length)}#usize",
-          "killedBy": "encodes arrays and slices as exact Rust literals and refuses any other length"
+          "killedBy": "checks Rust sequence literals and lengths across boundary bytes"
         },
         {
           "file": "packages/core/src/realize/rust-crate-prepare.ts",
@@ -29346,7 +29346,7 @@
           "file": "packages/core/src/realize/cli.ts",
           "find": "              const report = infraOrTimeout ? undefined : candidateReport;\n              const resolved: CrateAuditReport =",
           "replace": "              const report = infraOrTimeout ? undefined : candidateReport;\n              if (report === undefined) return yield* fail(\"audit\", ctrl.errorTail);\n              const resolved: CrateAuditReport =",
-          "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
+          "killedBy": "verifyModulesIsolated runs subsequent Lean roots after first failure and runCheck propagates auditTimeoutMs"
         },
         {
           "file": "packages/cli/src/mcp-audit.ts",
@@ -29861,7 +29861,7 @@
           "file": "packages/core/src/witness/policy-field-read.ts",
           "find": "          flatten(evaluate(part), part);\n        return EMPTY;",
           "replace": "          return opaque(flatten(evaluate(part), part));\n        return EMPTY;",
-          "killedBy": "policy field read detector MBT passes real contract evaluators and rejects dead policy fields planted in their source"
+          "killedBy": "agrees with a composition oracle on live, dead, and unread fields and their lines"
         },
         {
           "file": "packages/core/src/witness/policy-field-read.ts",
