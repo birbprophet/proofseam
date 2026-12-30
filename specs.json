@@ -22408,8 +22408,14 @@
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "frame.next()",
+          "find": "applyNext(frame.next, frame.children, [])",
           "replace": "frame.children.next()",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "next: children.next",
+          "replace": "next: children.next.bind(children)",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         }
       ]

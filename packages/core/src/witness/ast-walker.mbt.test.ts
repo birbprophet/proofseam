@@ -782,6 +782,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               "getter",
               "receiver",
               "next",
+              "bind",
               "install",
               "stop",
               "error",
@@ -817,6 +818,23 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                 }
                 const childrenOf = (node: string) => {
                   const children = tree.get(node) ?? [];
+                  if (mode === "bind" && node === "root") {
+                    const siblings = [
+                      { node: "A", edge: "0" },
+                      { node: "unknown", edge: "1" },
+                    ];
+                    const raw = siblings.values();
+                    const done = () => ({ done: true });
+                    const next = Object.assign(() => raw.next(), {
+                      bind: () => done,
+                      call: done,
+                      apply: done,
+                    });
+                    Object.defineProperty(siblings, Symbol.iterator, {
+                      value: () => ({ next }),
+                    });
+                    return siblings;
+                  }
                   if (mode === "next" && node === "root") {
                     const iterator = children[Symbol.iterator]();
                     Object.defineProperty(children, Symbol.iterator, {
