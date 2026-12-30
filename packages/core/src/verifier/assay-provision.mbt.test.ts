@@ -237,6 +237,7 @@ it.live(
                   path.join(cacheRoot, e)
                 );
               let cached = false;
+              const completed: Array<readonly [string, string]> = [];
               yield* Effect.forEach(
                 Arr.zip(damage, builds),
                 ([hurt, kind]) =>
@@ -298,35 +299,38 @@ it.live(
                     );
                     if (alien) {
                       assert.deepStrictEqual(entries(), [], label);
-                      return;
-                    }
-                    if (
-                      Result.isSuccess(result) &&
-                      Result.isSuccess(expected)
-                    ) {
-                      assert.deepStrictEqual(
-                        Arr.map(result.success, ([f]) => f),
-                        Arr.map(expected.success, ([f]) => f),
-                        label
-                      );
-                      cached = true;
-                      assert.strictEqual(entries().length, 1, label);
-                      assert.isTrue(
-                        Result.isSuccess(
-                          readAssayLibrariesFor(platform)(entries())
+                    } else {
+                      if (
+                        Result.isSuccess(result) &&
+                        Result.isSuccess(expected)
+                      ) {
+                        assert.deepStrictEqual(
+                          Arr.map(result.success, ([f]) => f),
+                          Arr.map(expected.success, ([f]) => f),
+                          label
+                        );
+                        cached = true;
+                        assert.strictEqual(entries().length, 1, label);
+                        assert.isTrue(
+                          Result.isSuccess(
+                            readAssayLibrariesFor(platform)(entries())
+                          ),
+                          label
+                        );
+                      }
+                      assert.isFalse(
+                        Arr.some(fs.readdirSync(cacheRoot), (e) =>
+                          Str.startsWith("build-")(e)
                         ),
                         label
                       );
                     }
-                    assert.isFalse(
-                      Arr.some(fs.readdirSync(cacheRoot), (e) =>
-                        Str.startsWith("build-")(e)
-                      ),
-                      label
-                    );
+                    completed.push([hurt, kind]);
                   }),
                 { concurrency: 1, discard: true }
               );
+              assert.strictEqual(completed.length, 3);
+              assert.deepStrictEqual(completed, Arr.zip(damage, builds));
               fs.rmSync(cacheHome, { recursive: true, force: true });
             }),
         });

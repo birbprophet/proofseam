@@ -262,6 +262,7 @@ it.effect(
   () =>
     Effect.sync(() => {
       const ops = (name: string) => `packages/ops/src/${name}.mbt.test.ts`;
+      const loading = "packages/cli/src/runtime-loading.mbt.test.ts";
       const kcheckArena =
         "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts";
       const kcheckStream =
@@ -277,6 +278,7 @@ it.effect(
         selectImports = ops("select-shards-imports");
       const suites = Arr.map(
         [
+          loading,
           kcheckArena,
           kcheckStream,
           sdf,
@@ -404,6 +406,10 @@ it.effect(
       check("packages/core/src/verifier/sample.ts", tcb);
       check("packages/core/src/verifier/brand-new.ts", tcb);
       check("packages/core/src/widget.ts", eager);
+      check("packages/core/src/widget.ts", loading);
+      check("packages/cli/src/new.ts", loading);
+      check("rust/.cargo/new.toml", kcheckArena);
+      check("rust/.cargo/new.toml", sdf);
       check("AGENTS.md", lockSelf);
       check("rust/proofseam-core/src/lib.rs", bugReplay);
       check("specs.json", coverageDrop);

@@ -55,6 +55,8 @@ const CLI_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/cli/src/policy-mint-integration.mbt.test.ts",
 ]);
 
+const KCHECK_REPLAY = "packages/core/src/verifier/kcheck-replay.mbt.test.ts";
+
 const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/ops/src/driver-catch-guard.mbt.test.ts",
   "packages/ops/src/driver-keywords.mbt.test.ts",
@@ -1897,6 +1899,20 @@ export const deriveRuntimeDependents = ({
     ["packages/core/src/realize/sdf-equiv.mbt.test.ts"]
   );
 
+  addRule(
+    "native-cli-build",
+    (file) =>
+      /^packages\/(?:cli|core)\/src\//u.test(file) &&
+      CODE_FILE.test(file) &&
+      !file.endsWith(".test.ts") &&
+      !file.endsWith(".fake.ts"),
+    ["packages/cli/src/runtime-loading.mbt.test.ts"]
+  );
+  addRule("cargo-config", (file) => file.startsWith("rust/.cargo/"), [
+    ...mutants,
+    sdf,
+  ]);
+
   const sdfSuites = present([
     "packages/core/src/realize/sdf-equiv.mbt.test.ts",
   ]);
@@ -2243,6 +2259,13 @@ const routeFiles = (
     } else if (under(f, "lean")) add("lean", "packages", "core-mbt");
     else if (under(f, "rust") || f === "deny.toml") {
       add("rust");
+      if (under(f, "rust/proofseam-kcheck-core") || under(f, "rust/.cargo")) {
+        add("formal", "core-mbt");
+        formalTargets.add(KCHECK_REPLAY);
+        if (canScopeCore && context.coreCandidates.includes(KCHECK_REPLAY))
+          coreRoots.add(KCHECK_REPLAY);
+        else flags.fullCore = true;
+      }
       if (below(f, "rust/proofseam-kcheck/vectors")) add("core-mbt");
       else if (!under(f, "rust/proofseam-kcheck/tests")) {
         if (
@@ -2375,9 +2398,12 @@ const routeFiles = (
     if (!flags.fullDogfood) dogfoodModules = [...collected].sort();
   }
 
+  const replay = formalTargets.has(KCHECK_REPLAY);
   if (flags.usedDerivedTargets) {
     if (selected.has("formal") && !flags.fullFormal) {
-      const original = flags.usedSpecsDiff ? formalTargets : new Set(files);
+      const original = flags.usedSpecsDiff
+        ? formalTargets
+        : new Set(replay ? [...files, KCHECK_REPLAY] : files);
       const reached = context?.suites?.filter((suite) =>
         [...original].some(
           (file) =>
@@ -2403,12 +2429,13 @@ const routeFiles = (
       }
     }
     add("formal");
-    if (!flags.usedSpecsDiff) formalTargets.clear();
+    if (!flags.usedSpecsDiff && !replay) formalTargets.clear();
     for (const suite of runtimeTargets) formalTargets.add(suite);
   }
   const ids = ALL_SHARDS.filter((id) => selected.has(id));
   const includeFormalTargets =
-    (flags.usedSpecsDiff || flags.usedDerivedTargets) && !flags.fullFormal;
+    (flags.usedSpecsDiff || flags.usedDerivedTargets || replay) &&
+    !flags.fullFormal;
   return {
     ids,
     fullFormal: flags.fullFormal,
