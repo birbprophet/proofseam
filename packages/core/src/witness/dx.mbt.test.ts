@@ -24,7 +24,8 @@ const names = [
   "Lean.trustCompiler",
   "debug.skipKernelTC",
 ];
-const prefixes = ["s!", "m!", "f!", "throwError "];
+const lexicalPrefixes = ["s!", "m!", "f!"];
+const prefixes = [...lexicalPrefixes, "throwError "];
 const extra = [
   "println!",
   "dbg_trace ",
@@ -52,7 +53,7 @@ it.effect(
         runs: 400,
         gen: (t) => ({
           name: t.pick(names) ?? "sorry",
-          layers: A.makeBy(t.int(1, 6), () => t.pick(prefixes) ?? "s!"),
+          layers: A.makeBy(t.int(1, 6), () => t.pick(lexicalPrefixes) ?? "s!"),
         }),
         prop: ({ name, layers }) =>
           Effect.sync(() => {
@@ -82,6 +83,13 @@ it.effect(
             check(`${extra[layers.length % extra.length]}"{${name}}"`, [
               layers.length + 1,
             ]);
+            check(`throwError "${name} \\{${name}} {${name}} ${name}"`, [
+              layers.length + 1,
+            ]);
+            check(
+              `throwError "${name} \\{${name}} {(«sorry», warn.sorry.get, debug.skipKernelTC.get, /-- ${name} -/ 0)} ${name}"`,
+              []
+            );
             check(
               `(foo! "{${name}}", foo!"{${name}}", f s!"text" "{${name}}", throwError "text" "{${name}}", throwErrorAt ref "text" "{${name}}")`,
               []
