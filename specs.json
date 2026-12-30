@@ -327,6 +327,192 @@
         }
       ]
     },
+    "packages/core/src/realize/trace-precision.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "checkNumber(token, integral.has(field))",
+          "replace": "undefined",
+          "killedBy": "TOML preserves every numeric token before decoding"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "integer && !/^-?\\d+$/u.test(literal)",
+          "replace": "false",
+          "killedBy": "TOML preserves every numeric token before decoding"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "const key = keyOf(token);",
+          "replace": "const key = token;",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "field = keyOf(token);",
+          "replace": "field = token;",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (settings.has(field))",
+          "replace": "if (false)",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (!sections.has(key))",
+          "replace": "if (false)",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return typeof v === f.type;",
+          "replace": "return true;",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "S.trim(args[0]) !== \"\"",
+          "replace": "true",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.epsilon < Math.PI",
+          "replace": "f.epsilon <= Math.PI",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "!Number.isFinite(c.elapsedMs) ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.elapsedMs < 0 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "fatal: true",
+          "replace": "fatal: false",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "Rec.keys(trailer.success).length !== 1 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "Rec.keys(row).length !== 2 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (Rec.keys(state).length !== d.fields.length)",
+          "replace": "if (false)",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "return { equal: false, delta: 1 };",
+          "replace": "return { equal: true, delta: 0 };",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (delta > f.largest)",
+          "replace": "if (delta > 0)",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.comparator === \"abs\" &&",
+          "replace": "false &&",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "exact <= binary(epsilon)",
+          "replace": "delta <= epsilon",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "exact * scale <= bound",
+          "replace": "Math.abs(a - b) <= epsilon * Math.max(Math.abs(a), Math.abs(b))",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "if (f.comparator === \"angle\")",
+          "replace": "if (true)",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "if (epsilon === 0) return projected === product;",
+          "replace": "if (epsilon === 0) return true;",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "square(scale + tolerance);",
+          "replace": "square(2n * scale);",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "equal: withinAngle(a, b, epsilon)",
+          "replace": "equal: angle(a, b) <= epsilon",
+          "killedBy": "adjacent binary64 thresholds agree with rational and bounded arctangent models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "hit.op !== undefined && hit.op !== \"eq\"",
+          "replace": "false",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "hit.op === \"gte\" ? x >= y : x <= y",
+          "replace": "true",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "hit.op === \"gte\" ? actual >= hit.value : actual <= hit.value",
+          "replace": "true",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "? 0n : 0",
+          "replace": "? 0 : 0",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        }
+      ]
+    },
     "packages/ops/src/protocols.mbt.test.ts": {
       "covers": [
         "formal/contract-lock-approval.jsonl",
