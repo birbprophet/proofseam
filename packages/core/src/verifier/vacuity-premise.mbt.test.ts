@@ -155,7 +155,7 @@ const SHAPES = {
   closedNot: open((id, c) => `theorem ${id} : ¬ (${c} = ${c + 1}) := by omega`),
   closedConjunct: open(
     (id, c) =>
-      `def ${id}_claim : Prop := ${c} = ${c + 1} ∧ ${c + 1} = ${c + 2}\ntheorem ${id} : ¬ ${id}_claim := fun h => by omega`
+      `def ${id}_claim : Prop := ${c} = ${c + 1} ∧ ${c + 1} = ${c + 2}\ntheorem ${id} : ¬ ${id}_claim := by unfold ${id}_claim; omega`
   ),
   closedNe: open((id, c) => `theorem ${id} : ${c} ≠ ${c + 1} := by omega`),
   universalNe: open(
