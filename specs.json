@@ -1902,27 +1902,32 @@
         {
           "file": "packages/ops/src/select-shards.ts",
           "find": "triggers: closeTriggers({\n            triggers: loadSpecsTriggers(),\n            suites: closed,\n          }),",
-          "replace": "triggers: loadSpecsTriggers(),"
+          "replace": "triggers: loadSpecsTriggers(),",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
           "find": "        suites = closed;\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
           "find": "const partial = git([\"config\", \"--default\", \"\", \"--get\", PROMISOR_KEY]);",
-          "replace": "const partial = git([\"version\"]);"
+          "replace": "const partial = git([\"version\"]);",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
           "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
-          "replace": "const code = stripTypeScriptTypes(source);"
+          "replace": "const code = stripTypeScriptTypes(source);",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
           "find": "    if (link !== undefined) symlinks.add(link);\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -2134,7 +2139,8 @@
         {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
           "find": "  ok: bad.length === 0,",
-          "replace": "  ok: bad.length !== 0,"
+          "replace": "  ok: bad.length !== 0,",
+          "killedBy": "realizes the pure kcheck-core modules and refuses an untranslatable claim"
         }
       ]
     },
@@ -2221,7 +2227,8 @@
         {
           "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
           "find": "if (charonPath === null || aeneasPath === null || leanCount === 0)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "verifies only when tools, structure, and extraction all hold"
         }
       ]
     },
@@ -3794,27 +3801,32 @@
         {
           "file": "packages/ops/src/dogfood-receipt.ts",
           "find": "receipt === undefined || receipts.length !== 1",
-          "replace": "receipt === undefined"
+          "replace": "receipt === undefined",
+          "killedBy": "attributes one fully discharged receipt to its own module"
         },
         {
           "file": "packages/ops/src/dogfood-receipt.ts",
           "find": "receipt.moduleName !== moduleName",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "attributes one fully discharged receipt to its own module"
         },
         {
           "file": "packages/ops/src/dogfood-receipt.ts",
           "find": "open.length > 0",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "attributes one fully discharged receipt to its own module"
         },
         {
           "file": "packages/ops/src/dogfood-receipt.ts",
           "find": "bad.length > 0",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "attributes one fully discharged receipt to its own module"
         },
         {
           "file": "packages/ops/src/dogfood-receipt.ts",
           "find": "!C.receiptDischargesAll(receipt)",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "attributes one fully discharged receipt to its own module"
         }
       ]
     },
@@ -5924,47 +5936,56 @@
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "minted.moduleName !== binding.moduleName ||",
-          "replace": "false ||"
+          "replace": "false ||",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         },
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "minted.target !== binding.target ||",
-          "replace": "false ||"
+          "replace": "false ||",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         },
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "minted.theorem !== binding.theorem ||",
-          "replace": "false ||"
+          "replace": "false ||",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         },
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "minted.entry !== binding.entry ||",
-          "replace": "false ||"
+          "replace": "false ||",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         },
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "minted.seed !== binding.seed\n",
-          "replace": "false\n"
+          "replace": "false\n",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         },
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "if (receipts.length !== 1)",
-          "replace": "if (receipts.length === 0)"
+          "replace": "if (receipts.length === 0)",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         },
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "if (receipts[0]?.specHash !== minted.specHash)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         },
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "if (minted.assay.emission?.artifactDigest !== artifactDigest)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         },
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "return Result.isFailure(verified)\n    ? Result.fail(`${input.binding.moduleName}: ${verified.failure}`)\n    : bindMint({ ...input, minted: verified.success });",
-          "replace": "return bindMint({ ...input, minted: input.minted as MintedAntiTheaterReceipt });"
+          "replace": "return bindMint({ ...input, minted: input.minted as MintedAntiTheaterReceipt });",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         }
       ]
     },
@@ -16212,32 +16233,38 @@
         {
           "file": "packages/cli/src/cli-shared.ts",
           "find": "{ defaultValue: () => 60_000 }",
-          "replace": "{ defaultValue: () => 600_000 }"
+          "replace": "{ defaultValue: () => 600_000 }",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
         },
         {
           "file": "packages/cli/src/cli-shared.ts",
           "find": "        driverCache: DRIVER_CACHE,\n        timeoutMs,\n",
-          "replace": "        driverCache: DRIVER_CACHE,\n"
+          "replace": "        driverCache: DRIVER_CACHE,\n",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
         },
         {
           "file": "packages/cli/src/cli-shared.ts",
           "find": "    V.runStrictLeanAudit({\n      config: { driverCache: DRIVER_CACHE, timeoutMs,",
-          "replace": "    V.runStrictLeanAudit({\n      config: { driverCache: DRIVER_CACHE,"
+          "replace": "    V.runStrictLeanAudit({\n      config: { driverCache: DRIVER_CACHE,",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
         },
         {
           "file": "packages/cli/src/cli-shared.ts",
           "find": "      ...i,\n      config: { driverCache: DRIVER_CACHE, timeoutMs,",
-          "replace": "      ...i,\n      config: { driverCache: DRIVER_CACHE,"
+          "replace": "      ...i,\n      config: { driverCache: DRIVER_CACHE,",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
         },
         {
           "file": "packages/ops/src/dogfood-self.ts",
           "find": "Effect.provideService(VerifyStepLimit, KERNEL_STEP_LIMIT_MS)",
-          "replace": "Effect.withSpan(\"verify\")"
+          "replace": "Effect.withSpan(\"verify\")",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
         },
         {
           "file": "packages/ops/src/dogfood-self.ts",
           "find": "KERNEL_STEP_LIMIT_MS = 180_000;",
-          "replace": "KERNEL_STEP_LIMIT_MS = 60_000;"
+          "replace": "KERNEL_STEP_LIMIT_MS = 60_000;",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
         }
       ]
     },
@@ -17653,7 +17680,8 @@
         {
           "file": "packages/cli/src/mint-binding.ts",
           "find": "if (receipts[0].policy?.policyDigest !== minted.policyDigest)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
         }
       ]
     },
@@ -17666,7 +17694,8 @@
         {
           "file": "packages/ops/src/dogfood-statements.ts",
           "find": "        policy: C.DEFAULT_VERIFICATION_POLICY,\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
         }
       ]
     },
