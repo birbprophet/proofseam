@@ -28592,6 +28592,18 @@
           "find": "wireDiagnostic(cmp.message)",
           "replace": "cmp.message",
           "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "decl.declarations.length !== 1",
+          "replace": "decl.declarations.length === 0",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "...(sym.wireEnum === undefined ? {} : { wireEnum: sym.wireEnum }),",
+          "replace": "...{},",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         }
       ]
     },

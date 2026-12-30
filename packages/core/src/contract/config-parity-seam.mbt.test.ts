@@ -2693,6 +2693,32 @@ it.effect(
         );
       assert.isTrue(check(literal).accepted);
       const object = 'export const E = {A:"x", "B":"y"} as const;';
+      const namedInput = (content: string) =>
+        wireInput([
+          { ...list, content: '{"e":{"A":"x","B":"y"}}' },
+          { path: "b.ts", content },
+        ]);
+      const patched = C.evaluateConfigParitySeam(
+        namedInput(
+          'export const E={A:"x",B:"y"} as const, patch=Object.assign(E,{A:"z"});'
+        )
+      );
+      assert.isFalse(patched.accepted);
+      assert.strictEqual(patched.violations[0]?.sourcePath, "b.ts");
+      assert.strictEqual(patched.violations[0]?.code, "unparseable-expression");
+      const wire = namedInput(object);
+      const legacy = C.evaluateConfigParitySeam({
+        ...wire,
+        parityTable: Arr.map(wire.parityTable, ({ symbolId, bindings }) => ({
+          symbolId,
+          bindings,
+        })),
+      });
+      assert.isTrue(legacy.accepted);
+      assert.notStrictEqual(
+        C.evaluateConfigParitySeam(wire).inputDigest,
+        legacy.inputDigest
+      );
       const literals = schemaExport('Literals(["x","y"])');
       const companion = "export type E = typeof E.Type;";
       for (const content of [
@@ -2701,12 +2727,7 @@ it.effect(
         schemaExport('Literals(["x","y"] as const)'),
         '"use strict"; export enum E {A="x", B="y"}',
       ]) {
-        const verdict = C.evaluateConfigParitySeam(
-          wireInput([
-            { ...list, content: '{"e":{"A":"x","B":"y"}}' },
-            { path: "b.ts", content },
-          ])
-        );
+        const verdict = C.evaluateConfigParitySeam(namedInput(content));
         assert.isTrue(verdict.accepted, content);
         assert.strictEqual(
           verdict.bindings[0]?.memberNames,
