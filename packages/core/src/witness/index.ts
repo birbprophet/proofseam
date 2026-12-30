@@ -334,6 +334,7 @@ export type { AnalyzeOperation, DagNode, RunAnalyzeInput } from "./dx.ts";
 export { classifyTsProfile, parseJsSync } from "./js-parse.ts";
 export { detectTautologicalObligations } from "./obligation-tautology.ts";
 export type {
+  ObligationBudgetExhaustion,
   ObligationFinding,
   ObligationFindingKind,
 } from "./obligation-tautology.ts";

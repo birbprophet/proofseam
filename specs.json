@@ -13425,6 +13425,30 @@
           "find": "A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`)",
           "replace": "[]",
           "killedBy": "flags, config, check, MCP, and the witness command scan the same files and refuse an empty scope"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "!C.isBaselinable(f)",
+          "replace": "!C.isBaselinable(f.code)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "!C.isBaselinable(f)",
+          "replace": "!C.isBaselinable(f.code)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "formatFindings(operation === \"init\" ? fs0 : selected)",
+          "replace": "formatFindings(selected)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "fmtSum(findings),\n        refusals",
+          "replace": "fmtSum(refusals),\n        refusals",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
         }
       ]
     },
@@ -13445,7 +13469,8 @@
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
         "packages/core/src/witness/obligation-controls.fake.ts",
-        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts",
+        "packages/core/src/contract/text.ts"
       ],
       "breaks": [
         {
@@ -13687,6 +13712,108 @@
           "find": "const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];",
           "replace": "const item = variant[0];",
           "killedBy": "checks representative falsifiable obligations at their replay seeds"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.offset = site === null ? 0 : X.startOf(site);",
+          "replace": "budgetState.offset = 0;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };",
+          "replace": "budgetState.hit = undefined;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0, refusal: true }];",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit !== undefined",
+          "replace": "false",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (budget !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "`Unresolved proof obligation: work-limit budget exhausted (${String(detail.steps)} steps used, limit ${String(detail.workLimit)}). Split the file or simplify the obligation so analysis finishes within budget.`",
+          "replace": "\"Unresolved proof obligation\"",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "if (typeof finding !== \"string\" && finding.refusal === true) return false;",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "const refusal = !isBaselinable(f);",
+          "replace": "const refusal = !isBaselinable(f.code);",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "[...preflight, ...failures, ...findings.values(), ...unresolved.values()]",
+          "replace": "failures.length > 0 ? failures : [...preflight, ...findings.values(), ...unresolved.values()]",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const failures = A.map(aborted, (failure): ObligationFinding =>",
+          "replace": "const failures = A.map(budgetState.hit === undefined && findings.size === 0 ? [] : aborted, (failure): ObligationFinding =>",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };",
+          "replace": "budgetState.hit = { steps: workLimit + 1, workLimit };",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "...(syntax ? {} : { internalFailure: true as const }),",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0, refusal: true }];",
+          "replace": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0 }];",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "      refuse();\n    }\n    if (mayObl)",
+          "replace": "    }\n    if (mayObl)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "out.push(makeFinding(i.filename, line, code));\n    } catch {\n      refuse();",
+          "replace": "out.push(makeFinding(i.filename, line, code));\n    } catch {\n      out.length = 0;\n      refuse();",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };\n      budgetState.offset = site === null ? 0 : X.startOf(site);",
+          "replace": "budgetState.offset = site === null ? 0 : X.startOf(site);\n      budgetState.hit = { steps, workLimit };",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))",
+          "replace": "if (Number.isNaN(workLimit) || workLimit === Number.POSITIVE_INFINITY)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],
       "timeoutSeconds": 120
@@ -15013,6 +15140,12 @@
           "find": "((op === \"and\" || op === \"or\") && Arr.every(args, isBoolean))",
           "replace": "op === \"and\" || op === \"or\"",
           "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))",
+          "replace": "if (Number.isNaN(workLimit) || workLimit === 1048576)",
+          "killedBy": "reaches the same findings at the same cost whether branches share state or copy it"
         }
       ],
       "timeoutSeconds": 120
@@ -28406,6 +28539,12 @@
           "find": "process.stdout.write(await capture(pbt, [], undefined, 60_000));",
           "replace": "void pbt;",
           "killedBy": "lean:check propagates property program failures after normal and prebuilt builds"
+        },
+        {
+          "file": "packages/ops/src/lean-check.ts",
+          "find": "actualHash !== trace.outputs",
+          "replace": "readFileSync(`${pbt}.hash`, \"utf8\") !== trace.outputs",
+          "killedBy": "lean:check rejects a restored passing binary after a failing rebuild in both modes"
         }
       ]
     },
@@ -28590,6 +28729,18 @@
           "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
           "find": "if (!hasKey(matrix, \"exclude\")) return rows;",
           "replace": "if (true) return rows;",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "for (const row of rows) {",
+          "replace": "for (const row of Arr.filter(rows, (item) => hasKey(item, key))) {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "rows[i] = { ...rows[i], ...entry };",
+          "replace": "rows[i] = { ...rows[i] };",
           "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
         }
       ]
