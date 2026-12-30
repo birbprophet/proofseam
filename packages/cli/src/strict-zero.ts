@@ -16,7 +16,7 @@ import {
   inspectUnlinkedPath,
   isDir,
 } from "./cli-shared.ts";
-import { readConfigSnapshot } from "./config.ts";
+import { readConfigSnapshot, readDeclaredTraceDiffNames } from "./config.ts";
 export const DEFAULT_BASELINE_FILE = "proofseam-baseline.json";
 
 export const STRICT_ZERO_ACCEPTED_COMMANDS = new Set(["analyze", "check"]);
@@ -262,6 +262,14 @@ export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
       ? { file: snap.file, config: snap.dec.success }
       : undefined;
   const refusals = configRefusals(raw, command);
+  const declaredTraceDiffs = yield* readDeclaredTraceDiffNames({
+    cwd: root,
+    jsonFile: snap?.file,
+  });
+  if (declaredTraceDiffs.length > 0)
+    refusals.push(
+      `proofseam.toml declares trace-diff comparison(s) (${A.join(declaredTraceDiffs, ", ")}) that ${command} does not run under --strict-zero. Run them separately with proofseam trace-diff --config proofseam.toml`
+    );
   const baseline = yield* E.try({
     try: () => {
       if (command === "check" && loaded !== undefined && refusals.length === 0)

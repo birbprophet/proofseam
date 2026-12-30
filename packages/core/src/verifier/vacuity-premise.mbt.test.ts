@@ -682,7 +682,22 @@ it.live(
         Arr.map(KEYS, (key, i) => SHAPES[key].render(`t${String(i)}`, 5)),
         "\n\n"
       );
-      const output = yield* probeTheorems("vacuity")(text);
+      const probe = yield* Effect.result(probeTheorems("vacuity")(text));
+      if (Result.isFailure(probe)) {
+        const { cause } = probe.failure;
+        if (
+          cause instanceof Error &&
+          "stderr" in cause &&
+          typeof cause.stderr === "string"
+        )
+          assert.notMatch(
+            cause.stderr,
+            /uncaught exception: unknown free variable/u,
+            cause.stderr
+          );
+        return yield* probe.failure;
+      }
+      const output = probe.success;
       const rows = new Map<string, string>();
       for (const line of Str.split("\n")(output)) {
         const [, name, result] = /^n:VAC:([^:]+):(.+)$/u.exec(line) ?? [];

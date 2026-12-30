@@ -271,3 +271,23 @@ export {
   type DeclaredTraceReport,
   type TraceCapture,
 } from "./trace-declared.ts";
+export {
+  type ConfigPairError,
+  PROOFSEAM_TOML_FILE,
+  validateConfigPairAt,
+  validateConfigPairTexts,
+} from "./config-pair.ts";
+export {
+  type DeclaredProducerRun,
+  type DeclaredTraceComparisonResult,
+  type DeclaredTraceRefusal,
+  type DeclaredTraceStderr,
+  type DeclaredTraceSuiteReport,
+  formatDeclaredTraceMarkdown,
+  formatDeclaredTraceText,
+  MAX_DECLARED_STDERR_BYTES,
+  producerEnv,
+  runDeclaredProducer,
+  runDeclaredTraceComparison,
+  runDeclaredTraceSuite,
+} from "./trace-declared-runner.ts";
