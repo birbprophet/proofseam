@@ -28329,6 +28329,36 @@
           "find": "Res.mapError(C.parseStrictJson(text), (e) => e.message),",
           "replace": "C.decodeTraceJson(text),",
           "killedBy": "realize CLI trace-diff --require-state-revisit and trace-audit enforce coverage end-to-end"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "!within(root, file) || file === root",
+          "replace": "file === root",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "linked || fs.realpathSync.native(anchor) !== dir",
+          "replace": "false",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "open(path.join(anchor, path.basename(file)), OPEN_FLAGS)",
+          "replace": "open(path.join(anchor, path.basename(file)), fs.constants.O_RDONLY)",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "!fs.fstatSync(fd).isFile()",
+          "replace": "false",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "sha256Digest(fs.readFileSync(fd))",
+          "replace": "sha256Digest(fs.readFileSync(file))",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
         }
       ]
     },

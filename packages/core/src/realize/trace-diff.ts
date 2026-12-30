@@ -41,7 +41,15 @@ import {
   validateAuditTimeoutMs,
 } from "./audit-diagnostics.ts";
 import { runIsolatedControl } from "./audit-runner.ts";
-import { errMsg, isRec, lst, runProcAsync, sortedUnique } from "./proc.ts";
+import {
+  errMsg,
+  isRec,
+  linkedComponent,
+  OPEN_FLAGS,
+  runProcAsync,
+  sortedUnique,
+  within,
+} from "./proc.ts";
 import { withControl } from "./trace-negative-control.ts";
 
 export class TraceDiffError extends T.TaggedError<
@@ -791,12 +799,46 @@ export const splitCommand = (
     : Res.succeed(out);
 };
 
-const hashImpl = (cwd: string, entry: string): O.Option<Sha256Digest> => {
-  const file = path.resolve(cwd, entry);
-  return lst(file)?.isFile() === true
-    ? O.some(sha256Digest(fs.readFileSync(file)))
-    : O.none();
+export const readEntrypoint = ({
+  cwd,
+  entry,
+  open,
+}: {
+  readonly cwd: string;
+  readonly entry: string;
+  readonly open: (file: string, flags: number) => number;
+}): O.Option<Sha256Digest> => {
+  const root = path.resolve(cwd);
+  const file = path.resolve(root, entry);
+  if (!within(root, file) || file === root) return O.none();
+  const result = Res.try(() => {
+    const base = fs.realpathSync(root);
+    const rel = path.relative(root, file);
+    const parent = path.dirname(rel);
+    const dir = path.join(base, parent);
+    const handle = fs.openSync(dir, OPEN_FLAGS | fs.constants.O_DIRECTORY);
+    try {
+      const anchor =
+        process.platform === "linux" ? `/proc/self/fd/${String(handle)}` : dir;
+      const linked = linkedComponent(base, parent) !== undefined;
+      if (linked || fs.realpathSync.native(anchor) !== dir)
+        return O.none<Sha256Digest>();
+      const fd = open(path.join(anchor, path.basename(file)), OPEN_FLAGS);
+      try {
+        if (!fs.fstatSync(fd).isFile()) return O.none<Sha256Digest>();
+        return O.some(sha256Digest(fs.readFileSync(fd)));
+      } finally {
+        fs.closeSync(fd);
+      }
+    } finally {
+      fs.closeSync(handle);
+    }
+  });
+  return Res.getOrElse(result, () => O.none());
 };
+
+const hashImpl = (cwd: string, entry: string) =>
+  readEntrypoint({ cwd, entry, open: fs.openSync });
 
 export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
   o: TraceCommandRun
@@ -808,7 +850,10 @@ export const runTraceCommand = E.fn("Realize.runTraceCommand")(function* (
       : yield* O.match(hashImpl(o.cwd, o.entry), {
           onNone: () =>
             E.fail(
-              err("io", `Entrypoint is not a regular file: ${o.entry ?? ""}`)
+              err(
+                "io",
+                `Entrypoint must be a regular file inside the working directory without symbolic links: ${o.entry ?? ""}`
+              )
             ),
           onSome: (digest) => E.succeed({ entrypoint: o.entry ?? "", digest }),
         });
